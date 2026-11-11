@@ -22,8 +22,12 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
 
 /* The producer's external-correlation wrappers, which a target calls directly.
    Declared here rather than included so the control links against the real
@@ -32,7 +36,29 @@ CUptiResult cudaprof_push_external(uint32_t external_kind, uint64_t external_id)
 CUptiResult cudaprof_pop_external(uint32_t external_kind, uint64_t *external_id);
 int cudaprof_finalize(void);
 void cudaprof_test_graph_modules(int mutate);
+int cudaprof_test_offer_kernels(uint32_t first, uint32_t count);
+int cudaprof_test_offer_api_calls(int driver, uint32_t first, uint32_t limit);
+int cudaprof_test_hold_buffers(unsigned n);
+void cudaprof_test_release_held(void);
 int InitializeInjection(void);
+int InitializeInjectionNvtx(void *p);
+int InitializeInjectionNvtx2(void *p);
+unsigned cudaprof_test_nvtx_inits(int version);
+void *cudaprof_test_nvtx_init_arg(void);
+void cudaprof_test_hold_drain(int held);
+int cudaprof_test_args_idle(unsigned timeout_ms);
+size_t cudaprof_test_pending(size_t *capacity);
+int cudaprof_test_offer_kernel(uint32_t correlation);
+
+/* release_drain_after lets the drain go *(unsigned *)arg milliseconds
+   after it starts. */
+static void *release_drain_after(void *arg) {
+	unsigned ms = *(unsigned *)arg;
+	struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
+	nanosleep(&ts, NULL);
+	cudaprof_test_hold_drain(0);
+	return NULL;
+}
 
 /* Counts this process's open descriptors whose /proc/self/fd link matches a
    prefix or suffix, which is how the control observes that a forked child
@@ -174,10 +200,83 @@ static void app_sigterm_exit_group(int signo) {
 	_exit(128 + SIGTERM);
 }
 
+/* mono_ns is this process's CLOCK_MONOTONIC, the clock the producer's own
+   timestamps are taken on. */
+static uint64_t mono_ns(void) {
+	struct timespec ts;
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+	return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* control_tid is the calling thread's id as the producer's diag spans name
+   it: gettid on Linux, pthread_threadid_np on Darwin. */
+static uint64_t control_tid(void) {
+#if defined(__linux__)
+	return (uint64_t)syscall(SYS_gettid);
+#elif defined(__APPLE__)
+	uint64_t tid = 0;
+	return pthread_threadid_np(NULL, &tid) == 0 ? tid : 0;
+#else
+	return 0;
+#endif
+}
+
+/* The args-flood scenario's launching thread: driver launches of one
+   six-parameter kernel, 2000 on, until told to stop or max are done. */
+struct flood_launcher {
+	CUfunction f;
+	unsigned max;
+	_Atomic int stop;
+	unsigned launched;
+	int fired;
+	uint64_t tid;
+};
+
+static void *flood_launch(void *arg) {
+	struct flood_launcher *l = arg;
+	l->tid = control_tid();
+	int32_t m = 1024, n = 2048, kk = 4097;
+	float alpha = 1.5f;
+	int64_t big = INT64_C(0x123456789);
+	void *ptr = NULL;
+	void *args[6] = {&m, &n, &kk, &alpha, &big, &ptr};
+	cuLaunchKernel_params launch = {0};
+	launch.f = l->f;
+	launch.kernelParams = args;
+	while (l->launched < l->max && !atomic_load(&l->stop)) {
+		uint32_t c = 2000 + l->launched++;
+		l->fired += cudaprof_test_fire_api(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, c);
+		l->fired += cudaprof_test_fire_api(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, c);
+		struct timespec ts = {0, 100 * 1000L};
+		nanosleep(&ts, NULL);
+	}
+	return NULL;
+}
+
 static unsigned arg_uint(int argc, char **argv, int index, unsigned fallback) {
 	if (index >= argc) return fallback;
 	unsigned long v = strtoul(argv[index], NULL, 10);
 	return (unsigned)v;
+}
+
+/* The launch-slots scenario's launching threads. */
+static CUfunction slot_fns[4];
+struct slot_plan { unsigned index, threads, per; };
+
+static void *slot_launcher(void *arg) {
+	const struct slot_plan *p = arg;
+	/* Newest first: the launches that share a slot then fill it oldest last,
+	   which is the order a thread holding an old correlation id produces
+	   when it is descheduled before its store. A table that let the last
+	   store win would end holding the older launch. */
+	for (unsigned i = p->per; i-- > 0;) {
+		uint32_t c = (uint32_t)(i * p->threads + p->index + 1);
+		cuLaunchKernel_params launch = {0};
+		launch.f = slot_fns[c % 4];
+		cudaprof_test_fire_api(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, c);
+		cudaprof_test_fire_api(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, c);
+	}
+	return NULL;
 }
 
 int main(int argc, char **argv) {
@@ -354,6 +453,19 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 
+	/* nvtx-injection calls the entry points NVTX calls in the library
+	   NVTX_INJECTION64_PATH names, as NVTX 3 and an older NVTX would, and
+	   reports what the stub CUPTI received. */
+	if (strcmp(scenario, "nvtx-injection") == 0) {
+		static int table;
+		int v2 = InitializeInjectionNvtx2(&table);
+		int v1 = InitializeInjectionNvtx(&table);
+		printf("{\"scenario\":\"nvtx-injection\",\"init_rc\":%d,\"init_rc_v1\":%d,\"cupti_inits\":%u,\"cupti_inits_v1\":%u,\"forwarded\":%s}\n",
+			v2, v1, cudaprof_test_nvtx_inits(2), cudaprof_test_nvtx_inits(1), cudaprof_test_nvtx_init_arg() == &table ? "true" : "false");
+		fflush(stdout);
+		return 0;
+	}
+
 	/* injection calls the entry point the CUDA driver calls in a library
 	   named by CUDA_INJECTION64_PATH, twice, as a driver initialized twice
 	   would, and then offers records. The journal must be the one the
@@ -484,6 +596,935 @@ int main(int argc, char **argv) {
 	     107  the same stub launched again, with no load
 	     108  a runtime stub launched after a load in an untracked call
 	     109  CUfunction from cuModuleGetFunction */
+	/* launch-slots T B: T threads each fire B launches whose correlations
+	   interleave across the threads (thread t takes t+1, t+1+T, ...), so the
+	   threads race on the same slots. Launch c uses one of four functions in
+	   modules 21-24, chosen by c%4, which is what lets the consumer check that
+	   a kernel record joined the module of its own launch and not of a
+	   neighbour that shared its slot. Every record is offered after every
+	   launch, the worst lag a run can have. Each thread launches newest
+	   first; see slot_launcher. */
+	if (strcmp(scenario, "launch-slots") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API };
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		struct slot_plan *plans;
+		unsigned t_count = arg_uint(argc, argv, 2, 4), per = arg_uint(argc, argv, 3, 1024);
+		for (uint32_t m = 0; m < 4; m++) {
+			CUmodule mod = (CUmodule)(uintptr_t)(0x6000 + m);
+			cuModuleLoad_params ml = {&mod, "m.cubin"};
+			cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, CUPTI_API_ENTER, &ml, 0);
+			cudaprof_test_load_module(21 + m, image, sizeof image);
+			cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, CUPTI_API_EXIT, &ml, 0);
+			slot_fns[m] = (CUfunction)(uintptr_t)(0x3400 + m);
+			cuModuleGetFunction_params mg = {&slot_fns[m], mod, "k"};
+			cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction, CUPTI_API_ENTER, &mg, 0);
+			cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction, CUPTI_API_EXIT, &mg, 0);
+		}
+		plans = calloc(t_count, sizeof *plans);
+		pthread_t *ids = calloc(t_count, sizeof *ids);
+		if (plans == NULL || ids == NULL) return 2;
+		for (unsigned t = 0; t < t_count; t++) {
+			plans[t] = (struct slot_plan){t, t_count, per};
+			if (pthread_create(&ids[t], NULL, slot_launcher, &plans[t]) != 0) return 2;
+		}
+		for (unsigned t = 0; t < t_count; t++) pthread_join(ids[t], NULL);
+		int offered = cudaprof_test_offer_kernels(1, t_count * per);
+		printf("{\"scenario\":\"launch-slots\",\"offered\":%d}\n", offered);
+		fflush(stdout);
+		free(plans);
+		free(ids);
+		return 0;
+	}
+	/* buffer-pool H K: hold H buffers, as CUPTI does while its contexts fill
+	   them, then offer K kernels while they are held, release them, and
+	   offer K kernels again. pool_exhausted counts every request the pool
+	   refused, as this side saw it. */
+	if (strcmp(scenario, "buffer-pool") == 0) {
+		unsigned hold = arg_uint(argc, argv, 2, 0), k = arg_uint(argc, argv, 3, 0);
+		int granted = cudaprof_test_hold_buffers(hold);
+		int during = cudaprof_test_offer_kernels(1, k);
+		cudaprof_test_release_held();
+		int after = cudaprof_test_offer_kernels(k + 1, k);
+		long refused = (long)hold - granted + (during == 0 && k > 0);
+		printf("{\"scenario\":\"buffer-pool\",\"offered\":%d,\"pool_exhausted\":%ld}\n", during + after, refused);
+		fflush(stdout);
+		return 0;
+	}
+	/* api-records R D P: call every runtime cbid below R and every driver cbid
+	   below D, cbid c 1 + c%3 times, with a pause of P ms between the two
+	   domains so a window can fall between them. The consumer holds which
+	   cbids are referenced; the harness only offers. */
+	if (strcmp(scenario, "api-records") == 0) {
+		unsigned r = arg_uint(argc, argv, 2, 0), d = arg_uint(argc, argv, 3, 0), pause_ms = arg_uint(argc, argv, 4, 0);
+		int runtime = cudaprof_test_offer_api_calls(0, 0, r);
+		struct timespec ts = {pause_ms / 1000, (long)(pause_ms % 1000) * 1000000L};
+		if (pause_ms) nanosleep(&ts, NULL);
+		int driver = cudaprof_test_offer_api_calls(1, 0, d);
+		printf("{\"scenario\":\"api-records\",\"offered\":%d}\n", runtime + driver);
+		fflush(stdout);
+		return 0;
+	}
+	/* windows A B: offer A kernels, report, and wait for one byte on stdin,
+	   so the consumer can read the journal of a process it knows is still
+	   running. Then stay idle for 5 windows' worth of time and offer B more. */
+	if (strcmp(scenario, "windows") == 0) {
+		unsigned a = arg_uint(argc, argv, 2, 64), b = arg_uint(argc, argv, 3, 64), idle_ms = arg_uint(argc, argv, 4, 200);
+		int first = cudaprof_test_offer_kernels(1, a);
+		printf("{\"scenario\":\"windows\",\"offered\":%d}\n", first);
+		fflush(stdout);
+		char go;
+		if (read(0, &go, 1) != 1) return 2;
+		struct timespec ts = {idle_ms / 1000, (long)(idle_ms % 1000) * 1000000L};
+		nanosleep(&ts, NULL);
+		int second = cudaprof_test_offer_kernels(a + 1, b);
+		printf("{\"scenario\":\"windows\",\"offered\":%d}\n", first + second);
+		fflush(stdout);
+		return 0;
+	}
+	/* module-resolve drives the handles the load chain never binds, which the
+	   producer resolves through the driver once per handle. The correlation
+	   id names the case; the Go test holds the module each must carry.
+
+	     201  runtime stub whose module loads inside its first launch
+	     202  another stub of that module, launched after the load
+	     203  a third, through cudaLaunchKernelExC
+	     204  202's stub again
+	     205  201's stub again
+	     206  a stub whose module loaded outside any launch
+	     207  206's stub again
+	     208  CUfunction of a tracked module, found without cuModuleGetFunction
+	     209  CUkernel of a tracked library, found without cuLibraryGetKernel
+	     210  a handle the driver does not know
+	     211  cudaLaunchKernel of a CUkernel of 209's library, as nvcc 13
+	          compiles <<<>>>
+	     212  cuLaunchKernel of that CUkernel
+	     213  cuLaunchKernel of a host stub, which the driver cannot place
+	     214  cudaLaunchKernel of that stub
+	     215  cudaLaunchKernel of a handle that is neither a stub nor a
+	          CUkernel
+
+	   The stubs are addresses inside this program, as a runtime's are, so the
+	   producer can find the runtime they belong to; the CUkernels lie outside
+	   every loaded object, as the driver's do. */
+	if (strcmp(scenario, "module-resolve") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
+		static const char image[16] = "\x7f" "ELF-test-cubin";
+		static const char stubs[5] = {0};
+		const void *plain = &stubs[0], *smem = &stubs[1], *cluster = &stubs[2], *eager = &stubs[3], *misused = &stubs[4];
+		const void *mod = (const void *)(uintptr_t)0x6500, *eager_mod = (const void *)(uintptr_t)0x6510;
+		const void *fns[4] = {(const void *)(uintptr_t)0x3500, (const void *)(uintptr_t)0x3501, (const void *)(uintptr_t)0x3502, (const void *)(uintptr_t)0x3510};
+		const void *stub_of[4] = {plain, smem, cluster, eager};
+		for (int i = 0; i < 4; i++) {
+			cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, stub_of[i], fns[i]);
+			cudaprof_test_map_code(CUDAPROF_TEST_CODE_FUNCTION, fns[i], i < 3 ? mod : eager_mod);
+		}
+		int fired = 0;
+		cudaLaunchKernel_v7000_params rt = {0};
+		cudaLaunchKernelExC_v11060_params rtex = {0};
+
+		rt.func = plain;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 201);
+		fired += cudaprof_test_load_module(22, image, sizeof image);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 201);
+		rt.func = smem;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 202);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 202);
+		rtex.func = cluster;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_ENTER, &rtex, 203);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_EXIT, &rtex, 203);
+		rt.func = smem;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 204);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 204);
+		rt.func = plain;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 205);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 205);
+
+		/* An eager load: no launch is on the stack. */
+		fired += cudaprof_test_load_module(23, image, sizeof image);
+		rt.func = eager;
+		for (uint32_t c = 206; c <= 207; c++) {
+			fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, c);
+			fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, c);
+		}
+
+		/* The driver: images loaded through tracked calls, code found by
+		   calls the producer does not follow. */
+		CUmodule m = (CUmodule)(uintptr_t)0x6600;
+		cuModuleLoad_params ml = {&m, "m.cubin"};
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, CUPTI_API_ENTER, &ml, 11);
+		fired += cudaprof_test_load_module(24, image, sizeof image);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, CUPTI_API_EXIT, &ml, 11);
+		CUfunction f = (CUfunction)(uintptr_t)0x3600;
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_FUNCTION, f, m);
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 208);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 208);
+
+		CUlibrary lib = (CUlibrary)(uintptr_t)0x1600;
+		cuLibraryLoadData_params load = {0};
+		load.library = &lib;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData, CUPTI_API_ENTER, &load, 12);
+		fired += cudaprof_test_load_module(25, image, sizeof image);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLibraryLoadData, CUPTI_API_EXIT, &load, 12);
+		CUkernel k = (CUkernel)(uintptr_t)0x2600;
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_KERNEL, k, lib);
+		cuLaunchKernelEx_params ex = {0};
+		ex.f = (CUfunction)k;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 209);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 209);
+
+		launch.f = (CUfunction)(uintptr_t)0x3700;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 210);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 210);
+
+		/* A runtime launch of a CUkernel, then a driver launch of it. */
+		CUkernel rk = (CUkernel)(uintptr_t)0x2610;
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_KERNEL, rk, lib);
+		rt.func = rk;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 211);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 211);
+		launch.f = (CUfunction)rk;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 212);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 212);
+
+		/* A driver launch of a stub fails to place it; the runtime launch
+		   of the same stub must still be asked. */
+		const void *misused_fn = (const void *)(uintptr_t)0x3503;
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, misused, misused_fn);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_FUNCTION, misused_fn, mod);
+		launch.f = (CUfunction)(uintptr_t)misused;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 213);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 213);
+		rt.func = misused;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 214);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 214);
+
+		rt.func = (const void *)(uintptr_t)0x3800;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 215);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 215);
+
+		int offered = 0;
+		for (uint32_t c = 201; c <= 215; c++) offered += cudaprof_test_offer_kernel(c);
+		printf("{\"scenario\":\"module-resolve\",\"offered\":%d,\"fired\":%d,\"resolver_calls\":%u}\n", offered, fired, cudaprof_test_resolver_calls());
+		fflush(stdout);
+		return 0;
+	}
+	/* args launches kernels with known arguments down every path the
+	   producer copies them from. The correlation id names the case; the Go
+	   test holds what each must decode to.
+
+	     301  cuLaunchKernel, kernelParams
+	     302  cuLaunchKernel, extra
+	     303  cuLaunchKernelEx of a CUkernel, kernelParams
+	     304  cuLaunchKernelEx, extra
+	     305  cuLaunchCooperativeKernel, kernelParams
+	     306  cudaLaunchKernel, with the runtime's own driver launch inside it
+	     307  cudaLaunchKernelExC
+	     308  cudaLaunchCooperativeKernel
+	     309  a runtime stub the runtime cannot resolve
+	     310  a function the driver will not describe
+	     311  kernelParams with a NULL entry
+	     312  a parameter past the per-launch bound
+	     313  an extra buffer longer than the per-launch bound
+	     314  extra with a buffer pointer and no size
+	     315  a kernel that takes no parameters
+	     316  a parameter size the driver reports past any launch
+	     317  cudaLaunchKernel of a CUkernel, as nvcc 13 compiles <<<>>>
+	     318  cuLaunchKernel of that CUkernel
+	     319  cuLaunchKernel of a host stub, which the driver will not describe
+	     320  cudaLaunchKernel of that stub
+	     321  cudaLaunchKernel of a handle that is neither a stub nor a CUkernel
+
+	   The six-parameter kernel takes M, N and K as int32, a float, an int64
+	   above 2^32 and a pointer, laid out as the device sees them. The pointer
+	   points at bytes the producer must never copy; the harness prints its
+	   value, which is what the producer must copy instead. */
+	if (strcmp(scenario, "args") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
+		static const char stubs[3] = {0};
+		const void *stub = &stubs[0], *lost = &stubs[1], *misused = &stubs[2];
+		CUfunction f = (CUfunction)(uintptr_t)0x4100, refused = (CUfunction)(uintptr_t)0x4200;
+		CUfunction wide = (CUfunction)(uintptr_t)0x4300, none = (CUfunction)(uintptr_t)0x4400;
+		CUfunction stub_fn = (CUfunction)(uintptr_t)0x4500;
+		CUkernel k = (CUkernel)(uintptr_t)0x2700;
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		cudaprof_test_map_params(f, 6, offsets, sizes);
+		cudaprof_test_map_params(k, 6, offsets, sizes);
+		cudaprof_test_map_params(stub_fn, 6, offsets, sizes);
+		static const size_t wide_offsets[2] = {0, 8}, wide_sizes[2] = {4, 8192};
+		cudaprof_test_map_params(wide, 2, wide_offsets, wide_sizes);
+		cudaprof_test_map_params(none, 0, NULL, NULL);
+		/* The driver reports a second parameter larger than any launch can
+		   carry: its size is not one the agent can believe. */
+		CUfunction odd = (CUfunction)(uintptr_t)0x4600;
+		static const size_t odd_offsets[3] = {0, 8, 40008}, odd_sizes[3] = {4, 40000, 4};
+		cudaprof_test_map_params(odd, 3, odd_offsets, odd_sizes);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, stub, stub_fn);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_KERNEL, k, (const void *)(uintptr_t)0x1700);
+
+		static unsigned char pointee[16];
+		memset(pointee, 0xee, sizeof pointee);
+		int32_t m = 1024, n = 2048, kk = 4097;
+		float alpha = 1.5f;
+		int64_t big = INT64_C(0x123456789);
+		void *ptr = pointee;
+		void *args[6] = {&m, &n, &kk, &alpha, &big, &ptr};
+		unsigned char image[32];
+		memset(image, 0, sizeof image);
+		memcpy(image + 0, &m, 4);
+		memcpy(image + 4, &n, 4);
+		memcpy(image + 8, &kk, 4);
+		memcpy(image + 12, &alpha, 4);
+		memcpy(image + 16, &big, 8);
+		memcpy(image + 24, &ptr, 8);
+		size_t image_size = sizeof image;
+		void *extra[] = {CU_LAUNCH_PARAM_BUFFER_POINTER, image, CU_LAUNCH_PARAM_BUFFER_SIZE, &image_size, CU_LAUNCH_PARAM_END};
+
+		int fired = 0;
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		launch.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 301);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 301);
+		launch.kernelParams = NULL;
+		launch.extra = extra;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 302);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 302);
+
+		cuLaunchKernelEx_params ex = {0};
+		ex.f = (CUfunction)k;
+		ex.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 303);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 303);
+		ex.f = f;
+		ex.kernelParams = NULL;
+		ex.extra = extra;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 304);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 304);
+
+		cuLaunchCooperativeKernel_params coop = {0};
+		coop.f = f;
+		coop.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel, CUPTI_API_ENTER, &coop, 305);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel, CUPTI_API_EXIT, &coop, 305);
+
+		cudaLaunchKernel_v7000_params rt = {0};
+		rt.func = stub;
+		rt.args = args;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 306);
+		launch.f = stub_fn;
+		launch.kernelParams = args;
+		launch.extra = NULL;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 306);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 306);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 306);
+		cudaLaunchKernelExC_v11060_params rtex = {0};
+		rtex.func = stub;
+		rtex.args = args;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_ENTER, &rtex, 307);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_EXIT, &rtex, 307);
+		cudaLaunchCooperativeKernel_v9000_params rtcoop = {0};
+		rtcoop.func = stub;
+		rtcoop.args = args;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000, CUPTI_API_ENTER, &rtcoop, 308);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000, CUPTI_API_EXIT, &rtcoop, 308);
+		rt.func = lost;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 309);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 309);
+
+		launch.f = refused;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 310);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 310);
+		void *holed[6] = {&m, &n, &kk, NULL, &big, &ptr};
+		launch.f = f;
+		launch.kernelParams = holed;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 311);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 311);
+		static unsigned char huge[8192];
+		memset(huge, 0x5a, sizeof huge);
+		void *wide_args[2] = {&m, huge};
+		launch.f = wide;
+		launch.kernelParams = wide_args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 312);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 312);
+		static unsigned char long_buffer[6000];
+		for (size_t i = 0; i < sizeof long_buffer; i++) long_buffer[i] = (unsigned char)(i * 7);
+		size_t long_size = sizeof long_buffer;
+		void *long_extra[] = {CU_LAUNCH_PARAM_BUFFER_POINTER, long_buffer, CU_LAUNCH_PARAM_BUFFER_SIZE, &long_size, CU_LAUNCH_PARAM_END};
+		launch.f = f;
+		launch.kernelParams = NULL;
+		launch.extra = long_extra;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 313);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 313);
+		void *bad_extra[] = {CU_LAUNCH_PARAM_BUFFER_POINTER, image, CU_LAUNCH_PARAM_END};
+		launch.extra = bad_extra;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 314);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 314);
+		launch.f = none;
+		launch.extra = NULL;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 315);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 315);
+		launch.f = odd;
+		launch.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 316);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 316);
+
+		/* A CUkernel lies outside every loaded object, as the driver's do. */
+		CUkernel rk = (CUkernel)(uintptr_t)0x2710;
+		cudaprof_test_map_params(rk, 6, offsets, sizes);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_KERNEL, rk, (const void *)(uintptr_t)0x1700);
+		rt.func = rk;
+		rt.args = args;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 317);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 317);
+		launch.f = (CUfunction)rk;
+		launch.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 318);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 318);
+		/* The driver cannot describe a stub; the runtime launch of the
+		   same stub must still be asked. */
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, misused, stub_fn);
+		launch.f = (CUfunction)(uintptr_t)misused;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 319);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 319);
+		rt.func = misused;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 320);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 320);
+		rt.func = (const void *)(uintptr_t)0x2720;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 321);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 321);
+
+		int offered = 0;
+		for (uint32_t c = 301; c <= 321; c++) offered += cudaprof_test_offer_kernel(c);
+		printf("{\"scenario\":\"args\",\"offered\":%d,\"fired\":%d,\"param_info_calls\":%u,\"pointer\":%llu}\n",
+			offered, fired, cudaprof_test_param_info_calls(), (unsigned long long)(uintptr_t)ptr);
+		fflush(stdout);
+		return 0;
+	}
+	/* args-capture launches into streams the fake cuStreamIsCapturing says
+	   are capturing, or not, and offers a kernel record only for 401: a
+	   launch into a capturing stream runs nothing.
+
+	     401  cuLaunchKernel, a stream not capturing, with its kernel
+	     402  cuLaunchKernel, a capturing stream
+	     403  cudaLaunchKernel of a resolved stub, the capturing stream
+	     404  cuLaunchKernel, a stream whose query fails with 400
+	     405  cuLaunchKernel_ptsz on NULL, the per-thread stream, capturing
+	     406  cuLaunchKernel on NULL, the legacy stream, which the fake says
+	          is capturing: the agent must not ask
+	     407  cuLaunchKernel, the stream not capturing, no kernel record
+	     408  cuLaunchKernelEx, a stream whose capture was invalidated
+	     409  cudaLaunchKernelExC of an unresolved stub on the capturing
+	          stream, recorded through its nested cuLaunchKernelEx */
+	/* api-callbacks makes three calls, each outside every callback the
+	   agent enables for its other switches:
+
+	     601  cudaGetDevice, with an activity API record of its own
+	     602  cuCtxGetCurrent, with none
+	     603  cuLaunchKernel into a capturing stream; with argument capture
+	          on, the agent asks cuStreamIsCapturing (9001), whose
+	          callbacks and activity API record are the agent's own
+
+	   and prints what the agent enabled. */
+	if (strcmp(scenario, "api-callbacks") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
+		int fired = 0;
+		fired += cudaprof_test_fire_named(R, CUPTI_RUNTIME_TRACE_CBID_cudaGetDevice_v3020, "cudaGetDevice_v3020", 601, 0);
+		fired += cudaprof_test_fire_named(D, CUPTI_DRIVER_TRACE_CBID_cuCtxGetCurrent, "cuCtxGetCurrent", 602, 201);
+
+		CUfunction f = (CUfunction)(uintptr_t)0x4100;
+		static const size_t offsets[1] = {0}, sizes[1] = {4};
+		cudaprof_test_map_params(f, 1, offsets, sizes);
+		CUstream capturing = (CUstream)(uintptr_t)0x5200;
+		cudaprof_test_set_capturing(capturing, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+		int32_t m = 7;
+		void *args[1] = {&m};
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		launch.hStream = capturing;
+		launch.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 603);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 603);
+
+		int offered = cudaprof_test_offer_api(0, CUPTI_RUNTIME_TRACE_CBID_cudaGetDevice_v3020, 601);
+		offered += cudaprof_test_offer_api(1, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, 603);
+		offered += cudaprof_test_offer_api(1, CUPTI_DRIVER_TRACE_CBID_cuStreamIsCapturing, 9001);
+		offered += cudaprof_test_offer_kernel(603);
+		char enabled[4096];
+		if (cudaprof_test_enabled_set(enabled, sizeof enabled) != 0) snprintf(enabled, sizeof enabled, "null");
+		printf("{\"scenario\":\"api-callbacks\",\"offered\":%d,\"fired\":%d,\"capture_queries\":%u,\"enabled\":%s}\n",
+			offered, fired, cudaprof_test_capture_queries(), enabled);
+		fflush(stdout);
+		return 0;
+	}
+	/* api-callbacks-flood holds the drain and makes argv[2] cudaGetDevice
+	   calls, more than the ring holds. */
+	if (strcmp(scenario, "api-callbacks-flood") == 0) {
+		unsigned calls = arg_uint(argc, argv, 2, 4096);
+		int fired = 0;
+		cudaprof_test_hold_drain(1);
+		for (unsigned i = 0; i < calls; i++)
+			fired += cudaprof_test_fire_named(CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGetDevice_v3020, "cudaGetDevice_v3020", 1000 + i, 0);
+		cudaprof_test_hold_drain(0);
+		printf("{\"scenario\":\"api-callbacks-flood\",\"fired\":%d}\n", fired);
+		fflush(stdout);
+		return 0;
+	}
+	if (strcmp(scenario, "args-capture") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
+		static const char stubs[2] = {0};
+		const void *stub = &stubs[0], *lost = &stubs[1];
+		CUfunction f = (CUfunction)(uintptr_t)0x4100, stub_fn = (CUfunction)(uintptr_t)0x4500;
+		static const size_t offsets[1] = {0}, sizes[1] = {4};
+		cudaprof_test_map_params(f, 1, offsets, sizes);
+		cudaprof_test_map_params(stub_fn, 1, offsets, sizes);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, stub, stub_fn);
+		CUstream idle = (CUstream)(uintptr_t)0x5100, capturing = (CUstream)(uintptr_t)0x5200;
+		CUstream failing = (CUstream)(uintptr_t)0x5300, invalidated = (CUstream)(uintptr_t)0x5400;
+		cudaprof_test_set_capturing(idle, CU_STREAM_CAPTURE_STATUS_NONE, 0);
+		cudaprof_test_set_capturing(capturing, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+		cudaprof_test_set_capturing(failing, CU_STREAM_CAPTURE_STATUS_ACTIVE, 400);
+		cudaprof_test_set_capturing(invalidated, CU_STREAM_CAPTURE_STATUS_INVALIDATED, 0);
+		cudaprof_test_set_capturing(CU_STREAM_PER_THREAD, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+		cudaprof_test_set_capturing(CU_STREAM_LEGACY, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+
+		int32_t m = 7;
+		void *args[1] = {&m};
+		int fired = 0;
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		launch.kernelParams = args;
+		static const struct { uint32_t correlation; CUstream stream; unsigned cbid; } driver[] = {
+			{401, (CUstream)(uintptr_t)0x5100, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{402, (CUstream)(uintptr_t)0x5200, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{404, (CUstream)(uintptr_t)0x5300, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{405, NULL, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+			{406, NULL, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+			{407, (CUstream)(uintptr_t)0x5100, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+		};
+		for (size_t i = 0; i < sizeof driver / sizeof driver[0]; i++) {
+			launch.hStream = driver[i].stream;
+			fired += cudaprof_test_fire_api(D, driver[i].cbid, CUPTI_API_ENTER, &launch, driver[i].correlation);
+			fired += cudaprof_test_fire_api(D, driver[i].cbid, CUPTI_API_EXIT, &launch, driver[i].correlation);
+		}
+
+		cudaLaunchKernel_v7000_params rt = {0};
+		rt.func = stub;
+		rt.args = args;
+		rt.stream = capturing;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_ENTER, &rt, 403);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000, CUPTI_API_EXIT, &rt, 403);
+
+		CUlaunchConfig config = {0};
+		config.hStream = invalidated;
+		cuLaunchKernelEx_params ex = {0};
+		ex.config = &config;
+		ex.f = f;
+		ex.kernelParams = args;
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 408);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 408);
+
+		cudaLaunchConfig_t rtconfig = {0};
+		rtconfig.stream = capturing;
+		cudaLaunchKernelExC_v11060_params rtex = {0};
+		rtex.config = &rtconfig;
+		rtex.func = lost;
+		rtex.args = args;
+		CUlaunchConfig nested = {0};
+		nested.hStream = capturing;
+		ex.config = &nested;
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_ENTER, &rtex, 409);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, 409);
+		fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, 409);
+		fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_EXIT, &rtex, 409);
+
+		int offered = cudaprof_test_offer_kernel(401);
+		printf("{\"scenario\":\"args-capture\",\"offered\":%d,\"fired\":%d,\"capture_queries\":%u,\"legacy_queried\":%d,\"idle_queried\":%d}\n",
+			offered, fired, cudaprof_test_capture_queries(), cudaprof_test_capture_queried(CU_STREAM_LEGACY), cudaprof_test_capture_queried(idle));
+		fflush(stdout);
+		return 0;
+	}
+	/* args-nested launches through the runtime as cuBLASLt does: a static
+	   runtime's cudaLaunchKernelExC of a stub no cudaGetFuncBySymbol can
+	   resolve, inside which the runtime calls cuLaunchKernelEx with the
+	   CUfunction it resolved itself.
+
+	     401  the nested launch's callback has the runtime launch's id
+	     402  the nested launch's callback has an id of its own, 9402
+	     403  the driver will not describe the nested CUfunction
+	     404  a stub the agent resolves: recorded at the runtime launch
+	     405  no nested driver launch
+	     406  two nested driver launches */
+	if (strcmp(scenario, "args-nested") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
+		static const char stubs[2] = {0};
+		const void *stub = &stubs[0], *lost = &stubs[1];
+		CUfunction f = (CUfunction)(uintptr_t)0x4100, refused = (CUfunction)(uintptr_t)0x4200;
+		CUfunction stub_fn = (CUfunction)(uintptr_t)0x4500;
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		cudaprof_test_map_params(f, 6, offsets, sizes);
+		cudaprof_test_map_params(stub_fn, 6, offsets, sizes);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_STUB, stub, stub_fn);
+
+		static unsigned char pointee[16];
+		memset(pointee, 0xee, sizeof pointee);
+		int32_t m = 1024, n = 2048, kk = 4097;
+		float alpha = 1.5f;
+		int64_t big = INT64_C(0x123456789);
+		void *ptr = pointee;
+		void *args[6] = {&m, &n, &kk, &alpha, &big, &ptr};
+
+		struct { uint32_t correlation, nested; const void *func; CUfunction f; int launches; } cases[] = {
+			{401, 401, lost, f, 1},
+			{402, 9402, lost, f, 1},
+			{403, 403, lost, refused, 1},
+			{404, 404, stub, stub_fn, 1},
+			{405, 405, lost, f, 0},
+			{406, 406, lost, f, 2},
+		};
+		int fired = 0;
+		for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+			cudaLaunchKernelExC_v11060_params rt = {0};
+			rt.func = cases[i].func;
+			rt.args = args;
+			cuLaunchKernelEx_params ex = {0};
+			ex.f = cases[i].f;
+			ex.kernelParams = args;
+			fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_ENTER, &rt, cases[i].correlation);
+			for (int j = 0; j < cases[i].launches; j++) {
+				fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_ENTER, &ex, cases[i].nested);
+				fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_API_EXIT, &ex, cases[i].nested);
+			}
+			fired += cudaprof_test_fire_api(R, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060, CUPTI_API_EXIT, &rt, cases[i].correlation);
+		}
+		int offered = 0;
+		for (uint32_t c = 401; c <= 406; c++) offered += cudaprof_test_offer_kernel(c);
+		printf("{\"scenario\":\"args-nested\",\"offered\":%d,\"fired\":%d,\"param_info_calls\":%u,\"pointer\":%llu}\n",
+			offered, fired, cudaprof_test_param_info_calls(), (unsigned long long)(uintptr_t)ptr);
+		fflush(stdout);
+		return 0;
+	}
+	/* graph-args instantiates and replays graphs whose kernel nodes take
+	   the six-parameter kernel, M = 100 times the node's number at
+	   instantiation, and updates them between replays. Ids and handles are
+	   equal in the stub; executable node Xi was cloned from template node
+	   Ti. The correlations:
+
+	     10      cuGraphInstantiateWithFlags of E1: kernel nodes X1-X3 and
+	             a memcpy node
+	     11, 12  replays of E1
+	     13      cuGraphExecKernelNodeSetParams of T1, M = 111
+	     14      replay
+	     15      cudaGraphExecKernelNodeSetParams of T2, M = 222, by its
+	             nested cuGraphExecKernelNodeSetParams_v2 (16)
+	     17      replay
+	     18      cudaGraphExecKernelNodeSetParams of T3, a CUkernel, M = 333,
+	             with no nested driver call
+	     19      replay
+	     20      cuGraphExecUpdate of E1
+	     21      replay
+	     22      cuGraphExecNodeSetParams of T1, M = 444
+	     23      replay
+	     24      cuGraphExecKernelNodeSetParams of a node E1 does not have
+	     25      cudaGraphExecNodeSetParams of T2, with no nested driver call
+	     26      replay
+	     30      cuGraphInstantiateWithParams of E2: X4, device-updatable,
+	             and X6, whose parameters the driver will not return
+	     31      replay of E2, with a node no instantiation cloned, X77
+	     40      cudaGraphInstantiateWithFlags of E3 for device launch, by
+	             its nested cuGraphInstantiateWithFlags (41): X5
+	     42      replay of E3
+	     43      cudaGraphExecDestroy of E3, by cuGraphExecDestroy (44)
+	     45      cuGraphExecKernelNodeSetParams of T5, now of no graph
+
+	   Every graph-related callback reports whether the agent had it
+	   enabled; the harness counts those in fired. */
+	if (strcmp(scenario, "graph-args") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API, ENTER = CUPTI_API_ENTER, EXIT = CUPTI_API_EXIT };
+		CUfunction f = (CUfunction)(uintptr_t)0x4100;
+		CUkernel k = (CUkernel)(uintptr_t)0x2700;
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		cudaprof_test_map_params(f, 6, offsets, sizes);
+		cudaprof_test_map_params(k, 6, offsets, sizes);
+		cudaprof_test_map_code(CUDAPROF_TEST_CODE_KERNEL, k, (const void *)(uintptr_t)0x1700);
+#define NODE(n) ((CUgraphNode)(uintptr_t)(0x8100 + (n)))
+#define TMPL(n) ((CUgraphNode)(uintptr_t)(0x7100 + (n)))
+		CUgraphExec e1 = (CUgraphExec)(uintptr_t)0xe1, e2 = (CUgraphExec)(uintptr_t)0xe2, e3 = (CUgraphExec)(uintptr_t)0xe3;
+		CUgraph graph = (CUgraph)(uintptr_t)0x51;
+
+		static unsigned char pointee[16];
+		memset(pointee, 0xee, sizeof pointee);
+		static int32_t ms[8];
+		int32_t n = 2048, kk = 4097;
+		float alpha = 1.5f;
+		int64_t big = INT64_C(0x123456789);
+		void *ptr = pointee;
+		static void *args[8][6];
+		for (int i = 0; i < 8; i++) {
+			ms[i] = 100 * i;
+			args[i][0] = &ms[i];
+			args[i][1] = &n;
+			args[i][2] = &kk;
+			args[i][3] = &alpha;
+			args[i][4] = &big;
+			args[i][5] = &ptr;
+		}
+		for (int i = 1; i <= 6; i++) {
+			CUDA_KERNEL_NODE_PARAMS_v2 p = {0};
+			p.gridDimX = (unsigned)i;
+			p.gridDimY = p.gridDimZ = 1;
+			p.blockDimX = 128;
+			p.blockDimY = p.blockDimZ = 1;
+			p.sharedMemBytes = 16u * (unsigned)i;
+			p.kernelParams = args[i];
+			if (i == 3) p.kern = k; else p.func = f;
+			cudaprof_test_map_node(TMPL(i), &p, i == 4, i == 6 ? 400 : 0);
+		}
+		int fired = 0, clones = 0, kernels = 0;
+
+		cuGraphInstantiateWithFlags_params inst1 = {&e1, graph, 0};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags, ENTER, &inst1, 10, 0);
+		for (int i = 1; i <= 3; i++) clones += cudaprof_test_clone(e1, NODE(i), TMPL(i), CU_GRAPH_NODE_TYPE_KERNEL);
+		clones += cudaprof_test_clone(e1, NODE(9), TMPL(9), CU_GRAPH_NODE_TYPE_MEMCPY);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags, EXIT, &inst1, 10, 0);
+#define REPLAY(c) for (int i = 1; i <= 3; i++) kernels += cudaprof_test_offer_graph_kernel((c), 0x51, 0x8100 + i)
+		REPLAY(11);
+		REPLAY(12);
+
+		int32_t m111 = 111, m222 = 222, m333 = 333, m444 = 444;
+		void *a111[6] = {&m111, &n, &kk, &alpha, &big, &ptr}, *a222[6] = {&m222, &n, &kk, &alpha, &big, &ptr};
+		void *a333[6] = {&m333, &n, &kk, &alpha, &big, &ptr}, *a444[6] = {&m444, &n, &kk, &alpha, &big, &ptr};
+		CUDA_KERNEL_NODE_PARAMS_v1 v1 = {f, 7, 1, 1, 64, 1, 1, 0, a111, NULL};
+		cuGraphExecKernelNodeSetParams_params set1 = {e1, TMPL(1), &v1};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, ENTER, &set1, 13, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, EXIT, &set1, 13, 0);
+		REPLAY(14);
+
+		struct cudaKernelNodeParams rt2 = {(void *)f, {2, 1, 1}, {128, 1, 1}, 32, a222, NULL};
+		cudaGraphExecKernelNodeSetParams_v10010_params rset2 = {e1, TMPL(2), &rt2};
+		CUDA_KERNEL_NODE_PARAMS v2 = {0};
+		v2.func = f;
+		v2.gridDimX = 2; v2.gridDimY = v2.gridDimZ = 1;
+		v2.blockDimX = 128; v2.blockDimY = v2.blockDimZ = 1;
+		v2.sharedMemBytes = 32;
+		v2.kernelParams = a222;
+		cuGraphExecKernelNodeSetParams_v2_params set2 = {e1, TMPL(2), &v2};
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, ENTER, &rset2, 15, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2, ENTER, &set2, 16, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2, EXIT, &set2, 16, 0);
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, EXIT, &rset2, 15, 0);
+		REPLAY(17);
+
+		struct cudaKernelNodeParams rt3 = {(void *)k, {3, 1, 1}, {128, 1, 1}, 48, a333, NULL};
+		cudaGraphExecKernelNodeSetParams_v10010_params rset3 = {e1, TMPL(3), &rt3};
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, ENTER, &rset3, 18, 0);
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, EXIT, &rset3, 18, 0);
+		REPLAY(19);
+
+		CUgraphExecUpdateResult result = 0;
+		cuGraphExecUpdate_params update = {e1, graph, NULL, &result};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate, ENTER, &update, 20, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate, EXIT, &update, 20, 0);
+		REPLAY(21);
+
+		CUgraphNodeParams np;
+		memset(&np, 0, sizeof np);
+		np.type = CU_GRAPH_NODE_TYPE_KERNEL;
+		np.kernel.func = f;
+		np.kernel.gridDimX = 4; np.kernel.gridDimY = np.kernel.gridDimZ = 1;
+		np.kernel.blockDimX = 256; np.kernel.blockDimY = np.kernel.blockDimZ = 1;
+		np.kernel.kernelParams = a444;
+		cuGraphExecNodeSetParams_params nset = {e1, TMPL(1), &np};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams, ENTER, &nset, 22, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams, EXIT, &nset, 22, 0);
+		REPLAY(23);
+
+		cuGraphExecKernelNodeSetParams_params stray = {e1, TMPL(77), &v1};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, ENTER, &stray, 24, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, EXIT, &stray, 24, 0);
+		cudaGraphExecNodeSetParams_v12020_params rnset = {e1, TMPL(2), NULL};
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020, ENTER, &rnset, 25, 0);
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020, EXIT, &rnset, 25, 0);
+		REPLAY(26);
+
+		CUDA_GRAPH_INSTANTIATE_PARAMS ip = {0};
+		cuGraphInstantiateWithParams_params inst2 = {&e2, graph, &ip};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams, ENTER, &inst2, 30, 0);
+		clones += cudaprof_test_clone(e2, NODE(4), TMPL(4), CU_GRAPH_NODE_TYPE_KERNEL);
+		clones += cudaprof_test_clone(e2, NODE(6), TMPL(6), CU_GRAPH_NODE_TYPE_KERNEL);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams, EXIT, &inst2, 30, 0);
+		kernels += cudaprof_test_offer_graph_kernel(31, 0x52, 0x8104);
+		kernels += cudaprof_test_offer_graph_kernel(31, 0x52, 0x8106);
+		kernels += cudaprof_test_offer_graph_kernel(31, 0x52, 0x8100 + 77);
+
+		cudaGraphInstantiateWithFlags_v11040_params rinst3 = {&e3, graph, CUDA_GRAPH_INSTANTIATE_FLAG_DEVICE_LAUNCH};
+		cuGraphInstantiateWithFlags_params inst3 = {&e3, graph, CUDA_GRAPH_INSTANTIATE_FLAG_DEVICE_LAUNCH};
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040, ENTER, &rinst3, 40, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags, ENTER, &inst3, 41, 0);
+		clones += cudaprof_test_clone(e3, NODE(5), TMPL(5), CU_GRAPH_NODE_TYPE_KERNEL);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags, EXIT, &inst3, 41, 0);
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040, EXIT, &rinst3, 40, 0);
+		kernels += cudaprof_test_offer_graph_kernel(42, 0x53, 0x8105);
+		cudaGraphExecDestroy_v10000_params rdestroy = {e3};
+		cuGraphExecDestroy_params destroy = {e3};
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000, ENTER, &rdestroy, 43, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecDestroy, ENTER, &destroy, 44, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecDestroy, EXIT, &destroy, 44, 0);
+		fired += cudaprof_test_fire_api_result(R, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000, EXIT, &rdestroy, 43, 0);
+		cuGraphExecKernelNodeSetParams_params gone = {e3, TMPL(5), &v1};
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, ENTER, &gone, 45, 0);
+		fired += cudaprof_test_fire_api_result(D, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, EXIT, &gone, 45, 0);
+#undef REPLAY
+#undef NODE
+#undef TMPL
+		printf("{\"scenario\":\"graph-args\",\"fired\":%d,\"clones\":%d,\"kernels\":%d,\"node_params_calls\":%u,\"param_info_calls\":%u,\"pointer\":%llu}\n",
+			fired, clones, kernels, cudaprof_test_node_params_calls(), cudaprof_test_param_info_calls(), (unsigned long long)(uintptr_t)ptr);
+		fflush(stdout);
+		return 0;
+	}
+	/* args-queue fills the args queue at counts it chooses, with the drain
+	   held so that nothing leaves the queue while it does. Run it with
+	   CUDAPROF_ARGS_QUEUE=8. A 32-byte launch may take two parts and so
+	   needs two free slots, and uses one; a 6000-byte extra buffer, cut to
+	   4096, may take four and uses three.
+
+	   Held:      501 big; 502-505 small; 506 big and 507-516 small find
+	              no room. Of those eleven the drop list holds eight
+	              (506-513), and 514-516 are unlisted.
+	   Released, the drain empties the queue; held again:
+	              517 and 518 big; 519 big finds no room; 520 small. */
+	if (strcmp(scenario, "args-queue") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API };
+		CUfunction f = (CUfunction)(uintptr_t)0x4100;
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		cudaprof_test_map_params(f, 6, offsets, sizes);
+		int32_t m = 1024, n = 2048, kk = 4097;
+		float alpha = 1.5f;
+		int64_t big = INT64_C(0x123456789);
+		void *ptr = NULL;
+		void *args[6] = {&m, &n, &kk, &alpha, &big, &ptr};
+		static unsigned char long_buffer[6000];
+		for (size_t i = 0; i < sizeof long_buffer; i++) long_buffer[i] = (unsigned char)(i * 7);
+		size_t long_size = sizeof long_buffer;
+		void *long_extra[] = {CU_LAUNCH_PARAM_BUFFER_POINTER, long_buffer, CU_LAUNCH_PARAM_BUFFER_SIZE, &long_size, CU_LAUNCH_PARAM_END};
+		cuLaunchKernel_params small = {0}, wide = {0};
+		small.f = f;
+		small.kernelParams = args;
+		wide.f = f;
+		wide.extra = long_extra;
+		static const char plan[] = "BssssBssssssssss" "BBBs";
+		int fired = 0;
+		cudaprof_test_hold_drain(1);
+		for (uint32_t i = 0; plan[i] != '\0'; i++) {
+			if (i == 16) {
+				cudaprof_test_hold_drain(0);
+				if (cudaprof_test_args_idle(5000) != 0) return 2;
+				cudaprof_test_hold_drain(1);
+			}
+			const cuLaunchKernel_params *p = plan[i] == 'B' ? &wide : &small;
+			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, p, 501 + i);
+			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, p, 501 + i);
+		}
+		cudaprof_test_hold_drain(0);
+		int offered = 0;
+		for (uint32_t c = 501; c <= 520; c++) offered += cudaprof_test_offer_kernel(c);
+		printf("{\"scenario\":\"args-queue\",\"offered\":%d,\"fired\":%d}\n", offered, fired);
+		fflush(stdout);
+		return 0;
+	}
+	/* finalize-ring-full finalizes with the ring full: it holds the drain,
+	   offers kernel records one at a time until the ring holds as many as
+	   it can, each admitted without a wait, then lets the drain go 20 ms
+	   after finalization starts. Finalization's own records (the final
+	   api_calls set) find the ring full; the drain frees it well inside
+	   the admission deadline, so none needs to be dropped. */
+	if (strcmp(scenario, "finalize-ring-full") == 0) {
+		cudaprof_test_hold_drain(1);
+		size_t capacity = 0;
+		int offered = 0;
+		for (uint32_t c = 1; c <= 8192 && cudaprof_test_pending(&capacity) < capacity; c++) offered += cudaprof_test_offer_kernel(c);
+		size_t full = cudaprof_test_pending(&capacity);
+		static unsigned delay_ms = 20;
+		pthread_t releaser;
+		if (pthread_create(&releaser, NULL, release_drain_after, &delay_ms) != 0) return 2;
+		int rc = cudaprof_finalize();
+		pthread_join(releaser, NULL);
+		printf("{\"scenario\":\"finalize-ring-full\",\"offered\":%d,\"pending\":%zu,\"capacity\":%zu,\"finalize_rc\":%d}\n", offered, full, capacity, rc);
+		fflush(stdout);
+		return 0;
+	}
+	/* args-flood BUFFERS PER_BUFFER MAX floods the ring from this thread
+	   with BUFFERS buffers of PER_BUFFER kernel records while a second
+	   thread launches with arguments, up to MAX launches, until the flood
+	   is done. Behind a held-back drain the flood waits for admission; the
+	   launching thread must not. It reports both threads' ids and offers a
+	   kernel record for every launch. */
+	if (strcmp(scenario, "args-flood") == 0) {
+		unsigned nbuf = arg_uint(argc, argv, 2, 6), per = arg_uint(argc, argv, 3, 3000), max = arg_uint(argc, argv, 4, 1500);
+		uint64_t before = mono_ns();
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		struct flood_launcher l = {.f = (CUfunction)(uintptr_t)0x4100, .max = max};
+		cudaprof_test_map_params(l.f, 6, offsets, sizes);
+		pthread_t launcher;
+		if (pthread_create(&launcher, NULL, flood_launch, &l) != 0) return 2;
+		int offered = 0, delivered = 0;
+		for (unsigned i = 0; i < nbuf; i++) {
+			int placed = cudaprof_test_offer(per, 0, 0, 0);
+			if (placed > 0) { offered += placed; delivered++; }
+		}
+		atomic_store(&l.stop, 1);
+		pthread_join(launcher, NULL);
+		int kernels = cudaprof_test_offer_kernels(2000, l.launched);
+		struct timespec pause = {0, 250 * 1000000L};
+		nanosleep(&pause, NULL);
+		uint64_t after = mono_ns();
+		printf("{\"scenario\":\"args-flood\",\"offered\":%d,\"buffers\":%d,\"launches\":%u,\"fired\":%d,\"kernels\":%d,\"buffer_tid\":%llu,\"launch_tid\":%llu,\"mono_before\":%llu,\"mono_after\":%llu}\n",
+			offered, delivered, l.launched, l.fired, kernels, (unsigned long long)control_tid(), (unsigned long long)l.tid, (unsigned long long)before, (unsigned long long)after);
+		fflush(stdout);
+		return 0;
+	}
+	/* diag BUFFERS PER_BUFFER LAUNCHES drives every span timing diagnostics
+	   note: LAUNCHES driver launches of one six-parameter kernel, whose
+	   arguments are copied and whose layout is asked for once; BUFFERS
+	   buffers of PER_BUFFER kernel records, which a held-back drain turns
+	   into admission waits; and, through the producer's interval flush, a
+	   pause long enough for flushes and a periodic diag record. It reports
+	   this process's CLOCK_MONOTONIC before and after, which every span of
+	   the scenario's own work must lie between. */
+	if (strcmp(scenario, "diag") == 0) {
+		enum { D = CUPTI_CB_DOMAIN_DRIVER_API };
+		unsigned nbuf = arg_uint(argc, argv, 2, 6), per = arg_uint(argc, argv, 3, 3000), launches = arg_uint(argc, argv, 4, 40);
+		uint64_t before = mono_ns();
+		CUfunction f = (CUfunction)(uintptr_t)0x4100;
+		static const size_t offsets[6] = {0, 4, 8, 12, 16, 24}, sizes[6] = {4, 4, 4, 4, 8, 8};
+		cudaprof_test_map_params(f, 6, offsets, sizes);
+		int32_t m = 1024, n = 2048, kk = 4097;
+		float alpha = 1.5f;
+		int64_t big = INT64_C(0x123456789);
+		void *ptr = NULL;
+		void *args[6] = {&m, &n, &kk, &alpha, &big, &ptr};
+		cuLaunchKernel_params launch = {0};
+		launch.f = f;
+		launch.kernelParams = args;
+		int fired = 0;
+		for (unsigned i = 0; i < launches; i++) {
+			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_ENTER, &launch, 1000 + i);
+			fired += cudaprof_test_fire_api(D, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_API_EXIT, &launch, 1000 + i);
+		}
+		int offered = 0, delivered = 0;
+		for (unsigned i = 0; i < nbuf; i++) {
+			int placed = cudaprof_test_offer(per, 0, 0, 0);
+			if (placed > 0) { offered += placed; delivered++; }
+		}
+		struct timespec pause = {0, 250 * 1000000L};
+		nanosleep(&pause, NULL);
+		uint64_t after = mono_ns();
+		printf("{\"scenario\":\"diag\",\"offered\":%d,\"buffers\":%d,\"fired\":%d,\"mono_before\":%llu,\"mono_after\":%llu}\n",
+			offered, delivered, fired, (unsigned long long)before, (unsigned long long)after);
+		fflush(stdout);
+		return 0;
+	}
 	if (strcmp(scenario, "module-chains") == 0) {
 		enum { D = CUPTI_CB_DOMAIN_DRIVER_API, R = CUPTI_CB_DOMAIN_RUNTIME_API };
 		static const char image[16] = "\x7f" "ELF-test-cubin";

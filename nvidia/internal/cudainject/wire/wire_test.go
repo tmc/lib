@@ -2,7 +2,10 @@ package wire
 
 import (
 	"bytes"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
+	"hash/crc32"
 	"io"
 	"testing"
 )
@@ -146,4 +149,47 @@ func FuzzDecoderNeverPanics(f *testing.F) {
 		d := NewDecoder(bytes.NewReader(in), Limits{MaxPayload: 64, MaxFrame: HeaderSize + 64})
 		_, _ = d.Next()
 	})
+}
+
+// TestHeaderBytes pins the frame header byte for byte. The producer in
+// native/cupti_agent.c writes this header with its own offsets and shares no
+// source with this package, so a field moved on this side alone fails every
+// capture in the field and nothing here. A round trip cannot catch that: it
+// reads with the same offsets it wrote with.
+func TestHeaderBytes(t *testing.T) {
+	r := Record{
+		Kind:      KindExternal,
+		Identity:  Identity{Session: [16]byte{0: 0xa0, 15: 0xaf}, Process: 0x0102030405060708, Generation: 0x1112131415161718},
+		Sequence:  0x2122232425262728,
+		Dropped:   0x3132333435363738,
+		Timestamp: 0x4142434445464748,
+		Payload:   []byte("{}"),
+	}
+	b, err := r.MarshalBinary(Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "43445731" + // magic "CDW1"
+		"0001" + // version
+		"0006" + // kind
+		"00000002" + // payload length
+		"a00000000000000000000000000000af" + // session
+		"0102030405060708" + // process
+		"1112131415161718" + // generation
+		"2122232425262728" + // sequence
+		"3132333435363738" + // dropped
+		"4142434445464748" + // timestamp
+		"" // checksums follow at 68
+	if got := hex.EncodeToString(b[:68]); got != want {
+		t.Errorf("header[:68]\n got %s\nwant %s", got, want)
+	}
+	if got := binary.BigEndian.Uint32(b[68:72]); got != crc32.ChecksumIEEE(b[:68]) {
+		t.Errorf("header checksum at 68 = %#x, want crc32 of bytes 0-67", got)
+	}
+	if got := binary.BigEndian.Uint32(b[72:76]); got != crc32.ChecksumIEEE([]byte("{}")) {
+		t.Errorf("payload checksum at 72 = %#x, want crc32 of the payload", got)
+	}
+	if !bytes.Equal(b[76:80], make([]byte, 4)) || len(b) != HeaderSize+2 || HeaderSize != 80 {
+		t.Errorf("reserved bytes %x, frame length %d, HeaderSize %d", b[76:80], len(b), HeaderSize)
+	}
 }

@@ -88,6 +88,62 @@ void cudaprof_test_stage_for_flush(unsigned kernels, unsigned memcpys, unsigned 
 unsigned cudaprof_test_flush_count(void);
 unsigned cudaprof_test_flush_delivered(void);
 
+/* Fakes of the driver and runtime calls the producer resolves a launch's
+   module with, found by the producer through dlsym like the real ones.
+   map_code binds one answer: a CUfunction's CUmodule (CODE_FUNCTION), a
+   CUkernel's CUlibrary (CODE_KERNEL), a CUlibrary's CUmodule
+   (CODE_LIBRARY), or a host stub's CUfunction (CODE_STUB). A handle with no
+   binding is refused, as the driver refuses a handle it does not know.
+   resolver_calls counts every call into the fakes, which is how a control
+   tells one resolution per handle from one per launch. */
+enum { CUDAPROF_TEST_CODE_FUNCTION, CUDAPROF_TEST_CODE_KERNEL, CUDAPROF_TEST_CODE_LIBRARY, CUDAPROF_TEST_CODE_STUB };
+void cudaprof_test_map_code(int kind, const void *handle, const void *answer);
+unsigned cudaprof_test_resolver_calls(void);
+CUresult cuFuncGetModule(CUmodule *hmod, CUfunction hfunc);
+CUresult cuKernelGetLibrary(CUlibrary *pLib, CUkernel kernel);
+CUresult cuLibraryGetModule(CUmodule *pMod, CUlibrary library);
+int cudaGetFuncBySymbol(CUfunction *functionPtr, const void *symbolPtr);
+
+/* Fakes of cuFuncGetParamInfo and cuKernelGetParamInfo, the driver calls
+   argument capture sizes kernelParams with. map_params gives a CUfunction or
+   CUkernel count parameters at offsets and sizes; any other handle is
+   refused with CUDA_ERROR_INVALID_HANDLE, and an index at or past the count
+   with CUDA_ERROR_INVALID_VALUE, as the driver does. A handle mapped as a
+   CUkernel (CODE_KERNEL) is answered only by cuKernelGetParamInfo, and any
+   other only by cuFuncGetParamInfo. param_info_calls counts
+   the calls, which tells a layout asked once per handle from once per
+   launch. */
+void cudaprof_test_map_params(const void *handle, unsigned count, const size_t *offsets, const size_t *sizes);
+unsigned cudaprof_test_param_info_calls(void);
+/* The graph kernel-node fakes: cudaprof_test_map_node binds a template
+   node to the parameters cuGraphKernelNodeGetParams returns for it, and
+   cudaprof_test_clone reports a GRAPHNODE_CLONED. */
+void cudaprof_test_map_node(const void *node, const CUDA_KERNEL_NODE_PARAMS_v2 *params, int device_updatable, int result);
+unsigned cudaprof_test_node_params_calls(void);
+int cudaprof_test_clone(const void *exec, const void *node, const void *original, int type);
+int cudaprof_test_fire_api_result(unsigned domain, unsigned cbid, unsigned site, const void *params, uint32_t correlation, int result);
+int cudaprof_test_offer_graph_kernel(uint32_t correlation, uint32_t graph, uint64_t node);
+CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset, size_t *paramSize);
+/* The fake of cuStreamIsCapturing. set_capturing makes a stream answer
+   status, or fail with result if it is not zero; any other stream is not
+   capturing. capture_queries counts the calls and capture_queried reports
+   whether a stream was asked. */
+void cudaprof_test_set_capturing(CUstream stream, CUstreamCaptureStatus status, int result);
+unsigned cudaprof_test_capture_queries(void);
+int cudaprof_test_capture_queried(CUstream stream);
+CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus);
+/* The all-API callback fakes. fire_named delivers an enter and an exit
+   callback for one call, with CUPTI's name for it and its return value, if
+   the agent enabled that callback; it returns how many it delivered.
+   offer_api delivers the activity API record of one call. enabled_set
+   writes the domains enabled whole and the cbids enabled one by one as
+   JSON. The fake cuStreamIsCapturing raises its own driver callbacks, as
+   the driver does for every call, the agent's included. */
+int cudaprof_test_fire_named(unsigned domain, unsigned cbid, const char *name, uint32_t correlation, int result);
+int cudaprof_test_offer_api(int driver, uint32_t cbid, uint32_t correlation);
+int cudaprof_test_enabled_set(char *buf, size_t size);
+CUresult cuKernelGetParamInfo(CUkernel kernel, size_t paramIndex, size_t *paramOffset, size_t *paramSize);
+
 /* Mock struct size functions for layout compatibility test injection. */
 CUptiResult cuptiActivityGetStructSize(CUpti_ActivityKind kind, uint32_t flags, size_t *size);
 CUptiResult cudaprof_test_mock_short_kernel_struct_size(CUpti_ActivityKind kind, uint32_t flags, size_t *size);

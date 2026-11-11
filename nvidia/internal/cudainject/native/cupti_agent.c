@@ -19,9 +19,11 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -29,8 +31,10 @@
 #include <stdatomic.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/uio.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -39,10 +43,9 @@
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
-#include <sys/socket.h>
 #include <sys/syscall.h>
-#include <sys/un.h>
 #include <unwind.h>
 #endif
 
@@ -58,6 +61,13 @@
 __attribute__((used)) static const char cudaprof_agent_revision_tag[] =
 	"cudaprof_agent_revision=" CUDAPROF_AGENT_REVISION;
 
+/* cudaprof_agent_revision is the same revision as an exported symbol, so a
+   harness can read it from the file without loading the library: cudaprof
+   campaign and ab compare it with their manifest's source revision before
+   any GPU work, and the capability record's agent_revision after it. */
+extern __attribute__((visibility("default"))) const char cudaprof_agent_revision[];
+__attribute__((visibility("default"), used)) const char cudaprof_agent_revision[] = CUDAPROF_AGENT_REVISION;
+
 /* CUDAPROF_CAPABILITY_BUFFER is the capability record's formatting buffer.
    It is a macro so a test can build the agent with a buffer too small to hold
    the record and exercise the truncation path, which is otherwise reachable
@@ -68,21 +78,33 @@ __attribute__((used)) static const char cudaprof_agent_revision_tag[] =
 
 #define WIRE_HEADER 80
 #define MAX_PAYLOAD 4096
-#define BUFFER_BYTES (8u << 20)
 /* CUPTI asks for a buffer whenever every buffer it holds is full, and it drops
    records outright -- counted in native_dropped, not in this agent's own
    accounting -- for as long as the request goes unanswered. A pool of 4 is
    enough only for a workload that launches slowly. A 2048-token ds4-min
    prefill launches 548,145 activities in 23 s and lost 513,943 of them to
-   native_dropped at BUFFER_POOL 4; at 64 the same capture lost none. The ring
-   below was never the constraint in either run -- the agent retained 100% of
-   what it was offered even while CUPTI was dropping -- so PENDING_RECORDS
-   stays where it is. The pool is static BSS and demand-paged: only the buffers
-   CUPTI actually holds at once are ever touched. */
-#define BUFFER_POOL 64
+   native_dropped at 4 buffers of 8 MiB; at 64 the same capture lost none. The
+   ring below was never the constraint in either run -- the agent retained
+   100% of what it was offered even while CUPTI was dropping -- so
+   PENDING_RECORDS stays where it is.
+
+   The pool is static BSS and demand-paged, and buffer_requested hands out the
+   lowest free buffer, so the pool's resident cost is the most buffers CUPTI
+   ever held at once times BUFFER_BYTES, and it is never given back. Buffers
+   of 4 MiB charge that in half the steps 8 MiB did, and the default of 32
+   bounds it at 128 MiB, the footprint of the 32 x 4 MiB pool libgstrace
+   uses; 64 x 8 MiB bounded it at 512 MiB. CUDAPROF_BUFFER_POOL sets the
+   count up to BUFFER_POOL_MAX, which keeps the BSS reservation the size it
+   was. A request the pool cannot meet is counted as exhausted; it never
+   waits. */
+#define BUFFER_BYTES (4u << 20)
+#define BUFFER_POOL 32
+#define BUFFER_POOL_MAX 128
+#define CUDAPROF_STR(x) #x
+#define CUDAPROF_XSTR(x) CUDAPROF_STR(x)
 #define PENDING_RECORDS 2048
 /* Records drained per writev. CUPTI hands the buffer-completed callback a
-   whole 8 MiB activity buffer in one burst; writing one record per write(2)
+   whole activity buffer in one burst; writing one record per write(2)
    cannot keep up with that and the ring refuses admission. Batching bounds
    the drain at one syscall and one journal-lock acquisition per DRAIN_BATCH
    records. Two iovecs per record must stay under IOV_MAX. */
@@ -128,6 +150,31 @@ __attribute__((used)) static const char cudaprof_agent_revision_tag[] =
 /* One cuBLASLt call, or the link from a call to a kernel launch it made.
    Gated on CUDAPROF_GEMMS for the same reason again. */
 #define KIND_GEMM 11
+/* A window: the run's loss and attribution counters so far, written every
+   CUDAPROF_WINDOW_MS while the target runs, so a reader learns of loss before
+   the finalized record exists -- or when it never will. Gated like the kinds
+   above: an older consumer refuses a journal holding one. */
+#define KIND_WINDOW 12
+/* Per-cbid counts of the runtime and driver API calls whose records were not
+   kept; see api_record_mode. Cumulative like a window and written with each
+   one, and once more at finalization whether or not windows are on, so the
+   last of them holds the run's totals. A record of its own rather than a
+   field of the window: a run calls a few hundred distinct cbids at most, but
+   that is more than a window's fixed payload holds, and windows are opt-in
+   while these counts are the default. */
+#define KIND_API_CALLS 13
+/* One launch's kernel argument bytes, or a part of them; see arg_launch.
+   Gated on CUDAPROF_ARGS like the opt-in kinds above. */
+#define KIND_ARGS 14
+/* Timing of the agent's own work on the target's time: each journal write,
+   CUPTI flush and buffer completion, each wait for room in the ring, and the
+   time each launch spent copying its arguments. Gated on
+   CUDAPROF_DIAG_TIMING like the opt-in kinds above; see diag_note. */
+#define KIND_DIAG 15
+/* One runtime or driver API call as the callback API saw it, written at the
+   call's exit. Gated on CUDAPROF_API_CALLBACKS like the opt-in kinds above;
+   see api_callback. */
+#define KIND_API_CALLBACK 16
 
 /* Host-state sampling. CUPTI can say the device was idle for 8 ms; it cannot
    say what the host was doing during those 8 ms, so every device gap reads the
@@ -165,6 +212,9 @@ __attribute__((used)) static const char cudaprof_agent_revision_tag[] =
 #define CUDAPROF_KERNEL_LAYOUT "Kernel10"
 #define CUDAPROF_GRAPH_ID(k) ((uint32_t)(k)->graphId)
 #define CUDAPROF_GRAPH_NODE_ID(k) ((uint64_t)(k)->graphNodeId)
+/* "Set to 1 if the kernel is part of a device launched graph": such a
+   replay has no host correlation a graph node snapshot can be ordered by. */
+#define CUDAPROF_DEVICE_LAUNCHED 1
 
 _Static_assert(sizeof(((CUDAPROF_KERNEL_TYPE *)0)->graphId) == 4, "unexpected graph id width");
 _Static_assert(sizeof(((CUDAPROF_KERNEL_TYPE *)0)->graphNodeId) == 8, "unexpected graph node id width");
@@ -205,6 +255,11 @@ _Static_assert(CUPTI_API_ENTER == 0 && CUPTI_API_EXIT == 1, "unexpected callback
 _Static_assert(CUPTI_CB_DOMAIN_DRIVER_API == 1 && CUPTI_CB_DOMAIN_RUNTIME_API == 2, "unexpected callback domain values");
 
 static int journal_fd = -1;
+/* CUDAPROF_STREAM selects a Unix socket instead of a local journal. The
+   protocol and drain are unchanged; the receiver owns optional retention. */
+static int output_is_socket;
+static _Atomic int output_failed;
+static uint64_t output_timeout_ns = 1000000000ull;
 static char worker_dir[PATH_MAX];
 static unsigned char session_id[16];
 static uint64_t generation;
@@ -227,10 +282,100 @@ static _Atomic uint64_t offered_count;
    kind identity through admission and out to the finalized record so that a
    per-kind loss statement is derivable rather than inferred. Indexed by the
    KIND_ constants; only kinds that pass through the ring are ever nonzero. */
-#define KIND_COUNT 12
+#define KIND_COUNT 17
 static _Atomic uint64_t offered_by_kind[KIND_COUNT];
 static _Atomic uint64_t retained_by_kind[KIND_COUNT];
 static _Atomic uint64_t dropped_by_kind[KIND_COUNT];
+/* Launch-slot accounting; the table is described at launch_slots. The size
+   is a build define so a control can measure the overwrite count at another
+   size. */
+#ifndef LAUNCH_SLOTS
+#define LAUNCH_SLOTS 8192
+#endif
+static _Atomic uint64_t launch_slot_launches;    /* launches seen, counted at their API entry */
+static _Atomic uint64_t launch_slot_hits;        /* kernel records that found their launch */
+static _Atomic uint64_t launch_slot_overwritten; /* found a later launch in their slot */
+static _Atomic uint64_t launch_slot_unfilled;    /* found no launch: never filled, or an older one */
+static _Atomic uint64_t launch_slot_exit_misses; /* misses among records decoded once shutdown began */
+
+/* API record selection. CUPTI delivers a record for every runtime and driver
+   call, and on a torch training step most of them are calls no activity
+   record names: 1.77M API records against the kernel, copy and sync records
+   that join to a fraction of them, which made the journal 761 MB. By default
+   (CUDAPROF_API_RECORDS=referenced) only the records an activity record can
+   join by correlation id are kept: kernel and graph launches, copies, memsets
+   and the synchronization calls. Every other record is replaced by a count
+   for its cbid, so call volume stays visible at a few bytes per distinct
+   call. "all" keeps every record, as the agent did before; "off" enables
+   neither API kind.
+
+   The decision is made per record by cbid, from api_referenced.h. It cannot
+   wait for the activity record: CUPTI delivers the API record first, often in
+   an earlier buffer. A cbid at or above API_CBID_LIMIT is past every table
+   this agent was generated from, so it cannot be counted in a fixed array and
+   its record is kept rather than lost. */
+#define API_RECORDS_REFERENCED 0
+#define API_RECORDS_ALL 1
+#define API_RECORDS_OFF 2
+#define API_CBID_LIMIT 2048
+#define API_RUNTIME 0
+#define API_DRIVER 1
+static int api_record_mode;
+static unsigned char api_referenced[2][API_CBID_LIMIT];
+static unsigned api_referenced_count[2];
+static _Atomic uint64_t api_calls[2][API_CBID_LIMIT];
+static _Atomic uint64_t api_unreferenced[2];
+
+static const char *api_record_mode_name(void) {
+	switch (api_record_mode) {
+	case API_RECORDS_ALL: return "all";
+	case API_RECORDS_OFF: return "off";
+	default: return "referenced";
+	}
+}
+
+/* api_keep reports whether the API record with this domain and cbid goes to
+   the journal, and counts it when it does not. */
+static int api_keep(int domain, uint32_t cbid) {
+	if (api_record_mode != API_RECORDS_REFERENCED || cbid >= API_CBID_LIMIT || api_referenced[domain][cbid]) return 1;
+	atomic_fetch_add(&api_calls[domain][cbid], 1);
+	atomic_fetch_add(&api_unreferenced[domain], 1);
+	return 0;
+}
+
+/* All-API callbacks, a diagnostic (CUDAPROF_API_CALLBACKS=all). The API
+   records above are what CUPTI's runtime and driver activity kinds deliver.
+   This mode also enables the callback API for every runtime and driver cbid
+   (cuptiEnableDomain) and writes one record per call at its exit: domain,
+   cbid, CUPTI's name for the function, correlation id, thread, enter and
+   exit times and return value. A call the activity kinds do not report, or
+   one the default referenced mode only counts, is then in the journal with
+   its correlation id, and a reader can set the two side by side per cbid.
+
+   It is a diagnostic. Every call the target makes takes a ring admission, so
+   the run does not have the default configuration's overhead, and a capture
+   made with it says so: the capability record names the mode and readers
+   label the capture diagnostic.
+
+   The agent's own runtime and driver calls -- module and parameter lookups,
+   cuStreamIsCapturing -- raise callbacks too. They are made with resolving
+   set, and their records carry "agent":true, so a reader never counts them
+   as the target's and can tell which activity API records are the agent's. */
+static int api_callbacks_requested;
+static int api_callbacks_enabled;
+static _Atomic uint64_t api_callback_app[2];   /* the target's calls recorded, by API_RUNTIME/API_DRIVER */
+static _Atomic uint64_t api_callback_agent[2]; /* the agent's own */
+static _Atomic uint64_t api_callback_no_enter; /* exits whose enter time was not seen */
+
+/* configure_api_callbacks reads CUDAPROF_API_CALLBACKS: all, or off, 0, empty
+   or unset. Any other value is refused in a failure record and enables
+   nothing: a diagnostic nobody asked for by name is not turned on. */
+static const char *configure_api_callbacks(void) {
+	const char *v = getenv("CUDAPROF_API_CALLBACKS");
+	api_callbacks_requested = v != NULL && strcmp(v, "all") == 0;
+	if (v == NULL || *v == '\0' || api_callbacks_requested || strcmp(v, "off") == 0 || strcmp(v, "0") == 0) return NULL;
+	return "{\"state\":\"producer_failure\",\"error\":\"CUDAPROF_API_CALLBACKS is not all or off; collecting none\"}";
+}
 
 static void count_kind(_Atomic uint64_t *counters, uint16_t kind, uint64_t n) {
 	if (kind < KIND_COUNT) atomic_fetch_add(&counters[kind], n);
@@ -271,7 +416,6 @@ static const char *graph_trace_mode = "node";
 static int sync_enabled;
 static int external_enabled;
 static int marker_enabled;
-static int api_records_enabled;
 static int runtime_enabled;
 static int driver_enabled;
 static int callback_registered;
@@ -382,8 +526,21 @@ static _Atomic int device_active_written;
 static _Atomic int journal_ready;
 static const char *finalize_trigger;
 static uint64_t self_pid;
-static unsigned char buffer_pool[BUFFER_POOL][BUFFER_BYTES] __attribute__((aligned(64)));
-static _Atomic int buffer_busy[BUFFER_POOL];
+static unsigned char buffer_pool[BUFFER_POOL_MAX][BUFFER_BYTES] __attribute__((aligned(64)));
+static _Atomic int buffer_busy[BUFFER_POOL_MAX];
+/* buffer_count is the pool size in force, set once before CUPTI can ask.
+   granted counts buffers handed to CUPTI and exhausted the requests the pool
+   could not meet, each of which CUPTI answers by dropping records. held is
+   the number CUPTI holds now and high_water the most it held at once.
+   touched counts the buffers ever handed out, which is how much of the pool
+   is resident: touched x BUFFER_BYTES. */
+static int buffer_count = BUFFER_POOL;
+static _Atomic int buffer_touched[BUFFER_POOL_MAX];
+static _Atomic uint64_t buffers_granted;
+static _Atomic uint64_t buffers_exhausted;
+static _Atomic uint64_t buffers_held;
+static _Atomic uint64_t buffers_high_water;
+static _Atomic uint64_t buffers_touched;
 struct pending_record { uint16_t kind; uint64_t timestamp; size_t length; char payload[MAX_PAYLOAD]; };
 static struct pending_record pending[PENDING_RECORDS];
 static size_t pending_head, pending_tail;
@@ -392,6 +549,64 @@ static pthread_cond_t pending_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t pending_space_cond = PTHREAD_COND_INITIALIZER;
 static int worker_stop;
 static pthread_t worker;
+
+/* The args queue. A launch's argument record is written on the launching
+   thread, inside the target's cudaLaunchKernel. Through the ring above it
+   would share admission with the buffer-completed callback, which offers
+   thousands of records at once: on GB10 a 4 MiB buffer is about 16k records
+   into a ring of 2048, so for the 50-70 ms a completion lasts the launch
+   waited out admission too, up to ADMIT_WAIT_NANOS per record, and the
+   training step with it. So argument records have a queue of their own that
+   only launches write and the drain empties alongside the ring, and admission
+   to it never waits: a launch that finds it full gives up its bytes.
+
+   It holds ARGS_QUEUE records of the ring's own size, 2048 x 4 KiB, the
+   same 8 MiB footprint as the ring, chosen before any measurement and not
+   from one. CUDAPROF_ARGS_QUEUE sets it from 1 to ARGS_QUEUE_MAX. It is
+   allocated only when argument capture is asked for.
+
+   A record of several parts is admitted whole or not at all: a launch
+   reserves arg_parts_bound slots, an upper bound on its parts, and publishes
+   only once every part is in. A launch refused is counted as absent
+   queue_full with the bytes it would have carried, and its correlation goes
+   to args_drops, a list as long as the queue, from which the drain writes it
+   an args record that says queue_full; the reader then counts the kernel
+   without arguments for that reason, not as one with no record. A launch
+   refused while that list is full too is counted as unlisted.
+
+   args_mu orders launches against each other and is held for a bounded
+   copy, never across I/O or a wait; the drain takes no part in it. It reads
+   what launches published through the atomics, and a launch wakes it only
+   when it is idle, which drain_idle says without either side taking the
+   other's lock. See drain_worker. */
+#define ARGS_QUEUE PENDING_RECORDS
+#define ARGS_QUEUE_MAX 65536
+/* Drop records the drain formats per write. */
+#define ARGS_DROP_BATCH 32
+/* A graph node snapshot the queue had no room for is listed too, with what
+   the reader needs to know its node's arguments are unknown from then on:
+   event is its graph_events index plus one, zero for a launch. */
+struct arg_drop {
+	uint64_t full_size;
+	uint64_t snapshot, node_id, template_node_id;
+	uint32_t correlation, cbid, exec_id;
+	uint8_t driver, extra, event, capture;
+};
+static pthread_mutex_t args_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct pending_record *args_ring;
+static struct arg_drop *args_drops;
+static struct pending_record *args_drop_batch; /* drain-owned scratch */
+static size_t args_capacity = ARGS_QUEUE;
+static size_t args_high_water;                 /* under args_mu */
+static _Atomic size_t args_published, args_taken;
+static _Atomic size_t drops_published, drops_taken;
+static _Atomic int drain_idle;
+/* Launches the queue had no room for, the bytes they would have carried,
+   and those the drop list had no room for either. arg_queue_full is the
+   finalized record's absent.queue_full. */
+static _Atomic uint64_t arg_queue_full, arg_queue_full_bytes, arg_queue_unlisted;
+static _Atomic uint64_t arg_records; /* args records offered, parts and drop records included */
+static int args_enabled;             /* see "Kernel argument capture" */
 
 /* Optional interval flush. CUPTI hands a completed buffer to buffer_completed
    only when that buffer fills or when something flushes it, so a target whose
@@ -408,6 +623,15 @@ static pthread_t worker;
    buffer to a ring that only it can empty; every record past PENDING_RECORDS
    would wait out ADMIT_WAIT_NANOS and then be dropped for capacity. */
 static long flush_interval_ms;
+/* The window writer; see KIND_WINDOW. It shares flush_mu and flush_cond with
+   the flusher, and window_stop is its own stop flag. */
+static long window_ms;
+static pthread_t windower;
+static int window_started;
+static int window_stop;
+static uint64_t window_seq;
+static uint64_t window_start_ns;
+static uint64_t window_last_offered;
 static pthread_t flusher;
 static int flush_started;
 static int flush_stop;
@@ -459,7 +683,175 @@ static int write_record(uint16_t, uint64_t, const char *, size_t);
 static void cudaprof_cupti_atexit(void);
 static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback);
 
-static int write_batch(size_t tail, size_t n);
+static int write_batch(const struct pending_record *ring, size_t capacity, size_t tail, size_t n);
+static int drain_args(void);
+static int arg_drop_record(char *buf, size_t size, const struct arg_drop *d);
+
+/* Timing diagnostics, on only under CUDAPROF_DIAG_TIMING. The finalized
+   record says how long the drain's writes took in total and at worst; it
+   cannot say when, so it cannot say whether a slow training step lined up
+   with them. With diagnostics on the agent notes each span of its own work
+   that can hold up the target or its records -- a journal write, a CUPTI
+   flush, a buffer completion, a wait for room in the ring, a module image
+   written beside the journal -- with its CLOCK_MONOTONIC start and end in
+   nanoseconds, its bytes and its record count, and writes them as kind 15
+   records every DIAG_PERIOD_MS. A launch's argument copy is far more
+   frequent, so it is folded per period instead: a count, a sum, a maximum,
+   a log2 histogram and the DIAG_SLOWEST slowest launches with their
+   timestamps.
+
+   CLOCK_MONOTONIC is what now_ns reads and what Python's time.monotonic_ns
+   reads on Linux, so a workload's own step boundaries join these spans
+   without conversion.
+
+   Spans are kept in one of two fixed buffers of DIAG_EVENTS; the writer
+   swaps them, so a noting thread waits only on that swap. A span that finds
+   its buffer full is counted as overflow, by kind, and the finalized record
+   carries for each kind noted = emitted + overflow + unemitted, unemitted
+   being the spans noted after the last diag record was taken. The finalized
+   record's own write and the journal's one fsync, at close, follow it and
+   are in no count; the agent issues no fsync while the target runs. When off,
+   diag_enabled is 0, every note returns at its first test, and the journal
+   holds no diag record. */
+#ifndef DIAG_EVENTS
+#define DIAG_EVENTS 8192
+#endif
+#define DIAG_SLOWEST 16
+#define DIAG_BUCKETS 40
+#define DIAG_PERIOD_MS 100
+
+enum {
+	DIAG_WRITE,           /* a drain batch: journal lock taken to write returned */
+	DIAG_WRITE_RECORD,    /* one record written outside the ring */
+	DIAG_CUPTI_FLUSH,     /* cuptiActivityFlushAll */
+	DIAG_BUFFER_COMPLETE, /* CUPTI's buffer-completed callback */
+	DIAG_ADMIT_WAIT,      /* a record waiting for room in the ring */
+	DIAG_MODULE_FILE,     /* a module image written beside the journal */
+	DIAG_KINDS
+};
+static const char *const diag_kind_names[DIAG_KINDS] = {
+	"write", "write_record", "cupti_flush", "buffer_complete", "admit_wait", "module_file",
+};
+
+struct diag_event { uint64_t start, end, bytes, tid; uint32_t count; uint8_t kind; };
+
+static int diag_requested;
+static int diag_enabled;
+static pthread_mutex_t diag_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct diag_event diag_buf[2][DIAG_EVENTS];
+static size_t diag_fill[2];
+static int diag_active;
+static uint64_t diag_noted[DIAG_KINDS];
+static uint64_t diag_overflow[DIAG_KINDS];
+static uint64_t diag_emitted[DIAG_KINDS];
+static uint64_t diag_records;
+static uint64_t diag_seq;
+
+/* thread_id is the calling thread's kernel thread id, the number
+   /proc/PID/task, perf and gdb name it by: gettid(2) on Linux,
+   pthread_threadid_np on Darwin, where the stub controls run, and 0 where
+   neither exists. It is read on every call rather than cached, so a forked
+   child never reports its parent's thread. */
+static uint64_t thread_id(void) {
+#if defined(__linux__)
+	return (uint64_t)syscall(SYS_gettid);
+#elif defined(__APPLE__)
+	uint64_t tid = 0;
+	return pthread_threadid_np(NULL, &tid) == 0 ? tid : 0;
+#else
+	return 0;
+#endif
+}
+
+#if defined(__linux__)
+#define DIAG_TID_SOURCE "gettid"
+#elif defined(__APPLE__)
+#define DIAG_TID_SOURCE "pthread_threadid_np"
+#else
+#define DIAG_TID_SOURCE "none"
+#endif
+
+/* diag_note records one span, with the id of the thread that did the work:
+   every span is noted on the thread whose time it took. It takes no lock but
+   diag_mu and calls nothing that waits, so it may be called with any other
+   lock held. */
+static void diag_note(int kind, uint64_t start, uint64_t end, uint64_t bytes, uint32_t count) {
+	if (!diag_enabled) return;
+	uint64_t tid = thread_id();
+	pthread_mutex_lock(&diag_mu);
+	diag_noted[kind]++;
+	size_t *fill = &diag_fill[diag_active];
+	if (*fill < DIAG_EVENTS) diag_buf[diag_active][(*fill)++] = (struct diag_event){start, end, bytes, tid, count, (uint8_t)kind};
+	else diag_overflow[kind]++;
+	pthread_mutex_unlock(&diag_mu);
+}
+
+/* The argument copy, folded per period. */
+struct diag_slow { uint64_t enter, exit, tid; uint32_t correlation; uint8_t queried; };
+static pthread_mutex_t diag_copy_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct diag_copy {
+	uint64_t start, count, sum, max, queried;
+	uint64_t hist[DIAG_BUCKETS];
+	struct diag_slow slowest[DIAG_SLOWEST];
+	unsigned slow;
+} diag_copy;
+static uint64_t diag_copy_count, diag_copy_sum, diag_copy_max, diag_copy_queried;
+
+static unsigned diag_bucket(uint64_t d) {
+	unsigned b = 0;
+	while (d > 1 && b < DIAG_BUCKETS - 1) { d >>= 1; b++; }
+	return b;
+}
+
+/* diag_copy_note folds one launch's argument copy, from the callback's
+   entry to its return, into the period. queried says the copy asked the
+   driver for a layout rather than finding one cached. */
+static void diag_copy_note(uint64_t enter, uint64_t exit, uint32_t correlation, int queried) {
+	if (!diag_enabled) return;
+	uint64_t d = exit - enter, tid = thread_id();
+	pthread_mutex_lock(&diag_copy_mu);
+	struct diag_copy *c = &diag_copy;
+	c->count++;
+	c->sum += d;
+	if (d > c->max) c->max = d;
+	if (queried) c->queried++;
+	c->hist[diag_bucket(d)]++;
+	diag_copy_count++;
+	diag_copy_sum += d;
+	if (d > diag_copy_max) diag_copy_max = d;
+	if (queried) diag_copy_queried++;
+	unsigned slot = c->slow;
+	if (slot == DIAG_SLOWEST) {
+		slot = 0;
+		for (unsigned i = 1; i < DIAG_SLOWEST; i++)
+			if (c->slowest[i].exit - c->slowest[i].enter < c->slowest[slot].exit - c->slowest[slot].enter) slot = i;
+		if (c->slowest[slot].exit - c->slowest[slot].enter >= d) slot = DIAG_SLOWEST;
+	} else {
+		c->slow++;
+	}
+	if (slot < DIAG_SLOWEST) c->slowest[slot] = (struct diag_slow){enter, exit, tid, correlation, (uint8_t)(queried != 0)};
+	pthread_mutex_unlock(&diag_copy_mu);
+}
+
+/* flush_all is cuptiActivityFlushAll, timed. CUPTI delivers what it flushes
+   on the calling thread, so the span holds any buffer completion it caused. */
+static CUptiResult flush_all(uint32_t flag) {
+	uint64_t began = diag_enabled ? now_ns() : 0;
+	CUptiResult r = cuptiActivityFlushAll(flag);
+	diag_note(DIAG_CUPTI_FLUSH, began, diag_enabled ? now_ns() : 0, 0, 0);
+	return r;
+}
+
+/* finalize_writer marks the thread that finalizes once callbacks have closed,
+   along with the agent's own periodic writers that finalization joins before
+   stopping the drain. Their writes -- windows, api_calls, host samples, PC
+   sampling and diag records -- come outside CUPTI while the drain still runs,
+   so admission may wait for the drain as it does during the run. Any
+   other thread that offers a record after callbacks close does not wait:
+   a callback still inside CUPTI must not hold finalization up. The first
+   wait the finalizer gives up on clears it, so a stalled journal costs
+   finalization one admission deadline, not one per record. */
+static _Thread_local int finalize_writer;
 
 static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload, size_t length) {
 	atomic_fetch_add(&offered_count, 1);
@@ -483,7 +875,8 @@ static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload,
 		/* The drain owns the ring and is running, so space becomes available
 		   in bounded time. Waiting here spends CUPTI callback latency instead
 		   of losing the record. The wait carries an absolute deadline and is
-		   abandoned once callbacks are closed or the drain is stopping, so it
+		   abandoned once the drain is stopping, and once callbacks are closed
+		   for every thread but the finalizer's (see finalize_writer), so it
 		   can never block finalization. */
 		uint64_t began = now_ns();
 		struct timespec deadline;
@@ -491,11 +884,12 @@ static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload,
 			deadline.tv_sec += ADMIT_WAIT_NANOS / 1000000000L;
 			deadline.tv_nsec += ADMIT_WAIT_NANOS % 1000000000L;
 			if (deadline.tv_nsec >= 1000000000L) { deadline.tv_nsec -= 1000000000L; deadline.tv_sec++; }
-			while (pending_head - pending_tail >= PENDING_RECORDS && !worker_stop && !atomic_load(&callbacks_closed)) {
-				if (pthread_cond_timedwait(&pending_space_cond, &pending_mu, &deadline) == ETIMEDOUT) break;
+			while (pending_head - pending_tail >= PENDING_RECORDS && !worker_stop && (finalize_writer || !atomic_load(&callbacks_closed))) {
+				if (pthread_cond_timedwait(&pending_space_cond, &pending_mu, &deadline) == ETIMEDOUT) { finalize_writer = 0; break; }
 			}
 		}
-		uint64_t waited = now_ns() - began;
+		uint64_t ended = now_ns(), waited = ended - began;
+		diag_note(DIAG_ADMIT_WAIT, began, ended, 0, 1);
 		atomic_fetch_add(&queue_backpressure_waits, 1);
 		atomic_fetch_add(&queue_backpressure_nanos, waited);
 		uint64_t longest = atomic_load(&queue_backpressure_max_nanos);
@@ -507,27 +901,140 @@ static int queue_pending(uint16_t kind, uint64_t timestamp, const char *payload,
 	pending_head++; pthread_cond_signal(&pending_cond); pthread_mutex_unlock(&pending_mu); return 0;
 }
 
+/* args_waiting reports whether the args queue or its drop list holds
+   anything the drain has not taken. */
+static int args_waiting(void) {
+	return args_ring != NULL && (atomic_load(&args_published) != atomic_load(&args_taken) || atomic_load(&drops_published) != atomic_load(&drops_taken));
+}
+
+/* wake_drain is how a launch that published to the args queue gets the
+   drain's attention. A busy drain looks at the queue on every pass, so only
+   an idle one, about to wait or waiting on pending_cond, needs a signal. The
+   drain stores drain_idle before it last checks the queue and the launch
+   publishes before it loads drain_idle, so one of them sees the other: a
+   launch that reads 0 published before the drain's check, and one that reads
+   1 takes pending_mu, which the drain holds until its wait releases it. */
+static void wake_drain(void) {
+	if (!atomic_load(&drain_idle)) return;
+	pthread_mutex_lock(&pending_mu);
+	pthread_cond_signal(&pending_cond);
+	pthread_mutex_unlock(&pending_mu);
+}
+
+#ifdef CUDAPROF_TEST_HARNESS
+/* Lets a control stop the drain between batches, so the args queue fills
+   at a count it chooses. */
+static _Atomic int test_drain_held;
+void cudaprof_test_hold_drain(int held);
+void cudaprof_test_hold_drain(int held) { atomic_store(&test_drain_held, held); }
+
+/* cudaprof_test_pending returns the records the ring holds and sets
+   *capacity to its size. */
+size_t cudaprof_test_pending(size_t *capacity);
+size_t cudaprof_test_pending(size_t *capacity) {
+	pthread_mutex_lock(&pending_mu);
+	size_t n = pending_head - pending_tail;
+	pthread_mutex_unlock(&pending_mu);
+	*capacity = PENDING_RECORDS;
+	return n;
+}
+
+/* cudaprof_test_args_idle waits until the drain has taken everything in the
+   args queue and its drop list. */
+int cudaprof_test_args_idle(unsigned timeout_ms);
+int cudaprof_test_args_idle(unsigned timeout_ms) {
+	for (unsigned i = 0; i < timeout_ms; i++) {
+		if (!args_waiting()) return 0;
+		struct timespec ts = {0, 1000000};
+		nanosleep(&ts, NULL);
+	}
+	return -1;
+}
+#endif
+
 /* The drain thread is the only consumer, so slots in [tail, head) are its own
    until it publishes a new tail. It may therefore serialize and write them
    without holding the admission mutex, which keeps producers admitting while
-   a batch is in flight. */
+   a batch is in flight. Each pass writes a batch from the ring and a batch
+   from the args queue, so neither waits on the other's backlog. */
 static void *drain_worker(void *arg) {
 	(void)arg;
+#ifdef CUDAPROF_TEST_HARNESS
+	/* Lets a control hold each batch back, so the ring fills and admission
+	   waits as it does behind a slow journal. */
+	unsigned long delay_us = 0;
+	const char *delay = getenv("CUDAPROF_TEST_DRAIN_DELAY_US");
+	if (delay != NULL) delay_us = strtoul(delay, NULL, 10);
+#endif
 	for (;;) {
+#ifdef CUDAPROF_TEST_HARNESS
+		while (atomic_load(&test_drain_held)) {
+			struct timespec ts = {0, 1000000};
+			nanosleep(&ts, NULL);
+		}
+#endif
 		pthread_mutex_lock(&pending_mu);
-		while (pending_head == pending_tail && !worker_stop) pthread_cond_wait(&pending_cond, &pending_mu);
+		while (pending_head == pending_tail && !worker_stop) {
+			atomic_store(&drain_idle, 1);
+			if (args_waiting()) break;
+			pthread_cond_wait(&pending_cond, &pending_mu);
+		}
+		atomic_store(&drain_idle, 0);
 		size_t head = pending_head, tail = pending_tail;
 		pthread_mutex_unlock(&pending_mu);
-		if (head == tail) return NULL; /* stopping with an empty ring */
-		size_t n = head - tail;
-		if (n > DRAIN_BATCH) n = DRAIN_BATCH;
-		int err = write_batch(tail, n);
-		pthread_mutex_lock(&pending_mu);
-		pending_tail = tail + n;
-		pthread_cond_broadcast(&pending_space_cond);
-		pthread_mutex_unlock(&pending_mu);
-		if (err != 0) atomic_store(&producer_failed, 1);
+		int args = args_waiting();
+		if (head == tail && !args) return NULL; /* stopping with nothing left */
+		if (head != tail) {
+			size_t n = head - tail;
+			if (n > DRAIN_BATCH) n = DRAIN_BATCH;
+#ifdef CUDAPROF_TEST_HARNESS
+			if (delay_us) {
+				struct timespec ts = {(time_t)(delay_us / 1000000), (long)(delay_us % 1000000) * 1000L};
+				nanosleep(&ts, NULL);
+			}
+#endif
+			int err = write_batch(pending, PENDING_RECORDS, tail, n);
+			pthread_mutex_lock(&pending_mu);
+			pending_tail = tail + n;
+			pthread_cond_broadcast(&pending_space_cond);
+			pthread_mutex_unlock(&pending_mu);
+			if (err != 0) atomic_store(&producer_failed, 1);
+		}
+		if (args && drain_args() != 0) atomic_store(&producer_failed, 1);
 	}
+}
+
+/* drain_args writes one batch from the args queue and one of drop records,
+   and gives their slots back. A record's parts are published together, so
+   a batch that ends between two parts leaves the rest for the next pass,
+   never a part missing. */
+static int drain_args(void) {
+	int err = 0;
+	size_t taken = atomic_load(&args_taken), n = atomic_load(&args_published) - taken;
+	if (n > 0) {
+		if (n > DRAIN_BATCH) n = DRAIN_BATCH;
+		err |= write_batch(args_ring, args_capacity, taken, n);
+		atomic_store(&args_taken, taken + n);
+	}
+	taken = atomic_load(&drops_taken);
+	n = atomic_load(&drops_published) - taken;
+	if (n > 0) {
+		if (n > ARGS_DROP_BATCH) n = ARGS_DROP_BATCH;
+		uint64_t now = now_ns();
+		for (size_t i = 0; i < n; i++) {
+			struct pending_record *r = &args_drop_batch[i];
+			int len = arg_drop_record(r->payload, sizeof(r->payload), &args_drops[(taken + i) % args_capacity]);
+			r->kind = KIND_ARGS;
+			r->timestamp = now;
+			r->length = len > 0 && (size_t)len < sizeof(r->payload) ? (size_t)len : MAX_PAYLOAD + 1;
+		}
+		atomic_store(&drops_taken, taken + n);
+		atomic_fetch_add(&arg_records, n);
+		atomic_fetch_add(&offered_count, n);
+		count_kind(offered_by_kind, KIND_ARGS, n);
+		err |= write_batch(args_drop_batch, ARGS_DROP_BATCH, 0, n);
+	}
+	return err;
 }
 
 #ifdef CUDAPROF_TEST_HARNESS
@@ -558,6 +1065,125 @@ int cudaprof_test_wait_drain(uint64_t records, unsigned timeout_ms) {
 }
 #endif
 
+/* emit_window offers one window record. Every count in it is cumulative and
+   counted at admission, so the final window, written once callbacks have
+   closed, holds the same totals as the finalized record; retained counts are
+   left out because the drain may still hold records the window has already
+   counted. idle says no activity was offered during the window: a reader can
+   then tell a quiet stretch from a gap in the journal. Only the window writer
+   and, after it has been joined, finalization call this. */
+static void emit_window(int final) {
+	uint64_t now = now_ns();
+	uint64_t offered = atomic_load(&offered_by_kind[KIND_ACTIVITY]);
+	char payload[1024];
+	int n = snprintf(payload, sizeof(payload),
+		"{\"kind\":\"window\",\"window\":%" PRIu64 ",\"final\":%s,\"idle\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64
+		",\"activity_offered\":%" PRIu64 ",\"activity_dropped\":%" PRIu64 ",\"api_offered\":%" PRIu64 ",\"api_dropped\":%" PRIu64
+		",\"external_offered\":%" PRIu64 ",\"external_dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64
+		",\"api_unreferenced\":{\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "}"
+		",\"buffers_exhausted\":%" PRIu64 ",\"buffers_high_water\":%" PRIu64
+		",\"launch_slots\":{\"capacity\":%u,\"launches\":%" PRIu64 ",\"hits\":%" PRIu64 ",\"overwritten\":%" PRIu64 ",\"unfilled\":%" PRIu64 ",\"exit_misses\":%" PRIu64 "}}",
+		++window_seq, final ? "true" : "false", offered == window_last_offered ? "true" : "false", window_start_ns, now,
+		offered, atomic_load(&dropped_by_kind[KIND_ACTIVITY]), atomic_load(&offered_by_kind[KIND_API]), atomic_load(&dropped_by_kind[KIND_API]),
+		atomic_load(&offered_by_kind[KIND_EXTERNAL]), atomic_load(&dropped_by_kind[KIND_EXTERNAL]), atomic_load(&native_dropped_count),
+		atomic_load(&api_unreferenced[API_RUNTIME]), atomic_load(&api_unreferenced[API_DRIVER]),
+		atomic_load(&buffers_exhausted), atomic_load(&buffers_high_water),
+		(unsigned)LAUNCH_SLOTS, atomic_load(&launch_slot_launches), atomic_load(&launch_slot_hits), atomic_load(&launch_slot_overwritten),
+		atomic_load(&launch_slot_unfilled), atomic_load(&launch_slot_exit_misses));
+	/* With argument capture on, the launches the args queue had no room
+	   for so far, and the bytes they would have carried. */
+	if (args_enabled && n > 0 && (size_t)n < sizeof(payload))
+		n += snprintf(payload + n - 1, sizeof(payload) - (size_t)n + 1, ",\"args_queue_full\":%" PRIu64 ",\"args_queue_full_bytes\":%" PRIu64 ",\"args_queue_full_unlisted\":%" PRIu64 "}",
+			atomic_load(&arg_queue_full), atomic_load(&arg_queue_full_bytes), atomic_load(&arg_queue_unlisted)) - 1;
+	/* With all-API callbacks on, the callback records so far and the ones
+	   the ring had no room for. */
+	if (api_callbacks_enabled && n > 0 && (size_t)n < sizeof(payload))
+		n += snprintf(payload + n - 1, sizeof(payload) - (size_t)n + 1, ",\"api_callback_offered\":%" PRIu64 ",\"api_callback_dropped\":%" PRIu64 "}",
+			atomic_load(&offered_by_kind[KIND_API_CALLBACK]), atomic_load(&dropped_by_kind[KIND_API_CALLBACK])) - 1;
+	window_start_ns = now;
+	window_last_offered = offered;
+	if (n > 0 && (size_t)n < sizeof(payload)) (void)queue_pending(KIND_WINDOW, now, payload, (size_t)n);
+}
+
+/* emit_api_calls offers the per-cbid counts of the API calls whose records
+   were not kept, one domain at a time, as cumulative counts. window names the
+   window they were taken with, 0 when windows are off; final marks the set
+   written once callbacks have closed, whose sums are the finalized record's
+   api_calls totals. A domain whose counts outgrow one payload is split into
+   parts numbered from 0, the last marked last, so a reader merges every part
+   of one (window, final) set. A domain with no counts still gets one empty
+   part: an absent set and an empty one are different statements. Only the
+   window writer and, after it has been joined, finalization call this. */
+static void emit_api_calls(int final) {
+	if (api_record_mode != API_RECORDS_REFERENCED) return;
+	static const char *const names[2] = {"runtime", "driver"};
+	for (int domain = 0; domain < 2; domain++) {
+		char payload[MAX_PAYLOAD];
+		unsigned part = 0;
+		uint32_t cbid = 0;
+		do {
+			uint64_t now = now_ns();
+			int n = snprintf(payload, sizeof(payload), "{\"kind\":\"api_calls\",\"window\":%" PRIu64 ",\"final\":%s,\"domain\":\"%s\",\"part\":%u,\"calls\":{",
+				window_seq, final ? "true" : "false", names[domain], part);
+			if (n < 0 || (size_t)n >= sizeof(payload)) return;
+			int first = 1;
+			for (; cbid < API_CBID_LIMIT; cbid++) {
+				uint64_t c = atomic_load(&api_calls[domain][cbid]);
+				if (c == 0) continue;
+				char entry[48];
+				int e = snprintf(entry, sizeof(entry), "%s\"%u\":%" PRIu64, first ? "" : ",", (unsigned)cbid, c);
+				/* Leave room for the closing },"last":false}. */
+				if (e < 0 || (size_t)(n + e) + 32 >= sizeof(payload)) break;
+				memcpy(payload + n, entry, (size_t)e);
+				n += e;
+				first = 0;
+			}
+			int last = cbid >= API_CBID_LIMIT;
+			int t = snprintf(payload + n, sizeof(payload) - (size_t)n, "},\"last\":%s}", last ? "true" : "false");
+			if (t < 0 || (size_t)(n + t) >= sizeof(payload)) return;
+			(void)queue_pending(KIND_API_CALLS, now, payload, (size_t)(n + t));
+			part++;
+		} while (cbid < API_CBID_LIMIT);
+	}
+}
+
+/* Writes a window every window_ms until finalization stops it. It makes no
+   CUPTI call; it stops writing once shutdown begins, and finalization joins
+   it before writing the final window. */
+static void *window_worker(void *arg) {
+	(void)arg;
+	finalize_writer = 1;
+	for (;;) {
+		struct timespec deadline;
+		if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return NULL;
+		deadline.tv_sec += window_ms / 1000;
+		deadline.tv_nsec += (window_ms % 1000) * 1000000L;
+		if (deadline.tv_nsec >= 1000000000L) { deadline.tv_nsec -= 1000000000L; deadline.tv_sec++; }
+		pthread_mutex_lock(&flush_mu);
+		while (!window_stop) {
+			if (pthread_cond_timedwait(&flush_cond, &flush_mu, &deadline) == ETIMEDOUT) break;
+		}
+		int stop = window_stop;
+		pthread_mutex_unlock(&flush_mu);
+		if (stop) return NULL;
+		/* Same ordering rule as the flusher: nothing ahead of the bootstrap
+		   and capability records. */
+		if (!atomic_load(&journal_ready) || atomic_load(&shutdown_started)) continue;
+		emit_window(0);
+		emit_api_calls(0);
+	}
+}
+
+static void stop_window_worker(void) {
+	if (!window_started) return;
+	pthread_mutex_lock(&flush_mu);
+	window_stop = 1;
+	pthread_cond_broadcast(&flush_cond);
+	pthread_mutex_unlock(&flush_mu);
+	if (pthread_join(windower, NULL) != 0) atomic_store(&producer_failed, 1);
+	window_started = 0;
+}
+
 /* Flushes CUPTI every flush_interval_ms until finalization stops it. CUPTI
    delivers the buffers on this thread, so the records take the ordinary
    buffer_completed path and the drain -- a different thread -- keeps emptying
@@ -586,7 +1212,7 @@ static void *flush_worker(void *arg) {
 		   activity record ahead of them, and it refuses the whole journal for
 		   that. journal_ready is stored once both are down. */
 		if (!atomic_load(&journal_ready)) continue;
-		(void)cuptiActivityFlushAll(0);
+		(void)flush_all(0);
 	}
 }
 
@@ -598,7 +1224,7 @@ static void stop_flush_worker(void) {
 	if (!flush_started) return;
 	pthread_mutex_lock(&flush_mu);
 	flush_stop = 1;
-	pthread_cond_signal(&flush_cond);
+	pthread_cond_broadcast(&flush_cond);
 	pthread_mutex_unlock(&flush_mu);
 	if (pthread_join(flusher, NULL) != 0) atomic_store(&producer_failed, 1);
 	flush_started = 0;
@@ -617,6 +1243,50 @@ static const char *cupti_library_path(void) {
 	} symbol = {cuptiActivityEnable};
 	if (dladdr(symbol.obj, &info) != 0 && info.dli_fname != NULL) return info.dli_fname;
 	return "unknown";
+}
+
+/* NVTX loads the library NVTX_INJECTION64_PATH names, at the target's first
+   NVTX call, and calls its InitializeInjectionNvtx2, or InitializeInjectionNvtx
+   for an NVTX older than version 3. The launchers name this agent, so NVTX
+   reaches the object LD_PRELOAD or the driver already loaded, and these hand
+   NVTX to the libcupti the agent itself loaded, from whatever directory the
+   dynamic loader found it in. This is how CUPTI's guide ("Initialization to
+   Receive NVTX Callbacks or Activity Records") has a CUPTI-based profiling
+   library receive NVTX activity records. No CUPTI header declares the two
+   initializers; the guide declares them as here. */
+CUptiResult CUPTIAPI cuptiNvtxInitialize(void *pfnGetExportTable);
+CUptiResult CUPTIAPI cuptiNvtxInitialize2(void *pfnGetExportTable);
+
+__attribute__((visibility("default"))) int InitializeInjectionNvtx(void *p);
+int InitializeInjectionNvtx(void *p) {
+	return cuptiNvtxInitialize(p) == CUPTI_SUCCESS ? 1 : 0;
+}
+
+__attribute__((visibility("default"))) int InitializeInjectionNvtx2(void *p);
+int InitializeInjectionNvtx2(void *p) {
+	return cuptiNvtxInitialize2(p) == CUPTI_SUCCESS ? 1 : 0;
+}
+
+/* nvtx_injection_state says what NVTX_INJECTION64_PATH, as the agent was
+   started with it, does with the target's NVTX calls: "armed" when it names
+   this agent or the libcupti the agent loaded, so ranges reach this CUPTI;
+   "unset" when NVTX has nothing to load and every call is a no-op; "other"
+   when it names any other file, which then receives them, if anything does,
+   apart from this agent. Without it, nvtx_markers says only that marker
+   activity was enabled, and reads the same when no range can arrive. */
+static const char *nvtx_injection_state(void) {
+	const char *v = getenv("NVTX_INJECTION64_PATH");
+	if (v == NULL || v[0] == '\0') return "unset";
+	char want[PATH_MAX], have[PATH_MAX];
+	if (realpath(v, want) == NULL) return "other";
+	Dl_info info;
+	union {
+		int (*fn)(void *);
+		void *obj;
+	} self = {InitializeInjectionNvtx2};
+	if (dladdr(self.obj, &info) != 0 && info.dli_fname != NULL && realpath(info.dli_fname, have) != NULL && strcmp(want, have) == 0) return "armed";
+	if (realpath(cupti_library_path(), have) != NULL && strcmp(want, have) == 0) return "armed";
+	return "other";
 }
 
 static void record_cupti_failure(const char *operation, CUptiResult result) {
@@ -640,9 +1310,44 @@ static void put16(unsigned char *p, uint16_t v) { p[0] = (unsigned char)(v >> 8)
 static void put32(unsigned char *p, uint32_t v) { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; }
 static void put64(unsigned char *p, uint64_t v) { for (int i = 7; i >= 0; i--) { p[i] = (unsigned char)v; v >>= 8; } }
 
+/* Socket writes are nonblocking, bounded per batch, and never raise SIGPIPE
+   in the target. After one failure the stream is unusable: retrying a partial
+   frame would corrupt it, and waiting once per later batch would hold exit. */
+static ssize_t output_writev(int fd, struct iovec *iov, size_t n, uint64_t deadline) {
+	if (!output_is_socket) return writev(fd, iov, (int)n);
+	if (atomic_load(&output_failed)) { errno = EPIPE; return -1; }
+	struct msghdr msg = {0};
+	msg.msg_iov = iov;
+	msg.msg_iovlen = n;
+	for (;;) {
+		if (now_ns() >= deadline) { atomic_store(&output_failed, 1); errno = ETIMEDOUT; return -1; }
+		int flags = MSG_DONTWAIT;
+#ifdef MSG_NOSIGNAL
+		flags |= MSG_NOSIGNAL;
+#endif
+		ssize_t wrote = sendmsg(fd, &msg, flags);
+		if (wrote > 0) return wrote;
+		if (wrote < 0 && errno == EINTR) continue;
+		if (wrote < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+			uint64_t now = now_ns();
+			if (now < deadline) {
+				struct pollfd p = {fd, POLLOUT, 0};
+				int ms = (int)((deadline - now + 999999) / 1000000);
+				int ready = poll(&p, 1, ms);
+				if (ready > 0 && (p.revents & POLLOUT)) continue;
+				if (ready < 0 && errno == EINTR) continue;
+			}
+		}
+		atomic_store(&output_failed, 1);
+		return -1;
+	}
+}
+
 static int write_all(int fd, const unsigned char *p, size_t n) {
+	uint64_t deadline = now_ns() + output_timeout_ns;
 	while (n) {
-		ssize_t m = write(fd, p, n);
+		struct iovec iov = {(void *)(uintptr_t)p, n};
+		ssize_t m = output_writev(fd, &iov, 1, deadline);
 		if (m > 0) { p += m; n -= (size_t)m; continue; }
 		if (m < 0 && errno == EINTR) continue;
 		return -1;
@@ -651,12 +1356,13 @@ static int write_all(int fd, const unsigned char *p, size_t n) {
 }
 
 static int write_all_v(int fd, struct iovec *iov, size_t n) {
+	uint64_t deadline = now_ns() + output_timeout_ns;
 	while (n) {
 		size_t count = n;
 #ifdef IOV_MAX
 		if (count > IOV_MAX) count = IOV_MAX;
 #endif
-		ssize_t m = writev(fd, iov, (int)count);
+		ssize_t m = output_writev(fd, iov, count, deadline);
 		if (m < 0) { if (errno == EINTR) continue; return -1; }
 		if (m == 0) return -1;
 		size_t advance = (size_t)m;
@@ -670,7 +1376,7 @@ static int write_all_v(int fd, struct iovec *iov, size_t n) {
    mutex is held across serialization because the sequence number is part of
    the header and the header checksum covers it; it is one acquisition and one
    syscall for the whole batch. */
-static int write_batch(size_t tail, size_t n) {
+static int write_batch(const struct pending_record *ring, size_t capacity, size_t tail, size_t n) {
 	if (journal_fd < 0 || n == 0) return -1;
 	uint64_t activity = 0;
 	uint64_t retained[KIND_COUNT] = {0};
@@ -682,8 +1388,9 @@ static int write_batch(size_t tail, size_t n) {
 	   write_record publish a higher count first and leave this batch
 	   reporting a decreasing one, which the decoder rejects. */
 	uint64_t dropped = atomic_load(&dropped_count);
+	uint64_t locked = diag_enabled ? now_ns() : 0, bytes = 0;
 	for (size_t i = 0; i < n; i++) {
-		const struct pending_record *r = &pending[(tail + i) % PENDING_RECORDS];
+		const struct pending_record *r = &ring[(tail + i) % capacity];
 		if (r->length > MAX_PAYLOAD) { pthread_mutex_unlock(&journal_mu); return -1; }
 		unsigned char *h = batch_headers[i];
 		memcpy(h, "CDW1", 4);
@@ -707,10 +1414,12 @@ static int write_batch(size_t tail, size_t n) {
 			batch_iov[iov].iov_len = r->length;
 			iov++;
 		}
+		bytes += WIRE_HEADER + r->length;
 		if (r->kind == KIND_ACTIVITY) activity++;
 		if (r->kind < KIND_COUNT) retained[r->kind]++;
 	}
 	int result = write_all_v(journal_fd, batch_iov, iov);
+	if (result == 0) diag_note(DIAG_WRITE, locked, diag_enabled ? now_ns() : 0, bytes, (uint32_t)n);
 	pthread_mutex_unlock(&journal_mu);
 	if (result != 0) { atomic_store(&producer_failed, 1); return -1; }
 	uint64_t wrote = now_ns() - began;
@@ -749,11 +1458,13 @@ static int write_record(uint16_t kind, uint64_t timestamp, const char *payload, 
 	put32(frame + 68, crc32_ieee(frame, 68));
 	put32(frame + 72, crc32_ieee(frame + WIRE_HEADER, payload_len));
 	pthread_mutex_lock(&journal_mu);
+	uint64_t locked = diag_enabled ? now_ns() : 0;
 	put64(frame + 44, sequence++);
 	put64(frame + 52, atomic_load(&dropped_count));
 	/* Recompute the header checksum after assigning serialized fields. */
 	put32(frame + 68, crc32_ieee(frame, 68));
 	int result = write_all(journal_fd, frame, WIRE_HEADER + payload_len);
+	if (result == 0) diag_note(DIAG_WRITE_RECORD, locked, diag_enabled ? now_ns() : 0, WIRE_HEADER + payload_len, 1);
 	pthread_mutex_unlock(&journal_mu);
 	if (result != 0) atomic_store(&producer_failed, 1);
 	return result;
@@ -955,6 +1666,7 @@ static void write_module(uint32_t module_id, const char *cubin, size_t size) {
 		if (mkdir(dir, 0700) != 0 && errno != EEXIST) { omit = 1; reason = "module directory unavailable"; }
 		else if (snprintf(path, sizeof(path), "%s/%s", dir, name) >= (int)sizeof(path)) return;
 		else {
+			uint64_t began = diag_enabled ? now_ns() : 0;
 			int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 			if (fd < 0) { omit = 1; reason = "module file unavailable"; }
 			else {
@@ -965,6 +1677,7 @@ static void write_module(uint32_t module_id, const char *cubin, size_t size) {
 					off += (size_t)w;
 				}
 				if (close(fd) != 0 && !omit) { omit = 1; reason = "module close failed"; }
+				diag_note(DIAG_MODULE_FILE, began, diag_enabled ? now_ns() : 0, off, 1);
 			}
 		}
 		/* The budget counted these bytes before the write was attempted. An
@@ -1004,13 +1717,13 @@ static void write_module(uint32_t module_id, const char *cubin, size_t size) {
    decoded.
 
    A target that launches through the CUDA runtime's own loader never calls
-   cuModuleGetFunction, so its kernels keep a zero module id, which the
+   cuModuleGetFunction; its kernels are placed by resolve_function_module
+   below, and one that cannot be placed keeps a zero module id, which the
    consumer reads as unknown rather than as module zero. The tables are
    split only for a capture that holds more than one module, so the cost of
    not knowing is the same note the consumer printed before any of this. */
 #define MODULE_HANDLE_SLOTS 256
 #define FUNCTION_HANDLE_SLOTS 1024
-#define LAUNCH_SLOTS 8192
 
 static pthread_mutex_t handle_mu = PTHREAD_MUTEX_INITIALIZER;
 /* Images are CUmodule and CUlibrary handles; code is CUfunction and CUkernel
@@ -1019,13 +1732,25 @@ static pthread_mutex_t handle_mu = PTHREAD_MUTEX_INITIALIZER;
    table. Handles are opaque and only ever compared, never dereferenced. */
 static struct { const void *handle; uint32_t id; } module_handles[MODULE_HANDLE_SLOTS];
 static int module_handle_count;
-static struct { const void *handle; uint32_t id; } function_handles[FUNCTION_HANDLE_SLOTS];
+/* A function entry's id is the module, which is a fact about the handle
+   whichever API launched it. failed is the domains (DOMAIN_BIT) whose
+   resolution of the handle failed: a runtime launch and a driver launch ask
+   different questions of it, so one's failure says nothing of the other's. */
+static struct { const void *handle; uint32_t id; uint8_t failed; } function_handles[FUNCTION_HANDLE_SLOTS];
+#define DOMAIN_BIT(runtime) ((uint8_t)(1u << ((runtime) != 0)))
 static int function_handle_count;
 /* Correlation ids rise monotonically, so the slot is the id itself modulo the
    table size. A launch whose slot is taken before its record is decoded is
-   one the reader loses the module of, which is the same outcome as never
-   having recorded it. */
-static struct { _Atomic uint32_t correlation; _Atomic uint32_t id; } launch_modules[LAUNCH_SLOTS];
+   one the reader loses the module of, and the counters below say how many:
+   without them that loss reads exactly like a kernel that named no module.
+
+   A slot is one 64-bit word, the correlation id above the module id, so a
+   reader never pairs one launch's id with another's module. Two launching
+   threads can reach the same slot, and a writer stores only over an older
+   correlation, so the slot ends holding the newest launch whatever order the
+   threads ran in; that is what makes the overwrite count a function of the
+   ids alone. */
+static _Atomic uint64_t launch_slots[LAUNCH_SLOTS];
 /* The module id of a load running on this thread, published by the resource
    callback and taken by the exit callback of the call it fired inside. The
    driver loads lazily, so that call can be a library load, a function lookup
@@ -1070,6 +1795,7 @@ static void bind_function_handle(const void *fn, const void *handle, uint32_t id
 		if (!found && function_handle_count < FUNCTION_HANDLE_SLOTS) {
 			function_handles[function_handle_count].handle = fn;
 			function_handles[function_handle_count].id = id;
+			function_handles[function_handle_count].failed = 0;
 			function_handle_count++;
 		}
 	}
@@ -1087,22 +1813,422 @@ static uint32_t function_module(const void *fn) {
 	return id;
 }
 
-static void note_launch_module(const void *fn, uint32_t correlation) {
-	if (fn == NULL || correlation == 0) return;
-	uint32_t id = function_module(fn);
-	if (id == 0) return;
-	size_t slot = correlation % LAUNCH_SLOTS;
-	atomic_store(&launch_modules[slot].id, id);
-	atomic_store(&launch_modules[slot].correlation, correlation);
+/* function_known reports whether a launch in the given domain has nothing
+   left to ask about fn: its module is bound, or that domain's resolution of
+   it already failed and is not to be repeated. */
+static int function_known(const void *fn, int runtime) {
+	int known = 0;
+	pthread_mutex_lock(&handle_mu);
+	for (int i = 0; i < function_handle_count; i++) {
+		if (function_handles[i].handle != fn) continue;
+		known = function_handles[i].id != 0 || (function_handles[i].failed & DOMAIN_BIT(runtime)) != 0;
+		break;
+	}
+	pthread_mutex_unlock(&handle_mu);
+	return known;
+}
+
+/* Code the chain above never bound. The driver loads lazily by default
+   (CUDA_MODULE_LOADING=LAZY): a module loads inside the first launch of any
+   of its kernels, so the load is charged to that kernel alone, and every
+   other kernel of the module reaches its first launch with nothing in the
+   table. The runtime makes that the common case, since its own loads and
+   lookups raise no callback the agent sees.
+
+   Such a handle is resolved once, at the exit of the launch that missed,
+   by asking the driver which image holds it: cuKernelGetLibrary for a
+   CUkernel, cuFuncGetModule for a CUfunction, and for a runtime host stub
+   first cudaGetFuncBySymbol, from the runtime the stub was registered with,
+   to get its CUfunction. A runtime launch can name a CUkernel as well as a
+   stub, and runtime_handle says which before either question is asked. The image handle is then looked up among the ones
+   the load chain bound, so the answer is the driver's and never a name
+   match. A launch that loaded a module binds that module's handle the same
+   way (a seed), which is what lets the rest of its kernels resolve.
+
+   Every outcome is counted. A failed resolution is remembered, so a handle
+   costs at most one attempt per domain, and its kernels carry no module id,
+   which the counters below keep from reading as a kernel that named none. The calls
+   made here are ordinary API calls: CUPTI records them like any other, and
+   the callbacks they raise on this thread are ignored. */
+enum {
+	RESOLVE_OK,
+	RESOLVE_NO_DRIVER,      /* the driver entry points are not there */
+	RESOLVE_NO_RUNTIME,     /* no cudaGetFuncBySymbol for the stub's runtime */
+	RESOLVE_RUNTIME_ERROR,  /* the runtime refused the stub */
+	RESOLVE_DRIVER_ERROR,   /* the driver named no image for the handle */
+	RESOLVE_UNKNOWN_MODULE, /* it named one whose load the agent never bound */
+	RESOLVE_TABLE_FULL,     /* the function table had no room for the answer */
+	RESOLVE_UNCLASSIFIED,   /* a runtime launch's handle that is neither a stub nor a CUkernel */
+	RESOLVE_REASONS
+};
+static const char *const resolve_reason_names[RESOLVE_REASONS] = {
+	"resolved", "no_driver", "no_runtime", "runtime_error", "driver_error", "unknown_module", "table_full", "unclassified",
+};
+static _Atomic uint64_t resolve_attempts;
+static _Atomic uint64_t resolve_outcomes[RESOLVE_REASONS];
+static _Atomic uint64_t resolve_seeded;
+static _Atomic uint64_t resolve_seed_failed;
+static _Thread_local int resolving;
+
+typedef CUresult (*func_get_module_fn)(CUmodule *, CUfunction);
+typedef CUresult (*kernel_get_library_fn)(CUlibrary *, CUkernel);
+typedef CUresult (*library_get_module_fn)(CUmodule *, CUlibrary);
+/* cudaGetFuncBySymbol; cudaError_t is an enum whose success value is 0. */
+typedef int (*func_by_symbol_fn)(CUfunction *, const void *);
+
+static pthread_once_t driver_entries_once = PTHREAD_ONCE_INIT;
+static func_get_module_fn fn_func_get_module;
+static kernel_get_library_fn fn_kernel_get_library;
+static library_get_module_fn fn_library_get_module;
+
+static void *driver_symbol(const char *name) {
+	void *p = dlsym(RTLD_DEFAULT, name);
+	if (p == NULL) {
+		void *h = dlopen("libcuda.so.1", RTLD_LAZY | RTLD_NOLOAD);
+		if (h != NULL) {
+			p = dlsym(h, name);
+			dlclose(h);
+		}
+	}
+	return p;
+}
+
+static void load_driver_entries(void) {
+	*(void **)(&fn_func_get_module) = driver_symbol("cuFuncGetModule");
+	*(void **)(&fn_kernel_get_library) = driver_symbol("cuKernelGetLibrary");
+	*(void **)(&fn_library_get_module) = driver_symbol("cuLibraryGetModule");
+}
+
+/* The runtime a stub belongs to is the one in the stub's own object or among
+   its dependencies: a process can hold several (a static runtime in the
+   executable, a shared one behind a Python extension), and only the one that
+   registered the stub can answer for it. The answer is kept per object. */
+#define RUNTIME_OBJECTS 32
+static struct { const void *base; func_by_symbol_fn fn; } runtime_objects[RUNTIME_OBJECTS];
+static int runtime_object_count;
+static pthread_mutex_t runtime_mu = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef __linux__
+struct stub_object {
+	uintptr_t addr;
+	uintptr_t base;
+	const char *name;
+	int found;
+};
+
+static int find_stub_object(struct dl_phdr_info *info, size_t size, void *arg) {
+	(void)size;
+	struct stub_object *s = arg;
+	for (int i = 0; i < info->dlpi_phnum; i++) {
+		const ElfW(Phdr) *ph = &info->dlpi_phdr[i];
+		uintptr_t lo = (uintptr_t)(info->dlpi_addr + ph->p_vaddr);
+		if (ph->p_type != PT_LOAD || s->addr < lo || s->addr - lo >= ph->p_memsz) continue;
+		s->base = (uintptr_t)info->dlpi_addr;
+		s->name = info->dlpi_name;
+		s->found = 1;
+		return 1;
+	}
+	return 0;
+}
+
+/* symtab_function finds a function by name in the static symbol table of the
+   ELF file at path, loaded at base. A runtime linked statically into an
+   executable exports nothing to dlsym, but the executable's own symbol table
+   still names it, unless the file was stripped. */
+static void *symtab_function(const char *path, uintptr_t base, const char *want) {
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return NULL;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(ElfW(Ehdr))) { close(fd); return NULL; }
+	size_t size = (size_t)st.st_size;
+	const unsigned char *m = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (m == MAP_FAILED) return NULL;
+	void *found = NULL;
+	const ElfW(Ehdr) *eh = (const void *)m;
+	size_t wantlen = strlen(want);
+	if (memcmp(eh->e_ident, ELFMAG, SELFMAG) == 0 && eh->e_shentsize == sizeof(ElfW(Shdr)) &&
+		eh->e_shoff < size && eh->e_shnum <= (size - eh->e_shoff) / sizeof(ElfW(Shdr))) {
+		const ElfW(Shdr) *sh = (const void *)(m + eh->e_shoff);
+		for (unsigned i = 0; i < eh->e_shnum && found == NULL; i++) {
+			if (sh[i].sh_type != SHT_SYMTAB || sh[i].sh_entsize != sizeof(ElfW(Sym)) || sh[i].sh_link >= eh->e_shnum) continue;
+			const ElfW(Shdr) *str = &sh[sh[i].sh_link];
+			if (sh[i].sh_offset > size || sh[i].sh_size > size - sh[i].sh_offset ||
+				str->sh_offset > size || str->sh_size > size - str->sh_offset) continue;
+			const ElfW(Sym) *sym = (const void *)(m + sh[i].sh_offset);
+			const char *names = (const char *)(m + str->sh_offset);
+			for (size_t j = 0; j < sh[i].sh_size / sizeof(ElfW(Sym)); j++) {
+				if (ELF64_ST_TYPE(sym[j].st_info) != STT_FUNC || sym[j].st_shndx == SHN_UNDEF || sym[j].st_value == 0) continue;
+				if (sym[j].st_name >= str->sh_size || str->sh_size - sym[j].st_name <= wantlen) continue;
+				if (memcmp(names + sym[j].st_name, want, wantlen + 1) != 0) continue;
+				found = (void *)((eh->e_type == ET_DYN ? base : 0) + (uintptr_t)sym[j].st_value);
+				break;
+			}
+		}
+	}
+	munmap((void *)m, size);
+	return found;
+}
+#endif
+
+/* code_object finds the loaded object one of whose mapped segments holds
+   addr, and reports whether there is one. The executable is the object with
+   no path. */
+static int code_object(const void *addr, const void **base, const char **path) {
+#ifdef __linux__
+	struct stub_object so = {(uintptr_t)addr, 0, NULL, 0};
+	(void)dl_iterate_phdr(find_stub_object, &so);
+	if (!so.found) return 0;
+	*base = (const void *)so.base;
+	*path = so.name != NULL && so.name[0] != '\0' ? so.name : NULL;
+#else
+	Dl_info info;
+	if (dladdr(addr, &info) == 0) return 0;
+	*base = info.dli_fbase;
+	*path = info.dli_fname;
+#endif
+	return 1;
+}
+
+/* A runtime launch names its kernel by one of two kinds of handle: a host
+   stub, the address of a function in a loaded object, or a cudaKernel_t,
+   which is a CUkernel the driver allocated. nvcc 13 compiles <<<>>> to the
+   second: its __cudaLaunch gets the kernel once with __cudaGetKernel and
+   passes that to cudaLaunchKernel. Only a stub lies inside a loaded object,
+   so that is how the two are told apart, before either is handed to a call
+   that takes only one of them. */
+enum { RUNTIME_STUB, RUNTIME_KERNEL, RUNTIME_UNCLASSIFIED };
+
+/* runtime_handle classifies the handle a runtime launch named. A handle
+   outside every loaded object is a CUkernel only if the driver says so, and
+   then *lib is its library. */
+static int runtime_handle(const void *handle, CUlibrary *lib) {
+	const void *base;
+	const char *path;
+	*lib = NULL;
+	if (code_object(handle, &base, &path)) return RUNTIME_STUB;
+	if (fn_kernel_get_library != NULL && fn_kernel_get_library(lib, (CUkernel)(uintptr_t)handle) == CUDA_SUCCESS && *lib != NULL) return RUNTIME_KERNEL;
+	*lib = NULL;
+	return RUNTIME_UNCLASSIFIED;
+}
+
+/* stub_runtime returns the cudaGetFuncBySymbol that answers for stub, or NULL
+   when its object has none the agent can reach. */
+static func_by_symbol_fn stub_runtime(const void *stub) {
+	const void *base = NULL;
+	const char *path = NULL;
+	if (!code_object(stub, &base, &path)) return NULL;
+	func_by_symbol_fn fn = NULL;
+	pthread_mutex_lock(&runtime_mu);
+	for (int i = 0; i < runtime_object_count; i++) {
+		if (runtime_objects[i].base == base) { fn = runtime_objects[i].fn; pthread_mutex_unlock(&runtime_mu); return fn; }
+	}
+	pthread_mutex_unlock(&runtime_mu);
+	int dynamic = 1;
+#ifdef CUDAPROF_TEST_HARNESS
+	/* Lets a control reach the symbol-table path in a build whose runtime
+	   dlsym would otherwise find. */
+	const char *lookup = getenv("CUDAPROF_TEST_RUNTIME_LOOKUP");
+	dynamic = lookup == NULL || strcmp(lookup, "symtab") != 0;
+#endif
+	if (dynamic) {
+		void *h = dlopen(path, RTLD_LAZY | RTLD_NOLOAD);
+		/* The executable, under a loader that does not reopen it by name. */
+		if (h == NULL && path != NULL) h = dlopen(NULL, RTLD_LAZY);
+		if (h != NULL) {
+			*(void **)(&fn) = dlsym(h, "cudaGetFuncBySymbol");
+			dlclose(h);
+		}
+	}
+#ifdef __linux__
+	if (fn == NULL) *(void **)(&fn) = symtab_function(path != NULL ? path : "/proc/self/exe", (uintptr_t)base, "cudaGetFuncBySymbol");
+#endif
+	pthread_mutex_lock(&runtime_mu);
+	if (runtime_object_count < RUNTIME_OBJECTS) {
+		runtime_objects[runtime_object_count].base = base;
+		runtime_objects[runtime_object_count].fn = fn;
+		runtime_object_count++;
+	}
+	pthread_mutex_unlock(&runtime_mu);
+	return fn;
+}
+
+/* image_module returns the id bound to an image handle, or zero. */
+static uint32_t image_module(const void *image) {
+	uint32_t id = 0;
+	if (image == NULL) return 0;
+	pthread_mutex_lock(&handle_mu);
+	for (int i = 0; i < module_handle_count; i++) {
+		if (module_handles[i].handle == image) { id = module_handles[i].id; break; }
+	}
+	pthread_mutex_unlock(&handle_mu);
+	return id;
+}
+
+/* code_images asks the driver for the images holding handle: a CUmodule
+   and, for a CUkernel, its CUlibrary. runtime says a runtime launch named
+   handle, so it is a host stub or a CUkernel (runtime_handle). */
+static int code_images(const void *handle, int runtime, CUmodule *mod, CUlibrary *lib) {
+	*mod = NULL;
+	*lib = NULL;
+	pthread_once(&driver_entries_once, load_driver_entries);
+	if (fn_func_get_module == NULL && fn_kernel_get_library == NULL) return RESOLVE_NO_DRIVER;
+	CUfunction f = (CUfunction)(uintptr_t)handle;
+	int kernel;
+	if (runtime) {
+		switch (runtime_handle(handle, lib)) {
+		case RUNTIME_STUB: {
+			func_by_symbol_fn by_symbol = stub_runtime(handle);
+			if (by_symbol == NULL) return RESOLVE_NO_RUNTIME;
+			f = NULL;
+			if (by_symbol(&f, handle) != 0 || f == NULL) return RESOLVE_RUNTIME_ERROR;
+			kernel = 0;
+			break;
+		}
+		case RUNTIME_KERNEL:
+			kernel = 1;
+			break;
+		default:
+			return fn_kernel_get_library == NULL ? RESOLVE_NO_DRIVER : RESOLVE_UNCLASSIFIED;
+		}
+	} else {
+		/* A driver launch takes a CUfunction or a CUkernel cast to one, and
+		   only the driver can say which. */
+		kernel = fn_kernel_get_library != NULL && fn_kernel_get_library(lib, (CUkernel)(uintptr_t)handle) == CUDA_SUCCESS && *lib != NULL;
+		if (!kernel) *lib = NULL;
+	}
+	if (kernel) {
+		/* Its module in this context is the one the driver loaded for the
+		   library, which a seed may have bound. */
+		if (fn_library_get_module != NULL && fn_library_get_module(mod, *lib) != CUDA_SUCCESS) *mod = NULL;
+		return RESOLVE_OK;
+	}
+	if (fn_func_get_module == NULL || fn_func_get_module(mod, f) != CUDA_SUCCESS || *mod == NULL) return RESOLVE_DRIVER_ERROR;
+	return RESOLVE_OK;
+}
+
+/* resolve_function_module resolves a handle the table missed and records the
+   answer, a module or a failure, so it is asked once. */
+static uint32_t resolve_function_module(const void *handle, int runtime) {
+	if (handle == NULL) return 0;
+	atomic_fetch_add(&resolve_attempts, 1);
+	CUmodule mod;
+	CUlibrary lib;
+	resolving = 1;
+	int r = code_images(handle, runtime, &mod, &lib);
+	resolving = 0;
+	uint32_t id = 0;
+	if (r == RESOLVE_OK) {
+		id = image_module(lib);
+		if (id == 0) id = image_module(mod);
+		if (id == 0) r = RESOLVE_UNKNOWN_MODULE;
+	}
+	uint8_t failed = id == 0 ? DOMAIN_BIT(runtime) : 0;
+	pthread_mutex_lock(&handle_mu);
+	int found = 0;
+	for (int i = 0; i < function_handle_count; i++) {
+		if (function_handles[i].handle != handle) continue;
+		if (id != 0) function_handles[i].id = id;
+		function_handles[i].failed |= failed;
+		found = 1;
+		break;
+	}
+	if (!found && function_handle_count < FUNCTION_HANDLE_SLOTS) {
+		function_handles[function_handle_count].handle = handle;
+		function_handles[function_handle_count].id = id;
+		function_handles[function_handle_count].failed = failed;
+		function_handle_count++;
+		found = 1;
+	}
+	pthread_mutex_unlock(&handle_mu);
+	/* A handle with no room is attempted again at every launch; that is the
+	   cost, and the count is how a reader sees it. */
+	if (!found) {
+		r = RESOLVE_TABLE_FULL;
+		id = 0;
+	}
+	atomic_fetch_add(&resolve_outcomes[r], 1);
+	return id;
+}
+
+/* seed_module_handle binds the images holding handle to a module the launch
+   of handle just loaded, so the module's other kernels resolve to it. */
+static void seed_module_handle(const void *handle, int runtime, uint32_t loaded) {
+	CUmodule mod;
+	CUlibrary lib;
+	resolving = 1;
+	int r = code_images(handle, runtime, &mod, &lib);
+	resolving = 0;
+	if (r != RESOLVE_OK) { atomic_fetch_add(&resolve_seed_failed, 1); return; }
+	bind_module_handle(mod, loaded);
+	bind_module_handle(lib, loaded);
+	atomic_fetch_add(&resolve_seeded, 1);
+}
+
+/* format_resolution writes the resolution counters as a JSON object: the
+   attempts, the outcome of each, and the seeds. The outcomes partition the
+   attempts. */
+static void format_resolution(char *buf, size_t size) {
+	int n = snprintf(buf, size, "{\"attempts\":%" PRIu64, atomic_load(&resolve_attempts));
+	for (int r = 0; r < RESOLVE_REASONS && n > 0 && (size_t)n < size; r++)
+		n += snprintf(buf + n, size - (size_t)n, ",\"%s\":%" PRIu64, resolve_reason_names[r], atomic_load(&resolve_outcomes[r]));
+	if (n > 0 && (size_t)n < size)
+		n += snprintf(buf + n, size - (size_t)n, ",\"seeded\":%" PRIu64 ",\"seed_failed\":%" PRIu64 "}", atomic_load(&resolve_seeded), atomic_load(&resolve_seed_failed));
+	if (n < 0 || (size_t)n >= size) snprintf(buf, size, "null");
+}
+
+static void note_launch_module(const void *fn, uint32_t correlation, int entering);
+
+/* launch_exit finishes the module of one launch at its exit callback. */
+static void launch_exit(const void *fn, uint32_t correlation, int runtime) {
+	uint32_t loaded = take_loaded_module();
+	if (fn == NULL) return;
+	if (loaded != 0) {
+		if (function_module(fn) == 0) {
+			bind_function_handle(fn, NULL, loaded);
+			note_launch_module(fn, correlation, 0);
+		}
+		seed_module_handle(fn, runtime, loaded);
+		return;
+	}
+	if (!function_known(fn, runtime) && resolve_function_module(fn, runtime) != 0) note_launch_module(fn, correlation, 0);
+}
+
+/* note_launch_module fills the slot of a launch, with the module of fn or
+   zero when that is not known yet: a filled slot with no module is a launch
+   the agent saw, which a reader must be able to tell from one it missed. The
+   exit callback of the same launch may fill it again once the call loaded
+   the module, so an equal correlation replaces as well. */
+static void note_launch_module(const void *fn, uint32_t correlation, int entering) {
+	if (correlation == 0) return;
+	if (entering) atomic_fetch_add(&launch_slot_launches, 1);
+	uint64_t want = (uint64_t)correlation << 32 | (fn != NULL ? function_module(fn) : 0);
+	_Atomic uint64_t *slot = &launch_slots[correlation % LAUNCH_SLOTS];
+	uint64_t held = atomic_load(slot);
+	for (;;) {
+		if (held != 0 && (int32_t)(correlation - (uint32_t)(held >> 32)) < 0) return;
+		if (atomic_compare_exchange_weak(slot, &held, want)) break;
+	}
 }
 
 /* launch_module answers for one kernel record, or zero when the chain above
-   was never completed for it. */
+   was never completed for it. A miss is counted only while the launch
+   callbacks are armed, because otherwise every record would be one. */
 static uint32_t launch_module(uint32_t correlation) {
 	if (correlation == 0) return 0;
-	size_t slot = correlation % LAUNCH_SLOTS;
-	if (atomic_load(&launch_modules[slot].correlation) != correlation) return 0;
-	return atomic_load(&launch_modules[slot].id);
+	uint64_t held = atomic_load(&launch_slots[correlation % LAUNCH_SLOTS]);
+	uint32_t held_correlation = (uint32_t)(held >> 32);
+	if (held_correlation == correlation) {
+		atomic_fetch_add(&launch_slot_hits, 1);
+		return (uint32_t)held;
+	}
+	if (!modules_enabled) return 0;
+	if (held != 0 && (int32_t)(held_correlation - correlation) > 0)
+		atomic_fetch_add(&launch_slot_overwritten, 1);
+	else
+		atomic_fetch_add(&launch_slot_unfilled, 1);
+	if (atomic_load(&shutdown_started)) atomic_fetch_add(&launch_slot_exit_misses, 1);
+	return 0;
 }
 
 /* Graph replay correlations name cuGraphLaunch, not a CUfunction. Retain
@@ -1295,13 +2421,1517 @@ static int payload_overflow(const char *what) {
 	return -1;
 }
 
+/* Kernel argument capture. A kernel record names the kernel and its geometry;
+   it does not say what the kernel was asked to do, which for a GEMM or a
+   reduction is the M, N and K it was launched with. Those are the launch's
+   parameter bytes, and they exist only while the launch call is on the stack:
+   kernelParams points into the caller's frame. So they are copied at the
+   launch's API entry callback, and nothing else happens to them there. They
+   are written as hex, laid out as the device sees them, and decoding by type
+   is left to the reader, after the capture.
+
+   Off unless CUDAPROF_ARGS asks for it. The record kind is new, the copy is
+   on the target's launch path, and argument bytes are the target's data.
+
+   Both ways of passing arguments are covered. kernelParams is an array of
+   pointers, one per parameter, so copying it needs each parameter's size,
+   which only the driver knows: cuFuncGetParamInfo (CUDA 12.4) or
+   cuKernelGetParamInfo gives each one's offset and size in the device-side
+   layout. A runtime launch names a host stub, which is first turned into its
+   CUfunction with cudaGetFuncBySymbol from the runtime that registered it,
+   or a CUkernel, which is asked directly; runtime_handle tells them apart,
+   as module resolution does. The layout is asked for once per handle and
+   domain and kept. extra (CU_LAUNCH_PARAM_BUFFER_POINTER and _SIZE) already
+   is that layout, so it is copied as it stands.
+
+   A size the agent cannot learn is not guessed. The parameter, or the whole
+   launch, is recorded as absent with the reason, and every reason is counted.
+   Only parameter bytes are copied: a pointer parameter is its own 8 bytes and
+   is never followed. A launch's image is bounded by arg_launch_bytes and the
+   capture's by arg_total_bytes; what a bound cuts is counted, never dropped
+   quietly. */
+#define ARG_LAUNCH_BYTES 4096
+/* The largest parameter layout CUDA accepts: 32,764 bytes on Volta and later
+   since CUDA 12.1, per the CUDA C++ Programming Guide. 4096 is the limit
+   before that, and the default. */
+#define ARG_LAUNCH_BYTES_MAX 32764
+#define ARG_TOTAL_BYTES (64ull << 20)
+#define ARG_PARAMS_MAX 128
+#define ARG_LAYOUT_SLOTS 1024
+#define ARG_POOL 16384
+#define ARG_EXTRA_PAIRS 16
+#define ARG_SIZE_UNKNOWN UINT32_MAX
+
+enum {
+	ARG_NO_PARAM_INFO,    /* the driver does not export cuFuncGetParamInfo */
+	ARG_UNRESOLVED,       /* a runtime stub with no CUfunction the agent could get */
+	ARG_PARAM_INFO_ERROR, /* the driver refused a parameter query */
+	ARG_NULL_PARAM,       /* kernelParams[i] is NULL */
+	ARG_LAUNCH_BOUND,     /* the parameter lies past arg_launch_bytes */
+	ARG_PARAM_LIMIT,      /* parameters past ARG_PARAMS_MAX */
+	ARG_NO_ARGS,          /* neither kernelParams nor extra, for a kernel that takes some */
+	ARG_EXTRA_MALFORMED,  /* extra without a buffer pointer and size */
+	ARG_UNCLASSIFIED,     /* NULL, or a runtime launch's handle that is neither a stub nor a CUkernel */
+	ARG_QUEUE_FULL,       /* the args queue had no room for the launch's record */
+	ARG_REASONS
+};
+static const char *const arg_reason_names[ARG_REASONS] = {
+	"no_param_info", "unresolved", "param_info_error", "null_param", "launch_bound", "param_limit", "no_args", "extra_malformed", "unclassified", "queue_full",
+};
+#define ARG_KNOWN (-1)
+
+static int args_requested;
+static uint64_t arg_launch_bytes = ARG_LAUNCH_BYTES;
+static uint64_t arg_total_bytes = ARG_TOTAL_BYTES;
+static _Atomic uint64_t arg_bytes;
+static _Atomic uint64_t arg_launches;      /* launches seen, nested ones excluded */
+static _Atomic uint64_t arg_recorded;      /* launches given a record */
+static _Atomic uint64_t arg_paths[2];      /* recorded by path: params, extra */
+static _Atomic uint64_t arg_nested;        /* driver launches inside a runtime launch */
+static _Atomic uint64_t arg_nested_captured; /* runtime launches recorded by their driver launch */
+static _Atomic uint64_t arg_nested_absent;   /* those whose driver launch had no layout either */
+static _Atomic uint64_t arg_truncated;     /* recorded launches cut by arg_launch_bytes */
+static _Atomic uint64_t arg_capture_bound; /* launches left unrecorded by arg_total_bytes */
+static _Atomic uint64_t arg_uncached;      /* layouts queried with no room to keep them */
+static _Atomic uint64_t arg_absent[ARG_REASONS];
+/* Set inside a runtime launch: the driver launch the runtime makes for it
+   is the same launch, with the same arguments. */
+static _Thread_local unsigned arg_runtime_depth;
+
+/* arg_capture is the capture state of the stream a launch names, asked of
+   cuStreamIsCapturing at the launch's API entry. A launch into a stream that
+   is capturing adds a node to the graph being captured and runs nothing, and
+   one into a stream whose capture was invalidated fails, so no kernel record
+   will carry either's correlation id: its args record is capture-only. The
+   record says "capture":"active" or "invalidated"; "unknown" with the
+   driver's "capture_result" if the query failed, or with none if the driver
+   has no cuStreamIsCapturing; nothing if the stream is not capturing. */
+enum { ARG_CAPTURE_NONE, ARG_CAPTURE_ACTIVE, ARG_CAPTURE_INVALIDATED, ARG_CAPTURE_UNKNOWN };
+static const char *const arg_capture_names[] = {"none", "active", "invalidated", "unknown"};
+struct arg_capture {
+	uint8_t state;
+	CUresult result;
+};
+
+/* arg_deferred is a runtime launch whose handle gave no layout: a stub of a
+   statically linked runtime, as cuBLASLt's cudaLaunchKernelExC passes, that
+   cudaGetFuncBySymbol cannot resolve, or a handle that is neither stub nor
+   CUkernel. The runtime resolves it itself and launches the CUfunction
+   through the driver, so the launch is recorded by that nested driver
+   launch, whose CUfunction cuFuncGetParamInfo can answer for; failing that,
+   it is recorded as absent at the runtime launch's exit. Either way it is
+   recorded once, under the runtime launch's correlation id: that is the id
+   its kernel activity carries, and CUPTI emits no activity record for the
+   nested driver call. */
+static _Thread_local struct {
+	int on;
+	CUpti_CallbackId cbid;
+	uint32_t correlation;
+	int reason;
+	struct arg_capture capture;
+} arg_deferred;
+
+/* arg_nest describes a runtime launch recorded through its nested driver
+   launch: the runtime launch's cbid and why its own handle gave no layout,
+   the nested callback's correlation id, and nested_reason, ARG_KNOWN when
+   the driver gave a layout, else why not, with nested_result the CUresult. */
+struct arg_nest {
+	CUpti_CallbackId runtime_cbid;
+	int runtime_reason;
+	uint32_t nested_correlation;
+	int nested_reason;
+	int nested_result;
+};
+
+typedef CUresult (*func_get_param_info_fn)(CUfunction, size_t, size_t *, size_t *);
+typedef CUresult (*kernel_get_param_info_fn)(CUkernel, size_t, size_t *, size_t *);
+typedef CUresult (*stream_is_capturing_fn)(CUstream, CUstreamCaptureStatus *);
+static pthread_once_t arg_entries_once = PTHREAD_ONCE_INIT;
+static func_get_param_info_fn fn_func_get_param_info;
+static kernel_get_param_info_fn fn_kernel_get_param_info;
+static stream_is_capturing_fn fn_stream_is_capturing;
+
+static void load_arg_entries(void) {
+#ifdef CUDAPROF_TEST_HARNESS
+	/* Lets a control run against a driver older than CUDA 12.4. */
+	if (getenv("CUDAPROF_TEST_NO_PARAM_INFO") != NULL) return;
+#endif
+	*(void **)(&fn_func_get_param_info) = driver_symbol("cuFuncGetParamInfo");
+	*(void **)(&fn_kernel_get_param_info) = driver_symbol("cuKernelGetParamInfo");
+	*(void **)(&fn_stream_is_capturing) = driver_symbol("cuStreamIsCapturing");
+}
+
+/* arg_capture_of asks whether stream s is capturing; see arg_capture. A NULL
+   stream is the per-thread default stream for a _ptsz launch and the legacy
+   one otherwise. The legacy stream cannot be captured and is not asked:
+   asked while another stream on its device captures, cuStreamIsCapturing
+   returns CUDA_ERROR_STREAM_CAPTURE_IMPLICIT. The query is a driver call
+   like any other, so with CUDAPROF_API_RECORDS=all it has API records of its
+   own; the default, referenced, keeps none. */
+static struct arg_capture arg_capture_of(CUstream s, int ptsz) {
+	struct arg_capture c = {ARG_CAPTURE_NONE, CUDA_SUCCESS};
+	if (s == NULL) s = ptsz ? CU_STREAM_PER_THREAD : CU_STREAM_LEGACY;
+	if (s == CU_STREAM_LEGACY) return c;
+	pthread_once(&arg_entries_once, load_arg_entries);
+	if (fn_stream_is_capturing == NULL) {
+		c.state = ARG_CAPTURE_UNKNOWN;
+		return c;
+	}
+	CUstreamCaptureStatus status = CU_STREAM_CAPTURE_STATUS_NONE;
+	/* The agent's own call: its callbacks are ignored, or marked the
+	   agent's under CUDAPROF_API_CALLBACKS. */
+	int was = resolving;
+	resolving = 1;
+	c.result = fn_stream_is_capturing(s, &status);
+	resolving = was;
+	if (c.result != CUDA_SUCCESS) c.state = ARG_CAPTURE_UNKNOWN;
+	else if (status == CU_STREAM_CAPTURE_STATUS_ACTIVE) c.state = ARG_CAPTURE_ACTIVE;
+	else if (status == CU_STREAM_CAPTURE_STATUS_INVALIDATED) c.state = ARG_CAPTURE_INVALIDATED;
+	return c;
+}
+
+/* arg_capture_field is the field arg_capture adds to a launch's record. */
+static int arg_capture_field(char *buf, size_t size, struct arg_capture c) {
+	if (c.state == ARG_CAPTURE_NONE) return snprintf(buf, size, "%s", "");
+	if (c.state == ARG_CAPTURE_UNKNOWN && c.result != CUDA_SUCCESS)
+		return snprintf(buf, size, ",\"capture\":\"unknown\",\"capture_result\":%d", (int)c.result);
+	return snprintf(buf, size, ",\"capture\":\"%s\"", arg_capture_names[c.state]);
+}
+
+struct arg_param { uint32_t offset, size; };
+
+/* arg_layout is one handle's parameter layout as the driver gave it: reason
+   is ARG_KNOWN, or why the layout is unknown, and result the CUresult of the
+   query that failed, if one did. A parameter whose query failed has size
+   ARG_SIZE_UNKNOWN. beyond says the handle has more than ARG_PARAMS_MAX
+   parameters. */
+struct arg_layout {
+	int reason;
+	int result;
+	unsigned count;
+	int beyond;
+	struct arg_param p[ARG_PARAMS_MAX];
+};
+
+/* The layout cache: open addressing on the handle, entries in arg_pool. A
+   handle is opaque and only compared. An entry is keyed by the domain too:
+   a runtime launch and a driver launch resolve a handle differently, so a
+   layout one could not learn must not stand in for the other's. */
+static pthread_mutex_t arg_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct { const void *handle; uint8_t runtime; int reason, result; uint16_t count; uint8_t beyond; uint32_t first; } arg_layouts[ARG_LAYOUT_SLOTS];
+static struct arg_param arg_pool[ARG_POOL];
+static uint32_t arg_pool_used;
+
+static size_t arg_slot(const void *handle) {
+	return (size_t)(((uintptr_t)handle >> 4) * UINT64_C(0x9e3779b97f4a7c15) >> 40) & (ARG_LAYOUT_SLOTS - 1);
+}
+
+static int arg_cached(const void *handle, int runtime, struct arg_layout *l) {
+	int found = 0;
+	pthread_mutex_lock(&arg_mu);
+	for (size_t i = arg_slot(handle), n = 0; n < ARG_LAYOUT_SLOTS && arg_layouts[i].handle != NULL; i = (i + 1) & (ARG_LAYOUT_SLOTS - 1), n++) {
+		if (arg_layouts[i].handle != handle || arg_layouts[i].runtime != (runtime != 0)) continue;
+		l->reason = arg_layouts[i].reason;
+		l->result = arg_layouts[i].result;
+		l->count = arg_layouts[i].count;
+		l->beyond = arg_layouts[i].beyond;
+		memcpy(l->p, &arg_pool[arg_layouts[i].first], l->count * sizeof(l->p[0]));
+		found = 1;
+		break;
+	}
+	pthread_mutex_unlock(&arg_mu);
+	return found;
+}
+
+static void arg_keep(const void *handle, int runtime, const struct arg_layout *l) {
+	int kept = 0;
+	pthread_mutex_lock(&arg_mu);
+	if (arg_pool_used + l->count <= ARG_POOL) {
+		for (size_t i = arg_slot(handle), n = 0; n < ARG_LAYOUT_SLOTS; i = (i + 1) & (ARG_LAYOUT_SLOTS - 1), n++) {
+			if (arg_layouts[i].handle == handle && arg_layouts[i].runtime == (runtime != 0)) { kept = 1; break; }
+			if (arg_layouts[i].handle != NULL) continue;
+			arg_layouts[i].handle = handle;
+			arg_layouts[i].runtime = runtime != 0;
+			arg_layouts[i].reason = l->reason;
+			arg_layouts[i].result = l->result;
+			arg_layouts[i].count = (uint16_t)l->count;
+			arg_layouts[i].beyond = (uint8_t)l->beyond;
+			arg_layouts[i].first = arg_pool_used;
+			memcpy(&arg_pool[arg_pool_used], l->p, l->count * sizeof(l->p[0]));
+			arg_pool_used += l->count;
+			kept = 1;
+			break;
+		}
+	}
+	pthread_mutex_unlock(&arg_mu);
+	if (!kept) atomic_fetch_add(&arg_uncached, 1);
+}
+
+/* arg_query asks the driver for handle's layout. runtime says a runtime
+   launch named handle, so it is a host stub or a CUkernel (runtime_handle).
+   The calls it makes raise callbacks of their own, which range_callback
+   ignores while resolving is set. */
+static void arg_query(const void *handle, int runtime, struct arg_layout *l) {
+	l->reason = ARG_KNOWN;
+	l->result = CUDA_SUCCESS;
+	l->count = 0;
+	l->beyond = 0;
+	pthread_once(&arg_entries_once, load_arg_entries);
+	pthread_once(&driver_entries_once, load_driver_entries);
+	if (fn_func_get_param_info == NULL && fn_kernel_get_param_info == NULL) { l->reason = ARG_NO_PARAM_INFO; return; }
+	resolving = 1;
+	CUfunction f = (CUfunction)(uintptr_t)handle;
+	CUkernel k = NULL;
+	CUlibrary lib = NULL;
+	if (runtime) {
+		switch (runtime_handle(handle, &lib)) {
+		case RUNTIME_STUB: {
+			func_by_symbol_fn by_symbol = stub_runtime(handle);
+			f = NULL;
+			if (by_symbol == NULL || by_symbol(&f, handle) != 0 || f == NULL) l->reason = ARG_UNRESOLVED;
+			break;
+		}
+		case RUNTIME_KERNEL:
+			k = (CUkernel)(uintptr_t)handle;
+			break;
+		default:
+			l->reason = ARG_UNCLASSIFIED;
+		}
+	} else if (fn_kernel_get_library != NULL && fn_kernel_get_library(&lib, (CUkernel)(uintptr_t)handle) == CUDA_SUCCESS) {
+		/* The driver takes a CUkernel wherever it takes a CUfunction; its
+		   parameters are asked of the kernel. */
+		k = (CUkernel)(uintptr_t)handle;
+	}
+	if (l->reason == ARG_KNOWN && (k != NULL ? fn_kernel_get_param_info == NULL : fn_func_get_param_info == NULL)) l->reason = ARG_NO_PARAM_INFO;
+	if (l->reason != ARG_KNOWN) { resolving = 0; return; }
+	/* The driver numbers parameters from zero and refuses the first index
+	   past the last with CUDA_ERROR_INVALID_VALUE. */
+	for (size_t i = 0; i <= ARG_PARAMS_MAX; i++) {
+		size_t offset = 0, size = 0;
+		CUresult r = k != NULL ? fn_kernel_get_param_info(k, i, &offset, &size) : fn_func_get_param_info(f, i, &offset, &size);
+		if (r == CUDA_ERROR_INVALID_VALUE) break;
+		if (r != CUDA_SUCCESS || offset > ARG_LAUNCH_BYTES_MAX || size > ARG_LAUNCH_BYTES_MAX) {
+			if (i == 0) { l->reason = ARG_PARAM_INFO_ERROR; l->result = (int)r; }
+			else if (i < ARG_PARAMS_MAX) { l->p[i].offset = 0; l->p[i].size = ARG_SIZE_UNKNOWN; l->count = (unsigned)i + 1; }
+			break;
+		}
+		if (i == ARG_PARAMS_MAX) { l->beyond = 1; break; }
+		l->p[i].offset = (uint32_t)offset;
+		l->p[i].size = (uint32_t)size;
+		l->count = (unsigned)i + 1;
+	}
+	resolving = 0;
+}
+
+/* arg_layout_of finds handle's layout, and reports whether it had to ask
+   the driver for it. */
+static int arg_layout_of(const void *handle, int runtime, struct arg_layout *l) {
+	if (handle == NULL) { l->reason = ARG_UNCLASSIFIED; l->result = CUDA_SUCCESS; l->count = 0; l->beyond = 0; return 0; }
+	if (arg_cached(handle, runtime, l)) return 0;
+	arg_query(handle, runtime, l);
+	arg_keep(handle, runtime, l);
+	return 1;
+}
+
+/* arg_writer streams one launch's image as hex across as many records as it
+   takes. The first carries the layout; every record carries its byte offset
+   into the image, and the last says so.
+   Its parts go to args queue slots from head on, at most room of them; a
+   part with no slot, or that cannot be formatted, marks the record torn,
+   and a torn record is never published. */
+struct arg_writer {
+	char buf[MAX_PAYLOAD];
+	size_t n;
+	uint32_t correlation;
+	uint64_t snapshot; /* nonzero for a graph node snapshot, which parts carry instead */
+	unsigned part;
+	uint64_t offset;
+	size_t head, room, parts;
+	int torn;
+};
+
+/* Room for ","last":false} after the hex. */
+#define ARG_TAIL 24
+/* The head of every part after the first, of a launch's record and of a
+   graph node snapshot's. */
+#define ARG_PART_HEAD "{\"kind\":\"args\",\"correlation\":%u,\"part\":%u,\"offset\":%" PRIu64 ",\"hex\":\""
+#define GRAPH_PART_HEAD "{\"kind\":\"graph_args\",\"snapshot\":%" PRIu64 ",\"part\":%u,\"offset\":%" PRIu64 ",\"hex\":\""
+
+/* arg_parts_bound is the most parts a record of size image bytes can take.
+   The first part may carry none of them, after a long layout; every later
+   one carries at least per, its head being no longer than ARG_PART_HEAD with
+   the widest numbers, and arg_put fills a part until two more hex digits
+   and ARG_TAIL would not fit. */
+static size_t arg_parts_bound(uint64_t size, int graph) {
+	int h = graph ? snprintf(NULL, 0, GRAPH_PART_HEAD, UINT64_MAX, UINT_MAX, UINT64_MAX) : snprintf(NULL, 0, ARG_PART_HEAD, UINT32_MAX, UINT_MAX, UINT64_MAX);
+	size_t per = (MAX_PAYLOAD - ARG_TAIL - 2 - (size_t)h) / 2;
+	return 1 + (size_t)((size + per - 1) / per);
+}
+
+static void arg_flush(struct arg_writer *w, int last) {
+	int t = snprintf(w->buf + w->n, sizeof(w->buf) - w->n, "\",\"last\":%s}", last ? "true" : "false");
+	if (t > 0 && w->n + (size_t)t < sizeof(w->buf) && w->parts < w->room) {
+		struct pending_record *r = &args_ring[(w->head + w->parts) % args_capacity];
+		r->kind = KIND_ARGS;
+		r->timestamp = now_ns();
+		r->length = w->n + (size_t)t;
+		memcpy(r->payload, w->buf, r->length);
+		w->parts++;
+	} else {
+		w->torn = 1;
+	}
+	w->part++;
+	int n = w->snapshot != 0 ? snprintf(w->buf, sizeof(w->buf), GRAPH_PART_HEAD, w->snapshot, w->part, w->offset)
+		: snprintf(w->buf, sizeof(w->buf), ARG_PART_HEAD, w->correlation, w->part, w->offset);
+	w->n = n > 0 ? (size_t)n : 0;
+}
+
+/* A graph node snapshot is a record of the parameters a graph's kernel node
+   will launch with, taken where the host sets them; see "Graph kernel-node
+   arguments" below. It is written by the same writer as a launch's record,
+   through the same queue and under the same bounds, with a head of its own.
+   graph_events names what set them. */
+enum { GRAPH_INSTANTIATE, GRAPH_SET_PARAMS, GRAPH_NODE_SET_PARAMS, GRAPH_EXEC_UPDATE, GRAPH_EVENTS };
+static const char *const graph_events[GRAPH_EVENTS] = {"instantiate", "set_params", "node_set_params", "exec_update"};
+
+/* arg_graph is a snapshot's head. node_id is the exec node's CUPTI id, the
+   one its kernel records carry as graphNodeId; template_node_id the id of
+   the node it was instantiated from. absent, if set, says the snapshot holds
+   no arguments, and why: the reader then knows the node's are unknown from
+   its correlation on, which is what keeps a lost or unreadable update from
+   reading as the parameters before it. */
+struct arg_graph {
+	uint64_t snapshot;
+	int event;
+	uint32_t exec_id;
+	uint64_t node_id, template_node_id, tools_id;
+	int tools_known;
+	const void *function;
+	uint32_t module;
+	unsigned grid[3], block[3], shared;
+	int device_updatable, device_launch;
+	const char *absent;
+};
+/* Every snapshot is numbered from 1 as it is offered, so a reader can count
+   the ones it never saw. */
+static _Atomic uint64_t graph_snapshots;
+static _Atomic uint64_t graph_recorded;      /* written with a layout */
+static _Atomic uint64_t graph_capture_bound; /* written without bytes: the capture's budget was spent */
+static _Atomic uint64_t graph_queue_full, graph_queue_unlisted;
+static _Atomic uint64_t graph_layout_absent[ARG_REASONS]; /* parameters and layouts, as arg_absent counts a launch's */
+
+/* arg_refuse counts a record the args queue had no room for and, if the
+   drop list has room, lists it for the drain to record. Called with args_mu
+   held. */
+static void arg_refuse(const char *domain, CUpti_CallbackId cbid, uint32_t correlation, int path, uint64_t full, uint64_t size, const struct arg_graph *g, struct arg_capture cap) {
+	if (g != NULL) {
+		atomic_fetch_add(&graph_queue_full, 1);
+	} else {
+		atomic_fetch_add(&arg_queue_full, 1);
+		atomic_fetch_add(&arg_queue_full_bytes, size);
+	}
+	size_t head = atomic_load(&drops_published);
+	if (head - atomic_load(&drops_taken) >= args_capacity) {
+		atomic_fetch_add(g != NULL ? &graph_queue_unlisted : &arg_queue_unlisted, 1);
+		return;
+	}
+	struct arg_drop d = {.full_size = full, .correlation = correlation, .cbid = (uint32_t)cbid, .driver = (uint8_t)(strcmp(domain, "driver") == 0), .extra = (uint8_t)path, .capture = cap.state};
+	if (g != NULL) {
+		d.snapshot = g->snapshot;
+		d.node_id = g->node_id;
+		d.template_node_id = g->template_node_id;
+		d.exec_id = g->exec_id;
+		d.event = (uint8_t)(g->event + 1);
+	}
+	args_drops[head % args_capacity] = d;
+	atomic_store(&drops_published, head + 1);
+}
+
+/* arg_drop_record formats the record of a launch or snapshot the queue had
+   no room for: no bytes, absent queue_full. Only the drain calls this. */
+static int arg_drop_record(char *buf, size_t size, const struct arg_drop *d) {
+	if (d->event != 0)
+		return snprintf(buf, size, "{\"kind\":\"graph_args\",\"snapshot\":%" PRIu64 ",\"event\":\"%s\",\"correlation\":%u,\"domain\":\"%s\",\"cbid\":%u,\"exec_id\":%u,\"node_id\":%" PRIu64 ",\"template_node_id\":%" PRIu64
+			",\"path\":\"%s\",\"size\":0,\"full_size\":%" PRIu64 ",\"params\":null,\"absent\":\"%s\",\"part\":0,\"offset\":0,\"hex\":\"\",\"last\":true}",
+			d->snapshot, graph_events[d->event - 1], d->correlation, d->driver ? "driver" : "runtime", d->cbid, d->exec_id, d->node_id, d->template_node_id,
+			d->extra ? "extra" : "params", d->full_size, arg_reason_names[ARG_QUEUE_FULL]);
+	char capture[64];
+	struct arg_capture c = {d->capture, CUDA_SUCCESS};
+	(void)arg_capture_field(capture, sizeof capture, c);
+	return snprintf(buf, size, "{\"kind\":\"args\",\"correlation\":%u,\"domain\":\"%s\",\"cbid\":%u,\"path\":\"%s\",\"size\":0,\"full_size\":%" PRIu64
+		"%s,\"params\":null,\"absent\":\"%s\",\"part\":0,\"offset\":0,\"hex\":\"\",\"last\":true}",
+		d->correlation, d->driver ? "driver" : "runtime", d->cbid, d->extra ? "extra" : "params", d->full_size, capture, arg_reason_names[ARG_QUEUE_FULL]);
+}
+
+static void arg_put(struct arg_writer *w, const unsigned char *p, size_t len) {
+	static const char digits[] = "0123456789abcdef";
+	for (size_t i = 0; i < len; i++) {
+		if (w->n + 2 + ARG_TAIL >= sizeof(w->buf)) arg_flush(w, 0);
+		unsigned char b = p != NULL ? p[i] : 0;
+		w->buf[w->n++] = digits[b >> 4];
+		w->buf[w->n++] = digits[b & 15];
+		w->offset++;
+	}
+}
+
+static int arg_reserve(uint64_t n) {
+	uint64_t used = atomic_load(&arg_bytes);
+	do {
+		if (n > arg_total_bytes - used) return 0;
+	} while (!atomic_compare_exchange_weak(&arg_bytes, &used, used + n));
+	return 1;
+}
+
+static int arg_append(struct arg_writer *w, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static int arg_append(struct arg_writer *w, const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	int n = vsnprintf(w->buf + w->n, sizeof(w->buf) - w->n, fmt, ap);
+	va_end(ap);
+	if (n < 0 || w->n + (size_t)n + ARG_TAIL >= sizeof(w->buf)) return -1;
+	w->n += (size_t)n;
+	return 0;
+}
+
+/* arg_dispositions decides, once per launch, which parameters' bytes are in
+   the image: why[i] is ARG_KNOWN or the reason parameter i is absent. The
+   params path passes have, the kernelParams array, so a NULL entry is absent;
+   both paths call a parameter past arg_launch_bytes absent. A parameter that
+   overlaps the one before it is recorded as a query error: the driver lays
+   parameters out in declaration order, and the image is streamed in that
+   order. It returns the end of the last parameter in the image, which is the
+   params path's image length, and sets *full to that length unbounded. */
+static uint64_t arg_dispositions(const struct arg_layout *l, void *const *have, signed char *why, uint64_t *full) {
+	uint64_t size = 0, cursor = 0;
+	*full = 0;
+	for (unsigned i = 0; i < l->count; i++) {
+		const struct arg_param *p = &l->p[i];
+		uint64_t end = (uint64_t)p->offset + p->size;
+		if (p->size == ARG_SIZE_UNKNOWN || p->offset < cursor) { why[i] = ARG_PARAM_INFO_ERROR; continue; }
+		cursor = end;
+		if (have != NULL && have[i] == NULL) { why[i] = ARG_NULL_PARAM; continue; }
+		if (end > *full) *full = end;
+		if (end > arg_launch_bytes) { why[i] = ARG_LAUNCH_BOUND; continue; }
+		why[i] = ARG_KNOWN;
+		if (end > size) size = end;
+	}
+	return size;
+}
+
+/* arg_layout_json writes the layout as "params":[...]: each parameter's
+   index, device offset and size, and its reason when its bytes are not in the
+   image. It counts each absence in absent. */
+static int arg_layout_json(struct arg_writer *w, const struct arg_layout *l, const signed char *why, _Atomic uint64_t *absent) {
+	if (arg_append(w, ",\"params\":[") != 0) return -1;
+	for (unsigned i = 0; i < l->count; i++) {
+		const struct arg_param *p = &l->p[i];
+		const char *sep = i ? "," : "";
+		int r;
+		if (p->size == ARG_SIZE_UNKNOWN) r = arg_append(w, "%s{\"index\":%u,\"absent\":\"%s\"}", sep, i, arg_reason_names[why[i]]);
+		else if (why[i] != ARG_KNOWN) r = arg_append(w, "%s{\"index\":%u,\"offset\":%u,\"size\":%u,\"absent\":\"%s\"}", sep, i, p->offset, p->size, arg_reason_names[why[i]]);
+		else r = arg_append(w, "%s{\"index\":%u,\"offset\":%u,\"size\":%u}", sep, i, p->offset, p->size);
+		if (r != 0) return -1;
+		if (why[i] != ARG_KNOWN) atomic_fetch_add(&absent[why[i]], 1);
+	}
+	if (l->beyond) atomic_fetch_add(&absent[ARG_PARAM_LIMIT], 1);
+	return arg_append(w, "],\"params_beyond\":%s", l->beyond ? "true" : "false");
+}
+
+/* arg_extra finds the buffer in an extra array, or reports it malformed. */
+static int arg_extra(void **extra, const unsigned char **buffer, size_t *size) {
+	const void *pointer = NULL;
+	const size_t *sizep = NULL;
+	for (int i = 0; i < 2 * ARG_EXTRA_PAIRS; i += 2) {
+		if (extra[i] == CU_LAUNCH_PARAM_END) {
+			if (pointer == NULL || sizep == NULL) return -1;
+			*buffer = pointer;
+			*size = *sizep;
+			return 0;
+		}
+		if (extra[i] == CU_LAUNCH_PARAM_BUFFER_POINTER) pointer = extra[i + 1];
+		else if (extra[i] == CU_LAUNCH_PARAM_BUFFER_SIZE) sizep = extra[i + 1];
+		else return -1;
+	}
+	return -1;
+}
+
+/* arg_launch records one launch's arguments by the layout l. The
+   kernelParams path is path 0, extra path 1; a launch with both is one the
+   driver refuses, and is recorded by its kernelParams. nest, if not NULL,
+   says the record stands for a deferred runtime launch; see arg_deferred.
+   cap is the launch's capture state, written on an args record and ignored
+   on a snapshot.
+   g, if not NULL, says the record is a graph node snapshot and gives its
+   head; correlation is then the API call that set the parameters. The
+   caller counts the launch.
+
+   The record goes to the args queue, never the ring, and the launch never
+   waits for room: with too few free slots for every part the record could
+   take, it is queue_full, decided before the capture's budget is charged.
+   A snapshot the budget has no room for is still written, without bytes,
+   because its absence would let the reader apply the snapshot before it. */
+static void arg_launch(const char *domain, CUpti_CallbackId cbid, uint32_t correlation, const struct arg_layout *l, void **params, void **extra, const struct arg_nest *nest, const struct arg_graph *g, struct arg_capture cap) {
+	int path = params == NULL && extra != NULL;
+	const char *gabsent = g != NULL ? g->absent : NULL;
+	const unsigned char *buffer = NULL;
+	size_t buffer_size = 0;
+	int malformed = gabsent == NULL && path == 1 && arg_extra(extra, &buffer, &buffer_size) != 0;
+	/* The image is the device-side parameter layout: the extra buffer as
+	   given, or each parameter at its offset. full is its length unbounded,
+	   size the bytes copied. */
+	signed char why[ARG_PARAMS_MAX] = {0};
+	uint64_t full = 0, size = 0;
+	if (gabsent == NULL && l->reason == ARG_KNOWN && (path == 1 || params != NULL)) size = arg_dispositions(l, path == 0 ? params : NULL, why, &full);
+	if (gabsent != NULL) {
+		full = size = 0;
+	} else if (path == 1) {
+		full = buffer_size;
+		size = full < arg_launch_bytes ? full : arg_launch_bytes;
+	} else if (l->reason != ARG_KNOWN || params == NULL) {
+		full = size = 0;
+	}
+	_Atomic uint64_t *absent = g != NULL ? graph_layout_absent : arg_absent;
+	pthread_mutex_lock(&args_mu);
+	size_t head = atomic_load(&args_published), used = head - atomic_load(&args_taken);
+	size_t need = arg_parts_bound(size, g != NULL);
+	if (args_capacity - used < need) {
+		arg_refuse(domain, cbid, correlation, path, full, size, g, cap);
+		pthread_mutex_unlock(&args_mu);
+		return;
+	}
+	if (!arg_reserve(size)) {
+		if (g == NULL) {
+			pthread_mutex_unlock(&args_mu);
+			atomic_fetch_add(&arg_capture_bound, 1);
+			return;
+		}
+		atomic_fetch_add(&graph_capture_bound, 1);
+		gabsent = "capture_bound";
+		size = 0;
+	}
+	struct arg_writer w;
+	w.correlation = correlation;
+	w.snapshot = g != NULL ? g->snapshot : 0;
+	w.part = 0;
+	w.offset = 0;
+	w.head = head;
+	w.room = need;
+	w.parts = 0;
+	w.torn = 0;
+	int n;
+	if (g != NULL) {
+		n = snprintf(w.buf, sizeof(w.buf), "{\"kind\":\"graph_args\",\"snapshot\":%" PRIu64 ",\"event\":\"%s\",\"correlation\":%u,\"domain\":\"%s\",\"cbid\":%u,\"exec_id\":%u,\"node_id\":%" PRIu64 ",\"template_node_id\":%" PRIu64,
+			g->snapshot, graph_events[g->event], correlation, domain, (unsigned)cbid, g->exec_id, g->node_id, g->template_node_id);
+		if (n > 0 && (size_t)n < sizeof(w.buf)) {
+			w.n = (size_t)n;
+			int ok = (!g->tools_known || arg_append(&w, ",\"tools_id\":%" PRIu64, g->tools_id) == 0) &&
+				arg_append(&w, ",\"function\":%" PRIu64 ",\"module_id\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"shared_memory\":%u,\"device_updatable\":%s,\"device_launch\":%s,\"path\":\"%s\",\"size\":%" PRIu64 ",\"full_size\":%" PRIu64,
+					(uint64_t)(uintptr_t)g->function, g->module, g->grid[0], g->grid[1], g->grid[2], g->block[0], g->block[1], g->block[2], g->shared,
+					g->device_updatable ? "true" : "false", g->device_launch ? "true" : "false", path ? "extra" : "params", size, full) == 0;
+			n = ok ? (int)w.n : -1;
+		}
+	} else {
+		char capture[64];
+		(void)arg_capture_field(capture, sizeof capture, cap);
+		n = snprintf(w.buf, sizeof(w.buf), "{\"kind\":\"args\",\"correlation\":%u,\"domain\":\"%s\",\"cbid\":%u,\"path\":\"%s\",\"size\":%" PRIu64 ",\"full_size\":%" PRIu64 "%s",
+			correlation, domain, (unsigned)cbid, path ? "extra" : "params", size, full, capture);
+	}
+	if (n < 0 || (size_t)n >= sizeof(w.buf)) {
+		pthread_mutex_unlock(&args_mu);
+		(void)payload_overflow("args");
+		return;
+	}
+	w.n = (size_t)n;
+	int ok = 1;
+	if (nest != NULL) {
+		ok = arg_append(&w, ",\"runtime_cbid\":%u,\"runtime_absent\":\"%s\"", (unsigned)nest->runtime_cbid, arg_reason_names[nest->runtime_reason]) == 0;
+		if (ok && nest->nested_correlation != correlation)
+			ok = arg_append(&w, ",\"nested_correlation\":%u", nest->nested_correlation) == 0;
+		if (ok && nest->nested_reason != ARG_KNOWN)
+			ok = arg_append(&w, ",\"nested_absent\":\"%s\",\"nested_result\":%d", arg_reason_names[nest->nested_reason], nest->nested_result) == 0;
+	}
+	if (!ok) {
+		pthread_mutex_unlock(&args_mu);
+		(void)payload_overflow("args");
+		return;
+	}
+	if (gabsent != NULL) {
+		ok = arg_append(&w, ",\"params\":null,\"absent\":\"%s\"", gabsent) == 0;
+	} else if (malformed) {
+		atomic_fetch_add(&absent[ARG_EXTRA_MALFORMED], 1);
+		ok = arg_append(&w, ",\"params\":null,\"absent\":\"%s\"", arg_reason_names[ARG_EXTRA_MALFORMED]) == 0;
+	} else if (l->reason != ARG_KNOWN) {
+		/* No layout. The params path then has no bytes; extra still has its
+		   buffer, and only decoding it by parameter waits on a layout from
+		   elsewhere. */
+		atomic_fetch_add(&absent[l->reason], 1);
+		ok = arg_append(&w, path ? ",\"params\":null,\"layout_absent\":\"%s\"" : ",\"params\":null,\"absent\":\"%s\"", arg_reason_names[l->reason]) == 0;
+	} else if (path == 0 && params == NULL && l->count > 0) {
+		atomic_fetch_add(&absent[ARG_NO_ARGS], 1);
+		ok = arg_append(&w, ",\"params\":null,\"absent\":\"%s\"", arg_reason_names[ARG_NO_ARGS]) == 0;
+	} else {
+		ok = arg_layout_json(&w, l, why, absent) == 0;
+	}
+	if (!ok || arg_append(&w, ",\"part\":0,\"offset\":0,\"hex\":\"") != 0) {
+		pthread_mutex_unlock(&args_mu);
+		(void)payload_overflow("args");
+		return;
+	}
+	if (g != NULL) {
+		if (gabsent == NULL) atomic_fetch_add(&graph_recorded, 1);
+	} else {
+		atomic_fetch_add(&arg_recorded, 1);
+		atomic_fetch_add(&arg_paths[path], 1);
+		if (full > size) atomic_fetch_add(&arg_truncated, 1);
+	}
+	if (gabsent != NULL) {
+		/* No bytes. */
+	} else if (path == 1) {
+		arg_put(&w, buffer, (size_t)size);
+	} else if (params != NULL && l->reason == ARG_KNOWN) {
+		/* Padding, and the bytes of an absent parameter inside the image,
+		   are zero: the layout says which bytes are real. */
+		for (unsigned i = 0; i < l->count; i++) {
+			if (why[i] != ARG_KNOWN) continue;
+			arg_put(&w, NULL, l->p[i].offset - w.offset);
+			arg_put(&w, params[i], l->p[i].size);
+		}
+	}
+	arg_flush(&w, 1);
+	if (w.torn) {
+		pthread_mutex_unlock(&args_mu);
+		(void)payload_overflow("args");
+		return;
+	}
+	atomic_store(&args_published, head + w.parts);
+	if (used + w.parts > args_high_water) args_high_water = used + w.parts;
+	pthread_mutex_unlock(&args_mu);
+	atomic_fetch_add(&arg_records, w.parts);
+	atomic_fetch_add(&offered_count, w.parts);
+	count_kind(offered_by_kind, KIND_ARGS, w.parts);
+	wake_drain();
+}
+
+/* arg_absent_at_exit records a deferred runtime launch no nested driver
+   launch recorded, as absent for its own reason. */
+static void arg_absent_at_exit(void) {
+	struct arg_layout l = {.reason = arg_deferred.reason, .result = CUDA_SUCCESS};
+	arg_deferred.on = 0;
+	arg_launch("runtime", arg_deferred.cbid, arg_deferred.correlation, &l, NULL, NULL, NULL, NULL, arg_deferred.capture);
+}
+
+/* args_callback copies the arguments of a launch at its API entry. It
+   returns nothing and reports nothing: a launch it does not recognize is not
+   one it was armed for. */
+static void args_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	const void *fn = NULL;
+	void **params = NULL, **extra = NULL;
+	CUstream stream = NULL;
+	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
+		switch (cbid) {
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060:
+			break;
+		default:
+			return;
+		}
+		if (data->callbackSite == CUPTI_API_EXIT) {
+			if (arg_runtime_depth > 0 && --arg_runtime_depth == 0 && arg_deferred.on) arg_absent_at_exit();
+			return;
+		}
+		if (arg_runtime_depth++ > 0 || data->functionParams == NULL) return;
+		if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060 || cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060) {
+			const cudaLaunchKernelExC_v11060_params *p = data->functionParams;
+			fn = p->func;
+			params = p->args;
+			if (p->config != NULL) stream = (CUstream)p->config->stream;
+		} else if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000 || cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000) {
+			const cudaLaunchCooperativeKernel_v9000_params *p = data->functionParams;
+			fn = p->func;
+			params = p->args;
+			stream = (CUstream)p->stream;
+		} else {
+			const cudaLaunchKernel_v7000_params *p = data->functionParams;
+			fn = p->func;
+			params = p->args;
+			stream = (CUstream)p->stream;
+		}
+		int ptsz = cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000 || cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000 ||
+			cbid == CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060;
+		uint64_t enter = diag_enabled ? now_ns() : 0;
+		struct arg_layout l;
+		int queried = arg_layout_of(fn, 1, &l);
+		struct arg_capture cap = arg_capture_of(stream, ptsz);
+		atomic_fetch_add(&arg_launches, 1);
+		if (l.reason == ARG_UNRESOLVED || l.reason == ARG_UNCLASSIFIED) {
+			arg_deferred.on = 1;
+			arg_deferred.cbid = cbid;
+			arg_deferred.correlation = data->correlationId;
+			arg_deferred.reason = l.reason;
+			arg_deferred.capture = cap;
+		} else {
+			arg_launch("runtime", cbid, data->correlationId, &l, params, NULL, NULL, NULL, cap);
+		}
+		if (diag_enabled) diag_copy_note(enter, now_ns(), data->correlationId, queried);
+		return;
+	}
+	if (domain != CUPTI_CB_DOMAIN_DRIVER_API || data->callbackSite != CUPTI_API_ENTER) return;
+	switch (cbid) {
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel:
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz:
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel:
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz:
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx:
+	case CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz:
+		break;
+	default:
+		return;
+	}
+	if (arg_runtime_depth > 0) atomic_fetch_add(&arg_nested, 1);
+	if (arg_runtime_depth > 0 && !arg_deferred.on) return;
+	if (data->functionParams == NULL) return;
+	if (cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx || cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz) {
+		const cuLaunchKernelEx_params *p = data->functionParams;
+		fn = p->f;
+		params = p->kernelParams;
+		extra = p->extra;
+		if (p->config != NULL) stream = p->config->hStream;
+	} else if (cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel || cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz) {
+		const cuLaunchCooperativeKernel_params *p = data->functionParams;
+		fn = p->f;
+		params = p->kernelParams;
+		stream = p->hStream;
+	} else {
+		const cuLaunchKernel_params *p = data->functionParams;
+		fn = p->f;
+		params = p->kernelParams;
+		extra = p->extra;
+		stream = p->hStream;
+	}
+	uint64_t enter = diag_enabled ? now_ns() : 0;
+	struct arg_layout l;
+	int queried = arg_layout_of(fn, 0, &l);
+	uint32_t correlation = data->correlationId;
+	if (arg_runtime_depth == 0) {
+		int ptsz = cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz || cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz ||
+			cbid == CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz;
+		atomic_fetch_add(&arg_launches, 1);
+		arg_launch("driver", cbid, correlation, &l, params, extra, NULL, NULL, arg_capture_of(stream, ptsz));
+	} else {
+		/* The deferred runtime launch, recorded here and only here. A
+		   driver that cannot give this CUfunction's layout leaves it absent
+		   for its own reason, the driver's error alongside: its sizes are
+		   never guessed. */
+		struct arg_nest nest = {arg_deferred.cbid, arg_deferred.reason, correlation, l.reason, l.result};
+		correlation = arg_deferred.correlation;
+		arg_deferred.on = 0;
+		if (l.reason == ARG_KNOWN) {
+			atomic_fetch_add(&arg_nested_captured, 1);
+			arg_launch("driver", cbid, correlation, &l, params, extra, &nest, NULL, arg_deferred.capture);
+		} else {
+			struct arg_layout rl = {.reason = nest.runtime_reason, .result = CUDA_SUCCESS};
+			atomic_fetch_add(&arg_nested_absent, 1);
+			arg_launch("runtime", nest.runtime_cbid, correlation, &rl, NULL, NULL, &nest, NULL, arg_deferred.capture);
+		}
+	}
+	if (diag_enabled) diag_copy_note(enter, now_ns(), correlation, queried);
+}
+
+/* Graph kernel-node arguments. A graph's kernels launch with no launch call
+   on the stack: a replay is one cuGraphLaunch, and each kernel record of it
+   carries that call's correlation id, its graphId and the graphNodeId of the
+   node that launched it. The node's arguments were set earlier, by the host,
+   when the graph was instantiated and at each later update of the executable
+   graph, so that is where they are copied: each such call records a
+   snapshot of the node's parameters, and the reader gives a replayed kernel
+   the snapshot of its node that was in effect when the replay was launched.
+
+   Identity. A kernel record's graphNodeId is the id CUPTI gives the node of
+   the executable graph, the one cuptiGetGraphNodeId reports for that node's
+   handle; cupti_activity.h calls both "the unique ID of the graph node".
+   The CUDA API never returns an executable node. CUPTI hands each one to the
+   GRAPHNODE_CLONED resource callback as instantiation copies it from a node
+   of the template graph, which it names as originalNode. graph_nodes keeps
+   that pair, keyed by the executable graph and the template node, because
+   that is what an update names: cuGraphExecKernelNodeSetParams takes "a
+   kernel node from the graph from which graphExec was instantiated".
+
+   Order. A snapshot carries the correlation id of the call that took it.
+   CUPTI numbers API calls in the order they are made, the order the launch
+   slots rely on too, so a snapshot holds for the replays whose correlation
+   is greater, until the node's next snapshot.
+
+   What stays unknown is said so and counted, never guessed:
+   - cuGraphExecUpdate pairs the new graph's nodes with the executable's by
+     a rule the API does not document, so it records one snapshot for the
+     whole executable graph, absent exec_update, and the reader holds each
+     of its nodes unknown until that node's next snapshot;
+   - a node that may be updated from the device
+     (CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE) can change with no
+     host call at all, and a graph instantiated for device launch can be
+     replayed by a kernel, with no host correlation to order the replay by.
+     Snapshots say so, as device_updatable and device_launch, and with CUDA
+     13 so does a kernel record CUPTI marks as device launched;
+   - a node the table had no room for, an update of a node the table does
+     not hold, and parameters the driver would not return are recorded
+     without bytes.
+
+   The parameters are read from the template node with
+   cuGraphKernelNodeGetParams in the instantiation's exit callback, and the
+   bytes copied as a launch's are: by the layout of the node's function,
+   only the parameters, never what they point at, through the args queue and
+   under the same bounds. All of it rides on argument capture; with that off
+   none of these callbacks is enabled. */
+#ifndef GRAPH_NODES
+#define GRAPH_NODES 8192
+#endif
+enum { GRAPH_FREE, GRAPH_PENDING, GRAPH_LIVE };
+struct graph_node {
+	const void *exec, *tmpl, *node; /* executable graph, template node, executable node */
+	const void *owner;              /* the instantiating thread, while pending */
+	uint64_t node_id;
+	uint8_t state, device_updatable, device_launch;
+};
+static pthread_mutex_t graph_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct graph_node graph_nodes[GRAPH_NODES];
+static unsigned graph_node_count, graph_node_high_water, graph_node_hint; /* under graph_mu */
+static int graph_args_enabled;
+static _Atomic uint64_t graph_instantiates;  /* instantiations that succeeded */
+static _Atomic uint64_t graph_kernel_nodes;  /* kernel nodes they cloned */
+static _Atomic uint64_t graph_table_full;    /* of those, the ones the table had no room for */
+static _Atomic uint64_t graph_updates;       /* host updates of a node the table holds */
+static _Atomic uint64_t graph_unmapped;      /* and of one it does not */
+static _Atomic uint64_t graph_exec_updates;  /* whole-graph updates, which leave every node unknown */
+static _Atomic uint64_t graph_device_updatable, graph_device_launch;
+static _Atomic uint64_t graph_params_error;  /* nodes whose parameters the driver would not return */
+static _Atomic uint64_t graph_runtime_unread; /* runtime cudaGraphExecNodeSetParams not seen at the driver */
+
+/* The instantiation on this thread's stack, as its outermost call named it,
+   and the runtime update on it, which its nested driver call records when
+   there is one. */
+static _Thread_local struct { unsigned depth; uint32_t correlation; CUpti_CallbackId cbid; int runtime; } graph_instantiating;
+static _Thread_local struct { unsigned depth; uint32_t correlation; int recorded; } graph_updating;
+
+typedef CUresult (*graph_node_params_fn)(CUgraphNode, CUDA_KERNEL_NODE_PARAMS_v2 *);
+typedef CUresult (*graph_node_attribute_fn)(CUgraphNode, CUkernelNodeAttrID, CUkernelNodeAttrValue *);
+typedef CUresult (*graph_tools_id_fn)(CUgraphNode, unsigned long long *);
+static pthread_once_t graph_entries_once = PTHREAD_ONCE_INIT;
+static graph_node_params_fn fn_graph_node_params;
+static graph_node_attribute_fn fn_graph_node_attribute;
+static graph_tools_id_fn fn_graph_tools_id;
+
+static void load_graph_entries(void) {
+	/* cuda.h has named cuGraphKernelNodeGetParams _v2 since CUDA 12.0.
+	   cuGraphNodeGetToolsId is new in CUDA 13.1; it is a cross-check of
+	   the CUPTI node id, recorded where the driver has it. */
+	*(void **)(&fn_graph_node_params) = driver_symbol("cuGraphKernelNodeGetParams_v2");
+	*(void **)(&fn_graph_node_attribute) = driver_symbol("cuGraphKernelNodeGetAttribute");
+	*(void **)(&fn_graph_tools_id) = driver_symbol("cuGraphNodeGetToolsId");
+}
+
+static uint64_t graph_number(void) { return atomic_fetch_add(&graph_snapshots, 1) + 1; }
+
+static uint32_t graph_exec_id(const void *exec) {
+	uint32_t id = 0;
+	if (exec == NULL || cuptiGetGraphExecId((CUgraphExec)(uintptr_t)exec, &id) != CUPTI_SUCCESS) return 0;
+	return id;
+}
+
+static uint64_t graph_node_id(const void *node) {
+	uint64_t id = 0;
+	if (node == NULL || cuptiGetGraphNodeId((CUgraphNode)(uintptr_t)node, &id) != CUPTI_SUCCESS) return 0;
+	return id;
+}
+
+/* graph_unknown records snapshot g without arguments, for reason why. */
+static void graph_unknown(const char *domain, CUpti_CallbackId cbid, uint32_t correlation, struct arg_graph *g, const char *why) {
+	struct arg_layout l = {.reason = ARG_KNOWN, .result = CUDA_SUCCESS};
+	g->absent = why;
+	arg_launch(domain, cbid, correlation, &l, NULL, NULL, NULL, g, (struct arg_capture){0});
+}
+
+/* graph_params is a kernel node's parameters, from whichever struct the
+   call that set them takes. */
+struct graph_params {
+	const void *function;
+	unsigned grid[3], block[3], shared;
+	void **kernel_params, **extra;
+};
+
+/* _v2 and _v3 have the same members: a node launches kern only when func
+   is NULL. */
+#define KERNEL_NODE_PARAMS(k) ((struct graph_params){(k)->func != NULL ? (const void *)(k)->func : (const void *)(k)->kern, \
+	{(k)->gridDimX, (k)->gridDimY, (k)->gridDimZ}, {(k)->blockDimX, (k)->blockDimY, (k)->blockDimZ}, (k)->sharedMemBytes, (k)->kernelParams, (k)->extra})
+
+/* graph_snapshot records snapshot g of a kernel node's parameters p: the
+   function, its module, the geometry and, by the function's layout, the
+   argument bytes. runtime says p's function is a runtime handle, a host
+   stub or a cudaKernel_t, as cudaGraphExecKernelNodeSetParams passes. */
+static void graph_snapshot(const char *domain, CUpti_CallbackId cbid, uint32_t correlation, struct arg_graph *g, const struct graph_params *p, int runtime) {
+	g->function = p->function;
+	memcpy(g->grid, p->grid, sizeof(g->grid));
+	memcpy(g->block, p->block, sizeof(g->block));
+	g->shared = p->shared;
+	g->module = 0;
+	if (modules_enabled && p->function != NULL) {
+		g->module = function_module(p->function);
+		if (g->module == 0 && !function_known(p->function, runtime)) g->module = resolve_function_module(p->function, runtime);
+	}
+	struct arg_layout l;
+	(void)arg_layout_of(p->function, runtime, &l);
+	arg_launch(domain, cbid, correlation, &l, p->kernel_params, p->extra, NULL, g, (struct arg_capture){0});
+}
+
+/* graph_cloned keeps an executable kernel node an instantiation on this
+   thread just cloned, until the instantiation returns. A node with no room
+   is recorded now, as table_full. */
+static void graph_cloned(const CUpti_GraphData *g) {
+	if (graph_instantiating.depth == 0 || g == NULL || g->node == NULL || g->originalNode == NULL || g->nodeType != CU_GRAPH_NODE_TYPE_KERNEL) return;
+	atomic_fetch_add(&graph_kernel_nodes, 1);
+	uint64_t id = graph_node_id(g->node);
+	pthread_mutex_lock(&graph_mu);
+	unsigned i = GRAPH_NODES;
+	if (graph_node_count < GRAPH_NODES) {
+		for (unsigned n = 0; n < GRAPH_NODES; n++) {
+			unsigned j = (graph_node_hint + n) % GRAPH_NODES;
+			if (graph_nodes[j].state == GRAPH_FREE) { i = j; break; }
+		}
+	}
+	if (i < GRAPH_NODES) {
+		graph_nodes[i] = (struct graph_node){g->graphExec, g->originalNode, g->node, &graph_instantiating, id, GRAPH_PENDING, 0, 0};
+		graph_node_hint = (i + 1) % GRAPH_NODES;
+		if (++graph_node_count > graph_node_high_water) graph_node_high_water = graph_node_count;
+	}
+	pthread_mutex_unlock(&graph_mu);
+	if (i < GRAPH_NODES) return;
+	atomic_fetch_add(&graph_table_full, 1);
+	struct arg_graph a = {.snapshot = graph_number(), .event = GRAPH_INSTANTIATE, .node_id = id, .template_node_id = graph_node_id(g->originalNode)};
+	graph_unknown(graph_instantiating.runtime ? "runtime" : "driver", graph_instantiating.cbid, graph_instantiating.correlation, &a, "table_full");
+}
+
+/* graph_instantiated records a snapshot of each kernel node the
+   instantiation on this thread cloned, now that it has returned. ok says it
+   succeeded, exec is the executable graph it made, if its parameters say,
+   and flags its instantiation flags. outer says this is the exit of the
+   outermost call, a runtime call's exit after its driver call's. */
+static void graph_instantiated(int ok, const void *exec, uint64_t flags, int outer) {
+	const void *me = &graph_instantiating;
+	const char *domain = graph_instantiating.runtime ? "runtime" : "driver";
+	CUpti_CallbackId cbid = graph_instantiating.cbid;
+	uint32_t correlation = graph_instantiating.correlation;
+	int device_launch = (flags & CUDA_GRAPH_INSTANTIATE_FLAG_DEVICE_LAUNCH) != 0;
+	pthread_once(&graph_entries_once, load_graph_entries);
+	pthread_mutex_lock(&graph_mu);
+	for (unsigned i = 0; i < GRAPH_NODES; i++) {
+		struct graph_node *e = &graph_nodes[i];
+		if (e->state != GRAPH_PENDING || e->owner != me) continue;
+		if (!ok) {
+			e->state = GRAPH_FREE;
+			graph_node_count--;
+			continue;
+		}
+		if (exec != NULL) e->exec = exec;
+		e->state = GRAPH_LIVE;
+		e->owner = NULL;
+		e->device_launch = (uint8_t)device_launch;
+		struct graph_node n = *e;
+		pthread_mutex_unlock(&graph_mu);
+
+		struct arg_graph g = {.snapshot = graph_number(), .event = GRAPH_INSTANTIATE, .exec_id = graph_exec_id(n.exec), .node_id = n.node_id, .template_node_id = graph_node_id(n.tmpl), .device_launch = device_launch};
+		CUDA_KERNEL_NODE_PARAMS_v2 kp;
+		memset(&kp, 0, sizeof(kp));
+		CUresult r = CUDA_SUCCESS;
+		resolving = 1;
+		unsigned long long tools = 0;
+		if (fn_graph_tools_id != NULL && fn_graph_tools_id((CUgraphNode)(uintptr_t)n.node, &tools) == CUDA_SUCCESS) {
+			g.tools_id = tools;
+			g.tools_known = 1;
+		}
+		if (fn_graph_node_params != NULL) r = fn_graph_node_params((CUgraphNode)(uintptr_t)n.tmpl, &kp);
+		CUkernelNodeAttrValue v;
+		memset(&v, 0, sizeof(v));
+		if (fn_graph_node_attribute != NULL && fn_graph_node_attribute((CUgraphNode)(uintptr_t)n.tmpl, CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE, &v) == CUDA_SUCCESS)
+			g.device_updatable = v.deviceUpdatableKernelNode.deviceUpdatable != 0;
+		resolving = 0;
+		if (g.device_updatable) atomic_fetch_add(&graph_device_updatable, 1);
+		if (device_launch) atomic_fetch_add(&graph_device_launch, 1);
+		if (fn_graph_node_params == NULL) {
+			atomic_fetch_add(&graph_params_error, 1);
+			graph_unknown(domain, cbid, correlation, &g, "no_node_params");
+		} else if (r != CUDA_SUCCESS) {
+			atomic_fetch_add(&graph_params_error, 1);
+			graph_unknown(domain, cbid, correlation, &g, "node_params_error");
+		} else {
+			struct graph_params p = KERNEL_NODE_PARAMS(&kp);
+			graph_snapshot(domain, cbid, correlation, &g, &p, 0);
+		}
+
+		pthread_mutex_lock(&graph_mu);
+		if (e->state == GRAPH_LIVE && e->node == n.node) e->device_updatable = (uint8_t)g.device_updatable;
+	}
+	pthread_mutex_unlock(&graph_mu);
+	if (ok && outer) atomic_fetch_add(&graph_instantiates, 1);
+}
+
+/* graph_destroyed forgets the nodes of an executable graph. */
+static void graph_destroyed(const void *exec) {
+	pthread_mutex_lock(&graph_mu);
+	for (unsigned i = 0; i < GRAPH_NODES; i++) {
+		if (graph_nodes[i].state != GRAPH_LIVE || graph_nodes[i].exec != exec) continue;
+		graph_nodes[i].state = GRAPH_FREE;
+		graph_node_count--;
+	}
+	pthread_mutex_unlock(&graph_mu);
+}
+
+/* graph_set_params records a host update of one kernel node of exec, named
+   by its template node, to parameters p; p is NULL for a runtime call whose
+   parameters the agent does not read, which leaves the node unknown. */
+static void graph_set_params(int runtime, CUpti_CallbackId cbid, uint32_t correlation, int event, const void *exec, const void *tmpl, const struct graph_params *p) {
+	const char *domain = runtime ? "runtime" : "driver";
+	struct arg_graph g = {.event = event, .exec_id = graph_exec_id(exec), .template_node_id = graph_node_id(tmpl)};
+	int found = 0;
+	pthread_mutex_lock(&graph_mu);
+	for (unsigned i = 0; i < GRAPH_NODES; i++) {
+		const struct graph_node *e = &graph_nodes[i];
+		if (e->state != GRAPH_LIVE || e->exec != exec || e->tmpl != tmpl) continue;
+		g.node_id = e->node_id;
+		g.device_updatable = e->device_updatable;
+		g.device_launch = e->device_launch;
+		found = 1;
+		break;
+	}
+	pthread_mutex_unlock(&graph_mu);
+	if (!found && p == NULL) return; /* not a kernel node this agent holds, as far as it can tell */
+	g.snapshot = graph_number();
+	if (!found) {
+		atomic_fetch_add(&graph_unmapped, 1);
+		graph_unknown(domain, cbid, correlation, &g, "unmapped");
+		return;
+	}
+	atomic_fetch_add(&graph_updates, 1);
+	if (p == NULL) {
+		atomic_fetch_add(&graph_runtime_unread, 1);
+		graph_unknown(domain, cbid, correlation, &g, "runtime_node_params");
+		return;
+	}
+	graph_snapshot(domain, cbid, correlation, &g, p, runtime);
+}
+
+/* graph_exec_updated records that every node of exec now has parameters
+   the agent cannot pair with a node; see "What stays unknown" above. */
+static void graph_exec_updated(int runtime, CUpti_CallbackId cbid, uint32_t correlation, const void *exec) {
+	struct arg_graph g = {.snapshot = graph_number(), .event = GRAPH_EXEC_UPDATE, .exec_id = graph_exec_id(exec)};
+	atomic_fetch_add(&graph_exec_updates, 1);
+	graph_unknown(runtime ? "runtime" : "driver", cbid, correlation, &g, "exec_update");
+}
+
+static struct graph_params kernel_node_params_v1(const CUDA_KERNEL_NODE_PARAMS_v1 *k) {
+	return (struct graph_params){k->func, {k->gridDimX, k->gridDimY, k->gridDimZ}, {k->blockDimX, k->blockDimY, k->blockDimZ}, k->sharedMemBytes, k->kernelParams, k->extra};
+}
+
+
+/* graph_args_callback follows the host calls that set graph kernel nodes'
+   parameters. Instantiation keeps its depth on entry, so the nodes its
+   GRAPHNODE_CLONED callbacks report are known to be its, and records them
+   at its first exit, which for a runtime call is the driver call inside
+   it. A runtime update is recorded by its nested driver call when there is
+   one, under the runtime call's correlation id, and at its own exit
+   otherwise: once either way. */
+static void graph_args_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	if (resolving) return;
+	int runtime = domain == CUPTI_CB_DOMAIN_RUNTIME_API;
+	if (!runtime && domain != CUPTI_CB_DOMAIN_DRIVER_API) return;
+	int enter = data->callbackSite == CUPTI_API_ENTER;
+	int ok = !enter && data->functionReturnValue != NULL && *(const int *)data->functionReturnValue == 0;
+	const void *params = data->functionParams;
+	const void *exec = NULL;
+	uint64_t flags = 0;
+	enum { NONE, INSTANTIATE, DESTROY, SET, UPDATE } call = NONE;
+	if (runtime) {
+		switch (cbid) {
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v10000:
+			call = INSTANTIATE; /* CUDA 12 headers no longer describe its parameters */
+			break;
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v12000:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cudaGraphInstantiate_v12000_params *p = params;
+				if (p->pGraphExec != NULL) exec = *p->pGraphExec;
+				flags = p->flags;
+			}
+			break;
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cudaGraphInstantiateWithFlags_v11040_params *p = params;
+				if (p->pGraphExec != NULL) exec = *p->pGraphExec;
+				flags = p->flags;
+			}
+			break;
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_v12000:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_ptsz_v12000:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cudaGraphInstantiateWithParams_v12000_params *p = params;
+				if (p->pGraphExec != NULL) exec = *p->pGraphExec;
+				if (p->instantiateParams != NULL) flags = p->instantiateParams->flags;
+			}
+			break;
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000:
+			call = DESTROY;
+			if (params != NULL) exec = ((const cudaGraphExecDestroy_v10000_params *)params)->graphExec;
+			break;
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020:
+		case CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020:
+			call = SET;
+			break;
+		default:
+			return;
+		}
+	} else {
+		switch (cbid) {
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate_v2:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cuGraphInstantiate_v2_params *p = params;
+				if (p->phGraphExec != NULL) exec = *p->phGraphExec;
+			}
+			break;
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cuGraphInstantiateWithFlags_params *p = params;
+				if (p->phGraphExec != NULL) exec = *p->phGraphExec;
+				flags = p->flags;
+			}
+			break;
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams_ptsz:
+			call = INSTANTIATE;
+			if (ok && params != NULL) {
+				const cuGraphInstantiateWithParams_params *p = params;
+				if (p->phGraphExec != NULL) exec = *p->phGraphExec;
+				if (p->instantiateParams != NULL) flags = p->instantiateParams->flags;
+			}
+			break;
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecDestroy:
+			call = DESTROY;
+			if (params != NULL) exec = ((const cuGraphExecDestroy_params *)params)->hGraphExec;
+			break;
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate:
+		case CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2:
+			call = UPDATE;
+			break;
+		default:
+			return;
+		}
+	}
+	switch (call) {
+	case INSTANTIATE:
+		if (enter) {
+			if (graph_instantiating.depth++ == 0) {
+				graph_instantiating.correlation = data->correlationId;
+				graph_instantiating.cbid = cbid;
+				graph_instantiating.runtime = runtime;
+			}
+			return;
+		}
+		if (graph_instantiating.depth == 0) return;
+		graph_instantiated(ok, exec, flags, graph_instantiating.depth == 1);
+		graph_instantiating.depth--;
+		return;
+	case DESTROY:
+		if (ok && exec != NULL) graph_destroyed(exec);
+		return;
+	case SET:
+		/* A runtime update. */
+		if (enter) {
+			if (graph_updating.depth++ == 0) {
+				graph_updating.correlation = data->correlationId;
+				graph_updating.recorded = 0;
+			}
+			return;
+		}
+		/* A failed update leaves the parameters as they were, except that a
+		   failed whole-graph update is held unknown as well: what it left
+		   is not documented. */
+		if (graph_updating.depth == 0 || --graph_updating.depth > 0 || graph_updating.recorded || params == NULL) return;
+		if (!ok && cbid != CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020) return;
+		if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010) {
+			const cudaGraphExecKernelNodeSetParams_v10010_params *p = params;
+			if (p->pNodeParams == NULL) return;
+			const struct cudaKernelNodeParams *k = p->pNodeParams;
+			struct graph_params gp = {k->func, {k->gridDim.x, k->gridDim.y, k->gridDim.z}, {k->blockDim.x, k->blockDim.y, k->blockDim.z}, k->sharedMemBytes, k->kernelParams, k->extra};
+			graph_set_params(1, cbid, data->correlationId, GRAPH_SET_PARAMS, p->hGraphExec, p->node, &gp);
+		} else if (cbid == CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020) {
+			/* Its struct names the function three ways by a type field
+			   that changed in CUDA 13; the agent does not read it. */
+			const cudaGraphExecNodeSetParams_v12020_params *p = params;
+			graph_set_params(1, cbid, data->correlationId, GRAPH_NODE_SET_PARAMS, p->graphExec, p->node, NULL);
+		} else {
+			graph_exec_updated(1, cbid, data->correlationId, ((const cudaGraphExecUpdate_v10020_params *)params)->hGraphExec);
+		}
+		return;
+	case UPDATE: {
+		if (enter || params == NULL) return;
+		if (!ok && cbid != CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate && cbid != CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2) return;
+		/* Inside a runtime update, this is it. */
+		uint32_t correlation = data->correlationId;
+		if (graph_updating.depth > 0) {
+			if (graph_updating.recorded) return;
+			graph_updating.recorded = 1;
+			correlation = graph_updating.correlation;
+		}
+		if (cbid == CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams) {
+			const cuGraphExecKernelNodeSetParams_params *p = params;
+			if (p->nodeParams == NULL) return;
+			struct graph_params gp = kernel_node_params_v1(p->nodeParams);
+			graph_set_params(0, cbid, correlation, GRAPH_SET_PARAMS, p->hGraphExec, p->hNode, &gp);
+		} else if (cbid == CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2) {
+			const cuGraphExecKernelNodeSetParams_v2_params *p = params;
+			if (p->nodeParams == NULL) return;
+			struct graph_params gp = KERNEL_NODE_PARAMS(p->nodeParams);
+			graph_set_params(0, cbid, correlation, GRAPH_SET_PARAMS, p->hGraphExec, p->hNode, &gp);
+		} else if (cbid == CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams) {
+			const cuGraphExecNodeSetParams_params *p = params;
+			if (p->nodeParams == NULL || p->nodeParams->type != CU_GRAPH_NODE_TYPE_KERNEL) return;
+			struct graph_params gp = KERNEL_NODE_PARAMS(&p->nodeParams->kernel);
+			graph_set_params(0, cbid, correlation, GRAPH_NODE_SET_PARAMS, p->hGraphExec, p->hNode, &gp);
+		} else if (cbid == CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate) {
+			graph_exec_updated(0, cbid, correlation, ((const cuGraphExecUpdate_params *)params)->hGraphExec);
+		} else {
+			graph_exec_updated(0, cbid, correlation, ((const cuGraphExecUpdate_v2_params *)params)->hGraphExec);
+		}
+		return;
+	}
+	default:
+		return;
+	}
+}
+
+/* format_graph_args writes the graph counters as a JSON object. snapshots
+   is every snapshot numbered; recorded those with a layout, and the rest
+   are absent for a reason the reader sees on the record, except
+   queue_full_unlisted, which have no record. */
+static int format_graph_args(char *buf, size_t size) {
+	pthread_mutex_lock(&graph_mu);
+	unsigned high_water = graph_node_high_water;
+	pthread_mutex_unlock(&graph_mu);
+	int n = snprintf(buf, size, "{\"instantiates\":%" PRIu64 ",\"kernel_nodes\":%" PRIu64 ",\"snapshots\":%" PRIu64 ",\"recorded\":%" PRIu64
+		",\"updates\":%" PRIu64 ",\"unmapped\":%" PRIu64 ",\"exec_updates\":%" PRIu64 ",\"table\":%u,\"table_high_water\":%u,\"table_full\":%" PRIu64
+		",\"device_updatable\":%" PRIu64 ",\"device_launch\":%" PRIu64 ",\"params_error\":%" PRIu64 ",\"runtime_unread\":%" PRIu64
+		",\"capture_bound\":%" PRIu64 ",\"queue_full\":%" PRIu64 ",\"queue_full_unlisted\":%" PRIu64 ",\"absent\":{",
+		atomic_load(&graph_instantiates), atomic_load(&graph_kernel_nodes), atomic_load(&graph_snapshots), atomic_load(&graph_recorded),
+		atomic_load(&graph_updates), atomic_load(&graph_unmapped), atomic_load(&graph_exec_updates), (unsigned)GRAPH_NODES, high_water, atomic_load(&graph_table_full),
+		atomic_load(&graph_device_updatable), atomic_load(&graph_device_launch), atomic_load(&graph_params_error), atomic_load(&graph_runtime_unread),
+		atomic_load(&graph_capture_bound), atomic_load(&graph_queue_full), atomic_load(&graph_queue_unlisted));
+	for (int r = 0; r < ARG_REASONS && n > 0 && (size_t)n < size; r++) {
+		if (r == ARG_QUEUE_FULL) continue;
+		n += snprintf(buf + n, size - (size_t)n, "%s\"%s\":%" PRIu64, r ? "," : "", arg_reason_names[r], atomic_load(&graph_layout_absent[r]));
+	}
+	if (n > 0 && (size_t)n < size) n += snprintf(buf + n, size - (size_t)n, "}}");
+	return n;
+}
+
+/* format_args writes the argument counters as a JSON object, or null when
+   capture is off. recorded, capture_bound and absent.queue_full partition
+   launches; queue_full_unlisted of the queue_full launches have no record. */
+static void format_args(char *buf, size_t size) {
+	if (!args_enabled) { snprintf(buf, size, "null"); return; }
+	pthread_mutex_lock(&args_mu);
+	size_t high_water = args_high_water;
+	pthread_mutex_unlock(&args_mu);
+	int n = snprintf(buf, size, "{\"launches\":%" PRIu64 ",\"recorded\":%" PRIu64 ",\"params\":%" PRIu64 ",\"extra\":%" PRIu64
+		",\"nested\":%" PRIu64 ",\"nested_captured\":%" PRIu64 ",\"nested_absent\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"truncated\":%" PRIu64 ",\"capture_bound\":%" PRIu64 ",\"records\":%" PRIu64 ",\"uncached\":%" PRIu64
+		",\"queue\":%zu,\"queue_high_water\":%zu,\"queue_full_bytes\":%" PRIu64 ",\"queue_full_unlisted\":%" PRIu64 ",\"absent\":{",
+		atomic_load(&arg_launches), atomic_load(&arg_recorded), atomic_load(&arg_paths[0]), atomic_load(&arg_paths[1]),
+		atomic_load(&arg_nested), atomic_load(&arg_nested_captured), atomic_load(&arg_nested_absent), atomic_load(&arg_bytes), atomic_load(&arg_truncated), atomic_load(&arg_capture_bound), atomic_load(&arg_records), atomic_load(&arg_uncached),
+		args_capacity, high_water, atomic_load(&arg_queue_full_bytes), atomic_load(&arg_queue_unlisted));
+	for (int r = 0; r < ARG_REASONS && n > 0 && (size_t)n < size; r++)
+		n += snprintf(buf + n, size - (size_t)n, "%s\"%s\":%" PRIu64, r ? "," : "", arg_reason_names[r], atomic_load(r == ARG_QUEUE_FULL ? &arg_queue_full : &arg_absent[r]));
+	if (n > 0 && (size_t)n < size) n += snprintf(buf + n, size - (size_t)n, "},\"graph\":");
+	if (n > 0 && (size_t)n < size) {
+		if (!graph_args_enabled) n += snprintf(buf + n, size - (size_t)n, "null");
+		else n += format_graph_args(buf + n, size - (size_t)n);
+	}
+	if (n > 0 && (size_t)n < size) n += snprintf(buf + n, size - (size_t)n, "}");
+	if (n < 0 || (size_t)n >= size) snprintf(buf, size, "null");
+}
+
+/* append_args_capability states whether argument capture ran, and under
+   which bounds, in the capability record. */
+static int append_args_capability(char *dst, size_t cap, int len) {
+	if (len <= 0 || (size_t)len >= cap || dst[len - 1] != '}') return len;
+	int n = snprintf(dst + len - 1, cap - (size_t)len + 1, ",\"arg_capture\":\"%s\",\"arg_launch_bytes\":%" PRIu64 ",\"arg_total_bytes\":%" PRIu64 "}",
+		args_enabled ? "collected" : args_requested ? "requested_unavailable" : "off", arg_launch_bytes, arg_total_bytes);
+	if (n < 0 || !args_requested) return n < 0 ? n : len - 1 + n;
+	len = len - 1 + n;
+	if ((size_t)len >= cap) return len;
+	n = snprintf(dst + len - 1, cap - (size_t)len + 1, ",\"arg_queue\":%zu,\"graph_arg_capture\":\"%s\",\"graph_nodes\":%u}", args_capacity,
+		graph_args_enabled ? "collected" : "requested_unavailable", (unsigned)GRAPH_NODES);
+	return n < 0 ? n : len - 1 + n;
+}
+
+/* diag_emit offers the spans noted since the last call as kind 15 records of
+   type io, as many parts of one seq as they take, and, while argument
+   capture is on, the period's argument-copy fold as one record of type
+   args_copy. Each io event is [kind, start, end, bytes, count, tid], times
+   in CLOCK_MONOTONIC nanoseconds and tid the thread that did the work (see
+   thread_id); each slowest copy is [enter, exit, correlation, queried, tid],
+   tid the launching thread. overflow is the running total of spans that
+   found their buffer full. Only the diag writer and, after it has been
+   joined, finalization call this. */
+static void diag_emit(int final) {
+	if (!diag_enabled) return;
+	pthread_mutex_lock(&diag_mu);
+	int full = diag_active;
+	size_t n = diag_fill[full];
+	diag_active ^= 1;
+	diag_fill[diag_active] = 0;
+	uint64_t overflow = 0;
+	for (int k = 0; k < DIAG_KINDS; k++) overflow += diag_overflow[k];
+	pthread_mutex_unlock(&diag_mu);
+	const struct diag_event *e = diag_buf[full];
+	uint64_t seq = ++diag_seq;
+	char payload[MAX_PAYLOAD];
+	size_t i = 0;
+	unsigned part = 0;
+	do {
+		int len = snprintf(payload, sizeof(payload), "{\"kind\":\"diag\",\"type\":\"io\",\"seq\":%" PRIu64 ",\"final\":%s,\"part\":%u,\"output\":\"%s\",\"overflow\":%" PRIu64 ",\"events\":[",
+			seq, final ? "true" : "false", part, output_is_socket ? "socket" : "file", overflow);
+		if (len < 0 || (size_t)len >= sizeof(payload)) return;
+		for (int first = 1; i < n; i++, first = 0) {
+			char entry[192];
+			int k = snprintf(entry, sizeof(entry), "%s[\"%s\",%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%" PRIu32 ",%" PRIu64 "]",
+				first ? "" : ",", diag_kind_names[e[i].kind], e[i].start, e[i].end, e[i].bytes, e[i].count, e[i].tid);
+			/* Leave room for the closing ],"last":false}. */
+			if (k < 0 || (size_t)(len + k) + 24 >= sizeof(payload)) break;
+			memcpy(payload + len, entry, (size_t)k);
+			len += k;
+			diag_emitted[e[i].kind]++;
+		}
+		int t = snprintf(payload + len, sizeof(payload) - (size_t)len, "],\"last\":%s}", i >= n ? "true" : "false");
+		if (t < 0 || (size_t)(len + t) >= sizeof(payload)) return;
+		diag_records++;
+		(void)queue_pending(KIND_DIAG, now_ns(), payload, (size_t)(len + t));
+		part++;
+	} while (i < n);
+	if (!args_enabled) return;
+	uint64_t now = now_ns();
+	pthread_mutex_lock(&diag_copy_mu);
+	struct diag_copy c = diag_copy;
+	memset(&diag_copy, 0, sizeof(diag_copy));
+	diag_copy.start = now;
+	pthread_mutex_unlock(&diag_copy_mu);
+	/* Slowest first. */
+	for (unsigned a = 1; a < c.slow; a++)
+		for (unsigned b = a; b > 0 && c.slowest[b].exit - c.slowest[b].enter > c.slowest[b - 1].exit - c.slowest[b - 1].enter; b--) {
+			struct diag_slow x = c.slowest[b];
+			c.slowest[b] = c.slowest[b - 1];
+			c.slowest[b - 1] = x;
+		}
+	int len = snprintf(payload, sizeof(payload), "{\"kind\":\"diag\",\"type\":\"args_copy\",\"seq\":%" PRIu64 ",\"final\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64
+		",\"count\":%" PRIu64 ",\"sum_ns\":%" PRIu64 ",\"max_ns\":%" PRIu64 ",\"queried\":%" PRIu64 ",\"hist\":[",
+		seq, final ? "true" : "false", c.start, now, c.count, c.sum, c.max, c.queried);
+	for (unsigned b = 0; b < DIAG_BUCKETS && len > 0 && (size_t)len < sizeof(payload); b++)
+		len += snprintf(payload + len, sizeof(payload) - (size_t)len, "%s%" PRIu64, b ? "," : "", c.hist[b]);
+	if (len > 0 && (size_t)len < sizeof(payload)) len += snprintf(payload + len, sizeof(payload) - (size_t)len, "],\"slowest\":[");
+	for (unsigned b = 0; b < c.slow && len > 0 && (size_t)len < sizeof(payload); b++)
+		len += snprintf(payload + len, sizeof(payload) - (size_t)len, "%s[%" PRIu64 ",%" PRIu64 ",%" PRIu32 ",%u,%" PRIu64 "]", b ? "," : "",
+			c.slowest[b].enter, c.slowest[b].exit, c.slowest[b].correlation, (unsigned)c.slowest[b].queried, c.slowest[b].tid);
+	if (len > 0 && (size_t)len < sizeof(payload)) len += snprintf(payload + len, sizeof(payload) - (size_t)len, "]}");
+	if (len < 0 || (size_t)len >= sizeof(payload)) return;
+	diag_records++;
+	(void)queue_pending(KIND_DIAG, now, payload, (size_t)len);
+}
+
+static pthread_t diag_writer;
+static int diag_started;
+static int diag_stop;
+
+/* Writes the diag records every DIAG_PERIOD_MS until finalization stops it.
+   It makes no CUPTI call and stops writing once shutdown begins. */
+static void *diag_worker(void *arg) {
+	(void)arg;
+	finalize_writer = 1;
+	for (;;) {
+		struct timespec deadline;
+		if (clock_gettime(CLOCK_REALTIME, &deadline) != 0) return NULL;
+		deadline.tv_nsec += (DIAG_PERIOD_MS % 1000) * 1000000L;
+		deadline.tv_sec += DIAG_PERIOD_MS / 1000;
+		if (deadline.tv_nsec >= 1000000000L) { deadline.tv_nsec -= 1000000000L; deadline.tv_sec++; }
+		pthread_mutex_lock(&flush_mu);
+		while (!diag_stop) {
+			if (pthread_cond_timedwait(&flush_cond, &flush_mu, &deadline) == ETIMEDOUT) break;
+		}
+		int stop = diag_stop;
+		pthread_mutex_unlock(&flush_mu);
+		if (stop) return NULL;
+		if (!atomic_load(&journal_ready) || atomic_load(&shutdown_started)) continue;
+		diag_emit(0);
+	}
+}
+
+static void stop_diag_worker(void) {
+	if (!diag_started) return;
+	pthread_mutex_lock(&flush_mu);
+	diag_stop = 1;
+	pthread_cond_broadcast(&flush_cond);
+	pthread_mutex_unlock(&flush_mu);
+	if (pthread_join(diag_writer, NULL) != 0) atomic_store(&producer_failed, 1);
+	diag_started = 0;
+}
+
+/* format_diag writes the diagnostics' accounting as a JSON object, or null
+   when they are off: for each kind, the spans noted, those offered in diag
+   records, those that found their buffer full, and those noted since the
+   last record, which sum to noted; and the run's argument-copy totals. */
+static void format_diag(char *buf, size_t size) {
+	if (!diag_enabled) { snprintf(buf, size, "null"); return; }
+	uint64_t unemitted[DIAG_KINDS] = {0}, noted[DIAG_KINDS], overflow[DIAG_KINDS];
+	pthread_mutex_lock(&diag_mu);
+	for (size_t i = 0; i < diag_fill[diag_active]; i++) unemitted[diag_buf[diag_active][i].kind]++;
+	memcpy(noted, diag_noted, sizeof(noted));
+	memcpy(overflow, diag_overflow, sizeof(overflow));
+	pthread_mutex_unlock(&diag_mu);
+	int n = snprintf(buf, size, "{\"period_ms\":%d,\"events_capacity\":%d,\"records\":%" PRIu64 ",\"kinds\":{", DIAG_PERIOD_MS, DIAG_EVENTS, diag_records);
+	for (int k = 0; k < DIAG_KINDS && n > 0 && (size_t)n < size; k++)
+		n += snprintf(buf + n, size - (size_t)n, "%s\"%s\":{\"noted\":%" PRIu64 ",\"emitted\":%" PRIu64 ",\"overflow\":%" PRIu64 ",\"unemitted\":%" PRIu64 "}",
+			k ? "," : "", diag_kind_names[k], noted[k], diag_emitted[k], overflow[k], unemitted[k]);
+	pthread_mutex_lock(&diag_copy_mu);
+	if (n > 0 && (size_t)n < size)
+		n += snprintf(buf + n, size - (size_t)n, "},\"args_copy\":{\"count\":%" PRIu64 ",\"sum_ns\":%" PRIu64 ",\"max_ns\":%" PRIu64 ",\"queried\":%" PRIu64 "}}",
+			diag_copy_count, diag_copy_sum, diag_copy_max, diag_copy_queried);
+	pthread_mutex_unlock(&diag_copy_mu);
+	if (n < 0 || (size_t)n >= size) snprintf(buf, size, "null");
+}
+
+/* append_diag_capability states whether timing diagnostics ran, and their
+   clock and bounds, in the capability record. */
+static int append_diag_capability(char *dst, size_t cap, int len) {
+	if (len <= 0 || (size_t)len >= cap || dst[len - 1] != '}') return len;
+	int n = snprintf(dst + len - 1, cap - (size_t)len + 1, ",\"diag_timing\":\"%s\",\"diag_clock\":\"monotonic\",\"diag_period_ms\":%d,\"diag_events\":%d,\"diag_slowest\":%d,\"diag_tid\":\"%s\"}",
+		diag_enabled ? "on" : diag_requested ? "requested_unavailable" : "off", DIAG_PERIOD_MS, DIAG_EVENTS, DIAG_SLOWEST, DIAG_TID_SOURCE);
+	return n < 0 ? n : len - 1 + n;
+}
+
 static int append_activity(const char *kind, const char *name, uint64_t start, uint64_t end, uint64_t bytes,
 	uint64_t queued, uint64_t submitted, uint8_t copy_kind, uint32_t memset_value,
 	uint32_t runtime_correlation, uint32_t device, uint32_t context, uint32_t stream, uint32_t correlation,
 	uint32_t grid_x, uint32_t grid_y, uint32_t grid_z,
 	uint32_t block_x, uint32_t block_y, uint32_t block_z,
 	uint32_t registers_per_thread, uint32_t dynamic_shared_memory, uint32_t static_shared_memory,
-	uint32_t graph_id, uint64_t graph_node_id, uint32_t module_id) {
+	uint32_t graph_id, uint64_t graph_node_id, uint32_t module_id, const char *extra) {
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload), "{\"kind\":\"activity\",\"subtype\":\"%s\",\"name\":\"", kind);
 	if (n < 0 || n >= (int)sizeof(payload)) return -1;
@@ -1317,11 +3947,11 @@ static int append_activity(const char *kind, const char *name, uint64_t start, u
 	}
 	int valid = start != 0 && end != 0 && start != ~(uint64_t)0 && end != ~(uint64_t)0 && start != CUPTI_TIMESTAMP_UNKNOWN && end != CUPTI_TIMESTAMP_UNKNOWN && end >= start;
 	n += snprintf(payload + n, sizeof(payload) - (size_t)n,
-		"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"queued\":%" PRIu64 ",\"submitted\":%" PRIu64 ",\"copy_kind\":%u,\"value\":%u,\"runtime_correlation\":%u,\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"grid_x\":%u,\"grid_y\":%u,\"grid_z\":%u,\"block_x\":%u,\"block_y\":%u,\"block_z\":%u,\"registers_per_thread\":%u,\"dynamic_shared_memory\":%u,\"static_shared_bytes\":%u,\"graph_id\":%u,\"graph_node_id\":%" PRIu64 ",\"module_id\":%u}",
+		"\",\"valid\":%s,\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"bytes\":%" PRIu64 ",\"queued\":%" PRIu64 ",\"submitted\":%" PRIu64 ",\"copy_kind\":%u,\"value\":%u,\"runtime_correlation\":%u,\"device\":%u,\"context\":%u,\"stream\":%u,\"correlation\":%u,\"grid\":[%u,%u,%u],\"block\":[%u,%u,%u],\"grid_x\":%u,\"grid_y\":%u,\"grid_z\":%u,\"block_x\":%u,\"block_y\":%u,\"block_z\":%u,\"registers_per_thread\":%u,\"dynamic_shared_memory\":%u,\"static_shared_bytes\":%u,\"graph_id\":%u,\"graph_node_id\":%" PRIu64 ",\"module_id\":%u%s}",
 		valid ? "true" : "false", start, end, bytes, queued, submitted, copy_kind, memset_value, runtime_correlation, device, context, stream, correlation,
 		grid_x, grid_y, grid_z, block_x, block_y, block_z,
 		grid_x, grid_y, grid_z, block_x, block_y, block_z,
-		registers_per_thread, dynamic_shared_memory, static_shared_memory, graph_id, graph_node_id, module_id);
+		registers_per_thread, dynamic_shared_memory, static_shared_memory, graph_id, graph_node_id, module_id, extra ? extra : "");
 	/* The name guard above reserves one escaped byte, not the several hundred
 	   the fields below take, so a name within a tail's length of the buffer
 	   passes it and overflows here. */
@@ -1506,6 +4136,34 @@ static int append_marker(const CUpti_ActivityMarker2 *m) {
 	if (w < 0 || (size_t)(n + w) >= sizeof(payload)) return payload_overflow("marker");
 	n += w;
 	return queue_pending(KIND_ACTIVITY, m->timestamp, payload, (size_t)n);
+}
+
+#include "api_referenced.h"
+
+/* configure_api_records reads CUDAPROF_API_RECORDS -- all, referenced or
+   off, referenced when unset -- and fills the referenced table. The older
+   CUDAPROF_API_ACTIVITY=0 still means off when CUDAPROF_API_RECORDS is unset;
+   any other value of it leaves the default, so a caller who set it to 1 to
+   ask for API attribution gets the attribution activity records join to and
+   not the full stream it can no longer afford by accident. It returns a
+   failure record for a value it does not recognize, which runs as the
+   default. */
+static const char *configure_api_records(void) {
+	for (size_t i = 0; i < sizeof(api_referenced_runtime) / sizeof(api_referenced_runtime[0]); i++)
+		if (api_referenced_runtime[i] < API_CBID_LIMIT && !api_referenced[API_RUNTIME][api_referenced_runtime[i]]++) api_referenced_count[API_RUNTIME]++;
+	for (size_t i = 0; i < sizeof(api_referenced_driver) / sizeof(api_referenced_driver[0]); i++)
+		if (api_referenced_driver[i] < API_CBID_LIMIT && !api_referenced[API_DRIVER][api_referenced_driver[i]]++) api_referenced_count[API_DRIVER]++;
+	api_record_mode = API_RECORDS_REFERENCED;
+	const char *mode = getenv("CUDAPROF_API_RECORDS");
+	if (mode == NULL || *mode == '\0') {
+		const char *legacy = getenv("CUDAPROF_API_ACTIVITY");
+		if (legacy != NULL && strcmp(legacy, "0") == 0) api_record_mode = API_RECORDS_OFF;
+		return NULL;
+	}
+	if (strcmp(mode, "all") == 0) api_record_mode = API_RECORDS_ALL;
+	else if (strcmp(mode, "off") == 0) api_record_mode = API_RECORDS_OFF;
+	else if (strcmp(mode, "referenced") != 0) return "{\"state\":\"producer_failure\",\"error\":\"CUDAPROF_API_RECORDS is not all, referenced or off; collecting referenced\"}";
+	return NULL;
 }
 
 static int append_api(const char *domain, const CUpti_ActivityAPI *api) {
@@ -1985,6 +4643,7 @@ static int take_host_sample(uint64_t index) {
 
 static void *host_sample_worker(void *arg) {
 	(void)arg;
+	finalize_writer = 1;
 	long period = 1000000000L / host_sample_hz;
 	for (uint64_t index = 0;; index++) {
 		if (take_host_sample(index) != 0) {
@@ -2113,27 +4772,91 @@ static void CUPTIAPI buffer_requested(uint8_t **buffer, size_t *size, size_t *ma
 	*buffer = NULL; *size = 0;
 	if (atomic_load(&shutdown_started)) { *max_records = 0; return; }
 	note_device_active();
-	for (int i = 0; i < BUFFER_POOL; i++) {
+	for (int i = 0; i < buffer_count; i++) {
 		int expected = 0;
-		if (atomic_compare_exchange_strong(&buffer_busy[i], &expected, 1)) { *buffer = buffer_pool[i]; *size = BUFFER_BYTES; break; }
+		if (atomic_compare_exchange_strong(&buffer_busy[i], &expected, 1)) {
+			*buffer = buffer_pool[i];
+			*size = BUFFER_BYTES;
+			atomic_fetch_add(&buffers_granted, 1);
+			if (!atomic_exchange(&buffer_touched[i], 1)) atomic_fetch_add(&buffers_touched, 1);
+			uint64_t held = atomic_fetch_add(&buffers_held, 1) + 1;
+			uint64_t high = atomic_load(&buffers_high_water);
+			while (held > high && !atomic_compare_exchange_weak(&buffers_high_water, &high, held)) { }
+			break;
+		}
 	}
+	if (*buffer == NULL) atomic_fetch_add(&buffers_exhausted, 1);
 	*max_records = 0;
 }
 
+/* configure_buffer_pool reads CUDAPROF_BUFFER_POOL, the number of buffers
+   CUPTI may hold at once, 1 to BUFFER_POOL_MAX. It returns a failure record
+   for a value outside that range, which runs with the default. */
+static const char *configure_buffer_pool(void) {
+	const char *v = getenv("CUDAPROF_BUFFER_POOL");
+	if (v == NULL || *v == '\0') return NULL;
+	char *end = NULL;
+	long n = strtol(v, &end, 10);
+	if (end == v || *end != '\0' || n < 1 || n > BUFFER_POOL_MAX) return "{\"state\":\"producer_failure\",\"error\":\"CUDAPROF_BUFFER_POOL is not a buffer count from 1 to " CUDAPROF_XSTR(BUFFER_POOL_MAX) "; using " CUDAPROF_XSTR(BUFFER_POOL) "\"}";
+	buffer_count = (int)n;
+	return NULL;
+}
+
+/* configure_args_queue reads CUDAPROF_ARGS_QUEUE, the args queue's slots, 1
+   to ARGS_QUEUE_MAX, and allocates the queue, its drop list and the drain's
+   scratch for drop records. A value outside that range is reported in a
+   failure record and the default used. It returns -1 if the queue cannot be
+   allocated, and argument capture is then unavailable. */
+static int configure_args_queue(void) {
+	const char *v = getenv("CUDAPROF_ARGS_QUEUE");
+	if (v != NULL && *v != '\0') {
+		char *end = NULL;
+		long n = strtol(v, &end, 10);
+		if (end == v || *end != '\0' || n < 1 || n > ARGS_QUEUE_MAX) {
+			static const char failure[] = "{\"state\":\"producer_failure\",\"error\":\"CUDAPROF_ARGS_QUEUE is not a slot count from 1 to " CUDAPROF_XSTR(ARGS_QUEUE_MAX) "; using " CUDAPROF_XSTR(ARGS_QUEUE) "\"}";
+			(void)write_record(KIND_FAILURE, now_ns(), failure, sizeof(failure) - 1);
+		} else {
+			args_capacity = (size_t)n;
+		}
+	}
+	args_ring = calloc(args_capacity, sizeof(*args_ring));
+	args_drops = calloc(args_capacity, sizeof(*args_drops));
+	args_drop_batch = calloc(ARGS_DROP_BATCH, sizeof(*args_drop_batch));
+	if (args_ring != NULL && args_drops != NULL && args_drop_batch != NULL) return 0;
+	free(args_ring);
+	free(args_drops);
+	free(args_drop_batch);
+	args_ring = NULL;
+	args_drops = NULL;
+	args_drop_batch = NULL;
+	static const char failure[] = "{\"state\":\"producer_failure\",\"error\":\"args queue allocation failed\"}";
+	(void)write_record(KIND_FAILURE, now_ns(), failure, sizeof(failure) - 1);
+	return -1;
+}
+
+/* format_buffer_pool writes the pool's accounting as a JSON object. */
+static void format_buffer_pool(char *buf, size_t size) {
+	int n = snprintf(buf, size, "{\"buffers\":%d,\"buffer_bytes\":%u,\"granted\":%" PRIu64 ",\"exhausted\":%" PRIu64 ",\"high_water\":%" PRIu64 ",\"touched\":%" PRIu64 "}",
+		buffer_count, (unsigned)BUFFER_BYTES, atomic_load(&buffers_granted), atomic_load(&buffers_exhausted), atomic_load(&buffers_high_water), atomic_load(&buffers_touched));
+	if (n < 0 || (size_t)n >= size) snprintf(buf, size, "null");
+}
+
 static void release_buffer(uint8_t *buffer) {
-	for (int i = 0; i < BUFFER_POOL; i++) if (buffer == buffer_pool[i]) { atomic_store(&buffer_busy[i], 0); return; }
+	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) { atomic_store(&buffer_busy[i], 0); atomic_fetch_sub(&buffers_held, 1); return; }
 }
 
 static int buffers_in_use(void) {
-	for (int i = 0; i < BUFFER_POOL; i++) if (atomic_load(&buffer_busy[i])) return 1;
+	for (int i = 0; i < buffer_count; i++) if (atomic_load(&buffer_busy[i])) return 1;
 	return 0;
 }
 
 /* Records how long one buffer-completed callback owned the CUPTI buffer.
    Callback latency is the cost backpressure trades loss for, so it is
-   measured on every exit path rather than inferred. */
-static void note_callback_latency(uint64_t began) {
-	uint64_t elapsed = now_ns() - began;
+   measured on every exit path rather than inferred. bytes is the buffer's
+   valid size and records the activity records decoded from it. */
+static void note_callback_latency(uint64_t began, uint64_t bytes, uint32_t records) {
+	uint64_t ended = now_ns(), elapsed = ended - began;
+	diag_note(DIAG_BUFFER_COMPLETE, began, ended, bytes, records);
 	atomic_fetch_add(&callback_count, 1);
 	atomic_fetch_add(&callback_total_nanos, elapsed);
 	uint64_t observed = atomic_load(&callback_max_nanos);
@@ -2148,30 +4871,32 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 	if (atomic_load(&callbacks_closed)) {
 		release_buffer(buffer);
 		atomic_fetch_sub(&callback_active, 1);
-		note_callback_latency(callback_began);
+		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
 	uintptr_t begin = (uintptr_t)buffer, end, rp;
 	int owned = 0;
-	for (int i = 0; i < BUFFER_POOL; i++) if (buffer == buffer_pool[i]) { owned = 1; break; }
+	for (int i = 0; i < buffer_count; i++) if (buffer == buffer_pool[i]) { owned = 1; break; }
 	if (!owned || buffer == NULL || valid_size > size || size > BUFFER_BYTES || begin > UINTPTR_MAX - valid_size) {
 		const char *failure = "{\"state\":\"producer_failure\",\"error\":\"invalid CUPTI callback buffer span\"}";
 		(void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure));
 		if (owned) release_buffer(buffer);
 		atomic_fetch_sub(&callback_active, 1);
-		note_callback_latency(callback_began);
+		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
 	if (atomic_load(&callbacks_closed)) {
 		release_buffer(buffer);
 		atomic_fetch_sub(&callback_active, 1);
-		note_callback_latency(callback_began);
+		note_callback_latency(callback_began, 0, 0);
 		return;
 	}
 	end = begin + valid_size;
 	CUpti_Activity *record = NULL;
 	CUptiResult next;
+	uint32_t decoded = 0;
 	while ((next = cuptiActivityGetNextRecord(buffer, valid_size, &record)) == CUPTI_SUCCESS && record != NULL) {
+		decoded++;
 		rp = (uintptr_t)record;
 		if (rp < begin || rp + sizeof(CUpti_Activity) < rp || rp + sizeof(CUpti_Activity) > end) {
 			const char *failure = "{\"state\":\"producer_failure\",\"error\":\"CUPTI record header outside returned buffer\"}";
@@ -2184,6 +4909,23 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 			if (hw_trace_requested && (k->start == 0 || k->end == 0)) {
 				atomic_fetch_add(&hw_trace_zero_ts_kernels, 1);
 			}
+			/* The rest of the launch geometry. A cluster of 0x0x0 is CUPTI's
+			   answer for a launch that set no cluster, which a reader must not
+			   confuse with a 1x1x1 cluster that was asked for, so the dims are
+			   written as CUPTI gave them. */
+			char geometry[256];
+			int gn = snprintf(geometry, sizeof(geometry),
+				",\"cluster\":[%u,%u,%u],\"static_shared_memory\":%u,\"local_memory_per_thread\":%u,\"local_memory_total\":%" PRIu64 ",\"launch_type\":%u,\"shared_memory_executed\":%u",
+				(unsigned)k->clusterX, (unsigned)k->clusterY, (unsigned)k->clusterZ,
+				(unsigned)(k->staticSharedMemory > 0 ? k->staticSharedMemory : 0),
+				(unsigned)k->localMemoryPerThread, (uint64_t)k->localMemoryTotal_v2,
+				(unsigned)k->launchType, (unsigned)k->sharedMemoryExecuted);
+#ifdef CUDAPROF_DEVICE_LAUNCHED
+			/* Only with argument capture, whose graph snapshots it qualifies. */
+			if (args_enabled && gn > 0 && (size_t)gn < sizeof(geometry))
+				gn += snprintf(geometry + gn, sizeof(geometry) - (size_t)gn, ",\"device_launched\":%s", k->isDeviceLaunched ? "true" : "false");
+#endif
+			if (gn < 0 || (size_t)gn >= sizeof(geometry)) geometry[0] = '\0';
 			(void)append_activity("kernel", k->name, k->start, k->end, 0, k->queued, k->submitted, 0, 0, 0, k->deviceId, k->contextId, k->streamId, k->correlationId,
 				(uint32_t)(k->gridX > 0 ? k->gridX : 0),
 				(uint32_t)(k->gridY > 0 ? k->gridY : 0),
@@ -2194,25 +4936,26 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 				(uint32_t)k->registersPerThread,
 				(uint32_t)(k->dynamicSharedMemory > 0 ? k->dynamicSharedMemory : 0),
 				(uint32_t)(k->staticSharedMemory > 0 ? k->staticSharedMemory : 0),
-				CUDAPROF_GRAPH_ID(k), CUDAPROF_GRAPH_NODE_ID(k), CUDAPROF_GRAPH_NODE_ID(k) ? graph_module(CUDAPROF_GRAPH_NODE_ID(k)) : launch_module(k->correlationId));
+				CUDAPROF_GRAPH_ID(k), CUDAPROF_GRAPH_NODE_ID(k), CUDAPROF_GRAPH_NODE_ID(k) ? graph_module(CUDAPROF_GRAPH_NODE_ID(k)) : launch_module(k->correlationId), geometry);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_MEMCPY) {
 			if (rp + sizeof(CUpti_ActivityMemcpy6) < rp || rp + sizeof(CUpti_ActivityMemcpy6) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short Memcpy6 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUpti_ActivityMemcpy6 *m6 = (const CUpti_ActivityMemcpy6 *)record;
 			(void)append_activity("memcpy", "", m6->start, m6->end, m6->bytes, 0, 0, m6->copyKind, 0, m6->runtimeCorrelationId, m6->deviceId, m6->contextId, m6->streamId, m6->correlationId,
-				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_MEMSET) {
 			if (rp + sizeof(CUpti_ActivityMemset4) < rp || rp + sizeof(CUpti_ActivityMemset4) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short Memset4 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			const CUpti_ActivityMemset4 *ms = (const CUpti_ActivityMemset4 *)record;
 			(void)append_activity("memset", "", ms->start, ms->end, ms->bytes, 0, 0, 0, ms->value, 0, ms->deviceId, ms->contextId, ms->streamId, ms->correlationId,
-				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+				0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, NULL);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_UNIFIED_MEMORY_COUNTER) {
 			if (rp + sizeof(CUpti_ActivityUnifiedMemoryCounter3) < rp || rp + sizeof(CUpti_ActivityUnifiedMemoryCounter3) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short UnifiedMemoryCounter3 record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
 			(void)append_unified_memory((const CUpti_ActivityUnifiedMemoryCounter3 *)record);
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_DRIVER || record->kind == CUPTI_ACTIVITY_KIND_RUNTIME) {
 			if (rp + sizeof(CUpti_ActivityAPI) < rp || rp + sizeof(CUpti_ActivityAPI) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short API record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
-			if (api_records_enabled) {
+			if (api_record_mode != API_RECORDS_OFF) {
 				const CUpti_ActivityAPI *api = (const CUpti_ActivityAPI *)record;
-				(void)append_api(record->kind == CUPTI_ACTIVITY_KIND_DRIVER ? "driver" : "runtime", api);
+				int driver = record->kind == CUPTI_ACTIVITY_KIND_DRIVER;
+				if (api_keep(driver ? API_DRIVER : API_RUNTIME, (uint32_t)api->cbid)) (void)append_api(driver ? "driver" : "runtime", api);
 			}
 		} else if (record->kind == CUPTI_ACTIVITY_KIND_EXTERNAL_CORRELATION) {
 			if (rp + sizeof(CUpti_ActivityExternalCorrelation) < rp || rp + sizeof(CUpti_ActivityExternalCorrelation) > end) { const char *failure = "{\"state\":\"producer_failure\",\"error\":\"short external correlation record\"}"; (void)queue_pending(KIND_FAILURE, now_ns(), failure, strlen(failure)); break; }
@@ -2252,7 +4995,7 @@ static void CUPTIAPI buffer_completed(CUcontext context, uint32_t stream_id, uin
 	release_buffer(buffer);
 	(void)size;
 	atomic_fetch_sub(&callback_active, 1);
-	note_callback_latency(callback_began);
+	note_callback_latency(callback_began, valid_size, decoded);
 }
 
 /* Async-signal-safe by construction: an atomic store and one byte on the
@@ -2807,6 +5550,7 @@ static void cudaprof_after_fork_child(void) {
 	marker_enabled = 0;
 	callback_registered = 0;
 	flush_started = 0;
+	window_started = 0;
 	initialized = 0;
 	/* fork(2) copies only the calling thread, so the sampler does not exist
 	   here. Clearing this keeps any later finalize from joining a pthread_t
@@ -2905,18 +5649,22 @@ static void write_range_edge(const char *edge, const char *api, unsigned index, 
 }
 
 /* track_module_callback follows the driver's own words about where a kernel
-   came from and reports whether cbid was one of them. Nothing here calls into
-   CUDA: every value it needs is already in the callback's parameter block, so
-   the callback stays a read of memory the driver handed over.
+   came from and reports whether cbid was one of them. Nearly every value it
+   needs is already in the callback's parameter block, so the callback is a
+   read of memory the driver handed over; the exception is the one call into
+   CUDA that resolves a handle the table missed or binds a module a launch
+   loaded (launch_exit).
 
    Three chains reach a launch. The module API binds a CUmodule at load and a
    CUfunction at cuModuleGetFunction. The library API binds a CUlibrary at
    load, a CUkernel at cuLibraryGetKernel and a CUfunction at
    cuKernelGetFunction. The runtime launches by host stub and exposes no
-   handle at all, so a stub is bound only when the module it needs is loaded
-   inside its launch -- the first launch from each lazily loaded module. A
-   module loaded eagerly, before the stub's first launch, leaves that stub's
-   kernels with no module id, which the reader then attributes by symbol. */
+   handle at all, so a stub is bound directly only when the module it needs
+   is loaded inside its launch -- the first launch from each lazily loaded
+   module. Every other handle the table misses is resolved once at its
+   launch's exit; see resolve_function_module. A module loaded eagerly,
+   outside any launch, binds no image handle, so its kernels fail that
+   resolution as unknown_module and the reader attributes them by symbol. */
 static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
 	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
 		const void *func;
@@ -2948,14 +5696,10 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			loading_module_id = 0;
 			active_captured_node = 0;
 			active_launch_module = function_module(func);
-			note_launch_module(func, data->correlationId);
+			note_launch_module(func, data->correlationId, 1);
 			return 1;
 		}
-		uint32_t loaded = take_loaded_module();
-		if (loaded != 0 && function_module(func) == 0) {
-			bind_function_handle(func, NULL, loaded);
-			note_launch_module(func, data->correlationId);
-		}
+		launch_exit(func, data->correlationId, 1);
 		if (active_captured_node != 0) {
 			uint32_t mod = function_module(func);
 			if (mod != 0) bind_graph_module_origin(active_captured_node, 0, mod);
@@ -3091,16 +5835,12 @@ static int track_module_callback(CUpti_CallbackDomain domain, CUpti_CallbackId c
 			loading_module_id = 0;
 			active_captured_node = 0;
 			active_launch_module = function_module(f);
-			note_launch_module(f, data->correlationId);
+			note_launch_module(f, data->correlationId, 1);
 			return 1;
 		}
 		/* A CUkernel launched before any cuKernelGetFunction loads its
 		   module here, inside the launch. */
-		uint32_t loaded = take_loaded_module();
-		if (loaded != 0 && function_module(f) == 0) {
-			bind_function_handle(f, NULL, loaded);
-			note_launch_module(f, data->correlationId);
-		}
+		launch_exit(f, data->correlationId, 0);
 		if (active_captured_node != 0) {
 			uint32_t mod = function_module(f);
 			if (mod != 0) bind_graph_module_origin(active_captured_node, 0, mod);
@@ -4252,6 +6992,65 @@ static void hw_trace_settle_before_finalize(void) {
 	pthread_mutex_unlock(&hw_trace_mu);
 }
 
+/* api_callback records one runtime or driver call for CUDAPROF_API_CALLBACKS.
+   The enter callback leaves its time in correlationData, which CUPTI keeps
+   for the exit callback of the same call; the exit writes the record. A
+   call made while resolving is set is the agent's own. Records go through
+   the ring like every other kind, so a full ring counts them as dropped
+   under by_kind.api_callback. */
+static void api_callback(CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const CUpti_CallbackData *data) {
+	if (data == NULL) return;
+	if (data->callbackSite == CUPTI_API_ENTER) {
+		if (data->correlationData != NULL) *data->correlationData = now_ns();
+		return;
+	}
+	if (data->callbackSite != CUPTI_API_EXIT || !atomic_load(&collecting)) return;
+	atomic_fetch_add(&callback_active, 1);
+	if (atomic_load(&shutdown_started)) {
+		atomic_fetch_sub(&callback_active, 1);
+		return;
+	}
+	uint64_t end = now_ns();
+	uint64_t start = data->correlationData != NULL ? *data->correlationData : 0;
+	if (start == 0) atomic_fetch_add(&api_callback_no_enter, 1);
+	int runtime = domain == CUPTI_CB_DOMAIN_RUNTIME_API;
+	atomic_fetch_add(resolving ? &api_callback_agent[runtime ? API_RUNTIME : API_DRIVER] : &api_callback_app[runtime ? API_RUNTIME : API_DRIVER], 1);
+	/* CUPTI's names are C identifiers; anything else is left out rather
+	   than escaped. */
+	char name[128];
+	size_t n = 0;
+	for (const char *p = data->functionName; p != NULL && *p != '\0' && n < sizeof(name) - 1; p++) {
+		if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_') name[n++] = *p;
+	}
+	name[n] = '\0';
+	char result[24] = "null";
+	if (data->functionReturnValue != NULL) snprintf(result, sizeof(result), "%d", *(const int *)data->functionReturnValue);
+	char payload[512];
+	int len = snprintf(payload, sizeof(payload),
+		"{\"kind\":\"api_callback\",\"domain\":\"%s\",\"cbid\":%u,\"name\":\"%s\",\"correlation\":%u,\"tid\":%" PRIu64 ",\"start\":%" PRIu64 ",\"end\":%" PRIu64 ",\"result\":%s%s}",
+		runtime ? "runtime" : "driver", (unsigned)cbid, name, data->correlationId, thread_id(), start, end, result, resolving ? ",\"agent\":true" : "");
+	if (len > 0 && (size_t)len < sizeof(payload)) (void)queue_pending(KIND_API_CALLBACK, end, payload, (size_t)len);
+	atomic_fetch_sub(&callback_active, 1);
+}
+
+static int append_api_callback_capability(char *dst, size_t cap, int len) {
+	if (len <= 0 || (size_t)len >= cap || dst[len - 1] != '}') return len;
+	int n = snprintf(dst + len - 1, cap - (size_t)len + 1, ",\"api_callback_mode\":\"%s\",\"api_callback_tid\":\"%s\"}",
+		api_callbacks_enabled ? "all" : api_callbacks_requested ? "requested_unavailable" : "off", DIAG_TID_SOURCE);
+	return n < 0 ? n : len - 1 + n;
+}
+
+/* format_api_callbacks is the finalized record's api_callbacks: null when
+   the mode was off. app and agent count the calls whose exits were
+   recorded; by_kind.api_callback says how many of them the ring kept. */
+static void format_api_callbacks(char *buf, size_t size) {
+	if (!api_callbacks_enabled) { snprintf(buf, size, "null"); return; }
+	snprintf(buf, size, "{\"mode\":\"all\",\"app\":{\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"agent\":{\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"no_enter\":%" PRIu64 "}",
+		atomic_load(&api_callback_app[API_RUNTIME]), atomic_load(&api_callback_app[API_DRIVER]),
+		atomic_load(&api_callback_agent[API_RUNTIME]), atomic_load(&api_callback_agent[API_DRIVER]),
+		atomic_load(&api_callback_no_enter));
+}
+
 static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
 	if (atomic_load(&shutdown_started)) return;
@@ -4307,6 +7106,12 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			if (active_launch_module != 0) bind_graph_module_origin(g->node, 0, active_launch_module);
 			return;
 		}
+		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && graph_args_enabled) {
+			const CUpti_ResourceData *res = cbdata;
+			atomic_fetch_add(&callback_active, 1);
+			if (!atomic_load(&shutdown_started)) graph_cloned(res->resourceDescriptor);
+			atomic_fetch_sub(&callback_active, 1);
+		}
 		if (cbid == CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED && modules_enabled) {
 			const CUpti_ResourceData *res = cbdata;
 			const CUpti_GraphData *g = res->resourceDescriptor;
@@ -4336,9 +7141,22 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		loading_module_id = mod->moduleId;
 		return;
 	}
+	/* Before the agent's own calls are dropped below: this records them,
+	   marked as the agent's. */
+	if (api_callbacks_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API))
+		api_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
+	/* The agent's own calls, made while resolving a launch's module. */
+	if (resolving) return;
 	if (dependency_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API)) {
 		atomic_fetch_add(&callback_active, 1);
 		if (!atomic_load(&shutdown_started)) dependency_callback(domain, cbid, cbdata);
+		atomic_fetch_sub(&callback_active, 1);
+	}
+	/* Before module tracking, which ends a runtime graph update's
+	   callback here. */
+	if (graph_args_enabled) {
+		atomic_fetch_add(&callback_active, 1);
+		if (!atomic_load(&shutdown_started)) graph_args_callback(domain, cbid, cbdata);
 		atomic_fetch_sub(&callback_active, 1);
 	}
 	const CUpti_CallbackData *data = (const CUpti_CallbackData *)cbdata;
@@ -4362,7 +7180,18 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		if (data->callbackSite == CUPTI_API_ENTER && gemm_launch_cbid(cbid)) gemm_launch(data->correlationId);
 	}
 	if (pcsampling_requested) pcsampling_callback(domain, cbid, data);
-	if (modules_enabled && track_module_callback(domain, cbid, data)) return;
+	/* After module tracking: a launch's entry clears the module a load on
+	   this thread published, and resolving the launch's argument layout can
+	   load that very module, which the launch's exit then has to see. */
+	int tracked = modules_enabled && track_module_callback(domain, cbid, data);
+	if (args_enabled) {
+		atomic_fetch_add(&callback_active, 1);
+		if (!atomic_load(&shutdown_started)) {
+			args_callback(domain, cbid, data);
+		}
+		atomic_fetch_sub(&callback_active, 1);
+	}
+	if (tracked) return;
 	int start;
 	const char *api;
 	if (domain == CUPTI_CB_DOMAIN_RUNTIME_API) {
@@ -4438,7 +7267,7 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 			if (start) atomic_store(&range_kinds_enabled, 1);
 			if (!start) {
 				uint64_t t0 = now_ns();
-				(void)cuptiActivityFlushAll(0);
+				(void)flush_all(0);
 				flush_ns += now_ns() - t0;
 			} else {
 				ts = now_ns();
@@ -4472,19 +7301,60 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 
 __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	const char *dir = getenv("CUDAPROF_TRANSPORT");
+	const char *stream = getenv("CUDAPROF_STREAM");
+	if (stream != NULL && *stream == '\0') stream = NULL;
 	const char *session = getenv("CUDAPROF_SESSION");
-	if (dir == NULL || parse_session(session) != 0) return;
+	if ((dir == NULL && stream == NULL) || parse_session(session) != 0) return;
 	char path[PATH_MAX];
 	self_pid = (uint64_t)getpid();
 	generation = now_ns() ^ self_pid;
 	if (generation == 0) generation = 1;
-	if (snprintf(worker_dir, sizeof(worker_dir), "%s/process-%" PRIu64 "-%" PRIu64, dir, self_pid, generation) >= (int)sizeof(worker_dir)) return;
-	if (mkdir(worker_dir, 0700) != 0 && errno != EEXIST) { worker_dir[0] = '\0'; return; }
-	if (snprintf(path, sizeof(path), "%s/capture.journal", worker_dir) >= (int)sizeof(path)) return;
-	journal_fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (stream != NULL) {
+		struct sockaddr_un addr = {0};
+		addr.sun_family = AF_UNIX;
+		if (*stream == '\0' || strlen(stream) >= sizeof(addr.sun_path)) return;
+		memcpy(addr.sun_path, stream, strlen(stream) + 1);
+		journal_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+		if (journal_fd < 0) return;
+		uint64_t ms = env_bytes("CUDAPROF_STREAM_TIMEOUT_MS", 1000);
+		if (ms > 0 && ms <= 10000) output_timeout_ns = ms * 1000000;
+		if (fcntl(journal_fd, F_SETFD, FD_CLOEXEC) != 0 || fcntl(journal_fd, F_SETFL, O_NONBLOCK) != 0) {
+			(void)close(journal_fd); journal_fd = -1; return;
+		}
+#ifdef SO_NOSIGPIPE
+		int no_sigpipe = 1;
+		(void)setsockopt(journal_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+#endif
+		if (connect(journal_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+			int err = errno;
+			if (err == EINPROGRESS) {
+				struct pollfd p = {journal_fd, POLLOUT, 0};
+				int ready = poll(&p, 1, (int)(output_timeout_ns / 1000000));
+				socklen_t len = sizeof(err);
+				if (ready <= 0 || getsockopt(journal_fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) err = ETIMEDOUT;
+			}
+			if (err != 0) { (void)close(journal_fd); journal_fd = -1; return; }
+		}
+		output_is_socket = 1;
+	} else {
+		if (snprintf(worker_dir, sizeof(worker_dir), "%s/process-%" PRIu64 "-%" PRIu64, dir, self_pid, generation) >= (int)sizeof(worker_dir)) return;
+		if (mkdir(worker_dir, 0700) != 0 && errno != EEXIST) { worker_dir[0] = '\0'; return; }
+		if (snprintf(path, sizeof(path), "%s/capture.journal", worker_dir) >= (int)sizeof(path)) return;
+		journal_fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	}
 	if (journal_fd < 0) { worker_dir[0] = '\0'; return; }
 	initialized = 1;
 	(void)atexit(cudaprof_cupti_atexit);
+	/* Timing diagnostics: off unless asked for. Decided here, before the
+	   drain thread exists, so every thread sees one answer; the writer
+	   waits for journal_ready before its first record. */
+	const char *diag_env = getenv("CUDAPROF_DIAG_TIMING");
+	diag_requested = diag_env != NULL && *diag_env != '\0' && strcmp(diag_env, "0") != 0 && strcmp(diag_env, "off") != 0;
+	if (diag_requested) {
+		diag_copy.start = now_ns();
+		diag_started = pthread_create(&diag_writer, NULL, diag_worker, NULL) == 0;
+		diag_enabled = diag_started;
+	}
 #ifdef CUDAPROF_TEST_FORCE_ATFORK_FAILURE
 	/* Fault injection for the control that asks what a run looks like when the
 	   guard cannot be registered. Never defined in a shipping build. */
@@ -4541,6 +7411,9 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			record_cupti_failure("cuptiActivityRegisterTimestampCallback", clock_result);
 		}
 	}
+	/* The pool size is settled before CUPTI can ask for a buffer. */
+	const char *pool_failure = configure_buffer_pool();
+	if (pool_failure != NULL) (void)write_record(KIND_FAILURE, now_ns(), pool_failure, strlen(pool_failure));
 	CUptiResult result = cuptiActivityRegisterCallbacks(buffer_requested, buffer_completed);
 	if (result != CUPTI_SUCCESS) {
 		record_cupti_failure("cuptiActivityRegisterCallbacks", result);
@@ -4792,9 +7665,11 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	   API attribution is a configured choice and an activity-only run is a
 	   separate, explicitly recorded configuration rather than a silent
 	   degradation. */
-	const char *api_setting = getenv("CUDAPROF_API_ACTIVITY");
-	int api_requested = !(api_setting != NULL && strcmp(api_setting, "0") == 0);
-	api_records_enabled = api_requested;
+	const char *api_failure = configure_api_records();
+	if (api_failure != NULL) (void)write_record(KIND_FAILURE, now_ns(), api_failure, strlen(api_failure));
+	const char *callback_failure = configure_api_callbacks();
+	if (callback_failure != NULL) (void)write_record(KIND_FAILURE, now_ns(), callback_failure, strlen(callback_failure));
+	int api_requested = api_record_mode != API_RECORDS_OFF;
 	/* CUPTI's HES hardware trace decoder correlates hardware event buffer
 	   entries with driver/runtime launch activity to populate kernel records.
 	   Keep RUNTIME and DRIVER activity enabled inside CUPTI when hw_trace is
@@ -4861,6 +7736,12 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	   capture exports it, so a user still gets modules without asking. */
 	const char *modules_env = getenv("CUDAPROF_MODULES");
 	modules_enabled = modules_env != NULL && strcmp(modules_env, "0") != 0 && strcmp(modules_env, "off") != 0;
+	if (output_is_socket && modules_enabled) {
+		const char *failure = "{\"state\":\"producer_failure\",\"error\":\"module images require file capture\"}";
+		(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
+		atomic_store(&producer_failed, 1);
+		modules_enabled = 0;
+	}
 	module_file_limit = env_bytes("CUDAPROF_MODULE_FILE_BYTES", module_file_limit);
 	module_total_limit = env_bytes("CUDAPROF_MODULE_TOTAL_BYTES", module_total_limit);
 	/* PC sampling is gated the same way and for the same two reasons: the
@@ -4891,7 +7772,14 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	unsigned crash_requested = crash_depth;
 	const char *dependency_env = getenv("CUDAPROF_DEPENDENCIES");
 	dependency_requested = dependency_env != NULL && strcmp(dependency_env, "1") == 0;
-	if (range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested) {
+	/* Kernel arguments: off unless asked for, with both bounds settable. A
+	   launch bound past what CUDA accepts is held to it. */
+	const char *args_env = getenv("CUDAPROF_ARGS");
+	args_requested = args_env != NULL && *args_env != '\0' && strcmp(args_env, "0") != 0 && strcmp(args_env, "off") != 0;
+	arg_launch_bytes = env_bytes("CUDAPROF_ARGS_LAUNCH_BYTES", arg_launch_bytes);
+	if (arg_launch_bytes > ARG_LAUNCH_BYTES_MAX) arg_launch_bytes = ARG_LAUNCH_BYTES_MAX;
+	arg_total_bytes = env_bytes("CUDAPROF_ARGS_TOTAL_BYTES", arg_total_bytes);
+	if (range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
 		CUptiResult sub = range_subscribed ? CUPTI_SUCCESS : cuptiSubscribe(&range_subscriber, range_callback, NULL);
 		if (sub != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiSubscribe(profiler API)", sub);
@@ -4908,6 +7796,18 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			}
 		} else {
 			range_subscribed = 1;
+			/* First, so a failure can disable both domains before any
+			   other switch enables its own cbids in them. */
+			if (api_callbacks_requested) {
+				CUptiResult r = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
+				if (r == CUPTI_SUCCESS) r = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API);
+				if (r == CUPTI_SUCCESS) api_callbacks_enabled = 1;
+				else {
+					record_cupti_failure("cuptiEnableDomain(api callbacks)", r);
+					(void)cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
+					(void)cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API);
+				}
+			}
 			if (sigterm_rechain) {
 				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
 				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
@@ -4941,7 +7841,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				if (dr == CUPTI_SUCCESS) dr = cuptiEnableDomain(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API);
 				if (dr != CUPTI_SUCCESS) {
 					record_cupti_failure("cuptiEnableDomain(crash trace)", dr);
-					(void)cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
+					if (!api_callbacks_enabled) (void)cuptiEnableDomain(0, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API);
 					crash_depth = 0;
 				} else {
 					install_crash_trace();
@@ -5072,6 +7972,66 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 					if (r != CUPTI_SUCCESS) record_cupti_failure("cuptiEnableCallback(module attribution)", r);
 				}
 			}
+			/* Every launch call that takes kernelParams, extra or a runtime
+			   args array, and the runtime launches' exits, which close the
+			   window in which the runtime's own driver launch is ignored. A
+			   launch call that cannot be armed would be missing from every
+			   capture without a trace, so capture runs only with all of them. */
+			if (args_requested) {
+				static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } arg_trace[] = {
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_ptsz_v7000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060},
+				};
+				int queued = configure_args_queue() == 0, armed = queued;
+				for (size_t i = 0; queued && i < sizeof(arg_trace) / sizeof(arg_trace[0]); i++) {
+					CUptiResult r = cuptiEnableCallback(1, range_subscriber, arg_trace[i].domain, arg_trace[i].cbid);
+					if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiEnableCallback(kernel arguments)", r); armed = 0; }
+				}
+				args_enabled = armed;
+				/* A graph's kernel nodes, under the same switch. Without
+				   all of these a replayed kernel could take a snapshot an
+				   update had replaced, so the agent then records none, and
+				   says so in its capability record. */
+				static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; } graph_trace[] = {
+					{CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate_v2},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithParams_ptsz},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecDestroy},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams_v2},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecNodeSetParams},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate},
+					{CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate_v2},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v10000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v12000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_v12000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_ptsz_v12000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020},
+					{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020},
+				};
+				int graph_armed = armed;
+				for (size_t i = 0; armed && i < sizeof(graph_trace) / sizeof(graph_trace[0]); i++) {
+					CUptiResult r = cuptiEnableCallback(1, range_subscriber, graph_trace[i].domain, graph_trace[i].cbid);
+					if (r != CUPTI_SUCCESS) { record_cupti_failure("cuptiEnableCallback(graph kernel arguments)", r); graph_armed = 0; }
+				}
+				graph_args_enabled = graph_armed;
+			}
 			static const struct { CUpti_CallbackDomain domain; CUpti_CallbackId cbid; int opens; const char *what; } triggers[] = {
 				{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStart_v4000, 1, "cuptiEnableCallback(cudaProfilerStart)"},
 				{CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaProfilerStop_v4000, 0, "cuptiEnableCallback(cudaProfilerStop)"},
@@ -5102,7 +8062,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (range_requested) range_gated = opens_armed > 0 && closes_armed > 0 ? RANGE_GATED : RANGE_UNAVAILABLE;
 			if (stop_requested) finalize_mode = closes_armed > 0 ? FINALIZE_PROFILER_STOP : FINALIZE_UNAVAILABLE;
 			if (range_gated == RANGE_GATED) (void)set_activity_collection(0);
-			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested) {
+			else if (finalize_mode != FINALIZE_PROFILER_STOP && !modules_enabled && !pcsampling_requested && crash_depth == 0 && !gemms_requested && !graph_lifecycle_enabled && !dependency_enabled && !memory_policy_enabled && !sigterm_rechain && !hw_trace_requested && !args_enabled && !api_callbacks_enabled) {
 				(void)cuptiUnsubscribe(range_subscriber);
 				range_subscribed = 0;
 			}
@@ -5135,6 +8095,25 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
 		}
 	}
+	/* Window records, off by default for the flusher's reason: a thread the
+	   run did not ask for. The capability record states the period in force. */
+	const char *window_env = getenv("CUDAPROF_WINDOW_MS");
+	if (output_is_socket) window_ms = 1000;
+	if (window_env != NULL) {
+		char *end = NULL;
+		long ms = strtol(window_env, &end, 10);
+		if (end != window_env && *end == '\0' && ms > 0) window_ms = ms;
+	}
+	if (window_ms > 0) {
+		window_start_ns = now_ns();
+		if (pthread_create(&windower, NULL, window_worker, NULL) == 0) {
+			window_started = 1;
+		} else {
+			window_ms = 0;
+			const char *failure = "{\"state\":\"producer_failure\",\"error\":\"window thread creation failed\"}";
+			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
+		}
+	}
 	/* Last, so the capture is collecting before the target's exits are held
 	   for it. */
 	if (exit_group_requested) {
@@ -5148,10 +8127,13 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (n > 0 && (size_t)n < sizeof(failure)) (void)write_record(KIND_FAILURE, now_ns(), failure, (size_t)n);
 		}
 	}
-	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"flush_interval_ms\":%ld,\"atfork_guard\":%s,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_records_enabled ? "true" : "false", (api_records_enabled && driver_enabled) ? "true" : "false", (api_records_enabled && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", flush_interval_ms, atfork_guard ? "true" : "false", DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
+	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
 	(void)write_record(KIND_BOOTSTRAP, now_ns(), bootstrap, strlen(bootstrap));
 	capability_len = append_memory_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_dependency_capability(capability, sizeof(capability), capability_len);
+	capability_len = append_args_capability(capability, sizeof(capability), capability_len);
+	capability_len = append_diag_capability(capability, sizeof(capability), capability_len);
+	capability_len = append_api_callback_capability(capability, sizeof(capability), capability_len);
 	int capability_written = 0;
 	if (capability_len > 0 && (size_t)capability_len < sizeof(capability))
 		capability_written = write_record(KIND_CAPABILITY, now_ns(), capability, (size_t)capability_len) == 0;
@@ -5209,7 +8191,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	int flush_error = 0;
 	if (callback_registered && (concurrent_enabled || legacy_enabled || memcpy_enabled || memset_enabled || overhead_enabled || graph_trace_enabled || sync_enabled || external_enabled || marker_enabled || runtime_enabled || driver_enabled)) {
 		hw_trace_drain_before_forced_flush();
-		if (cuptiActivityFlushAll(1) != CUPTI_SUCCESS) flush_error = 1;
+		if (flush_all(1) != CUPTI_SUCCESS) flush_error = 1;
 		/* A gated run whose range is still open is disabled here exactly as an
 		   ungated one is; a gated run already closed disables nothing, which
 		   CUPTI accepts and which set_activity_collection reports as zero
@@ -5229,23 +8211,33 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		atomic_store(&shutdown_started, 1);
 		/* Disabling may release another CUPTI buffer; drain it before the
 		 * callback quiescence check. */
-		if (cuptiActivityFlushAll(1) != CUPTI_SUCCESS) flush_error = 1;
+		if (flush_all(1) != CUPTI_SUCCESS) flush_error = 1;
 	}
 	atomic_store(&shutdown_started, 1);
 	for (int i = 0; i < 1000 && (atomic_load(&callback_active) != 0 || buffers_in_use()); i++) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
 	if (atomic_load(&callback_active) != 0 || buffers_in_use()) flush_error = 1;
-	stop_host_sampler();
-	/* Before callbacks_closed is set and before the ring is closed: the folded
-	   PC table can hold up to PCSAMPLE_SLOTS (65536) rows while PENDING_RECORDS
-	   is 2048, so queue_pending must still be allowed to wait on
-	   pending_space_cond while drain_worker empties batches to disk. Setting
-	   callbacks_closed first abandons the backpressure wait in queue_pending and
-	   drops every row past PENDING_RECORDS with queue_capacity_dropped. */
-	flush_pcsampling();
 	atomic_store(&callbacks_closed, 1);
 	for (int i = 0; i < 1000 && (atomic_load(&callback_active) != 0 || buffers_in_use()); i++) { struct timespec ts = {0, 1000000}; nanosleep(&ts, NULL); }
 	if (atomic_load(&callback_active) != 0 || buffers_in_use()) flush_error = 1;
 	if (flush_error) atomic_store(&producer_failed, 1);
+	/* From here this thread's records wait for ring space as a callback's
+	   did during the run. Before this, the final api_calls set and the PC
+	   sampling table were dropped whenever the last CUPTI buffer had just
+	   filled the ring: on GB10 one api_calls record of 294,931 offered, in
+	   one capture of 24, turned an otherwise complete run into a failure. */
+	finalize_writer = 1;
+	stop_host_sampler();
+	/* Before the ring is closed: the folded table is written as ordinary
+	   records and needs the drain to still be taking them. */
+	flush_pcsampling();
+	/* The final window, after every callback has left, so its totals are the
+	   finalized record's. */
+	if (window_ms > 0) { stop_window_worker(); emit_window(1); }
+	emit_api_calls(1);
+	/* Last of the ring's writers, so its final records hold every span
+	   noted until now. */
+	stop_diag_worker();
+	diag_emit(1);
 	pthread_mutex_lock(&pending_mu); worker_stop = 1; pthread_cond_signal(&pending_cond); pthread_cond_broadcast(&pending_space_cond); pthread_mutex_unlock(&pending_mu);
 	if (pthread_join(worker, NULL) != 0) atomic_store(&producer_failed, 1);
 	hw_trace_settle_before_finalize();
@@ -5267,8 +8259,18 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		pthread_mutex_unlock(&hw_trace_mu);
 	}
 	char payload[MAX_PAYLOAD];
+	char resolution[512];
+	format_resolution(resolution, sizeof(resolution));
+	char pool[256];
+	format_buffer_pool(pool, sizeof(pool));
+	char args[2048];
+	format_args(args, sizeof(args));
+	char diag[1024];
+	format_diag(diag, sizeof(diag));
+	char callbacks[512];
+	format_api_callbacks(callbacks, sizeof(callbacks));
 	const char *state = atomic_load(&producer_failed) ? "producer_failure" : (atomic_load(&activity_count) ? "collected" : "initialized_no_activity");
-	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos),
+	int n = snprintf(payload, sizeof(payload), "{\"state\":\"%s\",\"trigger\":\"%s\",\"activity\":%" PRIu64 ",\"dropped\":%" PRIu64 ",\"native_dropped\":%" PRIu64 ",\"queue_dropped\":%" PRIu64 ",\"queue_oversize_dropped\":%" PRIu64 ",\"queue_contention_dropped\":%" PRIu64 ",\"queue_capacity_dropped\":%" PRIu64 ",\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"backpressure_waits\":%" PRIu64 ",\"backpressure_nanos\":%" PRIu64 ",\"backpressure_max_nanos\":%" PRIu64 ",\"drain_batches\":%" PRIu64 ",\"drain_max_batch\":%" PRIu64 ",\"drain_write_nanos\":%" PRIu64 ",\"drain_write_max_nanos\":%" PRIu64 ",\"callbacks\":%" PRIu64 ",\"callback_nanos\":%" PRIu64 ",\"callback_max_nanos\":%" PRIu64 ",\"by_kind\":{\"activity\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"external\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"failure\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"host\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"module\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"pcsample\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"gemm\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"window\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_calls\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"args\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"diag\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "},\"api_callback\":{\"offered\":%" PRIu64 ",\"retained\":%" PRIu64 ",\"dropped\":%" PRIu64 "}},\"api_calls\":{\"mode\":\"%s\",\"runtime\":%" PRIu64 ",\"driver\":%" PRIu64 "},\"launch_slots\":{\"capacity\":%u,\"launches\":%" PRIu64 ",\"hits\":%" PRIu64 ",\"overwritten\":%" PRIu64 ",\"unfilled\":%" PRIu64 ",\"exit_misses\":%" PRIu64 "},\"windows\":%" PRIu64 ",\"modules_written\":%u,\"modules_omitted\":%u,\"module_bytes\":%" PRIu64 ",\"module_seen_max\":%u,\"modules_unchecked\":%u,\"module_resolution\":%s,\"buffer_pool\":%s,\"args\":%s,\"diag\":%s,\"api_callbacks\":%s,\"host_samples\":%" PRIu64 ",\"host_sample_records\":%" PRIu64 ",\"gemm_calls\":%" PRIu64 ",\"gemm_launches\":%" PRIu64 ",\"gemm_oversize\":%" PRIu64 ",\"gemm_library\":\"%s\"%s}", state, finalize_trigger, atomic_load(&activity_count), atomic_load(&dropped_count), atomic_load(&native_dropped_count), atomic_load(&queue_dropped_count), atomic_load(&queue_oversize_dropped), atomic_load(&queue_contention_dropped), atomic_load(&queue_capacity_dropped), atomic_load(&offered_count), atomic_load(&drain_records), atomic_load(&queue_backpressure_waits), atomic_load(&queue_backpressure_nanos), atomic_load(&queue_backpressure_max_nanos), atomic_load(&drain_batches), atomic_load(&drain_max_batch), atomic_load(&drain_write_nanos), atomic_load(&drain_write_max_nanos), atomic_load(&callback_count), atomic_load(&callback_total_nanos), atomic_load(&callback_max_nanos),
 		atomic_load(&offered_by_kind[KIND_ACTIVITY]), atomic_load(&retained_by_kind[KIND_ACTIVITY]), atomic_load(&dropped_by_kind[KIND_ACTIVITY]),
 		atomic_load(&offered_by_kind[KIND_API]), atomic_load(&retained_by_kind[KIND_API]), atomic_load(&dropped_by_kind[KIND_API]),
 		atomic_load(&offered_by_kind[KIND_EXTERNAL]), atomic_load(&retained_by_kind[KIND_EXTERNAL]), atomic_load(&dropped_by_kind[KIND_EXTERNAL]),
@@ -5277,11 +8279,19 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 		atomic_load(&offered_by_kind[KIND_MODULE]), atomic_load(&retained_by_kind[KIND_MODULE]), atomic_load(&dropped_by_kind[KIND_MODULE]),
 		atomic_load(&offered_by_kind[KIND_PCSAMPLE]), atomic_load(&retained_by_kind[KIND_PCSAMPLE]), atomic_load(&dropped_by_kind[KIND_PCSAMPLE]),
 		atomic_load(&offered_by_kind[KIND_GEMM]), atomic_load(&retained_by_kind[KIND_GEMM]), atomic_load(&dropped_by_kind[KIND_GEMM]),
-		module_seq - module_omitted, module_omitted, module_total_bytes, (unsigned)MODULE_SEEN_MAX, module_unchecked,
+		atomic_load(&offered_by_kind[KIND_WINDOW]), atomic_load(&retained_by_kind[KIND_WINDOW]), atomic_load(&dropped_by_kind[KIND_WINDOW]),
+		atomic_load(&offered_by_kind[KIND_API_CALLS]), atomic_load(&retained_by_kind[KIND_API_CALLS]), atomic_load(&dropped_by_kind[KIND_API_CALLS]),
+		atomic_load(&offered_by_kind[KIND_ARGS]), atomic_load(&retained_by_kind[KIND_ARGS]), atomic_load(&dropped_by_kind[KIND_ARGS]),
+		atomic_load(&offered_by_kind[KIND_DIAG]), atomic_load(&retained_by_kind[KIND_DIAG]), atomic_load(&dropped_by_kind[KIND_DIAG]),
+		atomic_load(&offered_by_kind[KIND_API_CALLBACK]), atomic_load(&retained_by_kind[KIND_API_CALLBACK]), atomic_load(&dropped_by_kind[KIND_API_CALLBACK]),
+		api_record_mode_name(), atomic_load(&api_unreferenced[API_RUNTIME]), atomic_load(&api_unreferenced[API_DRIVER]),
+		(unsigned)LAUNCH_SLOTS, atomic_load(&launch_slot_launches), atomic_load(&launch_slot_hits), atomic_load(&launch_slot_overwritten),
+		atomic_load(&launch_slot_unfilled), atomic_load(&launch_slot_exit_misses), window_seq,
+		module_seq - module_omitted, module_omitted, module_total_bytes, (unsigned)MODULE_SEEN_MAX, module_unchecked, resolution, pool, args, diag, callbacks,
 		atomic_load(&host_samples_taken), atomic_load(&host_sample_records),
 		atomic_load(&gemm_calls), atomic_load(&gemm_launches), atomic_load(&gemm_oversize), gemm_library, hw_trace_json);
 	if (n < 0 || (size_t)n >= sizeof(payload) || write_record(KIND_FINALIZED, now_ns(), payload, (size_t)n) != 0) atomic_store(&producer_failed, 1);
-	if (fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
+	if (!output_is_socket && fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	if (close(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	journal_fd = -1;
 	atomic_store(&finalize_done, 1);

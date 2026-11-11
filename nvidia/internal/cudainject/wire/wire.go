@@ -34,6 +34,13 @@ const (
 	KindModule     uint16 = 9
 	KindPCSample   uint16 = 10
 	KindGEMM       uint16 = 11
+	KindWindow     uint16 = 12
+	KindAPICalls   uint16 = 13
+	KindArgs       uint16 = 14
+	KindDiag       uint16 = 15
+	// KindAPICallback is one runtime or driver API call as the callback
+	// API saw it, written only under CUDAPROF_API_CALLBACKS=all.
+	KindAPICallback uint16 = 16
 )
 
 var (

@@ -7,6 +7,7 @@
  */
 #include "cupti.h"
 
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +16,21 @@
 #include <unistd.h>
 #include <string.h>
 #include <time.h>
+
+#ifdef CUDAPROF_TEST_INTERRUPT_POLL
+#include <errno.h>
+#include <poll.h>
+/* Built with -Dpoll=cudaprof_test_poll. An interrupted wait that has used
+   its whole deadline must not leave the producer retrying EINTR forever. */
+int cudaprof_test_poll(struct pollfd *fds, nfds_t n, int timeout) {
+	(void)fds;
+	(void)n;
+	struct timespec ts = {timeout / 1000, (long)(timeout % 1000) * 1000000L};
+	while (nanosleep(&ts, &ts) != 0 && errno == EINTR) { }
+	errno = EINTR;
+	return -1;
+}
+#endif
 
 #if CUPTI_API_VERSION >= 130000
 #define TEST_KERNEL_TYPE CUpti_ActivityKernel10
@@ -92,6 +108,27 @@ static int kind_enabled(CUpti_ActivityKind kind) {
 
 /* Defined with the PC sampling stub below. */
 static int pcsampling_stub_state_allocated;
+
+/* The NVTX initializers count their calls and the export-table pointer
+   they were handed, so a control can tell the agent's NVTX entry points
+   forwarded to this CUPTI and not elsewhere. */
+static _Atomic unsigned nvtx_inits[2];
+static void *_Atomic nvtx_init_arg;
+
+CUptiResult cuptiNvtxInitialize(void *pfnGetExportTable) {
+	atomic_fetch_add(&nvtx_inits[0], 1);
+	atomic_store(&nvtx_init_arg, pfnGetExportTable);
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiNvtxInitialize2(void *pfnGetExportTable) {
+	atomic_fetch_add(&nvtx_inits[1], 1);
+	atomic_store(&nvtx_init_arg, pfnGetExportTable);
+	return CUPTI_SUCCESS;
+}
+
+unsigned cudaprof_test_nvtx_inits(int version) { return atomic_load(&nvtx_inits[version == 2]); }
+void *cudaprof_test_nvtx_init_arg(void) { return atomic_load(&nvtx_init_arg); }
 
 CUptiResult cuptiActivityEnable(CUpti_ActivityKind kind) {
 	/* CUDAPROF_TEST_PCSAMPLING_REFUSES_KERNEL models what lane 87 measured on
@@ -258,6 +295,42 @@ int cudaprof_test_fire_callback(unsigned domain, unsigned cbid, unsigned site) {
 	return 1;
 }
 
+static uint64_t *call_data(unsigned domain, uint32_t correlation, unsigned site);
+
+/* fire_one delivers one API callback named name, with result as its return
+   value at exit, if the agent enabled it. */
+static int fire_one(unsigned domain, unsigned cbid, unsigned site, const char *name, uint32_t correlation, int *result) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(domain, cbid)) return 0;
+	CUpti_CallbackData data;
+	memset(&data, 0, sizeof data);
+	data.callbackSite = (CUpti_ApiCallbackSite)site;
+	data.functionName = name;
+	data.functionReturnValue = site == CUPTI_API_EXIT ? result : NULL;
+	data.correlationId = correlation;
+	data.correlationData = call_data(domain, correlation, site);
+	subscriber_cb(subscriber_data, (CUpti_CallbackDomain)domain, (CUpti_CallbackId)cbid, &data);
+	return 1;
+}
+
+int cudaprof_test_fire_named(unsigned domain, unsigned cbid, const char *name, uint32_t correlation, int result) {
+	return fire_one(domain, cbid, CUPTI_API_ENTER, name, correlation, NULL) + fire_one(domain, cbid, CUPTI_API_EXIT, name, correlation, &result);
+}
+
+int cudaprof_test_enabled_set(char *buf, size_t size) {
+	int n = snprintf(buf, size, "{\"domains\":[");
+	for (unsigned d = 0, first = 1; d < TEST_MAX_DOMAINS && n > 0 && (size_t)n < size; d++) {
+		if (!enabled_domains[d]) continue;
+		n += snprintf(buf + n, size - (size_t)n, "%s%u", first ? "" : ",", d);
+		first = 0;
+	}
+	if (n > 0 && (size_t)n < size) n += snprintf(buf + n, size - (size_t)n, "],\"cbids\":[");
+	for (unsigned i = 0; i < enabled_cbid_count && n > 0 && (size_t)n < size; i++)
+		n += snprintf(buf + n, size - (size_t)n, "%s[%u,%u]", i ? "," : "", enabled_cbids[i].domain, enabled_cbids[i].cbid);
+	if (n > 0 && (size_t)n < size) n += snprintf(buf + n, size - (size_t)n, "]}");
+	return n > 0 && (size_t)n < size ? 0 : -1;
+}
+
 int cudaprof_test_load_module(uint32_t id, const void *cubin, size_t size) {
 	if (!subscriber_live || subscriber_cb == NULL) return 0;
 	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_MODULE_LOADED)) return 0;
@@ -269,6 +342,19 @@ int cudaprof_test_load_module(uint32_t id, const void *cubin, size_t size) {
 	return 1;
 }
 
+/* call_data is the correlationData CUPTI shares between one call's enter
+   and exit callbacks, which the stub delivers in separate fire calls: one
+   slot per domain and correlation id, modulo the table, zeroed at enter. */
+#define TEST_CALL_DATA 1024
+static uint64_t test_call_data[TEST_MAX_DOMAINS][TEST_CALL_DATA];
+
+static uint64_t *call_data(unsigned domain, uint32_t correlation, unsigned site) {
+	if (domain >= TEST_MAX_DOMAINS) return NULL;
+	uint64_t *d = &test_call_data[domain][correlation % TEST_CALL_DATA];
+	if (site == CUPTI_API_ENTER) *d = 0;
+	return d;
+}
+
 int cudaprof_test_fire_api(unsigned domain, unsigned cbid, unsigned site, const void *params, uint32_t correlation) {
 	if (!subscriber_live || subscriber_cb == NULL) return 0;
 	if (!cudaprof_test_callback_enabled(domain, cbid)) return 0;
@@ -278,6 +364,7 @@ int cudaprof_test_fire_api(unsigned domain, unsigned cbid, unsigned site, const 
 	data.functionName = "cudaprof_control_api";
 	data.functionParams = params;
 	data.correlationId = correlation;
+	data.correlationData = call_data(domain, correlation, site);
 	subscriber_cb(subscriber_data, (CUpti_CallbackDomain)domain, (CUpti_CallbackId)cbid, &data);
 	return 1;
 }
@@ -306,6 +393,50 @@ int cudaprof_test_offer_kernel(uint32_t correlation) {
 	k->blockY = k->blockZ = 1;
 	complete_cb(NULL, 7, buffer, size, n);
 	return 1;
+}
+
+/* cudaprof_test_offer_kernels delivers kernel records for correlations
+   first .. first+count-1, as many to a buffer as fit, shaped like
+   cudaprof_test_offer_kernel's. It returns the number delivered. */
+int cudaprof_test_offer_kernels(uint32_t first, uint32_t count) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	if (!kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) return 0;
+	size_t n = record_size(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
+	uint32_t done = 0;
+	while (done < count) {
+		uint8_t *buffer = NULL;
+		size_t size = 0, max_records = 0;
+		request_cb(&buffer, &size, &max_records);
+		if (buffer == NULL || size < n) break;
+		size_t used = 0;
+		for (; done < count && used + n <= size; done++, used += n) {
+			TEST_KERNEL_TYPE *k = (TEST_KERNEL_TYPE *)(buffer + used);
+			uint32_t correlation = first + done;
+			memset(k, 0, n);
+			k->kind = CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL;
+			k->name = "cudaprof_module_kernel";
+			k->start = 50000 + (uint64_t)correlation * 1000;
+			k->end = k->start + 100;
+			k->queued = k->start - 10;
+			k->submitted = k->start - 5;
+			k->contextId = 1;
+			k->streamId = 7;
+			k->correlationId = correlation;
+			k->gridX = k->gridY = k->gridZ = 1;
+			k->blockX = 32;
+			k->blockY = k->blockZ = 1;
+			/* Geometry a consumer can recompute from the correlation:
+			   every third launch is a 2x1x1 cluster launch. */
+			if (correlation % 3 == 0) { k->clusterX = 2; k->clusterY = 1; k->clusterZ = 1; }
+			k->staticSharedMemory = (int32_t)(correlation % 7) * 256;
+			k->localMemoryPerThread = correlation % 5;
+			k->localMemoryTotal_v2 = (uint64_t)correlation << 33;
+			k->launchType = (uint8_t)(correlation % 4);
+			k->sharedMemoryExecuted = 49152;
+		}
+		complete_cb(NULL, 7, buffer, size, used);
+	}
+	return (int)done;
 }
 
 unsigned cudaprof_test_enabled_kind_count(void) {
@@ -541,6 +672,96 @@ int cudaprof_test_offer_graph_replays(unsigned nodes, unsigned replays) {
 	}
 	complete_cb(NULL, 7, buffer, size, offset);
 	return placed;
+}
+
+/* Buffers the stub has asked for and not yet returned, standing for the
+   buffers a real CUPTI holds while its contexts fill them. */
+#define TEST_MAX_HELD 256
+static uint8_t *held_buffers[TEST_MAX_HELD];
+static size_t held_sizes[TEST_MAX_HELD];
+static unsigned held_count;
+
+/* cudaprof_test_hold_buffers asks the producer for n buffers and keeps the
+   ones it grants, returning how many that was. */
+int cudaprof_test_hold_buffers(unsigned n) {
+	if (request_cb == NULL) return -1;
+	int granted = 0;
+	for (unsigned i = 0; i < n && held_count < TEST_MAX_HELD; i++) {
+		uint8_t *buffer = NULL;
+		size_t size = 0, max_records = 0;
+		request_cb(&buffer, &size, &max_records);
+		if (buffer == NULL || size == 0) continue;
+		held_buffers[held_count] = buffer;
+		held_sizes[held_count] = size;
+		held_count++;
+		granted++;
+	}
+	return granted;
+}
+
+/* cudaprof_test_release_held completes every held buffer with no records. */
+void cudaprof_test_release_held(void) {
+	for (unsigned i = 0; i < held_count; i++) complete_cb(NULL, 0, held_buffers[i], held_sizes[i], 0);
+	held_count = 0;
+}
+
+/* cudaprof_test_offer_api_calls offers, in one buffer, the API records of a
+   run that called every cbid in [first, limit) of one domain, cbid c called
+   1 + c%3 times, each call with its own correlation id. A domain whose kind
+   is not enabled delivers nothing, as CUPTI would. Returns the number of
+   records placed, 0 when the producer's pool was exhausted, or -1 without
+   buffer callbacks. */
+int cudaprof_test_offer_api_calls(int driver, uint32_t first, uint32_t limit) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	CUpti_ActivityKind kind = driver ? CUPTI_ACTIVITY_KIND_DRIVER : CUPTI_ACTIVITY_KIND_RUNTIME;
+	if (!kind_enabled(kind)) return 0;
+	uint8_t *buffer = NULL;
+	size_t size = 0, max_records = 0;
+	request_cb(&buffer, &size, &max_records);
+	if (buffer == NULL || size == 0) return 0;
+	size_t n = record_size(kind), offset = 0;
+	int placed = 0;
+	for (uint32_t cbid = first; cbid < limit; cbid++) {
+		for (uint32_t k = 0; k <= cbid % 3u; k++) {
+			if (offset + n > size) break;
+			CUpti_ActivityAPI *a = (CUpti_ActivityAPI *)(buffer + offset);
+			memset(a, 0, n);
+			uint32_t correlation = atomic_fetch_add(&next_correlation, 1) + 1;
+			a->kind = kind;
+			a->cbid = cbid;
+			a->start = 3000 + correlation;
+			a->end = a->start + 5;
+			a->processId = 1;
+			a->threadId = 2;
+			a->correlationId = correlation;
+			offset += n;
+			placed++;
+		}
+	}
+	complete_cb(NULL, 0, buffer, size, offset);
+	return placed;
+}
+
+int cudaprof_test_offer_api(int driver, uint32_t cbid, uint32_t correlation) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	CUpti_ActivityKind kind = driver ? CUPTI_ACTIVITY_KIND_DRIVER : CUPTI_ACTIVITY_KIND_RUNTIME;
+	if (!kind_enabled(kind)) return 0;
+	uint8_t *buffer = NULL;
+	size_t size = 0, max_records = 0;
+	request_cb(&buffer, &size, &max_records);
+	size_t n = record_size(kind);
+	if (buffer == NULL || size < n) return 0;
+	CUpti_ActivityAPI *a = (CUpti_ActivityAPI *)buffer;
+	memset(a, 0, n);
+	a->kind = kind;
+	a->cbid = cbid;
+	a->start = 3000 + correlation;
+	a->end = a->start + 5;
+	a->processId = 1;
+	a->threadId = 2;
+	a->correlationId = correlation;
+	complete_cb(NULL, 0, buffer, size, n);
+	return 1;
 }
 
 /* Overheads, graph traces and syncs are offered above the other counts on the
@@ -1099,7 +1320,7 @@ void cudaprof_test_graph_modules(int mutate) {
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleLoad, &call);
 		cuModuleGetFunction_params function = {&fn, module, "same"}; call.functionParams = &function;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuModuleGetFunction, &call);
-		test_kernel_node_params params = {fn};
+		CUDA_KERNEL_NODE_PARAMS_v1 params = {.func = fn};
 		cuGraphAddKernelNode_params add = {&node, NULL, NULL, 0, &params}; call.functionParams = &add;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphAddKernelNode, &call);
 		CUpti_GraphData clone = {0}; clone.node = (CUgraphNode)i; clone.originalNode = node;
@@ -1350,7 +1571,7 @@ int cudaprof_test_graph_replay_attribution(unsigned mode) {
 	for (uintptr_t i = 1; i <= 2; i++) {
 		CUfunction fn = (CUfunction)(200 + i);
 		CUgraphNode node = (CUgraphNode)(300 + i);
-		test_kernel_node_params params = {fn};
+		CUDA_KERNEL_NODE_PARAMS_v1 params = {.func = fn};
 		cuGraphAddKernelNode_params add = {&node, NULL, NULL, 0, &params};
 		CUpti_CallbackData call = {0};
 		call.callbackSite = CUPTI_API_EXIT;
@@ -1366,25 +1587,26 @@ int cudaprof_test_graph_replay_attribution(unsigned mode) {
 	}
 
 	CUfunction fn3 = (CUfunction)(uintptr_t)203;
-	test_kernel_node_params new_params = {fn3};
+	CUDA_KERNEL_NODE_PARAMS_v1 new_drv_params = {.func = fn3};
+	struct cudaKernelNodeParams new_rt_params = {.func = fn3};
 	CUgraphExec exec = (CUgraphExec)(uintptr_t)0x401;
 	CUgraph graph = (CUgraph)(uintptr_t)0x402;
 	if (mode == 0) {
-		cuGraphExecKernelNodeSetParams_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_params};
+		cuGraphExecKernelNodeSetParams_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_drv_params};
 		CUpti_CallbackData call = {0};
 		call.callbackSite = CUPTI_API_EXIT;
 		call.functionReturnValue = &success;
 		call.functionParams = &setp;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecKernelNodeSetParams, &call);
 	} else if (mode == 1) {
-		cudaGraphExecKernelNodeSetParams_v10010_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_params};
+		cudaGraphExecKernelNodeSetParams_v10010_params setp = {exec, (CUgraphNode)(uintptr_t)1, &new_rt_params};
 		CUpti_CallbackData call = {0};
 		call.callbackSite = CUPTI_API_EXIT;
 		call.functionReturnValue = &rt_success;
 		call.functionParams = &setp;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010, &call);
 	} else if (mode == 2) {
-		cuGraphKernelNodeSetParams_params setp = {(CUgraphNode)(uintptr_t)301, &new_params};
+		cuGraphKernelNodeSetParams_params setp = {(CUgraphNode)(uintptr_t)301, &new_drv_params};
 		CUpti_CallbackData call = {0};
 		call.callbackSite = CUPTI_API_EXIT;
 		call.functionReturnValue = &success;
@@ -1395,16 +1617,304 @@ int cudaprof_test_graph_replay_attribution(unsigned mode) {
 		call.functionParams = &upd;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuGraphExecUpdate, &call);
 	} else if (mode == 3) {
-		cudaGraphKernelNodeSetParams_v10000_params setp = {(CUgraphNode)(uintptr_t)301, &new_params};
+		cudaGraphKernelNodeSetParams_v10000_params setp = {(CUgraphNode)(uintptr_t)301, &new_rt_params};
 		CUpti_CallbackData call = {0};
 		call.callbackSite = CUPTI_API_EXIT;
 		call.functionReturnValue = &rt_success;
 		call.functionParams = &setp;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000, &call);
 		CUgraphExecUpdateResult upd_res = 0;
-		cudaGraphExecUpdate_v10020_params upd = {exec, graph, NULL, &upd_res};
+		cudaGraphExecUpdate_v10020_params upd = {exec, graph, &upd_res};
 		call.functionParams = &upd;
 		subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020, &call);
 	}
 	return cudaprof_test_offer_graph_replays(2, 1);
+}
+
+/* The resolver fakes. A small table: a control binds a handful of handles. */
+#define TEST_CODE_MAX 64
+static struct { int kind; const void *handle; const void *answer; } test_code[TEST_CODE_MAX];
+static int test_code_count;
+static pthread_mutex_t test_code_mu = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic unsigned resolver_calls;
+
+void cudaprof_test_map_code(int kind, const void *handle, const void *answer) {
+	pthread_mutex_lock(&test_code_mu);
+	if (test_code_count < TEST_CODE_MAX) {
+		test_code[test_code_count].kind = kind;
+		test_code[test_code_count].handle = handle;
+		test_code[test_code_count].answer = answer;
+		test_code_count++;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+}
+
+unsigned cudaprof_test_resolver_calls(void) { return atomic_load(&resolver_calls); }
+
+static const void *test_code_answer(int kind, const void *handle) {
+	const void *answer = NULL;
+	atomic_fetch_add(&resolver_calls, 1);
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_code_count; i++) {
+		if (test_code[i].kind == kind && test_code[i].handle == handle) { answer = test_code[i].answer; break; }
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	return answer;
+}
+
+/* 400 and 98 are CUDA_ERROR_INVALID_HANDLE and cudaErrorInvalidDeviceFunction. */
+CUresult cuFuncGetModule(CUmodule *hmod, CUfunction hfunc) {
+	const void *a = test_code_answer(CUDAPROF_TEST_CODE_FUNCTION, hfunc);
+	if (hmod == NULL || a == NULL) return 400;
+	*hmod = (CUmodule)(uintptr_t)a;
+	return CUDA_SUCCESS;
+}
+
+CUresult cuKernelGetLibrary(CUlibrary *pLib, CUkernel kernel) {
+	const void *a = test_code_answer(CUDAPROF_TEST_CODE_KERNEL, kernel);
+	if (pLib == NULL || a == NULL) return 400;
+	*pLib = (CUlibrary)(uintptr_t)a;
+	return CUDA_SUCCESS;
+}
+
+CUresult cuLibraryGetModule(CUmodule *pMod, CUlibrary library) {
+	const void *a = test_code_answer(CUDAPROF_TEST_CODE_LIBRARY, library);
+	if (pMod == NULL || a == NULL) return 400;
+	*pMod = (CUmodule)(uintptr_t)a;
+	return CUDA_SUCCESS;
+}
+
+int cudaGetFuncBySymbol(CUfunction *functionPtr, const void *symbolPtr) {
+	const void *a = test_code_answer(CUDAPROF_TEST_CODE_STUB, symbolPtr);
+	if (functionPtr == NULL || a == NULL) return 98;
+	*functionPtr = (CUfunction)(uintptr_t)a;
+	return 0;
+}
+
+/* The parameter-layout fakes. */
+#define TEST_PARAM_HANDLES 16
+#define TEST_PARAMS_MAX 160
+static struct { const void *handle; unsigned count; size_t offsets[TEST_PARAMS_MAX], sizes[TEST_PARAMS_MAX]; } test_params[TEST_PARAM_HANDLES];
+static int test_param_count;
+static _Atomic unsigned param_info_calls;
+
+void cudaprof_test_map_params(const void *handle, unsigned count, const size_t *offsets, const size_t *sizes) {
+	pthread_mutex_lock(&test_code_mu);
+	if (test_param_count < TEST_PARAM_HANDLES && count <= TEST_PARAMS_MAX) {
+		test_params[test_param_count].handle = handle;
+		test_params[test_param_count].count = count;
+		for (unsigned i = 0; i < count; i++) {
+			test_params[test_param_count].offsets[i] = offsets[i];
+			test_params[test_param_count].sizes[i] = sizes[i];
+		}
+		test_param_count++;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+}
+
+unsigned cudaprof_test_param_info_calls(void) { return atomic_load(&param_info_calls); }
+
+/* test_param_info answers for a CUkernel only through cuKernelGetParamInfo
+   and for anything else only through cuFuncGetParamInfo, so a layout the
+   agent learns says which kind of handle it asked about. */
+static CUresult test_param_info(const void *handle, int kernel, size_t index, size_t *offset, size_t *size) {
+	CUresult r = 400;
+	atomic_fetch_add(&param_info_calls, 1);
+	pthread_mutex_lock(&test_code_mu);
+	int is_kernel = 0;
+	for (int i = 0; i < test_code_count; i++) {
+		if (test_code[i].kind == CUDAPROF_TEST_CODE_KERNEL && test_code[i].handle == handle) { is_kernel = 1; break; }
+	}
+	for (int i = 0; is_kernel == kernel && i < test_param_count; i++) {
+		if (test_params[i].handle != handle) continue;
+		if (index >= test_params[i].count) { r = CUDA_ERROR_INVALID_VALUE; break; }
+		if (offset != NULL) *offset = test_params[i].offsets[index];
+		if (size != NULL) *size = test_params[i].sizes[index];
+		r = CUDA_SUCCESS;
+		break;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	return r;
+}
+
+CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOffset, size_t *paramSize) {
+	return test_param_info(func, 0, paramIndex, paramOffset, paramSize);
+}
+
+CUresult cuKernelGetParamInfo(CUkernel kernel, size_t paramIndex, size_t *paramOffset, size_t *paramSize) {
+	return test_param_info(kernel, 1, paramIndex, paramOffset, paramSize);
+}
+
+#define TEST_CAPTURE_STREAMS 8
+static struct { CUstream stream; CUstreamCaptureStatus status; int result, queried; } test_captures[TEST_CAPTURE_STREAMS];
+static int test_capture_count;
+static _Atomic unsigned capture_queries;
+
+void cudaprof_test_set_capturing(CUstream stream, CUstreamCaptureStatus status, int result) {
+	pthread_mutex_lock(&test_code_mu);
+	if (test_capture_count < TEST_CAPTURE_STREAMS) {
+		test_captures[test_capture_count].stream = stream;
+		test_captures[test_capture_count].status = status;
+		test_captures[test_capture_count].result = result;
+		test_capture_count++;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+}
+
+unsigned cudaprof_test_capture_queries(void) { return atomic_load(&capture_queries); }
+
+int cudaprof_test_capture_queried(CUstream stream) {
+	int queried = 0;
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_capture_count; i++) {
+		if (test_captures[i].stream == stream) queried = test_captures[i].queried;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	return queried;
+}
+
+CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus) {
+	CUresult r = CUDA_SUCCESS;
+	CUstreamCaptureStatus status = CU_STREAM_CAPTURE_STATUS_NONE;
+	atomic_fetch_add(&capture_queries, 1);
+	uint32_t correlation = 9000 + atomic_load(&capture_queries);
+	(void)fire_one(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamIsCapturing, CUPTI_API_ENTER, "cuStreamIsCapturing", correlation, NULL);
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_capture_count; i++) {
+		if (test_captures[i].stream != hStream) continue;
+		test_captures[i].queried = 1;
+		status = test_captures[i].status;
+		r = (CUresult)test_captures[i].result;
+		break;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	if (r == CUDA_SUCCESS && captureStatus != NULL) *captureStatus = status;
+	int result = (int)r;
+	(void)fire_one(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuStreamIsCapturing, CUPTI_API_EXIT, "cuStreamIsCapturing", correlation, &result);
+	return r;
+}
+
+/* The graph kernel-node fakes. A control binds a template node to the
+   parameters cuGraphKernelNodeGetParams returns for it, and to whether it
+   is device-updatable; result, if not zero, is what the call fails with. */
+#define TEST_GRAPH_NODES 16
+static struct { const void *node; CUDA_KERNEL_NODE_PARAMS_v2 params; int device_updatable, result; } test_nodes[TEST_GRAPH_NODES];
+static int test_node_count;
+static _Atomic unsigned node_params_calls;
+
+void cudaprof_test_map_node(const void *node, const CUDA_KERNEL_NODE_PARAMS_v2 *params, int device_updatable, int result) {
+	pthread_mutex_lock(&test_code_mu);
+	if (test_node_count < TEST_GRAPH_NODES) {
+		test_nodes[test_node_count].node = node;
+		test_nodes[test_node_count].params = *params;
+		test_nodes[test_node_count].device_updatable = device_updatable;
+		test_nodes[test_node_count].result = result;
+		test_node_count++;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+}
+
+unsigned cudaprof_test_node_params_calls(void) { return atomic_load(&node_params_calls); }
+
+CUresult cuGraphKernelNodeGetParams_v2(CUgraphNode node, CUDA_KERNEL_NODE_PARAMS_v2 *params) {
+	CUresult r = 400;
+	atomic_fetch_add(&node_params_calls, 1);
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_node_count; i++) {
+		if (test_nodes[i].node != node) continue;
+		r = test_nodes[i].result;
+		if (r == CUDA_SUCCESS && params != NULL) *params = test_nodes[i].params;
+		break;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	return r;
+}
+
+CUresult cuGraphKernelNodeGetAttribute(CUgraphNode node, CUkernelNodeAttrID attr, CUkernelNodeAttrValue *value) {
+	if (attr != CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE || value == NULL) return CUDA_ERROR_INVALID_VALUE;
+	CUresult r = 400;
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_node_count; i++) {
+		if (test_nodes[i].node != node) continue;
+		memset(value, 0, sizeof(*value));
+		value->deviceUpdatableKernelNode.deviceUpdatable = test_nodes[i].device_updatable;
+		r = CUDA_SUCCESS;
+		break;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	return r;
+}
+
+/* The stub treats an executable graph's handle as its id, as it does a
+   node's. */
+CUptiResult cuptiGetGraphExecId(CUgraphExec exec, uint32_t *id) {
+	if (exec == NULL || id == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	*id = (uint32_t)(uintptr_t)exec;
+	return CUPTI_SUCCESS;
+}
+
+/* cudaprof_test_clone reports that instantiation cloned template node
+   original as node of exec, the way CUPTI's GRAPHNODE_CLONED does. */
+int cudaprof_test_clone(const void *exec, const void *node, const void *original, int type) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED)) return 0;
+	CUpti_GraphData g;
+	memset(&g, 0, sizeof g);
+	g.graphExec = (CUgraphExec)(uintptr_t)exec;
+	g.node = (CUgraphNode)(uintptr_t)node;
+	g.originalNode = (CUgraphNode)(uintptr_t)original;
+	g.nodeType = type;
+	CUpti_ResourceData res;
+	memset(&res, 0, sizeof res);
+	res.resourceDescriptor = &g;
+	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_GRAPHNODE_CLONED, &res);
+	return 1;
+}
+
+/* cudaprof_test_fire_api_result is cudaprof_test_fire_api with a return
+   value, for an exit callback that reads one. */
+int cudaprof_test_fire_api_result(unsigned domain, unsigned cbid, unsigned site, const void *params, uint32_t correlation, int result) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(domain, cbid)) return 0;
+	CUpti_CallbackData data;
+	memset(&data, 0, sizeof data);
+	data.callbackSite = (CUpti_ApiCallbackSite)site;
+	data.functionName = "cudaprof_control_api";
+	data.functionParams = params;
+	data.functionReturnValue = &result;
+	data.correlationId = correlation;
+	data.correlationData = call_data(domain, correlation, site);
+	subscriber_cb(subscriber_data, (CUpti_CallbackDomain)domain, (CUpti_CallbackId)cbid, &data);
+	return 1;
+}
+
+/* cudaprof_test_offer_graph_kernel delivers the kernel record of a graph
+   replay's node: correlation is the replay's, as CUPTI gives every kernel
+   of one cuGraphLaunch. */
+int cudaprof_test_offer_graph_kernel(uint32_t correlation, uint32_t graph, uint64_t node) {
+	if (request_cb == NULL || complete_cb == NULL) return -1;
+	if (!kind_enabled(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL)) return 0;
+	uint8_t *buffer = NULL;
+	size_t size = 0, max_records = 0;
+	request_cb(&buffer, &size, &max_records);
+	size_t n = record_size(CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL);
+	if (buffer == NULL || size < n) return 0;
+	TEST_KERNEL_TYPE *k = (TEST_KERNEL_TYPE *)buffer;
+	memset(k, 0, n);
+	k->kind = CUPTI_ACTIVITY_KIND_CONCURRENT_KERNEL;
+	k->name = "cudaprof_graph_kernel";
+	k->start = 50000 + (uint64_t)correlation * 1000 + node;
+	k->end = k->start + 100;
+	k->queued = k->start - 10;
+	k->submitted = k->start - 5;
+	k->contextId = 1;
+	k->streamId = 7;
+	k->correlationId = correlation;
+	k->graphId = graph;
+	k->graphNodeId = node;
+	k->gridX = k->gridY = k->gridZ = 1;
+	k->blockX = 32;
+	k->blockY = k->blockZ = 1;
+	complete_cb(NULL, 7, buffer, size, n);
+	return 1;
 }

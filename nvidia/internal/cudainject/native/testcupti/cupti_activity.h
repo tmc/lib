@@ -80,11 +80,18 @@ typedef struct {
 	uint32_t deviceId, contextId, streamId, correlationId;
 	int32_t gridX, gridY, gridZ;
 	int32_t blockX, blockY, blockZ;
-	int32_t staticSharedMemory;
 	uint16_t registersPerThread;
 	int32_t dynamicSharedMemory;
 	uint32_t graphId;
 	uint64_t graphNodeId;
+	/* Launch-geometry fields, named as in the CUDA 13 header; the layout
+	   here is the stub's own. */
+	int32_t staticSharedMemory;
+	uint32_t localMemoryPerThread;
+	uint64_t localMemoryTotal_v2;
+	uint8_t launchType;
+	uint32_t sharedMemoryExecuted;
+	uint32_t clusterX, clusterY, clusterZ;
 } CUpti_ActivityKernel9;
 
 typedef struct {
@@ -94,11 +101,19 @@ typedef struct {
 	uint32_t deviceId, contextId, streamId, correlationId;
 	int32_t gridX, gridY, gridZ;
 	int32_t blockX, blockY, blockZ;
-	int32_t staticSharedMemory;
 	uint16_t registersPerThread;
 	int32_t dynamicSharedMemory;
 	uint32_t graphId;
 	uint64_t graphNodeId;
+	/* Launch-geometry fields, named as in the CUDA 13 header; the layout
+	   here is the stub's own. */
+	int32_t staticSharedMemory;
+	uint32_t localMemoryPerThread;
+	uint64_t localMemoryTotal_v2;
+	uint8_t launchType;
+	uint32_t sharedMemoryExecuted;
+	uint32_t clusterX, clusterY, clusterZ;
+	uint8_t isDeviceLaunched;
 } CUpti_ActivityKernel10;
 
 typedef struct {

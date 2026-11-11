@@ -32,12 +32,19 @@ typedef enum {
    covers cudaProfilerStart/Stop; the driver pair covers a target that calls
    cuProfilerStart/Stop directly, which the runtime pair never sees. */
 typedef enum {
+	CUPTI_RUNTIME_TRACE_CBID_cudaGetDevice_v3020 = 17,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphKernelNodeSetParams_v10000 = 288,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphAddKernelNode_v10000 = 289,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v10000 = 310,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_v10000 = 311,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphLaunch_ptsz_v10000 = 312,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecKernelNodeSetParams_v10010 = 326,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecDestroy_v10000 = 313,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecUpdate_v10020 = 335,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithFlags_v11040 = 418,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_v12000 = 436,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiateWithParams_ptsz_v12000 = 437,
+	CUPTI_RUNTIME_TRACE_CBID_cudaGraphInstantiate_v12000 = 443,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecChildGraphNodeSetParams_v11010 = 361,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphNodeSetParams_v12020 = 446,
 	CUPTI_RUNTIME_TRACE_CBID_cudaGraphExecNodeSetParams_v12020 = 447,
@@ -53,6 +60,8 @@ typedef enum {
 
 typedef enum {
 	CUPTI_DRIVER_TRACE_CBID_cuGraphCreate = 501,
+	CUPTI_DRIVER_TRACE_CBID_cuCtxGetCurrent = 304,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamIsCapturing = 499,
 	CUPTI_DRIVER_TRACE_CBID_cuMemRangeGetAttribute=471,
  CUPTI_DRIVER_TRACE_CBID_cuMemAdvise_v2=715,
  CUPTI_DRIVER_TRACE_CBID_cuMemPrefetchAsync_v2=716,
@@ -152,9 +161,38 @@ typedef struct { CUstream hStream; } cuStreamSynchronize_params;
 typedef struct { CUstream hStream; } cuStreamDestroy_v2_params;
 typedef struct { CUstream hStream; CUevent hEvent; unsigned int Flags; } cuStreamWaitEvent_params;
 typedef struct { void *dstHost; unsigned long long srcDevice; size_t ByteCount; CUstream hStream; } cuMemcpyDtoHAsync_v2_params;
-typedef struct CUlaunchConfig_st CUlaunchConfig;
-typedef struct cudaLaunchConfig_st cudaLaunchConfig_t;
+/* Stream capture and the launch configurations, from CUDA 13.4
+   include/cuda.h and include/driver_types.h. */
+typedef enum {
+	CU_STREAM_CAPTURE_STATUS_NONE = 0,
+	CU_STREAM_CAPTURE_STATUS_ACTIVE = 1,
+	CU_STREAM_CAPTURE_STATUS_INVALIDATED = 2
+} CUstreamCaptureStatus;
+#define CU_STREAM_LEGACY ((CUstream)0x1)
+#define CU_STREAM_PER_THREAD ((CUstream)0x2)
+typedef struct CUlaunchAttribute_st CUlaunchAttribute;
+typedef struct CUlaunchConfig_st {
+	unsigned int gridDimX;
+	unsigned int gridDimY;
+	unsigned int gridDimZ;
+	unsigned int blockDimX;
+	unsigned int blockDimY;
+	unsigned int blockDimZ;
+	unsigned int sharedMemBytes;
+	CUstream hStream;
+	CUlaunchAttribute *attrs;
+	unsigned int numAttrs;
+} CUlaunchConfig;
 typedef struct { unsigned int x, y, z; } dim3;
+typedef struct cudaLaunchAttribute_st cudaLaunchAttribute;
+typedef struct cudaLaunchConfig_st {
+	dim3 gridDim;
+	dim3 blockDim;
+	size_t dynamicSmemBytes;
+	CUstream stream;
+	cudaLaunchAttribute *attrs;
+	unsigned int numAttrs;
+} cudaLaunchConfig_t;
 typedef int CUjit_option;
 typedef int CUlibraryOption;
 
@@ -226,6 +264,27 @@ typedef struct {
 } cuLaunchKernelEx_params;
 
 typedef struct {
+	CUfunction f;
+	unsigned int gridDimX;
+	unsigned int gridDimY;
+	unsigned int gridDimZ;
+	unsigned int blockDimX;
+	unsigned int blockDimY;
+	unsigned int blockDimZ;
+	unsigned int sharedMemBytes;
+	CUstream hStream;
+	void **kernelParams;
+} cuLaunchCooperativeKernel_params;
+
+/* The extra array's keys, from CUDA 13.4 include/cuda.h. */
+#define CU_LAUNCH_PARAM_END_AS_INT 0x00
+#define CU_LAUNCH_PARAM_END ((void *)CU_LAUNCH_PARAM_END_AS_INT)
+#define CU_LAUNCH_PARAM_BUFFER_POINTER_AS_INT 0x01
+#define CU_LAUNCH_PARAM_BUFFER_POINTER ((void *)CU_LAUNCH_PARAM_BUFFER_POINTER_AS_INT)
+#define CU_LAUNCH_PARAM_BUFFER_SIZE_AS_INT 0x02
+#define CU_LAUNCH_PARAM_BUFFER_SIZE ((void *)CU_LAUNCH_PARAM_BUFFER_SIZE_AS_INT)
+
+typedef struct {
 	CUlibrary *library;
 	const void *code;
 	CUjit_option *jitOptions;
@@ -264,6 +323,15 @@ typedef struct {
 	void **args;
 } cudaLaunchKernelExC_v11060_params;
 
+typedef struct {
+	const void *func;
+	dim3 gridDim;
+	dim3 blockDim;
+	void **args;
+	size_t sharedMem;
+	CUstream stream;
+} cudaLaunchCooperativeKernel_v9000_params;
+
 CUptiResult cuptiSubscribe(CUpti_SubscriberHandle *subscriber, CUpti_CallbackFunc callback, void *userdata);
 CUptiResult cuptiUnsubscribe(CUpti_SubscriberHandle subscriber);
 CUptiResult cuptiEnableCallback(uint32_t enable, CUpti_SubscriberHandle subscriber, CUpti_CallbackDomain domain, CUpti_CallbackId cbid);
@@ -276,6 +344,7 @@ typedef struct CUgraphNode_st *CUgraphNode;
 typedef struct CUgraphExec_st *CUgraphExec;
 typedef int CUresult;
 #define CUDA_SUCCESS 0
+#define CUDA_ERROR_INVALID_VALUE 1
 typedef struct {
 	CUgraph graph;
 	CUgraph originalGraph;
@@ -285,15 +354,73 @@ typedef struct {
 	CUgraphNode dependency;
 	CUgraphExec graphExec;
 } CUpti_GraphData;
-typedef struct { CUfunction func; } test_kernel_node_params;
+/* Kernel node parameters, from CUDA 13.4 include/cuda.h, unchanged since
+   12.8. CUDA_KERNEL_NODE_PARAMS is _v2; _v3, a distinct type, has the
+   same members. */
+typedef struct CUctx_st *CUcontext;
+typedef struct {
+	CUfunction func;
+	unsigned int gridDimX, gridDimY, gridDimZ;
+	unsigned int blockDimX, blockDimY, blockDimZ;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+} CUDA_KERNEL_NODE_PARAMS_v1;
+typedef struct {
+	CUfunction func;
+	unsigned int gridDimX, gridDimY, gridDimZ;
+	unsigned int blockDimX, blockDimY, blockDimZ;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+	CUkernel kern;
+	CUcontext ctx;
+} CUDA_KERNEL_NODE_PARAMS_v2;
+typedef CUDA_KERNEL_NODE_PARAMS_v2 CUDA_KERNEL_NODE_PARAMS;
+typedef struct {
+	CUfunction func;
+	unsigned int gridDimX, gridDimY, gridDimZ;
+	unsigned int blockDimX, blockDimY, blockDimZ;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+	CUkernel kern;
+	CUcontext ctx;
+} CUDA_KERNEL_NODE_PARAMS_v3;
+typedef enum { CU_GRAPH_NODE_TYPE_KERNEL = 0, CU_GRAPH_NODE_TYPE_MEMCPY = 1 } CUgraphNodeType;
+typedef struct {
+	CUgraphNodeType type;
+	int reserved0[3];
+	union {
+		long long reserved1[29];
+		CUDA_KERNEL_NODE_PARAMS_v3 kernel;
+	};
+	long long reserved2;
+} CUgraphNodeParams;
+typedef struct CUgraphDeviceUpdatableNode_st *CUgraphDeviceNode;
+typedef enum { CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE = 13 } CUlaunchAttributeID;
+typedef CUlaunchAttributeID CUkernelNodeAttrID;
+typedef union {
+	char pad[64];
+	struct { int deviceUpdatable; CUgraphDeviceNode devNode; } deviceUpdatableKernelNode;
+} CUlaunchAttributeValue;
+typedef CUlaunchAttributeValue CUkernelNodeAttrValue;
+#define CUDA_GRAPH_INSTANTIATE_FLAG_DEVICE_LAUNCH 4
+typedef struct { unsigned long long flags; CUstream hUploadStream; CUgraphNode hErrNode_out; int result_out; } CUDA_GRAPH_INSTANTIATE_PARAMS;
 typedef struct {
 	CUgraphNode *phGraphNode;
 	CUgraph hGraph;
 	const CUgraphNode *dependencies;
 	size_t numDependencies;
-	const test_kernel_node_params *nodeParams;
+	const CUDA_KERNEL_NODE_PARAMS_v1 *nodeParams;
 } cuGraphAddKernelNode_params;
-typedef cuGraphAddKernelNode_params cuGraphAddKernelNode_v2_params;
+typedef struct {
+	CUgraphNode *phGraphNode;
+	CUgraph hGraph;
+	const CUgraphNode *dependencies;
+	size_t numDependencies;
+	const CUDA_KERNEL_NODE_PARAMS *nodeParams;
+} cuGraphAddKernelNode_v2_params;
 
 typedef struct { CUgraph *phGraph; unsigned flags; } cuGraphCreate_params;
 typedef struct { CUstream hStream; CUgraph *phGraph; } cuStreamEndCapture_params;
@@ -301,7 +428,7 @@ typedef cuStreamEndCapture_params cuStreamEndCapture_ptsz_params;
 typedef struct { CUgraphExec *phGraphExec; CUgraph hGraph; CUgraphNode *phErrorNode; char *logBuffer; size_t bufferSize; } cuGraphInstantiate_params;
 typedef cuGraphInstantiate_params cuGraphInstantiate_v2_params;
 typedef struct { CUgraphExec *phGraphExec; CUgraph hGraph; unsigned long long flags; } cuGraphInstantiateWithFlags_params;
-typedef struct { CUgraphExec *phGraphExec; CUgraph hGraph; void *instantiateParams; } cuGraphInstantiateWithParams_params;
+typedef struct { CUgraphExec *phGraphExec; CUgraph hGraph; CUDA_GRAPH_INSTANTIATE_PARAMS *instantiateParams; } cuGraphInstantiateWithParams_params;
 typedef cuGraphInstantiateWithParams_params cuGraphInstantiateWithParams_ptsz_params;
 typedef struct { CUgraphExec hGraph; CUstream hStream; } cuGraphLaunch_params;
 typedef struct { CUgraphExec hGraphExec; CUstream hStream; } cuGraphLaunch_ptsz_params;
@@ -321,19 +448,41 @@ typedef int CUgraphExecUpdateResult;
 typedef struct { CUgraphExecUpdateResult result; CUgraphNode errorNode, errorFromNode; } CUgraphExecUpdateResultInfo;
 typedef struct { CUgraphExec hGraphExec; CUgraph hGraph; CUgraphNode *hErrorNode_out; CUgraphExecUpdateResult *updateResult_out; } cuGraphExecUpdate_params;
 typedef struct { CUgraphExec hGraphExec; CUgraph hGraph; CUgraphExecUpdateResultInfo *resultInfo; } cuGraphExecUpdate_v2_params;
-typedef struct { CUgraphExec hGraphExec; CUgraphNode hNode; const test_kernel_node_params *nodeParams; } cuGraphExecKernelNodeSetParams_params;
-typedef cuGraphExecKernelNodeSetParams_params cuGraphExecKernelNodeSetParams_v2_params;
-typedef struct { CUgraphNode hNode; const test_kernel_node_params *nodeParams; } cuGraphKernelNodeSetParams_params;
-typedef cuGraphKernelNodeSetParams_params cuGraphKernelNodeSetParams_v2_params;
+typedef struct { CUgraphExec hGraphExec; CUgraphNode hNode; const CUDA_KERNEL_NODE_PARAMS_v1 *nodeParams; } cuGraphExecKernelNodeSetParams_params;
+typedef struct { CUgraphExec hGraphExec; CUgraphNode hNode; const CUDA_KERNEL_NODE_PARAMS *nodeParams; } cuGraphExecKernelNodeSetParams_v2_params;
+typedef struct { CUgraphNode hNode; const CUDA_KERNEL_NODE_PARAMS_v1 *nodeParams; } cuGraphKernelNodeSetParams_params;
+typedef struct { CUgraphNode hNode; const CUDA_KERNEL_NODE_PARAMS *nodeParams; } cuGraphKernelNodeSetParams_v2_params;
+typedef struct { CUgraphExec hGraphExec; CUgraphNode hNode; CUgraphNodeParams *nodeParams; } cuGraphExecNodeSetParams_params;
+typedef struct { CUgraphNode hNode; CUkernelNodeAttrID attr; CUkernelNodeAttrValue *value_out; } cuGraphKernelNodeGetAttribute_params;
 typedef CUgraphExec cudaGraphExec_t;
 typedef CUgraph cudaGraph_t;
 typedef CUgraphNode cudaGraphNode_t;
 typedef CUstream cudaStream_t;
-typedef struct { cudaGraphNode_t *pGraphNode; cudaGraph_t graph; const cudaGraphNode_t *pDependencies; size_t numDependencies; const test_kernel_node_params *pNodeParams; } cudaGraphAddKernelNode_v10000_params;
-typedef struct { cudaGraphNode_t node; const test_kernel_node_params *pNodeParams; } cudaGraphKernelNodeSetParams_v10000_params;
-typedef struct { cudaGraphExec_t hGraphExec; cudaGraphNode_t node; const test_kernel_node_params *pNodeParams; } cudaGraphExecKernelNodeSetParams_v10010_params;
-typedef struct { cudaGraphExec_t hGraphExec; cudaGraph_t hGraph; cudaGraphNode_t *hErrorNode_out; CUgraphExecUpdateResult *updateResult_out; } cudaGraphExecUpdate_v10020_params;
+
+/* The runtime's, from CUDA 13.4 include/driver_types.h and
+   generated_cuda_runtime_api_meta.h. */
+struct cudaKernelNodeParams {
+	void *func;
+	dim3 gridDim;
+	dim3 blockDim;
+	unsigned int sharedMemBytes;
+	void **kernelParams;
+	void **extra;
+};
+typedef struct { cudaGraphNode_t *pGraphNode; cudaGraph_t graph; const cudaGraphNode_t *pDependencies; size_t numDependencies; const struct cudaKernelNodeParams *pNodeParams; } cudaGraphAddKernelNode_v10000_params;
+typedef struct { cudaGraphNode_t node; const struct cudaKernelNodeParams *pNodeParams; } cudaGraphKernelNodeSetParams_v10000_params;
 typedef struct { cudaGraphExec_t graphExec; cudaStream_t stream; } cudaGraphLaunch_v10000_params;
 typedef cudaGraphLaunch_v10000_params cudaGraphLaunch_ptsz_v10000_params;
+typedef struct { unsigned long long flags; cudaStream_t uploadStream; cudaGraphNode_t errNode_out; int result_out; } cudaGraphInstantiateParams;
+typedef struct { cudaGraphExec_t *pGraphExec; cudaGraph_t graph; unsigned long long flags; } cudaGraphInstantiate_v12000_params;
+typedef struct { cudaGraphExec_t *pGraphExec; cudaGraph_t graph; unsigned long long flags; } cudaGraphInstantiateWithFlags_v11040_params;
+typedef struct { cudaGraphExec_t *pGraphExec; cudaGraph_t graph; cudaGraphInstantiateParams *instantiateParams; } cudaGraphInstantiateWithParams_v12000_params;
+typedef cudaGraphInstantiateWithParams_v12000_params cudaGraphInstantiateWithParams_ptsz_v12000_params;
+typedef struct { cudaGraphExec_t graphExec; } cudaGraphExecDestroy_v10000_params;
+typedef struct { cudaGraphExec_t hGraphExec; cudaGraphNode_t node; const struct cudaKernelNodeParams *pNodeParams; } cudaGraphExecKernelNodeSetParams_v10010_params;
+typedef struct { cudaGraphExec_t graphExec; cudaGraphNode_t node; void *nodeParams; } cudaGraphExecNodeSetParams_v12020_params;
+typedef struct { cudaGraphExec_t hGraphExec; cudaGraph_t hGraph; void *resultInfo; } cudaGraphExecUpdate_v10020_params;
+
 CUptiResult cuptiGetGraphNodeId(CUgraphNode node, uint64_t *id);
+CUptiResult cuptiGetGraphExecId(CUgraphExec graphExec, uint32_t *id);
 #endif

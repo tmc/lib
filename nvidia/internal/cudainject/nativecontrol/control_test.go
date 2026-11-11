@@ -34,16 +34,21 @@ import (
 
 // Record kinds, mirroring the KIND_ constants in cupti_agent.c.
 const (
-	kindBootstrap  = 1
-	kindActivity   = 2
-	kindFinalized  = 3
-	kindCapability = 4
-	kindFailure    = 5
-	kindExternal   = 6
-	kindAPI        = 7
-	kindHost       = 8
-	kindModule     = 9
-	kindPCSample   = 10
+	kindBootstrap   = 1
+	kindActivity    = 2
+	kindFinalized   = 3
+	kindCapability  = 4
+	kindFailure     = 5
+	kindExternal    = 6
+	kindAPI         = 7
+	kindHost        = 8
+	kindModule      = 9
+	kindPCSample    = 10
+	kindWindow      = 12
+	kindAPICalls    = 13
+	kindArgs        = 14
+	kindDiag        = 15
+	kindAPICallback = 16
 )
 
 const sessionHex = "00112233445566778899aabbccddeeff"
@@ -90,6 +95,34 @@ type finalizedRecord struct {
 	// and were written without a duplicate check.
 	ModuleSeenMax    uint64 `json:"module_seen_max"`
 	ModulesUnchecked uint64 `json:"modules_unchecked"`
+
+	// LaunchSlots is the launch-slot table's accounting, and Windows the
+	// number of window records the producer wrote.
+	LaunchSlots launchSlots `json:"launch_slots"`
+	Windows     uint64      `json:"windows"`
+
+	// ModuleResolution counts the handles the producer resolved through the
+	// driver after its tables missed them, and how each ended.
+	ModuleResolution *moduleResolution `json:"module_resolution"`
+
+	// APICalls totals the API calls whose records the producer replaced
+	// with per-cbid counts.
+	APICalls apiCallsTotals `json:"api_calls"`
+
+	// BufferPool is the activity buffer pool's accounting.
+	BufferPool *bufferPool `json:"buffer_pool"`
+
+	// Args is the producer's account of the kernel arguments it copied,
+	// absent (null) when argument capture was off.
+	Args *argsTotals `json:"args"`
+
+	// Diag is the timing diagnostics' accounting, absent (null) when they
+	// were off.
+	Diag *diagTotals `json:"diag"`
+
+	// APICallbacks is the all-API callbacks' accounting, absent (null)
+	// when they were off.
+	APICallbacks *apiCallbacksTotals `json:"api_callbacks"`
 }
 
 // moduleKernel is a kernel record's launch correlation and the module the
@@ -97,6 +130,13 @@ type finalizedRecord struct {
 type moduleKernel struct {
 	Correlation uint32 `json:"correlation"`
 	ModuleID    uint32 `json:"module_id"`
+
+	Cluster              *[3]uint32 `json:"cluster"`
+	StaticSharedMemory   uint32     `json:"static_shared_memory"`
+	LocalMemoryPerThread uint32     `json:"local_memory_per_thread"`
+	LocalMemoryTotal     uint64     `json:"local_memory_total"`
+	LaunchType           uint32     `json:"launch_type"`
+	SharedMemoryExecuted uint32     `json:"shared_memory_executed"`
 }
 
 // moduleRecord is one module image record.
@@ -148,8 +188,12 @@ type harnessResult struct {
 	// entry points are shut. FinalizeRC and FinalizeRCAgain are the exported
 	// finalize's two returns, and Flushes is how many times the producer's
 	// interval flush actually reached CUPTI.
-	After           int `json:"after"`
-	FinalizeRC      int `json:"finalize_rc"`
+	After      int `json:"after"`
+	FinalizeRC int `json:"finalize_rc"`
+	// finalize-ring-full only: the records the ring held when
+	// finalization began, and its size.
+	Pending         int `json:"pending"`
+	Capacity        int `json:"capacity"`
 	FinalizeRCAgain int `json:"finalize_rc_again"`
 	Flushes         int `json:"flushes"`
 
@@ -163,6 +207,42 @@ type harnessResult struct {
 	Fired             int    `json:"fired"`
 	EnableCalls       uint   `json:"enable_calls"`
 	ConfiguredReasons uint64 `json:"configured_reasons"`
+
+	// module-resolve only: calls the stub's driver and runtime fakes took.
+	ResolverCalls int `json:"resolver_calls"`
+
+	// args only: calls the stub's parameter-layout fakes took, and the value
+	// of the pointer argument the harness passed.
+	ParamInfoCalls int    `json:"param_info_calls"`
+	Pointer        uint64 `json:"pointer"`
+
+	// args-capture only: the calls the stub's cuStreamIsCapturing took, and
+	// whether it was asked about the legacy stream and the idle one.
+	CaptureQueries int `json:"capture_queries"`
+	LegacyQueried  int `json:"legacy_queried"`
+	IdleQueried    int `json:"idle_queried"`
+
+	// diag only: the harness's own CLOCK_MONOTONIC before and after the
+	// work the producer timed.
+	MonoBefore uint64 `json:"mono_before"`
+	MonoAfter  uint64 `json:"mono_after"`
+
+	// args-flood only: the threads that completed buffers and launched,
+	// as the producer's diag spans name them, the launches made, and the
+	// kernel records offered for them.
+	BufferTID uint64 `json:"buffer_tid"`
+	LaunchTID uint64 `json:"launch_tid"`
+	Launches  int    `json:"launches"`
+	Kernels   int    `json:"kernels"`
+
+	// graph-args only: the GRAPHNODE_CLONED callbacks the stub delivered
+	// and the calls its cuGraphKernelNodeGetParams fake took.
+	Clones          int `json:"clones"`
+	NodeParamsCalls int `json:"node_params_calls"`
+
+	// api-callbacks only: the domains the agent enabled whole and the
+	// cbids it enabled one by one, as the stub saw them.
+	Enabled *enabledSet `json:"enabled"`
 }
 
 type pcSampleRecord struct {
@@ -192,6 +272,8 @@ const (
 
 // capture is one decoded producer journal.
 type capture struct {
+	// path is the journal file the capture was decoded from.
+	path      string
 	counts    map[uint16]uint64
 	finalized *finalizedRecord
 	// finalizedAt is the finalized record's header timestamp.
@@ -214,6 +296,27 @@ type capture struct {
 	pcSamples      []pcSampleRecord
 	// moduleKernels are the module-chains scenario's kernel records.
 	moduleKernels []moduleKernel
+	windows       []windowRecord
+	// windowsRaw are the window records as written.
+	windowsRaw [][]byte
+	// apiRecords counts the kept runtime and driver API records by domain
+	// and cbid, and apiCalls holds the producer's per-cbid counts of the
+	// rest, in journal order.
+	apiRecords map[apiCBID]uint64
+	apiCalls   []apiCallsRecord
+	// apis are the kept API activity records, and apiCallbacks the
+	// all-API callback records, in journal order.
+	apis         []apiActivity
+	apiCallbacks []apiCallbackRecord
+	// args are the kernel argument records, in journal order, and argBytes
+	// their payload bytes.
+	args     []argsRecord
+	argBytes int
+	// graphArgs are the graph node snapshots, in journal order; argBytes
+	// counts their payload bytes too.
+	graphArgs []graphArgsRecord
+	// diag are the timing diagnostics records, in journal order.
+	diag []diagRecord
 	// order is every record's kind in journal order. The producer's ordering
 	// invariant -- nothing before bootstrap and capability, nothing after
 	// finalized -- is a property of the sequence, not of the counts, so it
@@ -315,37 +418,43 @@ const (
 
 // capabilityRecord is what the producer reports it enabled.
 type capabilityRecord struct {
-	Activity         bool   `json:"activity"`
-	APIRecords       bool   `json:"api_records"`
-	LayoutCheck      string `json:"layout_check"`
-	AgentRevision    string `json:"agent_revision"`
-	DriverAPI        bool   `json:"driver_api"`
-	RuntimeAPI       bool   `json:"runtime_api"`
-	SigtermFinalize  bool   `json:"sigterm_finalize"`
-	AtforkGuard      bool   `json:"atfork_guard"`
-	NVTXMarkers      bool   `json:"nvtx_markers"`
-	Memsets          bool   `json:"memsets"`
-	MemsetsRequested bool   `json:"memsets_requested"`
-	Overheads        bool   `json:"overheads"`
-	GraphTraces      bool   `json:"graph_traces"`
-	GraphTraceMode   string `json:"graph_trace_mode"`
-	Synchronization  bool   `json:"synchronization"`
-	ClocksUnified    bool   `json:"clocks_unified"`
-	CUPTIClock       string `json:"cupti_clock"`
-	HostSample       string `json:"host_sample"`
-	HostSampleHz     int    `json:"host_sample_hz"`
-	HostSampleRoot   string `json:"host_sample_root"`
-	RootOverride     bool   `json:"host_sample_root_override"`
-	ClockTicks       int64  `json:"clock_ticks_per_second"`
-	CaptureRange     string `json:"capture_range"`
-	Finalize         string `json:"finalize"`
-	FlushIntervalMS  int    `json:"flush_interval_ms"`
-	DrainBatch       int    `json:"drain_batch"`
-	QueueCapacity    int    `json:"queue_capacity"`
-	AdmitWaitNanos   int64  `json:"admit_wait_nanos"`
-	KernelLayout     string `json:"kernel_layout"`
-	CrashTrace       string `json:"crash_trace"`
-	CrashTraceDepth  int    `json:"crash_trace_depth"`
+	Activity      bool   `json:"activity"`
+	APIRecords    bool   `json:"api_records"`
+	APIRecordMode string `json:"api_record_mode"`
+
+	APIReferencedCBIDs map[string]uint64 `json:"api_referenced_cbids"`
+	BufferBytes        uint64            `json:"buffer_bytes"`
+	BufferCount        uint64            `json:"buffer_count"`
+	LayoutCheck        string            `json:"layout_check"`
+	AgentRevision      string            `json:"agent_revision"`
+	DriverAPI          bool              `json:"driver_api"`
+	RuntimeAPI         bool              `json:"runtime_api"`
+	SigtermFinalize    bool              `json:"sigterm_finalize"`
+	AtforkGuard        bool              `json:"atfork_guard"`
+	NVTXMarkers        bool              `json:"nvtx_markers"`
+	NVTXInjection      string            `json:"nvtx_injection"`
+	Memsets            bool              `json:"memsets"`
+	MemsetsRequested   bool              `json:"memsets_requested"`
+	Overheads          bool              `json:"overheads"`
+	GraphTraces        bool              `json:"graph_traces"`
+	GraphTraceMode     string            `json:"graph_trace_mode"`
+	Synchronization    bool              `json:"synchronization"`
+	ClocksUnified      bool              `json:"clocks_unified"`
+	CUPTIClock         string            `json:"cupti_clock"`
+	HostSample         string            `json:"host_sample"`
+	HostSampleHz       int               `json:"host_sample_hz"`
+	HostSampleRoot     string            `json:"host_sample_root"`
+	RootOverride       bool              `json:"host_sample_root_override"`
+	ClockTicks         int64             `json:"clock_ticks_per_second"`
+	CaptureRange       string            `json:"capture_range"`
+	Finalize           string            `json:"finalize"`
+	FlushIntervalMS    int               `json:"flush_interval_ms"`
+	DrainBatch         int               `json:"drain_batch"`
+	QueueCapacity      int               `json:"queue_capacity"`
+	AdmitWaitNanos     int64             `json:"admit_wait_nanos"`
+	KernelLayout       string            `json:"kernel_layout"`
+	CrashTrace         string            `json:"crash_trace"`
+	CrashTraceDepth    int               `json:"crash_trace_depth"`
 }
 
 var (
@@ -521,6 +630,13 @@ func runBuilt(t *testing.T, bin string, env []string, args ...string) (harnessRe
 	t.Helper()
 	transport := t.TempDir()
 	cmd := exec.Command(bin, args...)
+	// CUDAPROF_CONTROL_WRAPPER runs the harness under another command, such
+	// as a container runtime, to qualify the producer inside that sandbox.
+	// The wrapper must pass the CUDAPROF_ environment through and share the
+	// paths of bin and transport.
+	if w := strings.Fields(os.Getenv("CUDAPROF_CONTROL_WRAPPER")); len(w) > 0 {
+		cmd = exec.Command(w[0], append(append(w[1:], bin), args...)...)
+	}
 	cmd.Env = append(os.Environ(), "CUDAPROF_TRANSPORT="+transport, "CUDAPROF_SESSION="+sessionHex)
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.Output()
@@ -575,7 +691,7 @@ func decode(t *testing.T, path, wantRevision string) capture {
 	// bound the journal by scenario size, not by the collector's policy.
 	d := wire.NewDecoder(f, wire.Limits{MaxPayload: 4096, MaxRecords: 1 << 22})
 	d.ExpectSession(session)
-	c := capture{counts: map[uint16]uint64{}}
+	c := capture{path: path, counts: map[uint16]uint64{}}
 	for {
 		r, err := d.Next()
 		if errors.Is(err, io.EOF) {
@@ -609,6 +725,42 @@ func decode(t *testing.T, path, wantRevision string) capture {
 			c.capabilityJSON = append([]byte(nil), r.Payload...)
 		case kindFailure:
 			c.failures = append(c.failures, string(r.Payload))
+		case kindWindow:
+			var w windowRecord
+			if err := json.Unmarshal(r.Payload, &w); err != nil {
+				t.Fatalf("window payload %q: %v", r.Payload, err)
+			}
+			c.windows = append(c.windows, w)
+			c.windowsRaw = append(c.windowsRaw, append([]byte(nil), r.Payload...))
+		case kindArgs:
+			var a graphArgsRecord
+			if err := json.Unmarshal(r.Payload, &a); err != nil {
+				t.Fatalf("args payload %q: %v", r.Payload, err)
+			}
+			if a.Kind == "graph_args" {
+				c.graphArgs = append(c.graphArgs, a)
+			} else {
+				c.args = append(c.args, a.argsRecord)
+			}
+			c.argBytes += len(r.Payload)
+		case kindDiag:
+			var g diagRecord
+			if err := json.Unmarshal(r.Payload, &g); err != nil {
+				t.Fatalf("diag payload %q: %v", r.Payload, err)
+			}
+			c.diag = append(c.diag, g)
+		case kindAPICallback:
+			var a apiCallbackRecord
+			if err := json.Unmarshal(r.Payload, &a); err != nil {
+				t.Fatalf("api_callback payload %q: %v", r.Payload, err)
+			}
+			c.apiCallbacks = append(c.apiCallbacks, a)
+		case kindAPICalls:
+			var a apiCallsRecord
+			if err := json.Unmarshal(r.Payload, &a); err != nil {
+				t.Fatalf("api_calls payload %q: %v", r.Payload, err)
+			}
+			c.apiCalls = append(c.apiCalls, a)
 		case kindModule:
 			var m moduleRecord
 			if err := json.Unmarshal(r.Payload, &m); err != nil {
@@ -631,12 +783,20 @@ func decode(t *testing.T, path, wantRevision string) capture {
 				Source          uint64 `json:"source_graph_handle"`
 				Node            uint64 `json:"node_handle"`
 				TimestampDomain string `json:"timestamp_domain"`
+				CallbackID      uint32 `json:"callback_id"`
 				Correlation     uint32
 				Start, End      int64
 				Success         *bool
 			}
 			if err := json.Unmarshal(r.Payload, &e); err != nil {
 				t.Fatal(err)
+			}
+			if e.Kind == "api" {
+				if c.apiRecords == nil {
+					c.apiRecords = map[apiCBID]uint64{}
+				}
+				c.apiRecords[apiCBID{e.Domain, e.CallbackID}]++
+				c.apis = append(c.apis, apiActivity{apiCBID{e.Domain, e.CallbackID}, e.Correlation})
 			}
 			if e.Kind == "graph_lifecycle" {
 				c.graphLifecycle = append(c.graphLifecycle, timeline.GraphEvent{Journal: path, Domain: e.Domain, TimestampDomain: e.TimestampDomain, Kind: e.Event, Graph: e.Graph, Executable: e.Executable, SourceGraphHandle: e.Source, NodeHandle: e.Node, Correlation: e.Correlation, Start: e.Start, End: e.End, Success: e.Success})
@@ -757,8 +917,10 @@ func checkReconcilesOutOfBand(t *testing.T, c capture, offered uint64, outOfBand
 	if fin == nil {
 		t.Fatal("no finalized record")
 	}
-	if fin.Offered != offered {
-		t.Errorf("producer counted %d offered, harness offered %d", fin.Offered, offered)
+	// The producer offers its own api_calls counts at finalization; the
+	// harness offers everything else.
+	if got := fin.Offered - fin.ByKind["api_calls"].Offered; got != offered {
+		t.Errorf("producer counted %d offered besides its api_calls counts, harness offered %d", got, offered)
 	}
 	drops := fin.QueueOversizeDropped + fin.QueueContentionDrop + fin.QueueCapacityDropped
 	if got := fin.Retained + drops; got != fin.Offered {
@@ -773,7 +935,7 @@ func checkReconcilesOutOfBand(t *testing.T, c capture, offered uint64, outOfBand
 	var queued uint64
 	for kind, n := range c.counts {
 		switch kind {
-		case kindActivity, kindAPI, kindExternal, kindHost:
+		case kindActivity, kindAPI, kindExternal, kindHost, kindAPICalls, kindArgs, kindDiag:
 			queued += n
 		case kindFailure:
 			queued += n
@@ -804,7 +966,7 @@ func checkPerKindReconciles(t *testing.T, c capture, drops uint64, outOfBand map
 	if fin.ByKind == nil {
 		t.Fatal("finalized record carries no by_kind accounting")
 	}
-	for _, kind := range []string{"activity", "api", "external", "failure", "host"} {
+	for _, kind := range []string{"activity", "api", "external", "failure", "host", "api_calls"} {
 		if _, ok := fin.ByKind[kind]; !ok {
 			t.Errorf("by_kind is missing %q", kind)
 		}
@@ -844,6 +1006,10 @@ func checkPerKindReconciles(t *testing.T, c capture, drops uint64, outOfBand map
 		"external": c.counts[kindExternal] - outOfBand[kindExternal],
 		"failure":  c.counts[kindFailure] - outOfBand[kindFailure],
 		"host":     c.counts[kindHost] - outOfBand[kindHost],
+
+		"api_calls": c.counts[kindAPICalls],
+		"args":      c.counts[kindArgs],
+		"diag":      c.counts[kindDiag],
 	}
 	for kind, want := range journal {
 		if got := fin.ByKind[kind].Retained; got != want {
@@ -1010,8 +1176,8 @@ func TestTerminationRace(t *testing.T) {
 	}
 	// Records offered after finalization began are legitimately refused, so
 	// the producer's offered count is the authority here, not the harness.
-	if fin.Offered > result.Offered {
-		t.Errorf("producer counted %d offered, harness offered at most %d", fin.Offered, result.Offered)
+	if got := fin.Offered - fin.ByKind["api_calls"].Offered; got > result.Offered {
+		t.Errorf("producer counted %d offered besides its api_calls counts, harness offered at most %d", got, result.Offered)
 	}
 	drops := fin.QueueOversizeDropped + fin.QueueContentionDrop + fin.QueueCapacityDropped
 	if got := fin.Retained + drops; got != fin.Offered {
@@ -2913,7 +3079,7 @@ func TestHostSamplesReachTheJournal(t *testing.T) {
 	if fin.HostSamples == 0 || fin.HostSampleRecords != uint64(len(c.hosts)) {
 		t.Errorf("finalized reports %d samples in %d records, journal holds %d", fin.HostSamples, fin.HostSampleRecords, len(c.hosts))
 	}
-	checkReconciles(t, c, fin.Offered)
+	checkReconciles(t, c, fin.Offered-fin.ByKind["api_calls"].Offered)
 	if len(c.failures) != 0 {
 		t.Errorf("producer reported failures: %q", c.failures)
 	}
@@ -3045,7 +3211,7 @@ func TestHostSampleSplitsLargeThreadSets(t *testing.T) {
 	if fin.HostSampleRecords <= fin.HostSamples {
 		t.Errorf("finalized reports %d records for %d samples; a split sample must cost more records than intervals", fin.HostSampleRecords, fin.HostSamples)
 	}
-	checkReconciles(t, c, fin.Offered)
+	checkReconciles(t, c, fin.Offered-fin.ByKind["api_calls"].Offered)
 	if !status.Exited() || status.ExitStatus() != 0 {
 		t.Errorf("status = %v, want clean exit", status)
 	}
@@ -3700,6 +3866,18 @@ func TestLaunchModuleChains(t *testing.T) {
 		if m != tt.want {
 			t.Errorf("%s: module_id = %d, want %d", tt.name, m, tt.want)
 		}
+	}
+	// The runtime handles here are not addresses in any object, so they are
+	// not stubs, and the driver knows neither as a CUkernel: the
+	// relaunch-free miss (108) is one attempt that cannot be classified, and
+	// the two launches that loaded a module (105, 106) are seeds the driver
+	// could not place. Each is counted, not silent.
+	if c.finalized == nil || c.finalized.ModuleResolution == nil {
+		t.Fatal("finalized record carries no module_resolution")
+	}
+	want := moduleResolution{Attempts: 1, Unclassified: 1, SeedFailed: 2}
+	if r := *c.finalized.ModuleResolution; r != want {
+		t.Errorf("module_resolution = %+v, want %+v", r, want)
 	}
 }
 
