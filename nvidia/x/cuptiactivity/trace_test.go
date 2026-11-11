@@ -12,6 +12,58 @@ import (
 	"github.com/tmc/lib/nvidia/x/perfetto"
 )
 
+func TestWriteRecordWithoutCallstack(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		record Record
+	}{
+		{"kernel", Record{Kind: cupti.ActivityKindConcurrentKernel, Name: "kernel", Start: 10, End: 20, Complete: true}},
+		{"copy", Record{Kind: cupti.ActivityKindMemcpy, Start: 10, End: 20, Complete: true, CorrelationID: 7}},
+		{"invalid", Record{Start: 20, End: 10, Complete: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var plain, stack bytes.Buffer
+			err := WriteRecord(perfetto.NewWriter(&plain), 1, 5, tt.record)
+			stackErr := WriteRecordWithCallstack(perfetto.NewWriter(&stack), 1, 5, tt.record, 0)
+			if fmt.Sprint(err) != fmt.Sprint(stackErr) || !bytes.Equal(plain.Bytes(), stack.Bytes()) {
+				t.Fatalf("plain and zero-callstack writes differ: %v, %v", err, stackErr)
+			}
+		})
+	}
+}
+
+func TestWriteRecordWithCallstackAnnotations(t *testing.T) {
+	var b bytes.Buffer
+	w := perfetto.NewWriter(&b)
+	id, err := w.InternCallstack([]perfetto.StackFrame{{Function: "caller.launch"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Record{Name: "kernel", Start: 10, End: 20, Complete: true}
+	if err := WriteRecordWithCallstack(w, 1, 5, r, id, perfetto.NewUintAnnotation("caller_value", 42)); err != nil {
+		t.Fatal(err)
+	}
+	if got := traceUintAnnotations(t, b.Bytes())["caller_value"]; got != 42 {
+		t.Fatalf("caller annotation = %d, want 42", got)
+	}
+	if !bytes.Contains(b.Bytes(), []byte("caller.launch")) {
+		t.Fatal("missing interned callstack")
+	}
+	// Interning alone writes the frame name, so compare against the same
+	// interned stack with the slice left unattached to it.
+	var unattached bytes.Buffer
+	w = perfetto.NewWriter(&unattached)
+	if _, err := w.InternCallstack([]perfetto.StackFrame{{Function: "caller.launch"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteRecordWithCallstack(w, 1, 5, r, 0, perfetto.NewUintAnnotation("caller_value", 42)); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(b.Bytes(), unattached.Bytes()) {
+		t.Fatal("slice does not reference the interned callstack")
+	}
+}
+
 func TestWriteRecord(t *testing.T) {
 	for _, tt := range []struct {
 		name                string
