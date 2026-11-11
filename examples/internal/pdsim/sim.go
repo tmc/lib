@@ -111,6 +111,47 @@ type SimMetrics struct {
 	KVTransferTotalMS float64 `json:"kv_transfer_total_ms"`
 	PrefillSteps      int     `json:"prefill_steps"`
 	DecodeSteps       int     `json:"decode_steps"`
+
+	// ExtrapolatedSteps counts GPU steps outside the cost model's
+	// Envelope, priced by extrapolation. EnvelopeOwed reports that the
+	// model records no envelope, so no step was checked.
+	ExtrapolatedSteps int  `json:"extrapolated_steps"`
+	EnvelopeOwed      bool `json:"envelope_owed,omitempty"`
+}
+
+// envelopeCheck counts the steps of a run that fall outside env.
+type envelopeCheck struct {
+	env     *Envelope
+	outside int
+}
+
+// step notes one GPU step of d decode rows with mean context ctx and p
+// prompt rows.
+func (c *envelopeCheck) step(d, p, ctx int) {
+	if c.env != nil && d+p > 0 && !c.env.Contains(d, p, ctx) {
+		c.outside++
+	}
+}
+
+func (c *envelopeCheck) record(m *SimMetrics) {
+	m.ExtrapolatedSteps = c.outside
+	m.EnvelopeOwed = c.env == nil
+}
+
+// meanContext returns the mean context length, prompt plus generated
+// tokens, of the requests rows selects.
+func meanContext(reqs []*simReq, rows func(i int) bool) int {
+	var sum, n int
+	for i, r := range reqs {
+		if rows(i) {
+			sum += r.spec.PromptTokens + r.generated
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return sum / n
 }
 
 // Quantile returns the linear-interpolated q-quantile (0 <= q <= 1) of xs,
@@ -204,6 +245,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 	if n == 0 {
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: 1}
 	}
+	check := envelopeCheck{env: m.Envelope}
 
 	var (
 		pending    []*simReq
@@ -491,6 +533,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		}
 
 		D := min(len(live), cfg.MaxBatch)
+		ctxD := meanContext(live, func(i int) bool { return i < D })
 
 		// A request may start prefill only while fewer than MaxBatch
 		// requests are running, as a server's KV slots bound them.
@@ -547,6 +590,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 						}
 						pending = rem
 					}
+					check.step(0, pRows, 0)
 					_, prefillDur := m.GreenContextStepDurationMS(D, pRows, curAlloc.DecodeSMs)
 					greenPrefillBusy = true
 					greenPrefillEndMS = tMS + prefillDur
@@ -561,6 +605,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 				if greenPrefillBusy {
 					activePrefill = greenPrefillRows
 				}
+				check.step(D, 0, ctxD)
 				decodeDur, _ := m.GreenContextStepDurationMS(D, activePrefill, curAlloc.DecodeSMs)
 				stepEnd := tMS + decodeDur
 				decodeSteps++
@@ -643,6 +688,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 			decodeSteps++
 		}
 
+		check.step(D, P, ctxD)
 		durMS := m.StepDurationWithHistoryMS(D, P, consecPrefill)
 		stepEnd := tMS + durMS
 		admitUpTo(stepEnd)
@@ -678,7 +724,9 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		tMS = stepEnd
 	}
 
-	return summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+	out := summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+	check.record(&out)
+	return out
 }
 
 func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency int, closedLoop bool) SimMetrics {
@@ -692,6 +740,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 	if n == 0 {
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs}
 	}
+	check := envelopeCheck{env: m.Envelope}
 
 	type kvXfer struct {
 		req     *simReq
@@ -1078,6 +1127,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 					}
 				}
 				perGPUP := (totalP + numGPUs - 1) / numGPUs
+				check.step(perGPUD, perGPUP, meanContext(live, func(i int) bool { return decoding[i] }))
 				durMS = m.StepDurationMS(perGPUD, perGPUP)
 			} else {
 				// Each GPU steps the requests routed to it at arrival;
@@ -1126,6 +1176,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 				}
 				for g := range numGPUs {
 					if dRows[g]+pRows[g] > 0 {
+						check.step(dRows[g], pRows[g], meanContext(live, func(i int) bool { return decoding[i] && live[i].gpu == g }))
 						durMS = math.Max(durMS, m.StepDurationMS(dRows[g], pRows[g]))
 					}
 				}
@@ -1282,6 +1333,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		if pRowsDedicated > 0 && pGPUs > 0 {
 			prefillSteps++
 			perPrefillGPUP := (pRowsDedicated + pGPUs - 1) / pGPUs
+			check.step(0, perPrefillGPUP, 0)
 			prefillDurMS = m.DedicatedPrefillDurationMS(perPrefillGPUP)
 		}
 		if totalD > 0 || pRowsMixed > 0 {
@@ -1295,6 +1347,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 			if mGPUs > 0 {
 				perMixedP = (pRowsMixed + mGPUs - 1) / mGPUs
 			}
+			check.step(perDecodeGPUD, perMixedP, meanContext(live, func(i int) bool { return i < totalD }))
 			decodeDurMS = m.StepDurationMS(perDecodeGPUD, perMixedP)
 		}
 
@@ -1363,7 +1416,9 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		tMS = stepEnd
 	}
 
-	return summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+	out := summarizeSimMetrics(cfg, policy.Name(), concurrency, completed, tMS, reconfigCount, reconfigStallMS, prefillSteps, decodeSteps)
+	check.record(&out)
+	return out
 }
 
 func summarizeSimMetrics(cfg SimConfig, policyName string, concurrency int, completed []*simReq, endMS float64, reconfigCount int, reconfigStallMS float64, prefillSteps, decodeSteps int) SimMetrics {

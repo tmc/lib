@@ -121,6 +121,19 @@ func LoadMeasuredCostModel(path string, base *CostModel, shape pdcost.Shape, con
 		}
 		out.PrefillSlopes = append(out.PrefillSlopes, PrefillSlopeEntry{MaxDecodeRows: piece.MaxDecodeRows, MaxPaddedRows: int(^uint(0) >> 1), MSPerRow: slope})
 	}
+	// The checks above priced every decode batch up to maxDecode, alone
+	// and with the step filled to MaxStepRows, inside the fit's observed
+	// bounds. The context range is where every piece observed steps; the
+	// simulator prices all steps at contextTokens.
+	context := ContextRange{Min: 0, Max: int(^uint(0) >> 1)}
+	for _, piece := range fitted.Pieces {
+		context.Min = max(context.Min, piece.Min.ContextTokens)
+		context.Max = min(context.Max, piece.Max.ContextTokens)
+	}
+	if context.Min > context.Max {
+		return nil, fmt.Errorf("pdsim: fitted pieces observed no common context range")
+	}
+	out.Envelope = &Envelope{MaxDecodeRows: maxDecode, MaxStepRows: base.MaxStepRows, Context: &context, Source: "observed bounds of " + path}
 	out.IsolatedPrefillBaseMS = out.DecodeCurve[0].MS
 	out.IsolatedPrefillMSPerRow = out.PrefillSlopes[0].MSPerRow
 	provenance := fitted.Provenance

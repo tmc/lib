@@ -94,10 +94,53 @@ type PrefillSlopeEntry struct {
 	MSPerRow      float64 `json:"ms_per_row"`
 }
 
+// An Envelope is the region of steps a CostModel's step costs were
+// measured on. A step outside it is priced by extrapolation. Source names
+// the recorded measurements the bounds come from.
+type Envelope struct {
+	// MaxDecodeRows is the largest measured decode batch.
+	MaxDecodeRows int `json:"max_decode_rows"`
+	// MaxStepRows is the largest measured count of decode plus prompt
+	// rows in one step.
+	MaxStepRows int `json:"max_step_rows"`
+	// Context is the measured range of mean decode context length. It is
+	// nil when no recorded measurement states one; context is then owed
+	// and not checked.
+	Context *ContextRange `json:"context,omitempty"`
+	Source  string        `json:"source"`
+}
+
+// A ContextRange is an inclusive range of mean context lengths in tokens.
+type ContextRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+// Contains reports whether a step of decodeRows decode rows and promptRows
+// prompt rows lies inside e. contextTokens is the mean context length of
+// the decode rows; it is checked only when e records a context range and
+// the step has decode rows.
+func (e *Envelope) Contains(decodeRows, promptRows, contextTokens int) bool {
+	if decodeRows > e.MaxDecodeRows || decodeRows+promptRows > e.MaxStepRows {
+		return false
+	}
+	if e.Context != nil && decodeRows > 0 && (contextTokens < e.Context.Min || contextTokens > e.Context.Max) {
+		return false
+	}
+	return true
+}
+
 // CostModel parameterizes step execution, SM-partitioned execution, KV cache
 // footprint, and cross-device transfer costs.
 type CostModel struct {
 	Provenance CostProvenance `json:"provenance"`
+
+	// Envelope is the measured region of the step costs. It is nil when
+	// no recorded measurement bounds them: the envelope is then owed, and
+	// a simulation reports every step as unchecked rather than in range.
+	// MaxStepRows is a scheduling limit, not a measurement, so raising it
+	// does not widen the envelope.
+	Envelope *Envelope `json:"envelope,omitempty"`
 
 	// TotalSMs is the total streaming multiprocessor count on one GPU
 	// (58 on NVIDIA L4 sm_89).
@@ -210,6 +253,11 @@ type CostModel struct {
 //     72W TGP clock ramp (2040 -> 1845 MHz) across consecutive prefill steps.
 //   - KVBytesPerToken: Llama-3.2-1B config.json (16 layers, 8 kv_heads, 64 head_dim,
 //     bf16 -> 16 * 8 * 64 * 2 * 2 = 32,768 bytes/token).
+//   - Envelope: the largest measured decode batch is the last DecodeCurve
+//     point (D=64, bl-logs), and the widest measured step is 512 rows
+//     (the sweep.log m=256..512 transitions at the servePrefillRows=512
+//     limit). No log records the context lengths, so the context range is
+//     owed.
 func DefaultL4Llama1BCostModel() *CostModel {
 	return &CostModel{
 		Provenance: CostProvenance{
@@ -232,6 +280,11 @@ func DefaultL4Llama1BCostModel() *CostModel {
 				"20261106-campaign/results/sweep.log",
 			},
 			Notes: "Calibrated to match single-GPU L4 c=4/16/64 var and fixed tok/s, TTFT p50/p95/p99, and ITL p50/p95/p99 on integrate/main-landing-20261107 (30701de16).",
+		},
+		Envelope: &Envelope{
+			MaxDecodeRows: 64,
+			MaxStepRows:   512,
+			Source:        "decode batches <= 64 from results/bl-logs/bl-{var,fixed}-25e4-1.server.log; step rows <= 512 from results/sweep.log; context owed",
 		},
 		TotalSMs:      58,
 		SMGranularity: 8,
@@ -328,6 +381,14 @@ func (m *CostModel) Clone() *CostModel {
 		context := *m.Provenance.StepFitContextTokens
 		cp.Provenance.StepFitContextTokens = &context
 	}
+	if m.Envelope != nil {
+		env := *m.Envelope
+		if m.Envelope.Context != nil {
+			context := *m.Envelope.Context
+			env.Context = &context
+		}
+		cp.Envelope = &env
+	}
 	cp.Provenance.SourceFiles = append([]string(nil), m.Provenance.SourceFiles...)
 	cp.DecodeCurve = append([]DecodeLatencyPoint(nil), m.DecodeCurve...)
 	cp.PrefillSlopes = append([]PrefillSlopeEntry(nil), m.PrefillSlopes...)
@@ -343,6 +404,7 @@ func (m *CostModel) ScaleModel(name string, computeScale, kvScale float64) *Cost
 	// Scaling creates an estimate for another shape, not a measured fit.
 	cp.Provenance.StepFit = nil
 	cp.Provenance.StepFitContextTokens = nil
+	cp.Envelope = nil
 	const fixedLaunchMS = 3.20
 	for i := range cp.DecodeCurve {
 		weightPart := math.Max(0, cp.DecodeCurve[i].MS-fixedLaunchMS)

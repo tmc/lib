@@ -57,6 +57,9 @@ func TestMeasuredStepCostsAndMutant(t *testing.T) {
 	if got := loaded.StepDurationMS(4, 8); math.Abs(got-want) > 1e-9 {
 		t.Fatalf("step calibration %g want %g", got, want)
 	}
+	if env := loaded.Envelope; env == nil || env.MaxDecodeRows != 4 || env.MaxStepRows != 16 || env.Context == nil || env.Context.Min != 128 || env.Context.Max != 128 {
+		t.Fatalf("measured envelope %+v, want the fit's observed bounds", loaded.Envelope)
+	}
 	if loaded.Provenance.StepFit == nil || loaded.Provenance.StepFitContextTokens == nil || loaded.Provenance.StepFit.Kind != pdcost.MeasurementSynthetic {
 		t.Fatal("missing fitted provenance")
 	}
