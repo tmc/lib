@@ -202,6 +202,7 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 			block    [3]int
 			smem     int
 			outNames []string
+			scratch  []string // written arguments that are not outputs
 		)
 		switch {
 		case pk.Attention != nil:
@@ -228,14 +229,24 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 				return nil, fmt.Errorf("pdl %s: stage %d: %w", name, i, err)
 			}
 			pk.GEMM = &normed
-			outIdx := len(pk.Args) - 1
-			if normed.SplitK > 1 {
-				outIdx--
+			// The stage's outputs are the arguments it writes, the
+			// non-const parameters: out, the split-K workspace, and a fused
+			// tail's outputs. A fused tail's counter is written too, but it
+			// is the stage's own scratch, zero between launches, and no
+			// later stage reads it.
+			params := normed.params()
+			if len(params) != len(pk.Args) {
+				return nil, fmt.Errorf("pdl %s: stage %d: %d skinny gemm args for %d parameters", name, i, len(pk.Args), len(params))
 			}
-			if outIdx < 0 || outIdx >= len(pk.Args) {
-				return nil, fmt.Errorf("pdl %s: stage %d: bad skinny gemm args %v", name, i, pk.Args)
+			for j, decl := range params {
+				switch {
+				case strings.HasPrefix(decl, "const "):
+				case paramName(decl) == "tail_count":
+					scratch = append(scratch, pk.Args[j])
+				default:
+					outNames = append(outNames, pk.Args[j])
+				}
 			}
-			outNames = pk.Args[outIdx:]
 
 		case pk.Tile != nil:
 			g := *pk.Tile
@@ -364,12 +375,15 @@ func (p *Plan) EmitPDL(name string) (*PDLPlanSource, error) {
 		}
 
 		var outs []Tensor
-		outSet := make(map[string]bool, len(outNames))
+		outSet := make(map[string]bool, len(outNames)+len(scratch))
 		for _, on := range outNames {
 			outSet[on] = true
 			if t, ok := tensors[on]; ok {
 				outs = append(outs, t)
 			}
+		}
+		for _, sn := range scratch {
+			outSet[sn] = true
 		}
 
 		var waitStage, trigStage uint32

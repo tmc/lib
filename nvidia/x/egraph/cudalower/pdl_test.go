@@ -22,7 +22,11 @@ func runPDLPlanChain(t *testing.T, pdl *PDLPlanSource, env map[string]Value) ([]
 	}
 	for _, tmp := range pdl.Temps {
 		nbytes := size(tmp.Shape) * tmp.DType.Bits() / 8
-		cbufs = append(cbufs, cudahostemu.Buffer{Name: tmp.Name, CType: tmp.DType.cType(), Data: poison(nbytes)})
+		data := poison(nbytes)
+		if tmp.DType == I32 && strings.HasSuffix(tmp.Name, "_count") {
+			clear(data) // a FuseTails counter
+		}
+		cbufs = append(cbufs, cudahostemu.Buffer{Name: tmp.Name, CType: tmp.DType.cType(), Data: data})
 		bufSizes[tmp.Name] = nbytes
 	}
 	outBytes := poison(size(pdl.Output.Shape) * pdl.Output.DType.Bits() / 8)
@@ -93,11 +97,11 @@ func runPDLPlanLauncher(t *testing.T, pdl *PDLPlanSource, env map[string]Value) 
 		callArgs = append(callArgs, in.Name)
 	}
 	for _, tmp := range pdl.Temps {
-		cbufs = append(cbufs, cudahostemu.Buffer{
-			Name:  tmp.Name,
-			CType: tmp.DType.cType(),
-			Data:  poison(size(tmp.Shape) * tmp.DType.Bits() / 8),
-		})
+		data := poison(size(tmp.Shape) * tmp.DType.Bits() / 8)
+		if tmp.DType == I32 && strings.HasSuffix(tmp.Name, "_count") {
+			clear(data) // a FuseTails counter
+		}
+		cbufs = append(cbufs, cudahostemu.Buffer{Name: tmp.Name, CType: tmp.DType.cType(), Data: data})
 		callArgs = append(callArgs, tmp.Name)
 	}
 	cbufs = append(cbufs, cudahostemu.Buffer{
@@ -198,6 +202,47 @@ func TestPDLSkinnyGEMMThenRMSNorm(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestPDLFusedTail checks that EmitPDL of a plan whose gemm runs a fused
+// tail compiles and gives the unfused plan's output: the gemm stage writes
+// its out and the tail's outputs, which are arguments after its own.
+func TestPDLFusedTail(t *testing.T) {
+	parallelTest(t)
+	const m, k, d, n = 1, 256, 512, 256
+	build := func() *Plan {
+		b := NewBuilder()
+		attn := b.Input("attn", F32, m, k)
+		x := b.Input("x", F32, m, d)
+		h := b.Map(MustLambda("(add $0 $1)"), b.MatMul(b.Cast(BF16, attn), b.Input("w_o", BF16, d, k)), x)
+		norm := b.Cast(BF16, b.RMSNorm(h, b.Input("norm_w", F32, d), d, 1e-5))
+		root := b.MatMul(norm, b.Input("w2", BF16, n, d))
+		e, err := Optimize(b.G, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Compile(e, "fused_tail", F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	plain, fused := build(), build()
+	if got := fused.FuseTails(); got != 1 {
+		t.Fatalf("FuseTails = %d, want 1", got)
+	}
+	pdl, err := fused.EmitPDL("fused_tail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := randEnv(rand.New(rand.NewPCG(103, 104)), plain.Inputs...)
+	want := runPlan(t, plain, env)
+	got, err := runPDLPlanChain(t, pdl, env)
+	if err != nil {
+		t.Fatalf("RunPDLChain failed: %v", err)
+	}
+	agree(t, "fused_tail_pdl_chain_vs_seq", F32, got, want)
+	agree(t, "fused_tail_pdl_launcher_vs_seq", F32, runPDLPlanLauncher(t, pdl, env), want)
 }
 
 func TestPDLTileGEMMThenSwiGLU(t *testing.T) {

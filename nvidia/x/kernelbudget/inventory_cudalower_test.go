@@ -552,6 +552,24 @@ func cudalowerUnits() []unit {
 			"_Z24llama_post_llama_post_t2ILi1EEvPKtS1_Pt",
 			"_Z24llama_post_llama_post_t4ILi1EEvPKfPKtS1_PfS1_PtPi",
 		),
+		// The decode post plan as llamaegraph Compile lowers it, with
+		// FuseTails, through EmitPDL.
+		emitUnit("cudalower/llama1b-pdl-plan-fused", []string{sm90a}, cxx20,
+			srcEmit("nvidia/x/egraph/qualify/hopper_gate.go", func() (string, error) {
+				p, err := llamaPost(llama1B, "llama", 1, cudalower.F32, "sm_90a")
+				if err != nil {
+					return "", err
+				}
+				s, err := p.EmitPDL(p.Name)
+				if err != nil {
+					return "", err
+				}
+				return s.CUDA()
+			}, nil, nil),
+			"_Z28llama_post_llama_post_t4_pdlPKfPKtS0_PfS0_PtPi",
+			"_Z28llama_post_llama_post_t2_pdlPKtS0_Pt",
+			"_Z28llama_post_llama_post_t1_pdlPKtS0_PKfPfS2_PtPi",
+		),
 		emitUnit("cudalower/llama1b-pdl-plan", []string{sm90a}, cxx20,
 			srcEmit("nvidia/x/egraph/qualify/hopper_gate.go", func() (string, error) {
 				p, err := llamaPostUnfused(llama1B, "llama", 1, "sm_90a")
@@ -661,7 +679,7 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/megakernel_multiarch.go": {n: 1, skip: "not built by any non-test code path: no non-test code constructs a cudalower.MultiArchMegakernel; model/lower_all.go emits its own (emitMultiArchMegakernelCUDA) (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/megakernel_warpspec.go":  {n: 1, skip: "not built by any non-test code path: its only caller, model/autonomous_pipeline.go, builds it when WarpSpecConfig is set, and no non-test code sets WarpSpecConfig (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/nvfp4_tma_source.go":     {n: 1, skip: "not built by any non-test code path: NVFP4TMAGEMM is built only by LowerPreparedNVFP4TMA and PreparedNVFP4TMAEvaluator, which no non-test code calls (grep across the repo)"},
-	"nvidia/x/egraph/cudalower/pdl.go":                  {n: 2, units: []string{"cudalower/llama1b-pdl-plan"}},
+	"nvidia/x/egraph/cudalower/pdl.go":                  {n: 2, units: []string{"cudalower/llama1b-pdl-plan", "cudalower/llama1b-pdl-plan-fused"}},
 	"nvidia/x/egraph/cudalower/pdl_entry.go":            {n: 8, units: []string{"cudalower/llama1b-iket-pdl"}},
 	"nvidia/x/egraph/cudalower/ptx94_simd.go":           {n: 1, skip: "not built by any non-test code path: no non-test code constructs a RubinQuadSubByteSIMDEpilogue; model/lower_all.go emits its own (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/qk_rope_kv.go":           {n: 1, units: []string{"cudalower/llama1b-rope"}},
