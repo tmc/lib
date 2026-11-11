@@ -238,25 +238,3 @@ func TestTick(t *testing.T) {
 		t.Errorf("report %+v, want one gpu with NO_CLAIM", r)
 	}
 }
-
-func TestLookupBlockTime(t *testing.T) {
-	const kernel = "b52f746ba40055d5"
-	b, err := corun.LookupBlockTime(kernel, "sm_121", 48, 1024)
-	if err != nil || b.Time != 12216*time.Nanosecond {
-		t.Errorf("LookupBlockTime(sm_121, 48, 1024) = %+v, %v; want the GB10 sweep's 12.216µs", b, err)
-	}
-	for _, tt := range []struct {
-		kernel, arch string
-		sms          int
-		iters        uint32
-	}{
-		{kernel, "sm_121", 48, 40000}, // between measured points: never extrapolated
-		{kernel, "sm_121", 24, 1024},
-		{kernel, "sm_100", 48, 1024},
-		{"0000000000000000", "sm_121", 48, 1024},
-	} {
-		if _, err := corun.LookupBlockTime(tt.kernel, tt.arch, tt.sms, tt.iters); !errors.Is(err, corun.ErrUnmeasured) {
-			t.Errorf("LookupBlockTime(%s, %s, %d, %d): %v, want ErrUnmeasured", tt.kernel, tt.arch, tt.sms, tt.iters, err)
-		}
-	}
-}

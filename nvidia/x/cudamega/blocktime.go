@@ -1,4 +1,4 @@
-package corun
+package cudamega
 
 import (
 	"errors"
@@ -6,20 +6,19 @@ import (
 	"time"
 )
 
-// A BlockTime is the measured time of one block of
-// github.com/tmc/lib/nvidia/x/cudamega's background tile: the longest a
-// foreground waits for a CTA of the tile to leave its SM once asked to
-// yield, since a block cannot be preempted. It is the co-run's yield
-// bound.
+// A BlockTime is the measured time of one block of the background tile,
+// [BackgroundKernelSource]: the longest a foreground waits for a CTA of
+// the tile to leave its SM once asked to yield, since a block cannot be
+// preempted. It is the yield bound.
 type BlockTime struct {
-	Kernel string // digest of the tile's source, as the tile's opener computes it
+	Kernel string // [BackgroundKernelDigest] of the source measured
 	Arch   string // compile target, such as sm_121
 	SMs    int    // the device's SM count
 	Iters  uint32 // mma.sync per warp per block
 	Time   time.Duration
 }
 
-// blockTimes are the block times cudamega's TestNativeBackgroundBlockTime
+// blockTimes are the block times TestNativeBackgroundBlockTime
 // measured, one CTA of 128 threads per SM, the per-block time taken from
 // budgets of 256 and 512 blocks. Each run measures CUDAMEGA_BG_ITERS and
 // twice as many.
@@ -45,7 +44,7 @@ var blockTimes = []BlockTime{
 const gb10Tile = "b52f746ba40055d5"
 
 // ErrUnmeasured reports a background block that no device run measured.
-var ErrUnmeasured = errors.New("corun: background block time not measured")
+var ErrUnmeasured = errors.New("cudamega: background block time not measured")
 
 // LookupBlockTime returns the measured time of a block of iters
 // iterations of the tile with source digest kernel, compiled for arch, on

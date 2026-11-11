@@ -11,7 +11,6 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/corun"
 	"github.com/tmc/lib/nvidia/x/cudagreen"
 )
 
@@ -34,13 +33,13 @@ type GreenTile struct {
 	words  driver.DevicePtr // progress, yield, abort, accumulator sum
 	grid   uint32
 	iters  uint32
-	block  corun.BlockTime
+	block  BlockTime
 	spread cudagreen.SMSpread
 }
 
 // OpenGreenTile compiles the background tile for dev and loads it in
 // partition i of p. It compiles as TestNativeBackgroundBlockTime does and
-// refuses, with an error wrapping corun.ErrUnmeasured, a tile whose block
+// refuses, with an error wrapping [ErrUnmeasured], a tile whose block
 // time on dev that test has not measured: the block time is the longest a
 // foreground waits for the tile to leave an SM.
 //
@@ -65,7 +64,7 @@ func OpenGreenTile(ctx context.Context, dev driver.Device, p *cudagreen.Partitio
 		return nil, fmt.Errorf("cudamega: sm count: %w", err)
 	}
 	target := fmt.Sprintf("sm_%d%d", major, minor)
-	bt, err := corun.LookupBlockTime(BackgroundKernelDigest(), target, int(sms), tile.Iters)
+	bt, err := LookupBlockTime(BackgroundKernelDigest(), target, int(sms), tile.Iters)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +124,7 @@ func (t *GreenTile) do(f func() error) (err error) {
 
 // BlockTime returns the measured time of one of t's blocks, the longest a
 // foreground waits for t to leave an SM after [GreenTile.Yield].
-func (t *GreenTile) BlockTime() corun.BlockTime { return t.block }
+func (t *GreenTile) BlockTime() BlockTime { return t.block }
 
 // Spread returns the SMs the partition check at open ran on.
 func (t *GreenTile) Spread() cudagreen.SMSpread { return t.spread }

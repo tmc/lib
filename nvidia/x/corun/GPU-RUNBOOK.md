@@ -34,7 +34,7 @@ passes (doubling Iters scales the block time by 1.5 to 2.5; outside that
 range the mma.sync was compiled away or something else dominates the
 block). Fail: T > 20 µs at the chosen Iters, or the control fails. Record
 every measured point, Iters and 2x Iters, per host (GB10 sm_121, L4 sm_89,
-and any H100/B200 runs) in the blockTimes table of x/corun/blocktime.go,
+and any H100/B200 runs) in the blockTimes table of x/cudamega/blocktime.go,
 keyed by cudamega.BackgroundKernelDigest, target and SM count.
 cudamega.OpenGreenTile refuses a block length that is not in the table,
 and TestBackgroundBlockTimesMeasured fails on the host when the tile's
@@ -123,7 +123,7 @@ arm's alone p50 with the shared arm's: the partitioned foreground has
 fewer SMs, and that cost belongs in the comparison.
 
 Fail: an error from Run (ErrBudgetSpent: a segment outlasted 1<<20
-blocks, raise the budget; corun.ErrUnmeasured: run step 1 for that block
+blocks, raise the budget; cudamega.ErrUnmeasured: run step 1 for that block
 length), a background abort, a decode error (a partitioned grid that
 cannot be resident would hit the megakernel's bounded grid barrier), or
 any shared assertion.

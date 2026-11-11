@@ -93,7 +93,7 @@ func verifyStream(t *testing.T, g driver.GreenCtx, s *cuda.Stream, total, limit 
 // step of the same blocks stays under the deadline.
 //
 // Each arm's block length must have a block time measured on the device
-// (see corun.LookupBlockTime); cudamega.OpenGreenTile refuses others.
+// (see cudamega.LookupBlockTime); cudamega.OpenGreenTile refuses others.
 func TestNativeCorun(t *testing.T) {
 	if os.Getenv("CORUN_NATIVE") != "1" {
 		t.Skip("set CORUN_NATIVE=1 to co-run on device 0")

@@ -14,11 +14,11 @@ import (
 
 // TestBackgroundBlockTimesMeasured fails when the tile's source changes
 // without a new device measurement: OpenGreenTile refuses a tile whose
-// block time corun has not recorded for this source.
+// block time is not recorded for this source.
 func TestBackgroundBlockTimesMeasured(t *testing.T) {
 	d := cudamega.BackgroundKernelDigest()
-	if len(corun.BlockTimes(d)) == 0 {
-		t.Errorf("no measured block times for background tile source %s: rerun TestNativeBackgroundBlockTime on each device and record them in corun", d)
+	if len(cudamega.BlockTimes(d)) == 0 {
+		t.Errorf("no measured block times for background tile source %s: rerun TestNativeBackgroundBlockTime on each device and record them in blocktime.go", d)
 	}
 }
 
@@ -179,6 +179,28 @@ func TestDeviceWiring(t *testing.T) {
 		}
 		if math.Abs(gr.P50.Value-tt.wantSlowdown) > 0.01 {
 			t.Errorf("slow %v: p50 change %.4f, want %v\n%v", tt.slow, gr.P50.Value, tt.wantSlowdown, gr)
+		}
+	}
+}
+
+func TestLookupBlockTime(t *testing.T) {
+	const kernel = "b52f746ba40055d5"
+	b, err := cudamega.LookupBlockTime(kernel, "sm_121", 48, 1024)
+	if err != nil || b.Time != 12216*time.Nanosecond {
+		t.Errorf("LookupBlockTime(sm_121, 48, 1024) = %+v, %v; want the GB10 sweep's 12.216µs", b, err)
+	}
+	for _, tt := range []struct {
+		kernel, arch string
+		sms          int
+		iters        uint32
+	}{
+		{kernel, "sm_121", 48, 40000}, // between measured points: never extrapolated
+		{kernel, "sm_121", 24, 1024},
+		{kernel, "sm_100", 48, 1024},
+		{"0000000000000000", "sm_121", 48, 1024},
+	} {
+		if _, err := cudamega.LookupBlockTime(tt.kernel, tt.arch, tt.sms, tt.iters); !errors.Is(err, cudamega.ErrUnmeasured) {
+			t.Errorf("LookupBlockTime(%s, %s, %d, %d): %v, want ErrUnmeasured", tt.kernel, tt.arch, tt.sms, tt.iters, err)
 		}
 	}
 }

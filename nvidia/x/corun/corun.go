@@ -48,8 +48,9 @@ type GPU struct {
 	Background Background
 
 	// YieldBound, if set, is the longest a foreground step waits for the
-	// background to leave an SM once asked, such as one background block
-	// as [LookupBlockTime] records it. Run only reports it.
+	// background to leave an SM once asked, such as one block of
+	// cudamega's background tile as cudamega.LookupBlockTime records it.
+	// Run only reports it.
 	YieldBound time.Duration
 }
 

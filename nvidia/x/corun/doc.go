@@ -34,9 +34,10 @@
 // cudalayer's decode megakernel runner, one token per step at a fixed
 // position, timed with the host clock in microseconds. The background is
 // cudamega's TileBackground, whose blocks cannot be preempted: a block's
-// time, as [LookupBlockTime] records it from a device run, bounds how long
-// a foreground waits for the tile to leave an SM, and cudamega refuses a
-// tile whose block time was not measured. On linux, [PartitionSMs] reads
+// time, as cudamega.LookupBlockTime records it from a device run, bounds
+// how long a foreground waits for the tile to leave an SM, and cudamega
+// refuses a tile whose block time was not measured. [GPU.YieldBound]
+// carries it into the report. On linux, [PartitionSMs] reads
 // the SM count of a cudagreen partition.
 //
 // This package is outside the compatibility promise of
