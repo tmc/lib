@@ -560,6 +560,7 @@ __global__ void mk_drafter_step(
     float* __restrict__ drafter_state,        // [hidden_dim]
     const float* __restrict__ step_weights,   // [hidden_dim]
     const float* __restrict__ lm_head,        // [vocab_size, hidden_dim]
+    const float* __restrict__ token_embed,    // [vocab_size, hidden_dim]
     int32_t* __restrict__ draft_tokens_out,   // [draft_k]
     int step_idx,
     int hidden_dim,
@@ -572,6 +573,7 @@ __global__ void mk_drafter_step(
 
     __shared__ float smem_val[MK_WARP_SIZE];
     __shared__ int32_t smem_idx[MK_WARP_SIZE];
+    __shared__ int32_t smem_best;
 
     const int tid = threadIdx.x;
     for (int d = tid; d < hidden_dim; d += blockDim.x) {
@@ -625,7 +627,15 @@ __global__ void mk_drafter_step(
         }
         if (lane == 0) {
             draft_tokens_out[step_idx] = w_tok;
+            smem_best = w_tok;
         }
+    }
+    __syncthreads();
+
+    // Feed the drafted token back: the next step drafts from its embedding.
+    const float* next_embed = token_embed + (size_t)smem_best * hidden_dim;
+    for (int d = tid; d < hidden_dim; d += blockDim.x) {
+        drafter_state[d] += 0.25f * next_embed[d];
     }
 }
 
