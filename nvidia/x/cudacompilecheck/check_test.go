@@ -33,6 +33,16 @@ func controlTU(t *testing.T, arch string, probe bool) *TU {
 	return tu
 }
 
+// smemTU returns testdata/smem.cu for arch.
+func smemTU(t *testing.T, arch string) *TU {
+	t.Helper()
+	src, err := os.ReadFile("testdata/smem.cu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &TU{Source: src, Arch: arch, Flags: []string{"-std=c++17", "-O3"}}
+}
+
 // replay is a Toolchain that reads only the recorded census: its nvcc
 // does not exist, so a miss fails instead of compiling.
 func replay(t *testing.T) *Toolchain {
@@ -63,6 +73,13 @@ func TestRecord(t *testing.T) {
 				t.Fatalf("%s: recorded result read from the cache", arch)
 			}
 			tc.Toolkit = res.Toolkit
+		}
+		res, err := tc.Compile(context.Background(), smemTU(t, arch))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Cached {
+			t.Fatalf("%s: recorded smem result read from the cache", arch)
 		}
 	}
 	if err := os.WriteFile(filepath.Join(census, "toolkit.txt"), []byte(tc.Toolkit+"\n"), 0o644); err != nil {
@@ -290,8 +307,8 @@ func TestCompileRejectsTU(t *testing.T) {
 
 func TestCacheEntryKeyMismatch(t *testing.T) {
 	entries, err := filepath.Glob(filepath.Join(census, "*.json"))
-	if err != nil || len(entries) != 2*len(archs) {
-		t.Fatalf("census entries %v, %v; want %d", entries, err, 2*len(archs))
+	if err != nil || len(entries) != 3*len(archs) {
+		t.Fatalf("census entries %v, %v; want %d", entries, err, 3*len(archs))
 	}
 	// Every entry but the first is replaced by the first, under its own name.
 	data, err := os.ReadFile(entries[0])
@@ -316,6 +333,15 @@ func TestCacheEntryKeyMismatch(t *testing.T) {
 			case !errors.Is(err, ErrNoToolchain):
 				refused++
 			}
+		}
+	}
+	for _, arch := range archs {
+		_, err := tc.Compile(context.Background(), smemTU(t, arch))
+		switch {
+		case err == nil:
+			t.Errorf("%s smem: Compile read a mislabeled entry", arch)
+		case !errors.Is(err, ErrNoToolchain):
+			refused++
 		}
 	}
 	if refused != len(entries)-1 {

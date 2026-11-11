@@ -41,3 +41,16 @@ func Example() {
 	// spill: 1016 bytes spill stores, budget 0
 	// spill: 1100 bytes spill loads, budget 0
 }
+
+func ExampleSharedLimits() {
+	for _, arch := range []string{"sm_90a", "sm_121a"} {
+		static, optin, err := cudacompilecheck.SharedLimits(arch)
+		if err != nil {
+			panic(err)
+		}
+		fmt.Printf("%s: %d bytes static, %d bytes with opt-in\n", arch, static, optin)
+	}
+	// Output:
+	// sm_90a: 49152 bytes static, 232448 bytes with opt-in
+	// sm_121a: 49152 bytes static, 101376 bytes with opt-in
+}

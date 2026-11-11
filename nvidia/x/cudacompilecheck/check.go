@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -51,6 +53,14 @@ type Budget struct {
 	SpillStores int // bytes
 	SpillLoads  int // bytes
 	SharedMem   int // static bytes per block; entry functions only
+
+	// DynamicSharedMem is the dynamic shared memory, in bytes per block,
+	// that the kernel's launches request; entry functions only. Check
+	// refuses an entry whose static plus dynamic shared memory exceeds the
+	// target's opt-in limit per block, and one whose static shared memory
+	// alone exceeds the static limit, whatever SharedMem allows: nvcc and
+	// ptxas accept both, and the launch is what fails.
+	DynamicSharedMem int
 
 	// Opcodes are SASS mnemonics an entry function's code section must
 	// contain, matched as [cudasass.Disassembly.AssertOpcodes] matches
@@ -142,6 +152,11 @@ func Check(tu *TU, res *Result) (*Report, error) {
 			continue
 		}
 		errs = append(errs, over(f, b)...)
+		if f.Entry {
+			errs = append(errs, sharedLimits(tu.Arch, f, b)...)
+		} else if b.DynamicSharedMem != 0 {
+			errs = append(errs, fmt.Errorf("%s: dynamic shared memory budgeted for a device function", f.Name))
+		}
 		switch {
 		case len(b.Opcodes) > 0 && !f.Entry:
 			errs = append(errs, fmt.Errorf("%s: opcodes budgeted for a device function; budget them on a probe that calls it", f.Name))
@@ -183,6 +198,45 @@ func over(f *ptxasinfo.Function, b Budget) []error {
 	return errs
 }
 
+// sharedLimits returns an error for each shared memory limit of arch that
+// entry function f, launched with b's dynamic shared memory, exceeds.
+func sharedLimits(arch string, f *ptxasinfo.Function, b Budget) []error {
+	static, optin, err := SharedLimits(arch)
+	if err != nil {
+		return []error{fmt.Errorf("%s: %w", f.Name, err)}
+	}
+	var errs []error
+	if f.SharedMem > static {
+		errs = append(errs, fmt.Errorf("%s: %d bytes static smem, above the %d-byte static limit of %s", f.Name, f.SharedMem, static, arch))
+	}
+	if total := f.SharedMem + b.DynamicSharedMem; total > optin {
+		errs = append(errs, fmt.Errorf("%s: %d bytes smem (%d static + %d dynamic), above the %d-byte opt-in limit per block of %s",
+			f.Name, total, f.SharedMem, b.DynamicSharedMem, optin, arch))
+	}
+	return errs
+}
+
+// SharedLimits returns the shared memory one block of a kernel compiled
+// for arch may use: at most static bytes declared statically, and at most
+// optin bytes in all, static plus dynamic, once the kernel opts in. The
+// values come from the cudadevicetable profile of arch's architecture.
+func SharedLimits(arch string) (static, optin int, err error) {
+	n := strings.TrimPrefix(cudadevicetable.Normalize(arch), "sm_")
+	if len(n) < 2 {
+		return 0, 0, fmt.Errorf("no shared memory limits for %q", arch)
+	}
+	major, err1 := strconv.Atoi(n[:len(n)-1])
+	minor, err2 := strconv.Atoi(n[len(n)-1:])
+	if err1 != nil || err2 != nil {
+		return 0, 0, fmt.Errorf("no shared memory limits for %q", arch)
+	}
+	p, err := cudadevicetable.LookupProfile(cudadevicetable.TargetName(major, minor))
+	if err != nil {
+		return 0, 0, fmt.Errorf("shared memory limits for %s: %w", arch, err)
+	}
+	return int(p.SharedPerBlock.Value), int(p.SharedPerBlockOptin.Value), nil
+}
+
 func describe(b Budget) string {
 	var s []string
 	add := func(n int, what string) {
@@ -195,6 +249,7 @@ func describe(b Budget) string {
 	add(b.SpillStores, "bytes spill stores")
 	add(b.SpillLoads, "bytes spill loads")
 	add(b.SharedMem, "bytes smem")
+	add(b.DynamicSharedMem, "bytes dynamic smem")
 	if len(s) == 0 {
 		return "no resources"
 	}
