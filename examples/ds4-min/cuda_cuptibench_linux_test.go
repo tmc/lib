@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,10 +47,14 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const (
-	defaultCUDAModelPath    = "/home/tmc/ds4-models/DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-0731.gguf"
-	cudaPrefillBenchContext = 4096
-)
+const cudaPrefillBenchContext = 4096
+
+// defaultCUDAModelPath returns the DS4 checkpoint the CUDA tests load when
+// DS4_MODEL is unset: ~/ds4-models on the GPU host.
+func defaultCUDAModelPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "ds4-models", "DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-0731.gguf")
+}
 
 var cudaPrefillBench struct {
 	once    sync.Once
@@ -61,7 +66,7 @@ func cudaPrefillBenchRuntime(b *testing.B) *cudaRuntime {
 	b.Helper()
 	modelPath := os.Getenv("DS4_MODEL")
 	if modelPath == "" {
-		modelPath = defaultCUDAModelPath
+		modelPath = defaultCUDAModelPath()
 	}
 	if _, err := os.Stat(modelPath); err != nil {
 		b.Skipf("model not accessible: %v", err)

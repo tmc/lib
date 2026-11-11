@@ -17,7 +17,7 @@ import (
 func TestCUDADeepDecodeBenchmark(t *testing.T) {
 	modelPath := os.Getenv("DS4_MODEL")
 	if modelPath == "" {
-		modelPath = "/home/tmc/ds4-models/DeepSeek-V4-Flash-IQ2XXS-w2Q2K-AProjQ8-SExpQ8-OutQ8-chat-v2-imatrix-0731.gguf"
+		modelPath = defaultCUDAModelPath()
 	}
 	if _, err := os.Stat(modelPath); err != nil {
 		t.Skipf("model not accessible: %v", err)

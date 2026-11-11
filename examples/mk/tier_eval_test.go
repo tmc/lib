@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,8 @@ func TestFastTierKendallTauCalibration(t *testing.T) {
 		}
 		ckptDir := strings.TrimSpace(os.Getenv("MK_CHECKPOINT_DIR"))
 		if ckptDir == "" {
-			ckptDir = "/home/tmc/models/" + "Lla" + "ma-3.2-1B-Instruct"
+			home, _ := os.UserHomeDir()
+			ckptDir = filepath.Join(home, "models", "Lla"+"ma-3.2-1B-Instruct")
 		}
 		if _, err := os.Stat(ckptDir); err == nil {
 			step, err := NewCheckpointServeStep(ckptDir, 8, 512)

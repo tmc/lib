@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -898,7 +899,8 @@ func TestAFMoEBatchedPagedDecodeParityAndBuckets(t *testing.T) {
 	t.Run("trinity_mini_32layer_e2e_buckets", func(t *testing.T) {
 		modelDir := os.Getenv("LLAMA_AFMOE_MODEL_DIR")
 		if modelDir == "" {
-			modelDir = "/home/tmc/.cache/huggingface/hub/models--arcee-ai--Trinity-Mini/snapshots/cdb81e8130815fec299cccc8f8700004b8366e1e"
+			home, _ := os.UserHomeDir()
+			modelDir = filepath.Join(home, ".cache/huggingface/hub/models--arcee-ai--Trinity-Mini/snapshots/cdb81e8130815fec299cccc8f8700004b8366e1e")
 		}
 		if _, err := os.Stat(modelDir); err != nil {
 			t.Skipf("Trinity-Mini checkpoint not present at %s: %v", modelDir, err)

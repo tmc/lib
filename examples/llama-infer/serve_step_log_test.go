@@ -229,7 +229,7 @@ func TestServeStepLoggerPositiveAndNegativeControls(t *testing.T) {
 
 // TestAttributeITLSamplesRecordedFixture verifies attributeITLSamples on 51
 // full byte-for-byte verbatim JSONL lines from L4 run
-// /Users/tmc/tmp/lib-wt-llama-megakernel/20261108-lane-58-itl-attribution/logs/poisson-var-ours-1.steps.jsonl
+// ~/tmp/lib-wt-llama-megakernel/20261108-lane-58-itl-attribution/logs/poisson-var-ours-1.steps.jsonl
 // (including decode_req_ids, emitted_tokens, and prompt_parts):
 // 48 pure-decode steps (step_id 5..47, 362..366, wall_ms 10.86..11.33 ms)
 // followed by 3 recorded tail steps:

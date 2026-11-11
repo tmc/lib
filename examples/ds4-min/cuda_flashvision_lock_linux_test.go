@@ -16,7 +16,11 @@ import (
 func validateVisionLease() error {
 	// The reviewed DGX lock is the shared holder, not a caller-supplied owner
 	// file which could corroborate an unrelated process.
-	const ownerPath = "/home/tmc/ml-explore/.gpu-lock/lock/owner"
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("vision lock owner path: %w", err)
+	}
+	ownerPath := filepath.Join(home, "ml-explore", ".gpu-lock", "lock", "owner")
 	if os.Getenv("DS4_VISION_LOCK_OWNER_FILE") != ownerPath {
 		return fmt.Errorf("vision lock owner path is not the shared DGX lock")
 	}

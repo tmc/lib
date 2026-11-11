@@ -134,8 +134,6 @@ func findRealSentencePieceTokenizerModel() string {
 	patterns := []string{
 		filepath.Join(home, ".cache/huggingface/hub/models--TinyLlama--TinyLlama-1.1B-Chat-v1.0/snapshots/*/tokenizer.model"),
 		filepath.Join(home, ".cache/huggingface/hub/models--meta-llama--Llama-2-13b-hf/snapshots/*/tokenizer.model"),
-		"/home/tmc/.cache/huggingface/hub/models--TinyLlama--TinyLlama-1.1B-Chat-v1.0/snapshots/*/tokenizer.model",
-		"/home/tmc/.cache/huggingface/hub/models--meta-llama--Llama-2-13b-hf/snapshots/*/tokenizer.model",
 	}
 	for _, pat := range patterns {
 		matches, _ := filepath.Glob(pat)
