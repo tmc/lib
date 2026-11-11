@@ -59,12 +59,34 @@ func (step schedulerSettings) maxActive() int {
 	return step.config.MaxActive
 }
 
-func (s *Scheduler) coalesceWaitStep(queued []*sequence, now time.Time, step schedulerSettings) time.Duration {
-	wait := step.burstCoalesce()
-	if len(queued) == 0 || wait <= 0 {
+// CoalesceHold returns how much longer queued prompts are held so that a
+// burst admits together: until the oldest, queued at oldest, reaches age
+// wait. Zero admits now. It is the scheduler's BurstCoalesce rule; the
+// pdsim simulator calls it too.
+func CoalesceHold(oldest, now time.Time, wait time.Duration) time.Duration {
+	if wait <= 0 {
 		return 0
 	}
-	return max(0, queued[0].queuedAt.Add(wait).Sub(now))
+	return max(0, oldest.Add(wait).Sub(now))
+}
+
+// DecodeDeadline returns when the next decode step starts. A zero
+// deadline opens a window of wait at now; an open window is kept while
+// admission and prefill events arrive, since resetting it on every arrival
+// would let a saturated submit stream starve active generation. It is the
+// scheduler's BatchWait rule; the pdsim simulator calls it too.
+func DecodeDeadline(deadline, now time.Time, wait time.Duration) time.Time {
+	if deadline.IsZero() {
+		return now.Add(wait)
+	}
+	return deadline
+}
+
+func (s *Scheduler) coalesceWaitStep(queued []*sequence, now time.Time, step schedulerSettings) time.Duration {
+	if len(queued) == 0 {
+		return 0
+	}
+	return CoalesceHold(queued[0].queuedAt, now, step.burstCoalesce())
 }
 
 func (s *Scheduler) observeAdmissionStep(queued []*sequence, reason string, step schedulerSettings) {

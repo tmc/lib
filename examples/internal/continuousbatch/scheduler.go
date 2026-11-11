@@ -442,7 +442,7 @@ func (s *Scheduler) run() {
 		queued, inflight = s.dispatchStep(queued, len(active), inflight, step)
 		s.setCounts(len(active), len(queued)+len(s.submit))
 		if len(active) > 0 {
-			decodeAt = keepDecodeDeadline(decodeAt, time.Now(), step.batchWait())
+			decodeAt = DecodeDeadline(decodeAt, time.Now(), step.batchWait())
 			if wait := time.Until(decodeAt); wait > 0 {
 				timer := time.NewTimer(wait)
 				select {
@@ -580,16 +580,6 @@ func (s *Scheduler) dispatchStep(queued []*sequence, active, inflight int, step 
 		s.prefilling.Done()
 	})
 	return queued, inflight + len(ready)
-}
-
-// keepDecodeDeadline starts one decode window and preserves it while admission
-// and prefill events arrive. Resetting the deadline on every arrival lets a
-// saturated submit stream starve active generation.
-func keepDecodeDeadline(deadline, now time.Time, wait time.Duration) time.Time {
-	if deadline.IsZero() {
-		return now.Add(wait)
-	}
-	return deadline
 }
 
 func (s *Scheduler) prefillLoop() {

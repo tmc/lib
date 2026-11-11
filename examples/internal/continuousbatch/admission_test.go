@@ -128,3 +128,44 @@ func TestAdmit(t *testing.T) {
 		}
 	}
 }
+
+func TestCoalesceHold(t *testing.T) {
+	t0 := time.Unix(100, 0)
+	for _, tt := range []struct {
+		name string
+		now  time.Duration // since the oldest was queued
+		wait time.Duration
+		want time.Duration
+	}{
+		{"off", 0, 0, 0},
+		{"off before queued", -time.Second, 0, 0},
+		{"negative", 0, -time.Second, 0},
+		{"fresh", 0, 30 * time.Millisecond, 30 * time.Millisecond},
+		{"part", 10 * time.Millisecond, 30 * time.Millisecond, 20 * time.Millisecond},
+		{"due", 30 * time.Millisecond, 30 * time.Millisecond, 0},
+		{"late", time.Second, 30 * time.Millisecond, 0},
+	} {
+		if got := CoalesceHold(t0, t0.Add(tt.now), tt.wait); got != tt.want {
+			t.Errorf("%s: CoalesceHold = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestDecodeDeadline(t *testing.T) {
+	now := time.Unix(100, 0)
+	open := now.Add(-5 * time.Millisecond)
+	for _, tt := range []struct {
+		name     string
+		deadline time.Time
+		wait     time.Duration
+		want     time.Time
+	}{
+		{"opens", time.Time{}, 20 * time.Millisecond, now.Add(20 * time.Millisecond)},
+		{"no wait", time.Time{}, 0, now},
+		{"kept", open, 20 * time.Millisecond, open},
+	} {
+		if got := DecodeDeadline(tt.deadline, now, tt.wait); !got.Equal(tt.want) {
+			t.Errorf("%s: DecodeDeadline = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

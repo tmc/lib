@@ -195,9 +195,9 @@ func TestRoundRobinFairnessWhenBatchIsSmallerThanActiveSet(t *testing.T) {
 
 func TestDecodeDeadlineUsesVirtualArrivalTime(t *testing.T) {
 	start := time.Unix(100, 0)
-	deadline := keepDecodeDeadline(time.Time{}, start, 10*time.Second)
+	deadline := DecodeDeadline(time.Time{}, start, 10*time.Second)
 	for _, arrival := range []time.Duration{time.Second, 3 * time.Second, 9 * time.Second} {
-		deadline = keepDecodeDeadline(deadline, start.Add(arrival), 10*time.Second)
+		deadline = DecodeDeadline(deadline, start.Add(arrival), 10*time.Second)
 	}
 	if want := start.Add(10 * time.Second); !deadline.Equal(want) {
 		t.Fatalf("deadline = %v, want %v", deadline, want)
