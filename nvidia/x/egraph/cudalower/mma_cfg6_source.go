@@ -1,7 +1,8 @@
 package cudalower
 
 // mmaCfg6HandPrefix is the hand-written G1 helpers and template, with no
-// Torch binding or G2 launcher.
+// Torch binding or G2 launcher. It compiles for sm_90a; its numerics are
+// unmeasured on device.
 const mmaCfg6HandPrefix = `
 // NVFP4 (E2M1 + E4M3 block scales + FP32 global) W4A16 routed experts for
 // the moe8 model on H200 (sm_90a). Hand-written.

@@ -51,6 +51,10 @@ func MMACfg6Stage3Schedule() MMACfg6Schedule {
 // It retains the exact hand template, including split-K reductions.
 // MMACfg6HandSchedule preserves STAGES2; stage3 requires explicit opt-in.
 // The zero value is invalid. Emission is not native qualification.
+//
+// The kernel compiles for sm_90a, and the kernelbudget census records its
+// registers, stack frame and spills for each schedule. Its numerics are
+// unmeasured on device: no sm_90a hardware has run it.
 type MMACfg6 struct {
 	Name       string
 	Schedule   MMACfg6Schedule
