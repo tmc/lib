@@ -125,13 +125,13 @@ func (a *BatchEngineAdapter) GenerateWithUsage(ctx context.Context, req ChatComp
 
 func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionRequest, tokenChan chan<- string, usage *UsageStats) error {
 	if ctx == nil || tokenChan == nil {
-		return fmt.Errorf("cudasrv: adapter requires context and token channel")
+		return fmt.Errorf("cudaserver: adapter requires context and token channel")
 	}
 	if a.scheduler == nil || a.execEngine == nil {
-		return fmt.Errorf("cudasrv: adapter missing scheduler or execution engine")
+		return fmt.Errorf("cudaserver: adapter missing scheduler or execution engine")
 	}
 	if a.tokenizer == nil {
-		return fmt.Errorf("cudasrv: adapter missing tokenizer")
+		return fmt.Errorf("cudaserver: adapter missing tokenizer")
 	}
 
 	// 1. Build prompt string from messages
@@ -143,10 +143,10 @@ func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionReq
 
 	tokens, err := a.tokenizer.Encode(fullPrompt)
 	if err != nil {
-		return fmt.Errorf("cudasrv: tokenize prompt: %w", err)
+		return fmt.Errorf("cudaserver: tokenize prompt: %w", err)
 	}
 	if len(tokens) == 0 {
-		return fmt.Errorf("cudasrv: tokenizer returned an empty prompt")
+		return fmt.Errorf("cudaserver: tokenizer returned an empty prompt")
 	}
 
 	if usage != nil {
@@ -155,7 +155,7 @@ func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionReq
 
 	id := nextBatchRequestID.Add(1)
 	if id == 0 {
-		return fmt.Errorf("cudasrv: request identity exhausted")
+		return fmt.Errorf("cudaserver: request identity exhausted")
 	}
 	reqID := fmt.Sprintf("req-%d", id)
 	maxTokens := req.MaxTokens
@@ -206,7 +206,7 @@ func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionReq
 	}()
 
 	if err := a.scheduler.Submit(batchReq); err != nil {
-		return fmt.Errorf("cudasrv: submit to batch scheduler: %w", err)
+		return fmt.Errorf("cudaserver: submit to batch scheduler: %w", err)
 	}
 
 	forward := func(token string) error {
@@ -268,11 +268,11 @@ func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionReq
 			if usage != nil {
 				request := completion.request
 				if request == nil {
-					return fmt.Errorf("cudasrv: completed request missing token usage")
+					return fmt.Errorf("cudaserver: completed request missing token usage")
 				}
 				usage.CompletionTokens = len(request.GeneratedTokens)
 				if usage.PromptTokens > int(^uint(0)>>1)-usage.CompletionTokens {
-					return fmt.Errorf("cudasrv: token usage overflows")
+					return fmt.Errorf("cudaserver: token usage overflows")
 				}
 				usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 			}
@@ -293,7 +293,7 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 	a.iterationMu.Lock()
 	defer a.iterationMu.Unlock()
 	if ctx == nil || a.scheduler == nil || a.execEngine == nil || a.tokenizer == nil {
-		return fmt.Errorf("cudasrv: adapter requires context, scheduler, engine, and tokenizer")
+		return fmt.Errorf("cudaserver: adapter requires context, scheduler, engine, and tokenizer")
 	}
 	if a.pending != nil {
 		if err := a.drainLocked(ctx); err != nil {
@@ -302,7 +302,7 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 	}
 	iter, err := a.scheduler.Schedule()
 	if err != nil {
-		return fmt.Errorf("cudasrv: scheduler error: %w", err)
+		return fmt.Errorf("cudaserver: scheduler error: %w", err)
 	}
 	if iter == nil || len(iter.AllocatedRows) == 0 {
 		return nil
@@ -311,7 +311,7 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 	// Bind rows and validate shapes
 	metadata, err := a.scheduler.BindIteration(iter, a.bucket)
 	if err != nil {
-		_, finishErr := a.finishIteration(iter, nil, nil, fmt.Errorf("cudasrv: validate row bindings: %w", err))
+		_, finishErr := a.finishIteration(iter, nil, nil, fmt.Errorf("cudaserver: validate row bindings: %w", err))
 		return finishErr
 	}
 
@@ -337,7 +337,7 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 			}
 		}
 		a.mu.Unlock()
-		return fmt.Errorf("cudasrv: execute forward: %w", execErr)
+		return fmt.Errorf("cudaserver: execute forward: %w", execErr)
 	}
 	_, finishErr := a.finishIteration(iter, genTokens, rowErrors, execErr)
 	return finishErr
@@ -348,7 +348,7 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 // background goroutine assumes ownership of native buffers.
 func (a *BatchEngineAdapter) Drain(ctx context.Context) error {
 	if ctx == nil {
-		return fmt.Errorf("cudasrv: drain requires context")
+		return fmt.Errorf("cudaserver: drain requires context")
 	}
 	a.iterationMu.Lock()
 	defer a.iterationMu.Unlock()
@@ -371,10 +371,10 @@ func (a *BatchEngineAdapter) drainLocked(ctx context.Context) error {
 		p.settled = true
 	}
 	if waitErr != nil {
-		return fmt.Errorf("cudasrv: drain execution: %w", waitErr)
+		return fmt.Errorf("cudaserver: drain execution: %w", waitErr)
 	}
 	if !p.forward.Done() {
-		return fmt.Errorf("cudasrv: execution wait returned before completion")
+		return fmt.Errorf("cudaserver: execution wait returned before completion")
 	}
 	a.pending = nil
 	return nil
@@ -393,7 +393,7 @@ func (a *BatchEngineAdapter) finishIteration(iter *cudabatch.ScheduledIteration,
 
 	// Update scheduler
 	if err := a.scheduler.CompleteStep(iter, genTokens, rowErrors); err != nil {
-		return false, fmt.Errorf("cudasrv: complete scheduler step: %w", err)
+		return false, fmt.Errorf("cudaserver: complete scheduler step: %w", err)
 	}
 
 	// Dispatch tokens to listeners
@@ -419,7 +419,7 @@ func (a *BatchEngineAdapter) finishIteration(iter *cudabatch.ScheduledIteration,
 				canceled = append(canceled, seqID)
 				if done := a.doneChans[seqID]; done != nil {
 					select {
-					case done <- fmt.Errorf("cudasrv: decode token: %w", decodeErr):
+					case done <- fmt.Errorf("cudaserver: decode token: %w", decodeErr):
 					default:
 					}
 				}
@@ -433,7 +433,7 @@ func (a *BatchEngineAdapter) finishIteration(iter *cudabatch.ScheduledIteration,
 				canceled = append(canceled, seqID)
 				if done := a.doneChans[seqID]; done != nil {
 					select {
-					case done <- fmt.Errorf("cudasrv: output consumer too slow"):
+					case done <- fmt.Errorf("cudaserver: output consumer too slow"):
 					default:
 					}
 				}
@@ -457,7 +457,7 @@ func (a *BatchEngineAdapter) finishIteration(iter *cudabatch.ScheduledIteration,
 		}
 	}
 	if execErr != nil {
-		return true, fmt.Errorf("cudasrv: execute forward: %w", execErr)
+		return true, fmt.Errorf("cudaserver: execute forward: %w", execErr)
 	}
 	return true, nil
 }
