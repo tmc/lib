@@ -4,9 +4,11 @@ package corun_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,6 +67,23 @@ func verifyStream(t *testing.T, g driver.GreenCtx, s *cuda.Stream, total, limit 
 	return spread
 }
 
+// A countingDecoder counts the decode steps that completed and when the
+// last one started, so a hung run can say where it stopped.
+type countingDecoder struct {
+	d       corun.Decoder
+	done    atomic.Int64
+	started atomic.Int64 // unix nanoseconds
+}
+
+func (c *countingDecoder) StepDecode(ctx context.Context, tok int32, pos int) (int32, error) {
+	c.started.Store(time.Now().UnixNano())
+	out, err := c.d.StepDecode(ctx, tok, pos)
+	if err == nil {
+		c.done.Add(1)
+	}
+	return out, err
+}
+
 // TestNativeCorun co-runs a Llama 3.2 1B decode step, with benchmark
 // weights, beside cudamega's background tile on a green context of about
 // CORUN_BG_FRACTION_PCT percent (default 17) of the SMs. The foreground
@@ -91,6 +110,13 @@ func verifyStream(t *testing.T, g driver.GreenCtx, s *cuda.Stream, total, limit 
 // so every one is late and attainment is 0; once the tile leaves, the
 // rest of a step takes no longer than an alone step; and the median alone
 // step of the same blocks stays under the deadline.
+//
+// Before the partitioned arms the foreground's green stream runs
+// cudagreen's SM probe unless CORUN_PROBE_FOREGROUND=0. Each arm has its
+// own deadline, CORUN_ARM_TIMEOUT_MIN minutes (default 5). An arm that
+// outlives it leaves the process with status 3 and the count of completed
+// steps, without freeing anything, since a stuck device would block every
+// free.
 //
 // Each arm's block length must have a block time measured on the device
 // (see cudamega.LookupBlockTime); cudamega.OpenGreenTile refuses others.
@@ -210,8 +236,12 @@ func TestNativeCorun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			spread := verifyStream(t, parts.GreenCtx(fgPart), s, total, sms)
-			t.Logf("device: foreground stream ran the SM probe's %d blocks on %d SMs, partition holds %d", spread.Blocks, len(spread.SMs), spread.Limit)
+			if os.Getenv("CORUN_PROBE_FOREGROUND") == "0" {
+				t.Logf("device: foreground stream not probed (CORUN_PROBE_FOREGROUND=0)")
+			} else {
+				spread := verifyStream(t, parts.GreenCtx(fgPart), s, total, sms)
+				t.Logf("device: foreground stream ran the SM probe's %d blocks on %d SMs, partition holds %d", spread.Blocks, len(spread.SMs), spread.Limit)
+			}
 			defer s.Close()
 			opts = append(opts, cudalayer.WithDecodeStream(s, sms))
 		}
@@ -234,10 +264,11 @@ func TestNativeCorun(t *testing.T) {
 			}
 			sp := tile.Spread()
 			t.Logf("device: tile stream ran the SM probe's %d blocks on %d SMs, partition holds %d", sp.Blocks, len(sp.SMs), sp.Limit)
+			dec := &countingDecoder{d: runner}
 			gpu := corun.GPU{
 				Name:       arch + "/" + mode + "/" + arm.name,
 				L2Bytes:    int64(l2),
-				Foreground: &corun.DecodeForeground{Decoder: runner, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
+				Foreground: &corun.DecodeForeground{Decoder: dec, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
 				Background: tile.Background(1<<20, 200*time.Millisecond),
 				YieldBound: tile.BlockTime().Time,
 			}
@@ -245,7 +276,18 @@ func TestNativeCorun(t *testing.T) {
 			if mode == "shared" {
 				plan.Patience, plan.Unit = 3, time.Microsecond
 			}
-			r, err := corun.Run(ctx, plan, gpu)
+			armCtx, armCancel := context.WithTimeout(ctx, time.Duration(envInt(t, "CORUN_ARM_TIMEOUT_MIN", 5))*time.Minute)
+			t.Logf("%s/%s: starting", mode, arm.name)
+			r, err := corun.Run(armCtx, plan, gpu)
+			armCancel()
+			if armCtx.Err() != nil && ctx.Err() == nil {
+				// A step outlived the arm's deadline: the device is most
+				// likely stuck, and freeing the tile would wait on it
+				// forever, so leave without cleaning up.
+				fmt.Fprintf(os.Stderr, "%s/%s: hung after %d completed steps, last step started %v ago: %v\n",
+					mode, arm.name, dec.done.Load(), time.Since(time.Unix(0, dec.started.Load())), err)
+				os.Exit(3)
+			}
 			tile.Close()
 			if err != nil {
 				runner.Close()

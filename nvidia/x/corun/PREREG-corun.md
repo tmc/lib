@@ -91,3 +91,35 @@ Run 9 is pending, at b672c1d96, the first tip that checks both partitions
 with cudagreen's SM probe. It tests b672c1d96 itself, before the
 block-time table moved to cudamega. GB10 went unreachable before run 9
 got the lock. A short rerun at the tip after the move follows run 9.
+
+## Run 9 and amendment 3, 2026-11-11
+
+Run 9 at b672c1d96 got the lock at 09:04. The SM probe held: the tile
+stream ran 192 blocks on 8 of 8 SMs, and the foreground green stream ran
+192 blocks on 24 of 24. Both shared arms passed every assertion again:
+48 of 48 late, 16 cut, 0 resident, tail p50 14.6 and 14.7 ms against an
+alone p99 of 17.4 and 17.5 ms.
+
+The partitioned arm hung. Run returned only at the test's 40-minute
+context deadline, and GreenTile.Close then blocked in cuMemFree until the
+60-minute test timeout. So the device was stuck, most likely in the
+decode megakernel's unbounded grid barrier (mega_grid_sync spins with no
+bound). The new step in this run is the SM probe on the foreground's
+green stream before the runner is built. Runs 5, 7 and 8 had no probe
+and passed.
+
+Hypotheses, preregistered before any rerun:
+
+- H1: the foreground probe causes the hang. Prediction: with
+  CORUN_FOREGROUND=partitioned, 4 runs with the probe and 4 without,
+  alternating ABAB. At least 3 of 4 probe runs hang and 0 of 4 runs
+  without the probe hang.
+- H2: the partitioned decode hangs now and then, independent of the
+  probe, at about 1 in 4. Prediction: hangs in both arms, with no
+  difference.
+
+Each arm now has a 5-minute deadline, and a hang reports how many steps
+completed. A hang at 0 completed steps points at the first launch on the
+partition; a hang after many steps points at a race. If neither run set
+hangs, run 9 stays unexplained and is reported as one hang in 4 partitioned
+runs since 51ab031d3.
