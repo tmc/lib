@@ -129,11 +129,11 @@ func TestParallel3DTMPAndCPFusionAndBarriers(t *testing.T) {
 		if bar.Scope != ".sys" {
 			t.Errorf("barrier %d Scope = %q, want .sys", bar.BarrierID, bar.Scope)
 		}
-		if !strings.Contains(bar.ReleasePTX, "st.release.sys.global.u32") {
-			t.Errorf("barrier %d ReleasePTX missing st.release.sys.global.u32: %q", bar.BarrierID, bar.ReleasePTX)
+		if !strings.Contains(bar.ReleasePTX, "st.release.sys.global.u64") {
+			t.Errorf("barrier %d ReleasePTX missing st.release.sys.global.u64: %q", bar.BarrierID, bar.ReleasePTX)
 		}
-		if !strings.Contains(bar.AcquireWaitPTX, "ld.acquire.sys.global.u32") {
-			t.Errorf("barrier %d AcquireWaitPTX missing ld.acquire.sys.global.u32: %q", bar.BarrierID, bar.AcquireWaitPTX)
+		if !strings.Contains(bar.AcquireWaitPTX, "ld.acquire.sys.global.u64") {
+			t.Errorf("barrier %d AcquireWaitPTX missing ld.acquire.sys.global.u64: %q", bar.BarrierID, bar.AcquireWaitPTX)
 		}
 		if bar.FromPPStage == bar.ToPPStage {
 			t.Errorf("barrier %d should cross distinct PP stages, got %d -> %d",
@@ -141,8 +141,8 @@ func TestParallel3DTMPAndCPFusionAndBarriers(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(sched.SysBarrierPreludeCUDA, "st.release.sys.global.u32") ||
-		!strings.Contains(sched.SysBarrierPreludeCUDA, "ld.acquire.sys.global.u32") {
+	if !strings.Contains(sched.SysBarrierPreludeCUDA, "st.release.sys.global.u64") ||
+		!strings.Contains(sched.SysBarrierPreludeCUDA, "eg_wait_ge<true>(ready_flag") {
 		t.Errorf("SysBarrierPreludeCUDA missing .sys PTX primitives:\n%s", sched.SysBarrierPreludeCUDA)
 	}
 }

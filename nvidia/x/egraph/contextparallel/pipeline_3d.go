@@ -11,6 +11,8 @@ import (
 	"math"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/stepwait"
 )
 
 // Parallel3DSpec configures a 3D Pipeline + Tensor + Context Parallel
@@ -73,8 +75,8 @@ type P2PReadyBarrier struct {
 	FromPPStage    int
 	ToPPStage      int
 	Scope          string // ".sys"
-	ReleasePTX     string // e.g. st.release.sys.global.u32 [ready_flag], epoch;
-	AcquireWaitPTX string // e.g. ld.acquire.sys.global.u32 %r, [ready_flag];
+	ReleasePTX     string // e.g. st.release.sys.global.u64 [ready_flag], epoch;
+	AcquireWaitPTX string // e.g. ld.acquire.sys.global.u64 %rd, [ready_flag];
 	ReadyAtUs      float64
 }
 
@@ -338,8 +340,8 @@ func compileScheduleMode(spec Parallel3DSpec, zbv bool) (*Parallel3DSchedule, er
 					FromPPStage:    stage,
 					ToPPStage:      nextStage,
 					Scope:          ".sys",
-					ReleasePTX:     fmt.Sprintf("fence.acq_rel.sys; st.release.sys.global.u32 [p2p_fwd_ready+%d], %du;", bid*4, epoch),
-					AcquireWaitPTX: fmt.Sprintf("ld.acquire.sys.global.u32 %%r_epoch, [p2p_fwd_ready+%d];", bid*4),
+					ReleasePTX:     fmt.Sprintf("fence.acq_rel.sys; st.release.sys.global.u64 [p2p_fwd_ready+%d], %d;", bid*8, epoch),
+					AcquireWaitPTX: fmt.Sprintf("ld.acquire.sys.global.u64 %%rd_epoch, [p2p_fwd_ready+%d];", bid*8),
 					ReadyAtUs:      end + spec.P2PLatencyUs,
 				})
 			}
@@ -364,8 +366,8 @@ func compileScheduleMode(spec Parallel3DSpec, zbv bool) (*Parallel3DSchedule, er
 					FromPPStage:    stage,
 					ToPPStage:      prevStage,
 					Scope:          ".sys",
-					ReleasePTX:     fmt.Sprintf("fence.acq_rel.sys; st.release.sys.global.u32 [p2p_bwd_ready+%d], %du;", bid*4, epoch),
-					AcquireWaitPTX: fmt.Sprintf("ld.acquire.sys.global.u32 %%r_epoch, [p2p_bwd_ready+%d];", bid*4),
+					ReleasePTX:     fmt.Sprintf("fence.acq_rel.sys; st.release.sys.global.u64 [p2p_bwd_ready+%d], %d;", bid*8, epoch),
+					AcquireWaitPTX: fmt.Sprintf("ld.acquire.sys.global.u64 %%rd_epoch, [p2p_bwd_ready+%d];", bid*8),
 					ReadyAtUs:      readyT,
 				})
 			}
@@ -579,30 +581,35 @@ func compileScheduleMode(spec Parallel3DSpec, zbv bool) (*Parallel3DSchedule, er
 	}, nil
 }
 
+// emit3DSysBarrierPrelude returns the device code of the P2P handoff:
+// [stepwait.Header], then eg_pp3d_p2p_signal_sys, which publishes an epoch
+// in a 64-bit ready flag, and eg_pp3d_p2p_wait_sys, which waits for one
+// until a deadline. The wait returns zero, or the cause it ended with,
+// which *abort then holds: one already there, or STEPDESC_ABORT_DEADLINE.
 func emit3DSysBarrierPrelude(spec Parallel3DSpec, kind string, numBarriers int) string {
 	var b strings.Builder
+	b.WriteString(stepwait.Header())
 	fmt.Fprintf(&b, `// ============================================================================
 // 3D Parallelism (%s) Persistent P2P .sys Handoff + Ring-CP + TP Multimem
 // PPStages=%d, TPDegree=%d, CPDegree=%d, NumMicroBatch=%d, P2PBarriers=%d
 // ============================================================================
-EG_DEV void eg_pp3d_p2p_signal_sys(uint32_t* __restrict__ ready_flag, uint32_t epoch) {
-#if defined(EG_HOST_EMU) || defined(EG_EMU)
-    __atomic_store_n(ready_flag, epoch, __ATOMIC_RELEASE);
+`, kind, spec.PPStages, spec.TPDegree, spec.CPDegree, spec.NumMicroBatch, numBarriers)
+	b.WriteString(`#ifndef EG_DEV
+#define EG_DEV static __device__ __forceinline__
+#endif
+
+EG_DEV void eg_pp3d_p2p_signal_sys(unsigned long long* __restrict__ ready_flag, unsigned long long epoch) {
+#if defined(CUDAHOSTEMU)
+    std::atomic_ref<unsigned long long>(*ready_flag).store(epoch, std::memory_order_release);
 #else
-    asm volatile("fence.acq_rel.sys;\n\tst.release.sys.global.u32 [%%0], %%1;" :: "l"(ready_flag), "r"(epoch) : "memory");
+    asm volatile("fence.acq_rel.sys;\n\tst.release.sys.global.u64 [%0], %1;" :: "l"(ready_flag), "l"(epoch) : "memory");
 #endif
 }
 
-EG_DEV void eg_pp3d_p2p_wait_sys(const uint32_t* __restrict__ ready_flag, uint32_t want_epoch) {
-#if defined(EG_HOST_EMU) || defined(EG_EMU)
-    while (__atomic_load_n(ready_flag, __ATOMIC_ACQUIRE) < want_epoch) {}
-#else
-    uint32_t got = 0;
-    do {
-        asm volatile("ld.acquire.sys.global.u32 %%0, [%%1];" : "=r"(got) : "l"(ready_flag) : "memory");
-    } while (got < want_epoch);
-#endif
+EG_DEV unsigned eg_pp3d_p2p_wait_sys(const unsigned long long* __restrict__ ready_flag, unsigned long long want_epoch,
+                                     unsigned long long deadline_ns, unsigned* abort) {
+    return eg_wait_ge<true>(ready_flag, want_epoch, deadline_ns, abort, 0ull);
 }
-`, kind, spec.PPStages, spec.TPDegree, spec.CPDegree, spec.NumMicroBatch, numBarriers)
+`)
 	return b.String()
 }
