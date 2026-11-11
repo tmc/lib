@@ -190,3 +190,41 @@ func ExampleInsertPTXMetadataSection() {
 	// 	.metadata 1 { "rmsnorm", .b32 1, .metadata_label "iket_stage_1" }
 	// }
 }
+
+func ExampleDAG_CriticalPath() {
+	dag, err := iket.NewDAG("gemm_diamond")
+	if err != nil {
+		panic(err)
+	}
+	_ = dag.AddEdge("prologue", "tma_load", "", "")
+	_ = dag.AddEdge("prologue", "scale_load", "", "")
+	_ = dag.AddEdge("tma_load", "epilogue", "", "")
+	_ = dag.AddEdge("scale_load", "epilogue", "", "")
+
+	tr := &cudaprofile.Trace{
+		Config: cudaprofile.Config{Rings: 1, Capacity: 4},
+		Events: []cudaprofile.Event{
+			{Start: 1000, End: 1100, Block: 0, Warp: 0, ID: 1},
+			{Start: 1100, End: 1600, Block: 0, Warp: 0, ID: 2},
+			{Start: 1100, End: 1250, Block: 0, Warp: 1, ID: 3},
+			{Start: 1600, End: 1800, Block: 0, Warp: 1, ID: 4},
+		},
+	}
+	it, err := iket.FromSpanTrace(tr, "gemm_kernel", [3]int{1, 1, 1}, [3]int{64, 1, 1}, map[uint16]string{
+		1: "prologue",
+		2: "tma_load",
+		3: "scale_load",
+		4: "epilogue",
+	})
+	if err != nil {
+		panic(err)
+	}
+	rep, err := dag.CriticalPath(it)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("makespan=%d bottleneck=%s chain=%v scale_slack=%d\n",
+		rep.MakespanNs, rep.BottleneckRegion, rep.CriticalChain, rep.Nodes[2].SlackNs)
+	// Output:
+	// makespan=800 bottleneck=tma_load chain=[prologue tma_load epilogue] scale_slack=350
+}
