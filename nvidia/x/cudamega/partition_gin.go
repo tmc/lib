@@ -517,7 +517,7 @@ const (
 	ginServeTag       = 0x53000000 // "S": serve payload tag
 	ginStageOffset    = 2048
 	ginReceiveWords   = 128
-	ginTimeoutCounter = 8 // index in the worker's counters array
+	ginTimeoutCounter = 13 // index in the worker's counters array; 8 is the yield word
 )
 
 // ginNCCLDeviceHeader includes [nccldev.HeaderName] (the NCCL device API
