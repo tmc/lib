@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"strings"
@@ -429,5 +430,36 @@ func TestDeltaAdviseBaselineTermsPartitionWindow(t *testing.T) {
 	if tol := int64(4 * 100 * max(1, targetRun.DecodeStep.Steps)); abs64(sum-window) > tol {
 		t.Errorf("kernel %d + memcpy %d + memset %d + idle %d = %d ns, want window %d ns (within %d)",
 			b.TermDelta("kernel"), b.TermDelta("memcpy"), b.TermDelta("memset"), b.TermDelta("idle"), sum, window, tol)
+	}
+}
+
+func TestAdviseBasePrefillPerToken(t *testing.T) {
+	// The c16 fixtures' prefills are within 2x of each other but differ:
+	// sglang 456 tokens, ours 384.
+	baseRun, targetRun, rules := analyzeFixturePair(t, "sglang-c16", "ours-c16")
+	bGrid, tGrid := baseRun.Prefill.TokenGrid, targetRun.Prefill.TokenGrid
+	if bGrid == tGrid || max(bGrid, tGrid) > 2*min(bGrid, tGrid) {
+		t.Fatalf("prefill token grids %d, %d: want unequal and within 2x", bGrid, tGrid)
+	}
+	report := &advise.Report{}
+	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+
+	var n int
+	for _, item := range report.Items {
+		if item.Rule != "op-prefill-base" {
+			continue
+		}
+		n++
+		op, _, _ := strings.Cut(item.Finding, " ")
+		want := targetRun.Prefill.Ops[op] - baseRun.Prefill.Ops[op]*float64(tGrid)/float64(bGrid)
+		if prefix := fmt.Sprintf("%s %+.3f ms/step (prefill)", op, want); !strings.HasPrefix(item.Finding, prefix) {
+			t.Errorf("finding %q, want prefix %q: baseline scaled per token from %d to %d tokens", item.Finding, prefix, bGrid, tGrid)
+		}
+		if !strings.Contains(item.Finding, fmt.Sprintf("at %d tokens, scaled per token to the target's %d", bGrid, tGrid)) {
+			t.Errorf("finding %q does not say the baseline was scaled", item.Finding)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no prefill op findings; the test checks nothing")
 	}
 }

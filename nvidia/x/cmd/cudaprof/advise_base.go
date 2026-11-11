@@ -262,23 +262,29 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 		deltaItems = append(deltaItems, buildIdleDeltaFinding(baseRun, targetRun, idleTarget, idleBase, idleDelta))
 	}
 
-	// Synthesize prefill per-step delta findings when comparable prefill steps exist.
+	// Synthesize prefill per-step delta findings when comparable prefill
+	// steps exist. Prefills of different token counts are compared per
+	// token: the baseline's time is scaled to the target's token count.
 	if baseRun.Prefill != nil && targetRun.Prefill != nil {
-		minGrid := min(baseRun.Prefill.TokenGrid, targetRun.Prefill.TokenGrid)
-		maxGrid := max(baseRun.Prefill.TokenGrid, targetRun.Prefill.TokenGrid)
-		if minGrid > 0 && maxGrid <= minGrid*2 {
+		bGrid, tGrid := baseRun.Prefill.TokenGrid, targetRun.Prefill.TokenGrid
+		if minGrid := min(bGrid, tGrid); minGrid > 0 && max(bGrid, tGrid) <= minGrid*2 {
+			scale := float64(tGrid) / float64(bGrid)
 			prefillSteps := max(1, targetRun.Prefill.PrefillsInWindow)
 			for op, tMS := range targetRun.Prefill.Ops {
 				if op == "other" {
 					continue
 				}
-				bMS := baseRun.Prefill.Ops[op]
+				bMS := baseRun.Prefill.Ops[op] * scale
 				dMS := tMS - bMS
 				if dMS < 0.10 {
 					continue
 				}
 				item := buildOpDeltaFinding(op, "prefill", tMS, bMS, dMS, targetRun.Prefill.MS, prefillSteps,
 					baseRun.prefillOpKernelDetails[op], targetRun.prefillOpKernelDetails[op])
+				if bGrid != tGrid {
+					item.Finding += fmt.Sprintf(" (baseline %.3f ms at %d tokens, scaled per token to the target's %d)",
+						baseRun.Prefill.Ops[op], bGrid, tGrid)
+				}
 				deltaItems = append(deltaItems, item)
 			}
 		}
