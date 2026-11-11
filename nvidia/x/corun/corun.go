@@ -46,6 +46,11 @@ type GPU struct {
 	L2Bytes    int64 // the device's L2 cache size
 	Foreground Foreground
 	Background Background
+
+	// YieldBound, if set, is the longest a foreground step waits for the
+	// background to leave an SM once asked, such as one background block
+	// as [LookupBlockTime] records it. Run only reports it.
+	YieldBound time.Duration
 }
 
 // A Plan says how [Run] schedules and judges a co-run.
@@ -175,6 +180,9 @@ type GPUReport struct {
 	Resident  int
 	Tail      Stats
 
+	// YieldBound is [GPU.YieldBound].
+	YieldBound time.Duration
+
 	// Verdict judges the per-segment median step times with
 	// [pairedtiming.Judge]: alone is the baseline, together the
 	// candidate.
@@ -194,6 +202,9 @@ func (r GPUReport) String() string {
 		fmt.Fprintf(&b, "  deadline   %.4g: %d of %d together steps late, %d segments cut, %d ended with the background resident\n",
 			r.Deadline, r.Late, r.Together.N, r.Cut, r.Resident)
 		fmt.Fprintf(&b, "  tail       p50 %.4g p99 %.4g (%d late steps, from the background leaving)\n", r.Tail.P50, r.Tail.P99, r.Tail.N)
+	}
+	if r.YieldBound > 0 {
+		fmt.Fprintf(&b, "  yield      at most %v, one measured background block\n", r.YieldBound)
 	}
 	fmt.Fprintf(&b, "  verdict    %v", r.Verdict.Outcome)
 	if r.Verdict.Reason != "" {
@@ -482,6 +493,7 @@ func report(g GPU, r *gpuRun, alone []float64, p Plan) (GPUReport, error) {
 		Deadline:    r.deadline,
 		Cut:         r.cut,
 		Tail:        statsOf(r.tail),
+		YieldBound:  g.YieldBound,
 	}
 	if r.deadline > 0 {
 		gr.Resident = len(r.together)
