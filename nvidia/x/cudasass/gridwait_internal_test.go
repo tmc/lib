@@ -51,13 +51,13 @@ func checkControl(listing string, m Mnemonics) error {
 // TestMnemonicControls checks every table entry against its recorded
 // control, and requires a table entry for every recorded control.
 func TestMnemonicControls(t *testing.T) {
-	files, err := filepath.Glob("testdata/mnemonics/probe.*.sass")
+	files, err := filepath.Glob("testdata/mnemonics/*.sass")
 	if err != nil {
 		t.Fatal(err)
 	}
 	recorded := map[Arch]bool{}
 	for _, f := range files {
-		arch := Arch(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "probe."), ".sass"))
+		arch := Arch(strings.TrimSuffix(filepath.Base(f), ".sass"))
 		recorded[arch] = true
 		m, ok := mnemonics[arch]
 		if !ok {
@@ -80,7 +80,10 @@ func TestMnemonicControls(t *testing.T) {
 			t.Errorf("MnemonicsFor(%s): %v", arch, err)
 		}
 	}
-	for _, arch := range []Arch{"sm_90", "sm_100a", "sm_120a", SM121a} {
+	if len(recorded) == 0 {
+		t.Error("no mnemonic controls recorded")
+	}
+	for _, arch := range []Arch{"sm_80", "sm_90", "sm_100a", "sm_103a", "sm_120a", SM121a} {
 		if _, err := MnemonicsFor(arch); recorded[arch] != (err == nil) {
 			t.Errorf("MnemonicsFor(%s): err = %v with a control recorded: %v", arch, err, recorded[arch])
 		}

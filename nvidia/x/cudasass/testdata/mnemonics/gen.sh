@@ -1,27 +1,31 @@
 #!/bin/sh
-# Records the mnemonic table's controls: probe.cu compiled for each
-# architecture, disassembled by nvdisasm. Compiling needs CUDA on Linux,
-# not a GPU. Set CUDA to the toolkit prefix:
+# Records the mnemonic table's controls: probe.cu compiled to PTX by nvcc,
+# assembled by ptxas and disassembled by nvdisasm, for each architecture,
+# inside the pinned CUDA image below. Nothing is launched, so no GPU is
+# needed; only docker.
 #
-#	CUDA=/usr/local/cuda-13.5 ./gen.sh
+#	go generate ./x/cudasass	# from nvidia/, or run this script directly
 #
-# The .sass files are byte-exact nvdisasm output; do not edit them. After
-# recording, add each architecture's spellings, as the listing shows them,
-# to the mnemonics table in ../../gridwait.go, add testdata/mnemonics/*.sass
-# to sassSeeds and tool-versions.txt to the exclusions in
-# ../../parse_fuzz_test.go, and run go test -run 'TestMnemonic|Seed'.
+# The .ptx and .sass files are byte-exact toolkit output; do not edit them.
+# tool-versions.txt records the image and the toolkit. After recording an
+# architecture for the first time, add its spellings, as its .sass shows
+# them, to the mnemonics table in ../../gridwait.go.
 set -e
-: "${CUDA:=/usr/local/cuda}"
+IMAGE=nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2
+: "${PLATFORM:=linux/arm64}"
 : "${ARCHS:=sm_90 sm_100a sm_120a sm_121a}"
 SRC=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "$HOME/tmp"
-BUILD=$(mktemp -d "$HOME/tmp/cudasass-mnemonics.XXXXXX")
-trap 'rm -rf "$BUILD"' EXIT HUP INT TERM
+docker run --rm --platform "$PLATFORM" --network none --user "$(id -u):$(id -g)" \
+	-v "$SRC:/m" -w /m -e ARCHS="$ARCHS" "$IMAGE" sh -ec '
 for arch in $ARCHS; do
-	"$CUDA/bin/nvcc" -cubin -arch="$arch" -o "$BUILD/probe.$arch.cubin" "$SRC/probe.cu"
-	"$CUDA/bin/nvdisasm" -c "$BUILD/probe.$arch.cubin" > "$SRC/probe.$arch.sass"
+	nvcc -ptx -arch="$arch" -o "$arch.ptx" probe.cu
+	ptxas -arch="$arch" -o "/tmp/$arch.cubin" "$arch.ptx"
+	nvdisasm -c "/tmp/$arch.cubin" > "$arch.sass"
 done
 {
-	"$CUDA/bin/nvcc" --version | tail -2
-	"$CUDA/bin/nvdisasm" --version | tail -1
-} > "$SRC/tool-versions.txt"
+	echo "nvcc: $(nvcc --version | grep release)"
+	echo "ptxas: $(ptxas --version | grep release)"
+	echo "nvdisasm: $(nvdisasm --version | grep release)"
+} > tool-versions.txt
+'
+echo "image $IMAGE $PLATFORM" >> "$SRC/tool-versions.txt"

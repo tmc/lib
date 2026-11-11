@@ -1,5 +1,7 @@
 package cudasass
 
+//go:generate sh testdata/mnemonics/gen.sh
+
 import (
 	"cmp"
 	"errors"
@@ -23,6 +25,7 @@ import (
 // A Mnemonics built by hand has had no such check.
 type Mnemonics struct {
 	Arch    Arch
+	Toolkit string // the CUDA toolkit whose ptxas the control was compiled with
 	Wait    string // griddepcontrol.wait
 	Trigger string // griddepcontrol.launch_dependents
 	NCLoad  string // ld.global.nc, a non-coherent global load
@@ -30,14 +33,19 @@ type Mnemonics struct {
 
 // mnemonics holds, for each architecture, the spellings its control kernel
 // showed: testdata/mnemonics/probe.cu compiled for that architecture by
-// testdata/mnemonics/gen.sh. TestMnemonicControls fails an entry without
-// its recorded control, and a recorded control without its entry.
+// testdata/mnemonics/gen.sh, in the CUDA image that script pins.
+// TestMnemonicControls fails an entry without its recorded control, and a
+// recorded control without its entry.
 //
-// No control has been recorded yet, so every architecture is refused. The
-// sm_121a spellings ACQBULK and PREEXIT were reported from ptxas 13.5
-// listings but not kept, and a spelling no listing shows is the vacuous
-// pattern this table exists to prevent.
-var mnemonics = map[Arch]Mnemonics{}
+// The spellings are a property of the toolkit as well as the architecture:
+// these are ptxas 13.5's, which spells griddepcontrol.wait ACQBULK even on
+// sm_90. An architecture with no recorded control is refused.
+var mnemonics = map[Arch]Mnemonics{
+	"sm_90":   {Arch: "sm_90", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
+	"sm_100a": {Arch: "sm_100a", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
+	"sm_120a": {Arch: "sm_120a", Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
+	SM121a:    {Arch: SM121a, Toolkit: "13.5", Wait: "ACQBULK", Trigger: "PREEXIT", NCLoad: "LDG.E.CONSTANT"},
+}
 
 // MnemonicsFor returns the spellings ptxas uses on arch. It returns an
 // error if no control kernel compiled for arch has been recorded.

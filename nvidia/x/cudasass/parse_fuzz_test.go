@@ -14,7 +14,7 @@ import (
 )
 
 // sassSeeds are the nvdisasm listings Parse is fuzzed from.
-var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass"}
+var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass", "testdata/mnemonics/*.sass"}
 
 // cubinSeeds are the hex-encoded CUDA ELF images ReadToolchains is fuzzed from.
 var cubinSeeds = []string{"testdata/*.cubin.hex", "testdata/roundtrip/*.cubin.hex"}
@@ -241,6 +241,11 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/roundtrip/sm121a-roundtrip.bbcfg.dot": "seed of FuzzDOTGraphs in dot_test.go",
 		"testdata/mnemonics/probe.cu":                   "CUDA source of the mnemonic controls, not a disassembly",
 		"testdata/mnemonics/gen.sh":                     "records the mnemonic controls",
+		"testdata/mnemonics/tool-versions.txt":          "toolkit and image that recorded the mnemonic controls",
+		"testdata/mnemonics/sm_90.ptx":                  "PTX the sm_90 mnemonic control was assembled from",
+		"testdata/mnemonics/sm_100a.ptx":                "PTX the sm_100a mnemonic control was assembled from",
+		"testdata/mnemonics/sm_120a.ptx":                "PTX the sm_120a mnemonic control was assembled from",
+		"testdata/mnemonics/sm_121a.ptx":                "PTX the sm_121a mnemonic control was assembled from",
 	}
 	for k, v := range excluded {
 		delete(excluded, k)

@@ -151,3 +151,13 @@ the GB10 host on 2026-11-09 (gen-tcgen05.sh in that directory). It records
 the spellings ptxas uses for cta_group::2: UTCHMMA.2CTA, UTCOMMA.2CTA,
 UTCCP.T.S.2CTA.4x32dp128bit and UTCBAR.2CTA.MULTICAST, with tensor memory
 operands written tmem[URn] and operand A first.
+
+# Mnemonic controls
+
+mnemonics/<arch>.ptx and mnemonics/<arch>.sass are nvcc, ptxas and nvdisasm
+13.5 output for mnemonics/probe.cu, compiled for sm_90, sm_100a, sm_120a and
+sm_121a, made by mnemonics/gen.sh (`go generate`). That script runs the
+toolkit in the CUDA image whose digest it pins; nothing is launched.
+mnemonics/tool-versions.txt records the toolkit and the image. The listings
+are the controls for the spellings in gridwait.go's mnemonics table, and two
+runs of the script produce identical files.
