@@ -22,7 +22,8 @@ type SOLCandidate struct {
 	Graph *cudatensor.CanonicalGraph
 }
 
-// SOLCostFunc returns the intended Fused SOL duration for one whole candidate.
+// SOLCostFunc returns a finite, nonnegative Fused SOL duration in seconds
+// for one whole candidate.
 type SOLCostFunc func(SOLCandidate) (float64, error)
 
 // SOLCost creates a whole-candidate scorer using cudatensor's Fused bound.
@@ -59,6 +60,7 @@ type RankedSOLCandidate struct {
 
 // RankSOLCandidates orders already-extracted candidates by ascending Fused
 // SOL duration. Stable sorting preserves caller order when costs are equal.
+// A scorer error or a nonfinite or negative duration rejects the ranking.
 func RankSOLCandidates(candidates []SOLCandidate, score SOLCostFunc) ([]RankedSOLCandidate, error) {
 	if score == nil {
 		return nil, errors.New("egraph: nil SOL scorer")
@@ -68,6 +70,9 @@ func RankSOLCandidates(candidates []SOLCandidate, score SOLCostFunc) ([]RankedSO
 		cost, err := score(candidate)
 		if err != nil {
 			return nil, err
+		}
+		if math.IsNaN(cost) || math.IsInf(cost, 0) || cost < 0 {
+			return nil, fmt.Errorf("egraph: candidate %d %q has invalid SOL cost %g seconds", i, candidate.Name, cost)
 		}
 		ranked[i] = RankedSOLCandidate{Candidate: candidate, Cost: cost}
 	}
