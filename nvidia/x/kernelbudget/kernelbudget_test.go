@@ -203,9 +203,8 @@ func kernelFile(name string) bool {
 // areaOf). It is a ratchet: covering a gap lowers an area's count, and a
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
-	"examples/llama-infer": 1,
-	"nvidia/x/nvl72":       2,
-	"nvidia/x/tcgen05":     2,
+	"nvidia/x/nvl72":   2,
+	"nvidia/x/tcgen05": 2,
 }
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)

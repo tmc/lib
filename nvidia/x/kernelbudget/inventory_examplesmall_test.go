@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cudakv"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // The smaller programs of the examples module: examples/llama-infer (not
@@ -96,6 +97,102 @@ func exFP8Source() (string, error) {
 		return "", err
 	}
 	return h + k, nil
+}
+
+// exLlamaPackage holds the package-level constants of exLlama's non-test
+// Go files for GOOS=linux.
+var exLlamaPackage = &goPackage{dir: exLlama, goos: "linux"}
+
+// exMegakernelSource is serveMegakernelSource
+// (megakernel_decode_source.go:41): fmt.Sprintf of a format literal with
+// stepdesc constants as its arguments, then the constant
+// serveMegakernelBody. It reads the format and the names of the arguments
+// from the declaration and takes their values from stepdesc, so that a
+// change to either is a change to the source.
+func exMegakernelSource() (string, error) {
+	path := filepath.Join(root, exLlama, "megakernel_decode_source.go")
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return "", err
+	}
+	causes := map[string]any{
+		"AbortDeadline":  stepdesc.AbortDeadline,
+		"AbortBadLaunch": stepdesc.AbortBadLaunch,
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range g.Specs {
+			vs := spec.(*ast.ValueSpec)
+			if len(vs.Names) != 1 || vs.Names[0].Name != "serveMegakernelSource" || len(vs.Values) != 1 {
+				continue
+			}
+			bad := fmt.Errorf("%s: serveMegakernelSource is not fmt.Sprintf(format, stepdesc constants...) + serveMegakernelBody", path)
+			sum, ok := vs.Values[0].(*ast.BinaryExpr)
+			if !ok || sum.Op != token.ADD {
+				return "", bad
+			}
+			if id, ok := sum.Y.(*ast.Ident); !ok || id.Name != "serveMegakernelBody" {
+				return "", bad
+			}
+			call, ok := sum.X.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 || exprString(call.Fun) != "fmt.Sprintf" {
+				return "", bad
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return "", bad
+			}
+			format, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return "", err
+			}
+			var args []any
+			for _, a := range call.Args[1:] {
+				sel, ok := a.(*ast.SelectorExpr)
+				if !ok || exprString(sel.X) != "stepdesc" {
+					return "", bad
+				}
+				v, ok := causes[sel.Sel.Name]
+				if !ok {
+					return "", fmt.Errorf("%s: serveMegakernelSource formats stepdesc.%s, which the unit does not know", path, sel.Sel.Name)
+				}
+				args = append(args, v)
+			}
+			body, err := exConst(exLlama, "serveMegakernelBody")()
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf(format, args...) + body, nil
+		}
+	}
+	return "", fmt.Errorf("%s: no var serveMegakernelSource", path)
+}
+
+// exMegakernelExceptions are the serve megakernel's frame and spills.
+// __launch_bounds__(256, 3) (megakernel_decode_source.go:745) caps it at
+// 65536/(256*3) rounded down to 80 registers, and ptxas uses all 80 on every
+// target. The SASS's STL and LDL are of [R1+imm], live values spilled
+// across the 16 inlined row-count instantiations, except one runtime
+// index: the sincosf of the RoPE store (megakernel_decode_source.go:589),
+// whose Payne-Hanek slow path reads its reduction words back at
+// [Rn+0x10..0x18] next to the 2/pi constant 0x3bf921fb54442d19. The same
+// source with __launch_bounds__(256, 1) uses 251, 186 and 188 registers
+// on sm_90a, sm_100a and sm_121a, spills nothing and keeps a 32-byte
+// frame, that table.
+func exMegakernelExceptions() map[string]exception {
+	why := "register cap: __launch_bounds__(256, 3) caps it at 80 registers, all used; STL/LDL of [R1+imm] " +
+		"spill live values of the 16 inlined row-count instantiations, and 32 bytes of the frame are sincosf's " +
+		"Payne-Hanek reduction array, read back at a run-time index; with __launch_bounds__(256, 1) it spills nothing " +
+		"and keeps the 32-byte frame; known, not fixed in this lane"
+	const fn = "ServePersistentDecodeMegakernel"
+	return mergeExceptions(
+		exceptionsOn([]string{sm90a}, exception{frame: 576, stores: 4650, loads: 12692, why: why}, fn),
+		exceptionsOn([]string{sm100a}, exception{frame: 72, stores: 1216, loads: 2028, why: why}, fn),
+		exceptionsOn([]string{sm121a}, exception{frame: 96, stores: 1096, loads: 1800, why: why}, fn),
+	)
 }
 
 // exForwardKernels are forward.cu's entry points. WEIGHT_KERNELS
@@ -241,6 +338,23 @@ func exampleSmallUnits() []unit {
 		exServeUnit("ex-llama-infer/serve-iket-nosub", "LLAMA_SERVE_IKET=1", "SERVE_IKET_NO_SUBSTAGES=1"),
 		exServeUnit("ex-llama-infer/serve-pdl", "CUDAPROFILE_DISABLE=1", "SERVE_ENABLE_PDL=1"),
 		{
+			// newServeMegakernel, megakernel_decode_cuda.go:74, behind
+			// LLAMA_SERVE_MEGAKERNEL=1: nvrtcx.Compile with a name and
+			// the target, then one cooperative launch of
+			// serveMegaThreads threads and no dynamic shared memory
+			// (megakernel_decode_cuda.go:109). Its 16 row-count
+			// instantiations need more memory than the census image's
+			// VM has, so it is recorded natively (testdata/native_gen.sh).
+			name:   "ex-llama-infer/serve-megakernel",
+			archs:  allArchs,
+			flags:  std17,
+			source: exMegakernelSource,
+			kernels: []kernel{
+				{entry: "ServePersistentDecodeMegakernel", block: exLlamaPackage.int("serveMegaThreads"), launcher: exLlamaLaunch("megakernel_decode_cuda.go", "(*serveMegakernel).ops")},
+			},
+			exceptions: exMegakernelExceptions(),
+		},
+		{
 			// (*serveStep).enableIKETRing, serve_iket.go:879.
 			name:   "ex-llama-infer/serve-gemm-ts",
 			archs:  allArchs,
@@ -367,18 +481,11 @@ func exampleSmallUnits() []unit {
 	}
 }
 
-// exMegakernelGap is why the serve megakernel has no census record.
-const exMegakernelGap = "shipped behind LLAMA_SERVE_MEGAKERNEL=1 (newServeMegakernel, megakernel_decode_cuda.go:74; " +
-	"256 threads, no dynamic shared memory, cooperative), but nvcc is killed for memory (exit status 137) compiling its " +
-	"16 row-count instantiations in the census image's 2 GiB colima VM, with one job, on sm_90a, sm_100a and sm_121a. " +
-	"The source is fmt.Sprintf of the format at megakernel_decode_source.go:41 with stepdesc.AbortDeadline and " +
-	"stepdesc.AbortBadLaunch, then the constant serveMegakernelBody; unblock by recording in a VM with more memory"
-
 var exampleSmallSites = map[string]site{
 	exLlama + "/cudagraph_cuda.go":                       {n: 3, units: []string{"ex-llama-infer/decode-graph-pos"}},
 	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
 	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
-	exLlama + "/megakernel_decode_source.go":             {n: 1, gap: exMegakernelGap},
+	exLlama + "/megakernel_decode_source.go":             {n: 1, units: []string{"ex-llama-infer/serve-megakernel"}},
 	exLlama + "/serve.cu":                                {n: 13, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
 	exLlama + "/serve_fault.go":                          {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},
 	exLlama + "/serve_flight_delay.go":                   {n: 1, units: []string{"ex-llama-infer/flight-delay"}},
