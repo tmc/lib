@@ -156,3 +156,42 @@ func Example() {
 		t.Errorf("-stress ran a non-test check:\n%s", out)
 	}
 }
+
+// TestVetTags shows that a test which compiles only under a custom tag is
+// vetted under that tag, and that breaking it fails the check.
+func TestVetTags(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go vet")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/m\n\ngo 1.21\n")
+	write("p.go", "package m\n\nfunc F() int { return 1 }\n")
+	write("plain_test.go", "//go:build !slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestPlain(t *testing.T) {}\n")
+	write("slow_test.go", "//go:build slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) { _ = F() }\n")
+	write("refuse.go", "//go:build slow && fast\n\n//hostgate:refuse\n\npackage m\n\nvar _ = slowCannotUseFast\n")
+	write("plan9_test.go", "//go:build plan9 && slow\n\npackage m\n")
+	targets := []target{{"linux", "amd64"}}
+
+	res := runVetTags(dir, targets)
+	if !res.OK || res.Passed != 1 {
+		t.Fatalf("clean tree: %s %s\n%s", res.Status, res.Detail, res.Output)
+	}
+	for _, want := range []string{"2 tagged files in 1 tag builds", "1 files no target builds (not checked): plan9_test.go", "1 refusal files not built: refuse.go"} {
+		if !strings.Contains(res.Detail, want) {
+			t.Errorf("detail %q lacks %q", res.Detail, want)
+		}
+	}
+
+	// The mutant: the tagged test no longer compiles.
+	write("slow_test.go", "//go:build slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) { _ = G() }\n")
+	res = runVetTags(dir, targets)
+	if res.OK || res.Failed != 1 || !strings.Contains(res.Detail, "-tags=slow linux/amd64") || !strings.Contains(res.Output, "undefined: G") {
+		t.Fatalf("broken tagged test: %s %s\n%s", res.Status, res.Detail, res.Output)
+	}
+}

@@ -1,7 +1,10 @@
 // Command hostgate runs the host CI gate for the nvidia and examples modules.
 //
 // It checks formatting (gofmt -l), cross-platform vet (darwin/arm64,
-// linux/amd64, linux/arm64) for both modules, x/README.md inventory parity
+// linux/amd64, linux/arm64) for both modules, vet of the files that build
+// only with a custom tag (each under the smallest tag set and first of those
+// targets that selects it, with the tags read from the //go:build lines),
+// x/README.md inventory parity
 // (xinventory -check), root-package upstream provenance (TestUpstreamOutputs),
 // and go test ./... for both modules. Each check is reported individually with
 // explicit pass, skip, and fail counts so that skipped tests never read as
@@ -184,7 +187,7 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 		examplesPkgs = strings.Split(pkgOverride, ",")
 	}
 
-	targets := []struct{ goos, goarch string }{
+	targets := []target{
 		{"darwin", "arm64"},
 		{"linux", "amd64"},
 		{"linux", "arm64"},
@@ -209,6 +212,10 @@ func buildChecks(root, pkgOverride, testRun string) []namedCheck {
 				fn:   func() checkResult { return runGoVet(mod.dir, target.goos, target.goarch) },
 			})
 		}
+		checks = append(checks, namedCheck{
+			name: "vet-tags/" + mod.name,
+			fn:   func() checkResult { return runVetTags(mod.dir, targets) },
+		})
 	}
 
 	checks = append(checks,
