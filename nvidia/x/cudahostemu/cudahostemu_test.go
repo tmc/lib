@@ -9,7 +9,8 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func run(t *testing.T, p Program) map[string][]byte {
@@ -1261,8 +1262,7 @@ __global__ void k(unsigned long long* ready, int* out, int mode) {
 		t.Run(tt.name, func(t *testing.T) {
 			// With the backstop at 10 minutes, a failure within the test's
 			// deadline comes from deadlock detection.
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			res, err := Run(ctx, t.TempDir(), Program{
 				Source: src,
 				Launch: `setenv("EG_EMU_WAIT_TIMEOUT_MS", "600000", 1);
@@ -1277,7 +1277,7 @@ __global__ void k(unsigned long long* ready, int* out, int mode) {
 			}
 			if tt.want == "" {
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal(testdeadline.Err(ctx, err))
 				}
 				for i, v := range u32s(res["out"]) {
 					if v != 1 {
@@ -1287,7 +1287,7 @@ __global__ void k(unsigned long long* ready, int* out, int mode) {
 				return
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("err = %v, want %q", err, tt.want)
+				t.Fatalf("err = %v, want %q", testdeadline.Err(ctx, err), tt.want)
 			}
 		})
 	}
