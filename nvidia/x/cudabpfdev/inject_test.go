@@ -2,13 +2,13 @@ package cudabpfdev
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
@@ -215,11 +215,10 @@ func TestInjectionAssembler(t *testing.T) {
 	if err != nil {
 		t.Skipf("assembler qualification unavailable: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	version, err := cudatool.Run(ctx, tool, "", nil, "--version")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("tool=%s version=%s%s", version.Path, version.Stdout, version.Stderr)
 	s, policy, p, b := injectionFixture(t, injectionPTX)
@@ -239,7 +238,7 @@ func TestInjectionAssembler(t *testing.T) {
 	r, err := cudatool.Run(ctx, tool, "", nil, "-arch="+a.Target(), "-v", src, "-o", dst)
 	t.Logf("args=%v stdout=%s stderr=%s", r.Args, r.Stdout, r.Stderr)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	if data, err := os.ReadFile(dst); err != nil || len(data) == 0 {
 		t.Fatalf("missing CUBIN: %v", err)
@@ -283,11 +282,10 @@ func TestStubInjectionAssembler(t *testing.T) {
 	if err != nil {
 		t.Skipf("assembler qualification unavailable: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	version, err := cudatool.Run(ctx, tool, "", nil, "--version")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("tool=%s version=%s%s", version.Path, version.Stdout, version.Stderr)
 	for _, target := range []string{"sm_100a", "sm_121a"} {
@@ -317,7 +315,7 @@ func TestStubInjectionAssembler(t *testing.T) {
 				r, err := cudatool.Run(ctx, tool, "", nil, "-arch="+target, "-v", src, "-o", dst)
 				t.Logf("digest=%s args=%v stdout=%s stderr=%s", a.Digest(), r.Args, r.Stdout, r.Stderr)
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal(testdeadline.Err(ctx, err))
 				}
 				if data, err := os.ReadFile(dst); err != nil || len(data) == 0 {
 					t.Fatalf("missing CUBIN: %v", err)

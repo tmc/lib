@@ -2,7 +2,6 @@ package cudabpfdev
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -10,7 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
@@ -104,11 +104,10 @@ func TestPTXAssembler(t *testing.T) {
 	if err != nil {
 		t.Skipf("assembler qualification unavailable: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	v, err := cudatool.Run(ctx, tool, "", nil, "--version")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("tool=%s version=%s%s", v.Path, v.Stdout, v.Stderr)
 	p := program(Instruction{Op: Const, Dst: 1, Imm: 1}, Instruction{Op: Lane, Dst: 2}, Instruction{Op: Ballot, Dst: 3, A: 2}, Instruction{Op: Leader, Dst: 2, A: 2}, Instruction{Op: Move, Dst: 3, A: 1}, Instruction{Op: And, Dst: 3, A: 3, B: 1}, Instruction{Op: Add, Dst: 3, A: 3, B: 1}, Instruction{Op: JumpNonzero, A: 1, Target: 8}, Instruction{Op: MapAdd, B: 3}, Instruction{Op: Repeat, Target: 8, Imm: 2}, Instruction{Op: Exit, A: 2})
@@ -127,7 +126,7 @@ func TestPTXAssembler(t *testing.T) {
 			out, err := cudatool.Run(ctx, tool, "", nil, "-arch="+target, "-v", src, "-o", dst)
 			t.Logf("args=%v stdout=%s stderr=%s", out.Args, out.Stdout, out.Stderr)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(testdeadline.Err(ctx, err))
 			}
 			data, err := os.ReadFile(dst)
 			if err != nil || len(data) == 0 {
