@@ -1,0 +1,713 @@
+base=-1 rules=[] applied=[]
+// Stage s0: Fused RMSNorm (baseline_scalar_f32)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (baseline_scalar_f32)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k = 0; k < 1024; ++k) {
+        float a = s_norm[k]; // scalar shared broadcast
+        float u = a * W_up[tid * 1024 + k];
+        acc += (u / (1.0f + expf(-u)));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["vec4_ldg128" "warp_shfl_bfly" "swizzle_128b" "reg_tile_2x4" "launch_bounds_4cta" "fast_math_mufu" "cp_async_2stage" "l2_evict_last"] applied=["vec4_ldg128" "warp_shfl_bfly" "swizzle_128b" "reg_tile_2x4" "launch_bounds_4cta" "fast_math_mufu" "cp_async_2stage" "l2_evict_last"]
+// Stage s0: Fused RMSNorm (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency
+    for (int k4 = 0; k4 < 256; k4 += 2) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["bogus" "L2_EVICT_LAST" "l2_evict_last"] applied=["l2_evict_last"]
+// Stage s0: Fused RMSNorm (l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k = 0; k < 1024; ++k) {
+        float a = s_norm[k]; // scalar shared broadcast
+        float u = a * W_up[tid * 1024 + k];
+        acc += (u / (1.0f + expf(-u)));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["vec4_ldg128"] applied=["vec4_ldg128"]
+// Stage s0: Fused RMSNorm (vec4_ldg128)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = reinterpret_cast<const float4*>(x)[tid]; // 128-bit LDG.E.128 coalesced
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w);
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (vec4_ldg128)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4]; // uniform warp broadcast
+        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // LDG.E.128
+        acc += (a4.x*w4.x)/(1.0f+expf(-a4.x*w4.x)) + (a4.y*w4.y)/(1.0f+expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["warp_shfl_bfly"] applied=["warp_shfl_bfly"]
+// Stage s0: Fused RMSNorm (warp_shfl_bfly)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (warp_shfl_bfly)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k = 0; k < 1024; ++k) {
+        float a = s_norm[k]; // scalar shared broadcast
+        float u = a * W_up[tid * 1024 + k];
+        acc += (u / (1.0f + expf(-u)));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["swizzle_128b"] applied=["swizzle_128b"]
+// Stage s0: Fused RMSNorm (swizzle_128b)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (swizzle_128b)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // LDG.E.128
+        acc += (a4.x*w4.x)/(1.0f+expf(-a4.x*w4.x)) + (a4.y*w4.y)/(1.0f+expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["reg_tile_2x4"] applied=["reg_tile_2x4"]
+// Stage s0: Fused RMSNorm (reg_tile_2x4)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (reg_tile_2x4)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 4 // 2x4 register accumulator tile
+    for (int k4 = 0; k4 < 256; k4 += 2) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4]; // uniform warp broadcast
+        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // paired LDG.E.128
+        acc += (a4.x*w4.x)/(1.0f+expf(-a4.x*w4.x)) + (a4.y*w4.y)/(1.0f+expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["launch_bounds_4cta"] applied=["launch_bounds_4cta"]
+// Stage s0: Fused RMSNorm (launch_bounds_4cta)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (launch_bounds_4cta)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k = 0; k < 1024; ++k) {
+        float a = s_norm[k]; // scalar shared broadcast
+        float u = a * W_up[tid * 1024 + k];
+        acc += (u / (1.0f + expf(-u)));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["fast_math_mufu"] applied=["fast_math_mufu"]
+// Stage s0: Fused RMSNorm (fast_math_mufu)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (fast_math_mufu)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4]; // uniform warp broadcast
+        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // LDG.E.128
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["cp_async_2stage"] applied=["cp_async_2stage"]
+// Stage s0: Fused RMSNorm (cp_async_2stage)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float v = x[i]; // scalar 32-bit HBM load
+        sq += v * v; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (cp_async_2stage)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // cross-stage RAW barrier on s_norm[]
+    float acc = 0.0f;
+    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4]; // uniform warp broadcast
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight
+        acc += (a4.x*w4.x)/(1.0f+expf(-a4.x*w4.x)) + (a4.y*w4.y)/(1.0f+expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=-1 rules=["l2_evict_last"] applied=["l2_evict_last"]
+// Stage s0: Fused RMSNorm (l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    // shared-memory tree reduction across 256 threads
+    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 1
+    for (int k = 0; k < 1024; ++k) {
+        float a = s_norm[k]; // scalar shared broadcast
+        float u = a * W_up[tid * 1024 + k];
+        acc += (u / (1.0f + expf(-u)));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=[] applied=[]
+// Stage s0: Fused RMSNorm (cugraphexec_zero_host_promoted)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (cugraphexec_zero_host_promoted)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["vec4_ldg128" "warp_shfl_bfly" "swizzle_128b" "reg_tile_2x4" "launch_bounds_4cta" "fast_math_mufu" "cp_async_2stage" "l2_evict_last"] applied=["vec4_ldg128" "warp_shfl_bfly" "swizzle_128b" "reg_tile_2x4" "launch_bounds_4cta" "fast_math_mufu" "cp_async_2stage" "l2_evict_last"]
+// Stage s0: Fused RMSNorm (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency
+    for (int k4 = 0; k4 < 256; k4 += 2) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["bogus" "L2_EVICT_LAST" "l2_evict_last"] applied=["l2_evict_last"]
+// Stage s0: Fused RMSNorm (l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["vec4_ldg128"] applied=["vec4_ldg128"]
+// Stage s0: Fused RMSNorm (vec4_ldg128)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (vec4_ldg128)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["warp_shfl_bfly"] applied=["warp_shfl_bfly"]
+// Stage s0: Fused RMSNorm (warp_shfl_bfly)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (warp_shfl_bfly)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["swizzle_128b"] applied=["swizzle_128b"]
+// Stage s0: Fused RMSNorm (swizzle_128b)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (swizzle_128b)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["reg_tile_2x4"] applied=["reg_tile_2x4"]
+// Stage s0: Fused RMSNorm (reg_tile_2x4)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (reg_tile_2x4)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 2x4 register accumulator tile
+    for (int k4 = 0; k4 < 256; k4 += 2) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["launch_bounds_4cta"] applied=["launch_bounds_4cta"]
+// Stage s0: Fused RMSNorm (launch_bounds_4cta)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (launch_bounds_4cta)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["fast_math_mufu"] applied=["fast_math_mufu"]
+// Stage s0: Fused RMSNorm (fast_math_mufu)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (fast_math_mufu)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["cp_async_2stage"] applied=["cp_async_2stage"]
+// Stage s0: Fused RMSNorm (cp_async_2stage)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (cp_async_2stage)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+base=23 rules=["l2_evict_last"] applied=["l2_evict_last"]
+// Stage s0: Fused RMSNorm (l2_evict_last)
+__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads();
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 72 regs, 0B spill, 81.4% math pipe utilization
+    for (int k4 = 0; k4 < 256; ++k4) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // async streaming prefetch
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y));
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024]; // 6.05x Holdout Speedup — CUgraphExec Hot-Swapped
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }
+short applied=["vec4_ldg128" "warp_shfl_bfly" "swizzle_128b" "reg_tile_2x4" "launch_bounds_4cta" "fast_math_mufu" "cp_async_2stage" "l2_evict_last"]
+// Stage s0: Fused RMSNorm (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void y() {
+    __shared__ float s_red[256];
+    float sq = 0.0f;
+    for (int i = tid; i < 256; i += 256) {
+        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency
+        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();
+    }
+    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);
+    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary
+    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);
+    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;
+    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT
+}
+// Stage s1: SwiGLU + Warp GEMV Epilogue (vec4_ldg128+warp_shfl_bfly+swizzle_128b+reg_tile_2x4+launch_bounds_4cta+fast_math_mufu+cp_async_2stage+l2_evict_last)
+__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {
+    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified
+    float acc = 0.0f;
+    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency
+    for (int k4 = 0; k4 < 256; k4 += 2) {
+        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128
+        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight
+        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP
+    }
+    out[tid] = acc;
+}
+__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {
+    __shared__ __align__(16) float s_norm[1024];
+    stage0_rmsnorm(x, w, s_norm, threadIdx.x);
+    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/egraph/kernelstream"
 )
 
 func TestSandboxRewriteRulesAndApplyKnobs(t *testing.T) {
@@ -36,7 +38,7 @@ func TestSandboxRewriteRulesAndApplyKnobs(t *testing.T) {
 	}
 
 	// Apply all 8 knobs starting from empty baseLines (#00 default).
-	mutated, applied := ApplySandboxRewriteKnobs(nil, wantIDs)
+	mutated, applied := kernelstream.Rewrite(nil, wantIDs)
 	if len(mutated) != 30 {
 		t.Fatalf("len(mutated) = %d, want 30", len(mutated))
 	}

@@ -207,7 +207,7 @@ var gapKernels = map[string]int{
 	"nvidia/x/cmd":         3,
 	"nvidia/x/cudafuse":    4,
 	"nvidia/x/cudareduce":  1,
-	"nvidia/x/egraph":      33,
+	"nvidia/x/egraph":      29,
 	"nvidia/x/nvl72":       2,
 	"nvidia/x/tcgen05":     2,
 }

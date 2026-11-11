@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/egraph/kernelstream"
 )
 
 // AutoSynthRequest specifies parameters for autonomous multi-round equality-saturation
@@ -99,7 +101,7 @@ func RunAutonomousBeamSynthesis(ctx context.Context, s *EGServer, req AutoSynthR
 		cleaned := strings.ReplaceAll(strings.TrimRight(req.SeedCUDASource, "\r\n"), "\r\n", "\n")
 		customLines := strings.Split(cleaned, "\n")
 		if len(customLines) < 30 {
-			padded := defaultSandboxBaselineLines()
+			padded := kernelstream.Candidates()[0].Lines
 			copy(padded, customLines)
 			customLines = padded
 		} else if len(customLines) > 30 {
@@ -287,7 +289,7 @@ func RunAutonomousBeamSynthesis(ctx context.Context, s *EGServer, req AutoSynthR
 				continue
 			}
 
-			baseLines, applied := ApplySandboxRewriteKnobs(seedLines, plan.rules)
+			baseLines, applied := kernelstream.Rewrite(seedLines, plan.rules)
 			if plan.mutateHazard != nil {
 				baseLines = plan.mutateHazard(baseLines)
 			}
@@ -299,7 +301,7 @@ func RunAutonomousBeamSynthesis(ctx context.Context, s *EGServer, req AutoSynthR
 				CandidateName: plan.label,
 				LiveCompile:   req.LiveCompile,
 			}
-			// When a custom hazard mutation is applied after ApplySandboxRewriteKnobs,
+			// When a custom hazard mutation is applied after kernelstream.Rewrite,
 			// pass CUDALines directly without re-overwriting the mutated lines.
 			if plan.mutateHazard != nil {
 				evalReq.AppliedRules = nil

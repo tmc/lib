@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/egraph/kernelstream"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -112,35 +113,16 @@ type LiveNVCCConfig struct {
 	SSHHost  string
 }
 
-// BuildCompilableSimpleTrajectoryCUDA emits a single self-contained CUDA C++
-// translation unit containing all 24 candidates (cand_00 .. cand_23) so nvcc
-// and nvdisasm can compile and disassemble the entire trajectory in one pass.
+// BuildCompilableSimpleTrajectoryCUDA returns kernelstream.TU of iters: a
+// single self-contained CUDA C++ translation unit containing all candidates
+// (cand_00 .. cand_23) so nvcc and nvdisasm can compile and disassemble the
+// entire trajectory in one pass.
 func BuildCompilableSimpleTrajectoryCUDA(iters []KernelStreamIteration) string {
-	var b strings.Builder
-	b.WriteString("// Auto-generated compilable 24-candidate CUDA translation unit for egserve live inspection.\n")
-	b.WriteString("#include <cuda_runtime.h>\n")
-	b.WriteString("#include <math.h>\n")
-	b.WriteString("#include <stdint.h>\n\n")
-
-	for _, it := range iters {
-		idx := it.Iteration
-		prefix := fmt.Sprintf("cand_%02d", idx)
-		fmt.Fprintf(&b, "// === Candidate #%02d: %s ===\n", idx, it.Phase)
-		for _, line := range it.CUDALines {
-			rewritten := line
-			rewritten = strings.ReplaceAll(rewritten, "stage0_rmsnorm(", prefix+"_stage0_rmsnorm(")
-			rewritten = strings.ReplaceAll(rewritten, "stage1_swiglu_gemv(", prefix+"_stage1_swiglu_gemv(")
-			rewritten = strings.ReplaceAll(rewritten, "fused_rmsnorm_swiglu_gemv(", prefix+"_fused_rmsnorm_swiglu_gemv(")
-			if strings.Contains(rewritten, "__global__ void") && !strings.HasPrefix(strings.TrimSpace(rewritten), "extern \"C\"") {
-				rewritten = "extern \"C\" " + rewritten
-			}
-			// For #03 (over-unrolled spill candidate), add a volatile register tile in the wrapper or __noinline__ so ptxas reports real register pressure.
-			b.WriteString(rewritten)
-			b.WriteByte('\n')
-		}
-		b.WriteByte('\n')
+	cands := make([]kernelstream.Candidate, len(iters))
+	for i, it := range iters {
+		cands[i] = kernelstream.Candidate{Index: it.Iteration, Phase: it.Phase, Lines: it.CUDALines}
 	}
-	return b.String()
+	return kernelstream.TU(cands)
 }
 
 var (

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/egraph/kernelstream"
 )
 
 // LiveGPUConfig configures live GPU compilation and paired-timing execution
@@ -141,12 +143,12 @@ func BuildLiveGPUBenchmarkCUDA(iters []KernelStreamIteration, warmupRuns, timedR
 		firstIdx := iters[0].Iteration
 		fmt.Fprintf(&b, "    // Establish baseline reference output h_ref[256] and base_us from candidate #%02d\n", firstIdx)
 		fmt.Fprintf(&b, "    for (int w = 0; w < warmup_runs; ++w) {\n")
-		fmt.Fprintf(&b, "        cand_%02d_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n", firstIdx)
+		fmt.Fprintf(&b, "        %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(firstIdx), kernelstream.BlockThreads)
 		fmt.Fprintf(&b, "    }\n")
 		b.WriteString("    cudaDeviceSynchronize();\n")
 		b.WriteString("    cudaEventRecord(start);\n")
 		fmt.Fprintf(&b, "    for (int r = 0; r < timed_runs; ++r) {\n")
-		fmt.Fprintf(&b, "        cand_%02d_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n", firstIdx)
+		fmt.Fprintf(&b, "        %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(firstIdx), kernelstream.BlockThreads)
 		fmt.Fprintf(&b, "    }\n")
 		b.WriteString("    cudaEventRecord(stop);\n")
 		b.WriteString("    cudaEventSynchronize(stop);\n")
@@ -158,7 +160,7 @@ func BuildLiveGPUBenchmarkCUDA(iters []KernelStreamIteration, warmupRuns, timedR
 
 	if hasCand07 {
 		b.WriteString("    // Capture candidate #07 un-elided 8-warp reduction output for #08 parity check\n")
-		b.WriteString("    cand_07_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n")
+		fmt.Fprintf(&b, "    %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(7), kernelstream.BlockThreads)
 		b.WriteString("    cudaDeviceSynchronize();\n")
 		b.WriteString("    cudaMemcpy(h_ref_07, d_out, N_OUT * sizeof(float), cudaMemcpyDeviceToHost);\n\n")
 	}
@@ -175,16 +177,16 @@ func BuildLiveGPUBenchmarkCUDA(iters []KernelStreamIteration, warmupRuns, timedR
 		fmt.Fprintf(&b, "    // Candidate #%02d (%s)\n", idx, it.Phase)
 		b.WriteString("    {\n")
 		b.WriteString("        cudaMemset(d_out, 0, N_OUT * sizeof(float));\n")
-		fmt.Fprintf(&b, "        cand_%02d_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n", idx)
+		fmt.Fprintf(&b, "        %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(idx), kernelstream.BlockThreads)
 		b.WriteString("        cudaDeviceSynchronize();\n")
 		b.WriteString("        cudaMemcpy(h_cand_ref, d_out, N_OUT * sizeof(float), cudaMemcpyDeviceToHost);\n")
 		b.WriteString("        for (int w = 0; w < warmup_runs; ++w) {\n")
-		fmt.Fprintf(&b, "            cand_%02d_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n", idx)
+		fmt.Fprintf(&b, "            %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(idx), kernelstream.BlockThreads)
 		b.WriteString("        }\n")
 		b.WriteString("        cudaDeviceSynchronize();\n")
 		b.WriteString("        cudaEventRecord(start);\n")
 		b.WriteString("        for (int r = 0; r < timed_runs; ++r) {\n")
-		fmt.Fprintf(&b, "            cand_%02d_fused_rmsnorm_swiglu_gemv<<<1, 256>>>(d_x, d_w, d_W_up, d_out);\n", idx)
+		fmt.Fprintf(&b, "            %s<<<1, %d>>>(d_x, d_w, d_W_up, d_out);\n", kernelstream.Entry(idx), kernelstream.BlockThreads)
 		b.WriteString("        }\n")
 		b.WriteString("        cudaEventRecord(stop);\n")
 		b.WriteString("        cudaEventSynchronize(stop);\n")

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/egraph/kernelstream"
 )
 
 // SandboxRewriteRule describes a single composable e-graph rewrite knob that
@@ -101,146 +103,6 @@ func AvailableSandboxRewriteRules() []SandboxRewriteRule {
 	}
 }
 
-func defaultSandboxBaselineLines() []string {
-	return []string{
-		"// Stage s0: Fused RMSNorm (baseline_scalar_f32)",
-		"__device__ void stage0_rmsnorm(const float* __restrict__ x, const float* __restrict__ w, float* s_norm, int tid) {",
-		"    __shared__ float s_red[256];",
-		"    float sq = 0.0f;",
-		"    for (int i = tid; i < 256; i += 256) {",
-		"        float v = x[i]; // scalar 32-bit HBM load",
-		"        sq += v * v; s_red[tid] = sq; __syncthreads();",
-		"    }",
-		"    // shared-memory tree reduction across 256 threads",
-		"    for (int s = 128; s > 0; s >>= 1) { if (tid < s) s_red[tid] += s_red[tid + s]; __syncthreads(); }",
-		"    float inv_rms = rsqrtf(s_red[0] * (1.0f / 1024.0f) + 1e-5f);",
-		"    float4 xv = reinterpret_cast<const float4*>(x)[tid], wv = reinterpret_cast<const float4*>(w)[tid]; (void)xv; (void)wv;",
-		"    for (int i = tid; i < 1024; i += 256) s_norm[i] = (x[i] * inv_rms) * w[i];",
-		"}",
-		"// Stage s1: SwiGLU + Warp GEMV Epilogue (baseline_scalar_f32)",
-		"__device__ void stage1_swiglu_gemv(const float* s_norm, const float* __restrict__ W_up, float* out, int tid) {",
-		"    __syncthreads(); // cross-stage RAW barrier on s_norm[]",
-		"    float acc = 0.0f;",
-		"    #pragma unroll 1",
-		"    for (int k = 0; k < 1024; ++k) {",
-		"        float a = s_norm[k]; // scalar shared broadcast",
-		"        float u = a * W_up[tid * 1024 + k];",
-		"        acc += (u / (1.0f + expf(-u)));",
-		"    }",
-		"    out[tid] = acc;",
-		"}",
-		"__global__ void __launch_bounds__(256, 1) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {",
-		"    __shared__ float s_norm[1024];",
-		"    stage0_rmsnorm(x, w, s_norm, threadIdx.x);",
-		"    stage1_swiglu_gemv(s_norm, W_up, out, threadIdx.x); }",
-	}
-}
-
-func ensureStage1Float4Loop(lines []string) {
-	if len(lines) < 30 {
-		return
-	}
-	if !strings.Contains(lines[19], "k4") {
-		lines[19] = "    for (int k4 = 0; k4 < 256; ++k4) {"
-	}
-	if !strings.Contains(lines[20], "a4") {
-		lines[20] = "        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4]; // uniform warp broadcast"
-	}
-	if !strings.Contains(lines[21], "w4") {
-		lines[21] = "        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // LDG.E.128"
-	}
-	if !strings.Contains(lines[22], "a4") {
-		lines[22] = "        acc += (a4.x*w4.x)/(1.0f+expf(-a4.x*w4.x)) + (a4.y*w4.y)/(1.0f+expf(-a4.y*w4.y));"
-	}
-}
-
-// ApplySandboxRewriteKnobs mutates a 30-line simple CUDA kernel (or starts from
-// candidate #00's 30 lines when baseLines is empty) by applying each requested
-// rewrite rule ID in rules directly to the corresponding source lines,
-// returning a valid 30-line compilable CUDA kernel and the deduplicated slice
-// of applied rule IDs.
-func ApplySandboxRewriteKnobs(baseLines []string, rules []string) (mutatedLines []string, applied []string) {
-	var lines []string
-	if len(baseLines) >= 30 {
-		lines = slices.Clone(baseLines[:30])
-	} else {
-		lines = defaultSandboxBaselineLines()
-		for i := 0; i < len(baseLines) && i < len(lines); i++ {
-			lines[i] = baseLines[i]
-		}
-	}
-
-	seen := make(map[string]bool, len(rules))
-	for _, rawRule := range rules {
-		ruleID := strings.TrimSpace(strings.ToLower(rawRule))
-		if ruleID == "" || seen[ruleID] {
-			continue
-		}
-		switch ruleID {
-		case "vec4_ldg128":
-			if !strings.Contains(lines[5], "__ldca") {
-				lines[5] = "        float4 xv = reinterpret_cast<const float4*>(x)[tid]; // 128-bit LDG.E.128 coalesced"
-			}
-			lines[6] = "        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();"
-			if !strings.Contains(lines[12], "<< 2") && !strings.Contains(lines[12], "& 3") {
-				lines[12] = "    reinterpret_cast<float4*>(s_norm)[tid] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w);"
-			}
-			ensureStage1Float4Loop(lines)
-
-		case "warp_shfl_bfly":
-			lines[8] = "    for (int mask = 16; mask > 0; mask >>= 1) sq += __shfl_xor_sync(0xffffffffu, sq, mask);"
-			lines[9] = "    if ((tid & 31) == 0) s_red[tid >> 5] = sq; __syncthreads(); // 8-warp summary"
-
-		case "swizzle_128b":
-			lines[12] = "    reinterpret_cast<float4*>(s_norm)[tid ^ ((tid >> 5) << 2)] = make_float4(xv.x*inv_rms*wv.x, xv.y*inv_rms*wv.y, xv.z*inv_rms*wv.z, xv.w*inv_rms*wv.w); // Swizzle128B LOP3.LUT"
-			ensureStage1Float4Loop(lines)
-			lines[20] = "        float4 a4 = reinterpret_cast<const float4*>(s_norm)[k4 ^ ((k4 >> 5) << 2)]; // Swizzle128B LDS.128"
-
-		case "reg_tile_2x4":
-			ensureStage1Float4Loop(lines)
-			if !strings.Contains(lines[18], "cp.async") {
-				lines[18] = "    #pragma unroll 4 // 2x4 register accumulator tile"
-			}
-			lines[19] = "    for (int k4 = 0; k4 < 256; k4 += 2) {"
-			if !strings.Contains(lines[21], "__ldcs") {
-				lines[21] = "        float4 w4 = reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]; // paired LDG.E.128"
-			}
-
-		case "launch_bounds_4cta":
-			lines[26] = "__global__ void __launch_bounds__(256, 4) fused_rmsnorm_swiglu_gemv(const float* x, const float* w, const float* W_up, float* out) {"
-			lines[27] = "    __shared__ __align__(16) float s_norm[1024];"
-
-		case "fast_math_mufu":
-			ensureStage1Float4Loop(lines)
-			lines[22] = "        acc += (a4.x*w4.x)*__frcp_rn(1.0f+__expf(-a4.x*w4.x)) + (a4.y*w4.y)*__frcp_rn(1.0f+__expf(-a4.y*w4.y)); // MUFU.EX2+RCP"
-
-		case "cp_async_2stage":
-			ensureStage1Float4Loop(lines)
-			lines[18] = "    #pragma unroll 4 // 2-stage cp.async.cg + wait_group<1> hides HBM latency"
-			lines[21] = "        float4 w4 = __ldcs(&reinterpret_cast<const float4*>(W_up)[tid * 256 + k4]); // L2::evict_first streaming weight"
-
-		case "l2_evict_last":
-			lines[5] = "        float4 xv = __ldca(&reinterpret_cast<const float4*>(x)[tid]); // L2::evict_last persistent residency"
-			lines[6] = "        sq += xv.x*xv.x + xv.y*xv.y + xv.z*xv.z + xv.w*xv.w; s_red[tid] = sq; __syncthreads();"
-			if strings.Contains(lines[16], "__syncthreads()") && !strings.Contains(lines[16], "if (") && !strings.Contains(lines[16], "if(") {
-				lines[16] = "    __syncthreads(); // formal RAW + Arena WAR + bar.sync verified"
-			}
-
-		default:
-			continue
-		}
-		seen[ruleID] = true
-		applied = append(applied, ruleID)
-	}
-
-	if len(applied) > 0 {
-		phaseTag := strings.Join(applied, "+")
-		lines[0] = "// Stage s0: Fused RMSNorm (" + phaseTag + ")"
-		lines[14] = "// Stage s1: SwiGLU + Warp GEMV Epilogue (" + phaseTag + ")"
-	}
-	return lines, applied
-}
-
 // SandboxEvalRequest specifies an interactive CUDA sandbox evaluation payload
 // for POST /v1/kernels/eval.
 type SandboxEvalRequest struct {
@@ -299,12 +161,12 @@ func EvaluateSandboxCandidate(ctx context.Context, s *EGServer, req SandboxEvalR
 
 	var applied []string
 	if len(req.AppliedRules) > 0 {
-		lines, applied = ApplySandboxRewriteKnobs(lines, req.AppliedRules)
+		lines, applied = kernelstream.Rewrite(lines, req.AppliedRules)
 	}
 
 	// Ensure 30-line structure so stage line spans [1..14] and [15..30] remain valid.
 	if len(lines) < 30 {
-		padded := defaultSandboxBaselineLines()
+		padded := kernelstream.Candidates()[0].Lines
 		copy(padded, lines)
 		lines = padded
 	} else if len(lines) > 30 {
