@@ -1,0 +1,186 @@
+{
+	"toolkit": "Cuda compilation tools, release 13.5, V13.5.37",
+	"image": "nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2 linux/arm64",
+	"kernels": [
+		{
+			"config": "flight_q1",
+			"arch": "sm_90a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "980c615f9153869b04b136907ebee0a3e8a8a74ec2ef6200d86e7d86a6199690",
+			"dynamic_shared_mem": 18432,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt' for 'sm_90a'",
+				"ptxas info    : Function properties for _Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 40 registers, used 1 barriers, 16 bytes smem"
+			],
+			"sass_sha256": "659aea19d403f92142c0d07be3d6aa39ef561ebe6da26692fed7bded07584fff"
+		},
+		{
+			"config": "flight_q1",
+			"arch": "sm_100a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "980c615f9153869b04b136907ebee0a3e8a8a74ec2ef6200d86e7d86a6199690",
+			"dynamic_shared_mem": 18432,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt' for 'sm_100a'",
+				"ptxas info    : Function properties for _Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 48 registers, used 1 barriers, 16 bytes smem"
+			],
+			"sass_sha256": "b0dc0e0eae0813d8aa3fd6f6000792236c590574dbc51768b8dd589e20ec0f8d"
+		},
+		{
+			"config": "flight_q1",
+			"arch": "sm_121a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "980c615f9153869b04b136907ebee0a3e8a8a74ec2ef6200d86e7d86a6199690",
+			"dynamic_shared_mem": 18432,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt' for 'sm_121a'",
+				"ptxas info    : Function properties for _Z13mtp_flight_q1PKtS0_S0_PKiS2_PKmPt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 48 registers, used 1 barriers, 16 bytes smem"
+			],
+			"sass_sha256": "72e6940b2e20c779fa7f56464504e3a9e5c48a4b114e9fb7f43d651449859e32"
+		},
+		{
+			"config": "flight_q4_wgmma",
+			"arch": "sm_90a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "e82b1047532a6d6cf4755fefbca0b2de01ff668bb670a71b8b8974273dca1a67",
+			"dynamic_shared_mem": 49152,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z13mtp_flight_q4PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_90a'",
+				"ptxas info    : Function properties for _Z13mtp_flight_q4PKtPKhS2_PKiS4_PKmPKfS8_Pt",
+				"    7824 bytes stack frame, 8760 bytes spill stores, 8492 bytes spill loads",
+				"ptxas info    : Used 255 registers, used 1 barriers, 7824 bytes cumulative stack size, 32 bytes smem"
+			],
+			"sass_sha256": "d7506ccfd9dbd8e2cdc7bb762aebe01d23904a48e91e6cf87dd157f3302ba0fa"
+		},
+		{
+			"config": "flight_q16_wgmma",
+			"arch": "sm_90a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "dcbf32074c151d65bfd991514950132bc54f7856f3bb171409f15cc65b676aaa",
+			"dynamic_shared_mem": 49152,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z14mtp_flight_q16PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_90a'",
+				"ptxas info    : Function properties for _Z14mtp_flight_q16PKtPKhS2_PKiS4_PKmPKfS8_Pt",
+				"    7824 bytes stack frame, 8760 bytes spill stores, 8492 bytes spill loads",
+				"ptxas info    : Used 255 registers, used 1 barriers, 7824 bytes cumulative stack size, 128 bytes smem"
+			],
+			"sass_sha256": "1744afda2ce449be592f8a198fdc06a49dabe47d317c132e93163e9f95a889d0"
+		},
+		{
+			"config": "layer_bf16_gate_q4",
+			"arch": "sm_90a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "8b7604d20dae170cdcaec9d57a4aaf65f5452d5fe3b26a243b91c2af74a66f1b",
+			"dynamic_shared_mem": 24576,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt' for 'sm_90a'",
+				"ptxas info    : Function properties for _Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 64 registers, used 1 barriers, 32 bytes smem"
+			],
+			"sass_sha256": "5feccb4212769124460c8cd2021f66f25705ccf34eb6eab5f5083d7027baa7b4"
+		},
+		{
+			"config": "layer_bf16_gate_q4",
+			"arch": "sm_100a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "8b7604d20dae170cdcaec9d57a4aaf65f5452d5fe3b26a243b91c2af74a66f1b",
+			"dynamic_shared_mem": 24576,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt' for 'sm_100a'",
+				"ptxas info    : Function properties for _Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 64 registers, used 1 barriers, 32 bytes smem"
+			],
+			"sass_sha256": "c0e20fe6486033045f0d2090693d24780ab122e250ac5218b2a76438c9e8900d"
+		},
+		{
+			"config": "layer_bf16_gate_q4",
+			"arch": "sm_121a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "8b7604d20dae170cdcaec9d57a4aaf65f5452d5fe3b26a243b91c2af74a66f1b",
+			"dynamic_shared_mem": 24576,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt' for 'sm_121a'",
+				"ptxas info    : Function properties for _Z12mtp_layer_q4PKtS0_S0_PKiS2_PKmS0_Pt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 64 registers, used 1 barriers, 32 bytes smem"
+			],
+			"sass_sha256": "23574862f743f121be0cf53a2a5c1eaae563deaa2f7b3234bdb3c363a77a0e93"
+		},
+		{
+			"config": "warp_fp8_d256_rows64",
+			"arch": "sm_90a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "51fd3939e2e5610c4713f97640ed4bc16d8caa3bb0aafe1c28a0a5729f7b9e5f",
+			"dynamic_shared_mem": 98304,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z15mtp_d256_rows64PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_90a'",
+				"ptxas info    : Function properties for _Z15mtp_d256_rows64PKtPKhS2_PKiS4_PKmPKfS8_Pt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 232 registers, used 1 barriers, 64 bytes smem"
+			],
+			"sass_sha256": "29f3b4e53f23186f6867157dd42af4438ec6c3b4747cc9beccf91b626e13e0b5"
+		},
+		{
+			"config": "warp_fp8_d256_rows64",
+			"arch": "sm_121a",
+			"flags": [
+				"-std=c++20",
+				"-O3"
+			],
+			"source_sha256": "51fd3939e2e5610c4713f97640ed4bc16d8caa3bb0aafe1c28a0a5729f7b9e5f",
+			"dynamic_shared_mem": 98304,
+			"ptxas": [
+				"ptxas info    : 0 bytes gmem",
+				"ptxas info    : Compiling entry function '_Z15mtp_d256_rows64PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_121a'",
+				"ptxas info    : Function properties for _Z15mtp_d256_rows64PKtPKhS2_PKiS4_PKmPKfS8_Pt",
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 206 registers, used 1 barriers, 64 bytes smem"
+			],
+			"sass_sha256": "878e851413d8bceeb197a8d1e3631bdff991b965d31562718019fb38660ab13e"
+		}
+	]
+}
