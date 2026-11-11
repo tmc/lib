@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1911,6 +1912,62 @@ EG_DEV float eg_warp_max(float v) {
 }
 
 func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
+	t.Helper()
+	res, err := runProgramOnce(t, p)
+	recordEmu(t, res, err)
+	return res, err
+}
+
+// emuRecord holds the state of $EG_EMU_RECORD (see recordEmu).
+var emuRecord struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+// recordEmu appends one line for an emulated run to the file
+// $EG_EMU_RECORD names, if it is set: the test, the run's index within
+// it, each buffer's SHA-256 in name order, and whether the run failed.
+// Comparing two such files shows whether two emulators computed the same
+// bits for every kernel of a suite.
+func recordEmu(t *testing.T, res map[string][]byte, err error) {
+	path := os.Getenv("EG_EMU_RECORD")
+	if path == "" {
+		return
+	}
+	emuRecord.mu.Lock()
+	defer emuRecord.mu.Unlock()
+	if emuRecord.calls == nil {
+		emuRecord.calls = make(map[string]int)
+	}
+	n := emuRecord.calls[t.Name()]
+	emuRecord.calls[t.Name()] = n + 1
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %d", t.Name(), n)
+	names := make([]string, 0, len(res))
+	for name := range res {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		fmt.Fprintf(&b, " %s=%x", name, sha256.Sum256(res[name]))
+	}
+	failed := 0
+	if err != nil {
+		failed = 1
+	}
+	fmt.Fprintf(&b, " err=%d\n", failed)
+	f, ferr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if ferr != nil {
+		t.Errorf("EG_EMU_RECORD: %v", ferr)
+		return
+	}
+	defer f.Close()
+	if _, ferr := f.WriteString(b.String()); ferr != nil {
+		t.Errorf("EG_EMU_RECORD: %v", ferr)
+	}
+}
+
+func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
 	t.Helper()
 	if !strings.Contains(t.Name(), "/") {
 		parallelTest(t)
