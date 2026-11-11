@@ -92,11 +92,14 @@ import (
 // launch counts differ by a ratio of 1.5 or more, or that ran on one side
 // only, are listed as launch count changes. The p10, p50 and p90 of
 // per-launch exclusive time are given for every op in JSON and for the ops
-// of largest |Δ| in text: a p50 that moved with a tight spread is a slower
-// kernel, a p90 that moved alone is a few slow launches. The header gives the
-// SM and memory clocks, temperature and power NVML reported at each side's
-// capture-range edges, or says they were not recorded; two sides at
-// different clocks differ by that ratio before any code does.
+// of largest |Δ| in text. These are exclusive charges, not launch durations:
+// changing overlap or launch order can move them without changing any launch's
+// duration. The raw duration medians are reported separately in JSON. Neither
+// distribution establishes an intrinsic kernel cost or a critical path.
+// The header gives the SM and memory clocks, temperature and power NVML
+// reported at each side's capture-range edges, or says they were not recorded.
+// These samples describe conditions at the edges; they do not establish
+// sustained clocks, latency scaling or a critical path.
 
 const (
 	classKernel = iota
@@ -516,7 +519,8 @@ type Comparison struct {
 	Notes          []string `json:"notes,omitempty"`
 
 	// ClockRatios compares the SM clocks at each window edge both sides
-	// read; the Notes flag the ones that differ.
+	// read; the Notes flag the ones that differ. The ratios describe edge
+	// samples, not sustained clocks or proportional changes in device time.
 	ClockRatios []ClockRatio `json:"clock_ratios,omitempty"`
 
 	// By is the -by grouping, and Groups its rows.
@@ -925,7 +929,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 			c.ClockRatios = append(c.ClockRatios, ClockRatio{Edge: e.name, BaseSMClockMHz: bc, TargetSMClockMHz: tc, Ratio: float64(tc) / float64(bc)})
 		}
 		if bok && tok && bc != tc {
-			c.Notes = append(c.Notes, fmt.Sprintf("SM clock at the %s edge was %d MHz in base and %d MHz in target: device time differs by that ratio before any code does", e.name, bc, tc))
+			c.Notes = append(c.Notes, fmt.Sprintf("SM clock at the %s edge was %d MHz in base and %d MHz in target: sampled conditions only; edge readings do not establish sustained clocks, latency scaling or a critical path", e.name, bc, tc))
 		}
 	}
 	if stages != nil {
@@ -1929,6 +1933,7 @@ func (c *Comparison) writeLaunches(w io.Writer) error {
 
 	n := min(len(c.Ops), compareSpreadOps)
 	fmt.Fprintf(w, "\nper-launch exclusive ns, nearest rank, for the %d ops of largest |Δ exclusive|:\n", n)
+	fmt.Fprintln(w, "Overlap and launch order affect exclusive charges; these are not launch durations or a critical path.")
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintln(tw, "base\t\t\ttarget\t\t\t")
 	fmt.Fprintln(tw, "p10\tp50\tp90\tp10\tp50\tp90\t  op")

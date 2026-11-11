@@ -58,6 +58,7 @@ from count: Δ exclusive ns the count change alone explains; per-launch: the res
      4       0  -4      -         -48          +0  *  LayerNormParamPartial
 
 per-launch exclusive ns, nearest rank, for the 6 ops of largest |Δ exclusive|:
+Overlap and launch order affect exclusive charges; these are not launch durations or a critical path.
   base            target          
    p10  p50  p90     p10  p50  p90  op
     18   20   20       -    -    -  LayerNorm
