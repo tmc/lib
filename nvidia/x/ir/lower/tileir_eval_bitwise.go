@@ -16,7 +16,7 @@ func bitwise(f func(a, b uint64) uint64) func(*call) ([]*tileValue, error) {
 		v := newValue(c.rt)
 		bits := intBits(c.rt.ElementType.Kind())
 		for i := range v.i {
-			v.i[i] = int64(f(unsigned(c.args[0].i[i], bits), unsigned(c.args[1].i[i], bits)))
+			v.i[i] = wrap(int64(f(unsigned(c.args[0].i[i], bits), unsigned(c.args[1].i[i], bits))), bits)
 		}
 		return []*tileValue{v}, nil
 	}
