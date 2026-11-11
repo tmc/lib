@@ -337,17 +337,6 @@ func (s *Session) initializeCounterDataLocked() error {
 	return nil
 }
 
-// resetCounterData reinitializes a full counter data image so decoding can
-// continue into it.
-func (s *Session) resetCounterData() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closed || s.closing || !s.initialized {
-		return errors.New("cuptipmsampling: session is closed")
-	}
-	return s.initializeCounterDataLocked()
-}
-
 // sample reads the span of sample i and evaluates it with h, reading the
 // counter data image in place.
 func (s *Session) sample(i uint, h *HostConfig) (SampleInfo, []float64, error) {

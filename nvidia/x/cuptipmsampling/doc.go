@@ -16,10 +16,10 @@
 // configuration image a Session needs, and evaluates decoded counter data into
 // metric values. It uses a PM sampling host object; a Range Profiler plan is
 // not a substitute. NewCollector combines the two: it samples at a fixed GPU
-// time interval, evaluates every completed sample into a Sample, and reuses its
-// counter data image, so a run is bounded only by retained Go memory and by
-// draining the hardware buffer (Drain) before it fills, which Stop reports as
-// ErrOverflow. Timestamp reads the clock of Sample timestamps, so host-side
+// time interval and evaluates every completed sample into a Sample. Its counter
+// data image must hold the whole run (ErrImageFull), since GB10 decodes a
+// reinitialized image without timestamps, and Drain must empty the hardware
+// buffer before it fills (ErrOverflow). Timestamp reads the clock of Sample timestamps, so host-side
 // events can be aligned with samples.
 //
 // Range, PM sampling, and SASS metric sessions share a process-local device

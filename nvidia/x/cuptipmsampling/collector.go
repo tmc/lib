@@ -13,6 +13,11 @@ import (
 // records were lost. Samples collected before the loss remain valid.
 var ErrOverflow = errors.New("cuptipmsampling: hardware buffer overflow")
 
+// ErrImageFull reports that the counter data image filled. The collector
+// does not reinitialize a full image: on GB10 (driver 580) the samples
+// decoded into a reinitialized image have no timestamps, or are lost.
+var ErrImageFull = errors.New("cuptipmsampling: counter data image full")
+
 // CollectorConfig configures a [Collector]. Zero fields take the defaults
 // noted on each.
 type CollectorConfig struct {
@@ -30,9 +35,10 @@ type CollectorConfig struct {
 	// between drains (default 64 MiB).
 	HardwareBufferSize uint
 
-	// ImageSamples is the capacity of the counter data image that each
-	// drain decodes into (default 4096). A full image is evaluated and
-	// reused, so it bounds memory, not the run length.
+	// ImageSamples is the capacity of the counter data image (default
+	// 4096). It must hold every sample from the first Start to the last
+	// Stop; see [ErrImageFull]. Its size per sample depends on the
+	// metrics: on GB10, 1.3 KB to 7 KB for three.
 	ImageSamples uint32
 
 	// MaxCounterDataBytes bounds the counter data image (default 64 MiB).
@@ -40,6 +46,7 @@ type CollectorConfig struct {
 }
 
 type collectorAPI struct {
+	now          func() (uint64, error)
 	chip         func(uint32) (string, error)
 	availability func(uint32) ([]byte, error)
 	host         hostAPI
@@ -59,9 +66,13 @@ type Collector struct {
 	host      *HostConfig
 	sess      *Session
 	metrics   []string
-	evaluated uint // samples of the current image already evaluated
+	evaluated uint // samples of the image already evaluated
 	samples   []Sample
 	overflow  bool
+	running   bool   // between a successful Start and Stop
+	started   uint64 // CUPTI time of the last Start
+	early     bool   // a sample since the last Start began before it
+	now       func() (uint64, error)
 	closed    bool
 }
 
@@ -71,7 +82,7 @@ type Collector struct {
 // nonnil Collector accompanying an error retains native objects whose release
 // failed; call Close to retry.
 func NewCollector(cfg CollectorConfig) (*Collector, error) {
-	return newCollector(cfg, collectorAPI{chip: ChipName, availability: CounterAvailability, host: nativeHostAPI(), session: nativeSessionAPI()})
+	return newCollector(cfg, collectorAPI{now: Timestamp, chip: ChipName, availability: CounterAvailability, host: nativeHostAPI(), session: nativeSessionAPI()})
 }
 
 func newCollector(cfg CollectorConfig, api collectorAPI) (*Collector, error) {
@@ -120,7 +131,7 @@ func newCollector(cfg CollectorConfig, api collectorAPI) (*Collector, error) {
 		}
 		return nil, err
 	}
-	return &Collector{host: host, sess: sess, metrics: host.Metrics()}, nil
+	return &Collector{host: host, sess: sess, metrics: host.Metrics(), now: api.now}, nil
 }
 
 // Start begins sampling. Samples accumulate across Start and Stop pairs.
@@ -130,7 +141,15 @@ func (c *Collector) Start() error {
 	if c.closed || c.sess == nil {
 		return errors.New("cuptipmsampling: collector is closed")
 	}
-	return c.sess.Start()
+	t, err := c.now()
+	if err != nil {
+		return err
+	}
+	if err := c.sess.Start(); err != nil {
+		return err
+	}
+	c.started, c.running, c.early = t, true, false
+	return nil
 }
 
 // Drain decodes the records in the hardware buffer and evaluates every
@@ -157,14 +176,16 @@ func (c *Collector) drainLocked() error {
 		switch r.StopReason {
 		case DecodeStopReasonEndOfRecords:
 			return nil
+		case DecodeStopReasonOther:
+			// While sampling runs, a decode that empties the hardware
+			// buffer reports Other, not EndOfRecords (GB10, driver 580).
+			// After Stop it is an error.
+			if c.running {
+				return nil
+			}
+			return fmt.Errorf("cuptipmsampling: decode stopped: %v", r.StopReason)
 		case DecodeStopReasonCounterDataFull:
-			if r.Info.NumCompletedSamples == 0 {
-				return errors.New("cuptipmsampling: counter data image full with no completed sample")
-			}
-			if err := c.sess.resetCounterData(); err != nil {
-				return err
-			}
-			c.evaluated = 0
+			return fmt.Errorf("%w after %d samples", ErrImageFull, r.Info.NumCompletedSamples)
 		default:
 			return fmt.Errorf("cuptipmsampling: decode stopped: %v", r.StopReason)
 		}
@@ -176,6 +197,16 @@ func (c *Collector) evaluateLocked(completed uint) error {
 		info, values, err := c.sess.sample(c.evaluated, c.host)
 		if err != nil {
 			return err
+		}
+		if info.StartTimestamp < c.started {
+			// The first sample after Start covers time before it
+			// (on GB10 it starts minutes or hours earlier). A
+			// second one has lost its timestamps.
+			if c.early {
+				return fmt.Errorf("cuptipmsampling: sample %d spans [%d, %d], before Start at %d", c.evaluated, info.StartTimestamp, info.EndTimestamp, c.started)
+			}
+			c.early = true
+			continue
 		}
 		s := Sample{
 			Index:          uint(len(c.samples)),
@@ -196,7 +227,8 @@ func (c *Collector) evaluateLocked(completed uint) error {
 
 // Stop ends sampling, drains the hardware buffer, and returns every sample
 // collected since NewCollector, in time order. If records were lost, it
-// returns the samples with an error wrapping [ErrOverflow].
+// returns the samples with an error wrapping [ErrOverflow] or
+// [ErrImageFull].
 func (c *Collector) Stop() ([]Sample, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -206,7 +238,11 @@ func (c *Collector) Stop() ([]Sample, error) {
 	if err := c.sess.Stop(); err != nil {
 		return nil, err
 	}
+	c.running = false
 	if err := c.drainLocked(); err != nil {
+		if errors.Is(err, ErrImageFull) {
+			return append([]Sample(nil), c.samples...), err
+		}
 		return nil, err
 	}
 	samples := append([]Sample(nil), c.samples...)

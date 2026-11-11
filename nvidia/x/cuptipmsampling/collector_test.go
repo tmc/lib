@@ -2,6 +2,7 @@ package cuptipmsampling
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -60,6 +61,10 @@ func (d *fakeDevice) sessionAPI() sessionAPI {
 			p.DecodeStopReason = cupti.PmSamplingDecodeStopReasonOther
 		case d.pending > 0:
 			p.DecodeStopReason = cupti.PmSamplingDecodeStopReasonCounterDataFull
+		case d.running:
+			// GB10 reports Other, not EndOfRecords, for a decode
+			// that empties the buffer while sampling runs.
+			p.DecodeStopReason = cupti.PmSamplingDecodeStopReasonOther
 		default:
 			p.DecodeStopReason = cupti.PmSamplingDecodeStopReasonEndOfRecords
 		}
@@ -101,6 +106,7 @@ func collectorFakes(t *testing.T) (collectorAPI, *fakeHost, *fakeDevice) {
 		return nil
 	}
 	api := collectorAPI{
+		now:          func() (uint64, error) { return 0, nil },
 		chip:         func(uint32) (string, error) { return "GB20B", nil },
 		availability: func(uint32) ([]byte, error) { return []byte{1}, nil },
 		host:         host,
@@ -135,12 +141,12 @@ func leaseFree(dev uint32) bool {
 func TestCollector(t *testing.T) {
 	const dev = 73101
 	api, f, d := collectorFakes(t)
-	c, err := newCollector(CollectorConfig{DeviceIndex: dev, Metrics: []string{"a", "b"}, Interval: 500 * time.Microsecond, ImageSamples: 4}, api)
+	c, err := newCollector(CollectorConfig{DeviceIndex: dev, Metrics: []string{"a", "b"}, Interval: 500 * time.Microsecond, ImageSamples: 16}, api)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if d.cfg.SamplingInterval != 500000 || d.cfg.TriggerMode != cupti.PmSamplingTriggerModeGpuTimeInterval ||
-		d.cfg.HwBufferAppendMode != cupti.PmSamplingHardwareBufferAppendModeKeepOldest || d.cfg.HardwareBufferSize != 64<<20 || d.maxSample != 4 {
+		d.cfg.HwBufferAppendMode != cupti.PmSamplingHardwareBufferAppendModeKeepOldest || d.cfg.HardwareBufferSize != 64<<20 || d.maxSample != 16 {
 		t.Fatalf("session config %+v max samples %d", d.cfg, d.maxSample)
 	}
 	if leaseFree(dev) {
@@ -153,15 +159,13 @@ func TestCollector(t *testing.T) {
 	if err := c.Drain(); err != nil {
 		t.Fatal(err)
 	}
-	// The image holds 3 of 4: 1 more fills it, then 4, then the last 4,
-	// so Stop resets it twice.
 	d.pending = 9
 	samples, err := c.Stop()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.running || d.inits != 3 {
-		t.Fatalf("running=%v image inits=%d, want 3", d.running, d.inits)
+	if d.running || d.inits != 1 {
+		t.Fatalf("running=%v image inits=%d, want 1", d.running, d.inits)
 	}
 	checkSamples(t, samples, 12)
 	d.pending = 1
@@ -207,26 +211,52 @@ func TestCollectorDecodeFaults(t *testing.T) {
 			},
 		},
 		{
-			name:  "stop reason other",
-			setup: func(d *fakeDevice, _ *collectorAPI) { d.pending, d.stopOther = 1, true },
+			name:  "image full",
+			setup: func(d *fakeDevice, _ *collectorAPI) { d.pending = 6 },
 			check: func(t *testing.T, s []Sample, err error) {
-				if err == nil || s != nil {
+				if !errors.Is(err, ErrImageFull) {
+					t.Fatalf("err=%v", err)
+				}
+				checkSamples(t, s, 4)
+			},
+		},
+		{
+			// The first sample after Start covers time before it.
+			name: "samples before start",
+			setup: func(d *fakeDevice, api *collectorAPI) {
+				d.pending = 3
+				api.now = func() (uint64, error) { return 500, nil }
+			},
+			check: func(t *testing.T, s []Sample, err error) {
+				if err != nil || len(s) != 2 || s[0].Index != 0 || s[0].StartTimestamp != 500 || s[1].Index != 1 || s[1].StartTimestamp != 1000 {
+					t.Fatalf("samples=%+v err=%v", s, err)
+				}
+			},
+		},
+		{
+			// Only the first sample after Start may begin before it.
+			name: "lost timestamps",
+			setup: func(d *fakeDevice, api *collectorAPI) {
+				d.pending = 3
+				api.now = func() (uint64, error) { return 1, nil }
+				sampleInfo := api.session.sampleInfo
+				api.session.sampleInfo = func(p *cupti.PmSamplingCounterDataGetSampleInfoParams) error {
+					err := sampleInfo(p)
+					if p.SampleIndex == 2 {
+						p.StartTimestamp, p.EndTimestamp = 0, 0
+					}
+					return err
+				}
+			},
+			check: func(t *testing.T, s []Sample, err error) {
+				if err == nil || !strings.Contains(err.Error(), "before Start") || s != nil {
 					t.Fatalf("samples=%v err=%v", s, err)
 				}
 			},
 		},
 		{
-			name: "full image without a completed sample",
-			setup: func(d *fakeDevice, api *collectorAPI) {
-				d.pending = 1
-				api.session.info = func(p *cupti.PmSamplingGetCounterDataInfoParams) error { return nil }
-				decode := api.session.decode
-				api.session.decode = func(p *cupti.PmSamplingDecodeDataParams) error {
-					decode(p)
-					p.DecodeStopReason = cupti.PmSamplingDecodeStopReasonCounterDataFull
-					return nil
-				}
-			},
+			name:  "stop reason other",
+			setup: func(d *fakeDevice, _ *collectorAPI) { d.pending, d.stopOther = 1, true },
 			check: func(t *testing.T, s []Sample, err error) {
 				if err == nil || s != nil {
 					t.Fatalf("samples=%v err=%v", s, err)
