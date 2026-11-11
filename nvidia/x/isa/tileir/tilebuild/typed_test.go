@@ -35,6 +35,14 @@ func TestTypedOpTable(t *testing.T) {
 		{"AbsI", tileir.Int64, "cuda_tile.absi %", func(b *tilebuild.Builder, x string) { b.AbsI(x, tile(tileir.Int64)) }},
 		{"CmpI", tileir.Int32, "cuda_tile.cmpi ", func(b *tilebuild.Builder, x string) { b.CmpI("not_equal", x, x, false, lanes) }},
 		{"CmpFUnordered", tileir.Float64, "cuda_tile.cmpf ", func(b *tilebuild.Builder, x string) { b.CmpFUnordered("not_equal", x, x, lanes) }},
+		{"CmpF", tileir.BFloat16, "comparison_ordering = ordered", func(b *tilebuild.Builder, x string) { b.CmpF("less_than", x, x, lanes) }},
+		{"Select", tileir.Float16, "cuda_tile.select %", func(b *tilebuild.Builder, x string) {
+			b.Select(b.CmpF("less_than", x, x, lanes), x, x, tile(tileir.Float16))
+		}},
+		{"Select/bool", tileir.Int1, "cuda_tile.select %", func(b *tilebuild.Builder, x string) { b.Select(x, x, x, tile(tileir.Int1)) }},
+		{"BitI/andi", tileir.Int8, "cuda_tile.andi %", func(b *tilebuild.Builder, x string) { b.BitI("andi", x, x, tile(tileir.Int8)) }},
+		{"BitI/ori", tileir.Int64, "cuda_tile.ori %", func(b *tilebuild.Builder, x string) { b.BitI("ori", x, x, tile(tileir.Int64)) }},
+		{"BitI/xori bool", tileir.Int1, "cuda_tile.xori %", func(b *tilebuild.Builder, x string) { b.BitI("xori", x, x, tile(tileir.Int1)) }},
 		{"FToF/widen", tileir.Float16, "cuda_tile.ftof %", func(b *tilebuild.Builder, x string) { b.FToF(x, tile(tileir.Float64)) }},
 		{"FToF/narrow", tileir.Float32, "cuda_tile.ftof %", func(b *tilebuild.Builder, x string) { b.FToF(x, tile(tileir.BFloat16)) }},
 		{"FToI", tileir.Float32, "cuda_tile.ftoi %", func(b *tilebuild.Builder, x string) { b.FToI(x, true, tile(tileir.Int8)) }},
