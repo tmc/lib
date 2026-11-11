@@ -129,19 +129,21 @@ const BackgroundTrafficKernelEntry = "cudamega_background_traffic_tile"
 // variants of the background tile:
 //
 //	extern "C" __global__ void cudamega_background_traffic_tile(
-//	    unsigned int* words, unsigned long long budget, unsigned int iters,
-//	    unsigned int traffic, const uint4* buf, unsigned long long footprint,
+//	    unsigned int* words, unsigned int* acks, unsigned long long budget,
+//	    unsigned int iters, unsigned long long max_pause_ns, unsigned int traffic,
+//	    const uint4* buf, unsigned long long footprint,
 //	    unsigned int read_bytes, unsigned int sleep_ns)
 //
-// words is as for [BackgroundKernelSource], except that the fourth word
+// words, acks and max_pause_ns are as for [BackgroundKernelSource], except that the fourth word
 // also sums every thread's loaded words, which keeps the loads from being
 // compiled away. traffic is a [BackgroundTraffic] other than
 // [TrafficNone]. Each block calls the background role for one block of
 // iters mma.sync per warp, which checks the abort and yield words and
 // counts the block in progress, and then reads read_bytes from buf, of
 // footprint bytes, with ld.global.cg, or sleeps for sleep_ns by
-// %globaltimer, before the next block. A CTA leaves on an abort or a
-// yield, or after budget blocks.
+// %globaltimer, before the next block. A CTA pauses at a block boundary
+// as the role does, and leaves on an abort, the leave bit, or after budget
+// blocks.
 func BackgroundTrafficKernelSource() string {
 	return backgroundPadSource() + backgroundSource + backgroundTrafficKernel
 }
@@ -178,8 +180,8 @@ __device__ __forceinline__ unsigned int cudamega_bg_load_cg(const uint4* p) {
 }
 
 extern "C" __global__ void cudamega_background_traffic_tile(
-    unsigned int* words, unsigned long long budget, unsigned int iters,
-    unsigned int traffic, const uint4* buf, unsigned long long footprint,
+    unsigned int* words, unsigned int* acks, unsigned long long budget, unsigned int iters,
+    unsigned long long max_pause_ns, unsigned int traffic, const uint4* buf, unsigned long long footprint,
     unsigned int read_bytes, unsigned int sleep_ns
 ) {
     constexpr unsigned int YIELDED = 0xffffffffu;
@@ -187,6 +189,7 @@ extern "C" __global__ void cudamega_background_traffic_tile(
     __shared__ unsigned int stop;
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     unsigned int sum = 0u;
+    unsigned int* const ack = acks != nullptr ? acks + blockIdx.x : nullptr;
 
     // The CTA reads span vectors from base, n a block, from cursor on.
     const unsigned long long n = read_bytes / 16u;
@@ -199,7 +202,8 @@ extern "C" __global__ void cudamega_background_traffic_tile(
     }
 
     for (unsigned long long blocks = 0ull; blocks < budget; ++blocks) {
-        if (cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, 1ull, iters, acc, &stop) != 0u ||
+        if (cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, ack, 1ull, iters, max_pause_ns,
+                                     acc, &stop) != 0u ||
             stop == YIELDED) {
             break;
         }

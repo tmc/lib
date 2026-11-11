@@ -171,8 +171,8 @@ func (t *GreenTile) Launch(budget uint64) error {
 		if err := t.words.MemsetD32Async(0, 4, t.stream); err != nil {
 			return err
 		}
-		words, iters := t.words, t.tile.Iters
-		args := []unsafe.Pointer{unsafe.Pointer(&words), unsafe.Pointer(&budget), unsafe.Pointer(&iters)}
+		words, acks, iters, maxPause := t.words, driver.DevicePtr(0), t.tile.Iters, uint64(t.tile.MaxPause)
+		args := []unsafe.Pointer{unsafe.Pointer(&words), unsafe.Pointer(&acks), unsafe.Pointer(&budget), unsafe.Pointer(&iters), unsafe.Pointer(&maxPause)}
 		traffic, buf, footprint, read, sleep := uint32(t.tile.Traffic), t.buf, uint64(t.tile.Footprint), t.tile.ReadBytes, t.tile.SleepNs
 		if traffic != uint32(TrafficNone) {
 			args = append(args, unsafe.Pointer(&traffic), unsafe.Pointer(&buf), unsafe.Pointer(&footprint), unsafe.Pointer(&read), unsafe.Pointer(&sleep))

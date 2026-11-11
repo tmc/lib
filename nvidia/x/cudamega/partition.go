@@ -55,8 +55,9 @@ func (r Role) String() string {
 // optionally a background role.
 //
 // The background role's CTAs run a [BackgroundTile] in bounded blocks and
-// read a yield word once per block; they leave when it is set. In a
-// [PartitionedProgram] the last foreground CTA to finish sets it.
+// read a yield word once per block; they pause or leave when it says so.
+// In a [PartitionedProgram] the last foreground CTA to finish sets its
+// leave bit.
 type RoleSplit struct {
 	TrainSMs      uint32
 	ServeSMs      uint32
@@ -149,8 +150,8 @@ type PhaseSpec struct {
 // not a language model.
 //
 // When Split.BackgroundSMs is nonzero, those SMs' CTAs run Background beside
-// the three roles until the last foreground CTA finishes and raises the yield
-// word.
+// the three roles until the last foreground CTA finishes and sets the yield
+// word's leave bit.
 type PartitionedProgram struct {
 	Split       RoleSplit
 	TrainPhases []PhaseSpec
@@ -668,7 +669,8 @@ func (p *PartitionedProgram) KernelSource() (source string, entry string, err er
 	}
 	fmt.Fprintf(&b, "constexpr unsigned int BACKGROUND_SMS = %du;\n", p.Split.BackgroundSMs)
 	fmt.Fprintf(&b, "constexpr unsigned int BG_ITERS = %du;\n", bg.Iters)
-	fmt.Fprintf(&b, "constexpr unsigned long long BG_BUDGET = %dull;\n\n", bg.Budget)
+	fmt.Fprintf(&b, "constexpr unsigned long long BG_BUDGET = %dull;\n", bg.Budget)
+	fmt.Fprintf(&b, "constexpr unsigned long long BG_MAX_PAUSE_NS = %dull;\n\n", bg.MaxPause.Nanoseconds())
 	b.WriteString(backgroundPadSource())
 	b.WriteString(backgroundSource)
 	b.WriteString("\n")
@@ -1132,8 +1134,8 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
         }
     } else if (role == ROLE_BACKGROUND) {
         float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code,
-                                 BG_BUDGET, BG_ITERS, acc, &s_stop);
+        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code, nullptr,
+                                 BG_BUDGET, BG_ITERS, BG_MAX_PAUSE_NS, acc, &s_stop);
         // ptxas deletes an mma whose result nothing reads.
         if (threadIdx.x == 0u) atomicAdd(background_sum, (unsigned int)acc[0]);
     } else {

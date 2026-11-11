@@ -151,8 +151,9 @@ func SimulateWorkSteal(cfg WorkStealConfig, durationNs int64, tileDurationNs int
 //
 // A simulation CTA calls cudamega_sim_can_steal_tile once before each stolen
 // tile, a bounded block of work. It reads the yield word that [RoleBackground]
-// reads, and refuses the tile once the word is set, so that one word asks
-// both background roles and stealing CTAs to give their SMs back.
+// reads, and refuses the tile while the word asks for a pause or to leave,
+// so that one word asks both background roles and stealing CTAs to give
+// their SMs back.
 func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
@@ -199,7 +200,7 @@ func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 	b.WriteString("}\n\n")
 
 	b.WriteString("__device__ __forceinline__ bool cudamega_sim_can_steal_tile(uint64_t now_ns, uint64_t next_frame_tick_ns, const unsigned int* yield) {\n")
-	fmt.Fprintf(&b, "    return cudamega_load_acquire_yield(yield) == 0u && (now_ns + %dULL) < next_frame_tick_ns;\n", stealGuardNs)
+	fmt.Fprintf(&b, "    return cudamega_yield_running(cudamega_load_acquire_yield(yield)) && (now_ns + %dULL) < next_frame_tick_ns;\n", stealGuardNs)
 	b.WriteString("}\n\n")
 
 	b.WriteString("__device__ __forceinline__ int cudamega_claim_work_tile(int* work_queue_ctr) {\n")

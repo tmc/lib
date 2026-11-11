@@ -179,7 +179,7 @@ func TestEmitWorkStealDispatchSource(t *testing.T) {
 		"cudamega_serve_slot(uint32_t smid)",
 		"if (smid < 36u || smid >= 44u)",
 		"cudamega_sim_can_steal_tile(uint64_t now_ns, uint64_t next_frame_tick_ns, const unsigned int* yield)",
-		"return cudamega_load_acquire_yield(yield) == 0u && (now_ns + 3000000ULL) < next_frame_tick_ns;",
+		"return cudamega_yield_running(cudamega_load_acquire_yield(yield)) && (now_ns + 3000000ULL) < next_frame_tick_ns;",
 		"cudamega_claim_work_tile(int* work_queue_ctr)",
 		"atomicAdd(work_queue_ctr, 1)",
 	}

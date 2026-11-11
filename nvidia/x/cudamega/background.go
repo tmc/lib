@@ -3,20 +3,29 @@ package cudamega
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // A BackgroundTile is the body of [RoleBackground]: synthetic tensor-core
-// work that holds its SMs only until it is asked to leave. Each CTA runs up
-// to Budget blocks. A block is Iters BF16 m16n8k16 mma.sync per warp on
-// fragments loaded from a pad of [BackgroundPadWords] words, small enough
+// work that holds its SMs only until it is asked to pause or leave. Each CTA
+// runs up to Budget blocks. A block is Iters BF16 m16n8k16 mma.sync per warp
+// on fragments loaded from a pad of [BackgroundPadWords] words, small enough
 // to stay in L2, after which thread 0 adds one to a progress word. Before
-// each block thread 0 reads the abort word and the yield word, once each,
-// and the CTA leaves if either is nonzero.
+// each block thread 0 reads the abort word and the yield word, once each.
 //
-// A block cannot be preempted, so Iters bounds how long a foreground CTA
-// waits for the SMs the role holds. The co-run limit is about 20 µs per
-// block (arXiv 2611.08720); the device timing that sets Iters for a GPU is
-// not done here.
+// The yield word is an epoch. Bit 0 asks the role to leave; the bits above
+// it count pauses and resumes, so that an odd count is a pause. A CTA that
+// reads a new epoch at a block boundary writes it to its ack word, with
+// release semantics, and then either runs its next block or, paused, waits
+// at the boundary, without starting a block, until the epoch moves on. A
+// resume continues the CTA's budget where it stopped. A CTA that leaves,
+// because of the leave bit, an abort, its budget or a pause longer than
+// MaxPause, sets bit 0 of its ack word. See [YieldPaused].
+//
+// A block cannot be preempted, so Iters bounds how long a foreground waits
+// for a pause or leave to be acknowledged. The co-run limit is about 20 µs
+// per block (arXiv 2611.08720). A paused CTA stays resident: it gives up
+// issue slots and tensor cores, not registers or shared memory.
 //
 // Traffic selects a variant of the tile, run by
 // [BackgroundTrafficKernelSource], whose blocks also read memory or only
@@ -24,16 +33,29 @@ import (
 // for the others' kinds. Only a [GreenTile] runs a variant.
 //
 // The zero value is usable: Iters 0 means 64, except for [TrafficSleep],
-// whose blocks run no mma.sync, and Budget 0 means 1<<16.
+// whose blocks run no mma.sync, Budget 0 means 1<<16 and MaxPause 0 means
+// one second.
 type BackgroundTile struct {
-	Iters  uint32 // mma.sync per warp per block, at most 1<<20
-	Budget uint64 // blocks per CTA, at most 1<<20
+	Iters    uint32        // mma.sync per warp per block, at most 1<<20
+	Budget   uint64        // blocks per CTA, at most 1<<20
+	MaxPause time.Duration // longest pause before a CTA leaves instead
 
 	Traffic   BackgroundTraffic
 	Footprint int64  // TrafficL2, TrafficDRAM: bytes of the read buffer, a multiple of 16
 	ReadBytes uint32 // TrafficL2, TrafficDRAM: bytes per CTA per block, a multiple of 2048
 	SleepNs   uint32 // TrafficSleep: nanoseconds per block
 }
+
+// The bits of the yield word. YieldLeave asks the role to leave.
+// YieldEpoch is one epoch: adding it to a running word pauses the role,
+// and adding it to a paused word resumes it.
+const (
+	YieldLeave = 1
+	YieldEpoch = 2
+)
+
+// YieldPaused reports whether the yield word w asks the role to pause.
+func YieldPaused(w uint32) bool { return w&3 == YieldEpoch }
 
 // BackgroundPadWords is the length of a [BackgroundTile]'s pad in 32-bit
 // words: per lane, the four A and two B registers of a BF16 m16n8k16
@@ -46,6 +68,12 @@ func (t BackgroundTile) norm() (BackgroundTile, error) {
 	}
 	if t.Budget == 0 {
 		t.Budget = 1 << 16
+	}
+	if t.MaxPause == 0 {
+		t.MaxPause = time.Second
+	}
+	if t.MaxPause < 0 {
+		return t, fmt.Errorf("cudamega: background tile max pause %v is negative", t.MaxPause)
 	}
 	if t.Iters > 1<<20 || t.Budget > 1<<20 {
 		return t, fmt.Errorf("cudamega: background tile iters %d and budget %d must be at most %d", t.Iters, t.Budget, 1<<20)
@@ -65,17 +93,31 @@ func (t BackgroundTile) BlockFLOPs(threads uint32) int64 {
 // both include it; the guard lets one translation unit include both.
 //
 //	cudamega_load_acquire_yield(yield)  reads the yield word
-//	cudamega_raise_yield(yield)         sets it, after a fence
+//	cudamega_yield_running(w)           reports whether w lets blocks start
+//	cudamega_yield_paused(w)            reports whether w asks for a pause
+//	cudamega_raise_yield(yield)         sets the leave bit, after a fence
+//	cudamega_pause(yield), cudamega_resume(yield)
+//	    move the epoch on, after a fence, and return the new word;
+//	    one foreground thread at a time may call them
+//	cudamega_wait_acks(acks, n, w, abort, spins)
+//	    waits for n ack words to hold w or the leave bit and returns 0,
+//	    the abort cause, or CUDAMEGA_ACK_TIMEOUT after spins polls
 //	cudamega_foreground_exit(done, n, yield)
-//	    counts a foreground CTA out; the n-th raises the yield word
-//	cudamega_background_role(pad, progress, yield, abort, budget, iters, acc, stop)
+//	    counts a foreground CTA out; the n-th sets the leave bit
+//	cudamega_background_role(pad, progress, yield, abort, ack, budget,
+//	                         iters, max_pause_ns, acc, stop)
 //	    runs the role in the calling CTA and returns the abort cause it
-//	    stopped for, or zero: a yield is not a cause. stop is one word
-//	    of the CTA's shared memory. The caller must read acc, or ptxas
-//	    deletes the mma.sync whose results nothing uses.
+//	    stopped for, or zero: a yield is not a cause. ack is the CTA's
+//	    ack word, or null. stop is one word of the CTA's shared memory.
+//	    The caller must read acc, or ptxas deletes the mma.sync whose
+//	    results nothing uses.
 const backgroundSource = `
 #ifndef CUDAMEGA_BACKGROUND_DEFINED
 #define CUDAMEGA_BACKGROUND_DEFINED
+#define CUDAMEGA_YIELD_LEAVE 1u
+#define CUDAMEGA_YIELD_EPOCH 2u
+#define CUDAMEGA_ACK_TIMEOUT 0xfffffffeu
+
 __device__ __forceinline__ unsigned int cudamega_load_acquire_yield(const unsigned int* yield) {
 #if defined(EG_HOST_EMU)
     return __atomic_load_n(yield, __ATOMIC_ACQUIRE);
@@ -86,9 +128,68 @@ __device__ __forceinline__ unsigned int cudamega_load_acquire_yield(const unsign
 #endif
 }
 
+__device__ __forceinline__ void cudamega_store_release_ack(unsigned int* ack, unsigned int v) {
+#if defined(EG_HOST_EMU)
+    __atomic_store_n(ack, v, __ATOMIC_RELEASE);
+#else
+    asm volatile("st.release.gpu.global.u32 [%0], %1;" :: "l"(ack), "r"(v) : "memory");
+#endif
+}
+
+__device__ __forceinline__ unsigned long long cudamega_now_ns() {
+#if defined(EG_HOST_EMU)
+    return (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#else
+    unsigned long long t;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+    return t;
+#endif
+}
+
+__device__ __forceinline__ bool cudamega_yield_running(unsigned int w) {
+    return (w & (CUDAMEGA_YIELD_LEAVE | CUDAMEGA_YIELD_EPOCH)) == 0u;
+}
+
+__device__ __forceinline__ bool cudamega_yield_paused(unsigned int w) {
+    return (w & (CUDAMEGA_YIELD_LEAVE | CUDAMEGA_YIELD_EPOCH)) == CUDAMEGA_YIELD_EPOCH;
+}
+
 __device__ __forceinline__ void cudamega_raise_yield(unsigned int* yield) {
     __threadfence();
-    atomicExch(yield, 1u);
+    atomicOr(yield, CUDAMEGA_YIELD_LEAVE);
+}
+
+__device__ __forceinline__ unsigned int cudamega_pause(unsigned int* yield) {
+    __threadfence();
+    return atomicAdd(yield, CUDAMEGA_YIELD_EPOCH) + CUDAMEGA_YIELD_EPOCH;
+}
+
+__device__ __forceinline__ unsigned int cudamega_resume(unsigned int* yield) {
+    __threadfence();
+    return atomicAdd(yield, CUDAMEGA_YIELD_EPOCH) + CUDAMEGA_YIELD_EPOCH;
+}
+
+__device__ unsigned int cudamega_wait_acks(const unsigned int* acks, unsigned int n, unsigned int w,
+                                           unsigned int* abort, unsigned long long spins) {
+    unsigned int i = 0u;
+    for (unsigned long long spin = 0ull; i < n && spin < spins;) {
+        const unsigned int a = cudamega_load_acquire_yield(acks + i);
+        if (a == w || (a & CUDAMEGA_YIELD_LEAVE) != 0u) {
+            ++i;
+            continue;
+        }
+        const unsigned int c = atomicAdd(abort, 0u);
+        if (c != 0u) {
+            return c;
+        }
+        __nanosleep(64);
+        ++spin;
+    }
+    if (i == n) {
+        return 0u;
+    }
+    return CUDAMEGA_ACK_TIMEOUT;
 }
 
 __device__ __forceinline__ void cudamega_foreground_exit(unsigned int* done, unsigned int n, unsigned int* yield) {
@@ -109,18 +210,62 @@ __device__ __forceinline__ void cudamega_bg_mma_bf16(float d[4], const unsigned 
 #endif
 }
 
+// cudamega_background_epoch handles a yield word w that differs from the
+// last epoch the CTA acknowledged, *acked, at a block boundary: it returns
+// CUDAMEGA_BG_YIELDED to leave, an abort cause, or 0 to run the next block,
+// once w, or a later word, lets blocks start.
+#define CUDAMEGA_BG_YIELDED 0xffffffffu
+__device__ unsigned int cudamega_background_epoch(unsigned int w, const unsigned int* yield, unsigned int* abort,
+                                                  unsigned int* ack, unsigned long long max_pause_ns,
+                                                  unsigned int* acked) {
+    if ((w & CUDAMEGA_YIELD_LEAVE) != 0u) {
+        return CUDAMEGA_BG_YIELDED;
+    }
+    if (ack != nullptr) {
+        cudamega_store_release_ack(ack, w);
+    }
+    *acked = w;
+    if (!cudamega_yield_paused(w)) {
+        return 0u;
+    }
+    const unsigned long long deadline = cudamega_now_ns() + max_pause_ns;
+    while (cudamega_now_ns() < deadline) {
+        __nanosleep(128);
+        const unsigned int c = atomicAdd(abort, 0u);
+        if (c != 0u) {
+            return c;
+        }
+        w = cudamega_load_acquire_yield(yield);
+        if ((w & CUDAMEGA_YIELD_LEAVE) != 0u) {
+            return CUDAMEGA_BG_YIELDED;
+        }
+        if (w != *acked) {
+            if (ack != nullptr) {
+                cudamega_store_release_ack(ack, w);
+            }
+            *acked = w;
+            if (!cudamega_yield_paused(w)) {
+                return 0u;
+            }
+        }
+    }
+    return CUDAMEGA_BG_YIELDED;
+}
+
 __device__ unsigned int cudamega_background_role(
     const unsigned int* __restrict__ pad,
     unsigned int* progress,
     const unsigned int* yield,
     unsigned int* abort,
+    unsigned int* ack,
     unsigned long long budget,
     unsigned int iters,
+    unsigned long long max_pause_ns,
     float acc[4],
     unsigned int* stop
 ) {
-    constexpr unsigned int YIELDED = 0xffffffffu;
     const unsigned int lane = threadIdx.x & 31u;
+    unsigned int acked = CUDAMEGA_YIELD_LEAVE; // no epoch acknowledged yet
     if (threadIdx.x == 0u) {
         *stop = 0u;
     }
@@ -129,8 +274,11 @@ __device__ unsigned int cudamega_background_role(
         __syncthreads();
         if (threadIdx.x == 0u) {
             unsigned int c = atomicAdd(abort, 0u);
-            if (c == 0u && cudamega_load_acquire_yield(yield) != 0u) {
-                c = YIELDED;
+            if (c == 0u) {
+                const unsigned int w = cudamega_load_acquire_yield(yield);
+                if (w != acked || (w & CUDAMEGA_YIELD_LEAVE) != 0u) {
+                    c = cudamega_background_epoch(w, yield, abort, ack, max_pause_ns, &acked);
+                }
             }
             *stop = c;
         }
@@ -152,7 +300,10 @@ __device__ unsigned int cudamega_background_role(
     }
     __syncthreads();
     const unsigned int c = *stop;
-    return c == YIELDED ? 0u : c;
+    if (threadIdx.x == 0u && ack != nullptr) {
+        cudamega_store_release_ack(ack, acked | CUDAMEGA_YIELD_LEAVE);
+    }
+    return c == CUDAMEGA_BG_YIELDED ? 0u : c;
 }
 #endif
 `
@@ -175,21 +326,26 @@ const BackgroundKernelEntry = "cudamega_background_tile"
 // that runs elsewhere:
 //
 //	extern "C" __global__ void cudamega_background_tile(
-//	    unsigned int* words, unsigned long long budget, unsigned int iters)
+//	    unsigned int* words, unsigned int* acks, unsigned long long budget,
+//	    unsigned int iters, unsigned long long max_pause_ns)
 //
 // Every CTA runs the role on a pad of BF16 ones for up to budget blocks of
 // iters mma.sync per warp. words holds four words: progress (blocks run,
 // over all CTAs), yield, abort, and a sum of the CTAs' thread-0
-// accumulators, which keeps the mma.sync from being compiled away.
+// accumulators, which keeps the mma.sync from being compiled away. acks,
+// if not null, holds one ack word per CTA.
 func BackgroundKernelSource() string {
 	return backgroundPadSource() + backgroundSource + backgroundKernel
 }
 
 const backgroundKernel = `
-extern "C" __global__ void cudamega_background_tile(unsigned int* words, unsigned long long budget, unsigned int iters) {
+extern "C" __global__ void cudamega_background_tile(unsigned int* words, unsigned int* acks, unsigned long long budget,
+                                                    unsigned int iters, unsigned long long max_pause_ns) {
     __shared__ unsigned int stop;
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, budget, iters, acc, &stop);
+    unsigned int* const ack = acks != nullptr ? acks + blockIdx.x : nullptr;
+    cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, ack, budget, iters, max_pause_ns,
+                             acc, &stop);
     if (threadIdx.x == 0u) atomicAdd(words + 3, (unsigned int)acc[0]);
 }
 `

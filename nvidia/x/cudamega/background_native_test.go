@@ -54,8 +54,8 @@ func TestNativeBackgroundBlockTime(t *testing.T) {
 		if err := dWords.CopyFromHost(make([]uint32, 4)); err != nil {
 			t.Fatal(err)
 		}
-		pWords := dWords.Ptr()
-		args := []unsafe.Pointer{unsafe.Pointer(&pWords), unsafe.Pointer(&budget), unsafe.Pointer(&iters)}
+		pWords, acks, maxPause := dWords.Ptr(), driver.DevicePtr(0), uint64(time.Second)
+		args := []unsafe.Pointer{unsafe.Pointer(&pWords), unsafe.Pointer(&acks), unsafe.Pointer(&budget), unsafe.Pointer(&iters), unsafe.Pointer(&maxPause)}
 		d, err := timer.Measure(func() error {
 			return stream.WithHandle(func(s driver.Stream) error {
 				return kernel.Launch([3]uint32{uint32(sms), 1, 1}, [3]uint32{128, 1, 1}, 0, s, args)
@@ -251,11 +251,11 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 		if err := words.CopyFromHost(make([]uint32, 4)); err != nil {
 			t.Fatal(err)
 		}
-		pWords := words.Ptr()
+		pWords, acks, maxPause := words.Ptr(), driver.DevicePtr(0), uint64(time.Second)
 		traffic, footprint := uint32(tile.Traffic), uint64(tile.Footprint)
 		args := []unsafe.Pointer{
-			unsafe.Pointer(&pWords), unsafe.Pointer(&budget), unsafe.Pointer(&tile.Iters),
-			unsafe.Pointer(&traffic), unsafe.Pointer(&buf), unsafe.Pointer(&footprint),
+			unsafe.Pointer(&pWords), unsafe.Pointer(&acks), unsafe.Pointer(&budget), unsafe.Pointer(&tile.Iters),
+			unsafe.Pointer(&maxPause), unsafe.Pointer(&traffic), unsafe.Pointer(&buf), unsafe.Pointer(&footprint),
 			unsafe.Pointer(&tile.ReadBytes), unsafe.Pointer(&tile.SleepNs),
 		}
 		d, err := timer.Measure(func() error {

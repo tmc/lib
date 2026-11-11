@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -15,14 +16,15 @@ func TestBackgroundTileNorm(t *testing.T) {
 	for _, bt := range []BackgroundTile{
 		{Iters: 1<<20 + 1},
 		{Budget: 1<<20 + 1},
+		{MaxPause: -1},
 	} {
 		if _, err := bt.norm(); err == nil {
 			t.Errorf("%+v: norm returned no error", bt)
 		}
 	}
 	bt, err := BackgroundTile{}.norm()
-	if err != nil || bt.Iters != 64 || bt.Budget != 1<<16 {
-		t.Errorf("zero BackgroundTile normalizes to %+v, %v; want iters 64, budget %d", bt, err, 1<<16)
+	if err != nil || bt.Iters != 64 || bt.Budget != 1<<16 || bt.MaxPause != time.Second {
+		t.Errorf("zero BackgroundTile normalizes to %+v, %v; want iters 64, budget %d, max pause 1s", bt, err, 1<<16)
 	}
 	if got, want := (BackgroundTile{Iters: 64}).BlockFLOPs(128), int64(4*64*4096); got != want {
 		t.Errorf("BlockFLOPs %d, want %d", got, want)
@@ -59,7 +61,7 @@ __global__ void bg_preset(const unsigned int* pad, unsigned int* progress, unsig
                           unsigned int* abort, unsigned long long budget, float* out) {
     CUDAHOSTEMU_SHARED(unsigned int, stop, [1]);
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(pad, progress, yield, abort, budget, 8u, acc, stop);
+    cudamega_background_role(pad, progress, yield, abort, nullptr, budget, 8u, 1000000000ull, acc, stop);
     const unsigned int t = blockIdx.x * blockDim.x + threadIdx.x;
     for (int i = 0; i < 4; ++i) out[4 * t + i] = acc[i];
 }
@@ -79,7 +81,7 @@ __global__ void bg_corun(const unsigned int* pad, unsigned int* progress, unsign
         return;
     }
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    const unsigned int c = cudamega_background_role(pad, progress, yield, abort, 1ull << 12, 8u, acc, stop);
+    const unsigned int c = cudamega_background_role(pad, progress, yield, abort, nullptr, 1ull << 12, 8u, 1000000000ull, acc, stop);
     if (threadIdx.x == 0u) cause[blockIdx.x] = c;
     for (int i = 0; i < 4; ++i) out[4 * t + i] = acc[i];
 }
@@ -181,7 +183,7 @@ func TestBackgroundRoleHostEmu(t *testing.T) {
 // inside its block loop, and that the partitioned kernel runs it as the
 // background role, raising the yield word from the foreground's exit.
 func TestBackgroundRoleReadsOnce(t *testing.T) {
-	role := backgroundSource[strings.Index(backgroundSource, "cudamega_background_role("):]
+	role := backgroundSource[strings.Index(backgroundSource, "__device__ unsigned int cudamega_background_role("):]
 	loop := role[strings.Index(role, "while (blocks < budget)"):]
 	for _, read := range []string{"atomicAdd(abort, 0u)", "cudamega_load_acquire_yield(yield)"} {
 		if strings.Count(role, read) != 1 || !strings.Contains(loop, read) {
@@ -204,7 +206,8 @@ func TestBackgroundRoleReadsOnce(t *testing.T) {
 		"constexpr unsigned int BG_ITERS = 32u;",
 		"constexpr unsigned long long BG_BUDGET = 1000ull;",
 		"if (sm_mod < SERVE_SMS + SIM_SMS + BACKGROUND_SMS) return ROLE_BACKGROUND;",
-		"} else if (role == ROLE_BACKGROUND) {\n        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code,",
+		"} else if (role == ROLE_BACKGROUND) {\n        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code, nullptr,",
+		"constexpr unsigned long long BG_MAX_PAUSE_NS = 1000000000ull;",
 		"cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), yield_word);",
 		"atomicAdd(background_sum, (unsigned int)acc[0]);",
 	} {
@@ -260,8 +263,8 @@ func TestBackgroundKernelHostEmu(t *testing.T) {
 	}
 	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
 		Source: BackgroundKernelSource(),
-		Launch: "eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", words, 3ull, 8u);\n" +
-			"    eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", &words[4], 3ull, 8u)",
+		Launch: "eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", words, nullptr, 3ull, 8u, 1000000000ull);\n" +
+			"    eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", &words[4], nullptr, 3ull, 8u, 1000000000ull)",
 		Buffers: []cudahostemu.Buffer{{Name: "words", CType: "unsigned int", Data: u32le(0, 0, 0, 0, 0, 1, 0, 0)}},
 	})
 	if err != nil {
@@ -371,7 +374,7 @@ func TestBackgroundTrafficKernelHostEmu(t *testing.T) {
 		return w
 	}
 	launch := func(words int, traffic BackgroundTraffic, buf string, footprint int, iters, sleep uint32) string {
-		return fmt.Sprintf("eg_emu_launch(dim3(2), dim3(128), 0, %s, &words[%d], 3ull, %du, %du, (const uint4*)%s, %dull, 2048u, %du);\n",
+		return fmt.Sprintf("eg_emu_launch(dim3(2), dim3(128), 0, %s, &words[%d], nullptr, 3ull, %du, 1000000000ull, %du, (const uint4*)%s, %dull, 2048u, %du);\n",
 			BackgroundTrafficKernelEntry, 4*words, iters, uint32(traffic), buf, footprint, sleep)
 	}
 	timed := func(i int, sleep uint32) string {

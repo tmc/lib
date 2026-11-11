@@ -15,3 +15,20 @@ func ExampleBackgroundKernelSource() {
 	// cudamega_background_tile
 	// true
 }
+
+func ExampleYieldPaused() {
+	w := uint32(0)
+	for _, step := range []string{"pause", "resume", "pause", "leave"} {
+		if step == "leave" {
+			w |= cudamega.YieldLeave
+		} else {
+			w += cudamega.YieldEpoch
+		}
+		fmt.Printf("%-6s %2d paused=%v\n", step, w, cudamega.YieldPaused(w))
+	}
+	// Output:
+	// pause   2 paused=true
+	// resume  4 paused=false
+	// pause   6 paused=true
+	// leave   7 paused=false
+}
