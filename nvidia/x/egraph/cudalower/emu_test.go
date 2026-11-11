@@ -76,6 +76,10 @@ func initEmuCache() {
 		return
 	}
 	const anchorLine = "__attribute__((used)) __shared__ unsigned char eg_emu_shared_anchor;"
+	if n := strings.Count(patched, anchorLine); n != 1 {
+		emuInitErr = fmt.Errorf("cudahostemu header has %d shared-memory anchors, want 1", n)
+		return
+	}
 	pchHdr := strings.Replace(patched, anchorLine, "// anchor in translation unit", 1)
 	pchHdrPath := filepath.Join(emuCacheDir, "cudahostemu_pch.h")
 	if err := os.WriteFile(pchHdrPath, []byte(pchHdr), 0o644); err != nil {
@@ -92,8 +96,16 @@ func initEmuCache() {
 }
 
 func patchHostEmuHeader(h string) (string, error) {
-	edits := []struct{ old, new string }{
+	// Each edit replaces n occurrences of old (n 0 means 1); an edit that
+	// matches any other number of times is an error naming it, so a header
+	// change cannot leave the fiber engine half applied.
+	edits := []struct {
+		name     string
+		n        int
+		old, new string
+	}{
 		{
+			name: "warp fibers",
 			old: `inline void eg_emu_wake_delayers();
 
 struct eg_emu_warp {
@@ -473,6 +485,7 @@ struct eg_emu_warp {
 };`,
 		},
 		{
+			name: "lane declaration",
 			old: `inline thread_local eg_emu_cluster* eg_emu_cur_cluster;
 inline thread_local int eg_emu_lane;
 inline thread_local int eg_emu_rank;`,
@@ -480,6 +493,7 @@ inline thread_local int eg_emu_rank;`,
 inline thread_local int eg_emu_rank;`,
 		},
 		{
+			name: "__syncthreads",
 			old: `inline void __syncthreads() {
     eg_emu_sched_point();
     eg_emu_block* b = eg_emu_cur_block;
@@ -580,6 +594,7 @@ inline void __syncthreads() {
 }`,
 		},
 		{
+			name: "named barrier",
 			old: `    ++nb.arrived;
     ++b->waiting_named;
     if (nb.arrived == nb.expected) {
@@ -686,6 +701,7 @@ inline void __syncthreads() {
     nb.cv.wait(lock, [&] { return nb.gen != g; });`,
 		},
 		{
+			name: "cluster sync",
 			old: `inline void eg_emu_cluster_sync() {
     if (!eg_emu_cur_cluster || eg_emu_cur_cluster->grid) {
         std::fprintf(stderr, "cudahostemu: cluster_sync outside cluster\n");
@@ -731,6 +747,7 @@ inline void __syncthreads() {
 }`,
 		},
 		{
+			name: "shuffle exchange",
 			old: `template <typename T> T eg_emu_exchange(unsigned mask, T v, int src) {
     static_assert(sizeof(T) <= 8, "shuffle operand too large");
     eg_emu_warp* w = eg_emu_cur_warp;
@@ -792,6 +809,7 @@ inline void eg_warp_sum_many(float* v, int n) {
 }`,
 		},
 		{
+			name: "spin-wait yield",
 			old: `        std::this_thread::yield();
         eg_emu_sched_point();
     }`,
@@ -801,6 +819,8 @@ inline void eg_warp_sum_many(float* v, int n) {
     }`,
 		},
 		{
+			name: "mbarrier delaying",
+			n:    2,
 			old: `#if !defined(EG_EMU_SYNC_MBAR)
         ++b->delaying;
 #endif`,
@@ -809,6 +829,7 @@ inline void eg_warp_sum_many(float* v, int n) {
 #endif`,
 		},
 		{
+			name: "mbarrier arrive effect",
 			old: `#if defined(EG_EMU_SYNC_MBAR)
     {
         std::lock_guard<std::mutex> lock(b->bar_mu);
@@ -834,6 +855,7 @@ inline void eg_warp_sum_many(float* v, int n) {
     eg_emu_mbar_arrive_tx(bar, 0, "eg_emu_mbar_arrive_effect");`,
 		},
 		{
+			name: "mbarrier wait loop",
 			old: `        while (!w.done) {
             b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
             if (!w.done) eg_emu_check_deadlock(b, "mbarrier wait");
@@ -896,6 +918,7 @@ inline void eg_warp_sum_many(float* v, int n) {
     eg_emu_mbar_deliver(b, m, c);`,
 		},
 		{
+			name: "bulk copy completion",
 			old: `#if defined(EG_EMU_SYNC_MBAR)
     std::memcpy(dst, data.data(), n);
 #else
@@ -914,6 +937,7 @@ inline void eg_warp_sum_many(float* v, int n) {
     }`,
 		},
 		{
+			name: "ballot",
 			old: `inline unsigned __ballot_sync(unsigned mask, int pred) {
     eg_emu_warp* w = eg_emu_cur_warp;
     w->val[eg_emu_lane] = pred != 0;
@@ -992,6 +1016,7 @@ inline int __all_sync(unsigned mask, int pred) {
 }`,
 		},
 		{
+			name: "ldmatrix",
 			old: `inline void eg_emu_ldmatrix_x4(uint32_t r[4], const void* row, bool trans) {
     eg_emu_warp* w = eg_emu_cur_warp;
     w->ptr[eg_emu_lane] = row;
@@ -1045,6 +1070,7 @@ inline int __all_sync(unsigned mask, int pred) {
 }`,
 		},
 		{
+			name: "mma m16n8k16",
 			old: `template <float (*eg_emu_elem)(uint32_t, int)>
 inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2], const float c[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
@@ -1104,6 +1130,7 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
 }`,
 		},
 		{
+			name: "mma e4m3",
 			old: `inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_t b[2], const float c[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
     uint32_t* mine = w->regs[eg_emu_lane];
@@ -1161,6 +1188,7 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
 }`,
 		},
 		{
+			name: "mma nvfp4",
 			old: `inline void eg_emu_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
     eg_emu_warp* w = eg_emu_cur_warp;
     uint32_t* mine = w->regs[eg_emu_lane];
@@ -1234,6 +1262,7 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
 }`,
 		},
 		{
+			name: "wgmma lane state",
 			old: `inline thread_local bool eg_emu_wg_async;
 inline thread_local std::vector<eg_emu_wg_op> eg_emu_wg_pending;
 inline thread_local std::vector<eg_emu_wg_acc> eg_emu_wg_accs;
@@ -1297,6 +1326,7 @@ inline void eg_emu_swap_lane_tls(int prev, int next) {
 }`,
 		},
 		{
+			name: "wgmma register A",
 			old: `inline void eg_emu_wgmma_fill_reg_a(eg_emu_wg_op& op, const uint32_t a[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
     for (int i = 0; i < 4; ++i) w->regs[eg_emu_lane][i] = a[i];
@@ -1346,6 +1376,7 @@ inline void eg_emu_swap_lane_tls(int prev, int next) {
 }`,
 		},
 		{
+			name: "wgmma fence",
 			old: `inline void eg_emu_wgmma_fence() {
 #if !defined(EG_EMU_SYNC_WGMMA)
     eg_emu_wg_async = true;
@@ -1358,6 +1389,7 @@ inline void eg_emu_swap_lane_tls(int prev, int next) {
 }`,
 		},
 		{
+			name: "run group",
 			old: `template <typename F>
 void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, bool grid, long stall, F& body) {
     const long n = (long)block.x * block.y * block.z;
@@ -1734,15 +1766,22 @@ void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, boo
 		},
 	}
 	for i, e := range edits {
-		if !strings.Contains(h, e.old) {
-			return "", fmt.Errorf("patchHostEmuHeader edit %d target not found", i)
+		want := max(e.n, 1)
+		if got := strings.Count(h, e.old); got != want {
+			return "", fmt.Errorf("patchHostEmuHeader edit %d (%s): target matched %d times, want %d", i, e.name, got, want)
 		}
 		h = strings.ReplaceAll(h, e.old, e.new)
 	}
 	return h, nil
 }
 
-func fastEmuSource(src string) string {
+// fastEmuSource rewrites code in a program's source for the fiber engine:
+// the prelude's warp reductions, the skinny GEMM's reduction loop, and the
+// PDL and CLC waits. Each rewrite applies only when the source has the
+// definition its marker names (a stub, such as cudalower's no-op
+// eg_emu_pdl_wait, is not one), and then must replace every occurrence of
+// its target; one that does not is an error naming it.
+func fastEmuSource(src string) (string, error) {
 	const oldWarp = `EG_DEV float eg_warp_sum(float v) {
 #pragma unroll
     for (int m = 16; m > 0; m >>= 1) v += __shfl_xor_sync(0xffffffffu, v, m);
@@ -1791,14 +1830,12 @@ EG_DEV float eg_warp_max(float v) {
     for (int m = 16; m > 0; m >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, m));
     return v;
 }`
-	src = strings.Replace(src, oldWarp, newWarp, 1)
 
 	const oldSkinnyLoop = `#pragma unroll
     for (int r = 0; r < R; ++r)
 #pragma unroll
         for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum(acc[r][m]);`
 	const newSkinnyLoop = `    eg_warp_sum_many(&acc[0][0], R * M);`
-	src = strings.ReplaceAll(src, oldSkinnyLoop, newSkinnyLoop)
 
 	const oldPDLWait = `        const uint64_t g = b->delay_gen;
         ++b->delaying;
@@ -1829,7 +1866,6 @@ EG_DEV float eg_warp_max(float v) {
         if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode) {
             eg_emu_cur_warp->finish_mbar(lock);
         }`
-	src = strings.Replace(src, oldPDLWait, newPDLWait, 1)
 
 	const oldCLCWait = `        const auto t0 = std::chrono::steady_clock::now();
         while (b->delay_gen == gen) {
@@ -1866,8 +1902,24 @@ EG_DEV float eg_warp_max(float v) {
         if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode) {
             eg_emu_cur_warp->finish_mbar(lock);
         }`
-	src = strings.Replace(src, oldCLCWait, newCLCWait, 1)
-	return src
+	for _, e := range []struct {
+		name, marker, old, new string
+	}{
+		{"warp reductions", "EG_DEV float eg_warp_sum(float v) {\n", oldWarp, newWarp},
+		{"skinny reduction loop", "acc[r][m] = eg_warp_sum(acc[r][m]);", oldSkinnyLoop, newSkinnyLoop},
+		{"PDL wait", "inline void eg_emu_pdl_wait(uint32_t stage_id = 1) {\n", oldPDLWait, newPDLWait},
+		{"CLC wait", "inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {\n", oldCLCWait, newCLCWait},
+	} {
+		want := strings.Count(src, e.marker)
+		if want == 0 {
+			continue
+		}
+		if got := strings.Count(src, e.old); got != want {
+			return "", fmt.Errorf("fastEmuSource rewrite %s: target matched %d times, want %d (one per %q)", e.name, got, want, e.marker)
+		}
+		src = strings.ReplaceAll(src, e.old, e.new)
+	}
+	return src, nil
 }
 
 func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
@@ -1910,7 +1962,11 @@ func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) 
 		}
 	}
 	mainCC.WriteString("#line 1 \"source\"\n")
-	mainCC.WriteString(fastEmuSource(p.Source))
+	src, err := fastEmuSource(p.Source)
+	if err != nil {
+		return nil, err
+	}
+	mainCC.WriteString(src)
 	mainCC.WriteString("\n#line 1 \"main\"\nint main() {\n")
 	for _, b := range p.Buffers {
 		fmt.Fprintf(&mainCC, "    auto cudahostemu_b_%s = eg_emu_read(%q);\n", b.Name, b.Name+".bin")

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,5 +231,66 @@ __global__ void k(unsigned* flag, unsigned* ok) {
 		Buffers: []cudahostemu.Buffer{{Name: "flag", CType: "unsigned", Data: make([]byte, 4)}, {Name: "ok", CType: "unsigned", Data: make([]byte, 4)}}})
 	if got := le32s(out["ok"])[0]; got != 1 {
 		t.Errorf("spin wait result %d, want 1 (2: the wait gave up)", got)
+	}
+}
+
+// TestEmuPatchesApply checks that every edit of patchHostEmuHeader and
+// every rewrite of fastEmuSource applies to the sources it is for, and
+// that a source whose target has changed is an error naming the edit.
+func TestEmuPatchesApply(t *testing.T) {
+	hdr, err := cudahostemu.Source(cudahostemu.Header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := patchHostEmuHeader(string(hdr)); err != nil {
+		t.Fatalf("patchHostEmuHeader: %v", err)
+	}
+	// A changed target fails with the edit's name.
+	const syncthreads = "inline void __syncthreads() {\n    eg_emu_sched_point();\n"
+	if !strings.Contains(string(hdr), syncthreads) {
+		t.Fatalf("header has no %q", syncthreads)
+	}
+	changed := strings.Replace(string(hdr), syncthreads, "inline void __syncthreads() {\n", 1)
+	if _, err := patchHostEmuHeader(changed); err == nil || !strings.Contains(err.Error(), "(__syncthreads)") {
+		t.Errorf("patchHostEmuHeader of a changed __syncthreads: %v, want an error naming the edit", err)
+	}
+
+	gemm, err := SkinnyGEMM{Name: "g", N: 8, K: 256, MaxM: 4, Weight: WeightBF16, Out: BF16}.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pdlPrelude's no-op eg_emu_pdl_wait follows the real one, as in a PDL
+	// chain's source; the rewrite must leave it alone.
+	src := Prelude + cudahostemu.PDLHeader() + cudahostemu.CLCHeader() + pdlPrelude + gemm
+	got, err := fastEmuSource(src)
+	if err != nil {
+		t.Fatalf("fastEmuSource: %v", err)
+	}
+	for _, want := range []string{
+		"w->fiber_mode && w->active_mask == 0xffffffffu",
+		"eg_warp_sum_many(&acc[0][0], R * M);",
+		"eg_emu_cur_warp->yield_mbar(lock);",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("fastEmuSource output lacks %q", want)
+		}
+	}
+	if n := strings.Count(got, "eg_emu_cur_warp->finish_mbar(lock);"); n != 2 {
+		t.Errorf("fastEmuSource rewrote %d of the PDL and CLC waits, want 2", n)
+	}
+	for _, tt := range []struct {
+		name, src, old, new string
+	}{
+		{"CLC wait", cudahostemu.CLCHeader(), "if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(5)) {", "if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(6)) {"},
+		{"PDL wait", cudahostemu.PDLHeader(), "++b->delaying;\n        eg_emu_release_delayers(b);", "++b->delaying;\n        eg_emu_wake_delayers();"},
+		{"skinny reduction loop", gemm, "#pragma unroll\n        for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum", "        for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum"},
+	} {
+		if !strings.Contains(tt.src, tt.old) {
+			t.Fatalf("%s: source has no %q", tt.name, tt.old)
+		}
+		_, err := fastEmuSource(strings.Replace(tt.src, tt.old, tt.new, 1))
+		if err == nil || !strings.Contains(err.Error(), "rewrite "+tt.name+":") {
+			t.Errorf("fastEmuSource of a changed %s: %v, want an error naming it", tt.name, err)
+		}
 	}
 }
