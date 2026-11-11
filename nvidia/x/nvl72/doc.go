@@ -5,7 +5,8 @@
 //
 // Kernels emitted by this package compile for Hopper (sm_90a), Blackwell
 // (sm_100a, sm_103a), and Vera Rubin (sm_107a, sm_107f) with nvcc or NVRTC and
-// run on the CPU under the cudahostemu multi-rank host emulator:
+// run on the CPU under the cudahostemu multi-rank host emulator, except the
+// Wide-EP pipeline, which runs under host emulation only:
 //
 //   - [AllReduceResidualRMSNorm] fuses in-switch multimem.ld_reduce across
 //     ranks with residual addition and RMSNorm in a single kernel launch.
@@ -13,9 +14,9 @@
 //     NVLink symmetric memory and applies router-weighted Top-K combination.
 //   - [NVL72WideEP] bundles the 4-stage 72-GPU / 18-tray Wide-EP pipeline
 //     ([NVL72WideEPPlan], [NVL72WideEPDispatch], [NVL72WideEPExpertScale],
-//     [NVL72WideEPCombine]) synchronized via O(1) NVSwitch multicast barriers
-//     (multimem.red.release.sys.global.add.u32 + ld.acquire.sys.global.u32)
-//     with Grace LPDDR5X NVLink-C2C cold-expert fallback.
+//     [NVL72WideEPCombine]) synchronized by multicast barriers, with Grace
+//     LPDDR5X NVLink-C2C cold-expert fallback. It runs under host emulation
+//     only; see Wide-EP device path below.
 //   - [EstimateNVL72WideEP] models single-rack 3-tier traffic and Two-Batch
 //     Overlap (TBO) across HBM3e (8.0 TB/s), NVLink 5 (900 GB/s unidirectional
 //     per GPU), and Grace NVLink-C2C (450 GB/s per GPU).
@@ -72,6 +73,26 @@
 // The native gate (CUDA_NVL72_NATIVE=1 under an inherited GPU lock, target
 // CUDA_NVL72_NATIVE_ARCH, default sm_121a) compiles emitted kernels with nvcc
 // and runs the single-GPU ones; multi-rank paths run only on cudahostemu.
+//
+// # Wide-EP device path: not implemented
+//
+// The Wide-EP sources stop at an #error outside host emulation
+// ([NVL72WideEPHelpers]). The device path needs, as one design:
+//
+//   - A real rank: a kernel parameter. eg_nvl72_rank returns 0 on the device,
+//     so every GPU would compute as rank 0.
+//   - cuMulticast setup that gives each kernel unicast and multicast pointer
+//     pairs. Multimem stores and reductions go to the multicast address; plain
+//     loads, including the barrier's spin, go to the rank's unicast mapping.
+//     The emulator's barrier counter layout must then match the device's.
+//   - A bounded sys-scope wait, eg_wait_ge_sys, alongside stepwait's
+//     eg_wait_ge (which loads at gpu scope). The ready_sys and pp3d_p2p waits
+//     in stepwait's unbounded-wait census need the same primitive.
+//   - The bounded-barrier shape of the cooperative launch: a configurable
+//     deadline, an abort word the host can read, and a per-rank arrival record
+//     that names the rank that did not arrive.
+//   - The emulator raising AbortDeadline into that abort word instead of
+//     exiting the process when a rank does not arrive.
 //
 // Basic usage:
 //
