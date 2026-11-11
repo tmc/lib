@@ -15,6 +15,14 @@ type AdmissionDecision struct {
 	Deadline           time.Time `json:"deadline,omitempty"`
 }
 
+// Admit returns how many of queued waiting requests may start prefill when
+// running requests, decoding or prefilling, hold slots out of maxActive.
+// It is the scheduler's admission rule; the pdsim simulator calls it too,
+// so the rule exists in one copy.
+func Admit(queued, maxActive, running int) int {
+	return max(0, min(queued, maxActive-running))
+}
+
 // schedulerSettings pins one immutable settings generation for a scheduler
 // decision. The fixed config is retained for callers without a manager.
 type schedulerSettings struct {

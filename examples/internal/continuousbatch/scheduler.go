@@ -526,8 +526,8 @@ func (s *Scheduler) dispatchStep(queued []*sequence, active, inflight int, step 
 		s.observeAdmissionStep(queued, "burst_coalesce", step)
 		return queued, inflight
 	}
-	n := min(len(queued), step.maxActive()-active-inflight)
-	if n <= 0 {
+	n := Admit(len(queued), step.maxActive(), active+inflight)
+	if n == 0 {
 		return queued, inflight
 	}
 	s.observeAdmissionStep(queued[:n], "admit", step)

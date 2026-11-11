@@ -110,3 +110,21 @@ func TestBurstCoalesceCancellationAndBackpressure(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 }
+
+func TestAdmit(t *testing.T) {
+	tests := []struct {
+		queued, maxActive, running, want int
+	}{
+		{5, 4, 0, 4},
+		{2, 4, 1, 2},
+		{5, 4, 3, 1},
+		{5, 4, 4, 0},
+		{5, 4, 6, 0},
+		{0, 4, 0, 0},
+	}
+	for _, tt := range tests {
+		if got := Admit(tt.queued, tt.maxActive, tt.running); got != tt.want {
+			t.Errorf("Admit(%d, %d, %d) = %d, want %d", tt.queued, tt.maxActive, tt.running, got, tt.want)
+		}
+	}
+}
