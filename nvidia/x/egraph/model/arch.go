@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -419,32 +420,49 @@ type CostEstimate struct {
 }
 
 // LayerCostBreakdown aggregates per-step [CostEstimate] metrics for a layer.
+//
+// MemoryGBps and TensorTFLOPS are the device ceilings the estimate divides
+// by, and ComputeCeiling says where TensorTFLOPS came from. When the device
+// has no tensor peak, TensorTFLOPS is zero, ComputeCeiling says it is
+// unknown, and each step's EstimatedNs is its memory time only, a lower
+// bound.
 type LayerCostBreakdown struct {
-	Device      string         `json:"device"`
-	Mode        string         `json:"mode"`
-	Steps       []CostEstimate `json:"steps"`
-	TotalBytes  uint64         `json:"total_bytes"`
-	TotalFLOPs  uint64         `json:"total_flops"`
-	TotalNs     float64        `json:"total_ns"`
-	ArithmeticI float64        `json:"arithmetic_intensity"`
+	Device         string         `json:"device"`
+	Mode           string         `json:"mode"`
+	MemoryGBps     float64        `json:"memory_gbps"`
+	TensorTFLOPS   float64        `json:"tensor_tflops"`
+	ComputeCeiling string         `json:"compute_ceiling"`
+	Steps          []CostEstimate `json:"steps"`
+	TotalBytes     uint64         `json:"total_bytes"`
+	TotalFLOPs     uint64         `json:"total_flops"`
+	TotalNs        float64        `json:"total_ns"`
+	ArithmeticI    float64        `json:"arithmetic_intensity"`
 }
 
-// EstimateLayerCost computes an analytical roofline breakdown for prog on device.
+// EstimateLayerCost computes an analytical roofline breakdown for prog on
+// device, a product cudaroofline holds a measured ceiling for, such as
+// "NVIDIA H200". It divides memory traffic by the device's bandwidth and
+// FLOPs by its BF16 tensor peak; a device with no ceiling is an error, and
+// one with no tensor peak is costed by memory alone (see
+// [LayerCostBreakdown]).
 func EstimateLayerCost(cfg ArchConfig, batchM, seqLen int, device string) (*LayerCostBreakdown, error) {
 	prog, err := BuildLayerProgram(cfg, batchM, seqLen)
 	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(device) == "" {
-		device = "NVIDIA H200"
+		return nil, errors.New("estimate layer cost: no device")
 	}
-	bw := 4800.0
-	tflops := 778.0
-	if ceil, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident); err == nil && ceil.PeakMemoryGBps > 0 {
-		bw = ceil.PeakMemoryGBps
-		if ceil.PeakTFLOPS > tflops {
-			tflops = ceil.PeakTFLOPS
-		}
+	ceil, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident)
+	if err != nil {
+		return nil, fmt.Errorf("estimate layer cost: %w", err)
+	}
+	bw := ceil.PeakMemoryGBps
+	tflops, prov, err := cudaroofline.NewModelWithCeiling(ceil).PeakTFLOPSFor(cudaroofline.BF16Tensor)
+	computeCeiling := fmt.Sprintf("bf16_tensor %.2f TFLOPS (%s)", tflops, prov)
+	if err != nil {
+		tflops = 0
+		computeCeiling = "unknown: " + err.Error()
 	}
 	const launchNs = 2000.0
 	wBits := max(prog.Config.WeightDType.Bits(), 4)
@@ -470,7 +488,11 @@ func EstimateLayerCost(cfg ArchConfig, batchM, seqLen int, device string) (*Laye
 			b = uint64(op.M * max(op.K, 64) * 4)
 			f = uint64(op.M * max(op.K, 64) * 4)
 		}
-		ns := math.Max(float64(b)/bw, float64(f)/(tflops*1000.0)) + launchNs
+		ns := float64(b) / bw
+		if tflops > 0 {
+			ns = math.Max(ns, float64(f)/(tflops*1000.0))
+		}
+		ns += launchNs
 		steps = append(steps, CostEstimate{
 			Name:        op.Name,
 			Op:          string(op.Kind),
@@ -487,13 +509,16 @@ func EstimateLayerCost(cfg ArchConfig, batchM, seqLen int, device string) (*Laye
 		ai = float64(totalFLOPs) / float64(totalBytes)
 	}
 	return &LayerCostBreakdown{
-		Device:      device,
-		Mode:        SelectLayerExecutionMode(batchM),
-		Steps:       steps,
-		TotalBytes:  totalBytes,
-		TotalFLOPs:  totalFLOPs,
-		TotalNs:     totalNs,
-		ArithmeticI: ai,
+		Device:         device,
+		Mode:           SelectLayerExecutionMode(batchM),
+		MemoryGBps:     bw,
+		TensorTFLOPS:   tflops,
+		ComputeCeiling: computeCeiling,
+		Steps:          steps,
+		TotalBytes:     totalBytes,
+		TotalFLOPs:     totalFLOPs,
+		TotalNs:        totalNs,
+		ArithmeticI:    ai,
 	}, nil
 }
 
