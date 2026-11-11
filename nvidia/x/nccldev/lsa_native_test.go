@@ -25,8 +25,14 @@ const (
 // window dstWin between two LSA barriers. lsa_slot_exchange_u32 writes
 // lsaSlots words into each peer's window winIdx at the sender's slice
 // [lsaRank*lsaSlots, (lsaRank+1)*lsaSlots), then copies the local window
-// to out after a barrier. Each word is slotWord(src, dst, slot, seed).
+// to out after a barrier. lla2a_exchange_u32 is the same exchange with
+// ncclLLA2ASession send and recv in place of peer pointers and barriers.
+// Each word is slotWord(src, dst, slot, seed).
+//
+// nccl_device_wrapper.h declares ncclLLA2ASession but does not define it;
+// impl/ll_a2a__funcs.h holds the template definitions.
 var lsaWorkloadSource = fmt.Sprintf(`#include %q
+#include "nccl_device/impl/ll_a2a__funcs.h"
 
 #define THREADS %d
 #define SLOTS %d
@@ -84,6 +90,22 @@ extern "C" __global__ void lsa_slot_exchange_u32(const ncclDevComm* comm, ncclLs
 	}
 	ncclLsaBarrierSessionSync(bs, coop, cuda::memory_order_acq_rel);
 }
+
+extern "C" __global__ void lla2a_exchange_u32(const ncclDevComm* comm, ncclLLA2AHandle h,
+		const nccldevTable* t, int maxElts, unsigned int seed, unsigned int* out) {
+	ncclCoopCta cta;
+	ncclLLA2ASession<ncclCoopCta> sess(cta, *comm, ncclTeamLsa(*comm), h, blockIdx.x, maxElts);
+	int me = t->lsaRank;
+	for (int dst = 0; dst < t->lsaSize; dst++) {
+		for (int s = threadIdx.x; s < SLOTS; s += THREADS) {
+			sess.send(dst, me * SLOTS + s, slotWord(me, dst, s, seed));
+		}
+	}
+	for (int i = threadIdx.x; i < t->lsaSize * SLOTS; i += THREADS) {
+		out[i] = sess.template recv<unsigned int>(i);
+	}
+	sess.endEpoch(cta);
+}
 `, HeaderName, lsaThreads, lsaSlots)
 
 // slotWord is the word lsa_slot_exchange_u32 sends from LSA rank src to
@@ -134,6 +156,7 @@ type lsaRank struct {
 	*testRank
 	tab         *WindowTable
 	sess        *DevCommSession
+	maxElts     int32 // words one LLA2A epoch may carry to a rank
 	mod         driver.Module
 	s           driver.Stream
 	dComm, dTab driver.DevicePtr
@@ -211,6 +234,14 @@ func testLSAWorkload(t *testing.T, ranks []*testRank) {
 			t.Fatal(err)
 		}
 	})
+	// The second epoch must not return words left by the first.
+	t.Run("LLA2A", func(t *testing.T) {
+		for _, seed := range []uint32{0x5A5A0000, 0x3C3C0000} {
+			if err := byRank(func(p *lsaRank) error { return p.lla2aExchange(seed) }); err != nil {
+				t.Fatalf("seed %#x: %v", seed, err)
+			}
+		}
+	})
 }
 
 func (p *lsaRank) setup(cubin []byte) error {
@@ -218,7 +249,14 @@ func (p *lsaRank) setup(cubin []byte) error {
 	if p.tab, err = NewWindowTable(p.comm, 64<<10, 64<<10); err != nil {
 		return fmt.Errorf("NewWindowTable: %w", err)
 	}
-	if p.sess, err = NewDevCommSession(p.comm, Requirements{LsaBarriers: 4}); err != nil {
+	// Every rank may be an LSA peer, so size the LLA2A buffer for all.
+	p.maxElts = int32(p.nranks * lsaSlots)
+	slots, err := nccl.LLA2ACalcSlots(p.maxElts, 4)
+	if err != nil {
+		return fmt.Errorf("LLA2ACalcSlots: %w", err)
+	}
+	r := Requirements{LsaBarriers: 4, LLA2ABlocks: 1, LLA2ASlots: int(slots)}
+	if p.sess, err = NewDevCommSession(p.comm, r); err != nil {
 		return fmt.Errorf("NewDevCommSession: %w", err)
 	}
 	if p.mod, err = driver.ModuleLoadData(cubin); err != nil {
@@ -363,6 +401,35 @@ func (p *lsaRank) slotExchange() error {
 	bar, barIdx, winIdx, seed := p.sess.LsaBarrier, int32(1), int32(0), uint32(0xA5A50000)
 	err = p.run("lsa_slot_exchange_u32", unsafe.Pointer(&p.dComm), unsafe.Pointer(&bar), unsafe.Pointer(&p.dTab),
 		unsafe.Pointer(&barIdx), unsafe.Pointer(&winIdx), unsafe.Pointer(&seed), unsafe.Pointer(&dOut))
+	if err != nil {
+		return err
+	}
+	got := make([]uint32, size*lsaSlots)
+	if err := dOut.CopyToHostPtr(unsafe.Pointer(&got[0]), uint(4*len(got))); err != nil {
+		return err
+	}
+	if err := checkSlots(got, size, me, seed); err != nil {
+		return fmt.Errorf("LSA rank %d of %d: %w", me, size, err)
+	}
+	return nil
+}
+
+// lla2aExchange runs slotExchange's exchange through an ncclLLA2ASession.
+// A recv of a slot no peer sent to does not return, so a routing error
+// shows as a timeout.
+func (p *lsaRank) lla2aExchange(seed uint32) error {
+	size, me := int(p.sess.Lsa.NRanks), int(p.sess.Lsa.Rank)
+	dOut, err := devCopy(make([]byte, 4*size*lsaSlots))
+	if err != nil {
+		return err
+	}
+	defer dOut.Free()
+	if err := hostBarrier(p.testRank, 30*time.Second); err != nil {
+		return err
+	}
+	h, maxElts := p.sess.LLA2A, p.maxElts
+	err = p.run("lla2a_exchange_u32", unsafe.Pointer(&p.dComm), unsafe.Pointer(&h), unsafe.Pointer(&p.dTab),
+		unsafe.Pointer(&maxElts), unsafe.Pointer(&seed), unsafe.Pointer(&dOut))
 	if err != nil {
 		return err
 	}

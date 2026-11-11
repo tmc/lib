@@ -128,7 +128,10 @@
 // the sender's slice of the receiver's window. A kernel that read only its
 // own window, or wrote at the receiver's slice, passed on one rank and
 // failed on two; one that wrote no sum, or dropped the third word of a
-// by-value ncclTeam parameter, failed on both.
+// by-value ncclTeam parameter, failed on both. The same exchange through
+// ncclLLA2ASession send and recv passed for two epochs in a row; sending
+// the receiver's word failed on two ranks, and sending to the receiver's
+// slice left a slot unsent, so recv never returned.
 //
 // # GIN qualification
 //
