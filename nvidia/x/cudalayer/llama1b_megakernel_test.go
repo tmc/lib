@@ -573,24 +573,29 @@ func maxAbsFloat32SliceDiff(a, b []float32) float64 {
 	return maxDiff
 }
 
-// TestLlamaDecodeMegakernelLaunchBounds checks that the megakernel is
-// compiled for the block it is launched with, one block per SM, so ptxas
-// never gives it more registers than the launch can hold.
+// TestLlamaDecodeMegakernelLaunchBounds checks that a block wider than 256
+// threads, which can need more registers than the SM has, is compiled with
+// a launch bound of its width and one block per SM, and that a block of up
+// to 256, which fits at any register count, is left unbounded.
 func TestLlamaDecodeMegakernelLaunchBounds(t *testing.T) {
 	canonical := Llama32_1BConfig()
 	unset := canonical
 	unset.ThreadsPerCTA = 0
 	wide := canonical
-	wide.ThreadsPerCTA = 1024
+	wide.ThreadsPerCTA = 512
+	widest := canonical
+	widest.ThreadsPerCTA = 1024
 	tests := []struct {
-		name string
-		cfg  LlamaDecodeConfig
-		want int
+		name  string
+		cfg   LlamaDecodeConfig
+		block int
+		bound bool
 	}{
-		{"canonical", canonical, 256},
-		{"unset", unset, 128},
-		{"wide", wide, 1024},
-		{"small", smallLlamaTestConfig(WeightDTypeFP8), 64},
+		{"canonical", canonical, 256, false},
+		{"unset", unset, 128, false},
+		{"small", smallLlamaTestConfig(WeightDTypeFP8), 64, false},
+		{"wide", wide, 512, true},
+		{"widest", widest, 1024, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -598,12 +603,16 @@ func TestLlamaDecodeMegakernelLaunchBounds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := fmt.Sprintf("__global__ void __launch_bounds__(%d, 1) %s(", test.want, entry)
-			if n := strings.Count(src, "__launch_bounds__"); n != 1 || !strings.Contains(src, want) {
-				t.Errorf("source has %d __launch_bounds__, want one: %q", n, want)
+			if got := test.cfg.withDefaults().ThreadsPerCTA; got != test.block {
+				t.Fatalf("launch block = %d, want %d", got, test.block)
 			}
-			if got := test.cfg.withDefaults().ThreadsPerCTA; got != test.want {
-				t.Errorf("launch block = %d, bound %d", got, test.want)
+			want := fmt.Sprintf(`extern "C" __global__ void %s(`, entry)
+			if test.bound {
+				want = fmt.Sprintf(`extern "C" __global__ void __launch_bounds__(%d, 1) %s(`, test.block, entry)
+			}
+			n := strings.Count(src, "__launch_bounds__")
+			if !strings.Contains(src, want) || n != map[bool]int{false: 0, true: 1}[test.bound] {
+				t.Errorf("source has %d __launch_bounds__ and no %q", n, want)
 			}
 		})
 	}

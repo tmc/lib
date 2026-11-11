@@ -104,9 +104,9 @@ type LlamaDecodeConfig struct {
 	FP8Scale          float32
 	GridCTAs          int
 
-	// ThreadsPerCTA is the block width. The kernel is compiled with
-	// __launch_bounds__ of it, so ptxas fits its registers to the
-	// block; above 256 that cap is below what the kernel uses, and it
+	// ThreadsPerCTA is the block width. Above 256 the kernel is
+	// compiled with __launch_bounds__ of it, so the launch fits, but the
+	// register cap that implies is below what the kernel uses, and it
 	// spills.
 	ThreadsPerCTA int
 }
@@ -1102,7 +1102,7 @@ extern "C" __global__ void mk_spec_verify_greedy_i32(
     }
 }
 
-extern "C" __global__ void __launch_bounds__(%d, 1) %s(
+extern "C" __global__ void %s%s(
     unsigned char* prof,
     const void* __restrict__ embed_w,
     const float* __restrict__ all_attn_norm_w,
@@ -1674,9 +1674,16 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 		entry = "llama1b_decode_megakernel_fp8"
 		wDTypeDef = "#define MEGA_W_DTYPE 1\n"
 	}
+	// A block of up to 256 threads fits the 64K register file at any
+	// register count ptxas may choose (255 at most), so only a wider block
+	// needs the bound, which caps registers and spills.
+	bounds := ""
+	if cfg.ThreadsPerCTA > 256 {
+		bounds = fmt.Sprintf("__launch_bounds__(%d, 1) ", cfg.ThreadsPerCTA)
+	}
 	src := wDTypeDef + fmt.Sprintf(
 		llamaDecodeMegakernelTemplate,
-		cfg.ThreadsPerCTA,
+		bounds,
 		entry,
 		cfg.HiddenSize,
 		cfg.IntermediateSize,
