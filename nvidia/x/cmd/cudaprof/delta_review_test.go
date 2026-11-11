@@ -8,7 +8,7 @@ func TestInferEngineKernelEvidenceFirst(t *testing.T) {
 		keys      []string
 		want      string
 	}{
-		{"ours-vs-ds4", "/Users/tmc/tmp/lib-ds4-parity/ours", []string{"ServeEmbed"}, "ours"},
+		{"ours-vs-ds4", "/captures/lib-ds4-parity/ours", []string{"ServeEmbed"}, "ours"},
 		{"vllm", "/captures/ds4", []string{"hc_split_test"}, "ds4"},
 		{"ds4", "/captures/ours", []string{"vllm::decode"}, "vllm"},
 	} {
