@@ -248,10 +248,37 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, request *Request) err
 	if d.Decode(new(any)) != io.EOF {
 		return errors.New("decode request: trailing JSON")
 	}
-	if len(request.Args) > 256 || len(request.Buffers) > 256 || len(request.Outputs) > 256 || len(request.Flags) > 64 || len(request.Label) > 256 || len(request.Source.Code) > 8<<20 || len(request.StageCode) > 1<<20 {
+	if !withinFieldLimits(request) {
 		return errors.New("decode request: field limit exceeded")
 	}
 	return nil
+}
+
+// withinFieldLimits reports whether every variable-length field of q is
+// within its limit, so no single name, flag, or argument can consume the
+// whole body allowance.
+func withinFieldLimits(q *Request) bool {
+	if len(q.Args) > 256 || len(q.Buffers) > 256 || len(q.Outputs) > 256 || len(q.Flags) > 64 ||
+		len(q.Label) > 256 || len(q.Source.Code) > 8<<20 || len(q.StageCode) > 1<<20 ||
+		len(q.Name) > 256 || len(q.Stream) > 256 || len(q.Graph) > 256 ||
+		len(q.Checker) > 256 || len(q.Fixture) > 256 || len(q.Handle) > 256 ||
+		len(q.Source.Flags) > 64 || len(q.Source.Entry) > 256 || len(q.Source.Filename) > 4096 {
+		return false
+	}
+	if q.Paths != nil && (len(q.Paths.SourceFile) > 4096 || len(q.Paths.Directories) > 64) {
+		return false
+	}
+	for _, a := range q.Args {
+		if len(a.Name) > 256 || len(a.Type) > 64 || len(a.Value) > 64<<10 {
+			return false
+		}
+	}
+	for _, b := range q.Buffers {
+		if len(b.Name) > 256 {
+			return false
+		}
+	}
+	return true
 }
 
 // limitPolicy clamps a client's replay policy to Resources.ReplayLimits.
