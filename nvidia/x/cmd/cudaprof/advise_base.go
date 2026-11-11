@@ -870,16 +870,24 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 	applyToMap(run.prefillOpKernelDetails)
 }
 
+// populateNCURooflineMetrics fills the derived memory metrics of nr. A
+// percentage of the memory ceiling is computed against the cudaroofline
+// ceiling of arch only; with no arch, or one the table does not hold, there
+// is no ceiling, and PctMemCeiling is Nsight Compute's own DRAM throughput
+// percentage, or is left unset. MemCeilingSource says which.
 func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
 	if nr == nil {
 		return
 	}
-	if arch == "" {
-		arch = "sm_121"
-	}
-	ceiling, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
-	if err != nil {
-		ceiling, _ = cudaroofline.LookupCeiling("sm_121", cudaroofline.DeviceResident)
+	var ceiling cudaroofline.Ceiling
+	ceilingWhy := "no architecture"
+	if arch != "" {
+		c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
+		if err != nil {
+			ceilingWhy = err.Error()
+		} else {
+			ceiling = c
+		}
 	}
 	if nr.AchievedGBps == nil {
 		var totalBytes int64
@@ -902,12 +910,20 @@ func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
 		}
 	}
 	if nr.PctMemCeiling == nil {
-		if nr.AchievedGBps != nil && ceiling.PeakMemoryGBps > 0 {
+		switch {
+		case nr.AchievedGBps != nil && ceiling.PeakMemoryGBps > 0:
 			pct := round2(*nr.AchievedGBps / ceiling.PeakMemoryGBps * 100.0)
 			nr.PctMemCeiling = &pct
-		} else if nr.DRAMThroughputPct != nil {
+			nr.MemCeilingSource = fmt.Sprintf("arch table %s %.1f GB/s (%s)", ceiling.Architecture, ceiling.PeakMemoryGBps, ceiling.MemoryProvenance)
+		case nr.DRAMThroughputPct != nil:
 			pct := round2(*nr.DRAMThroughputPct)
 			nr.PctMemCeiling = &pct
+			nr.MemCeilingSource = "ncu dram throughput"
+			if ceiling.PeakMemoryGBps <= 0 {
+				nr.MemCeilingSource += "; unknown ceiling: " + ceilingWhy
+			}
+		case ceiling.PeakMemoryGBps <= 0:
+			nr.MemCeilingSource = "unknown ceiling: " + ceilingWhy
 		}
 	}
 	if nr.Bound == "" {

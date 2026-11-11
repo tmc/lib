@@ -475,6 +475,7 @@ type DeltaNCURow struct {
 	DynamicSharedBytes   *int64             `json:"dynamic_shared_bytes,omitempty"`
 	AchievedGBps         *float64           `json:"achieved_gbps,omitempty"`
 	PctMemCeiling        *float64           `json:"pct_mem_ceiling,omitempty"`
+	MemCeilingSource     string             `json:"mem_ceiling_source,omitempty"`
 	Bound                string             `json:"bound,omitempty"`
 	Samples              int                `json:"samples,omitempty"`
 	StallSharesPct       map[string]float64 `json:"stall_shares_pct,omitempty"`
