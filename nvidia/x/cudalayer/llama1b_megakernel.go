@@ -11,7 +11,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -2355,8 +2354,9 @@ type LlamaDecodeMegakernelGPU struct {
 	cfg               LlamaDecodeConfig
 	entry             string
 	mod               *cuda.Module
-	fn                *cuda.Kernel
-	stream            *cuda.Stream
+	fn                decodeKernel
+	stream            decodeStream
+	ownStream         bool // the runner made stream and closes it
 	toFree            []func()
 	disableCausalMask int32
 
@@ -2398,8 +2398,9 @@ type LlamaDecodeMegakernelGPU struct {
 }
 
 // NewLlamaDecodeMegakernelGPU compiles and loads the persistent Llama decode
-// megakernel on dev and uploads weights.
-func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg LlamaDecodeConfig, weights *LlamaModelWeightsF32) (*LlamaDecodeMegakernelGPU, error) {
+// megakernel on dev and uploads weights. With [WithDecodeStream] it launches
+// on the caller's stream, such as a green context's, instead of its own.
+func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg LlamaDecodeConfig, weights *LlamaModelWeightsF32, opts ...DecodeOption) (*LlamaDecodeMegakernelGPU, error) {
 	if dev == nil {
 		return nil, errors.New("cudalayer: nil CUDA device")
 	}
@@ -2410,8 +2411,10 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 		return nil, fmt.Errorf("%w: nil or mismatched layer weights", ErrInvalidConfig)
 	}
 	cfg = cfg.withDefaults()
-	if smCount, err := dev.MultiprocessorCount(); err == nil && smCount > 0 && cfg.GridCTAs >= 48 {
-		cfg.GridCTAs = smCount
+	smCount, _ := dev.MultiprocessorCount()
+	cfg, stream, err := decodeSetup(dev, smCount, cfg, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	src, entry, err := LlamaDecodeMegakernelSource(cfg)
@@ -2448,19 +2451,22 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 		_ = mod.Close()
 		return nil, fmt.Errorf("cudalayer: lookup %s: %w", entry, err)
 	}
-	stream, err := dev.NewStream()
-	if err != nil {
-		_ = mod.Close()
-		return nil, fmt.Errorf("cudalayer: create stream: %w", err)
+	ownStream := stream == nil
+	if ownStream {
+		if stream, err = dev.NewStream(); err != nil {
+			_ = mod.Close()
+			return nil, fmt.Errorf("cudalayer: create stream: %w", err)
+		}
 	}
 
 	runner := &LlamaDecodeMegakernelGPU{
-		dev:    dev,
-		cfg:    cfg,
-		entry:  entry,
-		mod:    mod,
-		fn:     fn,
-		stream: stream,
+		dev:       dev,
+		cfg:       cfg,
+		entry:     entry,
+		mod:       mod,
+		fn:        fn,
+		stream:    stream,
+		ownStream: ownStream,
 	}
 	ok := false
 	defer func() {
@@ -2646,10 +2652,10 @@ func (g *LlamaDecodeMegakernelGPU) Close() error {
 	}
 	g.toFree = nil
 	var err error
-	if g.stream != nil {
+	if g.stream != nil && g.ownStream {
 		err = errors.Join(err, g.stream.Close())
-		g.stream = nil
 	}
+	g.stream = nil
 	if g.mod != nil {
 		err = errors.Join(err, g.mod.Close())
 		g.mod = nil
@@ -2798,19 +2804,8 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 		unsafe.Pointer(&disableMask),
 	}
 
-	if err := g.stream.WithHandle(func(raw driver.Stream) error {
-		return g.fn.Launch(
-			[3]uint32{uint32(g.cfg.GridCTAs), 1, 1},
-			[3]uint32{uint32(g.cfg.ThreadsPerCTA), 1, 1},
-			0,
-			raw,
-			args,
-		)
-	}); err != nil {
-		return nil, VerifyStepResult{}, nil, fmt.Errorf("cudalayer: launch %s: %w", g.entry, err)
-	}
-	if err := g.stream.Synchronize(ctx); err != nil {
-		return nil, VerifyStepResult{}, nil, fmt.Errorf("cudalayer: synchronize: %w", err)
+	if err := g.launch(ctx, args); err != nil {
+		return nil, VerifyStepResult{}, nil, err
 	}
 
 	targets := make([]int32, Llama1BMaxVerifyM)
@@ -3089,8 +3084,9 @@ func FormatStageBreakdown(summaries []iket.RegionSummary) string {
 // NewLlamaDecodeMegakernelGPUBenchmark compiles and loads the persistent Llama
 // decode megakernel on dev and allocates full-model device weight buffers
 // initialized with a deterministic periodic pattern without allocating multi-GB
-// float32 host weight structs.
-func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device, cfg LlamaDecodeConfig) (*LlamaDecodeMegakernelGPU, error) {
+// float32 host weight structs. It takes the same options as
+// [NewLlamaDecodeMegakernelGPU].
+func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device, cfg LlamaDecodeConfig, opts ...DecodeOption) (*LlamaDecodeMegakernelGPU, error) {
 	if dev == nil {
 		return nil, errors.New("cudalayer: nil CUDA device")
 	}
@@ -3098,8 +3094,10 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 		return nil, err
 	}
 	cfg = cfg.withDefaults()
-	if smCount, err := dev.MultiprocessorCount(); err == nil && smCount > 0 && cfg.GridCTAs >= 48 {
-		cfg.GridCTAs = smCount
+	smCount, _ := dev.MultiprocessorCount()
+	cfg, stream, err := decodeSetup(dev, smCount, cfg, opts)
+	if err != nil {
+		return nil, err
 	}
 	wBytes, err := cfg.WeightDType.BytesPerWeight()
 	if err != nil {
@@ -3140,19 +3138,22 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 		_ = mod.Close()
 		return nil, fmt.Errorf("cudalayer: lookup %s: %w", entry, err)
 	}
-	stream, err := dev.NewStream()
-	if err != nil {
-		_ = mod.Close()
-		return nil, fmt.Errorf("cudalayer: create stream: %w", err)
+	ownStream := stream == nil
+	if ownStream {
+		if stream, err = dev.NewStream(); err != nil {
+			_ = mod.Close()
+			return nil, fmt.Errorf("cudalayer: create stream: %w", err)
+		}
 	}
 
 	runner := &LlamaDecodeMegakernelGPU{
-		dev:    dev,
-		cfg:    cfg,
-		entry:  entry,
-		mod:    mod,
-		fn:     fn,
-		stream: stream,
+		dev:       dev,
+		cfg:       cfg,
+		entry:     entry,
+		mod:       mod,
+		fn:        fn,
+		stream:    stream,
+		ownStream: ownStream,
 	}
 	ok := false
 	defer func() {
