@@ -1097,11 +1097,3 @@ func formatF64AsF32List(v []float64) string {
 	}
 	return strings.Join(parts, ", ")
 }
-
-func formatI32List(v []int32) string {
-	parts := make([]string, len(v))
-	for i, x := range v {
-		parts[i] = strconv.Itoa(int(x))
-	}
-	return strings.Join(parts, ", ")
-}

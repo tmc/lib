@@ -3,7 +3,6 @@ package bitopt
 import (
 	"errors"
 	"fmt"
-	"math/bits"
 )
 
 // ErrNoProgram reports that no program within the cost bound exists in the
@@ -40,10 +39,7 @@ type set [2]uint64
 func (s set) has(x int) bool        { return s[x/64]>>(x%64)&1 != 0 }
 func (s *set) add(x int)            { s[x/64] |= 1 << (x % 64) }
 func (s set) and(t set) set         { return set{s[0] & t[0], s[1] & t[1]} }
-func (s set) or(t set) set          { return set{s[0] | t[0], s[1] | t[1]} }
-func (s set) andNot(t set) set      { return set{s[0] &^ t[0], s[1] &^ t[1]} }
 func (s set) empty() bool           { return s[0] == 0 && s[1] == 0 }
-func (s set) count() int            { return bits.OnesCount64(s[0]) + bits.OnesCount64(s[1]) }
 func (s set) intersects(t set) bool { return !s.and(t).empty() }
 
 type target struct{ k, b int }

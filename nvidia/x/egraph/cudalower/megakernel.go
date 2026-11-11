@@ -619,16 +619,6 @@ func stageDeviceParts(st MegaStage, seenHelpers map[string]bool) (prelude, fnBod
 	return pre.String(), fnBody, nil
 }
 
-// stageDeviceCUDA converts a stage kernel's __global__ CUDA source into a
-// __device__ function taking (dim3 eg_bidx, dim3 eg_gdim, ...).
-func stageDeviceCUDA(st MegaStage, seenHelpers map[string]bool) (string, error) {
-	pre, fnBody, err := stageDeviceParts(st, seenHelpers)
-	if err != nil {
-		return "", err
-	}
-	return pre + fnBody, nil
-}
-
 func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", nil, fmt.Errorf("megakernel: invalid megakernel %q", m.Name)

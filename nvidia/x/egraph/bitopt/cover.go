@@ -16,16 +16,15 @@ type coverer struct {
 	readers [][]target
 	union   uint32
 
-	limit     int
-	minParts  []int     // [output] -> parts it must have
-	cell      [][32]int // [output][bit] -> move or -1
-	used      set
-	pair      [][]int16 // [output][move] -> cells
-	pairs     [][]int   // [output] -> moves with pair > 0
-	count     []int     // [move] -> cells
-	cost      int
-	left      int // cells not yet assigned
-	firstFree []int
+	limit    int
+	minParts []int     // [output] -> parts it must have
+	cell     [][32]int // [output][bit] -> move or -1
+	used     set
+	pair     [][]int16 // [output][move] -> cells
+	pairs    [][]int   // [output] -> moves with pair > 0
+	count    []int     // [move] -> cells
+	cost     int
+	left     int // cells not yet assigned
 }
 
 func newCoverer(s *searcher) *coverer {
