@@ -11,7 +11,7 @@ import "sync"
 // The span is device time for a whole command buffer, not for a dispatch.
 // This device permits counter sampling only at stage boundaries, so a
 // buffer is the finest region available without splitting encoders; see
-// docs/metal-phase-profile.md.
+// TestMetalCounterCalibration.
 type metalRegion struct {
 	Region   string  `json:"region"`
 	Layer    int     `json:"layer"`
