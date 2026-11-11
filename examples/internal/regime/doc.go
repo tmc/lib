@@ -18,6 +18,12 @@
 // nearest in-hull regime and counts each such observation as a fallback;
 // a refused result leaves it there until the load returns to the hull.
 //
+// Regimes come from recorded load: [FromProfile] reads one from the
+// [github.com/tmc/lib/nvidia/x/loadprofile.Profile] of a server's step
+// log, and a [Calibration] holds such regimes with their provenance and
+// the thresholds no recording supplies, which are owed rather than
+// guessed.
+//
 // Times are supplied by the caller, so a test can drive a controller with a
 // fake clock.
 package regime

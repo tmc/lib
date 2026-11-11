@@ -233,6 +233,10 @@ func (c *Controller) Pending() bool { return c.pending }
 // Stats returns the controller's counters.
 func (c *Controller) Stats() Stats { return c.stats }
 
+// Regimes returns the regimes the controller classifies into, including
+// those it has admitted, in order.
+func (c *Controller) Regimes() []Regime { return c.cls.Regimes() }
+
 // Observe records features f observed at time t, which must not precede
 // earlier observations, and returns the resulting decision.
 func (c *Controller) Observe(t time.Time, f Features) Event {
