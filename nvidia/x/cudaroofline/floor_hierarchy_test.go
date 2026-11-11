@@ -3,6 +3,7 @@ package cudaroofline_test
 import (
 	"math"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudalayout"
@@ -30,6 +31,15 @@ func hierarchyMapping() cudalayout.MapSpace {
 		Permutation:   cudalayout.NewLoopPermutation(orders),
 		Bypass:        cudalayout.NewDatatypeBypass(),
 	}
+}
+
+// addTensorMemoryLevel lists LevelTensorMemory at index i of m's levels with
+// unit factors, so that only its position can make m invalid.
+func addTensorMemoryLevel(m *cudalayout.MapSpace, i int) {
+	f := &m.Factorization
+	f.Levels = slices.Insert(f.Levels, i, cudalayout.LevelTensorMemory)
+	f.Factors[cudalayout.LevelTensorMemory] = map[string]int{"B": 1, "M": 1, "N": 1, "K": 1}
+	m.Permutation.Orders[cudalayout.LevelTensorMemory] = []string{"B", "M", "N", "K"}
 }
 
 // hierarchyTrace executes scalar iterations, tracks the actual projected tile
@@ -231,6 +241,13 @@ func TestAnalyticalGEMMHierarchyRefusals(t *testing.T) {
 			m.Factorization.Levels[1] = cudalayout.LevelRegister
 		}},
 		{"unknown level", func(m *cudalayout.MapSpace, d map[cudalayout.TensorRole]int) { m.Factorization.Levels[0] = -1 }},
+		// Tensor Memory is outside the factor chain wherever it is listed.
+		{"tensor memory after shared", func(m *cudalayout.MapSpace, d map[cudalayout.TensorRole]int) {
+			addTensorMemoryLevel(m, 2)
+		}},
+		{"tensor memory after DRAM", func(m *cudalayout.MapSpace, d map[cudalayout.TensorRole]int) {
+			addTensorMemoryLevel(m, len(m.Factorization.Levels))
+		}},
 		{"absent DRAM", func(m *cudalayout.MapSpace, d map[cudalayout.TensorRole]int) {
 			m.Factorization.Levels = m.Factorization.Levels[:3]
 		}},

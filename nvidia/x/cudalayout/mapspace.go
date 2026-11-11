@@ -17,6 +17,10 @@ var (
 // StorageLevel identifies a tier in the CUDA memory hierarchy. Mapspace
 // factors are multiplied from the first listed level through the selected
 // level when computing that level's tile.
+//
+// The constants are not in hierarchy order: [LevelTensorMemory] follows
+// [LevelDRAM] so that it is outside the factor chain, whose levels must be
+// listed in increasing order ending at LevelDRAM.
 type StorageLevel int
 
 const (
@@ -28,6 +32,12 @@ const (
 	LevelL2
 	// LevelDRAM is the full problem tile in device memory.
 	LevelDRAM
+	// LevelTensorMemory is the per-SM Tensor Memory tcgen05 instructions
+	// address on sm_100 and its relatives. It sits beside shared memory,
+	// not between two factor-chain levels: an accumulator held there is a
+	// copy of the register tile, not a further split of the problem. No
+	// mapspace factorization may list it.
+	LevelTensorMemory
 )
 
 // String returns the stable name of s.
@@ -41,6 +51,8 @@ func (s StorageLevel) String() string {
 		return "L2"
 	case LevelDRAM:
 		return "DRAM"
+	case LevelTensorMemory:
+		return "TensorMemory"
 	default:
 		return fmt.Sprintf("StorageLevel(%d)", s)
 	}
