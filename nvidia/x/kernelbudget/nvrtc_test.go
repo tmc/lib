@@ -117,7 +117,9 @@ func (u *unit) text(src string) (string, error) {
 // image's), then assembles its PTX with the toolkit's ptxas -v for the
 // report and disassembles the cubin. It refuses an NVRTC whose release is
 // not the toolkit's, options other than flagsOn derives, and a cubin
-// whose SASS differs from the one NVRTC itself produced.
+// whose SASS differs from the one NVRTC itself produced. For a virtual
+// target, compute_XY, NVRTC produces PTX only, and ptxas assembles it for
+// arch as the driver does when it loads the PTX.
 func compileNVRTC(u unit, arch string) compiled {
 	c := compiled{record: record{Unit: u.name, Arch: arch, Smem: smemOf(u)}}
 	fail := func(format string, args ...any) compiled {
@@ -173,8 +175,15 @@ func compileNVRTC(u unit, arch string) compiled {
 	if got, ok := cm.CompilerOptions(); !ok || !slices.Equal(got, c.Flags) {
 		return fail("nvrtcx.Compile passed %q, the inventory derives %q", got, c.Flags)
 	}
+	// A virtual target, --gpu-architecture=compute_XY, gives PTX only,
+	// which the driver assembles for the device when it loads it; ptxas
+	// below does what the driver does, and there is no cubin to compare.
+	virtual := slices.ContainsFunc(c.Flags, func(f string) bool { return strings.HasPrefix(f, "--gpu-architecture=compute_") })
 	ptx, cubin := cm.PTX(), cm.CUBIN()
-	if ptx == "" || len(cubin) == 0 {
+	switch {
+	case virtual && (ptx == "" || len(cubin) != 0):
+		return fail("NVRTC produced %d bytes PTX and %d bytes cubin for a virtual target; want PTX only", len(ptx), len(cubin))
+	case !virtual && (ptx == "" || len(cubin) == 0):
 		return fail("NVRTC produced %d bytes PTX and %d bytes cubin; want both", len(ptx), len(cubin))
 	}
 
@@ -212,18 +221,35 @@ func compileNVRTC(u unit, arch string) compiled {
 	if err != nil {
 		return fail("nvdisasm %s: %v", arch, err)
 	}
-	nvrtcSASS, err := exec.Command(nvdisasm, "-c", nvrtcCubin).Output()
-	if err != nil {
-		return fail("nvdisasm %s: %v", arch, err)
-	}
-	if !bytes.Equal(sass, nvrtcSASS) {
-		return fail("ptxas's SASS (sha256 %s) differs from NVRTC's cubin (sha256 %s)", sha256Hex(sass), sha256Hex(nvrtcSASS))
+	if !virtual {
+		nvrtcSASS, err := exec.Command(nvdisasm, "-c", nvrtcCubin).Output()
+		if err != nil {
+			return fail("nvdisasm %s: %v", arch, err)
+		}
+		if !bytes.Equal(sass, nvrtcSASS) {
+			return fail("ptxas's SASS (sha256 %s) differs from NVRTC's cubin (sha256 %s)", sha256Hex(sass), sha256Hex(nvrtcSASS))
+		}
 	}
 	c.toolkit = toolkit
 	c.SASS = sha256Hex(sass)
 	c.sass = sass
 	c.cubin = cubin
 	return c
+}
+
+// archVersion returns the compute capability of a target, "sm_121" or
+// "sm_121a": 12, 1.
+func archVersion(arch string) (major, minor int, err error) {
+	n, ok := strings.CutPrefix(strings.TrimSuffix(arch, "a"), "sm_")
+	if !ok || len(n) < 2 {
+		return 0, 0, fmt.Errorf("target %q is not sm_XY", arch)
+	}
+	major, err1 := strconv.Atoi(n[:len(n)-1])
+	minor, err2 := strconv.Atoi(n[len(n)-1:])
+	if err1 != nil || err2 != nil {
+		return 0, 0, fmt.Errorf("target %q is not sm_XY", arch)
+	}
+	return major, minor, nil
 }
 
 // toolVersion returns the "release" line of tool --version.
@@ -310,6 +336,17 @@ func shippedOptions(p *goPackage, file, fn, name string) func(arch string) ([]nv
 				}
 			case "WithDeviceArch":
 				opts = append(opts, nvrtcx.WithPhysicalArchTarget(arch))
+			case "WithArch":
+				// The device's compute capability, as a virtual
+				// target: PTX, which the driver assembles for arch.
+				major, minor, err := archVersion(arch)
+				if err != nil {
+					errs = append(errs, fmt.Sprintf("%s: nvrtcx.WithArch: %v", where, err))
+					break
+				}
+				opts = append(opts, nvrtcx.WithArch(major, minor))
+			case "WithNoCache":
+				opts = append(opts, nvrtcx.WithNoCache())
 			case "WithStandard":
 				if s, ok := strs(); ok && len(s) == 1 {
 					opts = append(opts, nvrtcx.WithStandard(s[0]))
