@@ -2,6 +2,7 @@ package egraph
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -58,13 +59,13 @@ type CandidateEvaluator func(ctx context.Context, candidate *TuningCandidate) (t
 type ExpressionWorkloadEvaluator func(ctx context.Context, expr *Expr) (TuningCandidate, time.Duration, error)
 
 // Key returns a unique composite identifier for the candidate expression,
-// kernel, and launch configuration.
+// kernel source, and launch configuration. It is not a workload or device identity.
 func (c TuningCandidate) Key() string {
 	exprStr := ""
 	if c.Expr != nil {
 		exprStr = c.Expr.String()
 	}
-	return fmt.Sprintf("%s::%s::b%d::g%d", exprStr, c.KernelName, c.BlockDim, c.GridDim)
+	return fmt.Sprintf("%s::%s::b%d::g%d::s%d::src%x", exprStr, c.KernelName, c.BlockDim, c.GridDim, c.SharedMem, sha256.Sum256([]byte(c.CUDASource)))
 }
 
 // AutotuneResult stores the benchmarked latency of a candidate kernel.

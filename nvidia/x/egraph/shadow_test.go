@@ -147,12 +147,12 @@ func TestShadowStreamExecutionAndLatency(t *testing.T) {
 				},
 			},
 			latencies: map[string]time.Duration{
-				"fused_rmsnorm_gemv::Kernel_RMSNorm_Block128::b128::g4": 42 * time.Microsecond,
+				"fused_rmsnorm_gemv::Kernel_RMSNorm_Block128::b128::g4::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 42 * time.Microsecond,
 			},
 			repeatCount:   1,
 			wantEvaluated: 1,
 			wantScores: map[string]time.Duration{
-				"fused_rmsnorm_gemv::Kernel_RMSNorm_Block128::b128::g4": 42 * time.Microsecond,
+				"fused_rmsnorm_gemv::Kernel_RMSNorm_Block128::b128::g4::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 42 * time.Microsecond,
 			},
 		},
 		{
@@ -172,14 +172,14 @@ func TestShadowStreamExecutionAndLatency(t *testing.T) {
 				},
 			},
 			latencies: map[string]time.Duration{
-				"fused_swiglu_gemv::Kernel_SwiGLU_Block128::b128::g8": 60 * time.Microsecond,
-				"fused_swiglu_gemv::Kernel_SwiGLU_Block256::b256::g4": 38 * time.Microsecond,
+				"fused_swiglu_gemv::Kernel_SwiGLU_Block128::b128::g8::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 60 * time.Microsecond,
+				"fused_swiglu_gemv::Kernel_SwiGLU_Block256::b256::g4::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 38 * time.Microsecond,
 			},
 			repeatCount:   1,
 			wantEvaluated: 2,
 			wantScores: map[string]time.Duration{
-				"fused_swiglu_gemv::Kernel_SwiGLU_Block128::b128::g8": 60 * time.Microsecond,
-				"fused_swiglu_gemv::Kernel_SwiGLU_Block256::b256::g4": 38 * time.Microsecond,
+				"fused_swiglu_gemv::Kernel_SwiGLU_Block128::b128::g8::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 60 * time.Microsecond,
+				"fused_swiglu_gemv::Kernel_SwiGLU_Block256::b256::g4::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 38 * time.Microsecond,
 			},
 		},
 		{
@@ -193,12 +193,12 @@ func TestShadowStreamExecutionAndLatency(t *testing.T) {
 				},
 			},
 			latencies: map[string]time.Duration{
-				"iq2_xxs_matvec::Kernel_IQ2XXS_Block128::b128::g16": 25 * time.Microsecond,
+				"iq2_xxs_matvec::Kernel_IQ2XXS_Block128::b128::g16::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 25 * time.Microsecond,
 			},
 			repeatCount:   1,
 			wantEvaluated: 1,
 			wantScores: map[string]time.Duration{
-				"iq2_xxs_matvec::Kernel_IQ2XXS_Block128::b128::g16": 25 * time.Microsecond,
+				"iq2_xxs_matvec::Kernel_IQ2XXS_Block128::b128::g16::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 25 * time.Microsecond,
 			},
 		},
 		{
@@ -212,12 +212,12 @@ func TestShadowStreamExecutionAndLatency(t *testing.T) {
 				},
 			},
 			latencies: map[string]time.Duration{
-				"tile_swiglu::Kernel_TileSwiGLU_Block256::b256::g1": 31 * time.Microsecond,
+				"tile_swiglu::Kernel_TileSwiGLU_Block256::b256::g1::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 31 * time.Microsecond,
 			},
 			repeatCount:   1,
 			wantEvaluated: 1,
 			wantScores: map[string]time.Duration{
-				"tile_swiglu::Kernel_TileSwiGLU_Block256::b256::g1": 31 * time.Microsecond,
+				"tile_swiglu::Kernel_TileSwiGLU_Block256::b256::g1::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 31 * time.Microsecond,
 			},
 		},
 		{
@@ -231,12 +231,12 @@ func TestShadowStreamExecutionAndLatency(t *testing.T) {
 				},
 			},
 			latencies: map[string]time.Duration{
-				"add::Kernel_Add::b128::g8": 10 * time.Microsecond,
+				"add::Kernel_Add::b128::g8::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 10 * time.Microsecond,
 			},
 			repeatCount:   4,
 			wantEvaluated: 1,
 			wantScores: map[string]time.Duration{
-				"add::Kernel_Add::b128::g8": 10 * time.Microsecond,
+				"add::Kernel_Add::b128::g8::s0::srce3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855": 10 * time.Microsecond,
 			},
 		},
 	}
@@ -1165,4 +1165,85 @@ extern "C" __global__ void vectorAdd(float *a, float *b, float *c, int n) {
 		t.Fatalf("launch hot-swapped graph: %v", err)
 	}
 	checkC("after hot swap", n)
+}
+
+// CPU-controlled durations test bookkeeping, not measured GPU performance.
+type scheduleIdentityExecutor struct{}
+
+func (scheduleIdentityExecutor) ExecuteShadow(_ context.Context, _ *cuda.Stream, c TuningCandidate) (time.Duration, error) {
+	if c.CUDASource == "load; issue; wait;" && c.SharedMem == 0 {
+		return 20 * time.Microsecond, nil
+	}
+	return 10 * time.Microsecond, nil
+}
+
+func TestShadowScheduleIdentity(t *testing.T) {
+	base := TuningCandidate{Expr: &Expr{Op: "tile_mma"}, KernelName: "same", BlockDim: 128, GridDim: 4, CUDASource: "load; issue; wait;"}
+	for _, tc := range []struct {
+		name   string
+		change func(*TuningCandidate)
+	}{
+		{"source_order", func(c *TuningCandidate) { c.CUDASource = "load; wait; issue;" }},
+		{"shared_allocation", func(c *TuningCandidate) { c.SharedMem = 65536 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := base
+			tc.change(&other)
+			st, err := NewShadowTuner(nil, WithShadowExecutor(scheduleIdentityExecutor{}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			for _, c := range []TuningCandidate{base, other} {
+				if _, err := st.Evaluate(context.Background(), c); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if count := st.PGO().Count(base.Key()); count != 1 {
+				t.Errorf("baseline observation count = %d, want 1; distinct schedules merged", count)
+			}
+			if count := st.PGO().Count(other.Key()); count != 1 {
+				t.Errorf("candidate observation count = %d, want 1", count)
+			}
+			if score, ok := st.PGO().Score(base.Key()); !ok || score != 20*time.Microsecond {
+				t.Errorf("baseline score = %v/%v, want 20us", score, ok)
+			}
+			if score, ok := st.PGO().Score(other.Key()); !ok || score != 10*time.Microsecond {
+				t.Errorf("candidate score = %v/%v, want 10us", score, ok)
+			}
+			if !st.ShouldPromote(base, other, PromotionPolicy{MinObservations: 1}) {
+				t.Error("distinct candidate's faster controlled duration was lost")
+			}
+			if st.ShouldPromote(other, base, PromotionPolicy{MinObservations: 1}) {
+				t.Error("slower controlled baseline promoted")
+			}
+			copy := base
+			if copy.Key() != base.Key() {
+				t.Error("identical candidate changed key")
+			}
+		})
+	}
+}
+
+func TestTuningCandidateKeySourceAndLaunch(t *testing.T) {
+	base := TuningCandidate{Expr: &Expr{Op: "tile_mma"}, KernelName: "same", BlockDim: 128, GridDim: 4, CUDASource: "source"}
+	for _, tc := range []struct {
+		name   string
+		change func(*TuningCandidate)
+	}{
+		{"source", func(c *TuningCandidate) { c.CUDASource += "\n" }},
+		{"shared", func(c *TuningCandidate) { c.SharedMem++ }},
+		{"block", func(c *TuningCandidate) { c.BlockDim++ }},
+		{"grid", func(c *TuningCandidate) { c.GridDim++ }},
+		{"name", func(c *TuningCandidate) { c.KernelName += "x" }},
+		{"expression", func(c *TuningCandidate) { c.Expr = &Expr{Op: "other"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			other := base
+			tc.change(&other)
+			if other.Key() == base.Key() {
+				t.Fatal("different candidate has same key")
+			}
+		})
+	}
 }
