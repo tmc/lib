@@ -25,6 +25,27 @@ type Body interface {
 	Evaluate(inputs []uint32) uint32
 }
 
+// TensorBody describes a task whose output element e may read any element
+// of its operands. InputExtents reports the exact extent, in uint32 words, of
+// each data operand; OutputExtent reports the task's output extent.
+//
+// TensorSource receives, for each operand, a CUDA C++ pointer name and an
+// extent expression, plus the output element index expression and a
+// writable output name, and returns the statements that compute that one
+// output element. EvaluateTensor computes the whole output on the CPU.
+//
+// Like a [Body], a tensor body is trusted caller code and must be immutable
+// while any Program refers to it. EvaluateTensor must be deterministic, write
+// only out, be safe for concurrent calls with distinct out slices over shared
+// inputs, and must not retain or change its inputs. TensorSource must write
+// only its output, without synchronization or hidden effects.
+type TensorBody interface {
+	InputExtents() []uint64
+	OutputExtent() uint64
+	TensorSource(inputs, extents []string, element, output string) (string, error)
+	EvaluateTensor(inputs [][]uint32, out []uint32) error
+}
+
 // TaskStorage is one task's exact range in the invocation's scratch buffer.
 // Offset and Elements count uint32 words. Ranges are disjoint and packed in
 // task order; an extent is never used as another task's scratch stride.
@@ -68,6 +89,9 @@ func (p *Program) inputSources(i int) []int {
 }
 
 func operationInputs(op Operation) int {
+	if op.TensorBody != nil {
+		return len(op.TensorBody.InputExtents())
+	}
 	if op.Body != nil {
 		return op.Body.Inputs()
 	}
@@ -96,6 +120,19 @@ func (p *Program) storage(elements uint64) ([]TaskStorage, int, error) {
 		total += n
 	}
 	for i, s := range p.steps {
+		if s.Operation.TensorBody != nil {
+			in := s.Operation.TensorBody.InputExtents()
+			for j, d := range p.inputSources(i) {
+				n := elements
+				if d >= 0 {
+					n = uint64(out[d].Elements)
+				}
+				if n != in[j] {
+					return nil, 0, fmt.Errorf("task %q tensor input %d requires %d elements, source has %d: %w", s.Task.ID, j, in[j], n, ErrUnsupportedInputs)
+				}
+			}
+			continue
+		}
 		for _, d := range p.inputSources(i) {
 			n := elements
 			if d >= 0 {
@@ -132,6 +169,17 @@ func (p *Program) offsetExpression(i int) string {
 func (c *cudaSource) boundChecks() string {
 	var b strings.Builder
 	for i, s := range c.p.steps {
+		if s.Operation.TensorBody != nil {
+			in := s.Operation.TensorBody.InputExtents()
+			for j, d := range c.p.inputSources(i) {
+				n := "n"
+				if d >= 0 {
+					n = c.p.extentExpression(d)
+				}
+				fmt.Fprintf(&b, "  if ((size_t)(%s) != (size_t)(%du)) { if (threadIdx.x == 0) atomicCAS((unsigned *)abort_code, 0u, %du); return; } // task %q tensor input %d extent\n", n, in[j], stepdesc.AbortBadExtent, s.Task.ID, j)
+			}
+			continue
+		}
 		for _, d := range c.p.inputSources(i) {
 			n := "n"
 			if d >= 0 {
@@ -149,9 +197,25 @@ func (c *cudaSource) boundReference() error {
 	c.defs.WriteString("extern \"C\" __global__ void ordinary_task(const unsigned *input, unsigned *scratch, unsigned n, unsigned task) {\n  if (!n) return;\n")
 	fmt.Fprintf(&c.defs, "  if (n > %du) return;\n", c.p.grid.MaxElements)
 	c.defs.WriteString("  size_t e = (size_t)blockIdx.x*blockDim.x + threadIdx.x;\n  switch (task) {\n")
-	for i := range c.p.steps {
+	for i, s := range c.p.steps {
 		fmt.Fprintf(&c.defs, "  case %d: {\n", i)
 		args := make([]string, 0)
+		if s.Operation.TensorBody != nil {
+			in := s.Operation.TensorBody.InputExtents()
+			for j, d := range c.p.inputSources(i) {
+				base, extent := "input", "n"
+				if d >= 0 {
+					base = "scratch + " + c.p.offsetExpression(d)
+					extent = c.p.extentExpression(d)
+				}
+				fmt.Fprintf(&c.defs, "    if ((size_t)(%s) != (size_t)(%du)) return;\n", extent, in[j])
+				fmt.Fprintf(&c.defs, "    const unsigned *x%d = %s;\n", j, base)
+				args = append(args, fmt.Sprintf("x%d", j))
+			}
+			args = append(args, "e")
+			fmt.Fprintf(&c.defs, "    if (e < %s) scratch[%s + e] = op_%d(%s);\n    return;\n  }\n", c.p.extentExpression(i), c.p.offsetExpression(i), i, strings.Join(args, ", "))
+			continue
+		}
 		for j, d := range c.p.inputSources(i) {
 			base, extent := "input", "n"
 			if d >= 0 {

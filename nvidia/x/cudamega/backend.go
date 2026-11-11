@@ -348,11 +348,30 @@ func newProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 	indices := make(map[string]int, len(tasks))
 	for i, t := range tasks {
 		op, ok := operations[t.ID]
-		if !ok || op.Body == nil && op.Kind != Add && op.Kind != Multiply && op.typedMoE == nil && !(typed && op.Kind == MoEGateUp && op.moe != nil) {
+		if !ok || op.Body == nil && op.TensorBody == nil && op.Kind != Add && op.Kind != Multiply && op.typedMoE == nil && !(typed && op.Kind == MoEGateUp && op.moe != nil) {
 			return nil, fmt.Errorf("task %q has no supported operation", t.ID)
 		}
-		if op.Body != nil && (op.Kind != 0 || op.Scalar != 0 || op.Body.Inputs() < 1 || op.Body.Inputs() > 1024) {
+		if op.Body != nil && (op.TensorBody != nil || op.Kind != 0 || op.Scalar != 0 || op.Body.Inputs() < 1 || op.Body.Inputs() > 1024) {
 			return nil, fmt.Errorf("task %q has an invalid or ambiguous body", t.ID)
+		}
+		if op.TensorBody != nil {
+			in, out := op.TensorBody.InputExtents(), op.TensorBody.OutputExtent()
+			if op.Kind != 0 || op.Scalar != 0 || op.moe != nil || op.typedMoE != nil || len(in) < 1 || len(in) > 1024 || out == 0 {
+				return nil, fmt.Errorf("task %q has an invalid or ambiguous tensor body", t.ID)
+			}
+			for _, n := range in {
+				if n == 0 || n > uint64(grid.MaxElements) {
+					return nil, fmt.Errorf("task %q tensor input extent %d is outside 1..%d: %w", t.ID, n, grid.MaxElements, ErrUnsupportedInputs)
+				}
+			}
+			// A tensor body fixes its task's extent.
+			switch t.Extent {
+			case 0:
+				t.Extent = out
+			case out:
+			default:
+				return nil, fmt.Errorf("task %q extent %d differs from tensor body output extent %d: %w", t.ID, t.Extent, out, ErrUnsupportedInputs)
+			}
 		}
 		if op.typedMoE == nil {
 			inputs := len(t.Inputs)
@@ -366,7 +385,7 @@ func newProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 		if t.Extent > uint64(^uint32(0)) || t.Extent > uint64(grid.MaxElements) {
 			return nil, fmt.Errorf("task %q extent exceeds the declared worker bound: %w", t.ID, ErrUnsupportedInputs)
 		}
-		p.bound = p.bound || len(t.Inputs) != 0 || t.Extent != 0 || op.Body != nil
+		p.bound = p.bound || len(t.Inputs) != 0 || t.Extent != 0 || op.Body != nil || op.TensorBody != nil
 		if op.moe != nil {
 			if !typed || op.Kind != MoEGateUp || len(tasks) > 2 || len(t.Deps) != 0 || grid.CTAs != uint32(len(tasks)) || grid.ThreadsPerCTA != 32 || t.Scope != cudataskgraph.ScopeDevice || len(tasks) == 2 && grid.Policy != CountedPolicy {
 				return nil, fmt.Errorf("typed weight payload requires one or two independent device-scope tasks with one 32-thread CTA each")
@@ -432,6 +451,17 @@ func newProgram(g cudataskgraph.Graph, operations map[string]Operation, grid Gri
 	// Validate relationships known at construction. Undeclared extents are
 	// resolved and checked by Invocation before storage allocation or execution.
 	for i, s := range p.steps {
+		if s.Operation.TensorBody != nil {
+			// Input arity was checked above; extents must match exactly.
+			in := s.Operation.TensorBody.InputExtents()
+			for j, d := range p.inputSources(i) {
+				if d >= 0 && p.steps[d].Task.Extent != 0 && p.steps[d].Task.Extent != in[j] {
+					return nil, fmt.Errorf("task %q tensor input %d requires extent %d, task %q has %d: %w",
+						s.Task.ID, j, in[j], p.steps[d].Task.ID, p.steps[d].Task.Extent, ErrUnsupportedInputs)
+				}
+			}
+			continue
+		}
 		for _, d := range p.inputSources(i) {
 			if d >= 0 && s.Task.Extent != 0 && p.steps[d].Task.Extent != 0 && p.steps[d].Task.Extent < s.Task.Extent {
 				return nil, fmt.Errorf("task %q extent exceeds task %q: %w", s.Task.ID, p.steps[d].Task.ID, ErrUnsupportedInputs)

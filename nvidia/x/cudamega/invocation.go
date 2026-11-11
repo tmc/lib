@@ -42,7 +42,7 @@ func (p *Program) Invocation(elements uint64) (Invocation, error) {
 			}
 			continue
 		}
-		if s.Operation.Body == nil && s.Operation.Kind != Add && s.Operation.Kind != Multiply {
+		if s.Operation.Body == nil && s.Operation.TensorBody == nil && s.Operation.Kind != Add && s.Operation.Kind != Multiply {
 			return Invocation{}, fmt.Errorf("task %q does not have a scalar operation", s.Task.ID)
 		}
 	}

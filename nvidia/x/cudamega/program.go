@@ -18,9 +18,13 @@ type Operation struct {
 	Scalar uint32
 	// Body replaces Kind and Scalar when non-nil. Kind and Scalar must then
 	// be zero. The caller retains the immutable body through every invocation.
-	Body     Body
-	moe      *MoEWeightConfig
-	typedMoE *MoEOperation
+	Body Body
+	// TensorBody replaces Kind, Scalar, and Body when non-nil. Its task's
+	// extent is the body's output extent, and each data operand must have
+	// exactly the extent the body declares for it.
+	TensorBody TensorBody
+	moe        *MoEWeightConfig
+	typedMoE   *MoEOperation
 }
 
 type Opcode uint8

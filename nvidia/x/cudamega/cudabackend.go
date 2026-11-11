@@ -46,7 +46,7 @@ func (c *cudaSource) Begin(p *Program) error {
 		return fmt.Errorf("backend was built for another program")
 	}
 	for _, s := range p.steps {
-		if s.Operation.Body == nil && s.Operation.Kind != Add && s.Operation.Kind != Multiply || s.Operation.moe != nil {
+		if s.Operation.Body == nil && s.Operation.TensorBody == nil && s.Operation.Kind != Add && s.Operation.Kind != Multiply || s.Operation.moe != nil {
 			return fmt.Errorf("scalar CUDA backend refuses typed payload")
 		}
 	}
@@ -80,9 +80,28 @@ func (c *cudaSource) Begin(p *Program) error {
 }
 
 // writeOps writes op_i, the device function for step i's element, for every
-// step. Both workers call the same definitions.
+// step. Both workers call the same definitions. A tensor body's op_i takes its
+// operands' base pointers and the element index rather than operand values.
 func (p *Program) writeOps(b *strings.Builder) error {
 	for i, s := range p.steps {
+		if tb := s.Operation.TensorBody; tb != nil {
+			in := tb.InputExtents()
+			names := make([]string, len(in))
+			extents := make([]string, len(in))
+			params := make([]string, len(in), len(in)+1)
+			for j, n := range in {
+				names[j] = fmt.Sprintf("x%d", j)
+				extents[j] = fmt.Sprintf("%du", n)
+				params[j] = "const unsigned *" + names[j]
+			}
+			params = append(params, "size_t e")
+			body, err := tb.TensorSource(names, extents, "e", "result")
+			if err != nil {
+				return fmt.Errorf("task %q tensor body: %w", s.Task.ID, err)
+			}
+			fmt.Fprintf(b, "__device__ unsigned op_%d(%s) { unsigned result = 0u; %s\nreturn result; }\n", i, strings.Join(params, ", "), body)
+			continue
+		}
 		if s.Operation.Body != nil {
 			names := make([]string, len(p.inputSources(i)))
 			params := make([]string, len(names))
@@ -327,6 +346,12 @@ func (c *cudaSource) Compute(i int, sources []int, op Operation) error {
 			}
 			fmt.Fprintf(&c.body, "        const unsigned *src_%d_%d = %s;\n", i, j, base)
 			args[j] = fmt.Sprintf("src_%d_%d[e]", i, j)
+			if s.Operation.TensorBody != nil {
+				args[j] = fmt.Sprintf("src_%d_%d", i, j)
+			}
+		}
+		if s.Operation.TensorBody != nil {
+			args = append(args, "e")
 		}
 		fmt.Fprintf(&c.body, "        for (size_t e = (size_t)(blockIdx.x - %du)*blockDim.x + threadIdx.x; e < %s; e += (size_t)%du*blockDim.x)\n", s.Owner.Lo, c.p.extentExpression(i), s.Owner.Count())
 		fmt.Fprintf(&c.body, "          scratch[%s + e] = op_%d(%s);\n", c.p.offsetExpression(i), i, strings.Join(args, ", "))
