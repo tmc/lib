@@ -416,14 +416,6 @@ func TestAccMatch(t *testing.T) {
 	}
 }
 
-// nvfp4MMAAccumulation names the model of NVFP4MMAInstr's accumulation
-// measured on sm_121a by three rounds of probes: products aligned by their
-// unnormalised exponents and c by its exponent plus 4, bits more than 39
-// places below the largest truncated, the rest summed exactly and
-// truncated to FP32 (accRound3Models). Every native probe test requires
-// it to reproduce each probe bit for bit.
-const nvfp4MMAAccumulation = "raw39-rz-c+4"
-
 // accDeclared returns NVFP4MMAAccumulate, the implementation of the model
 // nvfp4MMAAccumulation names, after checking that the name is one of the
 // round-3 models.

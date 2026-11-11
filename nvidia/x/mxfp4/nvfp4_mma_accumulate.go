@@ -31,6 +31,12 @@ type accModelParams struct {
 	f32Partial bool // round each partial sum to float32 (a mutant, not a hypothesis)
 }
 
+// nvfp4MMAAccumulation names the model NVFP4MMAAccumulate implements, as
+// the probe tests name their hypotheses: products anchored by their
+// unnormalised exponents and c by its exponent plus 4, a 39-bit window,
+// and truncation toward zero.
+const nvfp4MMAAccumulation = "raw39-rz-c+4"
+
 var nvfp4MMAModel = accModelParams{window: 39, cOffset: 4}
 
 func nvfp4Accumulate(c float32, a, b *[64]float32, sfa, sfb *[4]float32, m accModelParams) float32 {
