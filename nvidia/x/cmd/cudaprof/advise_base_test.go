@@ -463,3 +463,85 @@ func TestAdviseBasePrefillPerToken(t *testing.T) {
 		t.Fatal("no prefill op findings; the test checks nothing")
 	}
 }
+
+func TestAdviseBasePrefillWindowTerm(t *testing.T) {
+	baseRun, targetRun, rules := analyzeFixturePair(t, "sglang-c16", "ours-c16")
+	if targetRun.Prefill.PrefillsInWindow < 2 {
+		t.Fatalf("target has %d prefill steps; the test needs more than the one sampled", targetRun.Prefill.PrefillsInWindow)
+	}
+	sum := func(run *DeltaCaptureRun, op string) (ns float64, tokens int) {
+		for _, s := range run.steps {
+			if s.Class == "prefill" {
+				ns += float64(s.PhaseOps[op])
+				tokens += s.Tokens
+			}
+		}
+		return ns, tokens
+	}
+	report := &advise.Report{}
+	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	var n, differs int
+	for _, item := range report.Items {
+		if item.Rule != "op-prefill-base" {
+			continue
+		}
+		n++
+		op, _, _ := strings.Cut(item.Finding, " ")
+		tNS, tTok := sum(targetRun, op)
+		bNS, bTok := sum(baseRun, op)
+		want := int64(math.Round(tNS - bNS*float64(tTok)/float64(bTok)))
+		if item.Gap.TermDeltaNanos != want {
+			t.Errorf("%s TermDeltaNanos = %d, want %d from all prefill steps per token", op, item.Gap.TermDeltaNanos, want)
+		}
+		if item.Gap.BoundNanos > item.Gap.TermDeltaNanos {
+			t.Errorf("%s BoundNanos %d exceeds TermDeltaNanos %d", op, item.Gap.BoundNanos, item.Gap.TermDeltaNanos)
+		}
+		sampled := targetRun.Prefill.Ops[op] - baseRun.Prefill.Ops[op]*float64(targetRun.Prefill.TokenGrid)/float64(baseRun.Prefill.TokenGrid)
+		if math.Abs(float64(want)-sampled*1e6*float64(targetRun.Prefill.PrefillsInWindow)) > 1e3 {
+			differs++
+		}
+	}
+	if n == 0 || differs == 0 {
+		t.Fatalf("%d prefill findings, %d whose window term differs from the extrapolation; the test cannot tell them apart", n, differs)
+	}
+
+	// When the window says the target is faster per token, though the
+	// sampled step says slower, the finding explains none of the gap.
+	for _, s := range baseRun.steps {
+		if s.Class == "prefill" {
+			s.PhaseOps["attention_prefill"] *= 100
+		}
+	}
+	report = &advise.Report{}
+	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	var seen bool
+	for _, item := range report.Items {
+		if item.Rule == "op-prefill-base" && strings.HasPrefix(item.Finding, "attention_prefill ") {
+			seen = true
+			if item.Gap.TermDeltaNanos >= 0 || item.Gap.BoundNanos > item.Gap.TermDeltaNanos {
+				t.Errorf("attention_prefill term %d, bound %d; want a negative term bounding the finding", item.Gap.TermDeltaNanos, item.Gap.BoundNanos)
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("no attention_prefill finding with the inflated baseline window")
+	}
+
+	// Without step records the extrapolation is labelled.
+	targetRun.steps = nil
+	report = &advise.Report{}
+	adviseSteadyDeltaAgainstBase(report, baseRun, targetRun, rules)
+	n = 0
+	for _, item := range report.Items {
+		if item.Rule != "op-prefill-base" {
+			continue
+		}
+		n++
+		if !strings.Contains(item.Finding, fmt.Sprintf("extrapolated: 1 sampled prefill step x %d", targetRun.Prefill.PrefillsInWindow)) {
+			t.Errorf("finding %q does not say its window delta is extrapolated", item.Finding)
+		}
+	}
+	if n == 0 {
+		t.Fatal("no prefill findings without step records")
+	}
+}

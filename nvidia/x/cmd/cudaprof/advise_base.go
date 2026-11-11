@@ -270,6 +270,8 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 		if minGrid := min(bGrid, tGrid); minGrid > 0 && max(bGrid, tGrid) <= minGrid*2 {
 			scale := float64(tGrid) / float64(bGrid)
 			prefillSteps := max(1, targetRun.Prefill.PrefillsInWindow)
+			tWin, tWinOK := prefillWindowOps(targetRun)
+			bWin, bWinOK := prefillWindowOps(baseRun)
 			for op, tMS := range targetRun.Prefill.Ops {
 				if op == "other" {
 					continue
@@ -285,6 +287,17 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 					item.Finding += fmt.Sprintf(" (baseline %.3f ms at %d tokens, scaled per token to the target's %d)",
 						baseRun.Prefill.Ops[op], bGrid, tGrid)
 				}
+				if tWinOK && bWinOK {
+					// The window term from every prefill step, per token.
+					d := float64(tWin.ops[op]) - float64(bWin.ops[op])*float64(tWin.tokens)/float64(bWin.tokens)
+					item.Gap.TermDeltaNanos = int64(math.Round(d))
+					item.Gap.BoundNanos = min(item.Gap.BoundNanos, item.Gap.TermDeltaNanos)
+					item.DeviceTimeNanos = tWin.ops[op]
+					item.Finding += fmt.Sprintf("; over all prefill steps (target %d, %d tokens; baseline %d, %d tokens) per token: %+.3f ms",
+						tWin.steps, tWin.tokens, bWin.steps, bWin.tokens, d/1e6)
+				} else {
+					item.Finding += fmt.Sprintf("; window delta extrapolated: 1 sampled prefill step x %d prefill steps in the window", prefillSteps)
+				}
 				deltaItems = append(deltaItems, item)
 			}
 		}
@@ -293,6 +306,35 @@ func adviseSteadyDeltaAgainstBase(report *advise.Report, baseRun, targetRun *Del
 	report.Items = append(deltaItems, report.Items...)
 	base := newDeltaAdviseBaseline(baseRun, targetRun, rules)
 	report.RankAgainst(base)
+}
+
+// prefillWindow is the op time and token count summed over a run's
+// prefill steps.
+type prefillWindow struct {
+	ops    map[string]int64
+	tokens int
+	steps  int
+}
+
+// prefillWindowOps sums the prefill steps of run's measured window. It
+// reports false when the run has no step records, as a run not analyzed
+// from a capture does not, or a prefill step has no token count.
+func prefillWindowOps(run *DeltaCaptureRun) (prefillWindow, bool) {
+	w := prefillWindow{ops: make(map[string]int64)}
+	for _, s := range run.steps {
+		if s.Class != "prefill" {
+			continue
+		}
+		if s.Tokens <= 0 {
+			return prefillWindow{}, false
+		}
+		w.steps++
+		w.tokens += s.Tokens
+		for op, ns := range s.PhaseOps {
+			w.ops[op] += ns
+		}
+	}
+	return w, w.steps > 0
 }
 
 func buildOpDeltaFinding(op, phase string, targetMS, baseMS, deltaMS, stepWallMS float64, steps int, baseKernels, targetKernels []DeltaOpKernelDetail) advise.Item {
