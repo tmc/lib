@@ -9,7 +9,8 @@
 // reads without a declared overlap. A graph bound with an Identity accepts
 // only kernels declared for that configuration. A Source that declares a
 // YieldClause accepts only a kernel that reads its yield flag within the
-// declared number of instructions (DeriveYield). Select and Revert switch
+// declared number of PTX instructions (DeriveYield); ptxas may schedule
+// the machine code differently, and no bound is read from SASS. Select and Revert switch
 // retained code. SetWatchPaths and Watch push source and tracked header
 // changes through the same checks. Subscribe receives bounded report events.
 //

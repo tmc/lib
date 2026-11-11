@@ -17,7 +17,7 @@
 // interpret addressing modes. AddressOrigins is the exception: it follows
 // kernel parameters through address arithmetic, along the kernel's control
 // flow, into the global memory accesses that use them. StopRuns bounds the
-// instructions a kernel runs between stop points, such as reads of a flag
+// PTX instructions a kernel runs between stop points, such as reads of a flag
 // that asks it to yield, proving the trip count of each counted loop that
 // has none.
 //
