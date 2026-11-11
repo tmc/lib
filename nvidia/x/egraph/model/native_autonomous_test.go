@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
@@ -633,11 +635,10 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 		if wErr := os.WriteFile(cuPath, []byte(harnessSrc), 0o600); wErr != nil {
 			t.Fatalf("write %s: %v", cuPath, wErr)
 		}
-		buildCtx, buildCancel := context.WithTimeout(ctx, 2*time.Minute)
-		defer buildCancel()
+		buildCtx := testdeadline.Context(t)
 		buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O3", "-lineinfo", "-arch="+arch, cuPath, "-o", binPath)
 		if out, bErr := buildCmd.CombinedOutput(); bErr != nil {
-			t.Fatalf("nvcc compile 4-layer harness (%s, CUDA %s): %v\n%s", arch, cudaVer, bErr, out)
+			t.Fatalf("nvcc compile 4-layer harness (%s, CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(buildCtx, bErr), out)
 		}
 
 		runCtx, runCancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -941,11 +942,10 @@ func compileCubinO3AndVerify(t *testing.T, dir, nvcc, arch, cudaVer, prefix, src
 	if err := os.WriteFile(cuPath, []byte(src), 0o600); err != nil {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O3", "-lineinfo", "--cubin", "-arch="+arch, cuPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, arch, cudaVer, err, out)
+		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, arch, cudaVer, testdeadline.Err(ctx, err), out)
 	}
 	cubin, err := os.ReadFile(cubinPath)
 	if err != nil {

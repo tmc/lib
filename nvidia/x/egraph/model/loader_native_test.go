@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
@@ -112,12 +114,13 @@ func TestLoaderNative(t *testing.T) {
 	if err := os.WriteFile(cuPath, []byte(buildLoaderNativeHarness(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cuPath, "-o", binPath).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(ctx, err), out)
 	}
-	out, err := exec.CommandContext(ctx, binPath).CombinedOutput()
+	runCtx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, binPath).CombinedOutput()
 	if err != nil {
 		t.Fatalf("loader native (%s): %v\n%s", target, err, out)
 	}
