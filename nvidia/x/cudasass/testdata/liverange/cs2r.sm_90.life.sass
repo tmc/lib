@@ -1,0 +1,206 @@
+	.target	sm_90
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.cs2r_probe          --------------------------
+	.section	.text.cs2r_probe,"ax",@progbits
+	.align	128
+                                                                                  // +-------+--------+--------+---------+
+                                                                                  // | GPR   | PRED   | UGPR   | UPRED   |
+                                                                                  // |   #   |   #    |    #   |    #    |
+                                                                                  // +-------+--------+--------+---------+
+        .global         cs2r_probe                                                // |       |        |        |         |
+        .type           cs2r_probe,@function                                      // |       |        |        |         |
+        .size           cs2r_probe,(.L_x_9 - cs2r_probe)                          // |       |        |        |         |
+        .other          cs2r_probe,@"STO_CUDA_ENTRY STV_DEFAULT"                  // |       |        |        |         |
+cs2r_probe:                                                                       // |       |        |        |         |
+.text.cs2r_probe:                                                                 // |       |        |        |         |
+        /*0000*/                   LDC R1, c[0x0][0x28] ;                         // |   1   |        |        |         |
+        /*0010*/                   ULDC.64 UR8, c[0x0][0x208] ;                   // |   1   |        |    2   |         |
+        /*0020*/                   CS2R R2, SR_GLOBALTIMERLO ;                    // |   3   |        |    2   |         |
+        /*0030*/                   CS2R R4, SR_CLOCKLO ;                          // |   5   |        |    2   |         |
+        /*0040*/                   S2UR UR10, SR_GLOBALTIMERLO ;                  // |   5   |        |    3   |         |
+        /*0050*/                   NOP ;                                          // |   5   |        |    3   |         |
+        /*0060*/                   LDC R7, c[0x0][0x220] ;                        // |   6   |        |    3   |         |
+        /*0070*/                   IMAD.MOV.U32 R11, RZ, RZ, RZ ;                 // |   7   |        |    3   |         |
+        /*0080*/                   IMAD.MOV.U32 R9, RZ, RZ, RZ ;                  // |   8   |        |    3   |         |
+        /*0090*/                   ISETP.GE.AND P0, PT, R7, 0x1, PT ;             // |   8   |   1    |    3   |         |
+        /*00a0*/              @!P0 BRA `(.L_x_0) ;                                // |   8   |   1    |    3   |         |
+        /*00b0*/                   VIADD R0, R7.reuse, 0xffffffff ;               // |   7   |        |    3   |         |
+        /*00c0*/                   UMOV UR4, URZ ;                                // |   7   |        |    4   |         |
+        /*00d0*/                   IMAD.MOV.U32 R11, RZ, RZ, RZ ;                 // |   8   |        |    4   |         |
+        /*00e0*/                   IMAD.MOV.U32 R9, RZ, RZ, RZ ;                  // |   9   |        |    4   |         |
+        /*00f0*/                   ISETP.GE.U32.AND P0, PT, R0, 0x3, PT ;         // |   9   |   1    |    4   |         |
+        /*0100*/                   LOP3.LUT R0, R7, 0x3, RZ, 0xc0, !PT ;          // |   9   |   1    |    4   |         |
+        /*0110*/              @!P0 BRA `(.L_x_1) ;                                // |   9   |   1    |    4   |         |
+        /*0120*/                   IMAD.IADD R8, R7, 0x1, -R0 ;                   // |   8   |        |    3   |         |
+        /*0130*/                   ULDC.64 UR4, c[0x0][0x218] ;                   // |   7   |        |    5   |         |
+        /*0140*/                   IMAD.MOV.U32 R11, RZ, RZ, RZ ;                 // |   8   |        |    5   |         |
+        /*0150*/                   IMAD.U32 R6, RZ, RZ, UR4 ;                     // |   9   |        |    5   |         |
+        /*0160*/                   ISETP.GT.AND P0, PT, R8, RZ, PT ;              // |   9   |   1    |    4   |         |
+        /*0170*/                   IMAD.U32 R7, RZ, RZ, UR5 ;                     // |  10   |   1    |    4   |         |
+        /*0180*/                   UMOV UR4, URZ ;                                // |  10   |   1    |    4   |         |
+        /*0190*/                   IMAD.MOV.U32 R9, RZ, RZ, RZ ;                  // |  11   |   1    |    4   |         |
+        /*01a0*/              @!P0 BRA `(.L_x_2) ;                                // |  11   |   1    |    4   |         |
+        /*01b0*/                   ISETP.GT.AND P1, PT, R8, 0xc, PT ;             // |  11   |   1    |    4   |         |
+        /*01c0*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x80, 0x0 ;      // |  11   |   2    |    4   |         |
+        /*01d0*/              @!P1 BRA `(.L_x_3) ;                                // |  11   |   2    |    4   |         |
+        /*01e0*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x8, 0x0 ;       // |  11   |   1    |    4   |         |
+.L_x_4:                                                                           // |  12   |   1    |    4   |         |
+        /*01f0*/                   LDG.E R25, desc[UR8][R6.64+0x4] ;              // |  12   |   1    |    4   |         |
+        /*0200*/                   LDG.E R24, desc[UR8][R6.64] ;                  // |  13   |   1    |    4   |         |
+        /*0210*/                   LDG.E R26, desc[UR8][R6.64+0x8] ;              // |  14   |   1    |    4   |         |
+        /*0220*/                   LDG.E R23, desc[UR8][R6.64+0xc] ;              // |  15   |   1    |    4   |         |
+        /*0230*/                   LDG.E R22, desc[UR8][R6.64+0x10] ;             // |  16   |   1    |    4   |         |
+        /*0240*/                   LDG.E R21, desc[UR8][R6.64+0x14] ;             // |  17   |   1    |    4   |         |
+        /*0250*/                   LDG.E R20, desc[UR8][R6.64+0x18] ;             // |  18   |   1    |    4   |         |
+        /*0260*/                   LDG.E R18, desc[UR8][R6.64+0x1c] ;             // |  19   |   1    |    4   |         |
+        /*0270*/                   LDG.E R19, desc[UR8][R6.64+0x20] ;             // |  20   |   1    |    4   |         |
+        /*0280*/                   LDG.E R16, desc[UR8][R6.64+0x24] ;             // |  21   |   1    |    4   |         |
+        /*0290*/                   LDG.E R17, desc[UR8][R6.64+0x28] ;             // |  22   |   1    |    4   |         |
+        /*02a0*/                   LDG.E R14, desc[UR8][R6.64+0x2c] ;             // |  23   |   1    |    4   |         |
+        /*02b0*/                   LDG.E R15, desc[UR8][R6.64+0x30] ;             // |  24   |   1    |    4   |         |
+        /*02c0*/                   LDG.E R10, desc[UR8][R6.64+0x34] ;             // |  25   |   1    |    4   |         |
+        /*02d0*/                   LDG.E R13, desc[UR8][R6.64+0x38] ;             // |  26   |   1    |    4   |         |
+        /*02e0*/                   LDG.E R12, desc[UR8][R6.64+0x3c] ;             // |  27   |   1    |    4   |         |
+        /*02f0*/                   VIADD R8, R8, 0xfffffff0 ;                     // |  27   |   1    |    4   |         |
+        /*0300*/                   UIADD3 UR4, UR4, 0x10, URZ ;                   // |  27   |   1    |    4   |         |
+        /*0310*/                   LOP3.LUT R25, R25, UR10, RZ, 0x3c, !PT ;       // |  27   |   1    |    4   |         |
+        /*0320*/                   LOP3.LUT R24, R24, UR10, RZ, 0x3c, !PT ;       // |  27   |   1    |    4   |         |
+        /*0330*/                   IADD3 R24, P1, P2, R25, R11, R24 ;             // |  27   |   3    |    4   |         |
+        /*0340*/                   LOP3.LUT R26, R26, UR10, RZ, 0x3c, !PT ;       // |  25   |   3    |    4   |         |
+        /*0350*/                   LOP3.LUT R23, R23, UR10, RZ, 0x3c, !PT ;       // |  25   |   3    |    4   |         |
+        /*0360*/                   IADD3.X R9, RZ, R9, RZ, P1, P2 ;               // |  25   |   3    |    4   |         |
+        /*0370*/                   IADD3 R23, P3, P4, R23, R24, R26 ;             // |  25   |   3    |    4   |         |
+        /*0380*/                   LOP3.LUT R22, R22, UR10, RZ, 0x3c, !PT ;       // |  23   |   3    |    4   |         |
+        /*0390*/                   LOP3.LUT R21, R21, UR10, RZ, 0x3c, !PT ;       // |  23   |   3    |    4   |         |
+        /*03a0*/                   IADD3.X R9, RZ, R9, RZ, P3, P4 ;               // |  23   |   3    |    4   |         |
+        /*03b0*/                   IADD3 R21, P5, P6, R21, R23, R22 ;             // |  23   |   3    |    4   |         |
+        /*03c0*/                   LOP3.LUT R20, R20, UR10, RZ, 0x3c, !PT ;       // |  21   |   3    |    4   |         |
+        /*03d0*/                   LOP3.LUT R11, R18, UR10, RZ, 0x3c, !PT ;       // |  22   |   3    |    4   |         |
+        /*03e0*/                   IADD3.X R9, RZ, R9, RZ, P5, P6 ;               // |  21   |   3    |    4   |         |
+        /*03f0*/                   IADD3 R11, P1, P2, R11, R21, R20 ;             // |  21   |   3    |    4   |         |
+        /*0400*/                   LOP3.LUT R19, R19, UR10, RZ, 0x3c, !PT ;       // |  19   |   3    |    4   |         |
+        /*0410*/                   LOP3.LUT R16, R16, UR10, RZ, 0x3c, !PT ;       // |  19   |   3    |    4   |         |
+        /*0420*/                   IADD3.X R9, RZ, R9, RZ, P1, P2 ;               // |  19   |   3    |    4   |         |
+        /*0430*/                   IADD3 R16, P3, P4, R16, R11, R19 ;             // |  19   |   3    |    4   |         |
+        /*0440*/                   LOP3.LUT R17, R17, UR10, RZ, 0x3c, !PT ;       // |  17   |   3    |    4   |         |
+        /*0450*/                   LOP3.LUT R14, R14, UR10, RZ, 0x3c, !PT ;       // |  17   |   3    |    4   |         |
+        /*0460*/                   IADD3.X R9, RZ, R9, RZ, P3, P4 ;               // |  17   |   3    |    4   |         |
+        /*0470*/                   ISETP.GT.AND P3, PT, R8, 0xc, PT ;             // |  17   |   2    |    4   |         |
+        /*0480*/                   IADD3 R14, P5, P6, R14, R16, R17 ;             // |  17   |   4    |    4   |         |
+        /*0490*/                   LOP3.LUT R15, R15, UR10, RZ, 0x3c, !PT ;       // |  15   |   4    |    4   |         |
+        /*04a0*/                   LOP3.LUT R10, R10, UR10, RZ, 0x3c, !PT ;       // |  15   |   4    |    4   |         |
+        /*04b0*/                   LOP3.LUT R13, R13, UR10, RZ, 0x3c, !PT ;       // |  15   |   4    |    4   |         |
+        /*04c0*/                   IADD3 R10, P1, P2, R10, R14, R15 ;             // |  15   |   6    |    4   |         |
+        /*04d0*/                   LOP3.LUT R12, R12, UR10, RZ, 0x3c, !PT ;       // |  13   |   6    |    4   |         |
+        /*04e0*/                   IADD3.X R9, RZ, R9, RZ, P5, P6 ;               // |  13   |   6    |    4   |         |
+        /*04f0*/                   IADD3 R6, P6, R6, 0x40, RZ ;                   // |  13   |   5    |    4   |         |
+        /*0500*/                   IADD3 R11, P4, P5, R12, R10, R13 ;             // |  14   |   7    |    4   |         |
+        /*0510*/                   IADD3.X R9, RZ, R9, RZ, P1, P2 ;               // |  11   |   7    |    4   |         |
+        /*0520*/                   IMAD.X R7, RZ, RZ, R7, P6 ;                    // |  11   |   5    |    4   |         |
+        /*0530*/                   IADD3.X R9, RZ, R9, RZ, P4, P5 ;               // |  11   |   4    |    4   |         |
+        /*0540*/               @P3 BRA `(.L_x_4) ;                                // |  11   |   2    |    4   |         |
+.L_x_3:                                                                           // |  11   |   2    |    4   |         |
+        /*0550*/                   ISETP.GT.AND P1, PT, R8, 0x4, PT ;             // |  11   |   2    |    4   |         |
+        /*0560*/              @!P1 BRA `(.L_x_5) ;                                // |  11   |   2    |    4   |         |
+        /*0570*/                   LDG.E R10, desc[UR8][R6.64] ;                  // |  12   |        |    4   |         |
+        /*0580*/                   LDG.E R12, desc[UR8][R6.64+0x4] ;              // |  13   |        |    4   |         |
+        /*0590*/                   LDG.E R13, desc[UR8][R6.64+0x8] ;              // |  14   |        |    4   |         |
+        /*05a0*/                   LDG.E R14, desc[UR8][R6.64+0xc] ;              // |  15   |        |    4   |         |
+        /*05b0*/                   LDG.E R15, desc[UR8][R6.64+0x10] ;             // |  16   |        |    4   |         |
+        /*05c0*/                   LDG.E R16, desc[UR8][R6.64+0x14] ;             // |  17   |        |    4   |         |
+        /*05d0*/                   LDG.E R17, desc[UR8][R6.64+0x18] ;             // |  18   |        |    4   |         |
+        /*05e0*/                   LDG.E R18, desc[UR8][R6.64+0x1c] ;             // |  19   |        |    4   |         |
+        /*05f0*/                   VIADD R8, R8, 0xfffffff8 ;                     // |  19   |        |    4   |         |
+        /*0600*/                   UIADD3 UR4, UR4, 0x8, URZ ;                    // |  19   |        |    4   |         |
+        /*0610*/                   LOP3.LUT R10, R10, UR10, RZ, 0x3c, !PT ;       // |  19   |        |    4   |         |
+        /*0620*/                   LOP3.LUT R12, R12, UR10, RZ, 0x3c, !PT ;       // |  19   |        |    4   |         |
+        /*0630*/                   IADD3 R10, P0, P3, R12, R11, R10 ;             // |  19   |   2    |    4   |         |
+        /*0640*/                   LOP3.LUT R13, R13, UR10, RZ, 0x3c, !PT ;       // |  17   |   2    |    4   |         |
+        /*0650*/                   LOP3.LUT R14, R14, UR10, RZ, 0x3c, !PT ;       // |  17   |   2    |    4   |         |
+        /*0660*/                   IADD3.X R9, RZ, R9, RZ, P0, P3 ;               // |  17   |   2    |    4   |         |
+        /*0670*/                   IADD3 R13, P4, P5, R14, R10, R13 ;             // |  17   |   2    |    4   |         |
+        /*0680*/                   LOP3.LUT R15, R15, UR10, RZ, 0x3c, !PT ;       // |  15   |   2    |    4   |         |
+        /*0690*/                   LOP3.LUT R16, R16, UR10, RZ, 0x3c, !PT ;       // |  15   |   2    |    4   |         |
+        /*06a0*/                   IADD3.X R9, RZ, R9, RZ, P4, P5 ;               // |  15   |   2    |    4   |         |
+        /*06b0*/                   LOP3.LUT R17, R17, UR10, RZ, 0x3c, !PT ;       // |  15   |        |    4   |         |
+        /*06c0*/                   IADD3 R15, P2, P1, R16, R13, R15 ;             // |  15   |   2    |    4   |         |
+        /*06d0*/                   LOP3.LUT R18, R18, UR10, RZ, 0x3c, !PT ;       // |  13   |   2    |    4   |         |
+        /*06e0*/                   IADD3 R6, P5, R6, 0x20, RZ ;                   // |  13   |   3    |    4   |         |
+        /*06f0*/                   IADD3 R11, P3, P4, R18, R15, R17 ;             // |  14   |   5    |    4   |         |
+        /*0700*/                   IADD3.X R9, RZ, R9, RZ, P2, P1 ;               // |  11   |   5    |    4   |         |
+        /*0710*/                   IMAD.X R7, RZ, RZ, R7, P5 ;                    // |  11   |   3    |    4   |         |
+        /*0720*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x8, 0x0 ;       // |  11   |   3    |    4   |         |
+        /*0730*/                   IADD3.X R9, RZ, R9, RZ, P3, P4 ;               // |  11   |   3    |    4   |         |
+.L_x_5:                                                                           // |  11   |   1    |    4   |         |
+        /*0740*/                   ISETP.NE.OR P0, PT, R8, RZ, P0 ;               // |  11   |   1    |    4   |         |
+        /*0750*/              @!P0 BRA `(.L_x_1) ;                                // |  11   |   1    |    4   |         |
+.L_x_2:                                                                           // |  12   |        |    4   |         |
+        /*0760*/                   LDG.E R10, desc[UR8][R6.64] ;                  // |  12   |        |    4   |         |
+        /*0770*/                   LDG.E R12, desc[UR8][R6.64+0x4] ;              // |  13   |        |    4   |         |
+        /*0780*/                   LDG.E R13, desc[UR8][R6.64+0x8] ;              // |  14   |        |    4   |         |
+        /*0790*/                   LDG.E R14, desc[UR8][R6.64+0xc] ;              // |  15   |        |    4   |         |
+        /*07a0*/                   VIADD R8, R8, 0xfffffffc ;                     // |  15   |        |    4   |         |
+        /*07b0*/                   UIADD3 UR4, UR4, 0x4, URZ ;                    // |  15   |        |    4   |         |
+        /*07c0*/                   ISETP.NE.AND P0, PT, R8, RZ, PT ;              // |  15   |   1    |    4   |         |
+        /*07d0*/                   LOP3.LUT R10, R10, UR10, RZ, 0x3c, !PT ;       // |  15   |   1    |    4   |         |
+        /*07e0*/                   LOP3.LUT R12, R12, UR10, RZ, 0x3c, !PT ;       // |  15   |   1    |    4   |         |
+        /*07f0*/                   IADD3 R11, P1, P2, R12, R11, R10 ;             // |  15   |   3    |    4   |         |
+        /*0800*/                   LOP3.LUT R13, R13, UR10, RZ, 0x3c, !PT ;       // |  13   |   3    |    4   |         |
+        /*0810*/                   LOP3.LUT R14, R14, UR10, RZ, 0x3c, !PT ;       // |  13   |   3    |    4   |         |
+        /*0820*/                   IADD3 R10, P5, R6, 0x10, RZ ;                  // |  14   |   4    |    4   |         |
+        /*0830*/                   IADD3 R11, P3, P4, R14, R11, R13 ;             // |  13   |   6    |    4   |         |
+        /*0840*/                   IADD3.X R9, RZ, R9, RZ, P1, P2 ;               // |  11   |   6    |    4   |         |
+        /*0850*/                   IMAD.X R7, RZ, RZ, R7, P5 ;                    // |  11   |   4    |    4   |         |
+        /*0860*/                   IMAD.MOV.U32 R6, RZ, RZ, R10 ;                 // |  12   |   3    |    4   |         |
+        /*0870*/                   IADD3.X R9, RZ, R9, RZ, P3, P4 ;               // |  11   |   3    |    4   |         |
+        /*0880*/               @P0 BRA `(.L_x_2) ;                                // |  11   |   1    |    4   |         |
+.L_x_1:                                                                           // |   8   |   1    |    4   |         |
+        /*0890*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;              // |   8   |   1    |    4   |         |
+        /*08a0*/              @!P0 BRA `(.L_x_0) ;                                // |   8   |   1    |    4   |         |
+        /*08b0*/                   ULDC.64 UR6, c[0x0][0x218] ;                   // |   8   |        |    6   |         |
+        /*08c0*/                   UIMAD.WIDE UR4, UR4, 0x4, UR6 ;                // |   8   |        |    7   |         |
+.L_x_6:                                                                           // |   9   |        |    5   |         |
+        /*08d0*/                   IMAD.U32 R6, RZ, RZ, UR4 ;                     // |   9   |        |    5   |         |
+        /*08e0*/                   IMAD.U32 R7, RZ, RZ, UR5 ;                     // |  10   |        |    5   |         |
+        /*08f0*/                   LDG.E R6, desc[UR8][R6.64] ;                   // |  10   |        |    5   |         |
+        /*0900*/                   VIADD R0, R0, 0xffffffff ;                     // |   9   |        |    5   |         |
+        /*0910*/                   UIADD3 UR4, UP0, UR4, 0x4, URZ ;               // |   9   |        |    5   |    1    |
+        /*0920*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;              // |   9   |   1    |    5   |    1    |
+        /*0930*/                   UIADD3.X UR5, URZ, UR5, URZ, UP0, !UPT ;       // |   9   |   1    |    5   |    1    |
+        /*0940*/                   LOP3.LUT R8, R6, UR10, RZ, 0x3c, !PT ;         // |  10   |   1    |    5   |         |
+        /*0950*/                   IADD3 R11, P1, R8, R11, RZ ;                   // |   9   |   2    |    5   |         |
+        /*0960*/                   IMAD.X R9, RZ, RZ, R9, P1 ;                    // |   8   |   2    |    5   |         |
+        /*0970*/               @P0 BRA `(.L_x_6) ;                                // |   8   |   1    |    5   |         |
+.L_x_0:                                                                           // |   9   |        |    2   |         |
+        /*0980*/                   CS2R R6, SR_GLOBALTIMERLO ;                    // |   9   |        |    2   |         |
+        /*0990*/                   S2R R15, SR_TID.X ;                            // |  10   |        |    2   |         |
+        /*09a0*/                   LDC.64 R12, c[0x0][0x210] ;                    // |  12   |        |    2   |         |
+        /*09b0*/                   IADD3 R11, P0, P1, R11, R4, -R2 ;              // |  12   |   2    |    2   |         |
+        /*09c0*/                   IADD3.X R3, R9, R5, ~R3, P0, P1 ;              // |  10   |   2    |    2   |         |
+        /*09d0*/                   IADD3 R4, P0, R6, R11, RZ ;                    // |   9   |   1    |    2   |         |
+        /*09e0*/                   IMAD.X R5, R7, 0x1, R3, P0 ;                   // |   8   |   1    |    2   |         |
+        /*09f0*/                   IMAD.WIDE.U32 R2, R15, 0x8, R12 ;              // |   8   |        |    2   |         |
+        /*0a00*/                   STG.E.64 desc[UR8][R2.64], R4 ;                // |   5   |        |    2   |         |
+.L_x_8:                                                                           // +.......+........+........+.........+
+        /*0a10*/                   EXIT ;                                         // |   1   |        |        |         |
+.L_x_7:                                                                           // +.......+........+........+.........+
+        /*0a20*/                   BRA `(.L_x_7);                                 // |   1   |        |        |         |
+.L_x_9:                                                                           // +-------+--------+--------+---------+
+
+                                                                                  // Legend:
+                                                                                  //     ^       : Register assignment
+                                                                                  //     v       : Register usage
+                                                                                  //     x       : Register usage and reassignment
+                                                                                  //     :       : Register in use
+                                                                                  //     <space> : Register not in use
+                                                                                  //     #       : Number of occupied registers
+
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

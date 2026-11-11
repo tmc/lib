@@ -14,7 +14,7 @@ import (
 )
 
 // sassSeeds are the nvdisasm listings Parse is fuzzed from.
-var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass", "testdata/mnemonics/*.sass"}
+var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass", "testdata/mnemonics/*.sass", "testdata/liverange/*.sass"}
 
 // cubinSeeds are the hex-encoded CUDA ELF images ReadToolchains is fuzzed from.
 var cubinSeeds = []string{"testdata/*.cubin.hex", "testdata/roundtrip/*.cubin.hex"}
@@ -241,6 +241,9 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/roundtrip/sm121a-roundtrip.bbcfg.dot": "seed of FuzzDOTGraphs in dot_test.go",
 		"testdata/mnemonics/probe.cu":                   "CUDA source of the mnemonic controls, not a disassembly",
 		"testdata/mnemonics/gen.sh":                     "records the mnemonic controls",
+		"testdata/liverange/cs2r.cu":                    "CUDA source of the CS2R life-range witness, not a disassembly",
+		"testdata/liverange/gen.sh":                     "records the life-range witnesses",
+		"testdata/liverange/tool-versions.txt":          "toolkit and image that recorded the life-range witnesses",
 		"testdata/mnemonics/tool-versions.txt":          "toolkit and image that recorded the mnemonic controls",
 		"testdata/mnemonics/sm_90.ptx":                  "PTX the sm_90 mnemonic control was assembled from",
 		"testdata/mnemonics/sm_100a.ptx":                "PTX the sm_100a mnemonic control was assembled from",

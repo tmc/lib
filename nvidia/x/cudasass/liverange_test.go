@@ -2,63 +2,79 @@ package cudasass_test
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
+// lifeRangeFixtures are nvdisasm --print-life-ranges --life-range-mode count
+// listings, each with the number of instructions it holds, so that a parse
+// that lost some cannot pass by comparing fewer.
+var lifeRangeFixtures = []struct {
+	path  string
+	insts int
+}{
+	// ptxas's sm_90 build of cudalowering/testdata/lowering.cu at
+	// --maxrregcount=24; see that directory's gen.sh.
+	{"../cudalowering/testdata/lowering.sm90.rr24.life.sass", 194},
+	// testdata/liverange/cs2r.cu, the witness for CS2R and CS2UR, recorded
+	// by testdata/liverange/gen.sh with nvdisasm 13.5.
+	{"testdata/liverange/cs2r.sm_90.life.sass", 163},
+	{"testdata/liverange/cs2r.sm_121a.life.sass", 168},
+}
+
 // TestDefsUsesAgreesWithLifeRanges checks DefsUses against nvdisasm's own
-// register life ranges. The fixture is nvdisasm --print-life-ranges
-// --life-range-mode count output for ptxas's sm_90 build of
-// cudalowering/testdata/lowering.cu at --maxrregcount=24 (see that
-// directory's gen.sh). At each instruction nvdisasm counts
-// the GPRs, predicates and uniform GPRs live across it; a liveness analysis
-// over the control flow graph built on DefsUses must reach the same counts
-// at every instruction. Widths are what make it agree: LDC.64 and
-// IMAD.WIDE write pairs, [R2.64] and desc[UR4] read them, and LDS.128
-// writes four registers.
+// register life ranges. At each instruction nvdisasm counts the GPRs,
+// predicates, uniform GPRs and uniform predicates live across it; a
+// liveness analysis over the control flow graph built on DefsUses must
+// reach the same counts at every instruction. Widths are what make it
+// agree: LDC.64 and IMAD.WIDE write pairs, [R2.64] and desc[UR4] read
+// them, LDS.128 writes four registers, and CS2R writes a pair unless .32.
 func TestDefsUsesAgreesWithLifeRanges(t *testing.T) {
-	data, err := os.ReadFile("../cudalowering/testdata/lowering.sm90.rr24.life.sass")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d, err := cudasass.ParseString(string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	counts, err := cudasass.ParseLifeRangeCount(strings.NewReader(string(data)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cudasass.JoinPressure(d, counts); err != nil {
-		t.Fatal(err)
-	}
-	compared, total := 0, 0
-	for _, fn := range d.Functions {
-		total += len(fn.Instructions)
-		g, err := cudasass.NewCFG(fn)
-		if err != nil {
-			t.Errorf("%s: %v", fn.Name, err)
-			continue
-		}
-		got := liveCounts(g)
-		for _, inst := range fn.Instructions {
-			c, ok := got[inst.Address]
-			if !ok {
-				t.Errorf("%s %#x: %s is outside the covered subset", fn.Name, inst.Address, inst.Opcode)
-				continue
+	for _, fx := range lifeRangeFixtures {
+		t.Run(filepath.Base(fx.path), func(t *testing.T) {
+			data, err := os.ReadFile(fx.path)
+			if err != nil {
+				t.Fatal(err)
 			}
-			compared++
-			if want := [3]int{inst.LiveGPR, inst.LivePred, inst.LiveUGPR}; c != want {
-				t.Errorf("%s %#x %s %s: live GPR, PRED, UGPR = %v, nvdisasm says %v", fn.Name, inst.Address, inst.Opcode, inst.Operands, c, want)
+			d, err := cudasass.ParseString(string(data))
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	}
-	// The fixture holds 194 instructions in 15 functions; a parse that
-	// lost some would compare fewer and could not fail on them.
-	if compared != total || total < 180 {
-		t.Errorf("compared %d of %d instructions, want all of at least 180", compared, total)
+			counts, err := cudasass.ParseLifeRangeCount(strings.NewReader(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cudasass.JoinPressure(d, counts); err != nil {
+				t.Fatal(err)
+			}
+			compared, total := 0, 0
+			for _, fn := range d.Functions {
+				total += len(fn.Instructions)
+				g, err := cudasass.NewCFG(fn)
+				if err != nil {
+					t.Errorf("%s: %v", fn.Name, err)
+					continue
+				}
+				got := liveCounts(g)
+				for _, inst := range fn.Instructions {
+					c, ok := got[inst.Address]
+					if !ok {
+						t.Errorf("%s %#x: %s is outside the covered subset", fn.Name, inst.Address, inst.Opcode)
+						continue
+					}
+					compared++
+					if want := [4]int{inst.LiveGPR, inst.LivePred, inst.LiveUGPR, inst.LiveUPred}; c != want {
+						t.Errorf("%s %#x %s %s: live GPR, PRED, UGPR, UPRED = %v, nvdisasm says %v", fn.Name, inst.Address, inst.Opcode, inst.Operands, c, want)
+					}
+				}
+			}
+			if compared != total || total != fx.insts {
+				t.Errorf("compared %d of %d instructions, want all of %d", compared, total, fx.insts)
+			}
+		})
 	}
 }
 
@@ -70,7 +86,7 @@ func TestDefsUsesAgreesWithLifeRanges(t *testing.T) {
 // function sets it, including the unreachable branch-to-self that pads the
 // end of a function, so R1 is live out of every block. A write kills a
 // register only when the instruction is unguarded.
-func liveCounts(g *cudasass.CFG) map[uint64][3]int {
+func liveCounts(g *cudasass.CFG) map[uint64][4]int {
 	type set = map[cudasass.Register]bool
 	n := len(g.Blocks)
 	liveIn := make([]set, n)
@@ -136,7 +152,7 @@ func liveCounts(g *cudasass.CFG) map[uint64][3]int {
 			}
 		}
 	}
-	res := map[uint64][3]int{}
+	res := map[uint64][4]int{}
 	for i := range g.Blocks {
 		if !ok[i] {
 			continue
@@ -148,7 +164,7 @@ func liveCounts(g *cudasass.CFG) map[uint64][3]int {
 			}
 		}
 		transfer(i, out, func(inst cudasass.Instruction, in, defs set) {
-			var c [3]int
+			var c [4]int
 			all := set{}
 			for r := range in {
 				all[r] = true
@@ -164,6 +180,8 @@ func liveCounts(g *cudasass.CFG) map[uint64][3]int {
 					c[1]++
 				case cudasass.UGPR:
 					c[2]++
+				case cudasass.UPred:
+					c[3]++
 				}
 			}
 			res[inst.Address] = c

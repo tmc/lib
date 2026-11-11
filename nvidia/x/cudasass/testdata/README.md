@@ -161,3 +161,13 @@ toolkit in the CUDA image whose digest it pins; nothing is launched.
 mnemonics/tool-versions.txt records the toolkit and the image. The listings
 are the controls for the spellings in gridwait.go's mnemonics table, and two
 runs of the script produce identical files.
+
+# Life-range witnesses
+
+liverange/cs2r.<arch>.life.sass is nvdisasm 13.5 --print-life-ranges
+--life-range-mode count output for liverange/cs2r.cu, compiled for sm_90
+and sm_121a by liverange/gen.sh in the same pinned CUDA image as the
+mnemonic controls. TestDefsUsesAgreesWithLifeRanges holds DefsUses to the
+counts. ptxas reads the 64-bit timers with CS2R on sm_90 and CS2UR on
+sm_121a, and the sm_121a listing has no predicate column, which is why
+ParseLifeRangeCount reads the header row.

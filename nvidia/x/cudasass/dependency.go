@@ -1,5 +1,7 @@
 package cudasass
 
+//go:generate sh testdata/liverange/gen.sh
+
 import (
 	"errors"
 	"fmt"
@@ -337,6 +339,7 @@ const (
 	sized                // memory operation: data and destination widths from .64, .128 or a 64-bit type modifier
 	pairs                // 64-bit arithmetic: every register operand is a pair
 	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
+	counter              // CS2R, CS2UR: the destination is a pair unless .32
 	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs
 )
 
@@ -348,6 +351,8 @@ var opcodeClasses = map[string]OpcodeClass{
 	"MOV":    {Defs: 1, width: pairs64},
 	"S2R":    {Defs: 1},
 	"S2UR":   {Defs: 1},
+	"CS2R":   {Defs: 1, width: counter}, // CS2R R2, SR_GLOBALTIMERLO writes R2 and R3
+	"CS2UR":  {Defs: 1, width: counter},
 	"IADD":   {Defs: 1, width: pairs64},
 	"IADD3":  {Defs: 1, carryOuts: true}, // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
 	"IMAD":   {Defs: 1, width: wide},
@@ -355,6 +360,13 @@ var opcodeClasses = map[string]OpcodeClass{
 	"SHF":    {Defs: 1},
 	"POPC":   {Defs: 1},
 	"ISETP":  {Defs: 2}, // ISETP.GE.AND P0, PT, R0, R1, PT
+	"UISETP": {Defs: 2},
+	"ULOP3":  {Defs: 1, leadPreds: true},
+	"UIADD3": {Defs: 1, carryOuts: true, width: pairs64},
+	"UIMAD":  {Defs: 1, width: wide},
+	"UMOV":   {Defs: 1, width: pairs64},
+	"VIADD":  {Defs: 1},
+	"PLOP3":  {Defs: 2}, // PLOP3.LUT P0, PT, P1, PT, PT, 0x80, 0x0
 	"SEL":    {Defs: 1},
 	"PRMT":   {Defs: 1},
 	"SHFL":   {Defs: 1, leadPreds: true}, // SHFL.BFLY PT, Rd, Ra, 0x1, 0x1f
@@ -505,6 +517,10 @@ func regWidth(class OpcodeClass, opcode string, n, total int) int {
 		}
 	case wide:
 		if strings.Contains(opcode, ".WIDE") && (n == 0 || n == total-1) {
+			return 2
+		}
+	case counter:
+		if n == 0 && !strings.Contains(opcode, ".32") {
 			return 2
 		}
 	}
