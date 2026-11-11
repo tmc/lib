@@ -63,6 +63,12 @@ func Reference(p *cudamega.Program, input []uint32) ([]uint32, error) {
 			}
 		}
 		r := layout[i]
+		if s.Operation.TensorBody != nil {
+			if err := s.Operation.TensorBody.EvaluateTensor(operands, out[r.Offset:r.Offset+r.Elements]); err != nil {
+				return nil, fmt.Errorf("cudamegacpu: task %q tensor body: %w", s.Task.ID, err)
+			}
+			continue
+		}
 		values := make([]uint32, len(operands))
 		for e := 0; e < r.Elements; e++ {
 			for j := range operands {

@@ -566,10 +566,26 @@ func (w *worker) Compute(i int, sources []int, op cudamega.Operation) error {
 		}
 	}
 	to := w.r.scratch[storage.Offset : storage.Offset+n]
-	values := make([]uint32, len(sources))
 	o := w.r.steps[i].Owner
+	first := int(w.cta-o.Lo)*int(w.r.threads) + int(w.tid)
 	stride := int(o.Count()) * int(w.r.threads)
-	for e := int(w.cta-o.Lo)*int(w.r.threads) + int(w.tid); e < n; e += stride {
+	if op.TensorBody != nil {
+		// Each of this thread's elements may read every operand element,
+		// so the thread evaluates the whole output and keeps its share.
+		if first >= n {
+			return nil
+		}
+		all := make([]uint32, n)
+		if err := op.TensorBody.EvaluateTensor(from, all); err != nil {
+			return fmt.Errorf("tensor body: %w", err)
+		}
+		for e := first; e < n; e += stride {
+			to[e] = all[e]
+		}
+		return nil
+	}
+	values := make([]uint32, len(sources))
+	for e := first; e < n; e += stride {
 		for j := range values {
 			values[j] = from[j][e]
 		}
