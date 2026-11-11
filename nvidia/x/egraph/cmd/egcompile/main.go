@@ -14,7 +14,7 @@
 //
 // Usage:
 //
-//	egcompile -facts facts.json [-device "NVIDIA H200"] [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
+//	egcompile -facts facts.json [-device "NVIDIA H200"] [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
 package main
 
 import (
@@ -27,6 +27,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -105,14 +106,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	device := fs.String("device", "NVIDIA H200", "target GPU device name")
 	mBuckets := fs.String("m", "1,16,128", "comma-separated M batch/token buckets")
 	seqLen := fs.Int("seq", 1024, "maximum sequence length")
-	format := fs.String("format", "cuda", "output format: cuda, tvmffi, or json")
+	format := fs.String("format", "cuda", "output format: cuda, tvmffi, json, or instances")
 	beam := fs.Int("beam", 0, "extract up to N structurally distinct e-graph plans per bucket")
 	ptxasLog := fs.String("ptxas-log", "", "path to ptxas -v log file for closed-loop schedule refinement")
 	ptxasLoop := fs.Bool("ptxas-loop", false, "enable closed-loop ptxas -v schedule refinement")
 	crossLayer := fs.Bool("cross-layer", false, "build cross-layer persistent megakernel fusing post-attention with next-layer QKV")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "path to verified PGO cache directory to inspect/report")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json [-device name] [-m buckets] [-seq len] [-format cuda|tvmffi|json] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json [-device name] [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -331,9 +332,36 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 		}
 		_, err = stdout.Write(append(enc, '\n'))
 		return err
+	case "instances":
+		return writeInstances(stdout, bundle)
 	default:
-		return fmt.Errorf("unknown output format %q (want cuda, tvmffi, or json)", opts.format)
+		return fmt.Errorf("unknown output format %q (want cuda, tvmffi, json, or instances)", opts.format)
 	}
+}
+
+// writeInstances prints the distinct kernels the bundle's bucket plans
+// launch, one per line, then the totals.
+func writeInstances(w io.Writer, bundle *model.MultiBucketBundle) error {
+	plans := make([]*cudalower.Plan, len(bundle.Ordered))
+	for i, cl := range bundle.Ordered {
+		plans[i] = cl.Plan
+	}
+	insts, err := cudalower.Instances(plans...)
+	if err != nil {
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 8, 2, ' ', 0)
+	fmt.Fprintln(tw, "kind\tdigest\tlaunches")
+	launches := 0
+	for _, in := range insts {
+		launches += len(in.Launches)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", in.Kind, in.Digest[:12], strings.Join(in.Launches, " "))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%d instances, %d launches, %d buckets\n", len(insts), launches, len(plans))
+	return err
 }
 
 func extractLayerBeam(cfg model.ArchConfig, m, seqLen int, device string, beamWidth int) ([]qualify.StructuralBeamCandidate, error) {

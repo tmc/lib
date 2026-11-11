@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -382,4 +383,42 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 			}
 		}
 	})
+}
+
+// TestInstanceCounts fixes how many distinct kernels a server compiles for
+// each fixture: the bucket plans' launches, deduplicated by name-free
+// source. Every layer runs the same plan, so the layer count does not
+// enter.
+func TestInstanceCounts(t *testing.T) {
+	for _, tt := range []struct {
+		facts string
+		want  string
+		// shared lists kinds whose one instance serves every bucket.
+		shared []string
+	}{
+		{"llama-3.2-1b-instruct.facts.json", "23 instances, 25 launches, 3 buckets", []string{"attention"}},
+		{"moe-sigmoid.facts.json", "24 instances, 39 launches, 3 buckets", []string{"attention", "topk", "align", "tile", "tile", "expert_sum"}},
+	} {
+		t.Run(tt.facts, func(t *testing.T) {
+			var out, errBuf bytes.Buffer
+			args := []string{"-facts", filepath.Join("testdata", tt.facts), "-device", "NVIDIA L4", "-format", "instances"}
+			if code := run(args, &out, &errBuf); code != 0 {
+				t.Fatalf("run = %d: %s", code, errBuf.String())
+			}
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if got := lines[len(lines)-1]; got != tt.want {
+				t.Errorf("totals = %q, want %q", got, tt.want)
+			}
+			var shared []string
+			for _, l := range lines[1 : len(lines)-1] {
+				f := strings.Fields(l)
+				if len(f) == 2+3 {
+					shared = append(shared, f[0])
+				}
+			}
+			if !slices.Equal(shared, tt.shared) {
+				t.Errorf("kinds with one instance in all 3 buckets = %v, want %v", shared, tt.shared)
+			}
+		})
+	}
 }
