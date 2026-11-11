@@ -18,7 +18,7 @@ type LayerDiff struct {
 // VetLayer compares a computed float32 slice against reference output under max allowed tolerance.
 func VetLayer(name string, got, want []float32, tol float64) (*LayerDiff, error) {
 	if len(got) != len(want) {
-		return nil, fmt.Errorf("cudalmvet: length mismatch (%d vs %d) for layer %s", len(got), len(want), name)
+		return nil, fmt.Errorf("cudacheck: length mismatch (%d vs %d) for layer %s", len(got), len(want), name)
 	}
 
 	maxAbs := 0.0

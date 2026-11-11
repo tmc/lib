@@ -20,11 +20,11 @@ import (
 
 // ErrContaminatedAccumulator indicates that the device accumulator was not reset
 // to FNVOffsetBasis before a launch.
-var ErrContaminatedAccumulator = errors.New("cudalmvet: device accumulator was not reset prior to launch (contaminated state)")
+var ErrContaminatedAccumulator = errors.New("cudacheck: device accumulator was not reset prior to launch (contaminated state)")
 
 // ErrNaNTraceUnsupported indicates that CPU reference NaN semantics cannot be
 // compared reliably with the emitted device operations under PolicyRawBits.
-var ErrNaNTraceUnsupported = errors.New("cudalmvet: device trace comparison does not support NaN values under PolicyRawBits")
+var ErrNaNTraceUnsupported = errors.New("cudacheck: device trace comparison does not support NaN values under PolicyRawBits")
 
 type stageFailure struct {
 	stage FailureStage
@@ -247,17 +247,17 @@ func withTraceModuleLoader(fn func(*nvrtcx.CompiledModule, *cuda.Device) (traceM
 // all intermediate tensor values in declared topological order into an Accumulator.
 func EvaluateCPUGraph(g *cudair.Graph, inputs map[string][]float32, policy FloatPolicy, recording bool) (*Accumulator, error) {
 	if g == nil {
-		return nil, errors.New("cudalmvet: nil graph")
+		return nil, errors.New("cudacheck: nil graph")
 	}
 
 	snap, err := g.Snapshot()
 	if err != nil {
-		return nil, fmt.Errorf("cudalmvet: snapshot graph: %w", err)
+		return nil, fmt.Errorf("cudacheck: snapshot graph: %w", err)
 	}
 
 	results, err := cudaref.EvaluateSnapshotAll(snap, inputs)
 	if err != nil {
-		return nil, fmt.Errorf("cudalmvet: evaluate CPU reference: %w", err)
+		return nil, fmt.Errorf("cudacheck: evaluate CPU reference: %w", err)
 	}
 
 	return foldGraphResults(snap, results, policy, recording), nil
@@ -365,7 +365,7 @@ func localizeDeviceMismatch(events []TraceEvent, runPrefix func(int) (deviceTrac
 // execution is unavailable.
 func Compare(ctx context.Context, g *cudair.Graph, opts ...CompareOption) (result *ComparisonResult, err error) {
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("cudalmvet.Compare: %w", err)
+		return nil, fmt.Errorf("cudacheck.Compare: %w", err)
 	}
 	cfg := &CompareConfig{
 		Policy:           PolicyRawBits,
@@ -379,7 +379,7 @@ func Compare(ctx context.Context, g *cudair.Graph, opts ...CompareOption) (resul
 	// 1. CPU Reference Evaluation
 	accCPU, err := EvaluateCPUGraph(g, cfg.Inputs, cfg.Policy, cfg.TriageOnMismatch)
 	if err != nil {
-		return nil, fmt.Errorf("cudalmvet.Compare: CPU reference failed: %w", err)
+		return nil, fmt.Errorf("cudacheck.Compare: CPU reference failed: %w", err)
 	}
 	cpuHash := accCPU.Hash()
 	if accCPU.hasNaN {
@@ -398,7 +398,7 @@ func Compare(ctx context.Context, g *cudair.Graph, opts ...CompareOption) (resul
 			Status:  StatusUnmeasured,
 			Stage:   StagePolicy,
 			CPUHash: cpuHash,
-			Err:     fmt.Errorf("cudalmvet: device trace hashing supports only PolicyRawBits, got policy %d", cfg.Policy),
+			Err:     fmt.Errorf("cudacheck: device trace hashing supports only PolicyRawBits, got policy %d", cfg.Policy),
 		}, nil
 	}
 	if err := cfg.JITOptions.Validate(); err != nil {
@@ -515,7 +515,7 @@ func Compare(ctx context.Context, g *cudair.Graph, opts ...CompareOption) (resul
 		}, nil
 	}
 	if loaded == nil {
-		return &ComparisonResult{Status: StatusUnmeasured, Stage: StageLoad, CPUHash: cpuHash, Err: errors.New("cudalmvet: trace module loader returned nil module")}, nil
+		return &ComparisonResult{Status: StatusUnmeasured, Stage: StageLoad, CPUHash: cpuHash, Err: errors.New("cudacheck: trace module loader returned nil module")}, nil
 	}
 	defer func() {
 		if closeErr := loaded.Close(); closeErr != nil {
@@ -789,7 +789,7 @@ func launchScalarArguments(generated bool) []launchScalarArgument {
 
 func generatedKernelElementCount(snap *cudair.Snapshot, inputs map[string][]float32, generated bool) (int, error) {
 	if snap == nil {
-		return 0, errors.New("cudalmvet: nil graph snapshot")
+		return 0, errors.New("cudacheck: nil graph snapshot")
 	}
 	n := 0
 	for _, arg := range kernelArgumentLayout(snap) {
@@ -809,7 +809,7 @@ func generatedKernelElementCount(snap *cudair.Snapshot, inputs map[string][]floa
 		n = 1
 	}
 	if generated && n > 1024 {
-		return 0, fmt.Errorf("cudalmvet: generated ordered kernel supports at most 1024 elements, got %d", n)
+		return 0, fmt.Errorf("cudacheck: generated ordered kernel supports at most 1024 elements, got %d", n)
 	}
 	return n, nil
 }

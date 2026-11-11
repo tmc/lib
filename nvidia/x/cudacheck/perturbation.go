@@ -14,7 +14,7 @@ import (
 
 // ErrPerturbationArtifactMismatch indicates that an artifact returned by compilation
 // or cache lookup does not reflect the requested perturbation parameters.
-var ErrPerturbationArtifactMismatch = errors.New("cudalmvet: compiled artifact does not match requested perturbation options")
+var ErrPerturbationArtifactMismatch = errors.New("cudacheck: compiled artifact does not match requested perturbation options")
 
 // Perturbation represents a specific combination of scheduling-affecting compiler options.
 type Perturbation struct {
@@ -69,7 +69,7 @@ func DefaultPerturbations() []Perturbation {
 // the requested perturbation options, preventing silent cache reuse of unperturbed artifacts.
 func ValidatePerturbationArtifact(pert Perturbation, art *cudakernel.Artifact) error {
 	if pert.JITOptLevel < 0 || pert.JITOptLevel > 4 {
-		return fmt.Errorf("cudalmvet: unsupported JIT optimization level %d (want 0 through 4)", pert.JITOptLevel)
+		return fmt.Errorf("cudacheck: unsupported JIT optimization level %d (want 0 through 4)", pert.JITOptLevel)
 	}
 	if art == nil {
 		return fmt.Errorf("%w: nil artifact", ErrPerturbationArtifactMismatch)
@@ -81,7 +81,7 @@ func ValidatePerturbationArtifact(pert Perturbation, art *cudakernel.Artifact) e
 // executable artifact exists. It must not manufacture a compiled payload.
 func validatePerturbationOptions(pert Perturbation, jit cudakernel.JITOptions, compilerOpts []string) error {
 	if pert.JITOptLevel < 0 || pert.JITOptLevel > 4 {
-		return fmt.Errorf("cudalmvet: unsupported JIT optimization level %d (want 0 through 4)", pert.JITOptLevel)
+		return fmt.Errorf("cudacheck: unsupported JIT optimization level %d (want 0 through 4)", pert.JITOptLevel)
 	}
 	if err := jit.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrPerturbationArtifactMismatch, err)
@@ -223,7 +223,7 @@ func RunPerturbations(ctx context.Context, g *cudair.Graph, perts []Perturbation
 	// Compute CPU reference hash
 	accCPU, err := EvaluateCPUGraph(g, cfg.Inputs, cfg.Policy, false)
 	if err != nil {
-		return nil, fmt.Errorf("cudalmvet.RunPerturbations: CPU reference failed: %w", err)
+		return nil, fmt.Errorf("cudacheck.RunPerturbations: CPU reference failed: %w", err)
 	}
 	refHash := accCPU.Hash()
 
@@ -286,7 +286,7 @@ func perturbationOutcome(p Perturbation, result *ComparisonResult, err error) Pe
 		return row
 	}
 	if result == nil {
-		row.RunErr = errors.New("cudalmvet: compare returned no result")
+		row.RunErr = errors.New("cudacheck: compare returned no result")
 		return row
 	}
 	row.Status, row.Stage, row.Hash, row.Triage = result.Status, result.Stage, result.DeviceHash, result.Triage
