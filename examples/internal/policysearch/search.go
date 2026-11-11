@@ -92,6 +92,9 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	} else {
 		m = pdsim.RunCappedOpenLoop(cfg, c.Policy, cell.Requests, cell.Cap)
 	}
+	if m.Error != "" {
+		return Score{}, fmt.Errorf("candidate %q in %q: %s", c.Name, cell.Name, m.Error)
+	}
 	sc := Score{MetSLO: s.SLO.Met(outcome(m)), Extrapolated: m.ExtrapolatedSteps > 0, Metrics: m}
 	if sc.MetSLO && !sc.Extrapolated {
 		sc.Goodput = m.ReqPerSec

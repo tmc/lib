@@ -2,9 +2,11 @@ package policysearch
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 	"github.com/tmc/lib/examples/internal/pdsim"
 	"github.com/tmc/lib/nvidia/x/goodput"
 )
@@ -222,5 +224,20 @@ func TestTransferDelayReachesPrediction(t *testing.T) {
 	}
 	if s.Goodput > b.Goodput {
 		t.Errorf("goodput rose from %.2f to %.2f under a hand-off delay", b.Goodput, s.Goodput)
+	}
+}
+
+func TestSimulatorReportsPlannerError(t *testing.T) {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	planner, err := continuousbatch.NewStepPlanner(m, 40, []int{64}, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := pdsim.DefaultSimConfig(m, pdsim.LevelNode, 2)
+	cfg.Planner = planner
+	sim := &Simulator{Config: cfg, SLO: testSLO}
+	cell := Cell{Name: "c4", Requests: pdsim.FixedWorkloadPointSet(1, 1)[:8], Concurrency: 4}
+	if _, err := sim.Evaluate(Candidate{Name: "mixed", Policy: pdsim.NewStaticMixedPolicy()}, cell); err == nil || !strings.Contains(err.Error(), "single-GPU") {
+		t.Fatalf("Evaluate = %v, want the planner error", err)
 	}
 }
