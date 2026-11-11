@@ -237,7 +237,7 @@ func TestQwen35AuditRejects(t *testing.T) {
 		{"unexpected tensor", func(s *syntheticCheckpoint, _ *modelopt.QuantConfig, _ *qwen35Config) {
 			s.index["model.language_model.layers.0.linear_attn.extra"] = "model-00001-of-00003.safetensors"
 			s.headers["model-00001-of-00003.safetensors"] = append(s.headers["model-00001-of-00003.safetensors"], safetensors.TensorInfo{Name: "model.language_model.layers.0.linear_attn.extra", Dtype: safetensors.BF16, Shape: []int{1}})
-		}, "unexpected tensor"},
+		}, "unbound tensor model.language_model.layers.0.linear_attn.extra"},
 		{"nvfp4 as bf16", func(s *syntheticCheckpoint, _ *modelopt.QuantConfig, _ *qwen35Config) {
 			edit(s, expertW, func(i *safetensors.TensorInfo) { i.Dtype = safetensors.BF16 })
 		}, expertW + " is BF16"},

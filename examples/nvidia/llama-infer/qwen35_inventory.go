@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/ckptbind"
 	"github.com/tmc/lib/nvidia/x/modelopt"
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
@@ -26,6 +27,12 @@ const (
 	qwen35RoleVision qwen35Role = "vision" // skipped: the vision tower is not supported
 	qwen35RoleMTP    qwen35Role = "mtp"    // skipped: the MTP head is not supported
 )
+
+// qwen35Ignore names the checkpoint tensors the text model does not read.
+var qwen35Ignore = []ckptbind.Ignore{
+	{Pattern: qwen35VisionPrefix + "*", Reason: "the vision tower is not supported"},
+	{Pattern: qwen35MTPPrefix + "*", Reason: "the MTP head is not supported"},
+}
 
 // qwen35Want is one tensor the text model reads.
 type qwen35Want struct {
@@ -104,11 +111,11 @@ type qwen35Inventory struct {
 }
 
 // auditQwen35 checks a checkpoint's tensor inventory: index maps each name to
-// a shard, shards holds each shard's header. Every tensor must be a text
-// tensor with exactly the expected dtype and shape, or lie under the
-// unsupported vision tower or MTP head, which are skipped by name. Every
-// expected tensor must be present. NVFP4 modules must not match
-// hf_quant_config.json's exclude_modules, every BF16 linear the exporter
+// a shard, shards holds each shard's header. [ckptbind.Bind] checks that
+// every tensor is a text tensor with exactly the expected dtype and shape,
+// or lies under the unsupported vision tower or MTP head, which are skipped
+// by name, and that every expected tensor is present. NVFP4 modules must not
+// match hf_quant_config.json's exclude_modules, every BF16 linear the exporter
 // could have quantized must match one, and every exclude pattern must match
 // something, so the inventory and the exporter's record agree.
 func auditQwen35(c *qwen35Config, q *modelopt.QuantConfig, index map[string]string, shards map[string][]safetensors.TensorInfo) (*qwen35Inventory, error) {
@@ -133,6 +140,18 @@ func auditQwen35(c *qwen35Config, q *modelopt.QuantConfig, index map[string]stri
 		}
 	}
 	want := c.qwen35Expected()
+	slots := make([]ckptbind.Slot, 0, len(want))
+	for name, w := range want {
+		slots = append(slots, ckptbind.Slot{Name: name, Dtypes: []safetensors.Dtype{w.Dtype}, Shape: w.Shape})
+	}
+	tensors := make([]ckptbind.Tensor, 0, len(headers))
+	for name, info := range headers {
+		tensors = append(tensors, ckptbind.Tensor{Name: name, Dtype: info.Dtype, Shape: info.Shape, Size: info.Size, Shard: index[name]})
+	}
+	r, err := ckptbind.Bind(slots, qwen35Ignore, tensors)
+	if err != nil {
+		return nil, fmt.Errorf("qwen35 audit: %w", err)
+	}
 	inv := &qwen35Inventory{
 		Roles:    make(map[string]qwen35Role, len(headers)),
 		Count:    make(map[qwen35Role]int),
@@ -140,33 +159,21 @@ func auditQwen35(c *qwen35Config, q *modelopt.QuantConfig, index map[string]stri
 		PerLayer: make(map[string]int),
 		Excluded: make(map[string]int),
 	}
-	for _, name := range slices.Sorted(maps.Keys(headers)) {
-		info := headers[name]
-		w, ok := want[name]
-		switch {
-		case ok:
-			if info.Dtype != w.Dtype || !slices.Equal(info.Shape, w.Shape) {
-				return nil, fmt.Errorf("qwen35 audit: %s is %s %v, want %s %v", name, info.Dtype, info.Shape, w.Dtype, w.Shape)
+	for _, e := range r.Entries {
+		role := want[e.Name].Role
+		if e.State == ckptbind.Ignored {
+			role = qwen35RoleVision
+			if strings.HasPrefix(e.Name, qwen35MTPPrefix) {
+				role = qwen35RoleMTP
 			}
-		case strings.HasPrefix(name, qwen35VisionPrefix):
-			w.Role = qwen35RoleVision
-		case strings.HasPrefix(name, qwen35MTPPrefix):
-			w.Role = qwen35RoleMTP
-		default:
-			return nil, fmt.Errorf("qwen35 audit: unexpected tensor %s (%s %v)", name, info.Dtype, info.Shape)
 		}
-		inv.Roles[name] = w.Role
-		inv.Count[w.Role]++
-		inv.Bytes[w.Role] += info.Size
+		inv.Roles[e.Name] = role
+		inv.Count[role]++
+		inv.Bytes[role] += e.Size
 		for _, layer := range []struct{ prefix, kind string }{{qwen35TextPrefix + "layers.0.", "linear_attention"}, {qwen35TextPrefix + "layers.3.", "full_attention"}} {
-			if strings.HasPrefix(name, layer.prefix) {
+			if strings.HasPrefix(e.Name, layer.prefix) {
 				inv.PerLayer[layer.kind]++
 			}
-		}
-	}
-	for name := range want {
-		if _, ok := headers[name]; !ok {
-			return nil, fmt.Errorf("qwen35 audit: missing %s", name)
 		}
 	}
 	// Cross-check against the exporter: a module's tensors share its name
