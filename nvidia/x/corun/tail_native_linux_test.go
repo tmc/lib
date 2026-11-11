@@ -35,17 +35,19 @@ var tailTiles = map[string]cudamega.BackgroundTile{
 // measure the sampling's cost, and every tile with it between.
 const defaultTailArms = "compute,compute+pm,long+pm,sleep+pm,l2+pm,dram1+pm,dram4+pm,compute"
 
-// defaultTailMetrics are PM metrics for SM clock (cycles per sample
-// interval), L2 hit rate and L2 misses, which on GB10, with no dram__
-// unit, stand for DRAM traffic in 32-byte sectors.
-const defaultTailMetrics = "sm__cycles_elapsed.avg,lts__t_sector_hit_rate.pct,lts__t_sectors_srcunit_tex_lookup_miss.sum"
+// defaultTailMetrics are PM metrics for the SM clock in Hz, L2 sectors
+// accessed, and L2 sectors filled from device memory, which on GB10, with
+// no dram__ unit and no L2 hit or miss counter in PM sampling, stand for
+// L2 misses to DRAM.
+const defaultTailMetrics = "sm__cycles_elapsed.avg.per_second,lts__t_sectors.sum,lts__d_sectors_fill_device.sum"
 
 // TestNativeCorunTail attributes the p99 tail of the partitioned decode
 // beside the tile (PREREG-corun.md, amendment 4). It runs the arms in
 // CORUN_TAIL_ARMS, a comma-separated list of tailTiles names, each
 // optionally suffixed +pm to sample CORUN_TAIL_PM_METRICS on the device
-// every CORUN_TAIL_PM_US microseconds (default 500) with
-// cuptipmsampling. Every arm is the partitioned foreground beside the
+// every CORUN_TAIL_PM_US microseconds (default 2000) with
+// cuptipmsampling, into an image that holds CORUN_TAIL_PM_ARM_S seconds
+// (default 180) of samples. Every arm is the partitioned foreground beside the
 // tile in corun.Run (Steps 50, Warmup 10, Blocks 8), and logs:
 //
 //   - the report;
@@ -70,7 +72,8 @@ func TestNativeCorunTail(t *testing.T) {
 		}
 	}
 	metrics := strings.Split(cmpOr(os.Getenv("CORUN_TAIL_PM_METRICS"), defaultTailMetrics), ",")
-	interval := time.Duration(envInt(t, "CORUN_TAIL_PM_US", 500)) * time.Microsecond
+	interval := time.Duration(envInt(t, "CORUN_TAIL_PM_US", 2000)) * time.Microsecond
+	armMax := time.Duration(envInt(t, "CORUN_TAIL_PM_ARM_S", 180)) * time.Second
 	out := os.Getenv("CORUN_TAIL_OUT")
 
 	r := openRig(t)
@@ -88,7 +91,7 @@ func TestNativeCorunTail(t *testing.T) {
 		plan := corun.Plan{Steps: 50, Warmup: 10, Blocks: 8, Stamp: func() int64 { return time.Now().UnixNano() }}
 		var col *pmRun
 		if pm {
-			col = startPM(t, metrics, interval)
+			col = startPM(t, metrics, interval, armMax)
 			plan.Stamp = col.stamp
 		}
 		g := r.run(t, ctx, fmt.Sprintf("%s/partitioned/%s", r.arch, a), runner, tile, plan)
@@ -160,7 +163,8 @@ func pmTable(g corun.GPUReport, samples []cuptipmsampling.Sample, metrics []stri
 }
 
 // A pmRun is a cuptipmsampling.Collector drained once a second while
-// an arm runs.
+// an arm runs. Its counter data image holds armMax of samples, since the
+// collector does not reuse a full image.
 type pmRun struct {
 	c    *cuptipmsampling.Collector
 	done chan struct{}
@@ -169,9 +173,14 @@ type pmRun struct {
 	err  error
 }
 
-func startPM(t *testing.T, metrics []string, interval time.Duration) *pmRun {
+func startPM(t *testing.T, metrics []string, interval, armMax time.Duration) *pmRun {
 	t.Helper()
-	c, err := cuptipmsampling.NewCollector(cuptipmsampling.CollectorConfig{Metrics: metrics, Interval: interval})
+	c, err := cuptipmsampling.NewCollector(cuptipmsampling.CollectorConfig{
+		Metrics:             metrics,
+		Interval:            interval,
+		ImageSamples:        uint32(armMax / interval),
+		MaxCounterDataBytes: 4 << 30,
+	})
 	if err != nil {
 		t.Fatalf("pm collector for %v: %v", metrics, err)
 	}

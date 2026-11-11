@@ -185,9 +185,14 @@ dram1+pm, dram4+pm and compute (CORUN_TAIL_ARMS). Each arm logs its
 report, the tile's bandwidth, excess by step index, and per-step PM
 metric medians for alone steps, together steps at most the alone p99,
 and together steps over it. <out> gets one JSON file per arm. The run
-takes about 8 minutes. If a PM metric is unavailable on the device,
+takes about 8 minutes. PM samples come every CORUN_TAIL_PM_US
+microseconds (default 2000), into an image that holds
+CORUN_TAIL_PM_ARM_S seconds (default 180) of samples. The collector does
+not reuse a full image (GB10 loses the timestamps), so an arm that runs
+longer fails with ErrImageFull. If a PM metric is unavailable on the device,
 NewCollector fails at the first +pm arm; set CORUN_TAIL_PM_METRICS to the
-ones that work and say so in the report.
+ones that work and say so in the report (amendment 5 lists what GB10
+accepts).
 
 ## Already done on the host
 

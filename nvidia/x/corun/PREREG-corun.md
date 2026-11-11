@@ -210,3 +210,35 @@ failure in its launch or grid barrier, not at interference from the
 tile. The seven other runs passed in about 94 s each, with partitioned
 attainment 0.986 to 0.993 (short) and 0.986 to 0.989 (long), and A/A
 floors of 0 to 0.03.
+
+## Amendment 5, 2026-11-11: PM metrics GB10 can sample
+
+Written before any tail arm has run. The first device check of the PM
+collector at 2184306a1 found three problems:
+- GB10's PM sampling rejects lts__t_sector_hit_rate.pct and
+  lts__t_sectors_srcunit_tex_lookup_miss.sum.
+- A decode that empties the buffer mid-run returns stop reason Other.
+- A reinitialized counter data image decodes samples with no timestamps.
+
+GB10 PM sampling also has no L2 hit or miss counter. The ones tried were
+lts__t_sectors_lookup_{hit,miss}, lts__t_sectors_srcunit_tex_lookup_hit,
+lts__t_tag_requests_{hit,miss} and lts__t_sectors_miss; dram__, fbpa__
+and the throughput percentages are rejected too.
+
+The arms now sample every 2 ms:
+- sm__cycles_elapsed.avg.per_second, the SM clock in Hz. It read 2.417
+  GHz on an idle device; the probed clock is 2418 MHz.
+- lts__t_sectors.sum, the L2 sectors accessed.
+- lts__d_sectors_fill_device.sum, the L2 sectors filled from device
+  memory, which stands for L2 misses to DRAM.
+
+M2 is restated with the fill share: the miss share is fills / sectors,
+computed per step from the arm's JSON. In l2, dram1 and dram4, it is
+higher for together steps than for alone steps, and highest in the slow
+together steps. compute and sleep show no change. M2 is refuted for
+compute's tail if compute's fill share matches alone. M1 reads fills per
+step as DRAM traffic. M5 reads the clock directly.
+
+The l2 tile failed its own control in the block-time sweep: doubling
+ReadBytes scaled its block time by only 1.09, below 1.1. The l2 arm can
+run, but it cannot test M2 until that control passes.
