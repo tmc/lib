@@ -18,5 +18,9 @@
 // [SignTest] is the exact two-sided binomial sign test for the number of
 // blocks in which the candidate won.
 //
+// Times must be finite and positive, and supplied intercepts must be finite
+// and nonnegative. Estimates return errors when their ratios, derived times
+// or weighted totals cannot be represented as finite positive float64 values.
+//
 // All times are in one caller-chosen unit; the package never converts units.
 package pairedtiming

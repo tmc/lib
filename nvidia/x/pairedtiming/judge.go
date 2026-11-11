@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-
-	"github.com/tmc/lib/nvidia/x/samplestat"
 )
 
 // An Outcome is what [Judge] concludes about the candidate.
@@ -150,5 +148,16 @@ func (v Verdict) CheckResolution(tick float64) error {
 }
 
 func median(x []float64) float64 {
-	return samplestat.Median(slices.Sorted(slices.Values(x)))
+	s := slices.Clone(x)
+	slices.Sort(s)
+	n := len(s)
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	a, b := s[n/2-1], s[n/2]
+	sum := a + b
+	if math.IsInf(sum, 0) {
+		return a/2 + b/2
+	}
+	return sum / 2
 }

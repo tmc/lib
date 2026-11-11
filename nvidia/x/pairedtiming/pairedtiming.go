@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"math/rand/v2"
 	"slices"
 )
@@ -66,7 +67,20 @@ func Intercept(blocks []ControlBlock) (float64, error) {
 	}
 	h := make([]float64, len(blocks))
 	for i, b := range blocks {
-		h[i] = (2*b.One1 - b.Two1 + 2*b.One2 - b.Two2) / 2
+		for _, x := range [...]float64{b.One1, b.Two1, b.Two2, b.One2} {
+			if !finitePositive(x) {
+				return 0, fmt.Errorf("intercept: block %d: samples must be finite and positive", i)
+			}
+		}
+		// Four terms can span the full float64 range and cancel. Preserve
+		// the exact residual before rounding the estimate once to float64.
+		ones := new(big.Rat).Add(new(big.Rat).SetFloat64(b.One1), new(big.Rat).SetFloat64(b.One2))
+		twos := new(big.Rat).Add(new(big.Rat).SetFloat64(b.Two1), new(big.Rat).SetFloat64(b.Two2))
+		twos.Quo(twos, big.NewRat(2, 1))
+		h[i], _ = ones.Sub(ones, twos).Float64()
+		if !finite(h[i]) {
+			return 0, fmt.Errorf("intercept: block %d: estimate is not finite", i)
+		}
 	}
 	m := median(h)
 	if math.IsNaN(m) || math.IsInf(m, 0) || m <= 0 {
@@ -77,21 +91,44 @@ func Intercept(blocks []ControlBlock) (float64, error) {
 
 // Ratio returns the block's baseline-to-candidate ratio after subtracting the
 // intercept h from every sample. A ratio above 1 means the candidate is
-// faster. It returns an error if any sample is not finite or not larger than h.
+// faster. The intercept must be finite and nonnegative, and every sample must
+// be finite and larger than it. An error is returned if the ratio cannot be
+// represented as a finite positive float64.
 func (b Block) Ratio(h float64, e Estimator) (float64, error) {
+	if !finite(h) || h < 0 {
+		return 0, fmt.Errorf("block: intercept must be finite and nonnegative")
+	}
 	a1, b1, b2, a2 := b.A1-h, b.B1-h, b.B2-h, b.A2-h
 	for _, x := range [...]float64{a1, b1, b2, a2} {
 		if math.IsNaN(x) || math.IsInf(x, 0) || x <= 0 {
 			return 0, fmt.Errorf("block %v: sample not above intercept %v", b, h)
 		}
 	}
+	var ratio float64
 	switch e {
 	case Geometric:
-		return math.Sqrt((a1 / b1) * (a2 / b2)), nil
+		ma1, ea1 := math.Frexp(a1)
+		ma2, ea2 := math.Frexp(a2)
+		mb1, eb1 := math.Frexp(b1)
+		mb2, eb2 := math.Frexp(b2)
+		product := (ma1 / mb1) * (ma2 / mb2)
+		exp := ea1 + ea2 - eb1 - eb2
+		if exp%2 != 0 {
+			product *= 2
+			exp--
+		}
+		ratio = math.Ldexp(math.Sqrt(product), exp/2)
 	case Sum:
-		return (a1 + a2) / (b1 + b2), nil
+		a, ea := scaledSum(a1, a2)
+		b, eb := scaledSum(b1, b2)
+		ratio = math.Ldexp(a/b, ea-eb)
+	default:
+		return 0, fmt.Errorf("unknown estimator %v", e)
 	}
-	return 0, fmt.Errorf("unknown estimator %v", e)
+	if !finitePositive(ratio) {
+		return 0, fmt.Errorf("block: ratio is not finite and positive")
+	}
+	return ratio, nil
 }
 
 // A Result is the paired estimate for one shape.
@@ -133,7 +170,8 @@ func Analyze(blocks []Block, h float64) (Summary, error) {
 }
 
 // Paired returns the paired estimate for blocks after removing the
-// intercept h, which may be zero.
+// finite nonnegative intercept h. An error is returned if a derived time
+// cannot be represented as a finite positive float64.
 func Paired(blocks []Block, h float64, e Estimator) (Result, error) {
 	if len(blocks) == 0 {
 		return Result{}, errors.New("paired: no blocks")
@@ -155,6 +193,9 @@ func Paired(blocks []Block, h float64, e Estimator) (Result, error) {
 		Ratios:   ratios,
 	}
 	r.Candidate = r.Baseline / r.Ratio
+	if !finitePositive(r.Baseline) || !finitePositive(r.Candidate) {
+		return Result{}, errors.New("paired: derived times are not finite and positive")
+	}
 	return r, nil
 }
 
@@ -183,6 +224,8 @@ type Scored struct {
 // Score returns the geometric mean over loads of the ratio of weighted
 // baseline time to weighted candidate time. Shapes are never averaged as
 // ratios, so a short shape cannot outvote a long one in the same load.
+// An error is returned if weighted times, totals or speedups cannot be
+// represented as finite positive float64 values.
 func Score(shapes []Shape) (Scored, error) {
 	if len(shapes) == 0 {
 		return Scored{}, errors.New("score: no shapes")
@@ -190,8 +233,7 @@ func Score(shapes []Shape) (Scored, error) {
 	idx := map[string]int{}
 	var s Scored
 	for _, sh := range shapes {
-		if !(sh.Weight > 0) || !(sh.Baseline > 0) || !(sh.Candidate > 0) ||
-			math.IsInf(sh.Weight+sh.Baseline+sh.Candidate, 0) {
+		if !finitePositive(sh.Weight) || !finitePositive(sh.Baseline) || !finitePositive(sh.Candidate) {
 			return Scored{}, fmt.Errorf("score: shape %+v: weight and times must be finite and positive", sh)
 		}
 		i, ok := idx[sh.Load]
@@ -200,8 +242,15 @@ func Score(shapes []Shape) (Scored, error) {
 			idx[sh.Load] = i
 			s.Loads = append(s.Loads, LoadScore{Load: sh.Load})
 		}
-		s.Loads[i].Baseline += sh.Weight * sh.Baseline
-		s.Loads[i].Candidate += sh.Weight * sh.Candidate
+		baseline, candidate := sh.Weight*sh.Baseline, sh.Weight*sh.Candidate
+		if !finitePositive(baseline) || !finitePositive(candidate) {
+			return Scored{}, fmt.Errorf("score: load %q: weighted times are not finite and positive", sh.Load)
+		}
+		s.Loads[i].Baseline += baseline
+		s.Loads[i].Candidate += candidate
+		if !finitePositive(s.Loads[i].Baseline) || !finitePositive(s.Loads[i].Candidate) {
+			return Scored{}, fmt.Errorf("score: load %q: totals are not finite and positive", sh.Load)
+		}
 	}
 	slices.SortFunc(s.Loads, func(a, b LoadScore) int {
 		if a.Load < b.Load {
@@ -216,9 +265,15 @@ func Score(shapes []Shape) (Scored, error) {
 	for i := range s.Loads {
 		l := &s.Loads[i]
 		l.Speedup = l.Baseline / l.Candidate
+		if !finitePositive(l.Speedup) {
+			return Scored{}, fmt.Errorf("score: load %q: speedup is not finite and positive", l.Load)
+		}
 		sum += math.Log(l.Speedup)
 	}
 	s.Speedup = math.Exp(sum / float64(len(s.Loads)))
+	if !finitePositive(s.Speedup) {
+		return Scored{}, errors.New("score: speedup is not finite and positive")
+	}
 	return s, nil
 }
 
@@ -311,6 +366,17 @@ func SignTest(wins, losses int) float64 {
 		p += math.Exp(lgn - a - b - float64(n)*math.Ln2)
 	}
 	return min(1, 2*p)
+}
+
+func finitePositive(x float64) bool {
+	return finite(x) && x > 0
+}
+
+// scaledSum returns a+b as a finite mantissa times a power of two.
+// Both arguments must be finite and positive.
+func scaledSum(a, b float64) (float64, int) {
+	_, exp := math.Frexp(max(a, b))
+	return math.Ldexp(a, -exp) + math.Ldexp(b, -exp), exp
 }
 
 // OneSidedSignTest returns the exact one-sided binomial p-value for wins

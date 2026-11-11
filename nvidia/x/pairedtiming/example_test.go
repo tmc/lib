@@ -120,3 +120,12 @@ func ExampleRun() {
 	// Output:
 	// FASTER: delta -12.9%, A/A floor 1.2%, p=1.9e-06
 }
+
+func ExampleBlock_Ratio() {
+	// Opposite extreme samples have a representable geometric ratio.
+	b := pairedtiming.Block{A1: 1e300, B1: 1e-300, B2: 1e300, A2: 1e-300}
+	ratio, err := b.Ratio(0, pairedtiming.Geometric)
+	fmt.Println(ratio, err)
+	// Output:
+	// 1 <nil>
+}
