@@ -91,6 +91,14 @@ func TestRegisterFixtureCleanup(t *testing.T) {
 	if out, err := exec.CommandContext(ctx, cxx, "-std=c++11", cpp, "-o", exe).CombinedOutput(); err != nil {
 		t.Fatalf("compile cleanup shim: %v\n%s", err, out)
 	}
+	// Bound each exec by the test deadline, not a fixed timeout:
+	// on a loaded host the first exec of a fresh binary can take seconds.
+	runCtx, cancelRun := context.WithTimeout(context.Background(), 5*time.Minute)
+	if d, ok := t.Deadline(); ok {
+		cancelRun()
+		runCtx, cancelRun = context.WithDeadline(context.Background(), d.Add(-5*time.Second))
+	}
+	defer cancelRun()
 	for _, tt := range []struct {
 		name       string
 		wantStatus int
@@ -112,13 +120,14 @@ func TestRegisterFixtureCleanup(t *testing.T) {
 		{"free_all", 9, "free:3\nfree:2\nfree:1\n", "cudaFree(out2): 47\ncudaFree(out1): 47\ncudaFree(in): 47"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, exe)
+			cmd := exec.CommandContext(runCtx, exe)
 			cmd.Env = append(os.Environ(), "CUDAREGISTER_CLEANUP_CASE="+tt.name)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
+			if ctxErr := runCtx.Err(); ctxErr != nil {
+				t.Fatalf("execute cleanup shim: %v (%v)", ctxErr, err)
+			}
 			status := 0
 			if err != nil {
 				var exit *exec.ExitError
