@@ -16,6 +16,11 @@
 // them, provenance stops saying which recipe produced which package, and
 // nothing else records it. That failure is silent, so it is checked here
 // rather than left to a reader.
+//
+// A package may hold more than one record, so the fourth property compares
+// packages rather than files. Two records in one package that share an argv
+// are reported too, in different words: that one identifies its recipe and
+// merely repeats the other.
 package main
 
 import (
@@ -100,7 +105,11 @@ func run() error {
 	return nil
 }
 
-// collisions reports generators that produced two packages under one argv.
+// collisions reports generators whose argv no longer says which package a
+// record belongs to. Two packages under one argv is the failure this check
+// exists for: provenance stops identifying the recipe. Two records in one
+// package under one argv identify the recipe, but the second repeats the
+// first and documents nothing; it should carry the argv that produced it.
 func collisions(argvByGenerator map[string]map[string]string) []string {
 	var out []string
 	for generator, byFile := range argvByGenerator {
@@ -113,7 +122,16 @@ func collisions(argvByGenerator map[string]map[string]string) []string {
 				continue
 			}
 			sort.Strings(files)
-			out = append(out, fmt.Sprintf("%s: %d packages share one argv, so provenance cannot say which recipe made which: %s",
+			packages := make(map[string]bool)
+			for _, file := range files {
+				packages[filepath.Dir(file)] = true
+			}
+			if len(packages) > 1 {
+				out = append(out, fmt.Sprintf("%s: %d packages share one argv, so provenance cannot say which recipe made which: %s",
+					generator, len(packages), strings.Join(files, ", ")))
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s: %d records in one package share one argv, so all but one record nothing: %s",
 				generator, len(files), strings.Join(files, ", ")))
 		}
 	}
