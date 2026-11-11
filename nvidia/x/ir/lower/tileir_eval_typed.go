@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/bits"
 	"reflect"
-	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -183,147 +182,11 @@ func (b *buffer) store(v *tileValue, i, off int) {
 	}
 }
 
-// typedStep interprets the integer operations that read their operands
-// as signed or unsigned, and the conversions between integer and
-// floating-point tiles. Where Tile IR leaves a result undefined it
-// returns an error.
-func typedStep(name string, op *tileir.Operation, args []*tileValue, rt *tileir.TileType) (*tileValue, error) {
-	v := newValue(rt)
-	rk := rt.ElementType.Kind()
-	width := intBits(rk)
-	signed := tileAttr(op, "signedness") != "unsigned"
-	if n := elements(args[0].typ); n != elements(rt) {
-		return nil, fmt.Errorf("%s of %d elements to %d", name, n, elements(rt))
+// typedResult returns a new value of the result type of c after checking
+// that the first operand has as many elements.
+func typedResult(c *call) (*tileValue, error) {
+	if n := elements(c.args[0].typ); n != elements(c.rt) {
+		return nil, fmt.Errorf("%s of %d elements to %d", c.name, n, elements(c.rt))
 	}
-	switch name {
-	case "trunci":
-		noSigned := strings.Contains(tileAttr(op, "overflow"), "no_signed_wrap") || tileAttr(op, "overflow") == "no_wrap"
-		noUnsigned := strings.Contains(tileAttr(op, "overflow"), "no_unsigned_wrap") || tileAttr(op, "overflow") == "no_wrap"
-		from := intBits(args[0].kind())
-		for i, x := range args[0].i {
-			w := wrap(x, width)
-			if noSigned && w != x || noUnsigned && unsigned(w, width) != unsigned(x, from) {
-				return nil, fmt.Errorf("trunci of %d overflows i%d", x, width)
-			}
-			v.i[i] = w
-		}
-	case "divi":
-		rounding := tileAttr(op, "rounding")
-		for i := range v.i {
-			a, b := args[0].i[i], args[1].i[i]
-			if b == 0 {
-				return nil, fmt.Errorf("divi of %d by zero is undefined", a)
-			}
-			if !signed {
-				ua, ub := unsigned(a, width), unsigned(b, width)
-				q := ua / ub
-				if rounding == "positive_inf" && ua%ub != 0 {
-					q++
-				}
-				v.i[i] = wrap(int64(q), width)
-				continue
-			}
-			if b == -1 && a == wrap(1<<(width-1), width) {
-				return nil, fmt.Errorf("divi of %d by -1 overflows and is undefined", a)
-			}
-			q := a / b
-			if r := a % b; r != 0 {
-				switch pos := (r < 0) == (b < 0); {
-				case rounding == "negative_inf" && !pos:
-					q--
-				case rounding == "positive_inf" && pos:
-					q++
-				}
-			}
-			v.i[i] = q
-		}
-	case "maxi", "mini":
-		for i := range v.i {
-			a, b := args[0].i[i], args[1].i[i]
-			less := a < b
-			if !signed {
-				less = unsigned(a, width) < unsigned(b, width)
-			}
-			if less == (name == "maxi") {
-				a = b
-			}
-			v.i[i] = a
-		}
-	case "negi":
-		noWrap := strings.Contains(tileAttr(op, "overflow"), "no_signed_wrap") || tileAttr(op, "overflow") == "no_wrap"
-		for i, x := range args[0].i {
-			w := wrap(-x, width)
-			if noWrap && x != 0 && w == x {
-				return nil, fmt.Errorf("signed overflow in negi: %d", x)
-			}
-			v.i[i] = w
-		}
-	case "absi":
-		// The operand is signed and the result unsigned (Ops.td:108-119):
-		// the most negative value keeps its bits.
-		for i, x := range args[0].i {
-			if x < 0 {
-				x = wrap(-x, width)
-			}
-			v.i[i] = x
-		}
-	case "itof":
-		from := intBits(args[0].kind())
-		for i, x := range args[0].i {
-			var f float64
-			switch {
-			case !signed:
-				f = oddFloat64(unsigned(x, from))
-			case x < 0:
-				f = -oddFloat64(-uint64(x))
-			default:
-				f = oddFloat64(uint64(x))
-			}
-			if rk == tileir.KindFloat64 {
-				// Round to nearest even, not to odd.
-				f = float64(x)
-				if !signed {
-					f = float64(unsigned(x, from))
-				}
-			}
-			v.f[i] = round(rk, f)
-		}
-	case "ftoi":
-		// The integers of the result type are those in [lo, lim).
-		lo, lim := 0.0, math.Ldexp(1, int(width))
-		greatest := int64(-1)
-		if signed {
-			lo, lim = -math.Ldexp(1, int(width)-1), math.Ldexp(1, int(width)-1)
-			greatest = int64(uint64(1)<<(width-1) - 1)
-		}
-		saturating := tileAttr(op, "saturating") != ""
-		for i, f := range args[0].f {
-			t := math.Trunc(f)
-			if !saturating && (f != f || t < lo || t >= lim) {
-				return nil, fmt.Errorf("ftoi of %v is undefined", f)
-			}
-			switch {
-			case f != f:
-				v.i[i] = 0
-			case t >= lim:
-				v.i[i] = wrap(greatest, width)
-			case t < lo:
-				v.i[i] = wrap(int64(lo), width)
-			case t >= math.Ldexp(1, 63):
-				v.i[i] = int64(uint64(t))
-			default:
-				v.i[i] = wrap(int64(t), width)
-			}
-		}
-	case "bitcast":
-		if elemBits(args[0].kind()) != elemBits(rk) {
-			return nil, fmt.Errorf("bitcast from %v to %v changes width", args[0].kind(), rk)
-		}
-		for i := range elements(rt) {
-			v.setBits(i, args[0].bits(i))
-		}
-	default:
-		return nil, fmt.Errorf("no interpretation for %s", op.OpCode)
-	}
-	return v, nil
+	return newValue(c.rt), nil
 }

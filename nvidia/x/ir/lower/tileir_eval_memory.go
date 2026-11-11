@@ -1,0 +1,88 @@
+package lower
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+)
+
+// memorySteps returns the token, pointer, load and store operations.
+func memorySteps() []stepOp {
+	return []stepOp{
+		{name: "make_token", step: tileToken, result: anyResults},
+		{name: "join_tokens", step: tileToken, result: anyResults},
+		{name: "offset", step: offset},
+		{name: "load_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.load(c.args, c.rt) }},
+		{name: "store_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.store(c.args) }, result: someResult},
+	}
+}
+
+func tileToken(c *call) ([]*tileValue, error) {
+	return []*tileValue{{}}, nil
+}
+
+func offset(c *call) ([]*tileValue, error) {
+	v := newValue(c.rt)
+	for i := range v.ptr {
+		v.ptr[i] = ptrRef{buf: c.args[0].ptr[i].buf, off: c.args[0].ptr[i].off + c.args[1].i[i]}
+	}
+	return []*tileValue{v}, nil
+}
+
+// load reads the pointer tile args[0]. Optional operands follow in table
+// order: an i1 mask, a padding tile and a token, recognized by type.
+func (in *interp) load(args []*tileValue, t *tileir.TileType) ([]*tileValue, error) {
+	ptr := args[0]
+	var mask, pad *tileValue
+	for _, a := range args[1:] {
+		switch {
+		case a.typ == nil:
+		case a.kind() == tileir.KindInt1:
+			mask = a
+		default:
+			pad = a
+		}
+	}
+	v := newValue(t)
+	for i, p := range ptr.ptr {
+		if mask != nil && mask.i[i] == 0 {
+			switch {
+			case pad != nil && v.f != nil:
+				v.f[i] = pad.f[i]
+			case pad != nil:
+				v.i[i] = pad.i[i]
+			case v.f != nil:
+				v.f[i] = math.NaN()
+			}
+			continue
+		}
+		buf := in.bufs[p.buf]
+		if p.off < 0 || p.off >= int64(buf.len()) {
+			return nil, fmt.Errorf("load of element %d out of bounds [0,%d)", p.off, buf.len())
+		}
+		buf.load(v, i, int(p.off))
+	}
+	return []*tileValue{v, {}}, nil
+}
+
+func (in *interp) store(args []*tileValue) ([]*tileValue, error) {
+	ptr, val := args[0], args[1]
+	var mask *tileValue
+	for _, a := range args[2:] {
+		if a.typ != nil && a.kind() == tileir.KindInt1 {
+			mask = a
+		}
+	}
+	for i, p := range ptr.ptr {
+		if mask != nil && mask.i[i] == 0 {
+			continue
+		}
+		buf := in.bufs[p.buf]
+		if p.off < 0 || p.off >= int64(buf.len()) {
+			return nil, fmt.Errorf("store of element %d out of bounds [0,%d)", p.off, buf.len())
+		}
+		buf.store(val, i, int(p.off))
+	}
+	return []*tileValue{{}}, nil
+}

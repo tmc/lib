@@ -1,13 +1,11 @@
 package lower
 
 import (
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -312,234 +310,88 @@ func newValue(t *tileir.TileType) *tileValue {
 	return v
 }
 
+// A call is one application of a region-free operation.
+type call struct {
+	in    *interp
+	op    *tileir.Operation
+	name  string           // op.OpCode without the dialect prefix
+	args  []*tileValue     // operands
+	types []tileir.Type    // result types
+	rt    *tileir.TileType // types[0]; nil unless the stepOp's result is tileResult
+	block [3]int
+}
+
+// A stepOp is the interpretation of one region-free operation.
+type stepOp struct {
+	name   string // without the dialect prefix
+	step   func(c *call) ([]*tileValue, error)
+	result resultCheck
+}
+
+// A resultCheck says what step requires of an operation's result types
+// before it runs the operation.
+type resultCheck int
+
+const (
+	tileResult resultCheck = iota // the first result is a tile, passed as call.rt
+	someResult                    // there is a result, of any type
+	anyResults                    // nothing
+)
+
+// stepOps returns the region-free operations the interpreter runs. Each
+// category of operation lists its own in its own file; an operation is
+// added there, not here.
+func stepOps() []stepOp {
+	return slices.Concat(
+		constSteps(),
+		memorySteps(),
+		arithSteps(),
+		bitwiseSteps(),
+		mathSteps(),
+		convertSteps(),
+		compareSteps(),
+		shapeSteps(),
+		matmulSteps(),
+		controlSteps(),
+	)
+}
+
+// stepIndex is stepOps by name, built on first use; see regionIndex.
+var stepIndex struct {
+	once sync.Once
+	ops  map[string]stepOp
+}
+
+func lookupStep(name string) (stepOp, bool) {
+	stepIndex.once.Do(func() {
+		stepIndex.ops = make(map[string]stepOp)
+		for _, so := range stepOps() {
+			stepIndex.ops[so.name] = so
+		}
+	})
+	so, ok := stepIndex.ops[name]
+	return so, ok
+}
+
 func (in *interp) step(op *tileir.Operation, args []*tileValue, types []tileir.Type, block [3]int) ([]*tileValue, error) {
 	name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
-	switch name {
-	case "return":
-		return nil, nil
-	case "make_token", "join_tokens":
-		return []*tileValue{{}}, nil
-	case "get_tile_block_id":
-		var out []*tileValue
-		for i, t := range types {
-			tt, err := tileOf(t)
-			if err != nil {
-				return nil, err
-			}
-			v := newValue(tt)
-			v.i[0] = int64(block[i])
-			out = append(out, v)
-		}
-		return out, nil
+	so, ok := lookupStep(name)
+	c := &call{in: in, op: op, name: name, args: args, types: types, block: block}
+	if ok && so.result == anyResults {
+		return so.step(c)
 	}
 	if len(types) == 0 {
 		return nil, fmt.Errorf("operation %s has no result type", name)
 	}
 	rt, err := tileOf(types[0])
-	if err != nil && name != "store_ptr_tko" {
+	if err != nil && !(ok && so.result == someResult) {
 		return nil, err
 	}
-	switch name {
-	case "constant":
-		return one(constant(op, rt))
-	case "iota":
-		v := newValue(rt)
-		for i := range v.i {
-			v.i[i] = int64(i)
-		}
-		return []*tileValue{v}, nil
-	case "reshape":
-		if elements(rt) != elements(args[0].typ) {
-			return nil, fmt.Errorf("reshape changes element count")
-		}
-		v := *args[0]
-		v.typ = rt
-		return []*tileValue{&v}, nil
-	case "broadcast":
-		return one(broadcast(args[0], rt))
-	case "exti":
-		v := newValue(rt)
-		bits := intBits(args[0].kind())
-		signed := tileAttr(op, "signedness") == "signed"
-		for i, x := range args[0].i {
-			switch {
-			case !signed:
-				v.i[i] = int64(unsigned(x, bits))
-			case bits == 1:
-				v.i[i] = -x // an i1 is held as 0 or 1
-			default:
-				v.i[i] = x
-			}
-		}
-		return []*tileValue{v}, nil
-	case "trunci", "divi", "maxi", "mini", "negi", "absi", "itof", "ftoi", "bitcast":
-		return one(typedStep(name, op, args, rt))
-	case "addi", "subi", "muli":
-		v := newValue(rt)
-		bits := intBits(rt.ElementType.Kind())
-		noSignedWrap := strings.Contains(tileAttr(op, "overflow"), "signed_wrap") || tileAttr(op, "overflow") == "no_wrap"
-		for i := range v.i {
-			a, b := args[0].i[i], args[1].i[i]
-			var r int64
-			switch name {
-			case "addi":
-				r = a + b
-			case "subi":
-				r = a - b
-			case "muli":
-				r = a * b
-			}
-			w := wrap(r, bits)
-			if noSignedWrap && w != r {
-				return nil, fmt.Errorf("signed overflow in %s: %d", name, r)
-			}
-			v.i[i] = w
-		}
-		return []*tileValue{v}, nil
-	case "andi", "ori", "xori":
-		v := newValue(rt)
-		bits := intBits(rt.ElementType.Kind())
-		for i := range v.i {
-			a, b := unsigned(args[0].i[i], bits), unsigned(args[1].i[i], bits)
-			var r uint64
-			switch name {
-			case "andi":
-				r = a & b
-			case "ori":
-				r = a | b
-			case "xori":
-				r = a ^ b
-			}
-			v.i[i] = int64(r)
-		}
-		return []*tileValue{v}, nil
-	case "cmpi":
-		v := newValue(rt)
-		bits := intBits(args[0].kind())
-		pred, sign := tileAttr(op, "comparison_predicate"), tileAttr(op, "signedness")
-		for i := range v.i {
-			a, b := args[0].i[i], args[1].i[i]
-			var lt, eq bool
-			if sign == "unsigned" {
-				ua, ub := unsigned(a, bits), unsigned(b, bits)
-				lt, eq = ua < ub, ua == ub
-			} else {
-				lt, eq = a < b, a == b
-			}
-			r, err := compare(pred, lt, eq)
-			if err != nil {
-				return nil, err
-			}
-			v.i[i] = b2i(r)
-		}
-		return []*tileValue{v}, nil
-	case "cmpf":
-		v := newValue(rt)
-		pred, ordered := tileAttr(op, "comparison_predicate"), tileAttr(op, "comparison_ordering") == "ordered"
-		for i := range v.i {
-			a, b := args[0].f[i], args[1].f[i]
-			if math.IsNaN(a) || math.IsNaN(b) {
-				v.i[i] = b2i(!ordered)
-				continue
-			}
-			r, err := compare(pred, a < b, a == b)
-			if err != nil {
-				return nil, err
-			}
-			v.i[i] = b2i(r)
-		}
-		return []*tileValue{v}, nil
-	case "select":
-		c, t, f := args[0], args[1], args[2]
-		v := newValue(rt)
-		for i := range c.i {
-			pick := f
-			if c.i[i] != 0 {
-				pick = t
-			}
-			switch {
-			case v.f != nil:
-				v.f[i] = pick.f[i]
-			case v.ptr != nil:
-				v.ptr[i] = pick.ptr[i]
-			default:
-				v.i[i] = pick.i[i]
-			}
-		}
-		return []*tileValue{v}, nil
-	case "offset":
-		v := newValue(rt)
-		for i := range v.ptr {
-			v.ptr[i] = ptrRef{buf: args[0].ptr[i].buf, off: args[0].ptr[i].off + args[1].i[i]}
-		}
-		return []*tileValue{v}, nil
-	case "load_ptr_tko":
-		return in.load(args, rt)
-	case "store_ptr_tko":
-		return in.store(args)
-	case "addf", "subf", "mulf", "divf", "maxf", "minf":
-		v := newValue(rt)
-		k := rt.ElementType.Kind()
-		nanProp := tileAttr(op, "propagate_nan") != ""
-		for i := range v.f {
-			a, b := args[0].f[i], args[1].f[i]
-			var r float64
-			switch name {
-			case "addf":
-				r = a + b
-			case "subf":
-				r = a - b
-			case "mulf":
-				r = a * b
-			case "divf":
-				r = a / b
-			case "maxf", "minf":
-				switch {
-				case math.IsNaN(a) || math.IsNaN(b):
-					r = math.NaN()
-					if !nanProp && !math.IsNaN(a) {
-						r = a
-					} else if !nanProp && !math.IsNaN(b) {
-						r = b
-					}
-				case name == "maxf":
-					r = math.Max(a, b)
-				default:
-					r = math.Min(a, b)
-				}
-			}
-			v.f[i] = round(k, r)
-		}
-		return []*tileValue{v}, nil
-	case "negf", "absf", "exp", "rsqrt":
-		v := newValue(rt)
-		k := rt.ElementType.Kind()
-		for i, a := range args[0].f {
-			var r float64
-			switch name {
-			case "negf":
-				r = -a
-			case "absf":
-				r = math.Abs(a)
-			case "exp":
-				r = math.Exp(a)
-			case "rsqrt":
-				r = 1 / math.Sqrt(a)
-			}
-			v.f[i] = round(k, r)
-		}
-		return []*tileValue{v}, nil
-	case "ftof":
-		v := newValue(rt)
-		k := rt.ElementType.Kind()
-		for i, a := range args[0].f {
-			v.f[i] = round(k, a)
-		}
-		return []*tileValue{v}, nil
-	case "mmaf":
-		return one(mmaf(args[0], args[1], args[2], rt))
+	if !ok {
+		return nil, fmt.Errorf("no interpretation for %s", op.OpCode)
 	}
-	return nil, fmt.Errorf("no interpretation for %s", op.OpCode)
+	c.rt = rt
+	return so.step(c)
 }
 
 func one(v *tileValue, err error) ([]*tileValue, error) {
@@ -554,187 +406,4 @@ func b2i(b bool) int64 {
 		return 1
 	}
 	return 0
-}
-
-func compare(pred string, lt, eq bool) (bool, error) {
-	switch pred {
-	case "equal":
-		return eq, nil
-	case "not_equal":
-		return !eq, nil
-	case "less_than":
-		return lt, nil
-	case "less_than_or_equal":
-		return lt || eq, nil
-	case "greater_than":
-		return !lt && !eq, nil
-	case "greater_than_or_equal":
-		return !lt, nil
-	}
-	return false, fmt.Errorf("unknown comparison predicate %q", pred)
-}
-
-// constant decodes the dense payload that the bytecode decoder prints:
-// tileValue = dense<"0x...">, either one element (a splat) or every element.
-func constant(op *tileir.Operation, t *tileir.TileType) (*tileValue, error) {
-	text := tileAttr(op, "value")
-	if !strings.HasPrefix(text, `dense<"0x`) || !strings.HasSuffix(text, `">`) {
-		return nil, fmt.Errorf("constant payload %q is not dense hexadecimal", text)
-	}
-	raw, err := hex.DecodeString(text[len(`dense<"0x`) : len(text)-2])
-	if err != nil {
-		return nil, fmt.Errorf("constant payload: %v", err)
-	}
-	v := newValue(t)
-	n := elements(t)
-	k := t.ElementType.Kind()
-	if k == tileir.KindInt1 {
-		for i := range n {
-			switch {
-			case len(raw) == 1 && (raw[0] == 0 || raw[0] == 0xff):
-				v.i[i] = int64(raw[0] & 1)
-			case i/8 < len(raw):
-				v.i[i] = int64(raw[i/8] >> (i % 8) & 1)
-			default:
-				return nil, errors.New("short i1 constant")
-			}
-		}
-		return v, nil
-	}
-	width := int(elemBits(k)) / 8
-	if width == 0 {
-		return nil, fmt.Errorf("constant element type %v", t.ElementType)
-	}
-	if len(raw) != width && len(raw) != n*width {
-		return nil, errors.New("constant payload length disagrees with its type")
-	}
-	for i := range n {
-		b := raw
-		if len(raw) != width {
-			b = raw[i*width:]
-		}
-		var bits [8]byte
-		copy(bits[:], b[:width])
-		v.setBits(i, binary.LittleEndian.Uint64(bits[:]))
-	}
-	return v, nil
-}
-
-// broadcast expands the extent-one dimensions of src to the shape of t.
-// Source and result have the same rank.
-func broadcast(src *tileValue, t *tileir.TileType) (*tileValue, error) {
-	if len(src.typ.Shape) != len(t.Shape) {
-		return nil, fmt.Errorf("broadcast changes rank from %d to %d", len(src.typ.Shape), len(t.Shape))
-	}
-	for i, d := range src.typ.Shape {
-		if d != 1 && d != t.Shape[i] {
-			return nil, fmt.Errorf("broadcast of extent %d to %d", d, t.Shape[i])
-		}
-	}
-	v := newValue(t)
-	n := elements(t)
-	idx := make([]int64, len(t.Shape))
-	for e := range n {
-		rem := int64(e)
-		for d := len(t.Shape) - 1; d >= 0; d-- {
-			idx[d] = rem % t.Shape[d]
-			rem /= t.Shape[d]
-		}
-		s := int64(0)
-		for d, ext := range src.typ.Shape {
-			c := idx[d]
-			if ext == 1 {
-				c = 0
-			}
-			s = s*ext + c
-		}
-		switch {
-		case v.f != nil:
-			v.f[e] = src.f[s]
-		case v.ptr != nil:
-			v.ptr[e] = src.ptr[s]
-		default:
-			v.i[e] = src.i[s]
-		}
-	}
-	return v, nil
-}
-
-func mmaf(a, b, c *tileValue, t *tileir.TileType) (*tileValue, error) {
-	if len(a.typ.Shape) != 2 || len(b.typ.Shape) != 2 || len(t.Shape) != 2 {
-		return nil, errors.New("mmaf needs rank-two tiles")
-	}
-	m, k, n := a.typ.Shape[0], a.typ.Shape[1], b.typ.Shape[1]
-	if b.typ.Shape[0] != k || t.Shape[0] != m || t.Shape[1] != n {
-		return nil, errors.New("mmaf shape mismatch")
-	}
-	v := newValue(t)
-	rk := t.ElementType.Kind()
-	for i := range m {
-		for j := range n {
-			acc := c.f[i*n+j]
-			for l := range k {
-				acc = round(rk, acc+round(rk, a.f[i*k+l]*b.f[l*n+j]))
-			}
-			v.f[i*n+j] = acc
-		}
-	}
-	return v, nil
-}
-
-// load reads the pointer tile args[0]. Optional operands follow in table
-// order: an i1 mask, a padding tile and a token, recognized by type.
-func (in *interp) load(args []*tileValue, t *tileir.TileType) ([]*tileValue, error) {
-	ptr := args[0]
-	var mask, pad *tileValue
-	for _, a := range args[1:] {
-		switch {
-		case a.typ == nil:
-		case a.kind() == tileir.KindInt1:
-			mask = a
-		default:
-			pad = a
-		}
-	}
-	v := newValue(t)
-	for i, p := range ptr.ptr {
-		if mask != nil && mask.i[i] == 0 {
-			switch {
-			case pad != nil && v.f != nil:
-				v.f[i] = pad.f[i]
-			case pad != nil:
-				v.i[i] = pad.i[i]
-			case v.f != nil:
-				v.f[i] = math.NaN()
-			}
-			continue
-		}
-		buf := in.bufs[p.buf]
-		if p.off < 0 || p.off >= int64(buf.len()) {
-			return nil, fmt.Errorf("load of element %d out of bounds [0,%d)", p.off, buf.len())
-		}
-		buf.load(v, i, int(p.off))
-	}
-	return []*tileValue{v, {}}, nil
-}
-
-func (in *interp) store(args []*tileValue) ([]*tileValue, error) {
-	ptr, val := args[0], args[1]
-	var mask *tileValue
-	for _, a := range args[2:] {
-		if a.typ != nil && a.kind() == tileir.KindInt1 {
-			mask = a
-		}
-	}
-	for i, p := range ptr.ptr {
-		if mask != nil && mask.i[i] == 0 {
-			continue
-		}
-		buf := in.bufs[p.buf]
-		if p.off < 0 || p.off >= int64(buf.len()) {
-			return nil, fmt.Errorf("store of element %d out of bounds [0,%d)", p.off, buf.len())
-		}
-		buf.store(val, i, int(p.off))
-	}
-	return []*tileValue{{}}, nil
 }
