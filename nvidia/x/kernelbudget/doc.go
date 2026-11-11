@@ -11,7 +11,9 @@
 // code passes, read from that code; ptxas -v then assembles its PTX, and
 // the census records the NVRTC release, which must be the toolkit's.
 // testdata/census_gen.sh rerecords it; nothing is launched, so no GPU is
-// needed.
+// needed. A unit nvcc cannot compile in that image's VM is recorded on a
+// host with the same toolkit by testdata/native_gen.sh, and its records
+// name that host and toolkit.
 //
 // TestKernelBudgets replays the census through
 // [github.com/tmc/lib/nvidia/x/cudacompilecheck.Check]: no function may

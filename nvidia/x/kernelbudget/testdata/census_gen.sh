@@ -13,6 +13,10 @@
 # digest of its SASS; set SASS_DIR to a directory to also write the SASS
 # text there, and an NVRTC unit's cubin, for nvdisasm -g. JOBS sets how many compilations run at once. Do not edit
 # the census by hand.
+#
+# A unit nvcc cannot compile in the VM docker runs in is recorded natively
+# with native_gen.sh, on a host with the same toolkit. A full run here
+# records the nvcc failure for it instead; rerun native_gen.sh after one.
 set -e
 # NVRTC_LIB_PATH is the image's libnvrtc, the toolkit's release: nvrtc.Load
 # tries it before anything else, and the census refuses an NVRTC of

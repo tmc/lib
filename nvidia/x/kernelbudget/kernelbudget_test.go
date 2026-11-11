@@ -369,6 +369,13 @@ type record struct {
 
 	// Error is the compiler's refusal, if it refused the unit.
 	Error string `json:"error,omitempty"`
+
+	// Image is where the unit was compiled, when that is not where the
+	// header says: a unit recorded with -record-units on a host with
+	// the census toolkit installed (testdata/native_gen.sh), merged
+	// into a census the image recorded. The toolkit must be the
+	// header's either way.
+	Image string `json:"image,omitempty"`
 }
 
 // A header is the first line of the census.
@@ -674,7 +681,10 @@ func fitsBlock(regs, block int) error {
 }
 
 // TestRecordKernelCensus compiles the inventory with a real nvcc into the
-// census. testdata/census_gen.sh runs it in the pinned CUDA image.
+// census. testdata/census_gen.sh runs it in the pinned CUDA image, and
+// testdata/native_gen.sh on a host with the same toolkit installed. A run
+// with -record-units keeps the census header and marks each record it
+// compiled somewhere other than the header's image with that place.
 func TestRecordKernelCensus(t *testing.T) {
 	if *recordImage == "" {
 		t.Skip("-record not set")
@@ -687,8 +697,7 @@ func TestRecordKernelCensus(t *testing.T) {
 	recs := make(map[string]*record)
 	if filter != nil {
 		if old, prev, err := readCensus(*recordOut); err == nil {
-			h.Toolkit = old.Toolkit
-			recs = prev
+			h, recs = old, prev
 		}
 	}
 	type job struct {
@@ -725,6 +734,9 @@ func TestRecordKernelCensus(t *testing.T) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			r := compileUnit(tc, j.u, j.arch)
+			if *recordImage != h.Image {
+				r.Image = *recordImage
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if r.toolkit != "" {
