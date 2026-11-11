@@ -31,5 +31,11 @@
    "want": "FAIL: TestMTPWarpSharedLayout"},
   {"name": "warp_sv_overlaps_sk", "file": "x/egraph/cudalower/attention_mtp.go",
    "old": "float* const sv = sk + TILE_K * D;", "new": "float* const sv = sk + 8 * D;",
-   "want": "FAIL: TestMTPWarpSharedLayout"}
+   "want": "FAIL: TestMTPWarpSharedLayout"},
+  {"name": "wgmma_o1_fed_p0", "file": "x/egraph/cudalower/attention_mtp.go",
+   "old": "o[1][dp] += p1 * v;", "new": "o[1][dp] += p0 * v;",
+   "want": "FAIL: TestMTPWGMMAShapes/wg_flight_q4/causal"},
+  {"name": "wgmma_mask_as_causal", "file": "x/egraph/cudalower/attention_mtp.go",
+   "old": "(r < ROWS) ? smask[q_idx] : 0ULL", "new": "(r < ROWS) ? ((2ULL << q_idx) - 1ULL) : 0ULL",
+   "want": "FAIL: TestMTPWGMMAShapes/wg_flight_q4/draft_mask"}
 ]
