@@ -184,10 +184,13 @@ func TestNoUnboundedWaits(t *testing.T) {
 			k, found[k], where[k], unboundedWaits[k])
 	}
 	// The scan must see the bounded waits it is meant to accept, or a
-	// broken walk or parser would pass every tree.
+	// broken walk or parser would pass every tree. The background role's
+	// block loop is one: it polls a yield word and is bounded by its
+	// budget, and a loop that stopped reading the word would not yield.
 	for _, k := range []string{
 		"nvidia/x/stepwait/stepwait.go:eg_wait_ge",
 		"examples/llama-infer/megakernel_decode_source.go:serve_mega_grid_sync",
+		"nvidia/x/cudamega/background.go:cudamega_background_role",
 	} {
 		if !seen[k] {
 			t.Errorf("scan did not find the bounded wait in %s", k)
