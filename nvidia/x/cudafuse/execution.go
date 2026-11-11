@@ -400,7 +400,7 @@ func runExecutionPlan(ctx context.Context, plan *executionPlan, inputs map[*Lazy
 		if ctx != nil && ctx.Err() != nil {
 			return fail(ctx.Err())
 		}
-		source, err := step.source(fmt.Sprintf("lazy_execution_%d", i))
+		source, err := step.kernel(i)
 		if err != nil {
 			return fail(err)
 		}
@@ -703,7 +703,7 @@ func nativeExecutionOps(dev *cuda.Device, stream *cuda.Stream) executionOps {
 				length := int32(n)
 				args[len(ptrs)] = unsafe.Pointer(&length)
 				return stream.WithHandle(func(s driver.Stream) error {
-					return fn.Launch([3]uint32{uint32((n + 255) / 256), 1, 1}, [3]uint32{256, 1, 1}, 0, s, args)
+					return fn.Launch([3]uint32{uint32(executionGrid(n)), 1, 1}, [3]uint32{executionBlock, 1, 1}, 0, s, args)
 				})
 			}
 			return k, nil

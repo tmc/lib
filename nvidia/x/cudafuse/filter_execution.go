@@ -144,7 +144,7 @@ func (e *Execution) filter(ctx context.Context, plan *executionPlan, step execut
 	selected := 0
 	var scratch []*executionBuffer
 	if n > 0 {
-		source, err := compileFilterCount(step.inputs, step.expression, step.predicate, output, fmt.Sprintf("lazy_filter_count_%d", index))
+		source, err := step.filterCountKernel(index)
 		if err != nil {
 			return err
 		}
@@ -207,7 +207,7 @@ func (e *Execution) filter(ctx context.Context, plan *executionPlan, step execut
 	if output == plan.root {
 		e.output = b
 	}
-	source := compileFilterScatter(output, n, selected, fmt.Sprintf("lazy_filter_scatter_%d", index))
+	source := step.filterScatterKernel(index, selected)
 	kernel, err := e.compile(source)
 	if err != nil {
 		return err
