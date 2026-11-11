@@ -1,6 +1,9 @@
 package cudaoccupancy
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 // LimitingFactor constants identify which hardware constraint determines theoretical occupancy.
 const (
@@ -15,38 +18,69 @@ const (
 
 // Report records theoretical occupancy and hardware bottleneck analysis for a kernel configuration.
 type Report struct {
-	Architecture     string  // Target GPU architecture (e.g. "sm_90", "sm_121")
-	TheoreticalWarps int     // Theoretical active warps per SM
-	MaxWarps         int     // Architecture maximum warps per SM
-	Occupancy        float64 // Theoretical occupancy ratio [0.0, 1.0]
-	ActiveBlocks     int     // Resident thread blocks (CTAs) per SM
-	LimitingFactor   string  // Primary bottleneck: one of the Limit constants
-	BlockLimit       int     // Ceiling imposed by max blocks per SM
-	WarpLimit        int     // Ceiling imposed by max warps per SM
-	RegLimit         int     // Ceiling imposed by register file capacity
-	SmemLimit        int     // Ceiling imposed by shared memory capacity
-	TMEMLimit        int     // Ceiling imposed by Tensor Memory columns
+	Available         bool    // Numeric fields are usable only when true
+	UnavailableReason string  // Why compiled metadata prevents a calculation
+	Architecture      string  // Target GPU architecture (e.g. "sm_90", "sm_121")
+	TheoreticalWarps  int     // Theoretical active warps per SM
+	MaxWarps          int     // Architecture maximum warps per SM
+	Occupancy         float64 // Theoretical occupancy ratio [0.0, 1.0]
+	ActiveBlocks      int     // Resident thread blocks (CTAs) per SM
+	LimitingFactor    string  // Primary bottleneck: one of the Limit constants
+	BlockLimit        int     // Ceiling imposed by max blocks per SM
+	WarpLimit         int     // Ceiling imposed by max warps per SM
+	RegLimit          int     // Ceiling imposed by register file capacity
+	SmemLimit         int     // Ceiling imposed by shared memory capacity
+	TMEMLimit         int     // Ceiling imposed by Tensor Memory columns
 }
 
 // Calculate determines theoretical occupancy on the named GPU architecture.
 func (k KernelResource) Calculate(arch string, threadsPerBlock, dynamicSmemBytes int) (Report, error) {
+	if !k.RegisterAllocation.available() {
+		return Report{}, fmt.Errorf("cudaoccupancy: register allocation unavailable for %q", k.Name)
+	}
 	dev, err := LookupDevice(arch)
 	if err != nil {
 		return Report{}, err
 	}
-	return k.CalculateDevice(dev, threadsPerBlock, dynamicSmemBytes), nil
+	rep := k.CalculateDevice(dev, threadsPerBlock, dynamicSmemBytes)
+	if !rep.Available {
+		return Report{}, fmt.Errorf("cudaoccupancy: %s", rep.UnavailableReason)
+	}
+	return rep, nil
 }
 
 // CalculateDevice determines theoretical occupancy on a specific device specification.
+// Its SM90 register bound accounts for four register sub-partitions. This static
+// model does not establish runtime placement, dynamic register redistribution,
+// or achieved occupancy.
 func (k KernelResource) CalculateDevice(dev DeviceProperties, threadsPerBlock, dynamicSmemBytes int) Report {
 	rep := Report{
+		Available:    true,
 		Architecture: dev.Architecture,
 		MaxWarps:     dev.MaxWarpsPerSM,
 		BlockLimit:   dev.MaxBlocksPerSM,
 	}
 
+	if k.Registers < 0 || k.StaticSharedMem < 0 || dynamicSmemBytes < 0 || k.StaticSharedMem > math.MaxInt-dynamicSmemBytes {
+		rep.Available = false
+		rep.UnavailableReason = "negative or overflowing resource allocation"
+		return rep
+	}
+
+	if !k.RegisterAllocation.available() {
+		rep.Available = false
+		rep.UnavailableReason = "register allocation metadata unavailable"
+		return rep
+	}
+
 	if threadsPerBlock <= 0 || threadsPerBlock > dev.MaxThreadsPerBlock {
 		rep.LimitingFactor = LimitBlockSize
+		return rep
+	}
+
+	if (dev.Architecture == "sm_90" || dev.Architecture == "sm_90a") && k.Registers > 256 {
+		rep.Available = false
+		rep.UnavailableReason = "SM90 register count exceeds supported static allocation range"
 		return rep
 	}
 
@@ -60,6 +94,12 @@ func (k KernelResource) CalculateDevice(dev DeviceProperties, threadsPerBlock, d
 		regsPerBlock := warpsPerBlock * regsPerWarp
 		if regsPerBlock > 0 {
 			rep.RegLimit = dev.MaxRegistersPerSM / regsPerBlock
+			if dev.Architecture == "sm_90" || dev.Architecture == "sm_90a" {
+				// Each SM90 sub-partition must fit whole allocated warps.
+				// Pooling leftover registers across partitions overstates capacity.
+				warpSlots := (dev.MaxRegistersPerSM / 4 / regsPerWarp) * 4
+				rep.RegLimit = warpSlots / warpsPerBlock
+			}
 		}
 	}
 
@@ -134,6 +174,13 @@ func (k KernelResource) CalculateDevice(dev DeviceProperties, threadsPerBlock, d
 
 // String returns a concise human-readable summary of the occupancy report.
 func (r Report) String() string {
+	if !r.Available {
+		reason := r.UnavailableReason
+		if reason == "" {
+			reason = "resource metadata unavailable"
+		}
+		return fmt.Sprintf("%s: unavailable: %s", r.Architecture, reason)
+	}
 	return fmt.Sprintf("%s: %d/%d warps (%.1f%%, %d blocks/SM) limited by %s",
 		r.Architecture, r.TheoreticalWarps, r.MaxWarps, r.Occupancy*100, r.ActiveBlocks, r.LimitingFactor)
 }

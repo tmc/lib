@@ -19,17 +19,19 @@ const (
 )
 
 // KernelResourceInfo represents static resource usage for a CUDA kernel
-// parsed from a compiled CUBIN ELF image.
+// parsed from a compiled CUBIN ELF image. Rows may include device helpers;
+// they do not by themselves prove CUDA entry callability.
 type KernelResourceInfo struct {
-	Name             string // Kernel symbol or function name
-	Registers        int    // 32-bit registers allocated per thread (EIATTR_REGCOUNT)
-	RegCount         int    // Alias for Registers
-	SharedMemBytes   int    // Static shared memory in bytes (EIATTR_SHARED_SIZE_SYSMEM or .nv.shared)
-	FrameSizeBytes   int    // Per-thread stack frame size in bytes (EIATTR_FRAME_SIZE)
-	FrameSize        int    // Alias for FrameSizeBytes
-	MaxRegCount      int    // Compiler register ceiling (EIATTR_MAXREG_COUNT)
-	ReqNTID          [3]int // Required CTA dimensions [x, y, z] (EIATTR_REQ_NTID)
-	ConstantBankSize int    // Constant bank 0 parameter size in bytes (EIATTR_PARAM_CBANK)
+	Name               string             // Kernel symbol or function name
+	RegisterAllocation RegisterAllocation // Whether the register attribute was present
+	Registers          int                // 32-bit registers allocated per thread (EIATTR_REGCOUNT)
+	RegCount           int                // Alias for Registers
+	SharedMemBytes     int                // Static shared memory in bytes (EIATTR_SHARED_SIZE_SYSMEM or .nv.shared)
+	FrameSizeBytes     int                // Per-thread stack frame size in bytes (EIATTR_FRAME_SIZE)
+	FrameSize          int                // Alias for FrameSizeBytes
+	MaxRegCount        int                // Compiler register ceiling (EIATTR_MAXREG_COUNT)
+	ReqNTID            [3]int             // Required CTA dimensions [x, y, z] (EIATTR_REQ_NTID)
+	ConstantBankSize   int                // Constant bank 0 parameter size in bytes (EIATTR_PARAM_CBANK)
 }
 
 // OccupancyResult describes the theoretical SM occupancy for a kernel configuration.
@@ -56,11 +58,16 @@ func (r OccupancyResult) String() string {
 
 // Calculate determines theoretical occupancy for this kernel on the named GPU architecture.
 func (k KernelResourceInfo) Calculate(arch string, threadsPerBlock int) (OccupancyResult, error) {
+	if !k.RegisterAllocation.available() {
+		return OccupancyResult{}, fmt.Errorf("cudaoccupancy: register allocation unavailable for %q", k.Name)
+	}
 	return CalculateOccupancy(arch, k.Registers, k.SharedMemBytes, threadsPerBlock)
 }
 
 // ReadKernelInfo parses a CUBIN ELF image from an io.ReaderAt and extracts
-// resource usage for all defined CUDA kernels.
+// resource rows discovered from ELF functions and CUDA sections. Check
+// RegisterAllocation before interpreting a numeric zero; names alone do not
+// establish CUDA entry callability.
 func ReadKernelInfo(r io.ReaderAt) ([]KernelResourceInfo, error) {
 	f, err := elfinspect.OpenCubin(r)
 	if err != nil {
@@ -88,6 +95,9 @@ func CalculateOccupancy(arch string, regCount, sharedMemBytes, threadsPerBlock i
 		StaticSharedMem: sharedMemBytes,
 	}
 	rep := k.CalculateDevice(dev, threadsPerBlock, 0)
+	if !rep.Available {
+		return OccupancyResult{}, fmt.Errorf("cudaoccupancy: %s", rep.UnavailableReason)
+	}
 	return OccupancyResult{
 		Architecture:     rep.Architecture,
 		Arch:             rep.Architecture,
@@ -117,7 +127,7 @@ func parseELFInfo(f *elf.File) ([]KernelResourceInfo, error) {
 		if k, ok := kernelMap[name]; ok {
 			return k
 		}
-		k := &KernelResourceInfo{Name: name}
+		k := &KernelResourceInfo{Name: name, RegisterAllocation: RegisterAllocationAbsent}
 		kernelMap[name] = k
 		kernelOrder = append(kernelOrder, name)
 		return k
@@ -204,9 +214,16 @@ func parseELFInfo(f *elf.File) ([]KernelResourceInfo, error) {
 }
 
 func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*KernelResourceInfo) {
-	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.Attr, rec.Value
-		if rec.Format == elfinspect.FormatSVal && len(payload) >= 8 {
+	records, framingErr := elfinspect.NVInfoRecords(data)
+	for _, rec := range records {
+		fmtByte, attr, payload := rec.Format, rec.Attr, rec.Value
+		if attr == AttrRegCount && (fmtByte != elfinspect.FormatSVal || len(payload) < 8) {
+			for _, k := range kernels {
+				k.RegisterAllocation = RegisterAllocationInvalid
+			}
+			return
+		}
+		if fmtByte == elfinspect.FormatSVal && len(payload) >= 8 {
 			symIdx := binary.LittleEndian.Uint32(payload[0:4])
 			val := binary.LittleEndian.Uint32(payload[4:8])
 			if symIdx > 0 && int(symIdx-1) < len(syms) {
@@ -214,7 +231,7 @@ func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*K
 				if k, ok := kernels[symName]; ok {
 					switch attr {
 					case AttrRegCount:
-						k.Registers = int(val)
+						observeRegisterAllocation(&k.RegisterAllocation, &k.Registers, int(val))
 					case AttrFrameSize:
 						k.FrameSizeBytes = int(val)
 					case AttrSharedScratch:
@@ -238,15 +255,23 @@ func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*K
 			}
 		}
 	}
+	if framingErr != nil {
+		for _, k := range kernels {
+			k.RegisterAllocation = RegisterAllocationInvalid
+		}
+	}
 }
 
 func parseNVInfoPerKernelInfo(data []byte, k *KernelResourceInfo) {
-	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.Attr, rec.Value
+	records, framingErr := elfinspect.NVInfoRecords(data)
+	for _, rec := range records {
+		fmtByte, attr, payload := rec.Format, rec.Attr, rec.Value
 		switch attr {
 		case AttrRegCount:
-			if len(payload) >= 4 {
-				k.Registers = int(binary.LittleEndian.Uint32(payload[0:4]))
+			if fmtByte == elfinspect.FormatSVal && len(payload) >= 4 {
+				observeRegisterAllocation(&k.RegisterAllocation, &k.Registers, int(binary.LittleEndian.Uint32(payload[0:4])))
+			} else {
+				k.RegisterAllocation = RegisterAllocationInvalid
 			}
 		case AttrFrameSize:
 			if len(payload) >= 4 {
@@ -257,6 +282,9 @@ func parseNVInfoPerKernelInfo(data []byte, k *KernelResourceInfo) {
 				k.SharedMemBytes = int(binary.LittleEndian.Uint32(payload[0:4]))
 			}
 		case AttrMaxRegCount:
+			if fmtByte != elfinspect.FormatHVal && fmtByte != elfinspect.FormatSVal {
+				continue
+			}
 			if len(payload) == 4 {
 				k.MaxRegCount = int(binary.LittleEndian.Uint32(payload[0:4]))
 			} else if len(payload) == 2 {
@@ -287,5 +315,8 @@ func parseNVInfoPerKernelInfo(data []byte, k *KernelResourceInfo) {
 				k.ReqNTID = [3]int{int(binary.LittleEndian.Uint32(payload[0:4])), 1, 1}
 			}
 		}
+	}
+	if framingErr != nil {
+		k.RegisterAllocation = RegisterAllocationInvalid
 	}
 }

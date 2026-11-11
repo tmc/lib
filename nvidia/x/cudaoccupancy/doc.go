@@ -25,13 +25,20 @@
 //		log.Fatal(err)
 //	}
 //	for _, k := range infos {
-//		res, err := cudaoccupancy.CalculateOccupancy("sm_90", k.Registers, k.SharedMemBytes, 256)
+//		res, err := k.Calculate("sm_90", 256)
 //		if err != nil {
 //			log.Fatal(err)
 //		}
 //		fmt.Printf("%s: %d/%d warps (%.1f%%) limited by %s\n",
 //			k.Name, res.TheoreticalWarps, res.MaxWarps, res.Occupancy*100, res.LimitingFactor)
 //	}
+//
+// Parsed rows preserve absent register metadata as RegisterAllocationAbsent.
+// An explicit present zero differs from absent metadata. Struct literals retain
+// caller-supplied analytical-input semantics; neither presence nor a numeric
+// model proves CUDA entry callability or actual runtime residency.
+// CalculateDevice returns Available=false for parsed missing metadata; its
+// numeric fields must not be consumed in that case.
 //
 // On architectures with Tensor Memory (sm_100, sm_103, sm_110) a CTA's
 // tcgen05.alloc columns are a residency limit of their own, and a kernel

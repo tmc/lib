@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/elfinspect"
@@ -13,8 +14,9 @@ import (
 
 // KernelResource records static hardware resource allocations for a compiled CUDA kernel.
 type KernelResource struct {
-	Name      string // Kernel function name
-	Registers int    // Physical 32-bit registers allocated per thread (from global .nv.info EIATTR_REGCOUNT)
+	Name               string             // Kernel function name
+	RegisterAllocation RegisterAllocation // Parsed presence, or caller-supplied analytical inputs
+	Registers          int                // Physical 32-bit registers allocated per thread (from global .nv.info EIATTR_REGCOUNT)
 	// StaticSharedMem is the physical static shared memory allocation charged per CTA in bytes.
 	//
 	// On sm_121a and modern architectures, the driver charges an extra 1024 bytes
@@ -78,7 +80,7 @@ func ParseELF(f *elf.File) ([]KernelResource, error) {
 		if k, ok := kernelMap[name]; ok {
 			return k
 		}
-		k := &KernelResource{Name: name}
+		k := &KernelResource{Name: name, RegisterAllocation: RegisterAllocationAbsent}
 		kernelMap[name] = k
 		kernelOrder = append(kernelOrder, name)
 		return k
@@ -120,9 +122,6 @@ func ParseELF(f *elf.File) ([]KernelResource, error) {
 	}
 
 	// 3. Parse global .nv.info section.
-	// In NVIDIA CUBIN ELF, .nv.info contains TLV records.
-	// Format tag 0x04 has an 8-byte payload: [4-byte symbol index, 4-byte value].
-	// Note: Go's debug/elf f.Symbols() omits STN_UNDEF (index 0), so ELF symbol index S maps to syms[S-1].
 	nvinfoSec := f.Section(".nv.info")
 	if nvinfoSec != nil {
 		data, err := nvinfoSec.Data()
@@ -179,27 +178,25 @@ const (
 	EIATTR_SHARED_SIZE_SYSMEM = AttrSharedScratch
 )
 
-// nvinfoRecords returns the records of a .nv.info section up to the first
-// malformed one. Only EIFMT_SVAL records carry a size; reading one from
-// every record lost REQNTID and MaxRegCount after a four-byte HVAL record.
-func nvinfoRecords(data []byte) []elfinspect.NVInfoRecord {
-	recs, _ := elfinspect.NVInfoRecords(data)
-	return recs
-}
-
 func parseNVInfoGlobal(data []byte, syms []elf.Symbol, kernels map[string]*KernelResource) {
-	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.Attr, rec.Value
-		if rec.Format == elfinspect.FormatSVal && len(payload) >= 8 {
+	records, framingErr := elfinspect.NVInfoRecords(data)
+	for _, rec := range records {
+		fmtByte, attr, payload := rec.Format, rec.Attr, rec.Value
+		if attr == AttrRegCount && (fmtByte != elfinspect.FormatSVal || len(payload) < 8) {
+			for _, k := range kernels {
+				k.RegisterAllocation = RegisterAllocationInvalid
+			}
+			return
+		}
+		if fmtByte == elfinspect.FormatSVal && len(payload) >= 8 {
 			symIdx := binary.LittleEndian.Uint32(payload[0:4])
 			val := binary.LittleEndian.Uint32(payload[4:8])
-			// Account for debug/elf omitting symbol 0 (STN_UNDEF).
 			if symIdx > 0 && int(symIdx-1) < len(syms) {
 				symName := syms[symIdx-1].Name
 				if k, ok := kernels[symName]; ok {
 					switch attr {
 					case AttrRegCount:
-						k.Registers = int(val)
+						observeRegisterAllocation(&k.RegisterAllocation, &k.Registers, int(val))
 					case AttrFrameSize:
 						k.StackFrameBytes = int(val)
 					case AttrSharedScratch:
@@ -211,15 +208,23 @@ func parseNVInfoGlobal(data []byte, syms []elf.Symbol, kernels map[string]*Kerne
 			}
 		}
 	}
+	if framingErr != nil {
+		for _, k := range kernels {
+			k.RegisterAllocation = RegisterAllocationInvalid
+		}
+	}
 }
 
 func parseNVInfoPerKernel(data []byte, k *KernelResource) {
-	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.Attr, rec.Value
+	records, framingErr := elfinspect.NVInfoRecords(data)
+	for _, rec := range records {
+		fmtByte, attr, payload := rec.Format, rec.Attr, rec.Value
 		switch attr {
 		case AttrRegCount:
-			if len(payload) >= 4 {
-				k.Registers = int(binary.LittleEndian.Uint32(payload[0:4]))
+			if fmtByte == elfinspect.FormatSVal && len(payload) >= 4 {
+				observeRegisterAllocation(&k.RegisterAllocation, &k.Registers, int(binary.LittleEndian.Uint32(payload[0:4])))
+			} else {
+				k.RegisterAllocation = RegisterAllocationInvalid
 			}
 		case AttrFrameSize:
 			if len(payload) >= 4 {
@@ -230,13 +235,15 @@ func parseNVInfoPerKernel(data []byte, k *KernelResource) {
 				k.StaticSharedMem = int(binary.LittleEndian.Uint32(payload[0:4]))
 			}
 		case AttrParamCBank:
-			// EIATTR_PARAM_CBANK encodes constant bank 0 parameter size if not already set.
 			if k.ConstantBankSize == 0 && len(payload) >= 8 {
 				offset := binary.LittleEndian.Uint16(payload[4:6])
 				size := binary.LittleEndian.Uint16(payload[6:8])
 				k.ConstantBankSize = int(offset + size)
 			}
 		}
+	}
+	if framingErr != nil {
+		k.RegisterAllocation = RegisterAllocationInvalid
 	}
 }
 
@@ -250,7 +257,6 @@ func ParseCuobjdumpResUsage(text string) (map[string]KernelResource, error) {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "Function ") {
-			// Format: "Function <name>:"
 			currentFunc = strings.TrimPrefix(trimmed, "Function ")
 			currentFunc = strings.TrimSuffix(currentFunc, ":")
 			continue
@@ -260,10 +266,8 @@ func ParseCuobjdumpResUsage(text string) (map[string]KernelResource, error) {
 			continue
 		}
 
-		// Example line:
-		// "REG:12 STACK:0 SHARED:5120 LOCAL:0 CONSTANT[0]:548 TEXTURE:0 SURFACE:0 SAMPLER:0"
 		if strings.Contains(trimmed, "REG:") {
-			kr := KernelResource{Name: currentFunc}
+			kr := KernelResource{Name: currentFunc, RegisterAllocation: RegisterAllocationAbsent}
 			fields := strings.Fields(trimmed)
 			for _, f := range fields {
 				kv := strings.SplitN(f, ":", 2)
@@ -271,11 +275,13 @@ func ParseCuobjdumpResUsage(text string) (map[string]KernelResource, error) {
 					continue
 				}
 				key, valStr := kv[0], kv[1]
-				val := 0
-				fmt.Sscanf(valStr, "%d", &val)
+				val, err := strconv.Atoi(valStr)
+				if err != nil || val < 0 {
+					continue
+				}
 				switch key {
 				case "REG":
-					kr.Registers = val
+					observeRegisterAllocation(&kr.RegisterAllocation, &kr.Registers, val)
 				case "STACK":
 					kr.StackFrameBytes = val
 				case "SHARED":

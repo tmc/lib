@@ -49,10 +49,17 @@ func (k KernelResource) OccupancyValue(source cudaevidence.Source, threads, dyna
 	if registers > math.MaxInt/warps {
 		return cudaevidence.Value{}, fmt.Errorf("occupancy evidence: block register count overflows")
 	}
-	if !resourcesKnown {
+	if !resourcesKnown || !k.RegisterAllocation.available() {
 		return cudaevidence.New(cudaevidence.Record{Source: source, Reason: "required compiled resource metadata unavailable"})
 	}
 	report := k.CalculateDevice(dev, threads, dynamicShared)
+	if !report.Available {
+		reason := report.UnavailableReason
+		if reason == "" {
+			reason = "theoretical occupancy model unavailable"
+		}
+		return cudaevidence.New(cudaevidence.Record{Source: source, Reason: reason})
+	}
 	number := report.Occupancy
 	return cudaevidence.New(cudaevidence.Record{Class: cudaevidence.Derived, Number: &number, Unit: "ratio", Source: source,
 		Basis: fmt.Sprintf("Calculate: architecture=%s threads=%d registers=%d static_shared=%d dynamic_shared=%d; theoretical residency ceiling, not runtime occupancy", report.Architecture, threads, k.Registers, k.StaticSharedMem, dynamicShared)})
