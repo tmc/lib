@@ -1,0 +1,83 @@
+package kernelbudget
+
+import (
+	"fmt"
+	"go/ast"
+	"slices"
+
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
+)
+
+// The smoke kernels of the cudadoctor and cudaprof probes. Each is a
+// package-level constant, which the unit reads from the probe's call of
+// nvrtcx.Compile. The probe passes no name and no headers, so the program
+// has nvrtcx's default name, and launches the kernel as one thread in one
+// block with no dynamic shared memory.
+
+var (
+	cudadoctorPackage = &goPackage{dir: "nvidia/x/cmd/cudadoctor", goos: "linux"}
+	cudaprofPackage   = &goPackage{dir: "nvidia/x/cmd/cudaprof", goos: "linux"}
+)
+
+// jitProgram is the program name nvrtcx.Compile gives when the caller
+// names none.
+const jitProgram = "jit_program.cu"
+
+// cudadoctorSmokeOptions returns the options smokeTest (probe.go) passes:
+// --gpu-architecture= the -arch flag, a virtual target whose default is
+// defaultSmokeArch, which the driver assembles for the device it loads
+// on; PTX output; and no cache. shippedOptions cannot evaluate the
+// target, a parameter, so this checks that smokeTest calls exactly these
+// option constructors, in this order, and gives the default's value.
+func cudadoctorSmokeOptions(string) ([]nvrtcx.Option, error) {
+	body, err := cudadoctorPackage.funcBody("probe.go", "smokeTest")
+	if err != nil {
+		return nil, err
+	}
+	var ctors []string
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if name, ok := selector(call.Fun, "nvrtcx"); ok {
+				ctors = append(ctors, name)
+			}
+		}
+		return true
+	})
+	if want := []string{"Compile", "WithFlag", "WithOutput", "WithNoCache"}; !slices.Equal(ctors, want) {
+		return nil, fmt.Errorf("nvidia/x/cmd/cudadoctor/probe.go smokeTest calls nvrtcx.%q, the census models %q", ctors, want)
+	}
+	if err := cudadoctorPackage.load(); err != nil {
+		return nil, err
+	}
+	arch, ok := cudadoctorPackage.evalString(ast.NewIdent("defaultSmokeArch"))
+	if !ok {
+		return nil, fmt.Errorf("no string constant defaultSmokeArch in %s", cudadoctorPackage.dir)
+	}
+	return []nvrtcx.Option{nvrtcx.WithFlag("--gpu-architecture=" + arch), nvrtcx.WithOutput(nvrtcx.OutputPTX), nvrtcx.WithNoCache()}, nil
+}
+
+func cmdUnits() []unit {
+	noHeaders := func() (map[string]string, error) { return nil, nil }
+	return []unit{
+		{
+			name:   "cudadoctor/smoke",
+			archs:  allArchs,
+			source: func() (string, error) { return cudadoctorPackage.compiledText("probe.go", "smokeTest", "") },
+			nvrtc:  &nvrtcProgram{name: jitProgram, headers: noHeaders, options: cudadoctorSmokeOptions},
+			kernels: []kernel{
+				// Grid(1, 1, 1).Block(1, 1, 1).
+				{entry: "doctor", block: 1, launcher: "nvidia/x/cmd/cudadoctor/probe.go smokeTest"},
+			},
+		},
+		{
+			name:   "cudaprof/probe",
+			archs:  allArchs,
+			source: func() (string, error) { return cudaprofPackage.compiledText("probe.go", "collectProbe", "") },
+			nvrtc:  &nvrtcProgram{name: jitProgram, headers: noHeaders, options: shippedOptions(cudaprofPackage, "probe.go", "collectProbe", jitProgram)},
+			kernels: []kernel{
+				// cudalaunch.Kernel(fn).Launch(out): one thread.
+				{entry: "cudaprof_probe", block: 1, launcher: "nvidia/x/cmd/cudaprof/probe.go collectProbe"},
+			},
+		},
+	}
+}

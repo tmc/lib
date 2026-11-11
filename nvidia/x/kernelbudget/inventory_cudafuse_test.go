@@ -24,10 +24,6 @@ import (
 
 var cudafusePackage = &goPackage{dir: "nvidia/x/cudafuse", goos: "linux"}
 
-// cudafuseProgram is the program name nvrtcx.Compile gives when the caller
-// names none, as nativeExecutionOps does not.
-const cudafuseProgram = "jit_program.cu"
-
 const cudafuseLauncher = "nvidia/x/cudafuse/execution.go nativeExecutionOps"
 
 // cudafuseExpr returns the fused pointwise expression (a+b)*a of two
@@ -69,9 +65,9 @@ func cudafuseExecUnit(name string, build func() (*cudafuse.MaterializedPlan, err
 			return k.Source, nil
 		},
 		nvrtc: &nvrtcProgram{
-			name:    cudafuseProgram,
+			name:    jitProgram,
 			headers: func() (map[string]string, error) { return nil, nil },
-			options: shippedOptions(cudafusePackage, "execution.go", "nativeExecutionOps", cudafuseProgram),
+			options: shippedOptions(cudafusePackage, "execution.go", "nativeExecutionOps", jitProgram),
 		},
 		kernels: []kernel{{entry: entry, block: k.Block, launcher: cudafuseLauncher}},
 	}

@@ -169,7 +169,7 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), breakoutUnits(), qwenUnits(), cudafuseUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), egserveUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), breakoutUnits(), qwenUnits(), cudafuseUnits(), cmdUnits())
 }
 
 // sites returns the kernel sites, by path under root.
@@ -204,7 +204,6 @@ func kernelFile(name string) bool {
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
 	"examples/llama-infer": 1,
-	"nvidia/x/cmd":         3,
 	"nvidia/x/cudareduce":  1,
 	"nvidia/x/egraph":      2,
 	"nvidia/x/nvl72":       2,
