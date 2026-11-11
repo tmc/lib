@@ -49,6 +49,12 @@ func TestLlamaDecodeMegakernelHostEmuAbort(t *testing.T) {
 			if !errors.As(err, &ae) || ae.Cause != tt.want {
 				t.Fatalf("err = %v, want an *AbortError with cause %d", err, tt.want)
 			}
+			if timedOut := tt.want == stepdesc.AbortDeadline; errors.Is(err, ErrBarrierTimeout) != timedOut {
+				t.Errorf("errors.Is(%v, ErrBarrierTimeout) = %v, want %v", err, !timedOut, timedOut)
+			}
+			if ae.Barrier != "embed" || ae.Layer != -1 {
+				t.Errorf("stopped at barrier %q, layer %d; want the embed barrier, outside the layers", ae.Barrier, ae.Layer)
+			}
 			if res.AcceptedCount != 0 || res.NewPos != 0 {
 				t.Errorf("AcceptedCount, NewPos = %d, %d after the abort; want 0, 0", res.AcceptedCount, res.NewPos)
 			}
@@ -58,5 +64,34 @@ func TestLlamaDecodeMegakernelHostEmuAbort(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAbortErrorWhere(t *testing.T) {
+	tests := []struct {
+		cause, where uint32
+		barrier      string
+		layer        int
+		timeout      bool
+		msg          string
+	}{
+		{stepdesc.AbortDeadline, 0<<8 | 1, "embed", -1, true, "cudalayer: decode megakernel aborted at the embed barrier: deadline (cause 7)"},
+		{stepdesc.AbortDeadline, 7<<8 | 5, "attn", 7, true, "cudalayer: decode megakernel aborted at the attn barrier of layer 7: deadline (cause 7)"},
+		{stepdesc.AbortDeadline, 0<<8 | 11, "lm_head", -1, true, ""},
+		{stepdesc.AbortHostRequest, 3<<8 | 9, "down", 3, false, ""},
+		{stepdesc.AbortDeadline, 0, "", -1, true, "cudalayer: decode megakernel aborted: deadline (cause 7)"},
+		{stepdesc.AbortDeadline, 12, "", -1, true, ""},
+	}
+	for _, tt := range tests {
+		e := abortError(tt.cause, tt.where)
+		if e.Barrier != tt.barrier || e.Layer != tt.layer {
+			t.Errorf("abortError(%d, %#x) at %q layer %d, want %q layer %d", tt.cause, tt.where, e.Barrier, e.Layer, tt.barrier, tt.layer)
+		}
+		if got := errors.Is(e, ErrBarrierTimeout); got != tt.timeout {
+			t.Errorf("abortError(%d, %#x): errors.Is ErrBarrierTimeout = %v, want %v", tt.cause, tt.where, got, tt.timeout)
+		}
+		if tt.msg != "" && e.Error() != tt.msg {
+			t.Errorf("abortError(%d, %#x) = %q, want %q", tt.cause, tt.where, e.Error(), tt.msg)
+		}
 	}
 }
