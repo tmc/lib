@@ -14,14 +14,39 @@ import (
 )
 
 // serveStepPromptPart describes the slice of one prompt processed in a step.
+// QueuedWaitUs and PrefixMatchedTokens are set on a prompt's first chunk
+// only; a nil one is unrecorded, distinct from a recorded zero.
 type serveStepPromptPart struct {
-	ReqID        string  `json:"req_id"`
-	PromptLen    int     `json:"prompt_len"`
-	StartPos     int     `json:"start_pos"`
-	Rows         int     `json:"rows"`
-	FirstChunk   bool    `json:"first_chunk,omitempty"`
-	Finished     bool    `json:"finished,omitempty"`
-	QueuedWaitUs float64 `json:"queued_wait_us,omitempty"`
+	ReqID      string `json:"req_id"`
+	PromptLen  int    `json:"prompt_len"`
+	StartPos   int    `json:"start_pos"`
+	Rows       int    `json:"rows"`
+	FirstChunk bool   `json:"first_chunk,omitempty"`
+	Finished   bool   `json:"finished,omitempty"`
+	// QueuedWaitUs is the time from the request's submission to the
+	// start of the step, in microseconds.
+	QueuedWaitUs *float64 `json:"queued_wait_us,omitempty"`
+	// PrefixMatchedTokens is the number of leading prompt tokens whose KV
+	// the prefix cache supplied, so prefill starts at that position.
+	PrefixMatchedTokens *int `json:"prefix_matched_tokens,omitempty"`
+}
+
+// newServeStepPromptPart returns the record of rows prompt rows of a
+// prompt of promptLen tokens, starting at startPos, run in a step that
+// started at stepStart. On the prompt's first chunk it records the wait
+// since queuedAt, if both times are known, and startPos as the tokens
+// the prefix cache matched.
+func newServeStepPromptPart(reqID string, promptLen, startPos, rows int, first, finished bool, queuedAt, stepStart time.Time) serveStepPromptPart {
+	pt := serveStepPromptPart{ReqID: reqID, PromptLen: promptLen, StartPos: startPos, Rows: rows, FirstChunk: first, Finished: finished}
+	if !first {
+		return pt
+	}
+	if !queuedAt.IsZero() && !stepStart.IsZero() {
+		us := float64(max(0, stepStart.Sub(queuedAt)).Nanoseconds()) / 1e3
+		pt.QueuedWaitUs = &us
+	}
+	pt.PrefixMatchedTokens = &startPos
+	return pt
 }
 
 // serveStepEmittedToken identifies one token emitted by a step.

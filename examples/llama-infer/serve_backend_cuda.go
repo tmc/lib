@@ -652,19 +652,10 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 					reqID = pt.p.state.ID
 				}
 				rec.PromptIDs = append(rec.PromptIDs, reqID)
-				var qWaitUs float64
-				if pt.firstChunk && !pt.p.queuedAt.IsZero() && !ex.wallStart.IsZero() {
-					qWaitUs = float64(max(0, ex.wallStart.Sub(pt.p.queuedAt)).Nanoseconds()) / 1e3
-				}
-				rec.PromptParts = append(rec.PromptParts, serveStepPromptPart{
-					ReqID:        reqID,
-					PromptLen:    len(pt.p.tokens),
-					StartPos:     pt.startPos,
-					Rows:         pt.rows,
-					FirstChunk:   pt.firstChunk,
-					Finished:     pt.last,
-					QueuedWaitUs: qWaitUs,
-				})
+				// A first chunk starts where preparePromptPrefixLocked
+				// left p.next: after the tokens the prefix cache matched.
+				rec.PromptParts = append(rec.PromptParts, newServeStepPromptPart(
+					reqID, len(pt.p.tokens), pt.startPos, pt.rows, pt.firstChunk, pt.last, pt.p.queuedAt, ex.wallStart))
 			}
 		}
 		for _, p := range done {

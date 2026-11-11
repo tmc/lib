@@ -674,7 +674,8 @@ func sumStepLogPromptRowsForReq(t *testing.T, b *serveBackend, logPath, reqID st
 		t.Fatalf("read step log %s: %v", logPath, err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	total := 0
+	total, promptLen := 0, 0
+	var matched *int
 	for {
 		var rec serveStepRecord
 		if err := dec.Decode(&rec); err == io.EOF {
@@ -683,10 +684,20 @@ func sumStepLogPromptRowsForReq(t *testing.T, b *serveBackend, logPath, reqID st
 			t.Fatalf("decode step log %s: %v", logPath, err)
 		}
 		for _, pt := range rec.PromptParts {
-			if pt.ReqID == reqID {
-				total += pt.Rows
+			if pt.ReqID != reqID {
+				continue
+			}
+			total += pt.Rows
+			if pt.FirstChunk {
+				matched, promptLen = pt.PrefixMatchedTokens, pt.PromptLen
 			}
 		}
+	}
+	// The prefix cache supplies the prompt rows the steps did not run.
+	if matched == nil {
+		t.Errorf("step log %s: %s's first chunk records no prefix_matched_tokens", logPath, reqID)
+	} else if *matched+total != promptLen {
+		t.Errorf("step log %s: %s ran %d of %d prompt rows and matched %d; want the two to sum to the prompt", logPath, reqID, total, promptLen, *matched)
 	}
 	return total
 }
