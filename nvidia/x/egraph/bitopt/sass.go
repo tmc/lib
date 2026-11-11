@@ -23,7 +23,6 @@ const (
 	OpPRMT                 // PRMT Rd, Rs0, sel, Rs1
 	OpLOP3                 // LOP3.LUT Rd, Rs0, Rs1, Rs2, imm8, !PT
 	OpSHFL                 // SHF.L.U32.HI Rd, Rs0, imm, Rs1: the high word of Rs1:Rs0 << imm
-	OpSHFR                 // SHF.R.U32.HI Rd, Rs0, imm, Rs1
 )
 
 // Inst is a single SASS bit-manipulation instruction.
@@ -76,12 +75,6 @@ func (in Inst) SASS() (string, error) {
 			src1 = "RZ"
 		}
 		return fmt.Sprintf("SHF.L.U32.HI %s, %s, %#x, %s", in.Dst, in.Src0, in.Imm, src1), nil
-	case OpSHFR:
-		src1 := in.Src1
-		if src1 == "" {
-			src1 = "RZ"
-		}
-		return fmt.Sprintf("SHF.R.U32.HI %s, %s, %#x, %s", in.Dst, in.Src0, in.Imm, src1), nil
 	default:
 		return "", fmt.Errorf("bitopt: unknown SASS instruction op %d", in.Op)
 	}

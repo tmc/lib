@@ -59,11 +59,6 @@ func TestSASSInstFormatting(t *testing.T) {
 			inst: Inst{Op: OpSHFL, Dst: "R8", Src0: "R6", Src1: "R6", Imm: 10},
 			want: "SHF.L.U32.HI R8, R6, 0xa, R6",
 		},
-		{
-			name: "OpSHFR",
-			inst: Inst{Op: OpSHFR, Dst: "R8", Src0: "R6", Src1: "R7", Imm: 6},
-			want: "SHF.R.U32.HI R8, R6, 0x6, R7",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
