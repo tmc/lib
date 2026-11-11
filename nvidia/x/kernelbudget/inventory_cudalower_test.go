@@ -241,7 +241,7 @@ func prelude(src func() (string, error)) func() (string, error) {
 
 // except returns u with exceptions, keyed "arch function", for the
 // functions that spill or use a stack frame.
-func except(u unit, exceptions map[string]string) unit {
+func except(u unit, exceptions map[string]exception) unit {
 	u.exceptions = exceptions
 	return u
 }
@@ -507,8 +507,8 @@ func cudalowerUnits() []unit {
 			"_Z32llama_pfn_post_llama_pfn_post_t3iPKtS0_Pf",
 			"_Z32llama_pfn_post_llama_pfn_post_t4iPKfS0_Pt",
 			"_Z32llama_pfn_post_llama_pfn_post_t5iPKtS0_PKfPfS3_",
-		), map[string]string{
-			"sm_90a _Z32llama_pfn_post_llama_pfn_post_t2iPKfPt": "8-byte stack frame, 8 bytes spilled on sm_90a only; known, not fixed in this lane",
+		), map[string]exception{
+			"sm_90a _Z32llama_pfn_post_llama_pfn_post_t2iPKfPt": {frame: 8, stores: 8, loads: 8, why: "spills on sm_90a only; known, not fixed in this lane"},
 		}),
 		emitUnit("cudalower/llama1b-prefill-post", []string{sm121a}, cxx20,
 			planEmit(bind, func() (*cudalower.Plan, error) { return llamaPrefillPost(llama1B, 2048) }),
@@ -630,13 +630,13 @@ func cudalowerUnits() []unit {
 			"_Z20layer_layer_t10_wideiPKtS0_Pt",
 			"_Z23layer_layer_t10_clusteriPKtS0_Pt",
 			"_Z15layer_layer_t10iPKtS0_Pt",
-		), map[string]string{
-			"sm_90a _Z14layer_layer_t7PKtPKhS2_PKiiS4_PKfS6_PtPh": "PagedAttention: 24-byte stack frame, no spills; known, not fixed in this lane",
+		), map[string]exception{
+			"sm_90a _Z14layer_layer_t7PKtPKhS2_PKiiS4_PKfS6_PtPh": {frame: 24, why: "PagedAttention; known, not fixed in this lane"},
 		}),
 		except(emitUnit("cudalower/attn-fp8-h200-q2", []string{sm90a}, cxx20, attnFP8H200(),
 			"_Z13attn_attn_outPKhS0_S0_PKiiS2_PKfS4_PfPh",
-		), map[string]string{
-			"sm_90a _Z13attn_attn_outPKhS0_S0_PKiiS2_PKfS4_PfPh": "WGMMA PagedAttention: 24-byte stack frame, no spills; known, not fixed in this lane",
+		), map[string]exception{
+			"sm_90a _Z13attn_attn_outPKhS0_S0_PKiiS2_PKfS4_PfPh": {frame: 24, why: "WGMMA PagedAttention; known, not fixed in this lane"},
 		}),
 		// At 128 rows on an H200 every dense GEMM is a warp-specialized
 		// WGMMA tile, whose mbarrier helpers DeduplicateCUDAHelpers does

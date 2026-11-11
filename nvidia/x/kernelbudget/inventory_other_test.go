@@ -221,7 +221,7 @@ func tcgen05Units() []unit {
 			flags:      tcgen05Flags,
 			source:     clc.Source,
 			kernels:    []kernel{{entry: "_Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt", block: 128, launcher: "nvidia/x/tcgen05/clc.go CLCPersistentTileGEMM.Launcher"}},
-			exceptions: map[string]string{"sm_100a _Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt": "1024 B stack frame; known, not fixed in this lane"},
+			exceptions: map[string]exception{"sm_100a _Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt": {frame: 1024, why: "known, not fixed in this lane"}},
 		},
 		{
 			// The configuration egraph/model/lower_all.go builds for
@@ -332,7 +332,7 @@ func tcgen05Units() []unit {
 			flags:      tcgen05Flags,
 			source:     ssm.CUDAFile,
 			kernels:    []kernel{{entry: "_Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_", block: tcgen05GridThreads(ssm.Grid(2, 1)), smem: ssm.SharedBytes(), declared: ssm.SharedBytes(), launcher: recurrent}},
-			exceptions: map[string]string{"sm_100a _Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_": "8 B stack frame, spills 4 B stores and 8 B loads; known, not fixed in this lane"},
+			exceptions: map[string]exception{"sm_100a _Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_": {frame: 8, stores: 4, loads: 8, why: "known, not fixed in this lane"}},
 		},
 		{
 			name:    "tcgen05/ttt",
@@ -570,10 +570,8 @@ func nvl72Units() []unit {
 				{entry: "_Z32gb300_rack_ep_intra_expert_scalePKtPKiS0_S2_PtS3_Pjj", block: wScale.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPExpertScale.Launcher"},
 				{entry: "_Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj", block: wComb.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPCombine.Launcher"},
 			},
-			exceptions: map[string]string{
-				sm100a + " _Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj": "72-byte stack frame, spills 72 B; known, not fixed in this lane",
-				sm121a + " _Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj": "72-byte stack frame, spills 72 B; known, not fixed in this lane",
-			},
+			exceptions: exceptionsOn([]string{sm100a, sm121a}, exception{frame: 72, stores: 72, loads: 72, why: "known, not fixed in this lane"},
+				"_Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj"),
 		},
 		{
 			name:   "nvl72/kv_page_transfer",
@@ -592,8 +590,8 @@ func nvl72Units() []unit {
 			kernels: []kernel{
 				{entry: "_Z13native_routerPKfS0_PiPfS1_S1_S1_S2_", block: routerBlock[0], launcher: "nvidia/x/nvl72/moe_router.go FusedMoERouter.Launcher"},
 			},
-			exceptions: map[string]string{
-				sm100a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_": "32-byte stack frame, no spills, on sm_100a only; known, not fixed in this lane",
+			exceptions: map[string]exception{
+				sm100a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_": {frame: 32, why: "sm_100a only; known, not fixed in this lane"},
 			},
 		},
 		{
@@ -693,14 +691,9 @@ var puffernetBreakout = puffernet.Config{InputSize: 118, HiddenSize: 32, NumLaye
 // rankgroupExceptions are the all-reduce kernels' stack frames: each
 // indexes its by-value rankgroup_ptrs parameter with the loop's rank, so
 // ptxas copies the 64-byte array to local memory.
-func rankgroupExceptions() map[string]string {
-	m := make(map[string]string)
-	for _, arch := range allArchs {
-		for _, fn := range []string{"rankgroup_allreduce_f32", "rankgroup_allreduce_f32_residual", "rankgroup_allreduce_bf16", "rankgroup_allreduce_bf16_residual"} {
-			m[arch+" "+fn] = "64 B stack frame, no spills: the by-value pointer array indexed by rank; known, not fixed in this lane"
-		}
-	}
-	return m
+func rankgroupExceptions() map[string]exception {
+	return exceptionsOn(allArchs, exception{frame: 64, why: "the by-value pointer array indexed by rank; known, not fixed in this lane"},
+		"rankgroup_allreduce_f32", "rankgroup_allreduce_f32_residual", "rankgroup_allreduce_bf16", "rankgroup_allreduce_bf16_residual")
 }
 
 func miscUnits() []unit {

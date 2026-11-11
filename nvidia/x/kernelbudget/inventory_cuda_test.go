@@ -30,12 +30,7 @@ func cudaUnits() []unit {
 	us := slices.Concat(cudaUnitsA(), cudaUnitsB(), cudaUnitsC(), cudaUnitsD(), cudaUnitsE(), cudaUnitsF())
 	for i := range us {
 		if e, ok := cudaStackFrames[us[i].name]; ok {
-			us[i].exceptions = make(map[string]string)
-			for _, arch := range cmpOr(e.archs, us[i].archs) {
-				for _, fn := range e.funcs {
-					us[i].exceptions[arch+" "+fn] = e.why
-				}
-			}
+			us[i].exceptions = exceptionsOn(cmpOr(e.archs, us[i].archs), exception{frame: e.frame, why: e.why}, e.funcs...)
 		}
 	}
 	return us
@@ -49,28 +44,30 @@ func cmpOr(a, b []string) []string {
 }
 
 // cudaStackFrames are the functions of the cuda units that ptxas gives a
-// stack frame, none spilling, by unit, on all its archs unless listed.
+// stack frame, none spilling, by unit, on all its archs unless listed,
+// with the frame in bytes.
 // They are recorded, not fixed, in this inventory.
 var cudaStackFrames = map[string]struct {
 	archs []string
 	funcs []string
+	frame int // bytes; none of them spills
 	why   string
 }{
-	"cudaattn/indexed":                       {funcs: []string{"indexed_attention"}, why: "512 B stack frame, no spills; known, not fixed in this lane"},
-	"cudaattn/paged":                         {funcs: []string{"PagedRoPEStoreKV", "PackedPagedRoPEStoreKV"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
-	"cudablock/topk":                         {funcs: []string{"topk_fp32"}, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
-	"cudablock/topkbf16":                     {funcs: []string{"topk_bf16"}, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
-	"cudafuse/mhc-fused":                     {funcs: []string{"mhc_fused_fp32"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
-	"cudalayer/fused-mlp64":                  {funcs: []string{"mlp64_kernel"}, why: "256 B stack frame, no spills; known, not fixed in this lane"},
-	"cudalayer/iket-decoder":                 {funcs: []string{"InstrumentedDecoderLayer"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
-	"cudalayer/llama1b-bf16":                 {funcs: []string{"Llama1BDecodeMegakernel"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
-	"cudalayer/llama1b-fp8":                  {funcs: []string{"llama1b_decode_megakernel_fp8"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
-	"cudamega/llama-decode":                  {funcs: []string{"cudamega_llama_decode"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
-	"cudamoe/proj-argmax-epilogue-bf16":      {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_argmax_epilogue_bf16"}, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
-	"cudamoe/proj-spec-verify-epilogue-bf16": {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_spec_verify_epilogue_bf16"}, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
-	"cudamoe/proj-topk-epilogue-bf16":        {funcs: []string{"cudamoe_proj_topk_epilogue_bf16"}, why: "544 B stack frame, no spills; known, not fixed in this lane"},
-	"cudamoe/shared-input-multiproj-bf16":    {funcs: []string{"cudamoe_shared_input_multiproj_bf16"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
-	"cudamoe/small-m-matmul-bf16":            {funcs: []string{"cudamoe_small_m_matmul_bf16"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudaattn/indexed":                       {funcs: []string{"indexed_attention"}, frame: 512, why: "512 B stack frame, no spills; known, not fixed in this lane"},
+	"cudaattn/paged":                         {funcs: []string{"PagedRoPEStoreKV", "PackedPagedRoPEStoreKV"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudablock/topk":                         {funcs: []string{"topk_fp32"}, frame: 128, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
+	"cudablock/topkbf16":                     {funcs: []string{"topk_bf16"}, frame: 128, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
+	"cudafuse/mhc-fused":                     {funcs: []string{"mhc_fused_fp32"}, frame: 64, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/fused-mlp64":                  {funcs: []string{"mlp64_kernel"}, frame: 256, why: "256 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/iket-decoder":                 {funcs: []string{"InstrumentedDecoderLayer"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/llama1b-bf16":                 {funcs: []string{"Llama1BDecodeMegakernel"}, frame: 64, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/llama1b-fp8":                  {funcs: []string{"llama1b_decode_megakernel_fp8"}, frame: 64, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamega/llama-decode":                  {funcs: []string{"cudamega_llama_decode"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-argmax-epilogue-bf16":      {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_argmax_epilogue_bf16"}, frame: 32, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-spec-verify-epilogue-bf16": {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_spec_verify_epilogue_bf16"}, frame: 32, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-topk-epilogue-bf16":        {funcs: []string{"cudamoe_proj_topk_epilogue_bf16"}, frame: 544, why: "544 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/shared-input-multiproj-bf16":    {funcs: []string{"cudamoe_shared_input_multiproj_bf16"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/small-m-matmul-bf16":            {funcs: []string{"cudamoe_small_m_matmul_bf16"}, frame: 32, why: "32 B stack frame, no spills; known, not fixed in this lane"},
 }
 
 // archFindings returns findings for fn on each of archs.

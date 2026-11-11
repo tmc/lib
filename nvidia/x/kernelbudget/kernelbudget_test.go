@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
+	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
 var (
@@ -67,10 +68,11 @@ type unit struct {
 
 	kernels []kernel
 
-	// exceptions are the functions that may spill or use a stack frame
-	// on a target, keyed by "arch function", with why. The test requires
-	// Check to refuse each of them for that, and nothing else.
-	exceptions map[string]string
+	// exceptions are the functions that spill or use a stack frame on a
+	// target, keyed by "arch function". Each records its frame and spills
+	// exactly; the test refuses any other size, larger or smaller, and an
+	// exception for a function that no longer uses a frame or spills.
+	exceptions map[string]exception
 
 	// refusal, if set, is what the compiler says refusing the unit: the
 	// census must record a refusal containing it. The unit is a shipped
@@ -82,6 +84,40 @@ type unit struct {
 	// exceeded, a launch that requests other than the kernel declares, a
 	// block that does not fit. Each is a defect recorded, not fixed.
 	findings map[string]string
+}
+
+// An exception is the stack frame and spills, in bytes, that ptxas gives
+// a function on one target, as the census records them, and why.
+type exception struct {
+	frame  int // stack frame
+	stores int // spill stores
+	loads  int // spill loads
+	why    string
+}
+
+// exceptionsOn returns e for each function on each of archs.
+func exceptionsOn(archs []string, e exception, fns ...string) map[string]exception {
+	m := make(map[string]exception)
+	for _, arch := range archs {
+		for _, fn := range fns {
+			m[arch+" "+fn] = e
+		}
+	}
+	return m
+}
+
+// mergeExceptions returns the union of ms, which must not share a key.
+func mergeExceptions(ms ...map[string]exception) map[string]exception {
+	m := make(map[string]exception)
+	for _, x := range ms {
+		for k, e := range x {
+			if _, ok := m[k]; ok {
+				panic("exception " + k + " listed twice")
+			}
+			m[k] = e
+		}
+	}
+	return m
 }
 
 // A kernel is one entry function of a unit and how the tree launches it.
@@ -367,9 +403,12 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 	externShared := externSharedRE.MatchString(src)
 	tu.Budgets = make(map[string]cudacompilecheck.Budget)
 	compiled := make(map[string]bool)
+	frames := make(map[string]*ptxasinfo.Function)
 	for _, f := range rep.PTXAS.Functions() {
+		frames[f.Name] = f
 		b := cudacompilecheck.BudgetOf(f)
-		b.StackFrame, b.SpillStores, b.SpillLoads = 0, 0, 0
+		e := u.exceptions[arch+" "+f.Name]
+		b.StackFrame, b.SpillStores, b.SpillLoads = e.frame, e.stores, e.loads
 		tu.Budgets[f.Name] = b
 		if !f.Entry {
 			continue
@@ -398,6 +437,27 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 			refuse(f.Name, "%v", err)
 		}
 	}
+	var refused []string
+	for _, key := range sortedKeys(u.exceptions) {
+		a, fn, _ := strings.Cut(key, " ")
+		if a != arch {
+			continue
+		}
+		e := u.exceptions[key]
+		f := frames[fn]
+		switch {
+		case f == nil:
+			t.Errorf("exception %q: no function %s; remove the entry", key, fn)
+		case f.StackFrame == 0 && f.SpillStores == 0 && f.SpillLoads == 0:
+			t.Errorf("exception %q: %s neither spills nor uses a stack frame; remove the entry", key, fn)
+		case f.StackFrame != e.frame || f.SpillStores != e.stores || f.SpillLoads != e.loads:
+			t.Errorf("exception %q: %s uses %d bytes stack frame, %d bytes spill stores, %d bytes spill loads; the entry records %d, %d, %d",
+				key, fn, f.StackFrame, f.SpillStores, f.SpillLoads, e.frame, e.stores, e.loads)
+		default:
+			refused = append(refused, fmt.Sprintf("%s/%s: %s: %d bytes stack frame, %d bytes spill stores, %d bytes spill loads (%s)",
+				u.name, arch, fn, e.frame, e.stores, e.loads, e.why))
+		}
+	}
 	for _, e := range sortedKeys(rows) {
 		if !compiled[e] {
 			t.Errorf("%s: kernel row names no compiled entry function", e)
@@ -415,34 +475,22 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 			problems[fn] = append(problems[fn], e.Error())
 		}
 	}
-	var refused []string
 	for _, fn := range sortedKeys(problems) {
 		for _, e := range problems[fn] {
-			expect := u.findings
-			if stackOrSpillRE.MatchString(e) {
-				expect = u.exceptions
-			}
-			why, ok := expect[arch+" "+fn]
-			if !ok {
+			why, ok := u.findings[arch+" "+fn]
+			if !ok || stackOrSpillRE.MatchString(e) {
 				t.Error(e)
 				continue
 			}
 			refused = append(refused, fmt.Sprintf("%s/%s: %s (%s)", u.name, arch, e, why))
 		}
 	}
-	stale := func(m map[string]string, what string, match func(string) bool) {
-		for _, key := range sortedKeys(m) {
-			a, fn, _ := strings.Cut(key, " ")
-			if a != arch {
-				continue
-			}
-			if !slices.ContainsFunc(problems[fn], match) {
-				t.Errorf("%s %q: %s is no longer refused for it; remove the entry", what, key, fn)
-			}
+	for _, key := range sortedKeys(u.findings) {
+		a, fn, _ := strings.Cut(key, " ")
+		if a == arch && !slices.ContainsFunc(problems[fn], func(e string) bool { return !stackOrSpillRE.MatchString(e) }) {
+			t.Errorf("finding %q: %s is no longer refused for it; remove the entry", key, fn)
 		}
 	}
-	stale(u.exceptions, "exception", stackOrSpillRE.MatchString)
-	stale(u.findings, "finding", func(e string) bool { return !stackOrSpillRE.MatchString(e) })
 	return refused
 }
 

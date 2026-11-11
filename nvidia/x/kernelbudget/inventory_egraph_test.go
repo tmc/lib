@@ -41,7 +41,7 @@ func egraphTunerUnit(op string, smem int, children ...*egraph.Expr) unit {
 }
 
 // egraphTunerUnitExcept is egraphTunerUnit with the unit's exceptions.
-func egraphTunerUnitExcept(op string, smem int, exceptions map[string]string, children ...*egraph.Expr) unit {
+func egraphTunerUnitExcept(op string, smem int, exceptions map[string]exception, children ...*egraph.Expr) unit {
 	entry := "Kernel_Auto_" + op + "_Block512"
 	expr := &egraph.Expr{Op: op, Children: children}
 	return unit{
@@ -80,7 +80,7 @@ func egraphUnits() []unit {
 		// generateFusedRoPEStoreKVKernel (codegen.go:833) calls sinf and
 		// cosf (codegen.go:854-855, 871-872).
 		egraphTunerUnitExcept("fused_rope_store_kv", 0,
-			allArchExceptions(sincosStack, "Kernel_Auto_fused_rope_store_kv_Block512"),
+			exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "Kernel_Auto_fused_rope_store_kv_Block512"),
 			egraphLeaf("q"), egraphLeaf("k"), egraphLeaf("v"), egraphLeaf("kv_cache")),
 		egraphTunerUnit("fused_gemv_pipeline", egraphBenchInterSmem, x, egraphLeaf("w1"), egraphLeaf("w2")),
 		// generatePDLKernel's pdl_gemv_pipeline arm (pdl.go:322) and its

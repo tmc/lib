@@ -82,17 +82,6 @@ func afmoeAttentionKernels() []kernel {
 // that only arguments above about 105615 touch.
 const sincosStack = "sinf/cosf Payne-Hanek slow path keeps its reduction array in local memory; known, not fixed in this lane"
 
-// allArchExceptions returns why for each function on each of allArchs.
-func allArchExceptions(why string, fns ...string) map[string]string {
-	m := make(map[string]string)
-	for _, arch := range allArchs {
-		for _, fn := range fns {
-			m[arch+" "+fn] = why
-		}
-	}
-	return m
-}
-
 func llamaInferUnits() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; no options add to it
 	tile := llamaInferFile("afmoe_tile.cuh")
@@ -112,7 +101,7 @@ func llamaInferUnits() []unit {
 			flags:      std17,
 			source:     llamaInferFile("afmoe_attention.cu"),
 			kernels:    afmoeAttentionKernels(),
-			exceptions: allArchExceptions(sincosStack, "AfmoeRoPE", "AfmoeRoPEAt", "AfmoeRoPETokens"),
+			exceptions: exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "AfmoeRoPE", "AfmoeRoPEAt", "AfmoeRoPETokens"),
 		},
 		{
 			// compileAfmoeDecodeModule, afmoe_decode_gpu.go:51, compiles
@@ -137,8 +126,11 @@ func llamaInferUnits() []unit {
 				kernel{entry: "AfmoePagedAttentionOutputAt", block: 256, launcher: dec("emitPagedAttentionAt")},
 				kernel{entry: "AfmoeBatchedArgmaxBlocks", block: 256, launcher: dec("emitBatchedArgmax")},
 			),
-			exceptions: allArchExceptions(sincosStack, "AfmoeRoPE", "AfmoeRoPEAt", "AfmoeRoPETokens",
-				"AfmoeQKNormRoPEAt", "AfmoeQKNormRoPETokens", "AfmoePagedQKNormRoPEAppend"),
+			exceptions: mergeExceptions(
+				exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "AfmoeRoPE", "AfmoeRoPEAt", "AfmoeRoPETokens"),
+				exceptionsOn([]string{sm90a}, exception{frame: 32, why: sincosStack}, "AfmoeQKNormRoPEAt", "AfmoeQKNormRoPETokens", "AfmoePagedQKNormRoPEAppend"),
+				exceptionsOn([]string{sm100a, sm121a}, exception{frame: 56, why: sincosStack}, "AfmoeQKNormRoPEAt", "AfmoeQKNormRoPETokens", "AfmoePagedQKNormRoPEAppend"),
+			),
 		},
 		{
 			// compileAfmoeCoreModule, afmoe_core_gpu.go:35, with
@@ -183,8 +175,8 @@ func llamaInferUnits() []unit {
 				{entry: "AFMoESelectedGateUpMMATokensBF16", block: 128, launcher: prefill("emitMoETokens")},
 				{entry: "AFMoESelectedDownMMATokensBF16", block: 128, launcher: prefill("emitMoETokens")},
 			},
-			exceptions: map[string]string{
-				sm100a + " AFMoESelectedDownTokensBF16": "8 B stack, 8 B spill at the 128-register cap of __launch_bounds__(128, 4), sm_100a only; known, not fixed in this lane",
+			exceptions: map[string]exception{
+				sm100a + " AFMoESelectedDownTokensBF16": {frame: 8, stores: 8, loads: 8, why: "spills at the 128-register cap of __launch_bounds__(128, 4), sm_100a only; known, not fixed in this lane"},
 			},
 		},
 		{
@@ -205,7 +197,7 @@ func llamaInferUnits() []unit {
 				{entry: "AFMoEMMARoutedGateUp", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
 				{entry: "AFMoEMMARoutedDown", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
 			},
-			exceptions: allArchExceptions("80 B stack frame: the w, out and rows arrays of four (afmoe_mma.cu:293-295) are indexed by a run-time matrix number; known, not fixed in this lane",
+			exceptions: exceptionsOn(allArchs, exception{frame: 80, why: "the w, out and rows arrays of four (afmoe_mma.cu:293-295) are indexed by a run-time matrix number; known, not fixed in this lane"},
 				"AFMoEMMALinear4"),
 		},
 		{
@@ -250,7 +242,7 @@ func llamaInferUnits() []unit {
 				{entry: "FusedDownProjResidual", block: 128, launcher: fwd},
 				{entry: "FusedDownProjResidualBF16", block: 128, launcher: fwd},
 			},
-			exceptions: allArchExceptions(sincosStack, "ApplyRoPE", "ApplyRoPEScaled",
+			exceptions: exceptionsOn(allArchs, exception{frame: 32, why: sincosStack}, "ApplyRoPE", "ApplyRoPEScaled",
 				"FusedRMSNormQKVRoPEStore", "FusedRMSNormQKVRoPEStoreBF16"),
 		},
 		{
