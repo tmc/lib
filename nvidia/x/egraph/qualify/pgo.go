@@ -230,9 +230,14 @@ func HypothesesFromStalls(s StallSample) []StallHypothesis {
 	return out
 }
 
-// MatchObservation matches a step kernel name and step index against obs,
-// marking matched entries in used.
+// MatchObservation matches a nonempty kernel name by name only. An empty
+// name selects the observation at idx; a negative or out-of-range idx does
+// not match. A matched entry is marked in used, which must have at least
+// one entry per observation. Unmatched or invalid input leaves used unchanged.
 func MatchObservation(kName string, idx int, obs []KernelObservation, used []bool) (KernelObservation, bool) {
+	if len(used) < len(obs) {
+		return KernelObservation{}, false
+	}
 	if kName != "" {
 		for j, o := range obs {
 			if used[j] || o.Name == "" {
@@ -243,8 +248,9 @@ func MatchObservation(kName string, idx int, obs []KernelObservation, used []boo
 				return o, true
 			}
 		}
+		return KernelObservation{}, false
 	}
-	if idx < len(obs) && !used[idx] {
+	if idx >= 0 && idx < len(obs) && !used[idx] {
 		used[idx] = true
 		return obs[idx], true
 	}
