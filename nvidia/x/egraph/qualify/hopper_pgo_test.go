@@ -709,9 +709,9 @@ func TestPGORefineClassifyBottlenecks(t *testing.T) {
 			want: []BottleneckKind{BottleneckMemoryBoundKV},
 		},
 		{
-			name: "memory_bound_kv_low_occ_low_regs",
+			name: "low_occ_low_regs_without_memory_evidence",
 			obs:  KernelObservation{AchievedOccupancy: 0.15, Registers: 64},
-			want: []BottleneckKind{BottleneckMemoryBoundKV},
+			want: nil,
 		},
 		{
 			name: "wave_tail_quantization",

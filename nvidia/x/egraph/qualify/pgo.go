@@ -69,7 +69,7 @@ func ClassifyBottlenecks(obs KernelObservation) []BottleneckKind {
 	if obs.AchievedOccupancy > 0 && obs.AchievedOccupancy < 0.25 && obs.Registers > 128 {
 		out = append(out, BottleneckLowOccupancy)
 	}
-	if obs.MemoryBoundKV || (obs.AchievedOccupancy > 0 && obs.AchievedOccupancy < 0.25 && obs.Registers > 0 && obs.Registers <= 128) {
+	if obs.MemoryBoundKV {
 		out = append(out, BottleneckMemoryBoundKV)
 	}
 	if obs.GridBlocks > 0 && obs.DeviceSMs > 0 {
