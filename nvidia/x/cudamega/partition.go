@@ -441,7 +441,7 @@ func computeServedToken(promptTok int32, tokenStep int, workingBF16 []uint16) in
 	for i := 0; i < limit; i++ {
 		w := decodeBF16(workingBF16[i])
 		feat := float32(((pmod*(i+3) + tokenStep*13 + i*7) % 31) - 15)
-		dot += w * feat
+		dot += float32(w * feat) // round the product, as the device's __fadd_rn(__fmul_rn) does
 	}
 	if math.IsNaN(float64(dot)) || math.IsInf(float64(dot), 0) {
 		return -1
