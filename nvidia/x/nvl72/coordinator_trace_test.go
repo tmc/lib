@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // checkTrace checks every event of a Coordinator trace against the
@@ -174,8 +176,9 @@ func traceScenario(t *testing.T) []CoordinatorEvent {
 	prompt := append(seqTokens(1000, 512), seqTokens(90000, 64)...)
 	var events []CoordinatorEvent
 	c := &Coordinator{
-		// The second tray's ranks are out of ascending order in the
-		// ring, so ring order differs from argument and sorted order.
+		// Trays of five: tray 1 is ranks 5 to 9, of which 6, 7 and 5
+		// are active, in that ring order, and 9 is a spare.
+		Topology:    racktopology.Topology{Trays: 15, GPUsPerTray: 5},
 		ActiveRanks: []int{0, 1, 2, 3, 6, 4, 7, 5},
 		SpareRanks:  []int{70, 9, 71, 72, 73},
 		RadixTrees:  map[int]*RadixPageAllocator{0: nil},
@@ -198,8 +201,8 @@ func traceScenario(t *testing.T) []CoordinatorEvent {
 	c.FailoverRank(2, 13)
 	c.FailoverRank(2, 79)
 	c.FailoverRank(2, 48)
-	c.FailoverTray([]int{8, 9, 10, 11})
-	c.FailoverTray([]int{4, 5, 6, 7, 9})
+	c.FailoverTray(2)
+	c.FailoverTray(1)
 	c.FailoverRank(0, 149)
 	c.RoutePrompt(prompt, nil, 0)
 	return events

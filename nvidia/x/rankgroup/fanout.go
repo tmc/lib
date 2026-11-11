@@ -8,17 +8,18 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // A FanoutConfig describes the ranks a [Fanout] serves and how a step
 // reaches them.
 type FanoutConfig struct {
-	// Ranks is the number of ranks, at most stepdesc.MaxRanks.
+	// Ranks is the number of ranks, at most stepdesc.MaxRanks: ranks 0
+	// to Ranks-1 of Topology, so the last tray in use may be short.
 	Ranks int
-	// RanksPerTray is the number of ranks per tray. Rank r is in tray
-	// r/RanksPerTray; the last tray may be short.
-	RanksPerTray int
+	// Topology is the rack the ranks are placed in.
+	Topology racktopology.Topology
 	// Epoch is the membership epoch the planner starts in.
 	Epoch uint64
 	// Deadline bounds each step: every active rank must acknowledge it
@@ -44,7 +45,7 @@ type FanoutConfig struct {
 	Clock func() time.Duration
 }
 
-func (c *FanoutConfig) trays() int { return (c.Ranks + c.RanksPerTray - 1) / c.RanksPerTray }
+func (c *FanoutConfig) trays() int { return c.Topology.Tray(c.Ranks-1) + 1 }
 
 // A Fanout is a planner that sends one step descriptor at a time to ranks
 // grouped in trays, in two hops: to each tray's leader (hop 1), then from
@@ -106,8 +107,10 @@ func NewFanout(c FanoutConfig) (*Fanout, error) {
 	switch {
 	case c.Ranks < 1 || c.Ranks > stepdesc.MaxRanks:
 		return nil, fmt.Errorf("rankgroup: fanout: %d ranks, want 1 to %d", c.Ranks, stepdesc.MaxRanks)
-	case c.RanksPerTray < 1:
-		return nil, fmt.Errorf("rankgroup: fanout: %d ranks per tray", c.RanksPerTray)
+	case c.Topology.Validate() != nil:
+		return nil, fmt.Errorf("rankgroup: fanout: %w", c.Topology.Validate())
+	case c.Ranks > c.Topology.GPUs():
+		return nil, fmt.Errorf("rankgroup: fanout: %d ranks in a rack of %d", c.Ranks, c.Topology.GPUs())
 	case c.Deadline <= 0:
 		return nil, fmt.Errorf("rankgroup: fanout: deadline %v", c.Deadline)
 	}
@@ -126,8 +129,10 @@ func startFanout(c FanoutConfig, checkAbort bool) *Fanout {
 	}
 	for t := range c.trays() {
 		tr := &fanoutTray{}
-		for r := t * c.RanksPerTray; r < min((t+1)*c.RanksPerTray, c.Ranks); r++ {
-			tr.ranks = append(tr.ranks, r)
+		for _, r := range c.Topology.Ranks(t) {
+			if r < c.Ranks {
+				tr.ranks = append(tr.ranks, r)
+			}
 		}
 		f.trays = append(f.trays, tr)
 	}

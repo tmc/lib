@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // Errors returned by [Coordinator].
@@ -44,8 +46,9 @@ var fatalXIDs = map[int]bool{48: true, 79: true, 119: true, 149: true}
 //     KV caches of the tray's ranks and no others. No rank of the tray
 //     remains active or spare.
 type Coordinator struct {
+	Topology    racktopology.Topology       // the rack; FailoverTray reads its trays
 	ActiveRanks []int                       // ring / expert-parallel order
-	SpareRanks  []int                       // warm spares, used in order
+	SpareRanks  []int                       // warm spares, used in order; Topology.Spares() for a fresh rack
 	RadixTrees  map[int]*RadixPageAllocator // per-rank KV prefix cache; nil means empty
 
 	// Trace, if non-nil, is called with a record of every method call,
@@ -78,7 +81,8 @@ type CoordinatorState struct {
 //	route_prompt   prompt tokens, load cap, load of each       selected rank, matched tokens
 //	               Before.Active rank in order
 //	failover_rank  faulted rank, xid                           replacement rank
-//	failover_tray  tray ranks as given                         lost, replacement pairs in ring order
+//	failover_tray  the tray's ranks, none if tray is out of     lost, replacement pairs in ring order
+//	               range
 //
 // Result is empty when Err is set. Err is "" or one of no_eligible_rank,
 // rank_not_active, no_spare_rank, xid_not_fatal, spare_active,
@@ -299,18 +303,24 @@ type Replacement struct {
 	Rank, Spare int
 }
 
-// FailoverTray takes every rank of a lost tray out of service. Each active
-// rank in trayRanks is replaced, in ring order, by the first spare outside
-// the tray; spares inside the tray are discarded with it. When the spares
+// FailoverTray takes every rank of tray of c.Topology out of service.
+// Each active rank in the tray is replaced, in ring order, by the first
+// spare outside the tray; spares inside the tray are discarded with it.
+// When the spares
 // run out, the remaining lost ranks are dropped from ActiveRanks and the
 // group shrinks, keeping the order of the ranks that remain. The KV caches
 // of every lost rank are dropped and no other rank's cache is touched.
 //
 // FailoverTray returns [ErrRankNotActive] and changes nothing when no rank
-// of trayRanks is active.
-func (c *Coordinator) FailoverTray(trayRanks []int) (f TrayFailover, err error) {
+// of the tray is active, and an error when tray is not a tray of
+// c.Topology. Its trace event records the tray's ranks as args.
+func (c *Coordinator) FailoverTray(tray int) (f TrayFailover, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	var trayRanks []int
+	if tray >= 0 && tray < c.Topology.Trays {
+		trayRanks = c.Topology.Ranks(tray)
+	}
 	if c.Trace != nil {
 		before := c.state()
 		args := append([]int{}, trayRanks...)
@@ -322,9 +332,12 @@ func (c *Coordinator) FailoverTray(trayRanks []int) (f TrayFailover, err error) 
 			c.emit("failover_tray", before, args, result, err)
 		}()
 	}
+	if trayRanks == nil {
+		return TrayFailover{}, fmt.Errorf("failover tray %d: rack has %d trays", tray, c.Topology.Trays)
+	}
 	lost := func(r int) bool { return slices.Contains(trayRanks, r) }
 	if !slices.ContainsFunc(c.ActiveRanks, lost) {
-		return TrayFailover{}, fmt.Errorf("failover tray %v: %w", trayRanks, ErrRankNotActive)
+		return TrayFailover{}, fmt.Errorf("failover tray %d: %w", tray, ErrRankNotActive)
 	}
 	spares := slices.DeleteFunc(slices.Clone(c.SpareRanks), lost)
 	f = TrayFailover{Replaced: []Replacement{}}

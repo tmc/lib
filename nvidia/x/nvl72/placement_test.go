@@ -4,7 +4,22 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
+
+// rackOf returns a 72-GPU rack in trays of perTray GPUs.
+func rackOf(perTray int) racktopology.Topology {
+	return racktopology.Topology{Trays: 72 / max(perTray, 1), GPUsPerTray: perTray}
+}
+
+func seq(n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = i
+	}
+	return s
+}
 
 // alignedByGroups is the test's own statement of the tray rule: it builds
 // every TP group and DP replica from the rank layout and checks that each
@@ -78,7 +93,7 @@ func TestPlacements(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%d/%d", tt.gpus, tt.perTray), func(t *testing.T) {
-			ps, err := Placements(tt.gpus, tt.perTray)
+			ps, err := Placements(tt.gpus, rackOf(tt.perTray))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -96,8 +111,8 @@ func TestPlacements(t *testing.T) {
 				t.Errorf("Placements(%d, %d) =\n%v\nwant\n%v", tt.gpus, tt.perTray, ps, want)
 			}
 			for _, p := range ps {
-				if p.GPUs() != tt.gpus || !p.TrayAligned(tt.perTray) {
-					t.Errorf("%v: %d gpus, aligned %v", p, p.GPUs(), p.TrayAligned(tt.perTray))
+				if p.GPUs() != tt.gpus || !p.TrayAligned(rackOf(tt.perTray)) {
+					t.Errorf("%v: %d gpus, aligned %v", p, p.GPUs(), p.TrayAligned(rackOf(tt.perTray)))
 				}
 			}
 			for _, p := range tt.in {
@@ -106,7 +121,7 @@ func TestPlacements(t *testing.T) {
 				}
 			}
 			for _, p := range tt.out {
-				if slices.Contains(ps, p) || p.TrayAligned(tt.perTray) {
+				if slices.Contains(ps, p) || p.TrayAligned(rackOf(tt.perTray)) {
 					t.Errorf("%v accepted, splits a tray", p)
 				}
 			}
@@ -115,8 +130,8 @@ func TestPlacements(t *testing.T) {
 }
 
 func TestPlacementsRejects(t *testing.T) {
-	for _, tt := range []struct{ gpus, perTray int }{{0, 4}, {8, 0}, {6, 4}, {10, 4}} {
-		if _, err := Placements(tt.gpus, tt.perTray); err == nil {
+	for _, tt := range []struct{ gpus, perTray int }{{0, 4}, {8, 0}, {6, 4}, {10, 4}, {76, 4}} {
+		if _, err := Placements(tt.gpus, rackOf(tt.perTray)); err == nil {
 			t.Errorf("Placements(%d, %d) succeeded", tt.gpus, tt.perTray)
 		}
 	}
@@ -124,12 +139,12 @@ func TestPlacementsRejects(t *testing.T) {
 
 func ExamplePlacements() {
 	// One GB300 NVL72 tray holds 4 GPUs; place 8, two trays.
-	ps, err := Placements(8, 4)
+	ps, err := Placements(8, racktopology.GB300NVL72)
 	if err != nil {
 		panic(err)
 	}
 	fmt.Println(len(ps), ps[0], ps[len(ps)-1])
-	fmt.Println(Placement{TP: 2, EP: 3, DP: 2}.TrayAligned(4))
+	fmt.Println(Placement{TP: 2, EP: 3, DP: 2}.TrayAligned(racktopology.GB300NVL72))
 	// Output:
 	// 10 tp1-ep1-dp8 tp8-ep1-dp1
 	// false
@@ -156,7 +171,7 @@ func TestChooseTrays(t *testing.T) {
 		{"72 gpus, tray 0 slow", Placement{4, 18, 1}, slow, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}},
 	}
 	for _, tt := range tests {
-		got, err := ChooseTrays(tt.p, 4, tt.cost)
+		got, err := ChooseTrays(tt.p, racktopology.GB300NVL72, tt.cost)
 		if err != nil {
 			t.Errorf("%s: %v", tt.name, err)
 			continue
@@ -165,8 +180,22 @@ func TestChooseTrays(t *testing.T) {
 			t.Errorf("%s: ChooseTrays(%v) = %v, want %v", tt.name, tt.p, got, tt.want)
 		}
 	}
-	if _, err := ChooseTrays(Placement{4, 1, 20}, 4, even); err == nil {
+	if _, err := ChooseTrays(Placement{4, 1, 20}, racktopology.GB300NVL72, even); err == nil {
 		t.Error("80 gpus on 18 trays of 4 succeeded")
+	}
+	if _, err := ChooseTrays(Placement{4, 1, 1}, racktopology.GB300NVL72, even[:17]); err == nil {
+		t.Error("17 tray costs for 18 trays succeeded")
+	}
+	if _, err := ChooseTrays(Placement{4, 1, 1}, racktopology.GB300NVL72, append(even, 0)); err == nil {
+		t.Error("19 tray costs for 18 trays succeeded")
+	}
+	spare := racktopology.GB300NVL72
+	spare.SpareTrays = 1
+	if got, err := ChooseTrays(Placement{4, 17, 1}, spare, slow[:17]); err != nil || !slices.Equal(got, seq(17)) {
+		t.Errorf("68 gpus with tray 17 spare: ChooseTrays = %v, %v; want trays 0 to 16", got, err)
+	}
+	if _, err := ChooseTrays(Placement{4, 18, 1}, spare, slow[:17]); err == nil {
+		t.Error("72 gpus with one spare tray of 18 succeeded")
 	}
 }
 
@@ -174,7 +203,7 @@ func ExampleChooseTrays() {
 	// Measured fan-out p99 per tray of a 4-tray rack, in microseconds;
 	// tray 1 is slow.
 	cost := []int{12, 140, 11, 13}
-	trays, err := ChooseTrays(Placement{TP: 4, EP: 1, DP: 2}, 4, cost)
+	trays, err := ChooseTrays(Placement{TP: 4, EP: 1, DP: 2}, racktopology.Topology{Trays: 4, GPUsPerTray: 4}, cost)
 	if err != nil {
 		panic(err)
 	}

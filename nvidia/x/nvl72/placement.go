@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // A Placement factors a group of GPUs into tensor-parallel (TP),
@@ -23,29 +25,32 @@ func (p Placement) GPUs() int { return p.TP * p.EP * p.DP }
 
 func (p Placement) String() string { return fmt.Sprintf("tp%d-ep%d-dp%d", p.TP, p.EP, p.DP) }
 
-// TrayAligned reports whether p respects the boundaries of trays of
-// gpusPerTray GPUs: every TP group and every DP replica lies within one
+// TrayAligned reports whether p respects the tray boundaries of rack:
+// every TP group and every DP replica lies within one
 // tray or covers whole trays. Losing a tray then takes out whole replicas,
 // never part of one replica and part of another, and no TP all-reduce
 // waits on a GPU outside its tray unless it spans whole trays.
 //
-// A group smaller than a tray, gpusPerTray GPUs or fewer, is treated as
-// one tray of that many GPUs.
-func (p Placement) TrayAligned(gpusPerTray int) bool {
-	g := min(gpusPerTray, p.GPUs())
+// A group no larger than a tray is treated as one tray of that many GPUs.
+func (p Placement) TrayAligned(rack racktopology.Topology) bool {
+	g := min(rack.GPUsPerTray, p.GPUs())
 	aligned := func(b int) bool { return g%b == 0 || b%g == 0 }
 	return aligned(p.TP) && aligned(p.TP*p.EP)
 }
 
-// Placements returns every tray-aligned placement of gpus GPUs in trays
-// of gpusPerTray, ordered by TP, then EP. gpus must be a whole number of
-// trays, or fewer GPUs than one tray holds.
-func Placements(gpus, gpusPerTray int) ([]Placement, error) {
-	if gpus < 1 || gpusPerTray < 1 {
-		return nil, fmt.Errorf("placements: %d gpus in trays of %d", gpus, gpusPerTray)
+// Placements returns every tray-aligned placement of gpus GPUs on rack,
+// ordered by TP, then EP. gpus must be a whole number of trays, or fewer
+// GPUs than one tray holds, and must fit in the rack's active trays.
+func Placements(gpus int, rack racktopology.Topology) ([]Placement, error) {
+	if err := rack.Validate(); err != nil {
+		return nil, fmt.Errorf("placements: %w", err)
 	}
-	if gpus > gpusPerTray && gpus%gpusPerTray != 0 {
-		return nil, fmt.Errorf("placements: %d gpus is not a whole number of trays of %d", gpus, gpusPerTray)
+	per := rack.GPUsPerTray
+	if gpus < 1 || gpus > len(rack.Active()) {
+		return nil, fmt.Errorf("placements: %d gpus on a rack of %d active", gpus, len(rack.Active()))
+	}
+	if gpus > per && gpus%per != 0 {
+		return nil, fmt.Errorf("placements: %d gpus is not a whole number of trays of %d", gpus, per)
 	}
 	var ps []Placement
 	for tp := 1; tp <= gpus; tp++ {
@@ -56,7 +61,7 @@ func Placements(gpus, gpusPerTray int) ([]Placement, error) {
 			if gpus/tp%ep != 0 {
 				continue
 			}
-			if p := (Placement{tp, ep, gpus / tp / ep}); p.TrayAligned(gpusPerTray) {
+			if p := (Placement{tp, ep, gpus / tp / ep}); p.TrayAligned(rack) {
 				ps = append(ps, p)
 			}
 		}
@@ -64,18 +69,22 @@ func Placements(gpus, gpusPerTray int) ([]Placement, error) {
 	return ps, nil
 }
 
-// ChooseTrays returns, in increasing order, the trays to place p on when
-// the rack has len(trayCost) trays of gpusPerTray GPUs: the fewest that
-// hold p, choosing the cheapest by trayCost, a measured per-tray cost
-// such as fan-out latency, with ties going to the lower tray. A slow tray
-// is avoided whenever the rack has a tray to spare.
-func ChooseTrays[C cmp.Ordered](p Placement, gpusPerTray int, trayCost []C) ([]int, error) {
-	if gpusPerTray < 1 {
-		return nil, fmt.Errorf("choose trays for %v: %d gpus per tray", p, gpusPerTray)
+// ChooseTrays returns, in increasing order, the trays of rack to place p
+// on: the fewest that hold p, choosing the cheapest by trayCost, a
+// measured cost for each active tray such as fan-out latency, with ties
+// going to the lower tray. A slow tray is avoided whenever the rack has a
+// tray to spare. Spare trays are never chosen.
+func ChooseTrays[C cmp.Ordered](p Placement, rack racktopology.Topology, trayCost []C) ([]int, error) {
+	if err := rack.Validate(); err != nil {
+		return nil, fmt.Errorf("choose trays for %v: %w", p, err)
 	}
-	need := (p.GPUs() + gpusPerTray - 1) / gpusPerTray
-	if need > len(trayCost) {
-		return nil, fmt.Errorf("choose trays for %v: needs %d trays of %d, rack has %d", p, need, gpusPerTray, len(trayCost))
+	active := rack.Trays - rack.SpareTrays
+	if len(trayCost) != active {
+		return nil, fmt.Errorf("choose trays for %v: %d tray costs for %d active trays", p, len(trayCost), active)
+	}
+	need := (p.GPUs() + rack.GPUsPerTray - 1) / rack.GPUsPerTray
+	if need > active {
+		return nil, fmt.Errorf("choose trays for %v: needs %d trays of %d, rack has %d active", p, need, rack.GPUsPerTray, active)
 	}
 	trays := make([]int, len(trayCost))
 	for i := range trays {

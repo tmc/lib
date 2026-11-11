@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 func seqTokens(start, n int) []int32 {
@@ -234,12 +236,12 @@ func TestCoordinatorPrefersHBM(t *testing.T) {
 }
 
 func TestCoordinatorFailoverTray(t *testing.T) {
-	tray1 := []int{4, 5, 6, 7}
+	const tray1 = 1 // ranks 4 to 7
 	tests := []struct {
 		name       string
 		active     []int
 		spares     []int
-		tray       []int
+		tray       int
 		want       TrayFailover
 		wantSpares []int
 		wantErr    error
@@ -284,11 +286,11 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			wantSpares: []int{71},
 		},
 		{
-			// Ring order, ascending order and argument order all differ.
+			// Ring order and ascending order differ.
 			name:       "ring order",
 			active:     []int{0, 6, 1, 4, 2, 7, 3, 5},
 			spares:     []int{71, 70, 69},
-			tray:       []int{5, 7, 4, 6},
+			tray:       tray1,
 			want:       TrayFailover{Active: []int{0, 71, 1, 70, 2, 69, 3}, Replaced: []Replacement{{6, 71}, {4, 70}, {7, 69}}, Dropped: []int{5}},
 			wantSpares: []int{},
 		},
@@ -303,14 +305,14 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := &Coordinator{ActiveRanks: slices.Clone(tt.active), SpareRanks: slices.Clone(tt.spares), RadixTrees: map[int]*RadixPageAllocator{}}
+			c := &Coordinator{Topology: racktopology.GB300NVL72, ActiveRanks: slices.Clone(tt.active), SpareRanks: slices.Clone(tt.spares), RadixTrees: map[int]*RadixPageAllocator{}}
 			for _, r := range tt.active {
 				c.RadixTrees[r] = newAllocator(t, 512, 0)
 			}
 			healthy := maps.Clone(c.RadixTrees)
 			got, err := c.FailoverTray(tt.tray)
 			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("FailoverTray(%v) error = %v, want %v", tt.tray, err, tt.wantErr)
+				t.Fatalf("FailoverTray(%d) error = %v, want %v", tt.tray, err, tt.wantErr)
 			}
 			if err != nil {
 				if !slices.Equal(c.ActiveRanks, tt.active) || len(c.RadixTrees) != len(tt.active) {
@@ -318,7 +320,7 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 				}
 			} else {
 				if !slices.Equal(got.Active, tt.want.Active) || !slices.Equal(got.Replaced, tt.want.Replaced) || !slices.Equal(got.Dropped, tt.want.Dropped) {
-					t.Errorf("FailoverTray(%v) = %+v, want %+v", tt.tray, got, tt.want)
+					t.Errorf("FailoverTray(%d) = %+v, want %+v", tt.tray, got, tt.want)
 				}
 				if !slices.Equal(c.ActiveRanks, tt.want.Active) {
 					t.Errorf("ActiveRanks = %v, want %v", c.ActiveRanks, tt.want.Active)
@@ -330,9 +332,9 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			for r, a := range healthy {
 				_, kept := c.RadixTrees[r]
 				switch {
-				case slices.Contains(tt.tray, r) && err == nil && kept:
+				case racktopology.GB300NVL72.Tray(r) == tt.tray && err == nil && kept:
 					t.Errorf("lost rank %d kept its KV cache", r)
-				case !slices.Contains(tt.tray, r) && (!kept || c.RadixTrees[r] != a):
+				case racktopology.GB300NVL72.Tray(r) != tt.tray && (!kept || c.RadixTrees[r] != a):
 					t.Errorf("healthy rank %d lost its KV cache", r)
 				}
 			}
@@ -346,13 +348,24 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 	}
 }
 
+func TestCoordinatorFailoverTrayRange(t *testing.T) {
+	for _, tray := range []int{-1, 3} {
+		c := &Coordinator{Topology: racktopology.Topology{Trays: 3, GPUsPerTray: 4}, ActiveRanks: []int{0, 1, 2, 3}}
+		if _, err := c.FailoverTray(tray); err == nil || errors.Is(err, ErrRankNotActive) {
+			t.Errorf("FailoverTray(%d) on 3 trays: error %v, want out of range", tray, err)
+		}
+	}
+}
+
 func ExampleCoordinator_FailoverTray() {
-	// Two trays of four GPUs serve; one spare GPU is left in a third.
-	c := &Coordinator{ActiveRanks: []int{0, 1, 2, 3, 4, 5, 6, 7}, SpareRanks: []int{8}}
-	f, err := c.FailoverTray([]int{4, 5, 6, 7})
+	// Two trays of four GPUs serve and the third is a warm spare. With
+	// one GPU of the spare tray lost already, tray 1 fails.
+	rack := racktopology.Topology{Trays: 3, GPUsPerTray: 4, SpareTrays: 1}
+	c := &Coordinator{Topology: rack, ActiveRanks: rack.Active(), SpareRanks: rack.Spares()[3:]}
+	f, err := c.FailoverTray(1)
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Println(f.Active, f.Replaced, f.Dropped)
-	// Output: [0 1 2 3 8] [{4 8}] [5 6 7]
+	// Output: [0 1 2 3 11] [{4 11}] [5 6 7]
 }

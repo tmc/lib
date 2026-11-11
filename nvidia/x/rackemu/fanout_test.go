@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
@@ -30,7 +31,7 @@ func TestTrays(t *testing.T) {
 		{ranks: 3, perTray: 1, trays: 3, lastTray: []int{2}},
 	}
 	for _, tt := range tests {
-		c := Config{Ranks: tt.ranks, GPUsPerTray: tt.perTray}
+		c := Config{Ranks: tt.ranks, Topology: racktopology.Topology{Trays: tt.trays, GPUsPerTray: tt.perTray}}
 		if got := c.Trays(); got != tt.trays {
 			t.Errorf("%d ranks in trays of %d: Trays() = %d, want %d", tt.ranks, tt.perTray, got, tt.trays)
 		}
@@ -48,7 +49,7 @@ func TestTrays(t *testing.T) {
 }
 
 func TestConfigValidate(t *testing.T) {
-	ok := Config{Ranks: 72, GPUsPerTray: GB300, Steps: 1, Period: time.Millisecond, Deadline: 900 * time.Microsecond}
+	ok := Config{Ranks: 72, Topology: racktopology.GB300NVL72, Steps: 1, Period: time.Millisecond, Deadline: 900 * time.Microsecond}
 	tests := []struct {
 		name string
 		edit func(*Config)
@@ -57,7 +58,8 @@ func TestConfigValidate(t *testing.T) {
 		{"ok", func(*Config) {}, true},
 		{"no ranks", func(c *Config) { c.Ranks = 0 }, false},
 		{"too many ranks", func(c *Config) { c.Ranks = 129 }, false},
-		{"no tray", func(c *Config) { c.GPUsPerTray = 0 }, false},
+		{"no tray", func(c *Config) { c.Topology.GPUsPerTray = 0 }, false},
+		{"more ranks than the rack", func(c *Config) { c.Ranks = 73 }, false},
 		{"no steps", func(c *Config) { c.Steps = 0 }, false},
 		{"no period", func(c *Config) { c.Period = 0 }, false},
 		{"no deadline", func(c *Config) { c.Deadline = 0 }, false},
@@ -78,7 +80,7 @@ func TestConfigValidate(t *testing.T) {
 func TestStats(t *testing.T) {
 	us := func(n int) time.Duration { return time.Duration(n) * time.Microsecond }
 	// Rank 0 reads steps 0-99 at 1..100 us; rank 1 misses step 99.
-	r := &Result{Config: Config{Ranks: 2, GPUsPerTray: 1, Steps: 100, Deadline: us(900)}}
+	r := &Result{Config: Config{Ranks: 2, Topology: racktopology.Topology{Trays: 2, GPUsPerTray: 1}, Steps: 100, Deadline: us(900)}}
 	r.lat = make([]int64, 200)
 	r.out = make([]Outcome, 200)
 	for s := range 100 {
@@ -121,7 +123,7 @@ func TestPlantedTrayDelay(t *testing.T) {
 			}
 			c := Config{
 				Ranks:        ranks,
-				GPUsPerTray:  GB300,
+				Topology:     racktopology.GB300NVL72,
 				Steps:        400,
 				Period:       time.Millisecond,
 				Deadline:     900 * time.Microsecond,
@@ -178,7 +180,7 @@ func TestFanoutTable(t *testing.T) {
 	t.Logf("host emulator latency, %s/%s, %d CPUs, period 1ms, deadline 900us, hop 1 = 0", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
 	t.Logf("%5s %5s  %-70s  %s", "ranks", "trays", "planner write to last rank's read", "slowest tray")
 	for _, ranks := range []int{4, 8, 36, 72} {
-		c := Config{Ranks: ranks, GPUsPerTray: GB300, Steps: steps, Period: time.Millisecond, Deadline: 900 * time.Microsecond, Epoch: 1}
+		c := Config{Ranks: ranks, Topology: racktopology.GB300NVL72, Steps: steps, Period: time.Millisecond, Deadline: 900 * time.Microsecond, Epoch: 1}
 		r, err := Run(context.Background(), c)
 		if err != nil {
 			t.Fatal(err)
@@ -198,14 +200,14 @@ func TestFanoutTable(t *testing.T) {
 // host does not miss it before the drill.
 func drillConfig(d Drill) Config {
 	return Config{
-		Ranks:       12,
-		GPUsPerTray: GB300,
-		Steps:       8,
-		Period:      250 * time.Millisecond,
-		Deadline:    200 * time.Millisecond,
-		Epoch:       2,
-		Abort:       true,
-		Drill:       d,
+		Ranks:    12,
+		Topology: racktopology.GB300NVL72,
+		Steps:    8,
+		Period:   250 * time.Millisecond,
+		Deadline: 200 * time.Millisecond,
+		Epoch:    2,
+		Abort:    true,
+		Drill:    d,
 	}
 }
 
@@ -290,9 +292,9 @@ func TestDrillsNeedTheDeadlineCheck(t *testing.T) {
 	backstop := r.Planned(at) + 10*c.Deadline
 	for rank, st := range r.Stops {
 		switch {
-		case rank/GB300 == 1 && (st.Cause != stepdesc.AbortSpinExhausted || st.At < backstop):
+		case rank/racktopology.GB300NVL72.GPUsPerTray == 1 && (st.Cause != stepdesc.AbortSpinExhausted || st.At < backstop):
 			t.Errorf("cut-off rank %d stopped with %s at %v, want spin exhausted after %v", rank, stepdesc.AbortName(st.Cause), st.At, backstop)
-		case rank/GB300 != 1 && st.Cause != 0:
+		case rank/racktopology.GB300NVL72.GPUsPerTray != 1 && st.Cause != 0:
 			t.Errorf("rank %d stopped with %s; want it to run on", rank, stepdesc.AbortName(st.Cause))
 		}
 	}

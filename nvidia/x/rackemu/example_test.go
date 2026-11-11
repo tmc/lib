@@ -7,17 +7,18 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/rackemu"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 func Example() {
 	// Two trays of a GB300 NVL72; the second tray's network hop takes
 	// 100 us longer.
 	c := rackemu.Config{
-		Ranks:       8,
-		GPUsPerTray: rackemu.GB300,
-		Steps:       3,
-		Period:      200 * time.Millisecond,
-		Deadline:    190 * time.Millisecond,
+		Ranks:    8,
+		Topology: racktopology.GB300NVL72,
+		Steps:    3,
+		Period:   200 * time.Millisecond,
+		Deadline: 190 * time.Millisecond,
 		Hop1: func(tray, step int) time.Duration {
 			return time.Duration(tray) * 100 * time.Microsecond
 		},

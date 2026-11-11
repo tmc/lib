@@ -11,22 +11,20 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 //go:embed fanout.cu
 var fanoutSource string
 
-// GB300 is the number of ranks per tray in a GB300 NVL72: 18 trays of 4.
-const GB300 = 4
-
 // A Config describes one emulated fan-out run.
 type Config struct {
-	// Ranks is the number of emulated GPUs.
+	// Ranks is the number of emulated GPUs: ranks 0 to Ranks-1 of
+	// Topology, so the last tray in use may be short.
 	Ranks int
-	// GPUsPerTray is the number of ranks per tray. Rank r is in tray
-	// r/GPUsPerTray; the last tray may be short.
-	GPUsPerTray int
+	// Topology is the rack the ranks are placed in.
+	Topology racktopology.Topology
 	// Steps is the number of steps the planner writes.
 	Steps int
 	// Period is the time between the planner's writes of two steps.
@@ -85,28 +83,25 @@ type Drill struct {
 }
 
 // Trays returns the number of trays c's ranks occupy.
-func (c *Config) Trays() int {
-	return (c.Ranks + c.GPUsPerTray - 1) / c.GPUsPerTray
-}
+func (c *Config) Trays() int { return c.Topology.Tray(c.Ranks-1) + 1 }
 
 // Tray returns the tray of rank r.
-func (c *Config) Tray(r int) int { return r / c.GPUsPerTray }
+func (c *Config) Tray(r int) int { return c.Topology.Tray(r) }
 
-// TrayRanks returns the ranks in tray t.
+// TrayRanks returns the ranks of c in tray t.
 func (c *Config) TrayRanks(t int) []int {
-	var rs []int
-	for r := t * c.GPUsPerTray; r < min((t+1)*c.GPUsPerTray, c.Ranks); r++ {
-		rs = append(rs, r)
-	}
-	return rs
+	rs := c.Topology.Ranks(t)
+	return rs[:max(0, min(len(rs), c.Ranks-rs[0]))]
 }
 
 func (c *Config) validate() error {
 	switch {
 	case c.Ranks < 1 || c.Ranks > stepdesc.MaxRanks:
 		return fmt.Errorf("%d ranks, want 1 to %d", c.Ranks, stepdesc.MaxRanks)
-	case c.GPUsPerTray < 1:
-		return fmt.Errorf("%d gpus per tray", c.GPUsPerTray)
+	case c.Topology.Validate() != nil:
+		return c.Topology.Validate()
+	case c.Ranks > c.Topology.GPUs():
+		return fmt.Errorf("%d ranks in a rack of %d", c.Ranks, c.Topology.GPUs())
 	case c.Steps < 1:
 		return fmt.Errorf("%d steps", c.Steps)
 	case c.Period <= 0:
@@ -350,7 +345,7 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 		cudahostemu.BufferArg("lat", "long long", lat),
 		cudahostemu.BufferArg("outcome", "unsigned char", out),
 		cudahostemu.IntArg(c.Steps),
-		cudahostemu.IntArg(c.GPUsPerTray),
+		cudahostemu.IntArg(c.Topology.GPUsPerTray),
 		cudahostemu.ScalarArg(fmt.Sprintf("%dll", c.Period.Nanoseconds())),
 		cudahostemu.ScalarArg(fmt.Sprintf("%dll", c.Deadline.Nanoseconds())),
 		cudahostemu.IntArg(slot),

@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/rankgroup"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
@@ -15,10 +16,10 @@ func ExampleFanout() {
 	// 1 after the group moved to epoch 2. The clock is stopped, so no
 	// deadline passes and the result does not depend on the host.
 	f, err := rankgroup.NewFanout(rankgroup.FanoutConfig{
-		Ranks:        8,
-		RanksPerTray: 4,
-		Epoch:        2,
-		Deadline:     time.Millisecond,
+		Ranks:    8,
+		Topology: racktopology.GB300NVL72,
+		Epoch:    2,
+		Deadline: time.Millisecond,
 		RankEpoch: func(rank int) uint64 {
 			if rank == 5 {
 				return 1

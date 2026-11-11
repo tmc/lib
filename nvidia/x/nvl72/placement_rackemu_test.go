@@ -10,6 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/rackemu"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // TestChooseTraysOnRackemu scores trays by fan-out measured on the
@@ -35,13 +36,14 @@ func TestChooseTraysOnRackemu(t *testing.T) {
 			if testing.Short() && tt.ranks > 8 {
 				t.Skip("short")
 			}
+			rack := racktopology.Topology{Trays: tt.ranks / 4, GPUsPerTray: 4}
 			c := rackemu.Config{
-				Ranks:       tt.ranks,
-				GPUsPerTray: rackemu.GB300,
-				Steps:       200,
-				Period:      time.Millisecond,
-				Deadline:    900 * time.Microsecond,
-				Epoch:       1,
+				Ranks:    tt.ranks,
+				Topology: rack,
+				Steps:    200,
+				Period:   time.Millisecond,
+				Deadline: 900 * time.Microsecond,
+				Epoch:    1,
 				Hop1: func(tray, step int) time.Duration {
 					if tray == tt.slow {
 						return 100 * time.Microsecond
@@ -61,15 +63,15 @@ func TestChooseTraysOnRackemu(t *testing.T) {
 				cost = append(cost, s.Min)
 			}
 			t.Logf("tray min latency: %v", cost)
-			trays, err := ChooseTrays(tt.p, rackemu.GB300, cost)
+			trays, err := ChooseTrays(tt.p, rack, cost)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if slices.Contains(trays, tt.slow) {
 				t.Errorf("%v placed on trays %v, which include slow tray %d", tt.p, trays, tt.slow)
 			}
-			if len(trays) != tt.p.GPUs()/rackemu.GB300 {
-				t.Errorf("%v placed on %d trays, want %d", tt.p, len(trays), tt.p.GPUs()/rackemu.GB300)
+			if len(trays) != tt.p.GPUs()/rack.GPUsPerTray {
+				t.Errorf("%v placed on %d trays, want %d", tt.p, len(trays), tt.p.GPUs()/rack.GPUsPerTray)
 			}
 		})
 	}

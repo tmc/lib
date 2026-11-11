@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/hoststate"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
@@ -91,7 +92,7 @@ func tray(t int) []int { return []int{4 * t, 4*t + 1, 4*t + 2, 4*t + 3} }
 
 func TestFanoutSteps(t *testing.T) {
 	clk := new(fakeClock)
-	f, err := NewFanout(FanoutConfig{Ranks: 10, RanksPerTray: 4, Epoch: 7, Deadline: time.Millisecond, Plan: rowsFor, Clock: clk.now})
+	f, err := NewFanout(FanoutConfig{Ranks: 10, Topology: racktopology.GB300NVL72, Epoch: 7, Deadline: time.Millisecond, Plan: rowsFor, Clock: clk.now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,10 +120,11 @@ func TestFanoutSteps(t *testing.T) {
 
 func TestNewFanoutRejects(t *testing.T) {
 	for _, c := range []FanoutConfig{
-		{Ranks: 0, RanksPerTray: 4, Deadline: time.Second},
-		{Ranks: stepdesc.MaxRanks + 1, RanksPerTray: 4, Deadline: time.Second},
-		{Ranks: 8, RanksPerTray: 0, Deadline: time.Second},
-		{Ranks: 8, RanksPerTray: 4},
+		{Ranks: 0, Topology: racktopology.GB300NVL72, Deadline: time.Second},
+		{Ranks: stepdesc.MaxRanks + 1, Topology: racktopology.GB300NVL72, Deadline: time.Second},
+		{Ranks: 8, Topology: racktopology.Topology{Trays: 2}, Deadline: time.Second},
+		{Ranks: 73, Topology: racktopology.GB300NVL72, Deadline: time.Second},
+		{Ranks: 8, Topology: racktopology.GB300NVL72},
 	} {
 		if _, err := NewFanout(c); err == nil {
 			t.Errorf("NewFanout(%+v) succeeded", c)
@@ -192,7 +194,7 @@ func TestFanoutDrills(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			clk := new(fakeClock)
-			c := FanoutConfig{Ranks: ranks, RanksPerTray: 4, Epoch: 5, Deadline: deadline, Plan: rowsFor, Clock: clk.now}
+			c := FanoutConfig{Ranks: ranks, Topology: racktopology.GB300NVL72, Epoch: 5, Deadline: deadline, Plan: rowsFor, Clock: clk.now}
 			tt.cfg(&c)
 			f, err := NewFanout(c)
 			if err != nil {
@@ -261,7 +263,7 @@ func boolInt(b bool) uint64 {
 func TestFanoutNoAbortCheckHangs(t *testing.T) {
 	clk := new(fakeClock)
 	const deadline = 10 * time.Millisecond
-	c := FanoutConfig{Ranks: 8, RanksPerTray: 4, Epoch: 1, Deadline: deadline, Clock: clk.now,
+	c := FanoutConfig{Ranks: 8, Topology: racktopology.GB300NVL72, Epoch: 1, Deadline: deadline, Clock: clk.now,
 		Stall: func(r int, s uint64) bool { return r == 3 && s == 1 }}
 	f := startFanout(c, false)
 	if _, err := f.Step(allActive(8)); err != nil {
@@ -290,7 +292,7 @@ func TestFanoutPlantedTrayDelay(t *testing.T) {
 	delayed := func(s uint64) bool { return s%2 == 1 }
 	clk := new(fakeClock)
 	f, err := NewFanout(FanoutConfig{
-		Ranks: ranks, RanksPerTray: 4, Epoch: 1, Deadline: time.Second, Plan: rowsFor, Clock: clk.now,
+		Ranks: ranks, Topology: racktopology.GB300NVL72, Epoch: 1, Deadline: time.Second, Plan: rowsFor, Clock: clk.now,
 		Hop1: func(tray int, s uint64) (time.Duration, bool) {
 			if tray == slow && delayed(s) {
 				return planted, true
@@ -335,7 +337,7 @@ func TestFanoutPlantedTrayDelay(t *testing.T) {
 func TestFanoutRealClock(t *testing.T) {
 	const planted = 100 * time.Microsecond
 	f, err := NewFanout(FanoutConfig{
-		Ranks: 16, RanksPerTray: 4, Epoch: 1, Deadline: time.Minute, Plan: rowsFor,
+		Ranks: 16, Topology: racktopology.GB300NVL72, Epoch: 1, Deadline: time.Minute, Plan: rowsFor,
 		Hop1: func(tray int, s uint64) (time.Duration, bool) {
 			if tray == 2 && s%2 == 1 {
 				return planted, true
@@ -398,7 +400,7 @@ func TestFanoutTable(t *testing.T) {
 	t.Logf("host latency, %s/%s, %d CPUs, GOMAXPROCS %d, %d steps per row", runtime.GOOS, runtime.GOARCH, runtime.NumCPU(), runtime.GOMAXPROCS(0), steps)
 	t.Logf("%5s %6s %10s %10s %10s %14s %14s %s", "trays", "/tray", "p50", "p99", "max", "plan/rank p50", "plan/tray p99", "false aborts")
 	for _, perTray := range []int{64, 32, 16, 8, 4} {
-		cfg := FanoutConfig{Ranks: ranks, RanksPerTray: perTray, Epoch: 1, Deadline: time.Second, Plan: plan}
+		cfg := FanoutConfig{Ranks: ranks, Topology: racktopology.Topology{Trays: ranks / perTray, GPUsPerTray: perTray}, Epoch: 1, Deadline: time.Second, Plan: plan}
 		f, err := NewFanout(cfg)
 		if err != nil {
 			t.Fatal(err)
