@@ -50,7 +50,8 @@ func TestEveryProbedTargetIsReachable(t *testing.T) {
 // Saying "does not support" for a target nobody probed is how a table's gap
 // becomes a hardware claim, and it is the same error the wgmma literals made.
 func TestUnmeasuredIsNotUnsupported(t *testing.T) {
-	for _, target := range []string{ArchSM107, ArchSM107a, "sm_130a"} {
+	// sm_107 and sm_107a are probed now; sm_107f is not (see cudadevicetable).
+	for _, target := range []string{"sm_107f", "sm_130a"} {
 		unmeasured, err := ArchProfileFor(target)
 		if err != nil {
 			t.Fatalf("ArchProfileFor(%s): %v", target, err)

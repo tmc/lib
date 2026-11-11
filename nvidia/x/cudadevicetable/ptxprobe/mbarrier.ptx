@@ -1,7 +1,7 @@
 // Feature: mbarrier -- shared-memory arrive/wait barrier, the sm_80 form.
 // The transaction-count and cluster-scope forms a TMA pipeline needs are
 // probed separately, as mbarriertx.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 bar)

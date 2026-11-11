@@ -1,5 +1,5 @@
 // Feature: tmaim2col -- TMA im2col load, Gluon tma.async_load_im2col.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 tmap, .param .u64 smem, .param .u64 bar)

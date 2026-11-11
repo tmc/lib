@@ -17,13 +17,13 @@ import (
 // has attached -- an answer nothing contradicted because nothing checked it
 // against an assembler.
 func TestSM121aIsAdmitted(t *testing.T) {
-	for _, name := range []string{"sm_90a", "sm_100a", "sm_107", "sm_107a", "sm_120a", "sm_121a"} {
+	for _, name := range []string{"sm_90a", "sm_100a", "sm_107a", "sm_120a", "sm_121a"} {
 		if _, err := cudareg.TargetFor(name); err != nil {
 			t.Errorf("TargetFor(%q) = %v, want admitted", name, err)
 		}
 	}
 	// The unsuffixed targets stay rejected: ptxas rejects setmaxnreg there.
-	for _, name := range []string{"sm_90", "sm_100", "sm_121"} {
+	for _, name := range []string{"sm_90", "sm_100", "sm_107", "sm_121"} {
 		if _, err := cudareg.TargetFor(name); err == nil {
 			t.Errorf("TargetFor(%q) succeeded; ptxas rejects setmaxnreg on unsuffixed targets", name)
 		}

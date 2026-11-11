@@ -122,9 +122,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -272,9 +272,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -418,9 +418,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -559,14 +559,310 @@
         }
       }
     },
+    "sm_107": {
+      "target": "sm_107",
+      "probe": {
+        "tool": "ptxas",
+        "toolVersion": "13.4.59",
+        "ptxVersion": "9.4",
+        "host": "gpu-host",
+        "probedAt": "2026-11-11"
+      },
+      "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
+        "cluster": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 cluster.ptx",
+          "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
+        },
+        "mbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 mbarrier.ptx",
+          "fixture": "ptxprobe/mbarrier.ptx"
+        },
+        "mbarriertx": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 mbarriertx.ptx",
+          "fixture": "ptxprobe/mbarriertx.ptx"
+        },
+        "mmasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 mmasync.ptx",
+          "fixture": "ptxprobe/mmasync.ptx"
+        },
+        "mmasyncmxf4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 mmasyncmxf4.ptx",
+          "fixture": "ptxprobe/mmasyncmxf4.ptx",
+          "diagnostic": "ptxas mmasyncmxf4.ptx, line 19; error   : Instruction 'mma with block scale' not supported on .target 'sm_107'"
+        },
+        "multimem": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 multimem.ptx",
+          "fixture": "ptxprobe/multimem.ptx"
+        },
+        "setmaxnreg": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 setmaxnreg.ptx",
+          "fixture": "ptxprobe/setmaxnreg.ptx",
+          "diagnostic": "ptxas setmaxnreg.ptx, line 7; error   : Instruction 'setmaxnreg.dec' not supported on .target 'sm_107'"
+        },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
+        "tcgen05": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tcgen05.ptx",
+          "fixture": "ptxprobe/tcgen05.ptx",
+          "diagnostic": "ptxas tcgen05.ptx, line 9; error   : Instruction 'tcgen05.alloc' not supported on .target 'sm_107'"
+        },
+        "tcgen05blockscale": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx",
+          "diagnostic": "ptxas tcgen05blockscale.ptx, line 17; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_107'"
+        },
+        "tcgen05cta2": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx",
+          "diagnostic": "ptxas tcgen05cta2.ptx, line 15; error   : Instruction 'tcgen05.mma' not supported on .target 'sm_107'"
+        },
+        "tma": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tma.ptx",
+          "fixture": "ptxprobe/tma.ptx"
+        },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
+        "tmamulticast": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tmamulticast.ptx",
+          "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
+        },
+        "wgmma": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107 wgmma.ptx",
+          "fixture": "ptxprobe/wgmma.ptx",
+          "diagnostic": "ptxas wgmma.ptx, line 22; error   : Instruction 'wgmma.fence' not supported on .target 'sm_107'"
+        }
+      }
+    },
+    "sm_107a": {
+      "target": "sm_107a",
+      "probe": {
+        "tool": "ptxas",
+        "toolVersion": "13.4.59",
+        "ptxVersion": "9.4",
+        "host": "gpu-host",
+        "probedAt": "2026-11-11"
+      },
+      "features": {
+        "clc": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a clc.ptx",
+          "fixture": "ptxprobe/clc.ptx"
+        },
+        "cluster": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a cluster.ptx",
+          "fixture": "ptxprobe/cluster.ptx"
+        },
+        "cpasyncmbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a cpasyncmbarrier.ptx",
+          "fixture": "ptxprobe/cpasyncmbarrier.ptx"
+        },
+        "f32x2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a f32x2.ptx",
+          "fixture": "ptxprobe/f32x2.ptx"
+        },
+        "fenceproxyasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a fenceproxyasync.ptx",
+          "fixture": "ptxprobe/fenceproxyasync.ptx"
+        },
+        "griddepcontrol": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a griddepcontrol.ptx",
+          "fixture": "ptxprobe/griddepcontrol.ptx"
+        },
+        "mbarrier": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a mbarrier.ptx",
+          "fixture": "ptxprobe/mbarrier.ptx"
+        },
+        "mbarriertx": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a mbarriertx.ptx",
+          "fixture": "ptxprobe/mbarriertx.ptx"
+        },
+        "mmasync": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a mmasync.ptx",
+          "fixture": "ptxprobe/mmasync.ptx"
+        },
+        "mmasyncmxf4": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a mmasyncmxf4.ptx",
+          "fixture": "ptxprobe/mmasyncmxf4.ptx",
+          "diagnostic": "ptxas mmasyncmxf4.ptx, line 19; error   : Instruction 'mma with block scale' not supported on .target 'sm_107a'"
+        },
+        "multimem": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a multimem.ptx",
+          "fixture": "ptxprobe/multimem.ptx"
+        },
+        "setmaxnreg": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a setmaxnreg.ptx",
+          "fixture": "ptxprobe/setmaxnreg.ptx"
+        },
+        "stmatrix": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a stmatrix.ptx",
+          "fixture": "ptxprobe/stmatrix.ptx"
+        },
+        "tcgen05": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tcgen05.ptx",
+          "fixture": "ptxprobe/tcgen05.ptx"
+        },
+        "tcgen05blockscale": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tcgen05blockscale.ptx",
+          "fixture": "ptxprobe/tcgen05blockscale.ptx"
+        },
+        "tcgen05cta2": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tcgen05cta2.ptx",
+          "fixture": "ptxprobe/tcgen05cta2.ptx"
+        },
+        "tma": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tma.ptx",
+          "fixture": "ptxprobe/tma.ptx"
+        },
+        "tmagather4": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tmagather4.ptx",
+          "fixture": "ptxprobe/tmagather4.ptx"
+        },
+        "tmaim2col": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tmaim2col.ptx",
+          "fixture": "ptxprobe/tmaim2col.ptx"
+        },
+        "tmamulticast": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tmamulticast.ptx",
+          "fixture": "ptxprobe/tmamulticast.ptx"
+        },
+        "tmareduce": {
+          "supported": true,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a tmareduce.ptx",
+          "fixture": "ptxprobe/tmareduce.ptx"
+        },
+        "wgmma": {
+          "supported": false,
+          "source": "probed",
+          "instrument": "ptxas -arch=sm_107a wgmma.ptx",
+          "fixture": "ptxprobe/wgmma.ptx",
+          "diagnostic": "ptxas wgmma.ptx, line 22; error   : Instruction 'wgmma.fence' not supported on .target 'sm_107a'"
+        }
+      }
+    },
     "sm_110a": {
       "target": "sm_110a",
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -710,9 +1006,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -860,9 +1156,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1008,9 +1304,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1158,9 +1454,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1306,9 +1602,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1472,9 +1768,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1635,9 +1931,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1798,9 +2094,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -1961,9 +2257,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -2124,9 +2420,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {
@@ -2277,9 +2573,9 @@
       "probe": {
         "tool": "ptxas",
         "toolVersion": "13.4.59",
-        "ptxVersion": "9.0",
+        "ptxVersion": "9.4",
         "host": "gpu-host",
-        "probedAt": "2026-11-09"
+        "probedAt": "2026-11-11"
       },
       "features": {
         "clc": {

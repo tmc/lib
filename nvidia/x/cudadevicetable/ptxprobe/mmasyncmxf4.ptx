@@ -1,7 +1,7 @@
 // Feature: mmasyncmxf4 -- warp-level block-scaled NVFP4 MMA
 // (mma.sync m16n8k64 kind::mxf4nvf4), the FP4 path of sm_120-style targets.
 // Datacenter Blackwell has tcgen05 block-scaled MMA instead.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 p)

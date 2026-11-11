@@ -1,6 +1,6 @@
 // Feature: mmasync -- warp-level BF16 tensor core MMA (mma.sync m16n8k16),
 // the instruction the generator's tile gemms use on every target.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 p)

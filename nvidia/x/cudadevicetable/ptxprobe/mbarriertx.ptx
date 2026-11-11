@@ -1,7 +1,7 @@
 // Feature: mbarriertx -- mbarrier with a transaction byte count, a
 // cluster-scope arrive and a parity try_wait: the forms a TMA pipeline
 // waits with. The plain arrive/wait barrier is probed as mbarrier.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 bar)

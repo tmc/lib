@@ -1,25 +1,25 @@
 # nvcc: Cuda compilation tools, release 13.5, V13.5.37
-guard clc defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard cluster defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard cpasyncmbarrier defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard f32x2 defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard fenceproxyasync defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard griddepcontrol defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard mbarrier defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard mbarriertx defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard mmasync defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard clc defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard cluster defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard cpasyncmbarrier defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard f32x2 defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard fenceproxyasync defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard griddepcontrol defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard mbarrier defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard mbarriertx defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard mmasync defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard mmasyncmxf4 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
-guard multimem defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard setmaxnreg defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
-guard stmatrix defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard tcgen05 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
-guard tcgen05blockscale defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
-guard tcgen05cta2 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
-guard tma defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard tmagather4 defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard tmaim2col defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard tmamulticast defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
-guard tmareduce defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard multimem defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard setmaxnreg defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM90_ALL) || defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || defined(__CUDA_ARCH_FEAT_SM120_ALL) || defined(__CUDA_ARCH_FEAT_SM121_ALL))
+guard stmatrix defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard tcgen05 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
+guard tcgen05blockscale defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
+guard tcgen05cta2 defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))
+guard tma defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard tmagather4 defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard tmaim2col defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard tmamulticast defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
+guard tmareduce defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)
 guard wgmma defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM90_ALL))
 eval sm_100 clc yes
 eval sm_100 cluster yes
@@ -87,6 +87,50 @@ eval sm_103a tmaim2col yes
 eval sm_103a tmamulticast yes
 eval sm_103a tmareduce yes
 eval sm_103a wgmma no
+eval sm_107 clc yes
+eval sm_107 cluster yes
+eval sm_107 cpasyncmbarrier yes
+eval sm_107 f32x2 yes
+eval sm_107 fenceproxyasync yes
+eval sm_107 griddepcontrol yes
+eval sm_107 mbarrier yes
+eval sm_107 mbarriertx yes
+eval sm_107 mmasync yes
+eval sm_107 mmasyncmxf4 no
+eval sm_107 multimem yes
+eval sm_107 setmaxnreg no
+eval sm_107 stmatrix yes
+eval sm_107 tcgen05 no
+eval sm_107 tcgen05blockscale no
+eval sm_107 tcgen05cta2 no
+eval sm_107 tma yes
+eval sm_107 tmagather4 yes
+eval sm_107 tmaim2col yes
+eval sm_107 tmamulticast yes
+eval sm_107 tmareduce yes
+eval sm_107 wgmma no
+eval sm_107a clc yes
+eval sm_107a cluster yes
+eval sm_107a cpasyncmbarrier yes
+eval sm_107a f32x2 yes
+eval sm_107a fenceproxyasync yes
+eval sm_107a griddepcontrol yes
+eval sm_107a mbarrier yes
+eval sm_107a mbarriertx yes
+eval sm_107a mmasync yes
+eval sm_107a mmasyncmxf4 no
+eval sm_107a multimem yes
+eval sm_107a setmaxnreg yes
+eval sm_107a stmatrix yes
+eval sm_107a tcgen05 yes
+eval sm_107a tcgen05blockscale yes
+eval sm_107a tcgen05cta2 yes
+eval sm_107a tma yes
+eval sm_107a tmagather4 yes
+eval sm_107a tmaim2col yes
+eval sm_107a tmamulticast yes
+eval sm_107a tmareduce yes
+eval sm_107a wgmma no
 eval sm_110a clc yes
 eval sm_110a cluster yes
 eval sm_110a cpasyncmbarrier yes

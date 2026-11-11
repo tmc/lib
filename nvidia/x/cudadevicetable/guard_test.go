@@ -152,8 +152,8 @@ func TestGuard(t *testing.T) {
 		want    string
 	}{
 		{"wgmma", "defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM90_ALL))"},
-		{"mbarrier", "defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)"},
-		{"tcgen05", "defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))"},
+		{"mbarrier", "defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 800 || __CUDA_ARCH__ == 860 || __CUDA_ARCH__ == 870 || __CUDA_ARCH__ == 890 || __CUDA_ARCH__ == 900 || __CUDA_ARCH__ == 1000 || defined(__CUDA_ARCH_FEAT_SM103_ALL) || __CUDA_ARCH__ == 1070 || defined(__CUDA_ARCH_FEAT_SM110_ALL) || __CUDA_ARCH__ == 1200 || __CUDA_ARCH__ == 1210)"},
+		{"tcgen05", "defined(__CUDA_ARCH__) && (defined(__CUDA_ARCH_FEAT_SM100_ALL) || defined(__CUDA_ARCH_FEAT_SM103_ALL) || defined(__CUDA_ARCH_FEAT_SM107_ALL) || defined(__CUDA_ARCH_FEAT_SM110_ALL))"},
 	} {
 		got, err := Guard(tt.feature)
 		if err != nil || got != tt.want {

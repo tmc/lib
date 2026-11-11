@@ -1,5 +1,5 @@
 // Feature: clc -- cluster launch control try_cancel, Gluon blackwell clc.try_cancel.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 res, .param .u64 bar)

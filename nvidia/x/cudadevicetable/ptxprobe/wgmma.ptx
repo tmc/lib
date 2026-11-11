@@ -5,7 +5,7 @@
 // The matrix descriptors are loaded from parameters rather than set to a
 // constant: ptxas 13.0.88 segfaults on a constant-zero descriptor, and a
 // crash is not a rejection.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe(.param .u64 p, .param .u64 da, .param .u64 db)

@@ -1,5 +1,5 @@
 // Feature: griddepcontrol -- programmatic dependent launch, Gluon launch_pdl.
-.version 9.0
+.version 9.4
 .target TARGET
 .address_size 64
 .visible .entry probe()
