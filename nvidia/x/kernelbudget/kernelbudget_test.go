@@ -203,7 +203,6 @@ func kernelFile(name string) bool {
 // areaOf). It is a ratchet: covering a gap lowers an area's count, and a
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
-	"examples/ds4-min":                  91,
 	"examples/llama-infer":              1,
 	"examples/mk":                       7,
 	"examples/nvidia/qwen-egraph-infer": 10,

@@ -47,11 +47,9 @@ func ds4Join(srcs ...func() (string, error)) func() (string, error) {
 	}
 }
 
-// ds4MathSource returns the text NVRTC compiles for the math module.
-// cudaMathCompilationSource (cuda_runtime_linux.go:83) is an #include of
-// cudaSourceRoot+name for each of cudaMathFiles, and cudaMathHeaderOptions
-// supplies each file under that name, so each "#include ...\n" line
-// becomes the file's text and a newline.
+// ds4MathSource returns the text NVRTC compiles for the math module,
+// cudaMathCompilationSource (cuda_runtime_linux.go:83): an #include of
+// cudaSourceRoot+name for each of cudaMathFiles.
 func ds4MathSource() (string, error) {
 	files, err := ds4Package.strings("cudaMathFiles")
 	if err != nil {
@@ -59,14 +57,28 @@ func ds4MathSource() (string, error) {
 	}
 	var b strings.Builder
 	for _, name := range files {
-		data, err := ds4File(name)()
-		if err != nil {
-			return "", err
-		}
-		b.WriteString(data)
-		b.WriteString("\n")
+		fmt.Fprintf(&b, "#include %q\n", ds4Package.str("cudaSourceRoot")+name)
 	}
 	return b.String(), nil
+}
+
+// ds4MathHeaders returns the headers of the math module,
+// cudaMathHeaderOptions (cuda_runtime_linux.go:92): each of cudaMathFiles
+// under cudaSourceRoot+name.
+func ds4MathHeaders() (map[string]string, error) {
+	files, err := ds4Package.strings("cudaMathFiles")
+	if err != nil {
+		return nil, err
+	}
+	hs := make(map[string]string)
+	for _, name := range files {
+		data, err := ds4File(name)()
+		if err != nil {
+			return nil, err
+		}
+		hs[ds4Package.str("cudaSourceRoot")+name] = data
+	}
+	return hs, nil
 }
 
 // ds4Package holds the package-level constants and string-array variables
@@ -168,6 +180,18 @@ func (p *goPackage) strings(name string) ([]string, error) {
 		return nil, fmt.Errorf("no string array %s in %s", name, p.dir)
 	}
 	return v, nil
+}
+
+// str returns the value of the string constant name, panicking as int
+// does.
+func (p *goPackage) str(name string) string {
+	if err := p.load(); err != nil {
+		panic(fmt.Sprintf("%s: %v", p.dir, err))
+	}
+	if v, ok := p.consts[name]; ok && v.Kind() == constant.String {
+		return constant.StringVal(v)
+	}
+	panic(fmt.Sprintf("no string constant %s in %s", name, p.dir))
 }
 
 // int returns the value of the integer constant name. The inventory is
@@ -383,6 +407,16 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_quantize_mmq_q8_1", block: 32, launcher: d2r("cudaFoundation.encodeQuantMMQ")},
 		{entry: "ds4_quantize_mmq_q8_1_blocks", block: 32, launcher: d2r("cudaFoundation.encodeQuantMMQBlocks")},
 		{entry: "ds4_d2r_make_ids_src", block: 256, launcher: d2r("cudaFoundation.encodeD2RMakeIdsSrc")},
+		// The __global__ templates the wrappers above call without a
+		// launch configuration, which NVRTC accepts and compiles as a
+		// call; each instantiation is an entry function too, which no
+		// code looks up.
+		{entry: d2rWorklist32, launcher: ds4Template("ds4_d2r_build_worklist_32", 2806)},
+		{entry: d2rWorklist64, launcher: ds4Template("ds4_d2r_build_worklist_64", 2814)},
+		{entry: d2rGateUp, launcher: ds4Template("ds4_gateup_iq2_swiglu_q8_d2r", 2830)},
+		{entry: d2rGateUpMid, launcher: ds4Template("ds4_gateup_iq2_swiglu_q8_d2r_mid", 2850)},
+		{entry: d2rDown, launcher: ds4Template("ds4_down_q2k_d2r", 2865)},
+		{entry: d2rPair, launcher: "none: a __global__ function (cuda_moe_d2r.cu:2403) with C++ linkage that nothing calls, launches or looks up"},
 
 		{entry: "ds4_attention_tokentile_dense_build", block: c("tokentileThreads"), launcher: hmma("cudaFoundation.encodeTokentileDenseBuild")},
 		// loadMathKernels raises its ceiling to 65540 bytes
@@ -400,6 +434,63 @@ func ds4MathKernels() []kernel {
 	}
 }
 
+// The mangled entry functions of cuda_moe_d2r.cu's __global__ templates
+// and its one C++-linkage kernel.
+const (
+	d2rWorklist32 = "_Z25d2r_build_worklist_kernelILi32EEvPKiPiS2_i"
+	d2rWorklist64 = "_Z25d2r_build_worklist_kernelILi64EEvPKiPiS2_i"
+	d2rGateUp     = "_Z31gateup_iq2_swiglu_q8_d2r_kernelILi32ELi32ELb0EEvPKvS1_PK14block_q8_1_mmqPKiS6_S6_PKfS6_S6_PS2_iiiiifPf"
+	d2rGateUpMid  = "_Z31gateup_iq2_swiglu_q8_d2r_kernelILi32ELi32ELb1EEvPKvS1_PK14block_q8_1_mmqPKiS6_S6_PKfS6_S6_PS2_iiiiifPf"
+	d2rDown       = "_Z19down_q2k_d2r_kernelILi64ELi64EEvPKvPK14block_q8_1_mmqPKiS6_S6_S6_Pfiiii"
+	d2rPair       = "_Z26gateup_iq2_d2r_pair_kernelPKvS0_PK14block_q8_1_mmqPKiS5_S5_S5_PfS6_iiii"
+)
+
+// ds4Template is the launcher of a __global__ template instantiated only
+// by its call from the wrapper at cuda_moe_d2r.cu:line.
+func ds4Template(wrapper string, line int) string {
+	return fmt.Sprintf("none: a __global__ template instantiated by its call from %s (cuda_moe_d2r.cu:%d); no code looks it up", wrapper, line)
+}
+
+// ds4MathExceptions are the math module's register-cap spills. Each
+// function is declared __launch_bounds__(kThreads, 2) (cuda_moe_d2r.cu:2208,
+// 2268, 2403, 2532, 2817, 2836), which caps it at 65536/(256*2) = 128
+// registers, or __launch_bounds__(512, 1) (cuda_attention_hmma.cu:866),
+// 65536/512 = 128, and ptxas uses all 128 on every target where it spills.
+// The SASS (nvdisasm -g) shows STL and LDL of live values spread over the
+// kernel body, not a runtime-indexed array: ds4_down_q2k_d2r, the same
+// body as down_q2k_d2r_kernel<64, 64> without the bound, uses 154, 145 and
+// 107 registers on sm_90, sm_100 and sm_121 and spills nothing.
+func ds4MathExceptions() map[string]exception {
+	gateup := "register cap: __launch_bounds__(kThreads, 2) caps it at 128 registers, all used; " +
+		"STL/LDL at the acc[nf][] accumulator updates (cuda_moe_d2r.cu:1143-1150), the MMA fragment index math (:53, :71) " +
+		"and the cp.async wait (:1402); known, not fixed in this lane"
+	pair := "register cap: __launch_bounds__(kThreads, 2) (cuda_moe_d2r.cu:2403) caps it at 128 registers, all used; " +
+		"STL/LDL at the acc[nf][] accumulator updates (:1134-1150) and the k128 loop head (:1321); known, not fixed in this lane"
+	down := "register cap: __launch_bounds__(kThreads, 2) (cuda_moe_d2r.cu:2268) caps it at 128 registers, all used; " +
+		"STL/LDL at the Q2_K dot accumulators (:1495-1526, :877) and the k128 loop head (:2137); its unbounded wrapper ds4_down_q2k_d2r does not spill; known, not fixed in this lane"
+	hmma := "register cap: __launch_bounds__(512, 1) (cuda_attention_hmma.cu:866) caps it at 128 registers, all used; " +
+		"STL/LDL at the record-ring store (cuda_attention_hmma.cu:290) and the tile setup (:898); known, not fixed in this lane"
+	e := func(frame, stores, loads int, why string) exception {
+		return exception{frame: frame, stores: stores, loads: loads, why: why}
+	}
+	return mergeExceptions(
+		exceptionsOn([]string{"sm_90"}, e(312, 316, 328, gateup), d2rGateUp, d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r", "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_90"}, e(272, 276, 364, pair), d2rPair),
+		exceptionsOn([]string{"sm_90"}, e(64, 244, 192, down), d2rDown),
+
+		exceptionsOn([]string{"sm_100"}, e(224, 224, 224, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
+		exceptionsOn([]string{"sm_100"}, e(208, 208, 208, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_100"}, e(232, 234, 292, pair), d2rPair),
+		exceptionsOn([]string{"sm_100"}, e(48, 48, 48, down), d2rDown),
+		exceptionsOn([]string{"sm_100"}, e(16, 16, 12, hmma), "ds4_attention_tokentile_hmma"),
+
+		exceptionsOn([]string{"sm_121"}, e(240, 236, 236, gateup), d2rGateUp, "ds4_gateup_iq2_swiglu_q8_d2r"),
+		exceptionsOn([]string{"sm_121"}, e(216, 212, 212, gateup), d2rGateUpMid, "ds4_gateup_iq2_swiglu_q8_d2r_mid"),
+		exceptionsOn([]string{"sm_121"}, e(128, 128, 128, pair), d2rPair),
+		exceptionsOn([]string{"sm_121"}, e(8, 8, 8, hmma), "ds4_attention_tokentile_hmma"),
+	)
+}
+
 func ds4Units() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; WithDeviceArch adds only the target
 	tileBatchWhy := "the launcher requests 99072 bytes (cuda_compressed_linux.go:386), 576 more than the 48 rows of DS4_SCORE_TILE_STRIDE floats the kernel lays out (cuda_compressed.cu:1273-1276); known, not fixed in this lane"
@@ -409,23 +500,25 @@ func ds4Units() []unit {
 	}
 	return []unit{
 		{
-			// loadMathKernels, cuda_runtime_linux.go:1442, with
-			// cudaMathCompileOptions (cuda_runtime_linux.go:105-113):
-			// cudaMathFiles as headers, --use_fast_math,
-			// --generate-line-info and --extra-device-vectorization.
-			//
-			// NVRTC compiles this text and nvcc refuses it; see ds4MathGap.
-			// The kernel rows and the finding wait for the day nvcc
-			// accepts it, when the census records no refusal and this
-			// test fails until the refusal is removed and the sites
-			// name the unit.
-			name:     "ds4-min/math",
-			archs:    ds4PlainArchs,
-			flags:    []string{"-std=c++17", "--use_fast_math", "-lineinfo", "--extra-device-vectorization"},
-			source:   ds4MathSource,
-			kernels:  concatKernels(ds4ProbeKernels(), ds4ExpertKernels(), ds4MathKernels()),
-			findings: tileBatchFindings,
-			refusal:  "a __global__ function call must be configured",
+			// loadMathKernels, cuda_runtime_linux.go:1442: nvrtcx.Compile
+			// of cudaMathCompilationSource with cudaMathCompileOptions
+			// (cuda_runtime_linux.go:105), the headers and program name
+			// it gives and the options shippedOptions reads from it.
+			// nvcc refuses this text (cuda_moe_d2r.cu:15 typedefs
+			// int64_t against nvcc's host <stdint.h>, and
+			// cuda_moe_d2r.cu:2806-2865 call __global__ templates
+			// without a launch configuration); NVRTC accepts it.
+			name:   "ds4-min/math",
+			archs:  ds4PlainArchs,
+			source: ds4MathSource,
+			nvrtc: &nvrtcProgram{
+				name:    ds4Package.str("cudaSourceRoot") + "ds4_math.cu",
+				headers: ds4MathHeaders,
+				options: shippedOptions(ds4Package, "cuda_runtime_linux.go", "cudaMathCompileOptions", ds4Package.str("cudaSourceRoot")+"ds4_math.cu"),
+			},
+			kernels:    concatKernels(ds4ProbeKernels(), ds4ExpertKernels(), ds4MathKernels()),
+			exceptions: ds4MathExceptions(),
+			findings:   tileBatchFindings,
 		},
 		{
 			// loadQ80Quantizer, cuda_q80_linux.go:288-293, compiles
@@ -484,20 +577,6 @@ func concatKernels(ks ...[]kernel) []kernel {
 	return all
 }
 
-// ds4MathGap is why the files only the math module compiles are gaps.
-// The unit ds4-min/math compiles the module's text with nvcc, which
-// refuses what NVRTC accepts: cuda_moe_d2r.cu:15 typedefs int64_t as long
-// long, which nvcc's host <stdint.h> declares as long, and
-// cuda_moe_d2r.cu:2806, 2814, 2830, 2850 and 2865 call __global__
-// templates from __global__ functions without a launch configuration.
-// NVRTC 13.5 accepts both (checked with nvrtcCompileProgram in the pinned
-// image). A census compile through NVRTC, or those templates declared
-// __device__ and the typedefs dropped, would unblock it.
-const ds4MathGap = "shipped: loadMathKernels (cuda_runtime_linux.go:1442) compiles it in the math module, " +
-	"which NVRTC accepts and the census's nvcc refuses (cuda_moe_d2r.cu:15 typedef long long int64_t against nvcc's host <stdint.h>; " +
-	"cuda_moe_d2r.cu:2806-2865 call __global__ templates without a launch configuration); unit ds4-min/math records the refusal. " +
-	"Unblocked by a census compile through NVRTC, or by the source declaring those templates __device__ and dropping the typedef"
-
 // ds4Dead is the skip reason for a ds4-min source whose only compiler,
 // fn at file:line, deadcode reports unreachable from main.
 func ds4Dead(fn, at string) string {
@@ -507,30 +586,30 @@ func ds4Dead(fn, at string) string {
 }
 
 var ds4Sites = map[string]site{
-	ds4 + "/cuda_attention_hmma.cu":           {n: 5, gap: ds4MathGap},
-	ds4 + "/cuda_compressed.cu":               {n: 25, gap: ds4MathGap},
-	ds4 + "/cuda_dense_d2r.cu":                {n: 3, gap: ds4MathGap},
+	ds4 + "/cuda_attention_hmma.cu":           {n: 5, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_compressed.cu":               {n: 25, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_dense_d2r.cu":                {n: 3, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_dspark_attention.cu":         {n: 3, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
 	ds4 + "/cuda_dspark_dense.cu":             {n: 1, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
 	ds4 + "/cuda_dspark_features.cu":          {n: 1, skip: ds4Dead("newCUDADSparkFeatures", "dspark_cuda_features_linux.go:70")},
 	ds4 + "/cuda_dspark_ffn.cu":               {n: 7, skip: ds4Dead("newCUDADSparkFFN", "dspark_cuda_ffn_linux.go:91")},
 	ds4 + "/cuda_dspark_head.cu":              {n: 4, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
 	ds4 + "/cuda_dspark_input.cu":             {n: 1, skip: ds4Dead("cudaDSparkWeights.loadMathLocked", "dspark_cuda_dense_linux.go:47")},
-	ds4 + "/cuda_experts.cu":                  {n: 5, units: []string{"ds4-min/streaming-experts"}},
+	ds4 + "/cuda_experts.cu":                  {n: 5, units: []string{"ds4-min/streaming-experts", "ds4-min/math"}},
 	ds4 + "/cuda_experts_address.cu":          {n: 2, units: []string{"ds4-min/streaming-experts"}},
-	ds4 + "/cuda_experts_gather.cu":           {n: 6, gap: ds4MathGap},
+	ds4 + "/cuda_experts_gather.cu":           {n: 6, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_experts_mxfp4.cu":            {n: 1, skip: ds4Dead("compileCUDAMXFP4Selected", "cuda_experts_mxfp4_linux.go:39")},
-	ds4 + "/cuda_experts_q4.cu":               {n: 1, gap: ds4MathGap},
-	ds4 + "/cuda_experts_q4_batch.cu":         {n: 2, gap: ds4MathGap},
-	ds4 + "/cuda_experts_q81.cu":              {n: 6, gap: ds4MathGap},
-	ds4 + "/cuda_f16_default.cu":              {n: 5, gap: ds4MathGap},
+	ds4 + "/cuda_experts_q4.cu":               {n: 1, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_experts_q4_batch.cu":         {n: 2, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_experts_q81.cu":              {n: 6, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_f16_default.cu":              {n: 5, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_flashvision.cu":              {n: 11, skip: ds4Dead("newFlashVisionEncoder", "cuda_flashvision_owner_linux.go:68")},
-	ds4 + "/cuda_hc.cu":                       {n: 10, gap: ds4MathGap},
-	ds4 + "/cuda_moe_d2r.cu":                  {n: 14, gap: ds4MathGap},
-	ds4 + "/cuda_probe.cu":                    {n: 22, units: []string{"ds4-min/probe", "ds4-min/streaming-experts"}},
-	ds4 + "/cuda_q80_matvec.cu":               {n: 8, gap: ds4MathGap},
+	ds4 + "/cuda_hc.cu":                       {n: 10, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_moe_d2r.cu":                  {n: 14, units: []string{"ds4-min/math"}},
+	ds4 + "/cuda_probe.cu":                    {n: 22, units: []string{"ds4-min/probe", "ds4-min/streaming-experts", "ds4-min/math"}},
+	ds4 + "/cuda_q80_matvec.cu":               {n: 8, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_q80_quant.cu":                {n: 2, units: []string{"ds4-min/quant-q8-0"}},
-	ds4 + "/cuda_q81.cu":                      {n: 6, gap: ds4MathGap},
+	ds4 + "/cuda_q81.cu":                      {n: 6, units: []string{"ds4-min/math"}},
 	ds4 + "/cuda_shape_attention.cu":          {n: 1, skip: "test-only: cudaShapeAttentionSource is passed to a compiler only by cuda_shape_attention_value_linux_test.go; no non-test file in examples/ds4-min names it outside its declaration (grep)"},
 	ds4 + "/cuda_shape_attention_external.cu": {n: 1, skip: ds4Dead("newCUDAShapeConsumers", "cuda_shape_consumers_linux.go:54")},
 	ds4 + "/cuda_shape_group.cu":              {n: 1, skip: ds4Dead("shapeGroupingDefaults", "cuda_shape_group_linux.go:45")},
