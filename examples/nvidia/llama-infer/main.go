@@ -192,7 +192,7 @@ func run() (rerr error) {
 
 	// 1. Load or initialize Tokenizer
 	effectivePath := findDefaultModelPath()
-	tokenizer, tokType, err := loadTokenizer(effectivePath)
+	tokenizer, tokType, err := loadRunTokenizer(effectivePath, *engineStepTimesFlag)
 	if err != nil {
 		return err
 	}
@@ -813,7 +813,7 @@ func runGPUInference(
 	}
 	var prefillDuration, genDuration time.Duration
 	if *engineStepTimesFlag {
-		emit := func(tok int32) error { st.emit(tok); return show(tok) }
+		emit := func(tok int32) error { st.emit(tok); return nil }
 		reset := func() error {
 			return clearEngineKV(kvCache.ClearBuffers, func() error { return gm.eg.clearKV(cfg) }, driver.CtxSynchronize, kvCache.Reset)
 		}
@@ -1251,6 +1251,17 @@ func effectivePrompt(tokens []int32, vocab int) ([]int32, error) {
 		}
 	}
 	return tokens, nil
+}
+
+// loadRunTokenizer loads the tokenizer in dir, except for -engine-step-times,
+// whose validated input is explicit token IDs and whose output is the IDs it
+// records: that path never encodes or decodes text, so it needs no
+// tokenizer.json.
+func loadRunTokenizer(dir string, engineSteps bool) (Tokenizer, string, error) {
+	if engineSteps {
+		return nil, "explicit token IDs (no tokenizer)", nil
+	}
+	return loadTokenizer(dir)
 }
 
 // loadTokenizer loads the tokenizer in dir. With no dir it returns the

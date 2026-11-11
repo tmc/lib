@@ -345,3 +345,16 @@ func TestClearBF16Verified(t *testing.T) {
 		})
 	}
 }
+
+// A checkpoint need not hold tokenizer.json for -engine-step-times, whose
+// input and output are token IDs. Ordinary inference still requires it.
+func TestEngineStepTokenizerPolicy(t *testing.T) {
+	dir := t.TempDir()
+	tok, desc, err := loadRunTokenizer(dir, true)
+	if err != nil || tok != nil || desc == "" {
+		t.Fatalf("engine steps: tokenizer %v, %q, %v; want nil tokenizer and a description", tok, desc, err)
+	}
+	if _, _, err := loadRunTokenizer(dir, false); err == nil || !strings.Contains(err.Error(), "tokenizer.json") {
+		t.Fatalf("ordinary inference without tokenizer.json: %v; want an error naming it", err)
+	}
+}
