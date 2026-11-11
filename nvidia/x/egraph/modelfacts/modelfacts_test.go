@@ -3,6 +3,7 @@ package modelfacts
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -83,6 +84,8 @@ func TestValidate(t *testing.T) {
 		{"scaling type", func(m *Model) { m.Layers[0].RoPE.Scaling.Type = "yarn" }, "rope scaling type"},
 		{"llama3 factors", func(m *Model) { m.Layers[0].RoPE.Scaling.HighFreqFactor = 0.5 }, "llama3"},
 		{"scale", func(m *Model) { m.Layers[0].Attention.Scale = 0 }, "attention scale"},
+		{"softcap", func(m *Model) { m.Layers[0].Attention.Softcap = -30 }, "softcap"},
+		{"softcap nan", func(m *Model) { m.Layers[0].Attention.Softcap = math.NaN() }, "softcap"},
 		{"residual", func(m *Model) { m.Layers[0].Residual = 0 }, "residual"},
 		{"activation", func(m *Model) { m.Layers[0].MLP.Activation = "relu" }, "activation"},
 		{"mlp partial", func(m *Model) { m.Layers[0].MLP.Up.Weight = "" }, "gate, up and down"},

@@ -129,6 +129,12 @@ type Attention struct {
 	// OutputGate reports a sigmoid gate on the attention output, computed
 	// from the layer input.
 	OutputGate bool `json:"output_gate,omitempty"`
+	// Softcap bounds each scaled score s as Softcap·tanh(s/Softcap); 0
+	// means none.
+	Softcap float64 `json:"softcap,omitempty"`
+	// Sinks names a [Heads] tensor of per-head logits that join each
+	// softmax denominator without contributing a value; empty for none.
+	Sinks string `json:"sinks,omitempty"`
 }
 
 // MLP is a gated feed-forward block,
@@ -289,6 +295,9 @@ func (l *Layer) validate() error {
 	}
 	if !(l.Attention.Scale > 0) || l.Attention.SlidingWindow < 0 {
 		return fmt.Errorf("attention scale %v must be positive and sliding window %d not negative", l.Attention.Scale, l.Attention.SlidingWindow)
+	}
+	if c := l.Attention.Softcap; !(c >= 0) || math.IsInf(c, 0) {
+		return fmt.Errorf("attention softcap %v must be finite and not negative", c)
 	}
 	if !(l.Residual > 0) {
 		return fmt.Errorf("residual multiplier %v must be positive", l.Residual)
