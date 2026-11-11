@@ -1032,59 +1032,9 @@ func (p *Plan) Source() (string, error) {
 	var b strings.Builder
 	b.WriteString(Prelude)
 	for _, k := range p.Kernels {
-		var src, l string
-		var err error
-		switch {
-		case k.GEMM != nil:
-			if src, err = k.GEMM.CUDA(); err == nil {
-				l, err = k.GEMM.Launcher()
-			}
-		case k.Tile != nil:
-			if src, err = k.Tile.CUDA(); err == nil {
-				l, err = k.Tile.Launcher()
-			}
-		case k.MMA != nil:
-			if k.MMA.WorkspaceBytes() > 0 {
-				return "", fmt.Errorf("plan %s: %s splits K and needs a workspace", p.Name, k.MMA.Name)
-			}
-			if src, err = k.MMA.CUDA(); err == nil {
-				l, err = k.MMA.Launcher()
-			}
-		case k.UMMA != nil:
-			if src, err = k.UMMA.CUDA(); err == nil {
-				l, err = k.UMMA.Launcher()
-			}
-		case k.Quant != nil:
-			if src, err = k.Quant.CUDA(); err == nil {
-				l, err = k.Quant.Launcher()
-			}
-		case k.RoPE != nil:
-			if src, err = k.RoPE.CUDA(); err == nil {
-				l, err = k.RoPE.Launcher()
-			}
-		case k.Attention != nil:
-			if src, err = k.Attention.CUDA(); err == nil {
-				l, err = k.Attention.Launcher()
-			}
-		case k.TopK != nil:
-			if src, err = k.TopK.CUDA(); err == nil {
-				l, err = k.TopK.Launcher()
-			}
-		case k.Align != nil:
-			if src, err = k.Align.CUDA(); err == nil {
-				l, err = k.Align.Launcher()
-			}
-		case k.ExpertSum != nil:
-			if src, err = k.ExpertSum.CUDA(); err == nil {
-				l, err = k.ExpertSum.Launcher()
-			}
-		default:
-			if src, err = k.Row.CUDA(); err == nil {
-				l, err = k.Row.Launcher()
-			}
-		}
+		src, l, err := k.source()
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("plan %s: %w", p.Name, err)
 		}
 		b.WriteString("\n" + src + "\n" + l)
 	}
@@ -1157,4 +1107,59 @@ func (p *Plan) Source() (string, error) {
 	}
 	b.WriteString("}\n")
 	return b.String(), nil
+}
+
+// source returns k's kernel source and its host launcher.
+func (k PlanKernel) source() (src, launcher string, err error) {
+	var l string
+	switch {
+	case k.GEMM != nil:
+		if src, err = k.GEMM.CUDA(); err == nil {
+			l, err = k.GEMM.Launcher()
+		}
+	case k.Tile != nil:
+		if src, err = k.Tile.CUDA(); err == nil {
+			l, err = k.Tile.Launcher()
+		}
+	case k.MMA != nil:
+		if k.MMA.WorkspaceBytes() > 0 {
+			return "", "", fmt.Errorf("%s splits K and needs a workspace", k.MMA.Name)
+		}
+		if src, err = k.MMA.CUDA(); err == nil {
+			l, err = k.MMA.Launcher()
+		}
+	case k.UMMA != nil:
+		if src, err = k.UMMA.CUDA(); err == nil {
+			l, err = k.UMMA.Launcher()
+		}
+	case k.Quant != nil:
+		if src, err = k.Quant.CUDA(); err == nil {
+			l, err = k.Quant.Launcher()
+		}
+	case k.RoPE != nil:
+		if src, err = k.RoPE.CUDA(); err == nil {
+			l, err = k.RoPE.Launcher()
+		}
+	case k.Attention != nil:
+		if src, err = k.Attention.CUDA(); err == nil {
+			l, err = k.Attention.Launcher()
+		}
+	case k.TopK != nil:
+		if src, err = k.TopK.CUDA(); err == nil {
+			l, err = k.TopK.Launcher()
+		}
+	case k.Align != nil:
+		if src, err = k.Align.CUDA(); err == nil {
+			l, err = k.Align.Launcher()
+		}
+	case k.ExpertSum != nil:
+		if src, err = k.ExpertSum.CUDA(); err == nil {
+			l, err = k.ExpertSum.Launcher()
+		}
+	default:
+		if src, err = k.Row.CUDA(); err == nil {
+			l, err = k.Row.Launcher()
+		}
+	}
+	return src, l, err
 }
