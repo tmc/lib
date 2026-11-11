@@ -1,0 +1,33 @@
+// Package corun measures what background work beside a serving step costs
+// the step and what it recovers.
+//
+// [Run] takes, per GPU, a [Foreground] (one full serving step) and a
+// [Background] (work to run beside it), and times segments of foreground
+// steps alone and together in ABBA blocks with [pairedtiming.Run], which
+// also runs A/A blocks of alone segments under the same schedule. Each GPU
+// is judged against its own alone baseline, never a pooled one. The
+// [GPUReport] for a GPU gives:
+//
+//   - p50 and p99 step time, alone and together, and their relative change;
+//   - attainment: the share of together steps that take at most
+//     [Plan.Budget] (1.06 by default) times the alone p99;
+//   - GPUs' worth: the background's rate beside the step divided by its
+//     best rate alone on the same GPU;
+//   - the pairedtiming verdict on the median step slowdown.
+//
+// Every number is a [Metric] that carries the same statistic computed on
+// the A/A blocks and the A/A floor, a [parity.Spread] over those blocks, so
+// that no number is read without the run-to-run noise beside it.
+//
+// The foreground must be a full step that streams distinct weights: a
+// one-layer bench whose weights stay in L2 measures the cache, not the
+// step. [Foreground.WeightBytes] declares the distinct weight bytes one
+// step reads, and Run refuses, with [ErrL2Resident], a foreground whose
+// weights are not at least [Plan.L2Multiple] times the GPU's L2.
+//
+// All times are in one caller-chosen unit; the package never converts
+// units, and never reads a clock itself.
+//
+// This package is outside the compatibility promise of
+// github.com/tmc/lib/nvidia.
+package corun
