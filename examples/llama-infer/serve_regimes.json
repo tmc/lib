@@ -1,0 +1,285 @@
+{
+	"span": "5s",
+	"regimes": [
+		{
+			"name": "chat",
+			"arrival_rate": {
+				"min": 0,
+				"max": 17.2
+			},
+			"prompt_tokens": {
+				"min": 201,
+				"max": 401
+			},
+			"output_tokens": {
+				"min": 32,
+				"max": 256
+			},
+			"source": {
+				"path": "poisson-var-ours-1.steps.jsonl",
+				"sha256": "1eab613f4723853973ea6cde0809ecee01c01f9fdaf3f9960819c8e90e490e83",
+				"bytes": 10726389,
+				"records": 6813,
+				"first_step": 1,
+				"last_step": 6813,
+				"start_unix_ns": 1794188879183545298,
+				"end_unix_ns": 1794188960628860522
+			},
+			"run": {
+				"commit": "e0fef4908+lane58",
+				"model": "unsloth/Llama-3.2-1B-Instruct@5a8abab4a5d6f164389b1079fb721cfab8d7126c bf16",
+				"device": "NVIDIA L4, driver 580.178.04, CUDA 12.9"
+			},
+			"windows": 16,
+			"decode_rows": [
+				{
+					"rows": 0,
+					"steps": 8
+				},
+				{
+					"rows": 1,
+					"steps": 521
+				},
+				{
+					"rows": 2,
+					"steps": 1025
+				},
+				{
+					"rows": 3,
+					"steps": 898
+				},
+				{
+					"rows": 4,
+					"steps": 796
+				},
+				{
+					"rows": 5,
+					"steps": 640
+				},
+				{
+					"rows": 6,
+					"steps": 558
+				},
+				{
+					"rows": 7,
+					"steps": 341
+				},
+				{
+					"rows": 8,
+					"steps": 211
+				},
+				{
+					"rows": 9,
+					"steps": 122
+				},
+				{
+					"rows": 10,
+					"steps": 186
+				},
+				{
+					"rows": 11,
+					"steps": 26
+				},
+				{
+					"rows": 12,
+					"steps": 31
+				},
+				{
+					"rows": 13,
+					"steps": 68
+				},
+				{
+					"rows": 14,
+					"steps": 108
+				},
+				{
+					"rows": 15,
+					"steps": 133
+				},
+				{
+					"rows": 16,
+					"steps": 160
+				},
+				{
+					"rows": 17,
+					"steps": 124
+				},
+				{
+					"rows": 18,
+					"steps": 106
+				},
+				{
+					"rows": 19,
+					"steps": 82
+				},
+				{
+					"rows": 20,
+					"steps": 73
+				},
+				{
+					"rows": 21,
+					"steps": 83
+				},
+				{
+					"rows": 22,
+					"steps": 44
+				},
+				{
+					"rows": 23,
+					"steps": 26
+				},
+				{
+					"rows": 24,
+					"steps": 40
+				},
+				{
+					"rows": 25,
+					"steps": 11
+				},
+				{
+					"rows": 26,
+					"steps": 15
+				},
+				{
+					"rows": 27,
+					"steps": 32
+				},
+				{
+					"rows": 28,
+					"steps": 18
+				},
+				{
+					"rows": 29,
+					"steps": 21
+				},
+				{
+					"rows": 30,
+					"steps": 12
+				},
+				{
+					"rows": 31,
+					"steps": 25
+				},
+				{
+					"rows": 32,
+					"steps": 2
+				},
+				{
+					"rows": 33,
+					"steps": 4
+				},
+				{
+					"rows": 34,
+					"steps": 8
+				},
+				{
+					"rows": 35,
+					"steps": 14
+				},
+				{
+					"rows": 36,
+					"steps": 13
+				},
+				{
+					"rows": 37,
+					"steps": 32
+				},
+				{
+					"rows": 38,
+					"steps": 27
+				},
+				{
+					"rows": 39,
+					"steps": 33
+				},
+				{
+					"rows": 40,
+					"steps": 12
+				},
+				{
+					"rows": 41,
+					"steps": 16
+				},
+				{
+					"rows": 42,
+					"steps": 16
+				},
+				{
+					"rows": 43,
+					"steps": 26
+				},
+				{
+					"rows": 44,
+					"steps": 31
+				},
+				{
+					"rows": 45,
+					"steps": 12
+				},
+				{
+					"rows": 46,
+					"steps": 8
+				},
+				{
+					"rows": 47,
+					"steps": 9
+				},
+				{
+					"rows": 48,
+					"steps": 1
+				},
+				{
+					"rows": 49,
+					"steps": 4
+				},
+				{
+					"rows": 50,
+					"steps": 1
+				}
+			],
+			"decode_contexts": [
+				{
+					"lo": 128,
+					"hi": 256,
+					"rows": 2577
+				},
+				{
+					"lo": 256,
+					"hi": 512,
+					"rows": 48612
+				},
+				{
+					"lo": 512,
+					"hi": 1024,
+					"rows": 4368
+				}
+			]
+		}
+	],
+	"owed": [
+		{
+			"input": "long_prompt",
+			"reason": "no recorded load with prompts over 401 tokens; such load is outside every regime and re-extracts"
+		},
+		{
+			"input": "decode_heavy",
+			"reason": "no recorded load with outputs over 256 tokens; such load is outside every regime and re-extracts"
+		},
+		{
+			"input": "chat.arrival_rate.min",
+			"reason": "no recording shows a plan that differs at low arrival rates"
+		},
+		{
+			"input": "dwell",
+			"reason": "the 30s dwell is a policy choice; no recorded switch cost supports it"
+		},
+		{
+			"input": "chat.prefix_hit_rate",
+			"reason": "the step log does not record prefix-cache matched tokens"
+		},
+		{
+			"input": "chat.contention",
+			"reason": "the step log does not record other work on the GPU"
+		}
+	]
+}

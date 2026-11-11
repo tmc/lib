@@ -23,6 +23,12 @@ func (c *fakeRegimeClock) now() time.Time {
 	return c.t
 }
 
+func (c *fakeRegimeClock) set(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = t
+}
+
 func (c *fakeRegimeClock) advance(d time.Duration) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -61,11 +67,16 @@ func newRegimeHarness(t *testing.T) *regimeHarness {
 	return h
 }
 
-// feed finishes one request per second for d, each with the given prompt
-// and output lengths and a 500ms latency.
+// feed finishes five requests per second for d, each with the given
+// prompt and output lengths and a 500ms latency.
 func (h *regimeHarness) feed(d time.Duration, prompt, output int) {
+	h.feedEvery(200*time.Millisecond, d, prompt, output)
+}
+
+// feedEvery finishes one request every gap for d.
+func (h *regimeHarness) feedEvery(gap, d time.Duration, prompt, output int) {
 	for end := h.clock.now().Add(d); h.clock.now().Before(end); {
-		now := h.clock.advance(time.Second)
+		now := h.clock.advance(gap)
 		h.w.observe(continuousbatch.RequestObservation{FirstToken: true, SubmittedAt: now.Add(-500 * time.Millisecond), PromptTokens: prompt, Generated: output})
 	}
 }
@@ -86,26 +97,43 @@ func (h *regimeHarness) wait(t *testing.T, done func(regime.Stats) bool) {
 
 func TestServeRegimeNoShift(t *testing.T) {
 	h := newRegimeHarness(t)
-	h.feed(time.Hour, 200, 100)
+	h.feed(time.Hour, 300, 100)
 	s, cur := h.stats()
 	if s.Switches != 0 || s.Reextracts != 0 || s.Fallbacks != 0 || cur != "chat" || h.calls.Load() != 0 {
 		t.Errorf("steady chat: stats %+v, current %s, %d re-extractions; want none on chat", s, cur, h.calls.Load())
 	}
 }
 
-func TestServeRegimeShift(t *testing.T) {
-	h := newRegimeHarness(t)
-	h.feed(10*time.Minute, 200, 100)
-	h.feed(10*time.Minute, 4000, 100)
-	s, cur := h.stats()
-	if s.Switches != 1 || cur != "long_prompt" || s.Reextracts != 0 {
-		t.Errorf("stats %+v, current %s; want one switch to long_prompt", s, cur)
+// TestServeRegimeOutsideCalibration checks that load beyond what was
+// recorded, in each feature, re-extracts rather than running chat's plan.
+func TestServeRegimeOutsideCalibration(t *testing.T) {
+	tests := []struct {
+		name           string
+		gap            time.Duration
+		prompt, output int
+	}{
+		{"long prompt", 200 * time.Millisecond, 4000, 100},
+		{"short prompt", 200 * time.Millisecond, 50, 100},
+		{"long output", 200 * time.Millisecond, 300, 1000},
+		{"fast arrivals", 50 * time.Millisecond, 300, 100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newRegimeHarness(t)
+			h.feed(10*time.Minute, 300, 100)
+			h.feedEvery(tt.gap, 5*time.Minute, tt.prompt, tt.output)
+			<-h.started
+			s, cur := h.stats()
+			if s.Reextracts != 1 || s.Switches != 0 || cur != "chat" || s.Fallbacks == 0 {
+				t.Errorf("stats %+v, current %s; want one re-extraction, falling back on chat", s, cur)
+			}
+		})
 	}
 }
 
 func TestServeRegimeReextract(t *testing.T) {
 	h := newRegimeHarness(t)
-	h.feed(5*time.Minute, 200, 100)
+	h.feed(5*time.Minute, 300, 100)
 	h.feed(5*time.Minute, 50000, 100)
 	f := <-h.started
 	if f.PromptTokens < 8192 {
@@ -115,8 +143,8 @@ func TestServeRegimeReextract(t *testing.T) {
 	// in-hull regime.
 	h.feed(5*time.Minute, 50000, 100)
 	s, cur := h.stats()
-	if s.Admitted != 0 || cur != "long_prompt" || s.Fallbacks == 0 {
-		t.Errorf("pending: stats %+v, current %s; want fallbacks on long_prompt, nothing admitted", s, cur)
+	if s.Admitted != 0 || cur != "chat" || s.Fallbacks == 0 {
+		t.Errorf("pending: stats %+v, current %s; want fallbacks on chat, nothing admitted", s, cur)
 	}
 	h.release <- changeadmission.Retained
 	h.wait(t, func(s regime.Stats) bool { return s.Admitted == 1 })
@@ -140,8 +168,8 @@ func TestServeRegimeRefused(t *testing.T) {
 			h.wait(t, func(s regime.Stats) bool { return s.Refused == 1 })
 			h.feed(10*time.Minute, 50000, 100)
 			s, cur := h.stats()
-			if s.Refused != 1 || s.Admitted != 0 || cur != "long_prompt" || h.calls.Load() != 1 {
-				t.Errorf("refused: stats %+v, current %s, %d re-extractions; want one refused, on long_prompt", s, cur, h.calls.Load())
+			if s.Refused != 1 || s.Admitted != 0 || cur != "chat" || h.calls.Load() != 1 {
+				t.Errorf("refused: stats %+v, current %s, %d re-extractions; want one refused, on chat", s, cur, h.calls.Load())
 			}
 		})
 	}

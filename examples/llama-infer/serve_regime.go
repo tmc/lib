@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"log"
 	"strconv"
@@ -14,7 +16,8 @@ import (
 )
 
 // Regime re-extraction (serve.regime_reextract) classifies the load of
-// finished requests into regimes. When the load stays outside every regime
+// finished requests into the regimes of serve_regimes.json, each read from
+// a recorded load profile. When the load stays outside every regime
 // for the dwell, the watcher runs one background re-extraction for it, a
 // gated autotune round shaped like that load. A round whose
 // changeadmission.Verdict is RETAINED, one that promoted a candidate, admits
@@ -23,12 +26,27 @@ import (
 //
 // No per-regime plan table exists yet, so a regime switch is only logged.
 
-// serveRegimes are the calibrated regimes: short chat, a long-prompt
-// burst, and decode-heavy load.
-var serveRegimes = []regime.Regime{
-	{Name: "chat", PromptTokens: regime.Range{Min: 0, Max: 512}, OutputTokens: regime.Range{Min: 0, Max: 256}},
-	{Name: "long_prompt", PromptTokens: regime.Range{Min: 512, Max: 8192}, OutputTokens: regime.Range{Min: 0, Max: 256}},
-	{Name: "decode_heavy", PromptTokens: regime.Range{Min: 0, Max: 512}, OutputTokens: regime.Range{Min: 256, Max: 4096}},
+// serveRegimesJSON holds the calibrated regimes, each read from a
+// recorded load profile by regime.FromProfile, and the thresholds no
+// recording supplies. TestServeRegimeCalibration regenerates it with
+// -update-regimes.
+//
+//go:embed serve_regimes.json
+var serveRegimesJSON []byte
+
+// serveRegimeCalibration decodes serveRegimesJSON.
+func serveRegimeCalibration() (*regime.Calibration, error) {
+	var c regime.Calibration
+	if err := json.Unmarshal(serveRegimesJSON, &c); err != nil {
+		return nil, fmt.Errorf("decode serve_regimes.json: %w", err)
+	}
+	if len(c.Regimes) == 0 {
+		return nil, fmt.Errorf("serve_regimes.json: no calibrated regimes")
+	}
+	if c.Span <= 0 || serveRegimeWindow%time.Duration(c.Span) != 0 {
+		return nil, fmt.Errorf("serve_regimes.json: span %v does not divide the %v window", time.Duration(c.Span), serveRegimeWindow)
+	}
+	return &c, nil
 }
 
 const (
@@ -59,14 +77,19 @@ type serveRegimeWatcher struct {
 	closed bool
 }
 
-// newServeRegimeWatcher returns a watcher over serveRegimes that starts in
-// chat. A nil now uses time.Now and a nil logf uses log.Printf.
+// newServeRegimeWatcher returns a watcher over the calibrated regimes that
+// starts in the first. A nil now uses time.Now and a nil logf uses
+// log.Printf.
 func newServeRegimeWatcher(reextract serveRegimeReextractor, now func() time.Time, logf func(string, ...any)) (*serveRegimeWatcher, error) {
-	cls, err := regime.NewClassifier(serveRegimes)
+	cal, err := serveRegimeCalibration()
 	if err != nil {
 		return nil, err
 	}
-	ctl, err := regime.NewController(cls, serveRegimes[0].Name, serveRegimeDwell)
+	cls, err := cal.Classifier()
+	if err != nil {
+		return nil, err
+	}
+	ctl, err := regime.NewController(cls, cal.Regimes[0].Name, serveRegimeDwell)
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +102,9 @@ func newServeRegimeWatcher(reextract serveRegimeReextractor, now func() time.Tim
 	}
 	if logf == nil {
 		logf = log.Printf
+	}
+	for _, o := range cal.Owed {
+		logf("serve regime: owed %s: %s", o.Input, o.Reason)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &serveRegimeWatcher{reextract: reextract, now: now, logf: logf, ctx: ctx, cancel: cancel, win: win, ctl: ctl}, nil
