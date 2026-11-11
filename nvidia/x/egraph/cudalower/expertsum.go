@@ -5,6 +5,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // ExpertSum is the MoE post-expert norm and top-K weighted sum
@@ -21,6 +23,12 @@ import (
 // increasing local expert, the order of reference.py's loop over experts.
 // A token with no local route gets zeros.
 //
+// Acc is the format of the sum. FP32 (the zero value) adds the terms in
+// FP32 registers and rounds once to Out. BF16 rounds each weighted term
+// and each partial sum to BF16, as a BF16 model's index_add_ does
+// (Hugging Face Experts.forward); [ExpertSum.WithSite] sets Out and Acc
+// from a [cudadtype.Site].
+//
 // One block of 256 threads owns a token.
 type ExpertSum struct {
 	Name  string
@@ -28,6 +36,7 @@ type ExpertSum struct {
 	K     int     // routes per token, 1 to 32
 	Y     DType   // BF16 or F32
 	Out   DType   // BF16 or F32
+	Acc   DType   // F32 (or 0) or BF16
 	Eps   float32 // 0 means 1e-8
 	// PreNormed, when true, sums already-normalized rows y weighted by
 	// weights without reading ss.
@@ -44,9 +53,39 @@ func (s ExpertSum) norm() (ExpertSum, error) {
 	if s.Y != BF16 && s.Y != F32 || s.Out != BF16 && s.Out != F32 {
 		return s, fmt.Errorf("expert sum %s: y and out must be BF16 or F32", s.Name)
 	}
+	if s.Acc == 0 {
+		s.Acc = F32
+	}
+	if s.Acc != BF16 && s.Acc != F32 {
+		return s, fmt.Errorf("expert sum %s: acc must be BF16 or F32", s.Name)
+	}
 	if s.Eps == 0 {
 		s.Eps = 1e-8
 	}
+	return s, nil
+}
+
+// WithSite returns s with Out and Acc set from site. It is an error for
+// site to ask for what the kernel cannot do: a store other than BF16 or
+// F32, an accumulator other than BF16 or F32, or rounding other than to
+// nearest even.
+func (s ExpertSum) WithSite(site cudadtype.Site) (ExpertSum, error) {
+	if err := site.Validate(); err != nil {
+		return s, fmt.Errorf("expert sum %s: %w", s.Name, err)
+	}
+	if site.Rounding != cudadtype.RoundNearestEven {
+		return s, fmt.Errorf("expert sum %s: rounding %v is not supported", s.Name, site.Rounding)
+	}
+	dt := map[cudadtype.DType]DType{cudadtype.BF16: BF16, cudadtype.F32: F32}
+	out, ok := dt[site.Store]
+	if !ok {
+		return s, fmt.Errorf("expert sum %s: store %v is not supported", s.Name, site.Store)
+	}
+	acc, ok := dt[site.Acc]
+	if !ok {
+		return s, fmt.Errorf("expert sum %s: acc %v is not supported", s.Name, site.Acc)
+	}
+	s.Out, s.Acc = out, acc
 	return s, nil
 }
 
@@ -105,6 +144,10 @@ func (s ExpertSum) CUDA() (string, error) {
     }
 `)
 	}
+	add := "acc[i] += v[i] * inv[k] * wt[k];"
+	if s.Acc == BF16 {
+		add = "acc[i] = eg_bf16_to_f32(eg_f32_to_bf16(acc[i] + eg_bf16_to_f32(eg_f32_to_bf16(v[i] * inv[k] * wt[k]))));"
+	}
 	b.WriteString(`    __syncthreads();
     // Routes in increasing row order (local expert order), absent ones last.
     if (tid == 0) {
@@ -125,7 +168,7 @@ func (s ExpertSum) CUDA() (string, error) {
             float v[8];
             eg_load<8>(y + (size_t)row[k] * W + c, v);
 #pragma unroll
-            for (int i = 0; i < 8; ++i) acc[i] += v[i] * inv[k] * wt[k];
+            for (int i = 0; i < 8; ++i) ` + add + `
         }
         eg_store<8>(out + (size_t)t * W + c, acc);
     }
@@ -163,7 +206,7 @@ func (s ExpertSum) Source() (string, error) {
 	return Prelude + "\n" + src + "\n" + l, nil
 }
 
-// Reference computes out [tokens, Width] in FP32 in the kernel's order from
+// Reference computes out [tokens, Width] in Acc in the kernel's order from
 // y values (as stored), ss, slots and weights, rounded to Out.
 func (s ExpertSum) Reference(tokens int, y, ss []float32, slots []int32, weights []float32) ([]float32, error) {
 	s, err := s.norm()
@@ -203,7 +246,11 @@ func (s ExpertSum) Reference(tokens int, y, ss []float32, slots []int32, weights
 		o := out[t*s.Width : (t+1)*s.Width]
 		for _, rt := range rs {
 			for c, v := range y[rt.r*s.Width : (rt.r+1)*s.Width] {
-				o[c] += v * rt.inv * rt.wt
+				if s.Acc == BF16 {
+					o[c] = BF16.Round(o[c] + BF16.Round(v*rt.inv*rt.wt))
+				} else {
+					o[c] += v * rt.inv * rt.wt
+				}
 			}
 		}
 		for c := range o {

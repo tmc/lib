@@ -6,7 +6,10 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // sumSquares returns y's sums of squares per 32 columns, as TileGEMM's SumSq.
@@ -35,6 +38,7 @@ func TestExpertSumEmulated(t *testing.T) {
 		{"bf16_k8", ExpertSum{Name: "esum_bf16", Width: 4096, K: 8, Y: BF16, Out: BF16}, 5},
 		{"f32_k3", ExpertSum{Name: "esum_f32", Width: 96, K: 3, Y: F32, Out: F32}, 4},
 		{"k12_two_rounds", ExpertSum{Name: "esum_k12", Width: 2304, K: 12, Y: BF16, Out: F32}, 3},
+		{"bf16_acc", ExpertSum{Name: "esum_bf16acc", Width: 256, K: 8, Y: BF16, Out: BF16, Acc: BF16}, 4},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -331,4 +335,74 @@ func ExampleExpertSum() {
 	src, _ := s.Source()
 	fmt.Println(grid, block, len(src) > 0)
 	// Output: [16 1 1] [256 1 1] true
+}
+
+func TestExpertSumWithSite(t *testing.T) {
+	base := ExpertSum{Name: "e", Width: 64, K: 8, Y: BF16}
+	tests := []struct {
+		site     cudadtype.Site
+		out, acc DType
+		err      string
+	}{
+		{site: cudadtype.Site{Store: cudadtype.BF16, Acc: cudadtype.BF16}, out: BF16, acc: BF16},
+		{site: cudadtype.Site{Store: cudadtype.BF16, Acc: cudadtype.F32}, out: BF16, acc: F32},
+		{site: cudadtype.Site{Store: cudadtype.F32, Acc: cudadtype.F32}, out: F32, acc: F32},
+		{site: cudadtype.Site{Store: cudadtype.F32, Acc: cudadtype.F64}, err: "acc f64 is not supported"},
+		{site: cudadtype.Site{Store: cudadtype.BF16, Acc: cudadtype.F16}, err: "acc f16 is not supported"},
+		{site: cudadtype.Site{Store: cudadtype.E4M3, Acc: cudadtype.F32}, err: "store e4m3 is not supported"},
+		{site: cudadtype.Site{Store: cudadtype.BF16, Acc: cudadtype.BF16, Rounding: cudadtype.RoundTowardZero}, err: "rounding rz"},
+		{site: cudadtype.Site{Store: cudadtype.F32, Acc: cudadtype.BF16}, err: "narrower"},
+	}
+	for _, tt := range tests {
+		got, err := base.WithSite(tt.site)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("WithSite(%+v) error = %v, want %q", tt.site, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || got.Out != tt.out || got.Acc != tt.acc {
+			t.Errorf("WithSite(%+v) = Out %v Acc %v, %v; want %v %v", tt.site, got.Out, got.Acc, err, tt.out, tt.acc)
+		}
+	}
+	if _, err := (ExpertSum{Name: "e", Width: 64, K: 8, Y: BF16, Out: BF16, Acc: F16}).CUDA(); err == nil {
+		t.Error("CUDA with Acc F16 succeeded, want error")
+	}
+}
+
+// TestExpertSumBF16AccExact checks the emulated kernel against Reference
+// bit for bit with BF16 accumulation, where the inputs (BF16 rows, BF16
+// weights, no norm) make every FP32 product exact.
+func TestExpertSumBF16AccExact(t *testing.T) {
+	s := ExpertSum{Name: "esum_exact", Width: 128, K: 8, Y: BF16, Out: BF16, Acc: BF16, PreNormed: true}
+	const tokens = 2
+	r := rand.New(rand.NewPCG(9, 9))
+	slots := make([]int32, tokens*s.K)
+	weights := make([]float32, len(slots))
+	for i, j := range r.Perm(len(slots)) {
+		slots[i] = int32(j)
+		weights[i] = BF16.Round(float32(r.Float64()))
+	}
+	y := make([]float32, len(slots)*s.Width)
+	for i := range y {
+		y[i] = BF16.Round(float32(r.NormFloat64() * 3))
+	}
+	src, err := s.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := runEmu(t, src, fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(256), 0, %s, %d, y, slots, weights, out)", tokens, s.Name, tokens),
+		emuBuf{"y", s.Y.cType(), typed{s.Y, f64s(y)}.bytes()},
+		emuBuf{"slots", "int32_t", i32Bytes(slots)},
+		emuBuf{"weights", "float", f32Bytes(weights)},
+		emuBuf{"out", s.Out.cType(), poison(tokens * s.Width * 2)})
+	want, err := s.Reference(tokens, y, nil, slots, weights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range decode(s.Out, res["out"]) {
+		if float32(v) != want[i] {
+			t.Fatalf("out[%d] = %v, want %v", i, v, want[i])
+		}
+	}
 }
