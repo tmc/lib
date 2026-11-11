@@ -12,7 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 )
 
 const fixtureSQL = `
@@ -40,13 +39,13 @@ func databaseSchema(t *testing.T, sql string) string {
 		t.Fatal("sqlite3 is required for reader tests")
 	}
 	path := filepath.Join(t.TempDir(), "capture.sqlite")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithCancel(testDeadlineContext(t))
 	defer cancel()
 	stdout := &boundedOutput{left: 1 << 20, cancel: cancel}
 	stderr := &boundedOutput{left: 64 << 10, cancel: cancel}
 	// Only authored fixture SQL is used to create this task-owned database.
 	if err := sqliteCommand(ctx, tool, []string{"-batch", "-init", "/dev/null", "--", path, sql}, stdout, stderr); err != nil {
-		t.Fatalf("sqlite fixture: %s: %v", stderr, err)
+		t.Fatalf("sqlite fixture: %s: %v", stderr, testDeadlineErr(ctx, err))
 	}
 	if stdout.exceeded || stderr.exceeded {
 		t.Fatal("sqlite fixture output limit")
