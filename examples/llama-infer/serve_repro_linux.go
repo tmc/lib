@@ -69,7 +69,10 @@ func runReplayReproducer(ctx context.Context, cfg Config, path string, runs int,
 	}
 
 	// Restore the KV state the step reads and check it.
-	ranges := step.serveKVRanges(stepreproducer.Spans(r, plan.Slots))
+	ranges, err := stepreproducer.KVRanges(stepreproducer.Spans(r, plan.Slots), step.kvLayout)
+	if err != nil {
+		return fmt.Errorf("replay reproducer: %w", err)
+	}
 	shadow := stepreproducer.NewShadow(step.slots, step.cfg.MaxSeqLen)
 	switch r.KVSource {
 	case fr.KVPages:

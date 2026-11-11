@@ -201,7 +201,10 @@ func (c *serveReproCapture) capture(s *serveStep, rows []stepreproducer.Row, out
 	if err != nil {
 		return serveReproBundle{}, err
 	}
-	ranges := s.serveKVRanges(stepreproducer.Spans(r, slots))
+	ranges, err := stepreproducer.KVRanges(stepreproducer.Spans(r, slots), s.kvLayout)
+	if err != nil {
+		return serveReproBundle{}, err
+	}
 	limit := int64(serveReproPrefillKVBytes)
 	if c.source == fr.KVPages {
 		limit = serveReproPagesKVBytes
@@ -231,11 +234,6 @@ func serveReproDType(fp8 bool) string {
 		return "fp8"
 	}
 	return "bf16"
-}
-
-func (s *serveStep) serveKVRanges(spans []stepreproducer.KVSpan) []stepreproducer.KVRange {
-	kvDim := s.cfg.NumKeyValueHeads * s.cfg.HeadDim()
-	return stepreproducer.KVRanges(spans, s.cfg.NumHiddenLayers, s.cfg.MaxSeqLen, kvDim)
 }
 
 // readKV copies ranges of the K and V caches to the host after the step's

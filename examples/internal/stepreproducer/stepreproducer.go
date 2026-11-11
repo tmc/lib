@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/cudakv"
 )
 
 // A Row is one token row of a serving step: the token, the slot whose KV
@@ -224,20 +225,34 @@ func Spans(r *fr.Reproducer, slots []int) []KVSpan {
 type KVRange struct{ Off, N int }
 
 // KVRanges returns the cache ranges of spans in reproducer byte order:
-// for each span, for each layer, positions [0, N) of the slot, for a
-// cache laid out [slot][layer][position][kvDim]. The bytes of a range are
-// its K elements, then its V elements, each a little-endian uint16.
-func KVRanges(spans []KVSpan, layers, maxSeq, kvDim int) []KVRange {
+// for each span, for each layer, positions [0, N) of the slot, in a cache
+// of layout l, which must be bf16. The bytes of a range are its K elements,
+// then its V elements, each a little-endian uint16.
+func KVRanges(spans []KVSpan, l cudakv.Layout) ([]KVRange, error) {
+	if err := l.Check(); err != nil {
+		return nil, fmt.Errorf("kv ranges: %w", err)
+	}
+	if l.Codec != cudakv.BF16 {
+		return nil, fmt.Errorf("kv ranges: %v cache, want bf16", l.Codec)
+	}
+	_, _, token, _ := l.Strides()
 	var rs []KVRange
 	for _, sp := range spans {
 		if sp.N == 0 {
 			continue
 		}
-		for l := range layers {
-			rs = append(rs, KVRange{Off: (sp.Slot*layers + l) * maxSeq * kvDim, N: sp.N * kvDim})
+		if sp.N < 0 || sp.N > l.Tokens {
+			return nil, fmt.Errorf("kv ranges: slot %d span of %d positions, cache holds %d", sp.Slot, sp.N, l.Tokens)
+		}
+		for layer := range l.Layers {
+			off, err := l.Index(sp.Slot, layer, 0, 0)
+			if err != nil {
+				return nil, fmt.Errorf("kv ranges: %w", err)
+			}
+			rs = append(rs, KVRange{Off: int(off), N: sp.N * int(token)})
 		}
 	}
-	return rs
+	return rs, nil
 }
 
 // KVBytes returns the number of reproducer KV bytes of ranges.

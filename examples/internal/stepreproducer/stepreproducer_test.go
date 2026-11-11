@@ -14,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	fr "github.com/tmc/lib/nvidia/x/cudaflightrecorder"
+	"github.com/tmc/lib/nvidia/x/cudakv"
 )
 
 func TestShadow(t *testing.T) {
@@ -236,10 +237,18 @@ func TestPlanReplayRefuses(t *testing.T) {
 // the offset formula.
 func TestKVRanges(t *testing.T) {
 	const slots, layers, maxSeq, kvDim = 3, 2, 5, 4
+	l := cudakv.Layout{Codec: cudakv.BF16, Slots: slots, Layers: layers, Tokens: maxSeq, Heads: 2, HeadDim: kvDim / 2}
 	spans := []KVSpan{{Slot: 2, N: 3}, {Slot: 0, N: 0}, {Slot: 1, N: 1}}
+	ranges, err := KVRanges(spans, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ranges) != 2*layers {
+		t.Fatalf("KVRanges = %v, want %d ranges: empty spans have none", ranges, 2*layers)
+	}
 	type coord struct{ slot, layer, pos, dim int }
 	var got []coord
-	for _, r := range KVRanges(spans, layers, maxSeq, kvDim) {
+	for _, r := range ranges {
 		for idx := r.Off; idx < r.Off+r.N; idx++ {
 			if idx >= slots*layers*maxSeq*kvDim {
 				t.Fatalf("index %d outside the cache", idx)
@@ -260,8 +269,26 @@ func TestKVRanges(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("gathered\n%v\nwant\n%v", got, want)
 	}
-	if n := KVBytes(KVRanges(spans, layers, maxSeq, kvDim)); n != int64(len(want))*2*2 {
+	if n := KVBytes(ranges); n != int64(len(want))*2*2 {
 		t.Fatalf("KVBytes = %d, want %d", n, len(want)*4)
+	}
+	fp8 := l
+	fp8.Codec, fp8.Scale = cudakv.FP8E4M3, cudakv.ScalePerTensor
+	for _, tt := range []struct {
+		name  string
+		spans []KVSpan
+		l     cudakv.Layout
+	}{
+		{"slot_out_of_range", []KVSpan{{Slot: slots, N: 1}}, l},
+		{"negative_slot", []KVSpan{{Slot: -1, N: 1}}, l},
+		{"span_past_cache", []KVSpan{{Slot: 0, N: maxSeq + 1}}, l},
+		{"negative_span", []KVSpan{{Slot: 0, N: -1}}, l},
+		{"fp8_cache", spans, fp8},
+		{"bad_layout", nil, cudakv.Layout{Codec: cudakv.BF16}},
+	} {
+		if rs, err := KVRanges(tt.spans, tt.l); err == nil {
+			t.Errorf("%s: KVRanges = %v, want error", tt.name, rs)
+		}
 	}
 }
 
