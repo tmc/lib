@@ -64,11 +64,18 @@ var blockTimes = []BlockTime{
 	// GB10, 2026-11-11, CUDAMEGA_BG_ITERS 25600, for the co-run's long arm.
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 25600}, 288354 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 51200}, 581867 * time.Nanosecond},
+	// GB10, 2026-11-11, traffic sweep: the sleep tile only. The l2 tile
+	// failed its own control, and the dram tiles are held unreviewed.
+	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Traffic: TrafficSleep, SleepNs: 12000}, 12805 * time.Nanosecond},
 }
 
 // gb10Tile is the digest of the tile source the GB10 sweep of 2026-11-11
 // measured.
 const gb10Tile = "b52f746ba40055d5"
+
+// gb10TrafficTile is the digest of the traffic tile source the GB10
+// traffic sweep of 2026-11-11 measured.
+const gb10TrafficTile = "9115d73d9d77f6da"
 
 // ErrUnmeasured reports a background block that no device run measured.
 var ErrUnmeasured = errors.New("cudamega: background block time not measured")
