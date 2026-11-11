@@ -185,3 +185,28 @@ My prior, before running: M4 or M5. The tile we ran does almost no
 memory traffic, and short and long blocks gave the same tail, which
 already argues against M1, M2 and M3 for the tail observed so far. A
 result that fits none of M1 to M6 is reported as unexplained, not fitted.
+
+## Result of amendment 3's hang test, 2026-11-11
+
+Eight partitioned runs at 2184306a1 on GB10, probe order 1 0 1 0 0 1 0
+1. Runs 2 to 8 also ran under a parent `timeout -s KILL 13m`.
+
+| probe | runs | hung |
+|---|---|---|
+| on | 1, 3, 6, 8 | 0 of 4 |
+| off | 2, 4, 5, 7 | 1 of 4 (run 5) |
+
+H1 is refuted: no probe run hung. The result fits H2, at a lower rate
+than predicted: one hang in 8 runs, two in 12 counting run 9 and runs 5,
+7 and 8 of amendment 2.
+
+Run 5 hung after 2109 completed steps, in A/A block 5 of the short arm:
+"decode step: cudalayer: synchronize: context deadline exceeded". The
+per-arm deadline fired, and the test exited with status 3 and released
+the lock. An A/A block runs only alone segments, so no tile was running.
+The decode megakernel hung by itself on its 24-SM green partition after
+many good steps, which points at a race or an intermittent co-residency
+failure in its launch or grid barrier, not at interference from the
+tile. The seven other runs passed in about 94 s each, with partitioned
+attainment 0.986 to 0.993 (short) and 0.986 to 0.989 (long), and A/A
+floors of 0 to 0.03.
