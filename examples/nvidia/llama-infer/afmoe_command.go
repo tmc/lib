@@ -34,23 +34,9 @@ func runAfmoeMini(opt afmoeRunOptions) (rerr error) {
 	if opt.Scatter != "bf16-expert-order" && opt.Scatter != "fp32-then-bf16" {
 		return fmt.Errorf("afmoe run: explicitly select bf16-expert-order or fp32-then-bf16 scatter")
 	}
-	serial := os.Getenv("LLAMA_AFMOE_SERIAL_PREFILL")
-	if serial != "" && serial != "0" && serial != "1" {
-		return fmt.Errorf("LLAMA_AFMOE_SERIAL_PREFILL must be 0 or 1")
-	}
-	exact := os.Getenv("LLAMA_AFMOE_PREFILL_EXACT")
-	if exact != "" && exact != "0" && exact != "1" {
-		return fmt.Errorf("LLAMA_AFMOE_PREFILL_EXACT must be 0 or 1")
-	}
-	prefillMMA := os.Getenv("LLAMA_AFMOE_PREFILL_MMA")
-	if prefillMMA == "" {
-		prefillMMA = os.Getenv("AFMOE_PREFILL_MMA")
-	}
-	if prefillMMA != "" && prefillMMA != "0" && prefillMMA != "1" {
-		return fmt.Errorf("LLAMA_AFMOE_PREFILL_MMA must be 0 or 1")
-	}
-	if serial == "1" && prefillMMA == "1" {
-		return fmt.Errorf("LLAMA_AFMOE_PREFILL_MMA=1 cannot be combined with LLAMA_AFMOE_SERIAL_PREFILL=1")
+	serial, exact, prefillMMA, err := afmoePrefillEnv()
+	if err != nil {
+		return err
 	}
 	model, err := filepath.Abs(opt.Model)
 	if err != nil {
@@ -149,6 +135,37 @@ func runAfmoeMini(opt afmoeRunOptions) (rerr error) {
 		fmt.Printf("STEP %d wall_ns=%d\n", i+1, d.Nanoseconds())
 	}
 	return nil
+}
+
+// afmoePrefillEnv reads and validates the prefill selection variables:
+// LLAMA_AFMOE_SERIAL_PREFILL, LLAMA_AFMOE_PREFILL_EXACT and
+// LLAMA_AFMOE_PREFILL_MMA (or AFMOE_PREFILL_MMA). Each is "", "0" or "1".
+// PREFILL_MMA=1 is rejected with SERIAL_PREFILL=1, and with
+// PREFILL_EXACT=1: it turns on the inline tensor-core expert kernels,
+// which batched prefill launches even when exact is set.
+func afmoePrefillEnv() (serial, exact, mma string, err error) {
+	serial = os.Getenv("LLAMA_AFMOE_SERIAL_PREFILL")
+	if serial != "" && serial != "0" && serial != "1" {
+		return "", "", "", fmt.Errorf("LLAMA_AFMOE_SERIAL_PREFILL must be 0 or 1")
+	}
+	exact = os.Getenv("LLAMA_AFMOE_PREFILL_EXACT")
+	if exact != "" && exact != "0" && exact != "1" {
+		return "", "", "", fmt.Errorf("LLAMA_AFMOE_PREFILL_EXACT must be 0 or 1")
+	}
+	mma = os.Getenv("LLAMA_AFMOE_PREFILL_MMA")
+	if mma == "" {
+		mma = os.Getenv("AFMOE_PREFILL_MMA")
+	}
+	if mma != "" && mma != "0" && mma != "1" {
+		return "", "", "", fmt.Errorf("LLAMA_AFMOE_PREFILL_MMA must be 0 or 1")
+	}
+	if serial == "1" && mma == "1" {
+		return "", "", "", fmt.Errorf("LLAMA_AFMOE_PREFILL_MMA=1 cannot be combined with LLAMA_AFMOE_SERIAL_PREFILL=1")
+	}
+	if exact == "1" && mma == "1" {
+		return "", "", "", fmt.Errorf("LLAMA_AFMOE_PREFILL_MMA=1 cannot be combined with LLAMA_AFMOE_PREFILL_EXACT=1")
+	}
+	return serial, exact, mma, nil
 }
 
 func routeAfmoeFromFlags() (bool, error) {
