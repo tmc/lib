@@ -91,6 +91,57 @@ func TestNestedWithContextDuringClose(t *testing.T) {
 	}
 }
 
+// TestNestedContextRunDuringRelease is TestNestedWithContextDuringClose for
+// a Context a caller holds from PrimaryContext: Run nests inside Run while
+// Release waits.
+func TestNestedContextRunDuringRelease(t *testing.T) {
+	dev := cudatest.RequireDevice(t)
+	ctx, err := dev.PrimaryContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	resume := make(chan struct{})
+	outer := make(chan error, 1)
+	go func() {
+		outer <- ctx.Run(func() error {
+			close(entered)
+			<-resume
+			return ctx.Run(func() error { return nil })
+		})
+	}()
+	<-entered
+	released := make(chan error, 1)
+	go func() { released <- ctx.Release() }()
+	// Give Release time to start waiting for the outer Run.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-released:
+		t.Fatalf("Release returned during a Run: %v", err)
+	default:
+	}
+	close(resume)
+	select {
+	case err := <-outer:
+		if err != nil {
+			t.Fatalf("nested Run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nested Run blocked behind a pending Release")
+	}
+	select {
+	case err := <-released:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Release did not return after the Run ended")
+	}
+	if err := ctx.Run(func() error { return nil }); err == nil {
+		t.Fatal("Run succeeded after Release")
+	}
+}
+
 func TestStreamOperationSerializedWithClose(t *testing.T) {
 	dev := cudatest.RequireDevice(t)
 	owners := cuda.NewTestOwners(t)

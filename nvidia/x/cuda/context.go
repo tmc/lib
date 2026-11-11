@@ -14,8 +14,13 @@ type Context struct {
 	raw       driver.Context
 	device    *Device
 	isPrimary bool
-	mu        sync.RWMutex
-	released  bool
+
+	// mu guards released, users and drained. A Run does not hold mu while
+	// fn runs, so one Run can nest another while Release waits.
+	mu       sync.Mutex
+	released bool
+	users    int
+	drained  chan struct{} // closed when users drops to zero, if Release waits
 }
 
 // Raw returns the underlying driver.Context handle.
@@ -44,11 +49,10 @@ func (c *Context) run(fn func() error, restore bool) (err error) {
 	if c == nil {
 		return errors.New("cuda: nil context")
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.released {
+	if !c.acquire() {
 		return errors.New("cuda: context is released")
 	}
+	defer c.release()
 
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -83,15 +87,49 @@ func (c *Context) Synchronize() error {
 	})
 }
 
+// acquire begins a use of c, or reports false if c is released. Each
+// successful acquire must be paired with release. Uses do not exclude one
+// another, and a pending Release does not hold off a new one; Release waits
+// for every use to end. See Device.acquire for why this is not an RWMutex.
+func (c *Context) acquire() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.released {
+		return false
+	}
+	c.users++
+	return true
+}
+
+// release ends a use begun by acquire.
+func (c *Context) release() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.users--
+	if c.users == 0 && c.drained != nil {
+		close(c.drained)
+		c.drained = nil
+	}
+}
+
 // Release releases the context. If this context was obtained via [Device.PrimaryContext],
-// it releases the reference. Otherwise, it destroys the context. Repeated calls
-// are safe.
+// it releases the reference. Otherwise, it destroys the context. Release
+// waits for calls to Run in progress to end. Repeated calls are safe.
 func (c *Context) Release() error {
 	if c == nil {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	for c.users > 0 {
+		if c.drained == nil {
+			c.drained = make(chan struct{})
+		}
+		drained := c.drained
+		c.mu.Unlock()
+		<-drained
+		c.mu.Lock()
+	}
 	if c.released {
 		return nil
 	}
