@@ -11,6 +11,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/virtualclock"
 )
 
 // emuStepBody is the step body both arms run: each output's token plus
@@ -31,12 +32,12 @@ __device__ unsigned cudamega_step(const unsigned *in, int *tokens) {
 }
 `
 
-// emuStep is emuStepBody for StepLoop.
-func emuStep(causeAt int64) StepFunc {
+// emuStep is emuStepBody for StepLoop on clk.
+func emuStep(clk *virtualclock.Clock, causeAt int64) StepFunc {
 	return func(in *cudamega.Instruction, tokens []int32) uint32 {
 		echo(in, tokens)
 		if in.Flags&stepdesc.Trace != 0 {
-			time.Sleep(5 * time.Millisecond)
+			clk.Advance(5 * time.Millisecond)
 		}
 		if causeAt >= 0 && uint32(in.StepID) == uint32(causeAt) {
 			return stepdesc.AbortSpinExhausted
@@ -46,12 +47,11 @@ func emuStep(causeAt int64) StepFunc {
 }
 
 const emuLaunch = `
-    const auto t0 = std::chrono::steady_clock::now();
+    const unsigned long long t0 = eg_emu_now_ns();
     std::thread host([&] { %s });
     eg_emu_launch(dim3(1), dim3(32), 0, cudamega_step_loop, instr, done, abort_word, %du, %dull, %dull);
     host.join();
-    elapsed[0] = (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now() - t0).count();
+    elapsed[0] = eg_emu_now_ns() - t0;
 `
 
 func words(b []byte) []uint32 {
@@ -76,10 +76,15 @@ type emuLoop struct {
 	pollBudget  time.Duration
 	causeAt     int64  // -1 for none
 	host        string // C++ run on a host thread during the launch
+
+	// clockStep, if positive, runs the loop on cudahostemu's virtual
+	// clock, which every read advances by clockStep.
+	clockStep time.Duration
 }
 
 // runEmuStepLoop runs StepLoopSource with emuStepBody under cudahostemu
-// and returns the completion ring, the abort word and the run time.
+// and returns the completion ring, the abort word and the run time on the
+// loop's clock.
 func runEmuStepLoop(t *testing.T, l emuLoop) ([]uint32, uint32, time.Duration) {
 	t.Helper()
 	if _, err := cudahostemu.Compiler(); err != nil {
@@ -100,6 +105,7 @@ func runEmuStepLoop(t *testing.T, l emuLoop) ([]uint32, uint32, time.Duration) {
 			{Name: "abort_word", CType: "unsigned", Data: make([]byte, 4)},
 			{Name: "elapsed", CType: "unsigned long long", Data: make([]byte, 8)},
 		},
+		Schedule: cudahostemu.Schedule{ClockStep: l.clockStep},
 	})
 	if err != nil {
 		t.Fatalf("host emulation: %v", err)
@@ -195,18 +201,21 @@ func TestStepLoopSourceAgreesWithStepLoop(t *testing.T) {
 				tt.write(r, instr, tt.base)
 				return r, instr, done
 			}
-			const budget = 20 * time.Millisecond
+			// Both arms run on a virtual clock with the same step, so a
+			// budget is a count of polls, not host time.
+			const budget, step = 20 * time.Millisecond, time.Microsecond
 
 			goRing, instr, done := arm()
 			var abort uint32
+			clk := virtualclock.New(step)
 			l := &StepLoop{Instr: instr, Done: done, Abort: &abort, Base: tt.base,
-				PollBudgetNs: uint64(budget), Now: wallClock(), Step: emuStep(tt.causeAt)}
+				PollBudgetNs: uint64(budget), Now: clk.Now, Step: emuStep(clk, tt.causeAt)}
 			res := runLoop(t, l, 10*time.Second)
 			goDone := drain(goRing)
 
 			emuRing, instr, done := arm()
 			emuDoneWords, emuAbort, _ := runEmuStepLoop(t, emuLoop{instr: instr, done: done,
-				base: tt.base, pollBudget: budget, causeAt: tt.causeAt})
+				base: tt.base, pollBudget: budget, causeAt: tt.causeAt, clockStep: step})
 			copy(done, emuDoneWords)
 			emuDone := drain(emuRing)
 
@@ -251,17 +260,19 @@ func TestStepLoopSourceAbortMidRun(t *testing.T) {
 }
 
 // TestStepLoopSourceNeverPublishedWithinBudget times the emitted loop's
-// bounded wait: with nothing published it must exit with AbortDeadline
-// after its budget, not long after.
+// bounded wait on the virtual clock: with nothing published it must exit
+// with AbortDeadline just past its budget. The budget is an hour, which a
+// loop on the host's clock would wait out; at 1ms a read it is 3.6 million
+// polls, and the exit must come within a few reads of it.
 func TestStepLoopSourceNeverPublishedWithinBudget(t *testing.T) {
 	t.Parallel()
 	_, instr, done := newRings(t, 2, 5)
-	const budget = 50 * time.Millisecond
-	_, abort, elapsed := runEmuStepLoop(t, emuLoop{instr: instr, done: done, base: 5, pollBudget: budget, causeAt: -1})
+	const budget, step = time.Hour, time.Millisecond
+	_, abort, elapsed := runEmuStepLoop(t, emuLoop{instr: instr, done: done, base: 5, pollBudget: budget, causeAt: -1, clockStep: step})
 	if abort != stepdesc.AbortDeadline {
 		t.Fatalf("abort word %d, want AbortDeadline (%d)", abort, stepdesc.AbortDeadline)
 	}
-	if elapsed < budget || elapsed > budget+5*time.Second {
-		t.Errorf("loop exited after %v, want just past its %v budget", elapsed, budget)
+	if elapsed <= budget || elapsed > budget+10*step {
+		t.Errorf("loop exited after %v, want within 10 reads past its %v budget", elapsed, budget)
 	}
 }

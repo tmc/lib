@@ -70,8 +70,7 @@ __device__ unsigned cudamega_step(const unsigned *instr, int *tokens);
 
 __device__ __forceinline__ unsigned long long cudamega_now_ns() {
 #if defined(CUDAHOSTEMU)
-    return (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    return eg_emu_now_ns();
 #else
     unsigned long long t;
     asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));

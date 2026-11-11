@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/virtualclock"
 )
 
 // echo returns each output row's token plus one.
@@ -23,17 +24,6 @@ func echo(in *cudamega.Instruction, tokens []int32) uint32 {
 func wallClock() func() uint64 {
 	t0 := time.Now()
 	return func() uint64 { return uint64(time.Since(t0)) }
-}
-
-// fakeClock advances by step nanoseconds on every read and counts reads.
-type fakeClock struct {
-	now, step, reads uint64
-}
-
-func (c *fakeClock) Now() uint64 {
-	c.reads++
-	c.now += c.step
-	return c.now
 }
 
 func newRings(t *testing.T, slots int, base uint64) (*cudamega.InstructionRing, []uint32, []uint32) {
@@ -156,7 +146,7 @@ func TestStepLoopNeverPublished(t *testing.T) {
 	t.Run("counted clock", func(t *testing.T) {
 		_, instr, done := newRings(t, 4, 7)
 		var abort uint32
-		clk := &fakeClock{step: 1000}
+		clk := virtualclock.New(time.Microsecond)
 		l := &StepLoop{Instr: instr, Done: done, Abort: &abort, Base: 7,
 			PollBudgetNs: 1_000_000, Now: clk.Now, Step: echo}
 		res := runLoop(t, l, 5*time.Second)
@@ -167,8 +157,8 @@ func TestStepLoopNeverPublished(t *testing.T) {
 			t.Errorf("abort word %d, want %d", abort, stepdesc.AbortDeadline)
 		}
 		// 1 ms at 1 us per read: the start read plus 1001 polls.
-		if clk.reads < 1000 || clk.reads > 1003 {
-			t.Errorf("%d clock reads, want about 1001", clk.reads)
+		if reads := clk.Elapsed() / clk.Step(); reads < 1000 || reads > 1003 {
+			t.Errorf("%d clock reads, want about 1001", reads)
 		}
 	})
 	t.Run("wall clock", func(t *testing.T) {

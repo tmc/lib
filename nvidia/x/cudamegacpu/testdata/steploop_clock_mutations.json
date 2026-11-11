@@ -1,0 +1,4 @@
+[
+ {"name": "emu_loop_on_host_clock", "file": "../cudamega/steploop_source.go", "old": "    return eg_emu_now_ns();\n", "new": "    return (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();\n", "want": "TestStepLoopSourceNeverPublishedWithinBudget"},
+ {"name": "emu_poll_budget_ignored", "file": "../cudamega/steploop_source.go", "old": "unsigned long long poll_budget_ns\n) {", "new": "unsigned long long poll_budget_ns_\n) {\n    const unsigned long long poll_budget_ns = poll_budget_ns_ * 2ull;", "want": "FAIL: TestStepLoopSourceNeverPublishedWithinBudget"}
+]
