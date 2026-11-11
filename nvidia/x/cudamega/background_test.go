@@ -61,7 +61,7 @@ __global__ void bg_preset(const unsigned int* pad, unsigned int* progress, unsig
                           unsigned int* abort, unsigned long long budget, float* out) {
     CUDAHOSTEMU_SHARED(unsigned int, stop, [1]);
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(pad, progress, yield, abort, nullptr, budget, 8u, 1000000000ull, acc, stop);
+    cudamega_background_role(pad, progress, yield, nullptr, abort, nullptr, budget, 8u, 1000000000ull, acc, stop);
     const unsigned int t = blockIdx.x * blockDim.x + threadIdx.x;
     for (int i = 0; i < 4; ++i) out[4 * t + i] = acc[i];
 }
@@ -81,7 +81,7 @@ __global__ void bg_corun(const unsigned int* pad, unsigned int* progress, unsign
         return;
     }
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    const unsigned int c = cudamega_background_role(pad, progress, yield, abort, nullptr, 1ull << 12, 8u, 1000000000ull, acc, stop);
+    const unsigned int c = cudamega_background_role(pad, progress, yield, nullptr, abort, nullptr, 1ull << 12, 8u, 1000000000ull, acc, stop);
     if (threadIdx.x == 0u) cause[blockIdx.x] = c;
     for (int i = 0; i < 4; ++i) out[4 * t + i] = acc[i];
 }
@@ -206,9 +206,9 @@ func TestBackgroundRoleReadsOnce(t *testing.T) {
 		"constexpr unsigned int BG_ITERS = 32u;",
 		"constexpr unsigned long long BG_BUDGET = 1000ull;",
 		"if (sm_mod < SERVE_SMS + SIM_SMS + BACKGROUND_SMS) return ROLE_BACKGROUND;",
-		"} else if (role == ROLE_BACKGROUND) {\n        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code, nullptr,",
+		"} else if (role == ROLE_BACKGROUND) {\n        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, leave_word, abort_code, yield_ack,",
 		"constexpr unsigned long long BG_MAX_PAUSE_NS = 1000000000ull;",
-		"cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), yield_word);",
+		"cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), leave_word);",
 		"atomicAdd(background_sum, (unsigned int)acc[0]);",
 	} {
 		if !strings.Contains(src, want) {

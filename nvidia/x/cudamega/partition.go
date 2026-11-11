@@ -56,8 +56,9 @@ func (r Role) String() string {
 //
 // The background role's CTAs run a [BackgroundTile] in bounded blocks and
 // read a yield word once per block; they pause or leave when it says so.
-// In a [PartitionedProgram] the last foreground CTA to finish sets its
-// leave bit.
+// In a [PartitionedProgram] the host moves the yield word through a
+// [PartitionedLaunch], and the last foreground CTA to finish sets a
+// separate leave word.
 type RoleSplit struct {
 	TrainSMs      uint32
 	ServeSMs      uint32
@@ -150,8 +151,8 @@ type PhaseSpec struct {
 // not a language model.
 //
 // When Split.BackgroundSMs is nonzero, those SMs' CTAs run Background beside
-// the three roles until the last foreground CTA finishes and sets the yield
-// word's leave bit.
+// the three roles until the last foreground CTA finishes and sets a leave
+// word, pausing when [PartitionedLaunch.Pause] asks.
 type PartitionedProgram struct {
 	Split       RoleSplit
 	TrainPhases []PhaseSpec
@@ -161,6 +162,10 @@ type PartitionedProgram struct {
 	ServeTokens uint32
 	SimFrames   uint32
 	Background  BackgroundTile
+
+	// roleSource, if set, replaces backgroundSource in the kernel, so
+	// tests can run the partitioned kernel with a mutated role.
+	roleSource string
 }
 
 // PartitionedRunReceipt records the execution telemetry and outputs of a
@@ -672,7 +677,11 @@ func (p *PartitionedProgram) KernelSource() (source string, entry string, err er
 	fmt.Fprintf(&b, "constexpr unsigned long long BG_BUDGET = %dull;\n", bg.Budget)
 	fmt.Fprintf(&b, "constexpr unsigned long long BG_MAX_PAUSE_NS = %dull;\n\n", bg.MaxPause.Nanoseconds())
 	b.WriteString(backgroundPadSource())
-	b.WriteString(backgroundSource)
+	role := backgroundSource
+	if p.roleSource != "" {
+		role = p.roleSource
+	}
+	b.WriteString(role)
 	b.WriteString("\n")
 
 	b.WriteString(emitPhaseTableCXX("TRAIN", p.TrainPhases))
@@ -689,15 +698,23 @@ constexpr unsigned int ROLE_BACKGROUND = 4u;
 constexpr unsigned long long SPIN_LIMIT = 200000000ull;
 
 __device__ __forceinline__ unsigned int get_smid() {
+#if defined(EG_HOST_EMU)
+    return blockIdx.x;
+#else
     unsigned int r;
     asm volatile("mov.u32 %0, %%smid;" : "=r"(r));
     return r;
+#endif
 }
 
 __device__ __forceinline__ int load_acquire_gpu_s32(const int* addr) {
+#if defined(EG_HOST_EMU)
+    return __atomic_load_n(addr, __ATOMIC_ACQUIRE);
+#else
     int v;
     asm volatile("ld.acquire.gpu.global.s32 %0, [%1];" : "=r"(v) : "l"(addr) : "memory");
     return v;
+#endif
 }
 
 __device__ __forceinline__ unsigned short encode_bf16_rne(float x) {
@@ -753,7 +770,7 @@ __device__ __forceinline__ bool wait_phase_slot(
             atomicCAS(abort_code, 0u, 1u);
             return false;
         }
-        asm volatile("nanosleep.u32 64;");
+        __nanosleep(64);
     }
     return true;
 }
@@ -904,6 +921,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     unsigned char* frame_rgb,
     unsigned int* counters,
     int* phase_done,
+    unsigned int* yield_acks,
     unsigned int n_weights,
     unsigned int n_data,
     unsigned int n_prompt
@@ -920,6 +938,11 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     __syncthreads();
 
     const unsigned int role = role_for_cta(blockIdx.x, gridDim.x);
+    // A foreground CTA never pauses: its ack says so from the start.
+    unsigned int* const yield_ack = yield_acks != nullptr ? yield_acks + blockIdx.x : nullptr;
+    if (yield_ack != nullptr && role != ROLE_BACKGROUND && threadIdx.x == 0u) {
+        cudamega_store_release_ack(yield_ack, CUDAMEGA_YIELD_LEAVE);
+    }
     unsigned int* const train_ticket     = counters + 0;
     unsigned int* const serve_ticket     = counters + 1;
     unsigned int* const sim_ticket       = counters + 2;
@@ -932,6 +955,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     unsigned int* const background_blocks = counters + 9;
     unsigned int* const foreground_done  = counters + 10;
     unsigned int* const background_sum   = counters + 11;
+    unsigned int* const leave_word       = counters + 12;
 
     int* const train_done = phase_done;
     int* const serve_done = train_done + (TRAIN_STEPS * TRAIN_NUM_PHASES);
@@ -1134,7 +1158,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
         }
     } else if (role == ROLE_BACKGROUND) {
         float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code, nullptr,
+        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, leave_word, abort_code, yield_ack,
                                  BG_BUDGET, BG_ITERS, BG_MAX_PAUSE_NS, acc, &s_stop);
         // ptxas deletes an mma whose result nothing reads.
         if (threadIdx.x == 0u) atomicAdd(background_sum, (unsigned int)acc[0]);
@@ -1232,7 +1256,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
         }
     }
     if (BACKGROUND_SMS != 0u && role != ROLE_BACKGROUND) {
-        cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), yield_word);
+        cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), leave_word);
     }
     (void)s_smid;
 }
@@ -1243,6 +1267,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
 // LaunchPartitionedProgram compiles [PartitionedProgram.KernelSource] for target
 // ("sm_90", "sm_90a", "sm_100a", or "sm_121a") via nvrtcx, launches ONE persistent
 // kernel on dev and stream, and returns the resulting [PartitionedRunReceipt].
+// It is [StartPartitionedProgram] followed by [PartitionedLaunch.Wait].
 func LaunchPartitionedProgram(
 	ctx context.Context,
 	dev *cuda.Device,
@@ -1253,6 +1278,46 @@ func LaunchPartitionedProgram(
 	dataTokens []int32,
 	promptTokens []int32,
 ) (*PartitionedRunReceipt, error) {
+	l, err := StartPartitionedProgram(ctx, dev, stream, target, prog, initWeights, dataTokens, promptTokens)
+	if err != nil {
+		return nil, err
+	}
+	return l.Wait(ctx)
+}
+
+// A PartitionedLaunch is a running launch of a [PartitionedProgram]. Its
+// Pause, Resume and Leave reach the background role through a [Yield];
+// the foreground roles run on regardless. Wait ends it.
+type PartitionedLaunch struct {
+	prog   *PartitionedProgram
+	stream *cuda.Stream
+	yield  *Yield
+	frees  []func() error
+
+	counters, checksums cudamem.Slice[uint32]
+	served              cudamem.Slice[int32]
+	lossHist, weights   cudamem.Slice[float32]
+	bf16                cudamem.Slice[uint16]
+	frameRGB            cudamem.Slice[byte]
+
+	done    bool
+	receipt *PartitionedRunReceipt
+	err     error
+}
+
+// StartPartitionedProgram compiles and launches prog as
+// [LaunchPartitionedProgram] does, but returns once the kernel is
+// launched.
+func StartPartitionedProgram(
+	ctx context.Context,
+	dev *cuda.Device,
+	stream *cuda.Stream,
+	target string,
+	prog *PartitionedProgram,
+	initWeights []float32,
+	dataTokens []int32,
+	promptTokens []int32,
+) (_ *PartitionedLaunch, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1292,6 +1357,16 @@ func LaunchPartitionedProgram(
 		return nil, err
 	}
 
+	var frees []func() error
+	defer func() {
+		if err == nil {
+			return
+		}
+		for i := len(frees) - 1; i >= 0; i-- {
+			_ = frees[i]()
+		}
+	}()
+
 	cm, err := compilePartitionedKernel(ctx, source, target)
 	if err != nil {
 		return nil, err
@@ -1304,9 +1379,8 @@ func LaunchPartitionedProgram(
 		}
 		return nil, fmt.Errorf("cudamega: load partitioned module: %w", err)
 	}
-	defer func() {
-		_ = mod.Close()
-	}()
+
+	frees = append(frees, mod.Close)
 	kernel, err := mod.Function(entry)
 	if err != nil {
 		return nil, fmt.Errorf("cudamega: resolve kernel %q: %w", entry, err)
@@ -1315,13 +1389,6 @@ func LaunchPartitionedProgram(
 	nWeights := len(initWeights)
 	nData := len(dataTokens)
 	nPrompt := len(promptTokens)
-
-	var frees []func() error
-	defer func() {
-		for i := len(frees) - 1; i >= 0; i-- {
-			_ = frees[i]()
-		}
-	}()
 
 	dWeights, err := cudamem.Alloc[float32](dev, nWeights)
 	if err != nil {
@@ -1460,6 +1527,13 @@ func LaunchPartitionedProgram(
 		gridCTAs = 4
 	}
 
+	yield, err := NewYield(dev, dCounters.Ptr()+8*4, int(gridCTAs))
+	if err != nil {
+		return nil, err
+	}
+	frees = append(frees, yield.Close)
+	pAcks := yield.Acks()
+
 	pW32 := dWeights.Ptr()
 	pM := dM.Ptr()
 	pV := dV.Ptr()
@@ -1491,6 +1565,7 @@ func LaunchPartitionedProgram(
 		unsafe.Pointer(&pFrameRGB),
 		unsafe.Pointer(&pCounters),
 		unsafe.Pointer(&pPhaseDone),
+		unsafe.Pointer(&pAcks),
 		unsafe.Pointer(&uWeights),
 		unsafe.Pointer(&uData),
 		unsafe.Pointer(&uPrompt),
@@ -1508,12 +1583,72 @@ func LaunchPartitionedProgram(
 	if err != nil {
 		return nil, fmt.Errorf("cudamega: launch persistent partitioned kernel: %w", err)
 	}
-	if err := stream.Synchronize(ctx); err != nil {
-		return nil, fmt.Errorf("cudamega: synchronize persistent partitioned kernel: %w", err)
-	}
+	return &PartitionedLaunch{
+		prog:      prog,
+		stream:    stream,
+		yield:     yield,
+		frees:     frees,
+		counters:  dCounters,
+		checksums: dFrameChecksums,
+		served:    dServedTokens,
+		lossHist:  dLossHist,
+		weights:   dWeights,
+		bf16:      dBF16,
+		frameRGB:  dFrameRGB,
+	}, nil
+}
 
+// Yield returns the launch's [Yield], whose word asks the background role
+// to pause, resume or leave.
+func (l *PartitionedLaunch) Yield() *Yield { return l.yield }
+
+// Pause pauses the background role at its CTAs' next block boundaries and
+// waits until every one has paused or left. See [Yield.Pause].
+func (l *PartitionedLaunch) Pause(ctx context.Context) error { return l.yield.Pause(ctx) }
+
+// Resume lets the paused background role continue. See [Yield.Resume].
+func (l *PartitionedLaunch) Resume(ctx context.Context) error { return l.yield.Resume(ctx) }
+
+// Leave asks the background role to leave before the foreground roles
+// finish. See [Yield.Leave].
+func (l *PartitionedLaunch) Leave(ctx context.Context) error { return l.yield.Leave(ctx) }
+
+// Wait waits until the launch ends, or ctx is done, and returns its
+// receipt. If ctx is done first, the kernel may still be running and
+// holds every buffer, so nothing is freed and Wait may be called again;
+// a background role that is paused must be resumed, or asked to leave,
+// for the launch to end. Once the launch has ended, Wait frees its
+// buffers and later calls return the same result.
+func (l *PartitionedLaunch) Wait(ctx context.Context) (*PartitionedRunReceipt, error) {
+	if l.done {
+		return l.receipt, l.err
+	}
+	if err := l.stream.Synchronize(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("cudamega: wait for persistent partitioned kernel: %w", err)
+		}
+		l.finish(nil, fmt.Errorf("cudamega: synchronize persistent partitioned kernel: %w", err))
+		return l.receipt, l.err
+	}
+	l.finish(l.read())
+	return l.receipt, l.err
+}
+
+func (l *PartitionedLaunch) finish(r *PartitionedRunReceipt, err error) {
+	for i := len(l.frees) - 1; i >= 0; i-- {
+		err = errors.Join(err, l.frees[i]())
+	}
+	if err != nil {
+		r = nil
+	}
+	l.done, l.receipt, l.err, l.frees = true, r, err, nil
+}
+
+func (l *PartitionedLaunch) read() (*PartitionedRunReceipt, error) {
+	prog := l.prog
+	nWeights := l.weights.Len()
 	counters := make([]uint32, 16)
-	if err := dCounters.CopyToHost(counters); err != nil {
+	if err := l.counters.CopyToHost(counters); err != nil {
 		return nil, err
 	}
 	if counters[7] != 0 {
@@ -1521,27 +1656,27 @@ func LaunchPartitionedProgram(
 	}
 
 	lossHist := make([]float32, prog.TrainSteps)
-	if err := dLossHist.CopyToHost(lossHist); err != nil {
+	if err := l.lossHist.CopyToHost(lossHist); err != nil {
 		return nil, err
 	}
 	updatedWeights := make([]float32, nWeights)
-	if err := dWeights.CopyToHost(updatedWeights); err != nil {
+	if err := l.weights.CopyToHost(updatedWeights); err != nil {
 		return nil, err
 	}
 	workingBF16 := make([]uint16, nWeights)
-	if err := dBF16.CopyToHost(workingBF16); err != nil {
+	if err := l.bf16.CopyToHost(workingBF16); err != nil {
 		return nil, err
 	}
 	servedTokens := make([]int32, prog.ServeTokens)
-	if err := dServedTokens.CopyToHost(servedTokens); err != nil {
+	if err := l.served.CopyToHost(servedTokens); err != nil {
 		return nil, err
 	}
 	frameChecksums := make([]uint32, prog.SimFrames)
-	if err := dFrameChecksums.CopyToHost(frameChecksums); err != nil {
+	if err := l.checksums.CopyToHost(frameChecksums); err != nil {
 		return nil, err
 	}
 	frameRGB := make([]byte, partitionFrameBytes)
-	if err := dFrameRGB.CopyToHost(frameRGB); err != nil {
+	if err := l.frameRGB.CopyToHost(frameRGB); err != nil {
 		return nil, err
 	}
 

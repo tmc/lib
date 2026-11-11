@@ -81,7 +81,7 @@ __global__ void bg_epoch(const unsigned int* pad, unsigned int* progress, unsign
         return;
     }
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(pad, progress, yield, abort, acks + (blockIdx.x - 1u), budget, 8u, 2000000000ull, acc, stop);
+    cudamega_background_role(pad, progress, yield, nullptr, abort, acks + (blockIdx.x - 1u), budget, 8u, 2000000000ull, acc, stop);
     const unsigned int t = (blockIdx.x - 1u) * blockDim.x + threadIdx.x;
     for (int i = 0; i < 4; ++i) out[4 * t + i] = acc[i];
 }
@@ -90,7 +90,7 @@ __global__ void bg_acked(const unsigned int* pad, unsigned int* progress, unsign
                          unsigned int* acks, unsigned long long budget, unsigned long long max_pause_ns) {
     CUDAHOSTEMU_SHARED(unsigned int, stop, [1]);
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(pad, progress, yield, abort, acks + blockIdx.x, budget, 8u, max_pause_ns, acc, stop);
+    cudamega_background_role(pad, progress, yield, nullptr, abort, acks + blockIdx.x, budget, 8u, max_pause_ns, acc, stop);
 }
 `
 

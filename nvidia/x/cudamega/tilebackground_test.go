@@ -184,11 +184,11 @@ func TestDeviceWiring(t *testing.T) {
 }
 
 func TestLookupBlockTime(t *testing.T) {
-	const kernel = "b52f746ba40055d5"
+	const kernel = "05bc7728ba2541a2"
 	key := cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024}
 	b, err := cudamega.LookupBlockTime(key)
-	if err != nil || b.Time != 12216*time.Nanosecond {
-		t.Errorf("LookupBlockTime(%v) = %+v, %v; want the GB10 sweep's 12.216µs", key, b, err)
+	if err != nil || b.Time != 12928*time.Nanosecond {
+		t.Errorf("LookupBlockTime(%v) = %+v, %v; want the GB10 sweep's 12.928µs", key, b, err)
 	}
 	if got := (cudamega.BackgroundTile{Iters: 1024}).BlockKey("sm_121", 48); got != key {
 		t.Errorf("BlockKey of the compute-only tile = %+v, want %+v", got, key)

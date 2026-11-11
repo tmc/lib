@@ -647,6 +647,7 @@ func (p *PartitionedProgram) GINKernelSource(spec GINCollectiveSpec) (source str
     unsigned char* frame_rgb,
     unsigned int* counters,
     int* phase_done,
+    unsigned int* yield_acks,
     unsigned int n_weights,
     unsigned int n_data,
     unsigned int n_prompt,
@@ -666,6 +667,7 @@ func (p *PartitionedProgram) GINKernelSource(spec GINCollectiveSpec) (source str
     unsigned char* frame_rgb,
     unsigned int* counters,
     int* phase_done,
+    unsigned int* yield_acks,
     unsigned int n_weights,
     unsigned int n_data,
     unsigned int n_prompt,
@@ -1346,6 +1348,7 @@ func (l *ginLaunch) run(
 	pFrameRGB := dFrameRGB.Ptr()
 	pCounters := dCounters.Ptr()
 	pPhaseDone := dPhaseDone.Ptr()
+	var pNoAcks driver.DevicePtr // no yield acks: this launch has no handle to pause it
 	uWeights := uint32(nWeights)
 	uData := uint32(nData)
 	uPrompt := uint32(nPrompt)
@@ -1365,6 +1368,7 @@ func (l *ginLaunch) run(
 		unsafe.Pointer(&pFrameRGB),
 		unsafe.Pointer(&pCounters),
 		unsafe.Pointer(&pPhaseDone),
+		unsafe.Pointer(&pNoAcks),
 		unsafe.Pointer(&uWeights),
 		unsafe.Pointer(&uData),
 		unsafe.Pointer(&uPrompt),

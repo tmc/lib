@@ -50,20 +50,22 @@ type BlockTime struct {
 // budgets of 256 and 512 blocks. Each run measures CUDAMEGA_BG_ITERS and
 // twice as many.
 var blockTimes = []BlockTime{
-	// GB10, 2026-11-11, sweep of CUDAMEGA_BG_ITERS 64 to 16384.
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 64}, 1305 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 128}, 2015 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 256}, 3466 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 512}, 6398 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 1024}, 12216 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 2048}, 23837 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 4096}, 47068 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 8192}, 93590 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 16384}, 186612 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 32768}, 372619 * time.Nanosecond},
-	// GB10, 2026-11-11, CUDAMEGA_BG_ITERS 25600, for the co-run's long arm.
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 25600}, 288354 * time.Nanosecond},
-	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 51200}, 581867 * time.Nanosecond},
+	// GB10, 2026-11-11, one session of CUDAMEGA_BG_ITERS 64, 256, 1024, 4096,
+	// 16384 and 25600 at an SM clock of 2411 MHz. An earlier sweep of the
+	// previous source read about 6% lower; run back to back, the two sources
+	// agree, so the difference is the device's state, not the source.
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 64}, 1402 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 128}, 2173 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 256}, 3705 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 512}, 6776 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 1024}, 12928 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 2048}, 25218 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 4096}, 49797 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 8192}, 98950 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 16384}, 197255 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 32768}, 394546 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 25600}, 308205 * time.Nanosecond},
+	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 51200}, 615969 * time.Nanosecond},
 	// GB10, 2026-11-11, traffic sweep: the sleep tile only. The l2 tile
 	// failed its own control, and the dram tiles are held unreviewed.
 	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Traffic: TrafficSleep, SleepNs: 12000}, 12805 * time.Nanosecond},
@@ -71,7 +73,7 @@ var blockTimes = []BlockTime{
 
 // gb10Tile is the digest of the tile source the GB10 sweep of 2026-11-11
 // measured.
-const gb10Tile = "b52f746ba40055d5"
+const gb10Tile = "05bc7728ba2541a2"
 
 // gb10TrafficTile is the digest of the traffic tile source the GB10
 // traffic sweep of 2026-11-11 measured.

@@ -100,7 +100,7 @@ extern "C" __global__ void bg_pause_latency(unsigned int* words, unsigned int* a
         return;
     }
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(cudamega_bg_pad, progress, yield, abort, acks + blockIdx.x, 1ull << 40, iters,
+    cudamega_background_role(cudamega_bg_pad, progress, yield, nullptr, abort, acks + blockIdx.x, 1ull << 40, iters,
                              max_pause_ns, acc, &stop);
     if (threadIdx.x == 0u) atomicAdd(words + 3, (unsigned int)acc[0]);
 }

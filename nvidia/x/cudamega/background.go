@@ -92,25 +92,43 @@ func (t BackgroundTile) BlockFLOPs(threads uint32) int64 {
 // background role. The partitioned kernel and [EmitWorkStealDispatchSource]
 // both include it; the guard lets one translation unit include both.
 //
+// The pause seam is three calls, for a foreground on the device; a
+// [Yield] is the same seam for the host. None of them decides when to
+// pause.
+//
+//	cudamega_pause(yield)        moves the epoch to a pause, after a fence,
+//	                             and returns the new word w
+//	cudamega_wait_acks(acks, n, w, abort, spins)
+//	                             waits for n ack words to hold w or the
+//	                             leave bit and returns 0, the abort cause,
+//	                             or CUDAMEGA_ACK_TIMEOUT after spins polls
+//	cudamega_resume(yield)       moves the epoch on again
+//
+// One side writes a yield word: device code with these calls, or a host
+// [Yield], whose writes replace the word. A device foreground that must
+// end the role beside a host Yield sets a separate leave word instead.
+//
 //	cudamega_load_acquire_yield(yield)  reads the yield word
 //	cudamega_yield_running(w)           reports whether w lets blocks start
 //	cudamega_yield_paused(w)            reports whether w asks for a pause
 //	cudamega_raise_yield(yield)         sets the leave bit, after a fence
-//	cudamega_pause(yield), cudamega_resume(yield)
-//	    move the epoch on, after a fence, and return the new word;
-//	    one foreground thread at a time may call them
-//	cudamega_wait_acks(acks, n, w, abort, spins)
-//	    waits for n ack words to hold w or the leave bit and returns 0,
-//	    the abort cause, or CUDAMEGA_ACK_TIMEOUT after spins polls
-//	cudamega_foreground_exit(done, n, yield)
-//	    counts a foreground CTA out; the n-th sets the leave bit
-//	cudamega_background_role(pad, progress, yield, abort, ack, budget,
-//	                         iters, max_pause_ns, acc, stop)
+//	cudamega_foreground_exit(done, n, word)
+//	    counts a foreground CTA out; the n-th sets the leave bit of word,
+//	    a yield or leave word
+//	cudamega_background_role(pad, progress, yield, leave, abort, ack,
+//	                         budget, iters, max_pause_ns, acc, stop)
 //	    runs the role in the calling CTA and returns the abort cause it
-//	    stopped for, or zero: a yield is not a cause. ack is the CTA's
-//	    ack word, or null. stop is one word of the CTA's shared memory.
-//	    The caller must read acc, or ptxas deletes the mma.sync whose
-//	    results nothing uses.
+//	    stopped for, or zero: a yield is not a cause. leave, if not null,
+//	    is a word that ends the role when nonzero. ack is the CTA's ack
+//	    word, or null. stop is one word of the CTA's shared memory. The
+//	    caller must read acc, or ptxas deletes the mma.sync whose results
+//	    nothing uses.
+//
+// The role reads the yield word with ld.acquire, but the foreground
+// publishes nothing that the role reads after it, so the acquire orders
+// no data today and no test can catch its removal: a plain load passed
+// TestNativeBackgroundPauseLatency on GB10. It is there for a resume that
+// carries work.
 const backgroundSource = `
 #ifndef CUDAMEGA_BACKGROUND_DEFINED
 #define CUDAMEGA_BACKGROUND_DEFINED
@@ -241,7 +259,16 @@ __device__ __forceinline__ void cudamega_bg_mma_bf16(float d[4], const unsigned 
 // CUDAMEGA_BG_YIELDED to leave, an abort cause, or 0 to run the next block,
 // once w, or a later word, lets blocks start.
 #define CUDAMEGA_BG_YIELDED 0xffffffffu
-__device__ unsigned int cudamega_background_epoch(unsigned int w, const unsigned int* yield, unsigned int* abort,
+
+// cudamega_leave_bit returns CUDAMEGA_YIELD_LEAVE if leave is set, a word
+// that only the device writes, so that a host writing the yield word
+// cannot overwrite it.
+__device__ __forceinline__ unsigned int cudamega_leave_bit(const unsigned int* leave) {
+    return leave != nullptr && cudamega_load_relaxed_ack(leave) != 0u ? CUDAMEGA_YIELD_LEAVE : 0u;
+}
+
+__device__ unsigned int cudamega_background_epoch(unsigned int w, const unsigned int* yield,
+                                                  const unsigned int* leave, unsigned int* abort,
                                                   unsigned int* ack, unsigned long long max_pause_ns,
                                                   unsigned int* acked) {
     if ((w & CUDAMEGA_YIELD_LEAVE) != 0u) {
@@ -261,7 +288,7 @@ __device__ unsigned int cudamega_background_epoch(unsigned int w, const unsigned
         if (c != 0u) {
             return c;
         }
-        w = cudamega_load_acquire_yield(yield);
+        w = cudamega_load_acquire_yield(yield) | cudamega_leave_bit(leave);
         if ((w & CUDAMEGA_YIELD_LEAVE) != 0u) {
             return CUDAMEGA_BG_YIELDED;
         }
@@ -282,6 +309,7 @@ __device__ unsigned int cudamega_background_role(
     const unsigned int* __restrict__ pad,
     unsigned int* progress,
     const unsigned int* yield,
+    const unsigned int* leave,
     unsigned int* abort,
     unsigned int* ack,
     unsigned long long budget,
@@ -301,9 +329,9 @@ __device__ unsigned int cudamega_background_role(
         if (threadIdx.x == 0u) {
             unsigned int c = atomicAdd(abort, 0u);
             if (c == 0u) {
-                const unsigned int w = cudamega_load_acquire_yield(yield);
+                const unsigned int w = cudamega_load_acquire_yield(yield) | cudamega_leave_bit(leave);
                 if (w != acked || (w & CUDAMEGA_YIELD_LEAVE) != 0u) {
-                    c = cudamega_background_epoch(w, yield, abort, ack, max_pause_ns, &acked);
+                    c = cudamega_background_epoch(w, yield, leave, abort, ack, max_pause_ns, &acked);
                 }
             }
             *stop = c;
@@ -370,7 +398,7 @@ extern "C" __global__ void cudamega_background_tile(unsigned int* words, unsigne
     __shared__ unsigned int stop;
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     unsigned int* const ack = acks != nullptr ? acks + blockIdx.x : nullptr;
-    cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, ack, budget, iters, max_pause_ns,
+    cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, nullptr, words + 2, ack, budget, iters, max_pause_ns,
                              acc, &stop);
     if (threadIdx.x == 0u) atomicAdd(words + 3, (unsigned int)acc[0]);
 }

@@ -202,7 +202,7 @@ extern "C" __global__ void cudamega_background_traffic_tile(
     }
 
     for (unsigned long long blocks = 0ull; blocks < budget; ++blocks) {
-        if (cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, ack, 1ull, iters, max_pause_ns,
+        if (cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, nullptr, words + 2, ack, 1ull, iters, max_pause_ns,
                                      acc, &stop) != 0u ||
             stop == YIELDED) {
             break;

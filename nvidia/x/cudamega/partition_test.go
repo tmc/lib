@@ -288,7 +288,7 @@ func TestPartitionSimulateCPUAndKernelSource(t *testing.T) {
 		"cudamega_partitioned_tri_worker",
 		"%%smid",
 		"ld.acquire.gpu.global.s32",
-		"nanosleep.u32",
+		"__nanosleep(",
 		"__threadfence()",
 		"atomicAdd",
 		"encode_bf16_rne",
