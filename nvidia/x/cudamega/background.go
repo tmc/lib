@@ -155,3 +155,30 @@ func backgroundPadSource() string {
 	}
 	return fmt.Sprintf("__device__ const unsigned int cudamega_bg_pad[%d] = {%s};\n", BackgroundPadWords, strings.Join(words, ", "))
 }
+
+// BackgroundKernelEntry is the entry point of [BackgroundKernelSource].
+const BackgroundKernelEntry = "cudamega_background_tile"
+
+// BackgroundKernelSource returns CUDA source for running [RoleBackground]
+// as a kernel of its own, such as on a green context beside a foreground
+// that runs elsewhere:
+//
+//	extern "C" __global__ void cudamega_background_tile(
+//	    unsigned int* words, unsigned long long budget, unsigned int iters)
+//
+// Every CTA runs the role on a pad of BF16 ones for up to budget blocks of
+// iters mma.sync per warp. words holds four words: progress (blocks run,
+// over all CTAs), yield, abort, and a sum of the CTAs' thread-0
+// accumulators, which keeps the mma.sync from being compiled away.
+func BackgroundKernelSource() string {
+	return backgroundPadSource() + backgroundSource + backgroundKernel
+}
+
+const backgroundKernel = `
+extern "C" __global__ void cudamega_background_tile(unsigned int* words, unsigned long long budget, unsigned int iters) {
+    __shared__ unsigned int stop;
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    cudamega_background_role(cudamega_bg_pad, words + 0, words + 1, words + 2, budget, iters, acc, &stop);
+    if (threadIdx.x == 0u) atomicAdd(words + 3, (unsigned int)acc[0]);
+}
+`

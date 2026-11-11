@@ -249,3 +249,28 @@ func leF32(b []byte) []float32 {
 	}
 	return f
 }
+
+// TestBackgroundKernelHostEmu runs [BackgroundKernelSource] under
+// cudahostemu: two CTAs, a budget of 3 blocks of 8 iterations, with no
+// yield and then with the yield word set before launch.
+func TestBackgroundKernelHostEmu(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skipf("host C++ compiler unavailable: %v", err)
+	}
+	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+		Source: BackgroundKernelSource(),
+		Launch: "eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", words, 3ull, 8u);\n" +
+			"    eg_emu_launch(dim3(2), dim3(64), 0, " + BackgroundKernelEntry + ", &words[4], 3ull, 8u)",
+		Buffers: []cudahostemu.Buffer{{Name: "words", CType: "unsigned int", Data: u32le(0, 0, 0, 0, 0, 1, 0, 0)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := leU32(res["words"])
+	if w[0] != 6 || w[3] != 2*16*8*3 {
+		t.Errorf("words %v: want progress 6 and accumulator sum %d", w[:4], 2*16*8*3)
+	}
+	if w[4] != 0 || w[7] != 0 {
+		t.Errorf("yield before launch: words %v, want no blocks run", w[4:])
+	}
+}

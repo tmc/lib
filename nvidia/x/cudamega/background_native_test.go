@@ -16,17 +16,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 )
 
-const bgTimeKernel = `
-extern "C" __global__ void bg_time(const unsigned int* pad, unsigned int* progress, const unsigned int* yield,
-                                   unsigned int* abort, unsigned long long budget, unsigned int iters,
-                                   unsigned int* sink) {
-    __shared__ unsigned int stop;
-    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    cudamega_background_role(pad, progress, yield, abort, budget, iters, acc, &stop);
-    if (threadIdx.x == 0u) atomicAdd(sink, (unsigned int)acc[0]);
-}
-`
-
 // TestNativeBackgroundBlockTime times the background role's block on a
 // device: one CTA of 128 threads per SM, budgets of 256 and 512 blocks,
 // the per-block time taken from the difference so that launch cost
@@ -80,7 +69,7 @@ func TestNativeBackgroundBlockTime(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cm, err := compilePartitionedKernel(ctx, backgroundSource+bgTimeKernel, target)
+	cm, err := compilePartitionedKernel(ctx, BackgroundKernelSource(), target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,23 +78,11 @@ func TestNativeBackgroundBlockTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mod.Close()
-	kernel, err := mod.Function("bg_time")
+	kernel, err := mod.Function(BackgroundKernelEntry)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pad := make([]uint32, BackgroundPadWords)
-	for i := range pad {
-		pad[i] = 0x3f803f80
-	}
-	dPad, err := cudamem.Alloc[uint32](dev, len(pad))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer dPad.Free()
-	if err := dPad.CopyFromHost(pad); err != nil {
-		t.Fatal(err)
-	}
 	// words: progress, yield, abort, sink
 	dWords, err := cudamem.Alloc[uint32](dev, 4)
 	if err != nil {
@@ -124,12 +101,8 @@ func TestNativeBackgroundBlockTime(t *testing.T) {
 		if err := dWords.CopyFromHost(make([]uint32, 4)); err != nil {
 			t.Fatal(err)
 		}
-		pPad, pWords := dPad.Ptr(), dWords.Ptr()
-		pProgress, pYield, pAbort, pSink := pWords, pWords+4, pWords+8, pWords+12
-		args := []unsafe.Pointer{
-			unsafe.Pointer(&pPad), unsafe.Pointer(&pProgress), unsafe.Pointer(&pYield),
-			unsafe.Pointer(&pAbort), unsafe.Pointer(&budget), unsafe.Pointer(&iters), unsafe.Pointer(&pSink),
-		}
+		pWords := dWords.Ptr()
+		args := []unsafe.Pointer{unsafe.Pointer(&pWords), unsafe.Pointer(&budget), unsafe.Pointer(&iters)}
 		d, err := timer.Measure(func() error {
 			return stream.WithHandle(func(s driver.Stream) error {
 				return kernel.Launch([3]uint32{uint32(sms), 1, 1}, [3]uint32{128, 1, 1}, 0, s, args)
