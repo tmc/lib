@@ -198,7 +198,7 @@ var cudaSitesA = map[string]site{
 		"cudabatch/zos_test.go, which checks the text (grep of all .go files, repo-wide)"},
 	"nvidia/x/cudablock/topk_bf16_source.go": {n: 1, units: []string{"cudablock/topkbf16"}},
 	"nvidia/x/cudablock/topk_source.go":      {n: 1, units: []string{"cudablock/topk"}},
-	"nvidia/x/cudablock/topk_timing_source.go": {n: 1, skip: "test-only fixture: topkParallelSource is an unqualified timing candidate " +
+	"nvidia/x/cudablock/topk_timing_source.go": {n: 1, skip: "test-only: fixture: topkParallelSource is an unqualified timing candidate " +
 		"compiled only by topk_timing_native_test.go, topk_timing_source_test.go and topk_bf16_native_test.go"},
 	"nvidia/x/cudakvrot/fused_index_store.go": {n: 1, skip: "not built by any non-test code path: CompileFusedIndexKVStore is called " +
 		"only by cudakvrot/fused_index_store_test.go (grep of all .go files, repo-wide)"},
@@ -401,12 +401,12 @@ var cudaSitesB = map[string]site{
 		"cudafuse/wiring-gate", "cudafuse/wiring-gate-fastmath", "cudafuse/wiring-residual",
 		"cudafuse/wiring-rescale", "cudafuse/wiring-layered",
 	}},
-	"nvidia/x/cudafuse/indexed_lazy.go": {n: 1, skip: "user-supplied kernels: FuseLazy/compileIndexedLazyRegion emit whatever lazy graph the caller builds; " +
+	"nvidia/x/cudafuse/indexed_lazy.go": {n: 1, skip: "user-supplied: FuseLazy/compileIndexedLazyRegion emit whatever lazy graph the caller builds; " +
 		"the only run-time compile is MaterializedPlan.Execute/ExecuteEager (execution.go:682) on caller graphs, and the one non-test caller of FuseLazy, " +
 		"egraph indexed_fusion.go via ExtractFusionRegions, returns text without compiling it (grep FuseLazy, CompileDeferredGraph, Execute outside _test.go)"},
-	"nvidia/x/cudafuse/boundary_source.go": {n: 2, skip: "unreachable: compileSumKernel/compileScanKernel run only inside MaterializedPlan.Execute/ExecuteEager " +
+	"nvidia/x/cudafuse/boundary_source.go": {n: 2, gap: "compileSumKernel/compileScanKernel run only inside MaterializedPlan.Execute/ExecuteEager " +
 		"(execution_plan.go executionStep.source), which needs a *cuda.Stream; needs a device-free exported hook returning a plan's step sources"},
-	"nvidia/x/cudafuse/filter_source.go": {n: 2, skip: "unreachable: compileFilterCount/compileFilterScatter run only inside MaterializedPlan.Execute " +
+	"nvidia/x/cudafuse/filter_source.go": {n: 2, gap: "compileFilterCount/compileFilterScatter run only inside MaterializedPlan.Execute " +
 		"(filter_execution.go:147,210), which needs a *cuda.Stream and the device-computed selected count; needs a device-free exported hook returning the filter step sources"},
 	"nvidia/x/cudafuse/mhc_pre_post.go": {n: 2, skip: "not built by any non-test code path: MHCPrePostFusedSource only returns text; " +
 		"its sole caller is mhc_pre_post_test.go, which checks the text without compiling it (grep MHCPrePostFusedSource across the repo)"},
@@ -1052,7 +1052,7 @@ var cudaSitesD = map[string]site{
 	"nvidia/x/cudalayer/iket_decoder.go":       {n: 1, units: []string{"cudalayer/iket-decoder"}},
 	"nvidia/x/cudalayer/layer.go":              {n: 4, units: []string{"cudalayer/decoder"}},
 	"nvidia/x/cudalayer/llama1b_megakernel.go": {n: 2, units: []string{"cudalayer/llama1b-bf16", "cudalayer/llama1b-fp8"}},
-	"nvidia/x/cudalayer/mlp_backward.go": {n: 3, skip: "unreachable: (*FusedMLP).backwardSource is unexported and its format string is inline, not a package const; " +
+	"nvidia/x/cudalayer/mlp_backward.go": {n: 3, skip: "not built by any non-test code path: (*FusedMLP).backwardSource is compiled only by BackwardBatch, which has no non-test caller (grep BackwardBatch)" +
 		"needs an exported BackwardSource(MLPBackwardOptions). Its only compiler, BackwardBatch, has no non-test caller (grep BackwardBatch)"},
 	"nvidia/x/cudamoe/engram.go": {n: 1, skip: "not built by any non-test code path: nothing compiles FusedEngramGateSource; " +
 		"its only caller is engram_test.go:142, which checks the text (grep FusedEngramGateSource, engram_gate_kernel)"},
@@ -1206,7 +1206,7 @@ var cudaSitesE = map[string]site{
 	}},
 	"nvidia/x/cudaquant/quant.go":                {n: 1, units: []string{"cudaquant/rmsnorm-q8-1"}},
 	"nvidia/x/cudaquant/swiglu_quant.go":         {n: 1, skip: "not built by any non-test code path: FusedSwiGLUPerTokenCastSource is called only from cudaquant/swiglu_quant_test.go (grep); llama-infer uses the CPU SwiGLUPerTokenQuantCPU"},
-	"nvidia/x/cudareduce/distill_source.go":      {n: 1, skip: "unreachable: cudareduce.CompileSparseTeacherArtifact compiles SparseTeacherSource against a trimmed cudablock header built by the unexported distillBlockHeader; needs an exported sparse-teacher header (or source with it inlined)"},
+	"nvidia/x/cudareduce/distill_source.go":      {n: 1, gap: "cudareduce.CompileSparseTeacherArtifact compiles SparseTeacherSource against a trimmed cudablock header built by the unexported distillBlockHeader; needs an exported sparse-teacher header (or source with it inlined)"},
 	"nvidia/x/cudareduce/header.go":              {n: 4, units: []string{"cudareduce/reducer"}},
 	"nvidia/x/cudaroofline/streamread/kernel.go": {n: 1, units: []string{"streamread/stream"}},
 	"nvidia/x/cudasample/sample.go":              {n: 1, units: []string{"cudasample/argmax"}},
@@ -1236,25 +1236,25 @@ func cudaUnitsF() []unit {
 // package-qualified and in-package.
 var cudaSitesF = map[string]site{
 	"nvidia/x/cudacheck/differential.go":   {n: 1, skip: "not built by any non-test code path: eval_graph_kernel is synthesized from the caller's cudair.Graph by unexported synthesizeGraphKernel, reached only via cudacheck.Compare; no non-test file in the repo imports nvidia/x/cudacheck (only cudacheck *_test.go)"},
-	"nvidia/x/cudacluster/fixture.go":      {n: 2, skip: "test-only fixture: ReductionFixture (dsmem_reduce) and unexported cooperativeReductionFixture (oracle) have no non-test callers; nvidia/x/cudacluster is imported by no non-test file, callers are cudacluster native_test.go, cluster_test.go, fixture_liveness_test.go"},
-	"nvidia/x/cudacmp/family.go":           {n: 1, skip: "__global__ appears only in a Go comment describing name stripping; not compiled"},
-	"nvidia/x/cudacompilecheck/check.go":   {n: 2, skip: "user-supplied kernels: one __global__ is in a doc comment, the other is the Fprintf template that wraps caller-provided TU.Probes; tooling compiles whatever it is given (cmd/cudacompilecheck takes .cu files from argv)"},
+	"nvidia/x/cudacluster/fixture.go":      {n: 2, skip: "test-only: fixture: ReductionFixture (dsmem_reduce) and unexported cooperativeReductionFixture (oracle) have no non-test callers; nvidia/x/cudacluster is imported by no non-test file, callers are cudacluster native_test.go, cluster_test.go, fixture_liveness_test.go"},
+	"nvidia/x/cudacmp/family.go":           {n: 1, skip: "not a kernel: __global__ appears only in a Go comment describing name stripping; not compiled"},
+	"nvidia/x/cudacompilecheck/check.go":   {n: 2, skip: "user-supplied: one __global__ is in a doc comment, the other is the Fprintf template that wraps caller-provided TU.Probes; tooling compiles whatever it is given (cmd/cudacompilecheck takes .cu files from argv)"},
 	"nvidia/x/cudadiagdemo/native.go":      {n: 1, units: []string{"cudadiagdemo/transform"}},
-	"nvidia/x/cudagroup/fixture.go":        {n: 1, skip: "test-only fixture: GenerateReductionFixture/GenerateReductionFixtureForTarget are called only by GenerateReductionFixtureWithCapability (capability.go), and none of the three has a non-test caller (cudareg/cudatmem import cudagroup only for Group/WarpGroup types); callers are cudagroup *_test.go"},
-	"nvidia/x/cudahostemu/clc.go":          {n: 2, skip: "emulator/host-only: __global__ appears in a regexp (reCLCGlobalKernel) and an error string; cudahostemu runs user source on the host CPU"},
-	"nvidia/x/cudahostemu/condgraph.go":    {n: 2, skip: "emulator/host-only: __global__ appears in a struct field comment and a regexp (reCondGraphKernel); not compiled"},
-	"nvidia/x/cudahostemu/hazard.go":       {n: 4, skip: "emulator/host-only: __global__ appears in doc/field comments, a regexp (reGlobalKernel) and an error string; not compiled"},
-	"nvidia/x/cudahostemu/pdl.go":          {n: 2, skip: "emulator/host-only: __global__ appears in a struct field comment and a regexp (rePDLKernel); not compiled"},
-	"nvidia/x/cudalayout/fixture.go":       {n: 1, skip: "test-only fixture: FixtureSource/FixtureSourceForTarget (layout_copy) have no non-test callers; the many non-test importers of cudalayout use only layout types (Layout, Tile, Partition, ...), callers are cudalayout *_test.go"},
-	"nvidia/x/cudalineinfo/unit.go":        {n: 1, skip: "__global__ appears only in a Go doc comment about symbol matching; not compiled"},
-	"nvidia/x/cudareg/register.go":         {n: 2, skip: "test-only fixture: GenerateFixture (cudareg_fixture) and FixedBudgetSource (cudareg_fixed) have no non-test callers; non-test importers (cudainspect, cudasearch) use only cudareg.Resources/Budget/Fact types; callers are cudainspect and cudareg *_test.go"},
-	"nvidia/x/cudasanitizer/access.go":     {n: 1, skip: "__global__ appears only in a regexp matching compute-sanitizer log text (accessHeadline); not compiled"},
-	"nvidia/x/cudasanitizer/log.go":        {n: 1, skip: "__global__ appears only in a Go doc comment quoting a compute-sanitizer headline; not compiled"},
-	"nvidia/x/cudashared/fixture.go":       {n: 1, skip: "test-only fixture: StagedCopyFixtureSource/StagedCopyFixture (staged_copy) have no non-test callers; non-test importers (cudacluster, cudatrial, cudalaunch, cudaheadroom) use only Plan/Limits/Hazard types; callers are cudashared *_test.go"},
-	"nvidia/x/cudashared/q8_fixture.go":    {n: 1, skip: "test-only fixture: StagedQ8CopyFixture (staged_q8_copy) has no non-test callers; callers are cudashared q8_fixture_test.go, q8_native_test.go and mxfp4 fixture_owner_test.go"},
-	"nvidia/x/cudatest/nvrtc.go":           {n: 1, skip: "test-only probe: probeKernel is compiled only by RequireNVRTC/RequireNVRTCArch, which take testing.TB and have no non-test callers (examples/mk/native_exec.go uses cudatest.CompileSource on its own sources, not probeKernel)"},
-	"nvidia/x/cudatma/multicast_source.go": {n: 1, skip: "test-only fixture: MulticastPlan.Source (tma_multicast) is reached via NewMulticastPlan and MulticastSource (tma.go), none with a non-test caller; callers are cudatma native_test.go and other *_test.go"},
-	"nvidia/x/cudatma/ptx95.go":            {n: 1, skip: "test-only fixture: PTX95AllocClassFixtureSource has no non-test callers; non-test importers use only the Emit*/Audit* helpers, callers are cudatma *_test.go"},
-	"nvidia/x/cudatma/tma.go":              {n: 2, skip: "test-only fixtures: FixtureSource and TMAFixtureSource (both tma_fixture) have no non-test callers; non-test importers (tcgen05, egraph/model, nvl72, cudamega, cudakv, examples/mk) use Descriptor/Transfer/Multicast types and Emit* helpers only"},
-	"nvidia/x/cudatmem/fixture.go":         {n: 1, skip: "test-only fixture: GenerateFixture/GenerateMutantCUDA (cudatmem_fixture via unexported cudaFixture) have no non-test callers; non-test importers (tcgen05, egraph, nvl72) use Target/TraceEvent/VerifyTrace only, callers are cudatmem *_test.go"},
+	"nvidia/x/cudagroup/fixture.go":        {n: 1, skip: "test-only: fixture: GenerateReductionFixture/GenerateReductionFixtureForTarget are called only by GenerateReductionFixtureWithCapability (capability.go), and none of the three has a non-test caller (cudareg/cudatmem import cudagroup only for Group/WarpGroup types); callers are cudagroup *_test.go"},
+	"nvidia/x/cudahostemu/clc.go":          {n: 2, skip: "host-only: emulator: __global__ appears in a regexp (reCLCGlobalKernel) and an error string; cudahostemu runs user source on the host CPU"},
+	"nvidia/x/cudahostemu/condgraph.go":    {n: 2, skip: "host-only: emulator: __global__ appears in a struct field comment and a regexp (reCondGraphKernel); not compiled"},
+	"nvidia/x/cudahostemu/hazard.go":       {n: 4, skip: "host-only: emulator: __global__ appears in doc/field comments, a regexp (reGlobalKernel) and an error string; not compiled"},
+	"nvidia/x/cudahostemu/pdl.go":          {n: 2, skip: "host-only: emulator: __global__ appears in a struct field comment and a regexp (rePDLKernel); not compiled"},
+	"nvidia/x/cudalayout/fixture.go":       {n: 1, skip: "test-only: fixture: FixtureSource/FixtureSourceForTarget (layout_copy) have no non-test callers; the many non-test importers of cudalayout use only layout types (Layout, Tile, Partition, ...), callers are cudalayout *_test.go"},
+	"nvidia/x/cudalineinfo/unit.go":        {n: 1, skip: "not a kernel: __global__ appears only in a Go doc comment about symbol matching; not compiled"},
+	"nvidia/x/cudareg/register.go":         {n: 2, skip: "test-only: fixture: GenerateFixture (cudareg_fixture) and FixedBudgetSource (cudareg_fixed) have no non-test callers; non-test importers (cudainspect, cudasearch) use only cudareg.Resources/Budget/Fact types; callers are cudainspect and cudareg *_test.go"},
+	"nvidia/x/cudasanitizer/access.go":     {n: 1, skip: "not a kernel: __global__ appears only in a regexp matching compute-sanitizer log text (accessHeadline); not compiled"},
+	"nvidia/x/cudasanitizer/log.go":        {n: 1, skip: "not a kernel: __global__ appears only in a Go doc comment quoting a compute-sanitizer headline; not compiled"},
+	"nvidia/x/cudashared/fixture.go":       {n: 1, skip: "test-only: fixture: StagedCopyFixtureSource/StagedCopyFixture (staged_copy) have no non-test callers; non-test importers (cudacluster, cudatrial, cudalaunch, cudaheadroom) use only Plan/Limits/Hazard types; callers are cudashared *_test.go"},
+	"nvidia/x/cudashared/q8_fixture.go":    {n: 1, skip: "test-only: fixture: StagedQ8CopyFixture (staged_q8_copy) has no non-test callers; callers are cudashared q8_fixture_test.go, q8_native_test.go and mxfp4 fixture_owner_test.go"},
+	"nvidia/x/cudatest/nvrtc.go":           {n: 1, skip: "test-only: probe: probeKernel is compiled only by RequireNVRTC/RequireNVRTCArch, which take testing.TB and have no non-test callers (examples/mk/native_exec.go uses cudatest.CompileSource on its own sources, not probeKernel)"},
+	"nvidia/x/cudatma/multicast_source.go": {n: 1, skip: "test-only: fixture: MulticastPlan.Source (tma_multicast) is reached via NewMulticastPlan and MulticastSource (tma.go), none with a non-test caller; callers are cudatma native_test.go and other *_test.go"},
+	"nvidia/x/cudatma/ptx95.go":            {n: 1, skip: "test-only: fixture: PTX95AllocClassFixtureSource has no non-test callers; non-test importers use only the Emit*/Audit* helpers, callers are cudatma *_test.go"},
+	"nvidia/x/cudatma/tma.go":              {n: 2, skip: "test-only: fixtures: FixtureSource and TMAFixtureSource (both tma_fixture) have no non-test callers; non-test importers (tcgen05, egraph/model, nvl72, cudamega, cudakv, examples/mk) use Descriptor/Transfer/Multicast types and Emit* helpers only"},
+	"nvidia/x/cudatmem/fixture.go":         {n: 1, skip: "test-only: fixture: GenerateFixture/GenerateMutantCUDA (cudatmem_fixture via unexported cudaFixture) have no non-test callers; non-test importers (tcgen05, egraph, nvl72) use Target/TraceEvent/VerifyTrace only, callers are cudatmem *_test.go"},
 }

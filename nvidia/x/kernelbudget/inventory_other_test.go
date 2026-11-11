@@ -382,15 +382,15 @@ var tcgen05Sites = map[string]site{
 	"nvidia/x/tcgen05/lora.go":              {n: 1, units: []string{"tcgen05/lora"}},
 	"nvidia/x/tcgen05/multimodal.go":        {n: 2, units: []string{"tcgen05/tubelet_patch", "tcgen05/jagged_attention"}},
 	"nvidia/x/tcgen05/mxfp8_fp6.go":         {n: 1, units: []string{"tcgen05/mxfp8_gemm"}},
-	"nvidia/x/tcgen05/rubin.go":             {n: 2, skip: "unreachable: only built for sm_107a/sm_107f (Vera Rubin) by egraph/model/lower_all.go and the tcgen05 native tests; needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tcgen05/rubin.go":             {n: 2, gap: "only built for sm_107a/sm_107f (Vera Rubin) by egraph/model/lower_all.go and the tcgen05 native tests; needs an sm_107a profile in cudadevicetable for the budget check"},
 	"nvidia/x/tcgen05/sparse.go":            {n: 1, units: []string{"tcgen05/sparse_gemm_sm100", "tcgen05/sparse_gemm_sm103"}},
-	"nvidia/x/tcgen05/spcompress.go":        {n: 1, skip: "unreachable: sm_107a/sm_107f only (Vera Rubin), built only by tcgen05/native_test.go; needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tcgen05/spcompress.go":        {n: 1, skip: "test-only: sm_107a/sm_107f only (Vera Rubin), built only by tcgen05/native_test.go; needs an sm_107a profile in cudadevicetable for the budget check"},
 	"nvidia/x/tcgen05/ssm.go":               {n: 1, units: []string{"tcgen05/ssm"}},
 	"nvidia/x/tcgen05/tcgen05.go":           {n: 1, units: []string{"tcgen05/gemm"}},
 	"nvidia/x/tcgen05/tcgen05_advanced.go":  {n: 3, units: []string{"tcgen05/cluster2_gemm", "tcgen05/block_scaled_gemm", "tcgen05/tmem_flash_attention", "tcgen05/scale_vec_4x"}},
 	"nvidia/x/tcgen05/tma_multicast.go":     {n: 1, units: []string{"tcgen05/tma_multicast_gather_gemm"}},
 	"nvidia/x/tcgen05/ttt.go":               {n: 1, units: []string{"tcgen05/ttt"}},
-	"nvidia/x/tcgen05/ws_exclusive.go":      {n: 1, skip: "unreachable: no caller outside tests; tcgen05/native_test.go builds it only for sm_107a (Vera Rubin); needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tcgen05/ws_exclusive.go":      {n: 1, skip: "test-only: no caller outside tests; tcgen05/native_test.go builds it only for sm_107a (Vera Rubin); needs an sm_107a profile in cudadevicetable for the budget check"},
 }
 
 // The nvl72 emitters build whole translation units (preludes, kernels and
@@ -646,12 +646,12 @@ var nvl72Sites = map[string]site{
 	"nvidia/x/nvl72/context_parallel.go": {n: 1, units: []string{"nvl72/context_parallel_ring"}},
 	"nvidia/x/nvl72/dist_egraph.go":      {n: 1, units: []string{"nvl72/multimem_rmsnorm"}},
 	"nvidia/x/nvl72/ep_megakernel.go":    {n: 1, units: []string{"nvl72/rack_ep_megakernel"}},
-	"nvidia/x/nvl72/fabric_tensor.go":    {n: 1, skip: "nvcc 13.5 ptxas refuses its fabric.try_red.async.tensor and fabric.try_atom.async PTX for sm_107f (unexpected instruction types, arguments mismatch) in the text egraph/model/lower_all.go emits"},
+	"nvidia/x/nvl72/fabric_tensor.go":    {n: 1, gap: "nvcc 13.5 ptxas refuses its fabric.try_red.async.tensor and fabric.try_atom.async PTX for sm_107f (unexpected instruction types, arguments mismatch) in the text egraph/model/lower_all.go emits"},
 	"nvidia/x/nvl72/gin_wide_ep.go":      {n: 1, units: []string{"nvl72/gin_wide_ep"}},
 	"nvidia/x/nvl72/moe_router.go":       {n: 1, units: []string{"nvl72/moe_router"}},
 	"nvidia/x/nvl72/multirack_ibgda.go":  {n: 1, units: []string{"nvl72/multirack_ibgda"}},
 	"nvidia/x/nvl72/pd_disagg.go":        {n: 1, units: []string{"nvl72/kv_page_transfer"}},
-	"nvidia/x/nvl72/rubin_nvl144.go":     {n: 1, skip: "unreachable: targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and cudadevicetable has no sm_107 profile, so Check cannot judge it; needs a Rubin entry in cudadevicetable (nvcc 13.5 compiles it: 1 entry, no stack or spill)"},
+	"nvidia/x/nvl72/rubin_nvl144.go":     {n: 1, gap: "targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and cudadevicetable has no sm_107 profile, so Check cannot judge it; needs a Rubin entry in cudadevicetable (nvcc 13.5 compiles it: 1 entry, no stack or spill)"},
 	"nvidia/x/nvl72/switch_moe_bwd.go":   {n: 1, units: []string{"nvl72/switch_moe_bwd"}},
 	"nvidia/x/nvl72/wide_ep.go":          {n: 4, units: []string{"nvl72/wide_ep"}},
 }
@@ -859,27 +859,28 @@ func miscUnits() []unit {
 }
 
 const (
-	breakoutSkip = "unreachable: cudabind's refModule/optModule compile vec.cu with NVRTC -default-device, -std=c++20 and in-memory shim headers (breakout.cu.gen.go compileRefModule); nvcc has no -default-device, so the host-annotated breakout code needs an NVRTC path in the census"
-	genDocSkip   = "in doc comments of the cudabind-generated bindings, not compiled"
+	breakoutGap = "cudabind's refModule/optModule compile vec.cu with NVRTC -default-device, -std=c++20 and in-memory shim headers (breakout.cu.gen.go compileRefModule); nvcc has no -default-device, so the host-annotated breakout code needs an NVRTC path in the census"
+	genDocSkip  = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
 )
 
 var miscSites = map[string]site{
+	"nvidia/x/cudahostemu/cudahostemu.h":     {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
 	"nvidia/examples/kernelharness/tasks.go": {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
 
-	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "in doc comments, not compiled"},
+	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudabind/gen.go":                         {n: 1, skip: "test-only: the cudabind_layout kernel is emitted into generated *_test.go files (vec.cu.gen_test.go) and compiled only by them"},
 	"nvidia/x/cmd/cudabind/gen_witness.go":                 {n: 1, skip: "test-only: the cudabind_parameter_N kernels are emitted into generated witness tests (witness_native_test.go) and compiled only by them"},
-	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu":        {n: 8, skip: "test-only fixture: internal/testvec is imported only by cudabind_test.go and its own tests"},
+	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu":        {n: 8, skip: "test-only: fixture: internal/testvec is imported only by cudabind_test.go and its own tests"},
 	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu.gen.go": {n: 8, skip: genDocSkip},
-	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "in a string: the parser formats a kernel declaration for messages, not compiled"},
-	"nvidia/x/cmd/cudadoctor/probe.go":                     {n: 2, skip: "tooling probe: one string is parsed by libclang only, the other is a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
+	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "not a kernel: in a string: the parser formats a kernel declaration for messages, not compiled"},
+	"nvidia/x/cmd/cudadoctor/probe.go":                     {n: 2, gap: "tooling probe: one string is parsed by libclang only, the other is a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
 	"nvidia/x/cmd/cudahotswap/demo.go":                     {n: 1, units: []string{"cudahotswap/saxpy"}},
-	"nvidia/x/cmd/cudahotswap/doc.go":                      {n: 1, skip: "in doc comments, not compiled"},
+	"nvidia/x/cmd/cudahotswap/doc.go":                      {n: 1, skip: "not a kernel: in doc comments, not compiled"},
 	"nvidia/x/cmd/cudahotswap/main.go":                     {n: 1, skip: "user-supplied: the retained baseline is fmt.Sprintf'd with the user's -entry name next to the user's candidate; unreachable: needs a package-level source"},
-	"nvidia/x/cmd/cudahotswap/sidecar_session.go":          {n: 1, skip: "in a string: a token the sidecar matches in user source, not compiled"},
+	"nvidia/x/cmd/cudahotswap/sidecar_session.go":          {n: 1, skip: "not a kernel: in a string: a token the sidecar matches in user source, not compiled"},
 	"nvidia/x/cmd/cudaprof/counter_gemv.go":                {n: 1, units: []string{"cudaprof/counter_gemv", "cudaprof/counter_gemv_unroll"}},
-	"nvidia/x/cmd/cudaprof/probe.go":                       {n: 1, skip: "tooling probe: a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
-	"nvidia/x/cmd/cudaprof/view.go":                        {n: 3, skip: "in comments, strings and a regexp that classify user source, not compiled"},
+	"nvidia/x/cmd/cudaprof/probe.go":                       {n: 1, gap: "tooling probe: a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
+	"nvidia/x/cmd/cudaprof/view.go":                        {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
 
 	"nvidia/x/cuptipmsampling/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
 	"nvidia/x/examples/cuptibench/kernels.cu":         {n: 3, skip: "test-only: embedded and compiled only by cuptibench/benchmark_test.go; the directory has no non-test Go file"},
@@ -890,13 +891,13 @@ var miscSites = map[string]site{
 	"nvidia/x/mxfp4/nvfp4_mma.go":                  {n: 2, units: []string{"mxfp4/nvfp4_gemv"}}, // one is in the doc comment
 	"nvidia/x/nccldev/internal/ginprobe/kernel.go": {n: 1, skip: "test-only: internal/ginprobe is imported only by nccldev/gin_native_test.go, which compiles and links it against NCCL's nccldev.h"},
 
-	"nvidia/x/puffernet/breakout/breakout.cu":            {n: 2, skip: breakoutSkip},
+	"nvidia/x/puffernet/breakout/breakout.cu":            {n: 2, gap: breakoutGap},
 	"nvidia/x/puffernet/breakout/breakout.cu.gen.go":     {n: 5, skip: genDocSkip},
-	"nvidia/x/puffernet/breakout/breakout_opt.cu":        {n: 2, skip: breakoutSkip},
+	"nvidia/x/puffernet/breakout/breakout_opt.cu":        {n: 2, gap: breakoutGap},
 	"nvidia/x/puffernet/breakout/breakout_opt.cu.gen.go": {n: 5, skip: genDocSkip},
-	"nvidia/x/puffernet/breakout/vec.cu":                 {n: 3, skip: breakoutSkip},
+	"nvidia/x/puffernet/breakout/vec.cu":                 {n: 3, gap: breakoutGap},
 	"nvidia/x/puffernet/net.go":                          {n: 1, units: []string{"puffernet/step"}},
-	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "emulator/host-only: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
+	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/rankgroup/allreduce.go":                    {n: 4, units: []string{"rankgroup/allreduce"}},
 }
 

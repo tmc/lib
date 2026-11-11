@@ -139,11 +139,23 @@ type kernel struct {
 	launcher string // where the launch is: path and function
 }
 
-// A site is a file under the scanned trees that declares kernels.
+// A site is a file in the repository that declares kernels. Exactly one
+// of units, skip and gap is set.
 type site struct {
 	n     int      // occurrences of __global__ in the file
 	units []string // the units that compile its kernels
-	skip  string   // why no unit compiles them, when none does
+	skip  string   // why its kernels need no unit: "<kind>: <detail>", kind from skipKinds
+	gap   string   // why its shipped kernels have no unit yet
+}
+
+// skipKinds are the reasons a site's kernels need no census unit. A kernel
+// the tree compiles outside tests is shipped: it has a unit, or it is a gap.
+var skipKinds = []string{
+	"not a kernel",                        // the text is in a comment, string or pattern
+	"test-only",                           // only tests compile it
+	"not built by any non-test code path", // exported, but nothing outside tests compiles it
+	"user-supplied",                       // the tool compiles what its caller gives it
+	"host-only",                           // run on the CPU by an emulator, never compiled for a device
 }
 
 // units returns the inventory.
@@ -155,7 +167,7 @@ func units() []unit {
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, examplesSites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)
@@ -166,54 +178,39 @@ func sites(t *testing.T) map[string]site {
 	return all
 }
 
-// scanned are the trees TestKernelSites scans for kernels, under root.
-var scanned = []string{"nvidia", "examples/nvidia/llama-infer"}
+// kernelFile reports whether TestKernelSites reads a file by its name:
+// Go outside tests, and CUDA or C++ sources and headers.
+func kernelFile(name string) bool {
+	switch filepath.Ext(name) {
+	case ".go":
+		return !strings.HasSuffix(name, "_test.go")
+	case ".cu", ".cuh", ".h", ".hpp":
+		return true
+	}
+	return false
+}
+
+// gapKernels is the count of __global__ in gap sites. It changes only on
+// purpose: covering a gap lowers it, and a new gap is a visible edit here.
+const gapKernels = 411
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)
 
-// TestKernelSites checks that every file declaring a kernel, in the
-// scanned trees outside tests and testdata, is listed in the sites with
-// its count of __global__, and that each is compiled by a unit or skipped
-// with a reason. A new kernel, or a new file of them, fails here by path.
+// TestKernelSites checks that every file in the repository declaring a
+// kernel, outside tests, testdata and dot directories, is listed in the
+// sites with its count of __global__, and that each site is compiled by a
+// unit, skipped for one of skipKinds, or a gap. A new kernel, or a new file
+// of them, fails here by path. It logs the coverage: kernels compiled by a
+// unit, gaps, and skipped.
 func TestKernelSites(t *testing.T) {
 	want := sites(t)
 	byName := make(map[string]bool)
 	for _, u := range units() {
 		byName[u.name] = true
 	}
-	got := make(map[string]int)
-	for _, dir := range scanned {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			name := d.Name()
-			if d.IsDir() {
-				if name == "testdata" || strings.HasPrefix(name, ".") {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			switch {
-			case strings.HasSuffix(name, "_test.go"):
-				return nil
-			case strings.HasSuffix(name, ".go"), strings.HasSuffix(name, ".cu"), strings.HasSuffix(name, ".cuh"):
-			default:
-				return nil
-			}
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			if n := len(globalRE.FindAllIndex(data, -1)); n > 0 {
-				rel, _ := filepath.Rel(root, path)
-				got[filepath.ToSlash(rel)] = n
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	got, err := scanKernels(root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, path := range sortedKeys(got) {
 		s, ok := want[path]
@@ -224,16 +221,32 @@ func TestKernelSites(t *testing.T) {
 			t.Errorf("%s has %d __global__, inventory %d; add the new kernels to a unit and update the site", path, got[path], s.n)
 		}
 	}
+	var covered, gaps, skipped int
 	for _, path := range sortedKeys(want) {
 		s := want[path]
 		if _, ok := got[path]; !ok {
 			t.Errorf("site %s declares no kernels; remove it", path)
 		}
+		set := 0
+		for _, b := range []bool{len(s.units) > 0, s.skip != "", s.gap != ""} {
+			if b {
+				set++
+			}
+		}
+		if set != 1 {
+			t.Errorf("site %s: want exactly one of units, skip and gap, have %d", path, set)
+		}
 		switch {
-		case len(s.units) == 0 && s.skip == "":
-			t.Errorf("site %s: no unit compiles it and no reason to skip it", path)
-		case len(s.units) > 0 && s.skip != "":
-			t.Errorf("site %s: both compiled and skipped", path)
+		case len(s.units) > 0:
+			covered += s.n
+		case s.gap != "":
+			gaps += s.n
+		case s.skip != "":
+			skipped += s.n
+			kind, _, _ := strings.Cut(s.skip, ":")
+			if !slices.Contains(skipKinds, kind) {
+				t.Errorf("site %s: skip kind %q is not one of skipKinds; a shipped kernel with no unit is a gap", path, kind)
+			}
 		}
 		for _, u := range s.units {
 			if !byName[u] {
@@ -241,6 +254,44 @@ func TestKernelSites(t *testing.T) {
 			}
 		}
 	}
+	t.Logf("__global__ occurrences: %d compiled by a unit, %d in gaps, %d skipped", covered, gaps, skipped)
+	if gaps != gapKernels {
+		t.Errorf("gap sites hold %d __global__, gapKernels is %d; cover the kernels, or update gapKernels", gaps, gapKernels)
+	}
+}
+
+// scanKernels returns the count of __global__ in each kernel file under
+// dir, by slash path relative to dir.
+func scanKernels(dir string) (map[string]int, error) {
+	got := make(map[string]int)
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != dir && (name == "testdata" || strings.HasPrefix(name, ".")) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !kernelFile(name) {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if n := len(globalRE.FindAllIndex(data, -1)); n > 0 {
+			rel, err := filepath.Rel(dir, path)
+			if err != nil {
+				return err
+			}
+			got[filepath.ToSlash(rel)] = n
+		}
+		return nil
+	})
+	return got, err
 }
 
 // A record is one unit compiled for one target.

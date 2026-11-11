@@ -96,16 +96,16 @@ const (
 
 	egraphHotSwapOnly = "not built by any non-test code path: compiled only through a caller-supplied cudahotswap.Service; no non-test code in nvidia/ or examples/ passes one to these pipelines (only nvidia/x/cmd/cudahotswap calls cudahotswap.NewService)"
 
-	egraphServeUnreachable = "unreachable: egserve's live nvcc compile (CompileSimpleKernelTrajectoryLive, live_nvcc.go:155) builds its 24-candidate TU in package main from (*EGServer).buildSimpleKernelStreamIterations and the sandbox rewrites; needs an importable package or package-level const holding the trajectory TU"
+	egraphServeGap = "egserve's live nvcc compile (CompileSimpleKernelTrajectoryLive, live_nvcc.go:155) builds its 24-candidate TU in package main from (*EGServer).buildSimpleKernelStreamIterations and the sandbox rewrites; needs an importable package or package-level const holding the trajectory TU"
 )
 
 var egraphSites = map[string]site{
-	"nvidia/x/egraph/cmd/egserve/kernel_stream.go":  {n: 29, skip: egraphServeUnreachable + " (4 of the 29 are strings.HasPrefix patterns, not kernels)"},
-	"nvidia/x/egraph/cmd/egserve/live_gpu.go":       {n: 1, skip: "the __global__ is in a strings.Contains test on candidate lines, not a kernel"},
-	"nvidia/x/egraph/cmd/egserve/live_nvcc.go":      {n: 1, skip: "the __global__ is in a strings.Contains test on candidate lines, not a kernel"},
-	"nvidia/x/egraph/cmd/egserve/multiarch_diff.go": {n: 4, skip: "display-only CUDA text for the multi-arch diff view; BuildMultiArchComparison's output reaches no compiler (no call into CompileSimpleKernelTrajectoryLive or nvcc)"},
-	"nvidia/x/egraph/cmd/egserve/sandbox.go":        {n: 2, skip: egraphServeUnreachable},
-	"nvidia/x/egraph/cmd/egtune/main.go":            {n: 1, skip: "the __global__ is in a regexp that parses kernel names, not a kernel"},
+	"nvidia/x/egraph/cmd/egserve/kernel_stream.go":  {n: 29, gap: egraphServeGap + " (4 of the 29 are strings.HasPrefix patterns, not kernels)"},
+	"nvidia/x/egraph/cmd/egserve/live_gpu.go":       {n: 1, skip: "not a kernel: the __global__ is in a strings.Contains test on candidate lines, not a kernel"},
+	"nvidia/x/egraph/cmd/egserve/live_nvcc.go":      {n: 1, skip: "not a kernel: the __global__ is in a strings.Contains test on candidate lines, not a kernel"},
+	"nvidia/x/egraph/cmd/egserve/multiarch_diff.go": {n: 4, skip: "not a kernel: display-only CUDA text for the multi-arch diff view; BuildMultiArchComparison's output reaches no compiler (no call into CompileSimpleKernelTrajectoryLive or nvcc)"},
+	"nvidia/x/egraph/cmd/egserve/sandbox.go":        {n: 2, gap: egraphServeGap},
+	"nvidia/x/egraph/cmd/egtune/main.go":            {n: 1, skip: "not a kernel: the __global__ is in a regexp that parses kernel names, not a kernel"},
 
 	"nvidia/x/egraph/codegen.go": {n: 15, units: []string{
 		"egraph/tuner-add",
@@ -131,7 +131,7 @@ var egraphSites = map[string]site{
 	"nvidia/x/egraph/expertparallel/tbo_megakernel.go": {n: 1, skip: egraphNoCaller + " (BuildTBOMegakernel; nvl72 uses only PartitionTBOCTAs and the role constants)"},
 
 	"nvidia/x/egraph/model/autonomous_pipeline.go": {n: 3, skip: egraphHotSwapOnly + " (synthesizeHotSwapSource, ensureEntryWrapper; the third __global__ is a strings.Contains test)"},
-	"nvidia/x/egraph/model/dist_autonomous.go":     {n: 1, skip: "the __global__ is in a strings.Contains test on cached schedule JSON, not a kernel"},
+	"nvidia/x/egraph/model/dist_autonomous.go":     {n: 1, skip: "not a kernel: the __global__ is in a strings.Contains test on cached schedule JSON, not a kernel"},
 	"nvidia/x/egraph/model/fatbin.go":              {n: 1, skip: egraphNoCaller + " (emitTargetUnitCUDA via BuildMultiArchBundle, called only by CompileProductionModel, which has no non-test caller)"},
 	"nvidia/x/egraph/model/loader.go":              {n: 1, skip: egraphNoCaller + " (SwizzleRepackCUDA)"},
 	"nvidia/x/egraph/model/lower_all.go":           {n: 8, skip: egraphNoCaller + " (emitSpecializedKernelsForTarget, emitMultiArchMegakernelCUDA via CompileProductionModel, which has no non-test caller)"},
@@ -141,7 +141,7 @@ var egraphSites = map[string]site{
 	"nvidia/x/egraph/qualify/power_pace.go":         {n: 1, skip: egraphNoCaller + " (PacedPrologueCUDA)"},
 	"nvidia/x/egraph/qualify/sdc.go":                {n: 1, skip: egraphNoCaller + " (ABFTCUDA)"},
 
-	"nvidia/x/egraph/specdecode/bucket_table.go":      {n: 1, skip: "the __global__ is in a strings.Contains test on cached schedule JSON, not a kernel; the table's megakernels are cudalower.Megakernel.Source"},
+	"nvidia/x/egraph/specdecode/bucket_table.go":      {n: 1, skip: "not a kernel: the __global__ is in a strings.Contains test on cached schedule JSON, not a kernel; the table's megakernels are cudalower.Megakernel.Source"},
 	"nvidia/x/egraph/specdecode/early_exit.go":        {n: 2, skip: egraphNoCaller + " (EarlyExitConfig emitters)"},
 	"nvidia/x/egraph/specdecode/flight_bucket.go":     {n: 1, skip: egraphHotSwapOnly + " (the placeholder bucket kernel, compiled only by BindService/SwitchBucket on a bound service)"},
 	"nvidia/x/egraph/specdecode/megakernel_verify.go": {n: 2, skip: egraphNoCaller + " (BuildFinalHeadVerifySampleMegakernel)"},

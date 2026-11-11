@@ -14,8 +14,15 @@
 // spill or use a stack frame unless the inventory records the exception and
 // why, every entry function needs an inventory row, and each launcher's
 // request must equal the dynamic shared memory the kernel declares and fit
-// the target. TestKernelSites fails by file when a kernel is declared that
-// no unit covers.
+// the target. TestKernelSites scans the whole repository and fails by file
+// when a kernel is declared that no unit covers, no reason skips and no gap
+// lists. A skip names its kind: not a kernel, test-only, not built by any
+// non-test code path, user-supplied or host-only. A gap is a shipped kernel
+// with no unit yet; the count of them is fixed in the test.
+//
+// Run the tests with -count=1. The go command's test cache does not see
+// files outside the nvidia module, so a cached pass can miss a kernel added
+// under examples/.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia.
