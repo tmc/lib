@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 )
 
 // A Matmul is the product C = A B of row-major FP32 matrices: A is M by
@@ -69,18 +70,15 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	var b tileBuilder
+	var b tilebuild.Builder
 	params := make([]*tileir.Param, 3)
 	for i, name := range []string{"%C", "%A", "%B"} {
-		params[i] = &tileir.Param{Name: name, Type: ptrF32.String(), TypeVal: ptrF32}
+		params[i] = tilebuild.Param(name, ptrF32)
 	}
-	tok := b.ssa("tok")
-	b.emit([]string{tok}, "make_token", nil, "", tileir.Token)
-	i32 := tileir.NewTile(nil, tileir.Int32)
-	bx, by, bz := b.ssa("bx"), b.ssa("by"), b.ssa("bz")
-	b.emit([]string{bx, by, bz}, "get_tile_block_id", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
+	tok := b.MakeToken()
+	bx, by, _ := b.BlockID()
 	blockIdx := func(id string) string {
-		return b.extiU64(b.reshape(id, tileir.NewTile(shape1, tileir.Int32)), shape1)
+		return b.ExtendU64(b.Reshape(id, tileir.NewTile(shape1, tileir.Int32)), shape1)
 	}
 	bi, bj := blockIdx(bx), blockIdx(by)
 
@@ -95,7 +93,7 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 		f32, f2d   *tileir.TileType // R*C lanes and R by C
 	}
 	scalarTimes := func(x string, k int64) string {
-		return b.binOpI("muli", x, b.constI64("k", k, shape1), i64x1)
+		return b.BinaryI("muli", x, b.ConstI64("k", k, shape1), i64x1)
 	}
 	newTile := func(param string, r, c int64) *tile {
 		t := &tile{lanes: []int64{r * c}}
@@ -104,36 +102,34 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 		t.f32 = tileir.NewTile(t.lanes, tileir.Float32)
 		t.f2d = tileir.NewTile([]int64{r, c}, tileir.Float32)
 		grid := tileir.NewTile([]int64{r, c}, tileir.Int64)
-		ri := b.ssa("iota")
-		b.emit([]string{ri}, "iota", nil, "", tileir.NewTile([]int64{r}, tileir.Int64))
-		t.rows = b.reshape(b.broadcast(b.reshape(ri, tileir.NewTile([]int64{r, 1}, tileir.Int64)), grid), t.i64)
-		ci := b.ssa("iota")
-		b.emit([]string{ci}, "iota", nil, "", tileir.NewTile([]int64{c}, tileir.Int64))
-		t.cols = b.reshape(b.broadcast(b.reshape(ci, tileir.NewTile([]int64{1, c}, tileir.Int64)), grid), t.i64)
-		t.base = b.broadcast(b.reshape(param, ptrF32x(shape1)), ptrF32x(t.lanes))
+		ri := b.Iota(r)
+		t.rows = b.Reshape(b.Broadcast(b.Reshape(ri, tileir.NewTile([]int64{r, 1}, tileir.Int64)), grid), t.i64)
+		ci := b.Iota(c)
+		t.cols = b.Reshape(b.Broadcast(b.Reshape(ci, tileir.NewTile([]int64{1, c}, tileir.Int64)), grid), t.i64)
+		t.base = b.Broadcast(b.Reshape(param, ptrF32x(shape1)), ptrF32x(t.lanes))
 		return t
 	}
 	// at returns start+v for the lanes of t, start a tile<1xi64>.
 	at := func(t *tile, v, start string) string {
-		return b.binOpI("addi", v, b.broadcast(start, t.i64), t.i64)
+		return b.BinaryI("addi", v, b.Broadcast(start, t.i64), t.i64)
 	}
 	less := func(t *tile, v string, n int) string {
-		res := b.ssa("lt")
-		b.emit([]string{res}, "cmpi", []string{v, b.constI64("n", int64(n), t.lanes)}, "{comparison_predicate = less_than, signedness = unsigned}", t.i1)
+		res := b.Name("lt")
+		b.Emit([]string{res}, "cmpi", []string{v, b.ConstI64("n", int64(n), t.lanes)}, "{comparison_predicate = less_than, signedness = unsigned}", t.i1)
 		return res
 	}
 	and := func(t *tile, x, y string) string {
-		res := b.ssa("and")
-		b.emit([]string{res}, "andi", []string{x, y}, "", t.i1)
+		res := b.Name("and")
+		b.Emit([]string{res}, "andi", []string{x, y}, "", t.i1)
 		return res
 	}
 	// ptr returns the pointers to (row, col) of a matrix with ld columns,
 	// with masked-off lanes pointing at element 0.
 	ptr := func(t *tile, row, col, mask string, ld int) string {
-		idx := b.binOpI("addi", b.binOpI("muli", row, b.constI64("ld", int64(ld), t.lanes), t.i64), col, t.i64)
-		idx = b.selectF(mask, idx, b.constI64("zero", 0, t.lanes), t.i64)
-		p := b.ssa("ptr")
-		b.emit([]string{p}, "offset", []string{t.base, idx}, "", ptrF32x(t.lanes))
+		idx := b.BinaryI("addi", b.BinaryI("muli", row, b.ConstI64("ld", int64(ld), t.lanes), t.i64), col, t.i64)
+		idx = b.Select(mask, idx, b.ConstI64("zero", 0, t.lanes), t.i64)
+		p := b.Name("ptr")
+		b.Emit([]string{p}, "offset", []string{t.base, idx}, "", ptrF32x(t.lanes))
 		return p
 	}
 
@@ -145,8 +141,8 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 	aRowOK := less(ta, aRow, m.M)
 	bCol := at(tb, tb.cols, colStart)
 	bColOK := less(tb, bCol, m.N)
-	padA, padB := b.constF32("pad", 0, ta.lanes), b.constF32("pad", 0, tb.lanes)
-	acc0 := b.constF32("acc", 0, []int64{bm, bn})
+	padA, padB := b.ConstF32("pad", 0, ta.lanes), b.ConstF32("pad", 0, tb.lanes)
+	acc0 := b.ConstF32("acc", 0, []int64{bm, bn})
 
 	// step emits the K step starting at column start, a tile<1xi64>, and
 	// returns the new accumulator and token.
@@ -154,25 +150,25 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 		aCol := at(ta, ta.cols, start)
 		aOK := and(ta, aRowOK, less(ta, aCol, m.K))
 		var aVal, bVal string
-		aVal, tok = b.loadMasked(ptr(ta, aRow, aCol, aOK, m.K), aOK, padA, tok, ta.lanes)
+		aVal, tok = b.LoadMasked(ptr(ta, aRow, aCol, aOK, m.K), aOK, padA, tok, ta.lanes)
 		bRow := at(tb, tb.rows, start)
 		bOK := and(tb, less(tb, bRow, m.K), bColOK)
-		bVal, tok = b.loadMasked(ptr(tb, bRow, bCol, bOK, m.N), bOK, padB, tok, tb.lanes)
-		next := b.ssa("mma")
-		b.emit([]string{next}, "mmaf", []string{b.reshape(aVal, ta.f2d), b.reshape(bVal, tb.f2d), sum}, "", tc.f2d)
+		bVal, tok = b.LoadMasked(ptr(tb, bRow, bCol, bOK, m.N), bOK, padB, tok, tb.lanes)
+		next := b.Name("mma")
+		b.Emit([]string{next}, "mmaf", []string{b.Reshape(aVal, ta.f2d), b.Reshape(bVal, tb.f2d), sum}, "", tc.f2d)
 		return next, tok
 	}
 	sum := acc0
 	if m.Unroll {
 		for k0 := int64(0); k0 < int64(m.K); k0 += bk {
-			sum, tok = step(b.constI64("k0", k0, shape1), sum, tok)
-			if len(b.ops) > maxRowOps {
+			sum, tok = step(b.ConstI64("k0", k0, shape1), sum, tok)
+			if b.Len() > maxRowOps {
 				return nil, unsupported(m.Name, "Matmul.K", "more than %d operations at K=%d, BK=%d", maxRowOps, m.K, m.BK)
 			}
 		}
 	} else {
-		out := b.forLoop(int64(m.K), bk, []string{sum, tok}, []tileir.Type{tc.f2d, tileir.Token}, func(k0 string, carried []string) []string {
-			next, t := step(b.reshape(k0, i64x1), carried[0], carried[1])
+		out := b.For(int64(m.K), bk, []string{sum, tok}, []tileir.Type{tc.f2d, tileir.Token}, func(k0 string, carried []string) []string {
+			next, t := step(b.Reshape(k0, i64x1), carried[0], carried[1])
 			return []string{next, t}
 		})
 		sum, tok = out[0], out[1]
@@ -180,8 +176,8 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 
 	cRow, cCol := at(tc, tc.rows, rowStart), at(tc, tc.cols, colStart)
 	cOK := and(tc, less(tc, cRow, m.M), less(tc, cCol, m.N))
-	b.storeMasked(ptr(tc, cRow, cCol, cOK, m.N), b.reshape(sum, tc.f32), cOK, tok)
-	b.emit(nil, "return", nil, "", nil)
+	b.StoreMasked(ptr(tc, cRow, cCol, cOK, m.N), b.Reshape(sum, tc.f32), cOK, tok)
+	b.Return()
 
 	mod := &tileir.Module{
 		Name: m.Name + "_module",
@@ -189,7 +185,7 @@ func LowerMatmul(m Matmul) (*tileir.Module, error) {
 			Name:       m.Name,
 			Entry:      true,
 			Params:     params,
-			Operations: b.ops,
+			Operations: b.Ops(),
 		}},
 	}
 	if err := mod.CheckOpTable(); err != nil {

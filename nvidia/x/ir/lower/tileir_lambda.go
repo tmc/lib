@@ -2,6 +2,8 @@ package lower
 
 import (
 	"fmt"
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/isa/tileir/tilebuild"
 	"math"
 	"strconv"
 	"strings"
@@ -91,4 +93,70 @@ func (l *lambda) parse(toks []string, pos *int, depth int) (*tileLambdaNode, err
 		}
 		return &tileLambdaNode{op: "#", tileValue: float32(f)}, nil
 	}
+}
+
+// emitLambda emits l applied to args, f32 tiles of the given shape.
+func emitLambda(b *tilebuild.Builder, l lambda, args []string, shape []int64) (string, error) {
+	if l.root == nil {
+		if len(args) == 0 {
+			return b.ConstF32("zero", 0, shape), nil
+		}
+		return args[0], nil
+	}
+	ty := tileir.NewTile(shape, tileir.Float32)
+	var walk func(n *tileLambdaNode) (string, error)
+	walk = func(n *tileLambdaNode) (string, error) {
+		switch n.op {
+		case "$":
+			if n.arg < 0 || n.arg >= len(args) {
+				return "", fmt.Errorf("tileirlower: lambda arg $%d out of range (have %d)", n.arg, len(args))
+			}
+			return args[n.arg], nil
+		case "#":
+			return b.ConstF32("lit", n.tileValue, shape), nil
+		}
+		var kids []string
+		for _, k := range n.kids {
+			kv, err := walk(k)
+			if err != nil {
+				return "", err
+			}
+			kids = append(kids, kv)
+		}
+		switch n.op {
+		case "add":
+			return b.BinaryF("addf", kids[0], kids[1], ty), nil
+		case "sub":
+			return b.BinaryF("subf", kids[0], kids[1], ty), nil
+		case "mul":
+			return b.BinaryF("mulf", kids[0], kids[1], ty), nil
+		case "div":
+			return b.BinaryF("divf", kids[0], kids[1], ty), nil
+		case "max":
+			return b.MaxF(kids[0], kids[1], ty), nil
+		case "min":
+			return b.MinF(kids[0], kids[1], ty), nil
+		case "neg":
+			return b.NegF(kids[0], ty), nil
+		case "abs":
+			return b.AbsF(kids[0], ty), nil
+		case "recip":
+			one := b.ConstF32("one", 1.0, shape)
+			return b.BinaryF("divf", one, kids[0], ty), nil
+		case "rsqrt":
+			return b.Rsqrt(kids[0], shape), nil
+		case "sqrt":
+			rs := b.Rsqrt(kids[0], shape)
+			return b.BinaryF("mulf", kids[0], rs, ty), nil
+		case "exp":
+			return b.Exp(kids[0], shape), nil
+		case "sigmoid":
+			return b.Sigmoid(kids[0], shape), nil
+		case "silu":
+			return b.SiLU(kids[0], shape), nil
+		default:
+			return "", fmt.Errorf("tileirlower: unsupported lambda op %q in TileIR lowering", n.op)
+		}
+	}
+	return walk(l.root)
 }
