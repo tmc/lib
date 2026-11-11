@@ -167,7 +167,7 @@ func units() []unit {
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, examplesSites, ds4Sites, mkSites, exampleSmallSites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, exampleSmallSites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)
@@ -192,7 +192,7 @@ func kernelFile(name string) bool {
 
 // gapKernels is the count of __global__ in gap sites. It changes only on
 // purpose: covering a gap lowers it, and a new gap is a visible edit here.
-const gapKernels = 193
+const gapKernels = 161
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)
 

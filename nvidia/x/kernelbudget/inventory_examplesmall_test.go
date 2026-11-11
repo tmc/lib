@@ -1,6 +1,12 @@
 package kernelbudget
 
 import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/tmc/lib/nvidia/x/cudakv"
@@ -31,6 +37,37 @@ var exConsts sync.Map
 func exConst(dir, name string) func() (string, error) {
 	f, _ := exConsts.LoadOrStore(dir+" "+name, sync.OnceValues(goConst(dir, name)))
 	return f.(func() (string, error))
+}
+
+// goFuncLiteral returns a source that is the one string literal holding a
+// __global__ in the body of function fn in the Go file at path under root:
+// a source passed inline to the compiler, which goConst cannot name.
+func goFuncLiteral(path, fn string) func() (string, error) {
+	return func() (string, error) {
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, parser.SkipObjectResolution)
+		if err != nil {
+			return "", err
+		}
+		var lits []string
+		for _, d := range f.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv != nil || fd.Name.Name != fn {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				if b, ok := n.(*ast.BasicLit); ok && b.Kind == token.STRING {
+					if s, err := strconv.Unquote(b.Value); err == nil && globalRE.MatchString(s) {
+						lits = append(lits, s)
+					}
+				}
+				return true
+			})
+		}
+		if len(lits) != 1 {
+			return "", fmt.Errorf("%s: %s holds %d string literals declaring a kernel, want 1", path, fn, len(lits))
+		}
+		return lits[0], nil
+	}
 }
 
 // exWindow is the context window the units budget where a launch sizes
@@ -246,6 +283,87 @@ func exampleSmallUnits() []unit {
 				{entry: "ServeCopyKVBlocks", block: 256, launcher: exLlamaLaunch("serve_prefix_cache_cuda.go", "(*serveStep).launchPrefixTransfersAsync")},
 			},
 		},
+		{
+			// RunBenchmarkComparison, benchmark_comparison.go:93; every
+			// launch is Block(128) (benchmark_comparison.go:118-162).
+			name:   "egraph-fusion/bench",
+			archs:  allArchs,
+			flags:  std17,
+			source: exConst(exNVIDIA+"/egraph-fusion", "benchKernelsCU"),
+			kernels: func() []kernel {
+				var ks []kernel
+				for _, e := range []string{"kernel_rmsnorm", "kernel_gemv", "kernel_silu", "kernel_mul", "kernel_add", "kernel_fused_rmsnorm_gemv", "kernel_fused_swiglu_gemv"} {
+					ks = append(ks, kernel{entry: e, block: 128, launcher: exNVIDIA + "/egraph-fusion/benchmark_comparison.go RunBenchmarkComparison"})
+				}
+				return ks
+			}(),
+		},
+		{
+			// nvrtcFeature, features/main.go:110: nvrtc.CreateProgram
+			// and Compile with no options, to report that NVRTC works.
+			name:   "features/noop",
+			archs:  allArchs,
+			flags:  std17,
+			source: goFuncLiteral(exNVIDIA+"/features/main.go", "nvrtcFeature"),
+			kernels: []kernel{
+				{entry: "noop", launcher: "none: " + exNVIDIA + "/features/main.go nvrtcFeature compiles it to PTX and never loads it"},
+			},
+		},
+		{
+			// run, jit-vector-add/main.go:34.
+			name:   "jit-vector-add/add",
+			archs:  allArchs,
+			flags:  std17,
+			source: exConst(exNVIDIA+"/jit-vector-add", "source"),
+			kernels: []kernel{
+				{entry: "add", block: 256, launcher: exNVIDIA + "/jit-vector-add/main.go run"},
+			},
+		},
+		{
+			// compileKernels, laya-infer/kernels.go:106. GELU is resolved
+			// (kernels.go:78) but no code launches it.
+			name:   "laya-infer/forward",
+			archs:  allArchs,
+			flags:  std17,
+			source: readFile(exNVIDIA + "/laya-infer/forward.cu"),
+			kernels: func() []kernel {
+				at := exNVIDIA + "/laya-infer/forward.go (*model).launch"
+				ks := []kernel{
+					{entry: "SplitQKVRope", block: 64, launcher: at},        // forward.go:542
+					{entry: "SplitQKVRopeHalf", block: 64, launcher: at},    // forward.go:542
+					{entry: "FlashAttention", block: 128, launcher: at},     // forward.go:550
+					{entry: "FlashAttentionHalf", block: 128, launcher: at}, // forward.go:550
+					{entry: "GELU", launcher: "none: resolved by " + exNVIDIA + "/laya-infer/kernels.go loadKernels, never launched"},
+				}
+				// Every other launch is 256 threads (forward.go:518-715).
+				for _, e := range []string{"LayerNorm", "LayerNormHalf", "ToHalf", "Embed", "EmbedHalf", "AttnSoftmax",
+					"AddResidual", "AddBias", "AddBiasHalf", "AddTypeEmb", "GeGLU", "GeGLUHalf", "ReLU", "ReLUHalf", "GatherRows"} {
+					ks = append(ks, kernel{entry: e, block: 256, launcher: at})
+				}
+				return ks
+			}(),
+		},
+		{
+			// run, simple-addition/main.go:148: NVRTC to
+			// compute_<major><minor> PTX, which the driver loads.
+			name:   "simple-addition/vectoradd",
+			archs:  allArchs,
+			flags:  std17,
+			source: exConst(exNVIDIA+"/simple-addition", "kernelSource"),
+			kernels: []kernel{
+				{entry: "VectorAdd", block: 128, launcher: exNVIDIA + "/simple-addition/main.go run"}, // threadsPerBlock
+			},
+		},
+		{
+			// stream, gpustream/main.go:93.
+			name:   "faultbench/gpustream",
+			archs:  allArchs,
+			flags:  std17,
+			source: exConst("examples/internal/faultbench/cmd/gpustream", "streamCUDA"),
+			kernels: []kernel{
+				{entry: "Stream", block: 256, launcher: "examples/internal/faultbench/cmd/gpustream/main.go stream"},
+			},
+		},
 	}
 }
 
@@ -256,14 +374,30 @@ const exMegakernelGap = "shipped behind LLAMA_SERVE_MEGAKERNEL=1 (newServeMegake
 	"The source is fmt.Sprintf of the format at megakernel_decode_source.go:41 with stepdesc.AbortDeadline and " +
 	"stepdesc.AbortBadLaunch, then the constant serveMegakernelBody; unblock by recording in a VM with more memory"
 
+// exQwenGap is why qwen-egraph-infer has no unit.
+const exQwenGap = "shipped (main.go:109 OptimizeAndCompileQwen) but built at run time: generateQwenMegakernels " +
+	"(egraph_opt.go:309) concatenates the returns of seven generate* functions of package main, two of them " +
+	"chosen by the extracted e-graph plan, and the plan's String(); goConst reads only package-level " +
+	"constants and the nvidia module cannot import package main. Unblock by making each kernel text a " +
+	"package-level constant, or by moving the generator into a package the nvidia module can import"
+
 var exampleSmallSites = map[string]site{
-	exLlama + "/cudagraph_cuda.go":           {n: 3, units: []string{"ex-llama-infer/decode-graph-pos"}},
-	exLlama + "/forward.cu":                  {n: 10, units: []string{"ex-llama-infer/forward"}},
-	exLlama + "/fp8_kv.go":                   {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
-	exLlama + "/megakernel_decode_source.go": {n: 1, gap: exMegakernelGap},
-	exLlama + "/serve.cu":                    {n: 13, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
-	exLlama + "/serve_fault.go":              {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},
-	exLlama + "/serve_flight_delay.go":       {n: 1, units: []string{"ex-llama-infer/flight-delay"}},
-	exLlama + "/serve_iket.go":               {n: 3, units: []string{"ex-llama-infer/serve-gemm-ts", "ex-llama-infer/serve-ts-stamp"}},
-	exLlama + "/serve_prefix_cache_cuda.go":  {n: 1, units: []string{"ex-llama-infer/prefix-copy"}},
+	exLlama + "/cudagraph_cuda.go":                       {n: 3, units: []string{"ex-llama-infer/decode-graph-pos"}},
+	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
+	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
+	exLlama + "/megakernel_decode_source.go":             {n: 1, gap: exMegakernelGap},
+	exLlama + "/serve.cu":                                {n: 13, units: []string{"ex-llama-infer/serve", "ex-llama-infer/serve-iket", "ex-llama-infer/serve-iket-nosub", "ex-llama-infer/serve-pdl"}},
+	exLlama + "/serve_fault.go":                          {n: 1, skip: "not a kernel: the one __global__ is in the signature pattern serveFaultSource searches serve.cu for (serve_fault.go:74), not a definition"},
+	exLlama + "/serve_flight_delay.go":                   {n: 1, units: []string{"ex-llama-infer/flight-delay"}},
+	exLlama + "/serve_iket.go":                           {n: 3, units: []string{"ex-llama-infer/serve-gemm-ts", "ex-llama-infer/serve-ts-stamp"}},
+	exLlama + "/serve_prefix_cache_cuda.go":              {n: 1, units: []string{"ex-llama-infer/prefix-copy"}},
+	exNVIDIA + "/egraph-fusion/benchmark.go":             {n: 7, units: []string{"egraph-fusion/bench"}},
+	exNVIDIA + "/features/main.go":                       {n: 1, units: []string{"features/noop"}},
+	exNVIDIA + "/jit-vector-add/main.go":                 {n: 1, units: []string{"jit-vector-add/add"}},
+	exNVIDIA + "/laya-infer/forward.cu":                  {n: 20, units: []string{"laya-infer/forward"}},
+	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 10, gap: exQwenGap},
+	exNVIDIA + "/simple-addition/main.go":                {n: 1, units: []string{"simple-addition/vectoradd"}},
+	"examples/internal/faultbench/cmd/gpustream/main.go": {n: 1, units: []string{"faultbench/gpustream"}},
+	"examples/internal/ropecheck/ropecheck.go": {n: 1, skip: "host-only: ropecheck is compiled by a host C++ compiler and run on the CPU under " +
+		"cudahostemu.Run (ropecheck.go:71-86); no code compiles it for a device"},
 }
