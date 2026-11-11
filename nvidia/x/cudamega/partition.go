@@ -30,9 +30,11 @@ const (
 	RoleTrain Role = iota + 1
 	RoleServe
 	RoleSim
+	RoleBackground
 )
 
-// String returns the lowercase role name ("train", "serve", or "sim").
+// String returns the lowercase role name ("train", "serve", "sim", or
+// "background").
 func (r Role) String() string {
 	switch r {
 	case RoleTrain:
@@ -41,23 +43,31 @@ func (r Role) String() string {
 		return "serve"
 	case RoleSim:
 		return "sim"
+	case RoleBackground:
+		return "background"
 	default:
 		return fmt.Sprintf("Role(%d)", uint8(r))
 	}
 }
 
 // RoleSplit partitions the resident SMs and CTAs of a persistent launch across
-// training, live token serving, and interactive simulation/rendering.
+// training, live token serving, and interactive simulation/rendering, and
+// optionally a background role.
+//
+// The background role's CTAs run a [BackgroundTile] in bounded blocks and
+// read a yield word once per block; they leave when it is set. In a
+// [PartitionedProgram] the last foreground CTA to finish sets it.
 type RoleSplit struct {
 	TrainSMs      uint32
 	ServeSMs      uint32
 	SimSMs        uint32
+	BackgroundSMs uint32 // zero means no background role
 	BlocksPerSM   uint32
 	ThreadsPerCTA uint32
 }
 
-// Validate checks that every role owns at least one SM and that the CTA
-// geometry is within hardware persistent launch bounds.
+// Validate checks that every foreground role owns at least one SM and that
+// the CTA geometry is within hardware persistent launch bounds.
 func (s RoleSplit) Validate() error {
 	if s.TrainSMs == 0 {
 		return errors.New("cudamega: TrainSMs must be > 0")
@@ -74,16 +84,16 @@ func (s RoleSplit) Validate() error {
 	if s.ThreadsPerCTA < 32 || s.ThreadsPerCTA > 1024 || s.ThreadsPerCTA%32 != 0 {
 		return fmt.Errorf("cudamega: ThreadsPerCTA %d must be a warp multiple in 32..1024", s.ThreadsPerCTA)
 	}
-	totalSMs := uint64(s.TrainSMs) + uint64(s.ServeSMs) + uint64(s.SimSMs)
+	totalSMs := uint64(s.TrainSMs) + uint64(s.ServeSMs) + uint64(s.SimSMs) + uint64(s.BackgroundSMs)
 	if totalSMs > math.MaxUint32 || totalSMs*uint64(s.BlocksPerSM) > math.MaxUint32 {
 		return errors.New("cudamega: RoleSplit CTA count overflows uint32")
 	}
 	return nil
 }
 
-// TotalSMs returns the sum of SMs across all three roles.
+// TotalSMs returns the sum of SMs across all roles.
 func (s RoleSplit) TotalSMs() uint32 {
-	return s.TrainSMs + s.ServeSMs + s.SimSMs
+	return s.TrainSMs + s.ServeSMs + s.SimSMs + s.BackgroundSMs
 }
 
 // TotalCTAs returns the total number of persistent CTAs across all SMs.
@@ -93,7 +103,8 @@ func (s RoleSplit) TotalCTAs() uint32 {
 
 // RoleForSM maps a streaming multiprocessor index (%smid) to its assigned Role.
 // The modulo partition assigns [0, ServeSMs) to RoleServe,
-// [ServeSMs, ServeSMs+SimSMs) to RoleSim, and the remaining SMs to RoleTrain.
+// [ServeSMs, ServeSMs+SimSMs) to RoleSim, the next BackgroundSMs to
+// RoleBackground, and the remaining SMs to RoleTrain.
 func (s RoleSplit) RoleForSM(smIndex uint32) Role {
 	total := s.TotalSMs()
 	if total == 0 {
@@ -105,6 +116,9 @@ func (s RoleSplit) RoleForSM(smIndex uint32) Role {
 	}
 	if smMod < s.ServeSMs+s.SimSMs {
 		return RoleSim
+	}
+	if smMod < s.ServeSMs+s.SimSMs+s.BackgroundSMs {
+		return RoleBackground
 	}
 	return RoleTrain
 }
@@ -133,6 +147,10 @@ type PhaseSpec struct {
 // and phase-barrier plumbing across three roles (Train, Serve, Sim). Its
 // regression loss and hash-feature tokens demonstrate scheduling mechanics only,
 // not a language model.
+//
+// When Split.BackgroundSMs is nonzero, those SMs' CTAs run Background beside
+// the three roles until the last foreground CTA finishes and raises the yield
+// word.
 type PartitionedProgram struct {
 	Split       RoleSplit
 	TrainPhases []PhaseSpec
@@ -141,6 +159,7 @@ type PartitionedProgram struct {
 	TrainSteps  uint32
 	ServeTokens uint32
 	SimFrames   uint32
+	Background  BackgroundTile
 }
 
 // PartitionedRunReceipt records the execution telemetry and outputs of a
@@ -161,6 +180,10 @@ type PartitionedRunReceipt struct {
 	LastFrameRGB   []byte
 	FrameWidth     int
 	FrameHeight    int
+
+	// BackgroundBlocks counts the blocks the background role ran. It
+	// depends on timing; SimulateCPU reports zero.
+	BackgroundBlocks int
 }
 
 // DefaultPartitionedProgram returns a standard 3-role persistent program
@@ -277,6 +300,10 @@ func (p *PartitionedProgram) validate() error {
 		p.ServeTokens,
 		p.SimFrames,
 	)
+	if err != nil {
+		return err
+	}
+	_, err = p.Background.norm()
 	return err
 }
 
@@ -634,7 +661,17 @@ func (p *PartitionedProgram) KernelSource() (source string, entry string, err er
 	fmt.Fprintf(&b, "constexpr unsigned int THREADS_PER_CTA = %du;\n", p.Split.ThreadsPerCTA)
 	fmt.Fprintf(&b, "constexpr unsigned int TRAIN_STEPS = %du;\n", p.TrainSteps)
 	fmt.Fprintf(&b, "constexpr unsigned int SERVE_TOKENS = %du;\n", p.ServeTokens)
-	fmt.Fprintf(&b, "constexpr unsigned int SIM_FRAMES = %du;\n\n", p.SimFrames)
+	fmt.Fprintf(&b, "constexpr unsigned int SIM_FRAMES = %du;\n", p.SimFrames)
+	bg, err := p.Background.norm()
+	if err != nil {
+		return "", "", err
+	}
+	fmt.Fprintf(&b, "constexpr unsigned int BACKGROUND_SMS = %du;\n", p.Split.BackgroundSMs)
+	fmt.Fprintf(&b, "constexpr unsigned int BG_ITERS = %du;\n", bg.Iters)
+	fmt.Fprintf(&b, "constexpr unsigned long long BG_BUDGET = %dull;\n\n", bg.Budget)
+	b.WriteString(backgroundPadSource())
+	b.WriteString(backgroundSource)
+	b.WriteString("\n")
 
 	b.WriteString(emitPhaseTableCXX("TRAIN", p.TrainPhases))
 	b.WriteString("\n")
@@ -646,6 +683,7 @@ func (p *PartitionedProgram) KernelSource() (source string, entry string, err er
 	b.WriteString(`constexpr unsigned int ROLE_TRAIN = 1u;
 constexpr unsigned int ROLE_SERVE = 2u;
 constexpr unsigned int ROLE_SIM   = 3u;
+constexpr unsigned int ROLE_BACKGROUND = 4u;
 constexpr unsigned long long SPIN_LIMIT = 200000000ull;
 
 __device__ __forceinline__ unsigned int get_smid() {
@@ -675,13 +713,21 @@ __device__ __forceinline__ unsigned int role_for_sm(unsigned int sm_idx) {
     unsigned int sm_mod = sm_idx % TOTAL_SMS;
     if (sm_mod < SERVE_SMS) return ROLE_SERVE;
     if (sm_mod < SERVE_SMS + SIM_SMS) return ROLE_SIM;
+    if (sm_mod < SERVE_SMS + SIM_SMS + BACKGROUND_SMS) return ROLE_BACKGROUND;
     return ROLE_TRAIN;
+}
+
+// A grid smaller than TOTAL_CTAS gives the background role its last CTA.
+__device__ __forceinline__ unsigned int background_ctas(unsigned int grid_size) {
+    if (grid_size == TOTAL_CTAS) return BACKGROUND_SMS * BLOCKS_PER_SM;
+    return BACKGROUND_SMS != 0u ? 1u : 0u;
 }
 
 __device__ __forceinline__ unsigned int role_for_cta(unsigned int cta, unsigned int grid_size) {
     if (grid_size == TOTAL_CTAS) {
         return role_for_sm(cta / BLOCKS_PER_SM);
     }
+    if (BACKGROUND_SMS != 0u && cta == grid_size - 1u) return ROLE_BACKGROUND;
     if (grid_size >= 12u) {
         if (cta < 2u) return ROLE_SERVE;
         if (cta == 2u) return ROLE_SIM;
@@ -880,6 +926,10 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     unsigned int* const serve_tasks_done = counters + 5;
     unsigned int* const sim_frames_done  = counters + 6;
     unsigned int* const abort_code       = counters + 7;
+    unsigned int* const yield_word       = counters + 8;
+    unsigned int* const background_blocks = counters + 9;
+    unsigned int* const foreground_done  = counters + 10;
+    unsigned int* const background_sum   = counters + 11;
 
     int* const train_done = phase_done;
     int* const serve_done = train_done + (TRAIN_STEPS * TRAIN_NUM_PHASES);
@@ -1080,6 +1130,12 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
             }
             __syncthreads();
         }
+    } else if (role == ROLE_BACKGROUND) {
+        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, abort_code,
+                                 BG_BUDGET, BG_ITERS, acc, &s_stop);
+        // ptxas deletes an mma whose result nothing reads.
+        if (threadIdx.x == 0u) atomicAdd(background_sum, (unsigned int)acc[0]);
     } else {
         // ROLE_SIM: 35 fps Doom corridor raycaster.
         const unsigned int total_tickets = SIM_FRAMES * SIM_TASKS_PER_STEP;
@@ -1172,6 +1228,9 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
             }
             __syncthreads();
         }
+    }
+    if (BACKGROUND_SMS != 0u && role != ROLE_BACKGROUND) {
+        cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), yield_word);
     }
     (void)s_smid;
 }
@@ -1395,6 +1454,9 @@ func LaunchPartitionedProgram(
 	if gridCTAs < 3 {
 		gridCTAs = 3
 	}
+	if prog.Split.BackgroundSMs != 0 && gridCTAs < 4 {
+		gridCTAs = 4
+	}
 
 	pW32 := dWeights.Ptr()
 	pM := dM.Ptr()
@@ -1497,6 +1559,8 @@ func LaunchPartitionedProgram(
 		LastFrameRGB:   frameRGB,
 		FrameWidth:     partitionFrameWidth,
 		FrameHeight:    partitionFrameHeight,
+
+		BackgroundBlocks: int(counters[9]),
 	}, nil
 }
 

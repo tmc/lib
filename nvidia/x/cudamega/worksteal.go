@@ -148,6 +148,11 @@ func SimulateWorkSteal(cfg WorkStealConfig, durationNs int64, tileDurationNs int
 
 // EmitWorkStealDispatchSource emits a self-contained CUDA C++/PTX device helper
 // header for dynamic SM work-stealing and multi-slot serve stream dispatch.
+//
+// A simulation CTA calls cudamega_sim_can_steal_tile once before each stolen
+// tile, a bounded block of work. It reads the yield word that [RoleBackground]
+// reads, and refuses the tile once the word is set, so that one word asks
+// both background roles and stealing CTAs to give their SMs back.
 func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
@@ -161,7 +166,9 @@ func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 	fmt.Fprintf(&b, "// SM partition: total=%d train=%d serve=%d (slots=%d) sim=%d\n",
 		cfg.TotalSMs, cfg.TrainSMs, cfg.ServeSMs, serveSlots, cfg.SimSMs)
 	b.WriteString("#pragma once\n")
-	b.WriteString("#include <stdint.h>\n\n")
+	b.WriteString("#include <stdint.h>\n")
+	b.WriteString(backgroundSource)
+	b.WriteString("\n")
 	fmt.Fprintf(&b, "#define CUDAMEGA_WS_TOTAL_SMS %du\n", cfg.TotalSMs)
 	fmt.Fprintf(&b, "#define CUDAMEGA_WS_TRAIN_SMS %du\n", cfg.TrainSMs)
 	fmt.Fprintf(&b, "#define CUDAMEGA_WS_SERVE_SMS %du\n", cfg.ServeSMs)
@@ -191,8 +198,8 @@ func EmitWorkStealDispatchSource(cfg WorkStealConfig) (string, error) {
 	fmt.Fprintf(&b, "    return (int)((smid - %du) %% %du);\n", cfg.TrainSMs, serveSlots)
 	b.WriteString("}\n\n")
 
-	b.WriteString("__device__ __forceinline__ bool cudamega_sim_can_steal_tile(uint64_t now_ns, uint64_t next_frame_tick_ns) {\n")
-	fmt.Fprintf(&b, "    return (now_ns + %dULL) < next_frame_tick_ns;\n", stealGuardNs)
+	b.WriteString("__device__ __forceinline__ bool cudamega_sim_can_steal_tile(uint64_t now_ns, uint64_t next_frame_tick_ns, const unsigned int* yield) {\n")
+	fmt.Fprintf(&b, "    return cudamega_load_acquire_yield(yield) == 0u && (now_ns + %dULL) < next_frame_tick_ns;\n", stealGuardNs)
 	b.WriteString("}\n\n")
 
 	b.WriteString("__device__ __forceinline__ int cudamega_claim_work_tile(int* work_queue_ctr) {\n")

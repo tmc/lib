@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -281,4 +282,70 @@ func runPartitionNativeLaunchIKET(t *testing.T) {
 	}
 	t.Logf("Native Partitioned IKET verified on %s: ranges=%d markers=%d regions=%d planted_violations=%d",
 		target, len(launch.Ranges), len(launch.Markers), len(receipt.Regions), len(plantedViolations))
+}
+
+// TestPartitionNativeBackground runs the partitioned program with a
+// background role. The foreground must match the CPU reference, and the
+// background must have run and then yielded short of its budget: the
+// grid is clamped to 12 CTAs, which gives the role one CTA.
+func TestPartitionNativeBackground(t *testing.T) {
+	requirePartitionNativeGate(t)
+
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatalf("open device 0: %v", err)
+	}
+	defer dev.Close()
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatalf("create stream: %v", err)
+	}
+	defer stream.Close()
+
+	split := cudamega.RoleSplit{
+		TrainSMs:      32,
+		ServeSMs:      8,
+		SimSMs:        4,
+		BackgroundSMs: 4,
+		BlocksPerSM:   1,
+		ThreadsPerCTA: 128,
+	}
+	prog, err := cudamega.DefaultPartitionedProgram(split, 24, 16, 12)
+	if err != nil {
+		t.Fatalf("DefaultPartitionedProgram: %v", err)
+	}
+	prog.Background = cudamega.BackgroundTile{Iters: 64, Budget: 1 << 20}
+
+	initWeights := make([]float32, 64)
+	for i := range initWeights {
+		initWeights[i] = float32(math.Sin(float64(i+1)*0.23)) * 0.4
+	}
+	dataTokens := make([]int32, 32)
+	for i := range dataTokens {
+		dataTokens[i] = int32((i*7 + 5) % 31)
+	}
+	promptTokens := []int32{3, 11, 7, 19, 23, 5, 13, 29}
+	cpu, err := prog.SimulateCPU(initWeights, dataTokens, promptTokens)
+	if err != nil {
+		t.Fatalf("SimulateCPU: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	target := partitionNativeTarget(t, dev)
+	got, err := cudamega.LaunchPartitionedProgram(ctx, dev, stream, target, prog, initWeights, dataTokens, promptTokens)
+	if err != nil {
+		t.Fatalf("LaunchPartitionedProgram(%s): %v", target, err)
+	}
+	if got.TrainStepsDone != int(prog.TrainSteps) || got.SimFramesDone != int(prog.SimFrames) || got.ServeTasksDone != cpu.ServeTasksDone {
+		t.Errorf("foreground did %d steps, %d frames, %d serve tasks; want %d, %d, %d",
+			got.TrainStepsDone, got.SimFramesDone, got.ServeTasksDone, prog.TrainSteps, prog.SimFrames, cpu.ServeTasksDone)
+	}
+	if !slices.Equal(got.FrameChecksums, cpu.FrameChecksums) {
+		t.Error("FrameChecksums differ from the CPU reference")
+	}
+	t.Logf("%s: background ran %d blocks", target, got.BackgroundBlocks)
+	if got.BackgroundBlocks <= 0 || got.BackgroundBlocks >= int(prog.Background.Budget) {
+		t.Errorf("BackgroundBlocks = %d, want in 1..%d: the role must run and then yield", got.BackgroundBlocks, prog.Background.Budget-1)
+	}
 }

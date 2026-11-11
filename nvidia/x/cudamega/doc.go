@@ -50,6 +50,13 @@
 // [RecommendRoleSplitIKET] and [AutotunePartitionedRoleSplitIKET] rebalance SM
 // partitions across roles from captured IKET traces against [RoleSplitTarget].
 //
+// [RoleSplit.BackgroundSMs] adds [RoleBackground], whose CTAs run a
+// [BackgroundTile] beside the three roles: bounded blocks of mma.sync that
+// read a yield word once per block and leave when it is set. The work-steal
+// helpers from [EmitWorkStealDispatchSource] read the same word before each
+// stolen tile. The role has run under cudahostemu and been compiled with
+// nvcc; it has not been timed on a device.
+//
 // For PTX 9.5 (CUDA 13.5+) on sm_100+ and sm_120+ targets,
 // [EmitLocalityDomainID], [EmitLocalityDomainSupplementalSM], and
 // [LocalityDomainSource] expose the %locality_domain_id and
