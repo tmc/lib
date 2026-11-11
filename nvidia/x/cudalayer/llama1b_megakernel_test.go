@@ -427,7 +427,7 @@ func TestLlamaDecodeMegakernelHostEmuParityAndIKET(t *testing.T) {
 	)
 
 	_, _, leakLogits, _, _, err := traceLlamaDecodeMegakernelHostEmu(
-		context.Background(), cfg, weights, curTok, drafted, len(promptTokens), slices.Clone(kCache), slices.Clone(vCache), true,
+		context.Background(), cfg, weights, curTok, drafted, len(promptTokens), slices.Clone(kCache), slices.Clone(vCache), hostEmuOptions{disableCausalMask: true},
 	)
 	if err != nil {
 		t.Fatalf("traceLlamaDecodeMegakernelHostEmu(disable_causal_mask=true): %v", err)

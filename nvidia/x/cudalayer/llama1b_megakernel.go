@@ -19,6 +19,8 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaspec"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/stepwait"
 )
 
 // RegionRMSNormQKV is the canonical IKET region name for the fused
@@ -528,31 +530,28 @@ __device__ __forceinline__ float mega_warp_allreduce_sum(float val) {
     return val;
 }
 
-__device__ __forceinline__ void mega_grid_sync(
-    unsigned int* bar_arrived,
-    unsigned int* bar_phase,
-    unsigned int* s_phase
+#ifndef MEGA_SYNC_BUDGET_NS
+#define MEGA_SYNC_BUDGET_NS 10000000000ull
+#endif
+
+// mega_grid_sync is a grid-wide barrier: eg_grid_barrier on bar_slot with
+// the CTA's next epoch, which *s_epoch counts from zero in each launch, so
+// the host must zero bar_slot before every launch. It waits at most
+// MEGA_SYNC_BUDGET_NS and returns, alike in every thread of the CTA, zero
+// or the cause the grid must stop for, which *abort then holds.
+__device__ __forceinline__ unsigned int mega_grid_sync(
+    unsigned long long* bar_slot,
+    unsigned int* abort,
+    unsigned int* s_epoch
 ) {
     __threadfence();
-    __syncthreads();
-    if (gridDim.x <= 1u) {
-        return;
-    }
+    const unsigned int epoch = *s_epoch + 1u;
+    const unsigned int c = eg_grid_barrier(bar_slot, epoch, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, 0ull);
     if (threadIdx.x == 0u) {
-        unsigned int phase = *s_phase;
-        unsigned int arrived = atomicAdd(bar_arrived, 1u);
-        if (arrived == gridDim.x - 1u) {
-            atomicExch(bar_arrived, 0u);
-            __threadfence();
-            atomicExch(bar_phase, phase + 1u);
-        } else {
-            volatile unsigned int* v_phase = (volatile unsigned int*)bar_phase;
-            while (*v_phase == phase) {
-            }
-        }
-        *s_phase = phase + 1u;
+        *s_epoch = epoch;
     }
     __syncthreads();
+    return c;
 }
 
 __device__ __forceinline__ float mega_rope_inv_freq(
@@ -594,8 +593,8 @@ __device__ __forceinline__ const float* mega_rmsnorm_to_smem(
     int num_tokens,
     int dim,
     float eps,
-    unsigned int* bar_arrived,
-    unsigned int* bar_phase,
+    unsigned long long* bar_slot,
+    unsigned int* abort,
     unsigned int* s_bar_phase,
     bool* out_in_smem
 ) {
@@ -636,7 +635,9 @@ __device__ __forceinline__ const float* mega_rmsnorm_to_smem(
         }
     }
     if (!fit_smem) {
-        mega_grid_sync(bar_arrived, bar_phase, s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, s_bar_phase) != 0u) {
+            return nullptr;
+        }
         *out_in_smem = false;
         return norm_out_global;
     }
@@ -1136,8 +1137,8 @@ extern "C" __global__ void %s%s(
     float* logits_out,
     float* cta_best_val,
     int* cta_best_idx,
-    unsigned int* bar_arrived,
-    unsigned int* bar_phase,
+    unsigned long long* bar_slot,
+    unsigned int* abort,
     int num_tokens,
     int num_draft_tokens,
     int page_size,
@@ -1206,7 +1207,7 @@ extern "C" __global__ void %s%s(
         if (tok >= VOCAB) tok = VOCAB - 1;
         mega_st_cg(x_buf + idx, mega_load_weight(embed_w, (size_t)tok * (size_t)HIDDEN + (size_t)c, w_dtype, fp8_scale));
     }
-    mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+    if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
 
     for (int l = 0; l < LAYERS; ++l) {
         const unsigned int tok_payload = (unsigned int)l;
@@ -1227,7 +1228,8 @@ extern "C" __global__ void %s%s(
         if (wprof != nullptr) tok_rmsnorm_qkv = iket_range_start(wprof, 1u, tok_payload);
 
         bool qkv_smem = false;
-        const float* qkv_x = mega_rmsnorm_to_smem(x_buf, attn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_arrived, bar_phase, &s_bar_phase, &qkv_smem);
+        const float* qkv_x = mega_rmsnorm_to_smem(x_buf, attn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, &qkv_smem);
+        if (qkv_x == nullptr) return;
 
         const int qkv_rows = Q_DIM + 2 * KV_DIM;
         for (int row = global_warp; row < qkv_rows; row += total_warps) {
@@ -1268,7 +1270,7 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_rmsnorm_qkv, tok_payload);
 
         // Stage 2: rope (split-half RoPE + KV cache store).
@@ -1313,7 +1315,7 @@ extern "C" __global__ void %s%s(
                 mega_st_cg(k_cache_l + (size_t)phys_pos * (size_t)KV_DIM + row1, k0 * s + k1 * c);
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_rope, tok_payload);
 
         // Stage 3: attn (causal GQA online-softmax attention across all M tokens).
@@ -1420,7 +1422,7 @@ extern "C" __global__ void %s%s(
                 if (d < HEAD_DIM) mega_st_cg(out_head + d, acc[j] * inv_l);
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_attn, tok_payload);
 
         // Stage 4: o_proj (O-projection + residual add into x_attn_buf).
@@ -1460,7 +1462,7 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_oproj, tok_payload);
 
         // Stage 5: mlp (post-attention RMSNorm + fused Gate/Up SwiGLU + Down projection + residual).
@@ -1468,7 +1470,8 @@ extern "C" __global__ void %s%s(
         if (wprof != nullptr) tok_mlp = iket_range_start(wprof, 5u, tok_payload);
 
         bool ffn_smem = false;
-        const float* ffn_x = mega_rmsnorm_to_smem(x_attn_buf, ffn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_arrived, bar_phase, &s_bar_phase, &ffn_smem);
+        const float* ffn_x = mega_rmsnorm_to_smem(x_attn_buf, ffn_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, &ffn_smem);
+        if (ffn_x == nullptr) return;
 
         for (int row = global_warp; row < INTER; row += total_warps) {
             const void* wg_row = wgate_l + (size_t)row * (size_t)HIDDEN * (size_t)elem_bytes;
@@ -1487,7 +1490,7 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
 
         bool down_smem = false;
         const float* down_x = mega_stage_x_to_smem(hb_buf, s_x, M * INTER, &down_smem);
@@ -1522,13 +1525,14 @@ extern "C" __global__ void %s%s(
                 }
             }
         }
-        mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+        if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_mlp, tok_payload);
     }
 
     // Final RMSNorm + LM Head + per-CTA online argmax + device greedy verification.
     bool lm_smem = false;
-    const float* lm_x = mega_rmsnorm_to_smem(x_buf, final_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_arrived, bar_phase, &s_bar_phase, &lm_smem);
+    const float* lm_x = mega_rmsnorm_to_smem(x_buf, final_norm_w, norm_x_buf, s_x, s_warp, M, HIDDEN, EPS, bar_slot, abort, &s_bar_phase, &lm_smem);
+    if (lm_x == nullptr) return;
 
     float warp_best_val[MEGA_MAX_M];
     int   warp_best_idx[MEGA_MAX_M];
@@ -1613,7 +1617,7 @@ extern "C" __global__ void %s%s(
             __syncthreads();
         }
     }
-    mega_grid_sync(bar_arrived, bar_phase, &s_bar_phase);
+    if (mega_grid_sync(bar_slot, abort, &s_bar_phase) != 0u) return;
 
     if (blockIdx.x == 0u && threadIdx.x == 0u) {
         int targets[MEGA_MAX_M];
@@ -1681,7 +1685,7 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 	if cfg.ThreadsPerCTA > 256 {
 		bounds = fmt.Sprintf("__launch_bounds__(%d, 1) ", cfg.ThreadsPerCTA)
 	}
-	src := wDTypeDef + fmt.Sprintf(
+	src := wDTypeDef + stepwait.Header() + fmt.Sprintf(
 		llamaDecodeMegakernelTemplate,
 		bounds,
 		entry,
@@ -2156,10 +2160,26 @@ func int32SliceToBytes(s []int32) []byte {
 	return b
 }
 
+// An AbortError reports that the decode megakernel stopped early, at a
+// grid barrier, and the [stepdesc] cause its abort word held: the barrier
+// timed out ([stepdesc.AbortDeadline]) or the host raised one. The
+// kernel's outputs are then incomplete.
+type AbortError struct {
+	Cause uint32
+}
+
+func (e *AbortError) Error() string {
+	return fmt.Sprintf("cudalayer: decode megakernel aborted: %s (cause %d)", stepdesc.AbortName(e.Cause), e.Cause)
+}
+
 // TraceLlamaDecodeMegakernelHostEmu runs the persistent Llama decode megakernel
 // under [cudahostemu.Run] for M = 1 + len(draftTokens) tokens starting at
 // basePos, returning the decoded [iket.Trace], the speculative
 // verification result, and the M * VocabSize output logits.
+//
+// If a grid barrier stops the kernel, the error is an [*AbortError], the
+// trace is nil, and the result holds only the accepted count, position and
+// next token the kernel left, with the logits and KV cache as it left them.
 func TraceLlamaDecodeMegakernelHostEmu(
 	ctx context.Context,
 	cfg LlamaDecodeConfig,
@@ -2169,7 +2189,16 @@ func TraceLlamaDecodeMegakernelHostEmu(
 	basePos int,
 	kCacheInit, vCacheInit []float32,
 ) (*iket.Trace, VerifyStepResult, []float32, []float32, []float32, error) {
-	return traceLlamaDecodeMegakernelHostEmu(ctx, cfg, weights, pendingToken, draftTokens, basePos, kCacheInit, vCacheInit, false)
+	return traceLlamaDecodeMegakernelHostEmu(ctx, cfg, weights, pendingToken, draftTokens, basePos, kCacheInit, vCacheInit, hostEmuOptions{})
+}
+
+// hostEmuOptions changes how traceLlamaDecodeMegakernelHostEmu runs the
+// megakernel, for tests.
+type hostEmuOptions struct {
+	disableCausalMask bool
+	gridCTAs          int      // CTAs to launch; 1 when zero
+	abort             uint32   // the abort word before the launch
+	flags             []string // extra compiler flags
 }
 
 func traceLlamaDecodeMegakernelHostEmu(
@@ -2180,7 +2209,7 @@ func traceLlamaDecodeMegakernelHostEmu(
 	draftTokens []int32,
 	basePos int,
 	kCacheInit, vCacheInit []float32,
-	disableCausalMask bool,
+	opts hostEmuOptions,
 ) (*iket.Trace, VerifyStepResult, []float32, []float32, []float32, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, VerifyStepResult{}, nil, nil, nil, err
@@ -2217,7 +2246,7 @@ func traceLlamaDecodeMegakernelHostEmu(
 
 	// cudahostemu executes CTAs sequentially rather than co-resident across SMs,
 	// so launch a single CTA on host emulation to avoid cross-CTA spin-waiting.
-	gridCTAs := 1
+	gridCTAs := max(opts.gridCTAs, 1)
 	threads := cfg.ThreadsPerCTA
 	profBuf, err := iket.NewBuffer(iket.Config{
 		Grid:             [3]int{gridCTAs, 1, 1},
@@ -2250,20 +2279,20 @@ func traceLlamaDecodeMegakernelHostEmu(
 		wDTypeInt = 1
 	}
 	disableMaskInt := 0
-	if disableCausalMask {
+	if opts.disableCausalMask {
 		disableMaskInt = 1
 	}
 
 	qDim := cfg.NumAttentionHeads * cfg.HeadDim
 	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim
 	launch := fmt.Sprintf(
-		"eg_emu_launch(dim3(%d), dim3(%d), 0, %s, prof, embed_w, all_attn_norm_w, all_wq, all_wk, all_wv, all_wo, all_ffn_norm_w, all_wgate, all_wup, all_wdown, final_norm_w, lm_head_w, k_cache, v_cache, (const int*)nullptr, tokens_in, draft_tokens, d_pos, target_tokens_out, accepted_tokens_out, d_num_accepted, d_next_token, x_buf, x_attn_buf, norm_x_buf, q_buf, k_raw_buf, attn_out_buf, hb_buf, logits_out, cta_best_val, cta_best_idx, bar_arrived, bar_phase, %d, %d, %d, %d, %ef, %d)",
+		"eg_emu_launch(dim3(%d), dim3(%d), 0, %s, prof, embed_w, all_attn_norm_w, all_wq, all_wk, all_wv, all_wo, all_ffn_norm_w, all_wgate, all_wup, all_wdown, final_norm_w, lm_head_w, k_cache, v_cache, (const int*)nullptr, tokens_in, draft_tokens, d_pos, target_tokens_out, accepted_tokens_out, d_num_accepted, d_next_token, x_buf, x_attn_buf, norm_x_buf, q_buf, k_raw_buf, attn_out_buf, hb_buf, logits_out, cta_best_val, cta_best_idx, bar_slot, abort, %d, %d, %d, %d, %ef, %d)",
 		gridCTAs, threads, entry, m, len(draftTokens), cfg.PageSize, wDTypeInt, cfg.FP8Scale, disableMaskInt,
 	)
 
 	res, err := cudahostemu.Run(ctx, dir, cudahostemu.Program{
 		Source: src,
-		Flags:  []string{"-I", dir},
+		Flags:  append([]string{"-I", dir}, opts.flags...),
 		Launch: launch,
 		Buffers: []cudahostemu.Buffer{
 			{Name: "prof", CType: "unsigned char", Data: profBuf},
@@ -2298,24 +2327,12 @@ func traceLlamaDecodeMegakernelHostEmu(
 			{Name: "logits_out", CType: "float", Data: make([]byte, m*cfg.VocabSize*4)},
 			{Name: "cta_best_val", CType: "float", Data: make([]byte, m*gridCTAs*4)},
 			{Name: "cta_best_idx", CType: "int", Data: make([]byte, m*gridCTAs*4)},
-			{Name: "bar_arrived", CType: "unsigned int", Data: make([]byte, 4)},
-			{Name: "bar_phase", CType: "unsigned int", Data: make([]byte, 4)},
+			{Name: "bar_slot", CType: "unsigned long long", Data: make([]byte, 8)},
+			{Name: "abort", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(nil, opts.abort)},
 		},
 	})
 	if err != nil {
 		return nil, VerifyStepResult{}, nil, nil, nil, fmt.Errorf("cudalayer: hostemu: %w", err)
-	}
-
-	it, err := iket.Decode(res["prof"], iket.LaunchInfo{
-		ContextID:  0,
-		GridID:     1,
-		KernelName: entry,
-		Grid:       [3]int{gridCTAs, 1, 1},
-		Block:      [3]int{threads, 1, 1},
-		Names:      LlamaMegakernelIKETEventNames(),
-	})
-	if err != nil {
-		return nil, VerifyStepResult{}, nil, nil, nil, fmt.Errorf("cudalayer: decode IKET: %w", err)
 	}
 
 	readInts := func(b []byte) []int32 {
@@ -2331,6 +2348,27 @@ func traceLlamaDecodeMegakernelHostEmu(
 			out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
 		}
 		return out
+	}
+
+	if c := binary.LittleEndian.Uint32(res["abort"]); c != stepdesc.AbortNone {
+		left := VerifyStepResult{
+			AcceptedCount: int(readInts(res["d_num_accepted"])[0]),
+			NewPos:        int(readInts(res["d_pos"])[0]),
+			NextTokenID:   readInts(res["d_next_token"])[0],
+		}
+		return nil, left, readFloats(res["logits_out"]), readFloats(res["k_cache"]), readFloats(res["v_cache"]), &AbortError{Cause: c}
+	}
+
+	it, err := iket.Decode(res["prof"], iket.LaunchInfo{
+		ContextID:  0,
+		GridID:     1,
+		KernelName: entry,
+		Grid:       [3]int{gridCTAs, 1, 1},
+		Block:      [3]int{threads, 1, 1},
+		Names:      LlamaMegakernelIKETEventNames(),
+	})
+	if err != nil {
+		return nil, VerifyStepResult{}, nil, nil, nil, fmt.Errorf("cudalayer: decode IKET: %w", err)
 	}
 
 	targets := readInts(res["target_tokens_out"])
@@ -2361,7 +2399,8 @@ func traceLlamaDecodeMegakernelHostEmu(
 
 // LlamaDecodeMegakernelGPU owns the compiled module, device weight buffers,
 // KV cache, and scratchpad for executing the persistent Llama decode megakernel
-// on a CUDA device.
+// on a CUDA device. A step whose grid barrier times out or sees a raised
+// cause fails with an [*AbortError].
 type LlamaDecodeMegakernelGPU struct {
 	dev               *cuda.Device
 	cfg               LlamaDecodeConfig
@@ -2406,8 +2445,8 @@ type LlamaDecodeMegakernelGPU struct {
 	dLogits          cudamem.Slice[float32]
 	dCTABestVal      cudamem.Slice[float32]
 	dCTABestIdx      cudamem.Slice[int32]
-	dBarArrived      cudamem.Slice[uint32]
-	dBarPhase        cudamem.Slice[uint32]
+	dBarSlot         cudamem.Slice[uint32] // the 64-bit grid barrier counter, as two words
+	dAbort           cudamem.Slice[uint32] // the abort word
 }
 
 // NewLlamaDecodeMegakernelGPU compiles and loads the persistent Llama decode
@@ -2644,10 +2683,10 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 	if runner.dCTABestIdx, err = allocInts(Llama1BMaxVerifyM * cfg.GridCTAs); err != nil {
 		return nil, err
 	}
-	if runner.dBarArrived, err = allocUints(1); err != nil {
+	if runner.dBarSlot, err = allocUints(2); err != nil {
 		return nil, err
 	}
-	if runner.dBarPhase, err = allocUints(1); err != nil {
+	if runner.dAbort, err = allocUints(1); err != nil {
 		return nil, err
 	}
 
@@ -2709,10 +2748,10 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 	if err := g.dPos.CopyFromHost([]int32{int32(pos)}); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
-	if err := g.dBarArrived.CopyFromHost([]uint32{0}); err != nil {
+	if err := g.dBarSlot.CopyFromHost([]uint32{0, 0}); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
-	if err := g.dBarPhase.CopyFromHost([]uint32{0}); err != nil {
+	if err := g.dAbort.CopyFromHost([]uint32{0}); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
 	if wantIKET {
@@ -2760,8 +2799,8 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 	pHB := uint64(g.dHB.Ptr())
 	pCTABestVal := uint64(g.dCTABestVal.Ptr())
 	pCTABestIdx := uint64(g.dCTABestIdx.Ptr())
-	pBarArrived := uint64(g.dBarArrived.Ptr())
-	pBarPhase := uint64(g.dBarPhase.Ptr())
+	pBarSlot := uint64(g.dBarSlot.Ptr())
+	pAbort := uint64(g.dAbort.Ptr())
 
 	nTokens := int32(m)
 	nDraft := int32(len(draftTokens))
@@ -2807,8 +2846,8 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 		unsafe.Pointer(&pLogits),
 		unsafe.Pointer(&pCTABestVal),
 		unsafe.Pointer(&pCTABestIdx),
-		unsafe.Pointer(&pBarArrived),
-		unsafe.Pointer(&pBarPhase),
+		unsafe.Pointer(&pBarSlot),
+		unsafe.Pointer(&pAbort),
 		unsafe.Pointer(&nTokens),
 		unsafe.Pointer(&nDraft),
 		unsafe.Pointer(&pageSize),
@@ -2819,6 +2858,13 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 
 	if err := g.launch(ctx, args); err != nil {
 		return nil, VerifyStepResult{}, nil, err
+	}
+	abort := make([]uint32, 1)
+	if err := g.dAbort.CopyToHost(abort); err != nil {
+		return nil, VerifyStepResult{}, nil, err
+	}
+	if abort[0] != stepdesc.AbortNone {
+		return nil, VerifyStepResult{}, nil, &AbortError{Cause: abort[0]}
 	}
 
 	targets := make([]int32, Llama1BMaxVerifyM)
@@ -3376,10 +3422,10 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 	if runner.dCTABestIdx, err = allocInts(Llama1BMaxVerifyM * cfg.GridCTAs); err != nil {
 		return nil, err
 	}
-	if runner.dBarArrived, err = allocUints(1); err != nil {
+	if runner.dBarSlot, err = allocUints(2); err != nil {
 		return nil, err
 	}
-	if runner.dBarPhase, err = allocUints(1); err != nil {
+	if runner.dAbort, err = allocUints(1); err != nil {
 		return nil, err
 	}
 
