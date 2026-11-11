@@ -1375,13 +1375,10 @@ async function openInPerfetto() {
     }
 
     try {
-        const resp = await fetch('/debug/perfetto.pftrace');
+        // The server has no Perfetto trace route; send the GPU profile.
+        const resp = await fetch('/debug/pprof/gpu');
         if (!resp.ok) {
-            // Fall back to gpu profile endpoint if .pftrace not implemented
-            const altResp = await fetch('/debug/pprof/gpu');
-            const arrayBuf = await altResp.arrayBuffer();
-            postTraceToPerfetto(win, arrayBuf, btn, origText);
-            return;
+            throw new Error(`/debug/pprof/gpu: ${resp.status}`);
         }
         const arrayBuf = await resp.arrayBuffer();
         postTraceToPerfetto(win, arrayBuf, btn, origText);
