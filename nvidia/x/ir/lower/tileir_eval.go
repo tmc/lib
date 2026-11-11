@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
@@ -51,11 +52,22 @@ func stripComments(mod *tileir.Module) (*tileir.Module, error) {
 // would be given, and nothing else: no comment, tileValue name or Go-side
 // description of the kernel. bufs maps parameter names, without the leading
 // %, to FP32 buffers; stores write into them. A scalar f32 parameter takes
-// its tileValue from a one-element buffer.
+// its value from a one-element buffer. evalBuffers is the same for
+// buffers of any element type.
 //
 // The interpreter is a debugging aid and a check of the module against an
 // independent reference. It is not itself a reference.
 func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) error {
+	typed := make(map[string]any, len(bufs))
+	for name, buf := range bufs {
+		typed[name] = buf
+	}
+	return evalBuffers(mod, grid, typed)
+}
+
+// evalBuffers is evalModule for buffers of any element type; see
+// [EvalBuffers] and newBuffer.
+func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 	stripped, err := stripComments(mod)
 	if err != nil {
 		return err
@@ -83,11 +95,10 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 	if !ok || len(sig.Inputs) != len(params) {
 		return errors.New("tileirlower: decoded signature disagrees with parameters")
 	}
-	var bufList [][]float32
 	in := &interp{}
 	for i, p := range params {
 		name := strings.TrimPrefix(p.Name, "%")
-		buf, ok := bufs[name]
+		data, ok := bufs[name]
 		if !ok {
 			return fmt.Errorf("tileirlower: no buffer for parameter %s", p.Name)
 		}
@@ -95,21 +106,28 @@ func evalModule(mod *tileir.Module, grid [3]int, bufs map[string][]float32) erro
 		if !ok || len(tt.Shape) != 0 {
 			return fmt.Errorf("tileirlower: parameter %s is not a scalar", p.Name)
 		}
-		bufList = append(bufList, buf)
-		if tt.ElementType.Kind() == tileir.KindFloat32 {
-			// A scalar f32 parameter takes its tileValue from a one-element buffer.
-			if len(buf) != 1 {
-				return fmt.Errorf("tileirlower: scalar parameter %s needs a one-element buffer, got %d", p.Name, len(buf))
-			}
-			in.params = append(in.params, &tileValue{typ: tt, f: []float64{float64(buf[0])}})
+		elem := tt.ElementType
+		pt, pointer := elem.(*tileir.PointerType)
+		if pointer {
+			elem = pt.Pointee
+		}
+		buf, err := newBuffer(data, elem.Kind())
+		if err != nil {
+			return fmt.Errorf("tileirlower: parameter %s: %w", p.Name, err)
+		}
+		in.bufs = append(in.bufs, buf)
+		if pointer {
+			in.params = append(in.params, &tileValue{typ: tt, ptr: []ptrRef{{buf: i}}})
 			continue
 		}
-		if pt, ok := tt.ElementType.(*tileir.PointerType); !ok || pt.Pointee.Kind() != tileir.KindFloat32 {
-			return fmt.Errorf("tileirlower: parameter %s is not a pointer to f32 or an f32", p.Name)
+		// A scalar parameter takes its value from a one-element buffer.
+		if buf.len() != 1 {
+			return fmt.Errorf("tileirlower: scalar parameter %s needs a one-element buffer, got %d", p.Name, buf.len())
 		}
-		in.params = append(in.params, &tileValue{typ: tt, ptr: []ptrRef{{buf: i}}})
+		v := newValue(tt)
+		buf.load(v, 0, 0)
+		in.params = append(in.params, v)
 	}
-	in.bufs = bufList
 	for z := 0; z < grid[2]; z++ {
 		for y := 0; y < grid[1]; y++ {
 			for x := 0; x < grid[0]; x++ {
@@ -145,7 +163,7 @@ func (v *tileValue) kind() tileir.TypeKind {
 
 type interp struct {
 	params []*tileValue
-	bufs   [][]float32
+	bufs   []*buffer
 }
 
 func elements(t *tileir.TileType) int {
@@ -156,7 +174,13 @@ func elements(t *tileir.TileType) int {
 	return n
 }
 
-func isFloat(k tileir.TypeKind) bool { return k == tileir.KindFloat32 || k == tileir.KindFloat64 }
+func isFloat(k tileir.TypeKind) bool {
+	switch k {
+	case tileir.KindFloat16, tileir.KindBFloat16, tileir.KindFloat32, tileir.KindFloat64:
+		return true
+	}
+	return false
+}
 
 func intBits(k tileir.TypeKind) uint {
 	switch k {
@@ -193,9 +217,15 @@ func unsigned(v int64, bits uint) uint64 {
 	return uint64(v) & (1<<bits - 1)
 }
 
+// round returns f rounded to nearest even in the floating-point type k.
 func round(k tileir.TypeKind, f float64) float64 {
-	if k == tileir.KindFloat32 {
+	switch k {
+	case tileir.KindFloat32:
 		return float64(float32(f))
+	case tileir.KindFloat16:
+		return float64(cuda.F16frombits(cuda.F16bits(oddFloat32(f))))
+	case tileir.KindBFloat16:
+		return float64(cuda.BF16frombits(cuda.BF16bits(oddFloat32(f))))
 	}
 	return f
 }
@@ -332,13 +362,18 @@ func (in *interp) step(op *tileir.Operation, args []*tileValue, types []tileir.T
 		bits := intBits(args[0].kind())
 		signed := tileAttr(op, "signedness") == "signed"
 		for i, x := range args[0].i {
-			if signed {
-				v.i[i] = x
-			} else {
+			switch {
+			case !signed:
 				v.i[i] = int64(unsigned(x, bits))
+			case bits == 1:
+				v.i[i] = -x // an i1 is held as 0 or 1
+			default:
+				v.i[i] = x
 			}
 		}
 		return []*tileValue{v}, nil
+	case "trunci", "divi", "maxi", "mini", "negi", "absi", "itof", "ftoi", "bitcast":
+		return one(typedStep(name, op, args, rt))
 	case "addi", "subi", "muli":
 		v := newValue(rt)
 		bits := intBits(rt.ElementType.Kind())
@@ -566,13 +601,8 @@ func constant(op *tileir.Operation, t *tileir.TileType) (*tileValue, error) {
 		}
 		return v, nil
 	}
-	var width int
-	switch k {
-	case tileir.KindFloat32, tileir.KindInt32:
-		width = 4
-	case tileir.KindFloat64, tileir.KindInt64:
-		width = 8
-	default:
+	width := int(elemBits(k)) / 8
+	if width == 0 {
 		return nil, fmt.Errorf("constant element type %v", t.ElementType)
 	}
 	if len(raw) != width && len(raw) != n*width {
@@ -583,16 +613,9 @@ func constant(op *tileir.Operation, t *tileir.TileType) (*tileValue, error) {
 		if len(raw) != width {
 			b = raw[i*width:]
 		}
-		switch k {
-		case tileir.KindFloat32:
-			v.f[i] = float64(math.Float32frombits(binary.LittleEndian.Uint32(b)))
-		case tileir.KindFloat64:
-			v.f[i] = math.Float64frombits(binary.LittleEndian.Uint64(b))
-		case tileir.KindInt32:
-			v.i[i] = int64(int32(binary.LittleEndian.Uint32(b)))
-		case tileir.KindInt64:
-			v.i[i] = int64(binary.LittleEndian.Uint64(b))
-		}
+		var bits [8]byte
+		copy(bits[:], b[:width])
+		v.setBits(i, binary.LittleEndian.Uint64(bits[:]))
 	}
 	return v, nil
 }
@@ -676,17 +699,21 @@ func (in *interp) load(args []*tileValue, t *tileir.TileType) ([]*tileValue, err
 	v := newValue(t)
 	for i, p := range ptr.ptr {
 		if mask != nil && mask.i[i] == 0 {
-			v.f[i] = math.NaN()
-			if pad != nil {
+			switch {
+			case pad != nil && v.f != nil:
 				v.f[i] = pad.f[i]
+			case pad != nil:
+				v.i[i] = pad.i[i]
+			case v.f != nil:
+				v.f[i] = math.NaN()
 			}
 			continue
 		}
 		buf := in.bufs[p.buf]
-		if p.off < 0 || p.off >= int64(len(buf)) {
-			return nil, fmt.Errorf("load of element %d out of bounds [0,%d)", p.off, len(buf))
+		if p.off < 0 || p.off >= int64(buf.len()) {
+			return nil, fmt.Errorf("load of element %d out of bounds [0,%d)", p.off, buf.len())
 		}
-		v.f[i] = float64(buf[p.off])
+		buf.load(v, i, int(p.off))
 	}
 	return []*tileValue{v, {}}, nil
 }
@@ -704,10 +731,10 @@ func (in *interp) store(args []*tileValue) ([]*tileValue, error) {
 			continue
 		}
 		buf := in.bufs[p.buf]
-		if p.off < 0 || p.off >= int64(len(buf)) {
-			return nil, fmt.Errorf("store of element %d out of bounds [0,%d)", p.off, len(buf))
+		if p.off < 0 || p.off >= int64(buf.len()) {
+			return nil, fmt.Errorf("store of element %d out of bounds [0,%d)", p.off, buf.len())
 		}
-		buf[p.off] = float32(val.f[i])
+		buf.store(val, i, int(p.off))
 	}
 	return []*tileValue{{}}, nil
 }

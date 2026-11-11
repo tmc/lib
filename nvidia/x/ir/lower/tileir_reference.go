@@ -189,3 +189,23 @@ func EvalGrid(mod *tileir.Module, grid [3]int, bufs map[string][]float32) error 
 	}
 	return evalModule(mod, grid, bufs)
 }
+
+// EvalBuffers is like [EvalGrid] for parameters of any element type that
+// a pointer may point to. Each buffer is a slice whose element type fits
+// the parameter's: float32 for f32 and float64 for f64; a type whose
+// underlying type is uint16, holding the encoding, for f16 and bf16; a
+// signed or unsigned integer type of the same width for i8, i16, i32 and
+// i64; and bool for i1. A scalar parameter of any of those types takes
+// its value from a one-element buffer.
+//
+// The interpreter holds a floating-point element as its value, not its
+// encoding, so a NaN loaded from an f16 or bf16 buffer, or stored into
+// one, loses its payload.
+func EvalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
+	for _, n := range grid {
+		if n <= 0 {
+			return fmt.Errorf("tileirlower: grid %v", grid)
+		}
+	}
+	return evalBuffers(mod, grid, bufs)
+}
