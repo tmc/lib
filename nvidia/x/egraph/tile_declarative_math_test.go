@@ -1,7 +1,6 @@
 package egraph_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -309,12 +308,11 @@ func runDeclarativeMathProgram(t *testing.T, program string) (string, error) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, cxx, "-std=c++20", "-O0", "-ffp-contract=off", "-ferror-limit=4", "-ftemplate-backtrace-limit=4", "-I", dir, filepath.Join(dir, "math.cc"), "-o", filepath.Join(dir, "math"))
 	cmd.WaitDelay = 3 * time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("CPU model compile (not an omission kill): %v\n%s", err, out)
+		t.Fatalf("CPU model compile (not an omission kill): %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	runCtx := testdeadline.Context(t)
 	cmd = exec.CommandContext(runCtx, filepath.Join(dir, "math"))
