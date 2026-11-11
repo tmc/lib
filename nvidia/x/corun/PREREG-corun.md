@@ -262,3 +262,53 @@ and the kill layer that fired, and it stays in the denominator. A rerun
 is a new row. Each arm is stamped with the GPU contention state: who
 held or queued on gpu-lock, and which compute processes nvidia-smi
 listed during it.
+
+## Result of amendment 6's tail run, 2026-11-11
+
+The run was at 2ef57517a on GB10, from 12:09:01 to 12:12:57, and every
+arm completed with no hang. Each arm used the same partitions (decode on
+24 of 24 SMs and the tile on 8 of 8, both probed). The contention stamp:
+we held gpu-lock throughout. All 46 nvidia-smi samples, taken every 5 s,
+list only this corun.test. coop-launch queued on the lock from 12:11:23,
+during sleep+pm, and did not run until we released it.
+
+| arm | p99 change (A/A floor) | attainment | together excess | alone excess | at index 0-1 |
+|---|---|---|---|---|---|
+| compute | +2.58% (7.30%) | 0.990 | 13/800 | 8/800 | 1 |
+| compute+pm | +9.17% (6.51%) | 0.989 | 16/800 | 8/800 | 0 |
+| long+pm | +18.06% (5.36%) | 0.989 | 16/800 | 8/800 | 0 |
+| sleep+pm | +1.56% (4.21%) | 0.995 | 13/800 | 8/800 | 0 |
+| compute | +12.56% (7.63%) | 0.988 | 16/800 | 8/800 | 0 |
+
+Together excess is 2.0% or less in every arm, against about 1% alone.
+Runs 7 and 8 showed a p99 change of +31% to +43%; this run shows +1.6%
+to +18% under the same plan. The tail we set out to attribute is
+smaller than the one observed. The comparison has two runs on one side
+and one on the other, and it is not explained.
+
+- M3: refuted, as predicted. long's p99 change (+18%) is not below
+  compute's.
+- M4: refuted. 1 of the 74 together excess steps falls at index 0 or 1
+  (prediction: at least half). The rest are spread over indices 2-49.
+- M5: refuted. The SM clock of slow together steps is 2.412 GHz, the
+  same as normal together steps and alone steps (median of step
+  means). Across all 21912 samples of compute+pm it ranges only from
+  2.4116 to 2.4129 GHz. Caveat: there is no positive control, so a
+  transient shorter than the 2 ms sample would be averaged away.
+- M6: not decided. sleep's together excess (13/800) equals compute's
+  lowest (13/800); compute's other arms had 16/800. By p99, sleep
+  (+1.56%) is within its floor, as is the first compute arm (+2.58%),
+  while the second compute arm (+12.56%) is not. With 13 to 16 excess
+  steps per arm, these counts cannot separate sleep from compute.
+- M1 and M2: not run, no traffic tile.
+
+Instrument checks:
+- lts__d_sectors_fill_device.sum reads 0 in every one of the 21912
+  samples, while the decode streams 2.47 GB of weights per step from
+  DRAM. It does not count GB10's DRAM fills, so it cannot stand for L2
+  misses. Amendment 5's restated M2 could not have been tested with it.
+- lts__t_sectors.sum passes a magnitude check: 6112 sectors per µs in
+  alone steps is 196 GB/s, against 191 GB/s for 2.47 GB in a 12.9 ms
+  step. Slow together steps read 4190 sectors per µs (134 GB/s). That
+  is about the alone rate times the time ratio, so a slow step moves the
+  same bytes more slowly: a stall, not added traffic.
