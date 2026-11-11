@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This is a test-only generic database adapter, not a public capture command.
@@ -20,8 +22,6 @@ import (
 type sqliteFixtureReader struct{ tool, database string }
 
 func (s sqliteFixtureReader) query(ctx context.Context, query string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, s.tool, "-readonly", "-batch", "-init", "/dev/null", "-json", s.database, query)
 	cmd.WaitDelay = 200 * time.Millisecond
 	return cmd.Output()
@@ -96,13 +96,12 @@ func TestActualSQLiteImport(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := filepath.Join(t.TempDir(), "synthetic.sqlite")
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			cmd := exec.CommandContext(ctx, tool, "-batch", "-init", "/dev/null", db)
 			cmd.Stdin = strings.NewReader(string(schema) + string(rows))
 			cmd.WaitDelay = 200 * time.Millisecond
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("synthetic database: %v %s", err, out)
+				t.Fatalf("synthetic database: %v %s", testdeadline.Err(ctx, err), out)
 			}
 			body, err := os.ReadFile(db)
 			if err != nil {
@@ -113,7 +112,7 @@ func TestActualSQLiteImport(t *testing.T) {
 			id.DatabaseSHA256 = hex.EncodeToString(hash[:])
 			r, err := Import(ctx, sqliteFixtureReader{tool: tool, database: db}, id, Limits{})
 			if err != nil {
-				t.Fatal(err)
+				t.Fatal(testdeadline.Err(ctx, err))
 			}
 			if r.Source.DatabaseSHA256 != id.DatabaseSHA256 || len(r.Events) != 6 || len(r.Joins) != 1 || r.Events[0].Name != "kernel<float>" || r.Events[4].Name != "nccl:AllReduce" || *r.Events[1].Bytes != 64 {
 				t.Fatal("actual exported SQLite rows differ")

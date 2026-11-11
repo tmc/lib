@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestIsChild(t *testing.T) {
@@ -382,15 +384,14 @@ func TestToolVersionOutputLimit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv(fakeStdout, tt.output)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			got, err := ToolVersion(ctx, tool)
 			if tt.wantError {
 				if err == nil || got != "" {
 					t.Fatalf("oversized version = %q, %v", got, err)
 				}
 			} else if err != nil || got != tt.output {
-				t.Fatalf("version = %q, %v", got, err)
+				t.Fatalf("version = %q, %v", got, testdeadline.Err(ctx, err))
 			}
 		})
 	}

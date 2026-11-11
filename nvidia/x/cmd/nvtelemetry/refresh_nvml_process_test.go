@@ -17,6 +17,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
@@ -443,10 +444,11 @@ func TestRefreshNVMLProcessesTimeout(t *testing.T) {
 		t.Fatal("NVML released while a query was running")
 	}
 	close(q.block)
+	waitCtx := testdeadline.Context(t)
 	select {
 	case <-n.done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("NVML not released after the query returned")
+	case <-waitCtx.Done():
+		t.Fatalf("NVML not released after the query returned: %v", context.Cause(waitCtx))
 	}
 	if c := q.callCounts(); len(c) != 1 || c[liveCompute] != 1 {
 		t.Fatalf("calls = %v, want only the abandoned compute query", c)

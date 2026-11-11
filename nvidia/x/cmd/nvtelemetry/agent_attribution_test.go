@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaprof/tracecontract"
 	"github.com/tmc/lib/nvidia/x/cudaworkload"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
@@ -103,6 +104,7 @@ func TestAgentAttributedOTLPDelivery(t *testing.T) {
 	if err := agent.ReloadConfig(cfg); err != nil {
 		t.Fatal(err)
 	}
+	waitCtx := testdeadline.Context(t)
 	delivered := map[string][]byte{}
 	for len(delivered) < 2 {
 		select {
@@ -111,7 +113,7 @@ func TestAgentAttributedOTLPDelivery(t *testing.T) {
 				t.Fatal(p.err)
 			}
 			delivered[p.path] = p.body
-		case <-time.After(5 * time.Second):
+		case <-waitCtx.Done():
 			agent.targetMu.Lock()
 			target := agent.target
 			agent.targetMu.Unlock()
@@ -123,7 +125,7 @@ func TestAgentAttributedOTLPDelivery(t *testing.T) {
 				default:
 				}
 			}
-			t.Fatalf("Agent did not deliver attributed payloads; collector=%v metrics=%d logs=%d", cause, len(delivered["/v1/metrics"]), len(delivered["/v1/logs"]))
+			t.Fatalf("Agent did not deliver attributed payloads: %v; collector=%v metrics=%d logs=%d", context.Cause(waitCtx), cause, len(delivered["/v1/metrics"]), len(delivered["/v1/logs"]))
 		}
 	}
 	agent.targetMu.Lock()

@@ -1,6 +1,7 @@
 package cuda
 
 import (
+	"context"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestWrapperAdmissionStream(t *testing.T) {
@@ -335,20 +337,22 @@ func wrapperAdmissionWait(t *testing.T, ready func() bool) {
 
 func wrapperAdmissionReceive(t *testing.T, done <-chan struct{}) {
 	t.Helper()
+	ctx := testdeadline.Context(t)
 	select {
 	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("host operation did not finish")
+	case <-ctx.Done():
+		t.Fatalf("host operation did not finish: %v", context.Cause(ctx))
 	}
 }
 
 func wrapperAdmissionError(t *testing.T, done <-chan error) error {
 	t.Helper()
+	ctx := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(3 * time.Second):
-		t.Fatal("host operation did not finish")
+	case <-ctx.Done():
+		t.Fatalf("host operation did not finish: %v", context.Cause(ctx))
 		return nil
 	}
 }

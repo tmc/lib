@@ -7,15 +7,18 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func awaitSampleResult(t *testing.T, result <-chan error) error {
 	t.Helper()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-result:
 		return err
-	case <-time.After(2 * time.Second):
-		t.Fatal("collection did not return; admission or callback deadlocked")
+	case <-wait.Done():
+		t.Fatalf("collection did not return; admission or callback deadlocked: %v", context.Cause(wait))
 		return nil
 	}
 }
@@ -54,10 +57,11 @@ func TestCollectorSampleAdmission(t *testing.T) {
 					firstDone <- c.Step(ctx)
 				}
 			}()
+			wait := testdeadline.Context(t)
 			select {
 			case <-entered:
-			case <-time.After(2 * time.Second):
-				t.Fatal("initial sampler did not enter")
+			case <-wait.Done():
+				t.Fatalf("initial sampler did not enter: %v", context.Cause(wait))
 			}
 			secondDone := make(chan error, 1)
 			go func() { secondDone <- c.Step(t.Context()) }()
@@ -72,8 +76,8 @@ func TestCollectorSampleAdmission(t *testing.T) {
 				_ = awaitSampleResult(t, firstDone)
 				_ = awaitSampleResult(t, secondDone)
 				t.Fatal("actual Sampler.Sample overlapped")
-			case <-time.After(2 * time.Second):
-				t.Fatal("second Step queued behind blocked provider")
+			case <-wait.Done():
+				t.Fatalf("second Step queued behind blocked provider: %v", context.Cause(wait))
 			}
 			cancel()
 			if err := awaitSampleResult(t, firstDone); !errors.Is(err, context.Canceled) {

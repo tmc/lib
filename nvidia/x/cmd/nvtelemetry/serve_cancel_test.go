@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -73,13 +74,14 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 					t.Error(err)
 				}
 			}()
+			waitCtx := testdeadline.Context(t)
 			if err := a.ReloadConfig(cfg); err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case <-entered:
-			case <-time.After(2 * time.Second):
-				t.Fatal("second successful source read not reached")
+			case <-waitCtx.Done():
+				t.Fatalf("second successful source read not reached: %v", context.Cause(waitCtx))
 			}
 			if action == "reload" {
 				next := *cfg
@@ -127,8 +129,8 @@ func TestServeCancelAfterSuccessfulRead(t *testing.T) {
 				// shutdown, avoiding an unrelated pre-Run startup transition.
 				select {
 				case <-nextEntered:
-				case <-time.After(2 * time.Second):
-					t.Fatal("replacement source did not start")
+				case <-waitCtx.Done():
+					t.Fatalf("replacement source did not start: %v", context.Cause(waitCtx))
 				}
 				if err := a.Shutdown(context.Background()); err != nil {
 					t.Fatal(err)

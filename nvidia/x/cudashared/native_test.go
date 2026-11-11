@@ -1,14 +1,13 @@
 package cudashared
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -81,10 +80,9 @@ int main() {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc staged fixture link: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, filepath.Join(dir, "staged")).CombinedOutput(); err != nil {
-		t.Fatalf("native staged copy: %v\n%s", err, out)
+		t.Fatalf("native staged copy: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 

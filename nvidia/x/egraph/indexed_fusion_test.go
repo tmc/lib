@@ -1,7 +1,6 @@
 package egraph_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,8 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
@@ -85,15 +84,12 @@ func runIndexedEgraphSource(t *testing.T, region *egraph.ExtractedFusionRegion, 
 	if err := os.WriteFile(path, []byte("#include <math.h>\n"+region.Kernel.Source+main.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if output, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("compile indexed region: %v\n%s", err, output)
+		t.Fatalf("compile indexed region: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
-	ctx, cancelRun := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelRun()
 	if output, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {
-		t.Fatalf("indexed values/guards: %v\n%s", err, output)
+		t.Fatalf("indexed values/guards: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 }
 

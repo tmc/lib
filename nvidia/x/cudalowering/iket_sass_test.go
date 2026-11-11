@@ -10,8 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudalayer"
 	"github.com/tmc/lib/nvidia/x/cudalowering"
@@ -773,13 +773,12 @@ func compileAndDisassembleDecoderSASS(t *testing.T, nvccPath, nvdisasmPath, src 
 	}
 	cubinPath := filepath.Join(dir, "decoder.cubin")
 
+	ctx := testdeadline.Context(t)
 	var lastOut []byte
 	var compErr error
 	for _, arch := range []string{"sm_121a", "sm_100a", "sm_90a", "sm_89", "sm_80"} {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		cmd := exec.CommandContext(ctx, nvccPath, "-std=c++17", "--use_fast_math", "-arch="+arch, "-I", dir, "-cubin", cuPath, "-o", cubinPath)
 		out, err := cmd.CombinedOutput()
-		cancel()
 		if err == nil {
 			compErr = nil
 			break
@@ -788,14 +787,12 @@ func compileAndDisassembleDecoderSASS(t *testing.T, nvccPath, nvdisasmPath, src 
 		compErr = err
 	}
 	if compErr != nil {
-		t.Fatalf("nvcc -cubin decoder.cu: %v\n%s", compErr, lastOut)
+		t.Fatalf("nvcc -cubin decoder.cu: %v\n%s", testdeadline.Err(ctx, compErr), lastOut)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	sassOut, err := exec.CommandContext(ctx, nvdisasmPath, "-c", cubinPath).CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvdisasm -c decoder.cubin: %v\n%s", err, sassOut)
+		t.Fatalf("nvdisasm -c decoder.cubin: %v\n%s", testdeadline.Err(ctx, err), sassOut)
 	}
 	return string(sassOut)
 }

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -274,13 +275,14 @@ func TestWorkloadRefresherRunClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	wg.Wait()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("run = %v, want nil after close", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("run did not return after close")
+	case <-wait.Done():
+		t.Fatalf("run did not return after close: %v", context.Cause(wait))
 	}
 	hits := srv.hits.Load()
 	if err := r.Step(context.Background()); err == nil {

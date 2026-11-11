@@ -3,7 +3,6 @@ package nccltest
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"fmt"
 	"math"
 	"os"
@@ -12,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestCUDAFloatCodec(t *testing.T) {
@@ -31,11 +31,10 @@ func TestCUDAFloatCodec(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(work, "floatcodec")
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	args := []string{"-std=c++17", "-I" + filepath.Join(headers, "cuda_cudart"), "-I" + filepath.Join(headers, "cuda_crt"), "-I" + filepath.Join(headers, "cuda_cccl"), source, "-o", binary}
 	if out, err := exec.CommandContext(ctx, "clang++", args...).CombinedOutput(); err != nil {
-		t.Fatalf("compile native conversions: %v\n%s", err, out)
+		t.Fatalf("compile native conversions: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	formats := []floatFormat{float16Format, bfloat16Format, float8e4m3Format, float8e5m2Format}
 	var values []float64
@@ -83,7 +82,7 @@ func TestCUDAFloatCodec(t *testing.T) {
 		t.Fatal(e)
 	}
 	if err != nil {
-		t.Fatalf("native conversion process: %v", err)
+		t.Fatalf("native conversion process: %v", testdeadline.Err(ctx, err))
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	count := 0

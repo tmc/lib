@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 )
 
@@ -56,10 +57,11 @@ func TestStalledStreamTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	stalledWatch(t, h)
+	wait := testdeadline.Context(t)
 	select {
 	case <-service.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stalled client held the watch stream past the write timeout")
+	case <-wait.Done():
+		t.Fatalf("stalled client held the watch stream past the write timeout: %v", context.Cause(wait))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

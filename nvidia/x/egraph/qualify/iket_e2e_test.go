@@ -270,7 +270,7 @@ func TestNativeIKETEndToEndMegakernel(t *testing.T) {
 	t.Cleanup(func() { _ = dev.Close() })
 	devName, _ := dev.Name()
 	maj, minCC, _ := dev.ComputeCapability()
-	target := qualifyNativeArch()
+	target := qualifyNativeArch(t)
 	if os.Getenv("CUDA_QUALIFY_NATIVE_ARCH") == "" && maj > 0 {
 		switch {
 		case maj == 8 && minCC == 9:

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
@@ -120,13 +121,14 @@ func TestPushCheckerUnwindCleanup(t *testing.T) {
 				defer func() { done <- recover() }()
 				_, _ = s.Push(context.Background(), "kernel", Source{Code: "candidate", Entry: "entry"}, "unwind")
 			}()
+			wait := testdeadline.Context(t)
 			select {
 			case recovered := <-done:
 				if mode == "panic" && recovered != sentinel || mode == "goexit" && recovered != nil {
 					t.Fatalf("changed callback unwind: %v", recovered)
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("callback did not unwind")
+			case <-wait.Done():
+				t.Fatalf("callback did not unwind: %v", context.Cause(wait))
 			}
 			if len(s.checking) != 0 || s.table.entries["kernel"].versions[1].pins.Load() != 0 {
 				t.Fatal("callback unwind stranded checking marker or prior generation pin")
@@ -492,13 +494,14 @@ func TestPushConcurrentCloseAndMutationRefusal(t *testing.T) {
 	}
 	group.Wait()
 	close(release)
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("app hook retained service gates")
+	case <-wait.Done():
+		t.Fatalf("app hook retained service gates: %v", context.Cause(wait))
 	}
 	if err := s.Close(context.Background()); err != nil {
 		t.Fatal(err)
@@ -776,13 +779,14 @@ func TestPushCallbackWithCloseWriterQueued(t *testing.T) {
 		_, err := s.Push(context.Background(), "kernel", Source{Code: "candidate", Entry: "entry"}, "candidate")
 		done <- err
 	}()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("callback deadlocked with queued Close writer")
+	case <-wait.Done():
+		t.Fatalf("callback deadlocked with queued Close writer: %v", context.Cause(wait))
 	}
 	if err := <-closeDone; err == nil {
 		t.Fatal("Close changed resources during callback")

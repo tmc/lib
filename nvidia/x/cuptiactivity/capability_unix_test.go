@@ -3,7 +3,6 @@
 package cuptiactivity
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -11,9 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // The stub only reports a version. Registering or enabling collection aborts
@@ -64,10 +63,9 @@ func TestStartMissingLayoutAPI(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		flag = "-dynamiclib"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if output, err := exec.CommandContext(ctx, cc, flag, "-fPIC", source, "-o", library).CombinedOutput(); err != nil {
-		t.Fatalf("build CPU CUPTI stub: %v\n%s", err, output)
+		t.Fatalf("build CPU CUPTI stub: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -76,7 +74,7 @@ func TestStartMissingLayoutAPI(t *testing.T) {
 	child := exec.CommandContext(ctx, executable, "-test.run=^TestStartMissingLayoutAPI$", "-test.v")
 	child.Env = append(os.Environ(), "CUPTIACTIVITY_LAYOUT_STUB="+library, "CUPTI_LIB_PATH="+library, "CODEGEN_SKIP_BINDINGS=")
 	if output, err := child.CombinedOutput(); err != nil {
-		t.Fatalf("CPU missing-layout-API control: %v\n%s", err, output)
+		t.Fatalf("CPU missing-layout-API control: %v\n%s", testdeadline.Err(ctx, err), output)
 	} else {
 		t.Log(string(output))
 	}

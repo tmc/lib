@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadiag"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudaprobe"
@@ -260,11 +261,10 @@ func TestProbeReportDemangler(t *testing.T) {
 		t.Fatal(err)
 	}
 	o.Demangler = d
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	r, err := cudadiag.ReadProbeReport(ctx, bytes.NewReader(probeReportJSON(t, results)), o)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	x := r.Outliers[0].Record
 	if x.KernelName != "f()" || x.Labels["kernel.symbol"] != "_Z1fv" || x.Labels["demangler.path"] != path || x.Labels["demangler.version"] != "CPU fixture only 1" || x.Labels["demangler.status"] != "demangled" || x.Labels["duration_status"] != "unavailable" {
@@ -274,6 +274,6 @@ func TestProbeReportDemangler(t *testing.T) {
 	o.Bindings = nil
 	r, err = cudadiag.ReadProbeReport(ctx, bytes.NewReader(probeReportJSON(t, results)), o)
 	if err != nil || r.Outliers[0].Record.KernelName != "" {
-		t.Fatalf("demangled unbound call: %+v, %v", r, err)
+		t.Fatalf("demangled unbound call: %+v, %v", r, testdeadline.Err(ctx, err))
 	}
 }

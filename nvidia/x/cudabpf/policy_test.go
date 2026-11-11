@@ -5,8 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudabpf"
 )
 
@@ -419,13 +419,14 @@ func TestPrefetchIssuanceNonBlocking(t *testing.T) {
 		}
 		done <- accepted == 2
 	}()
+	ctx := testdeadline.Context(t)
 	select {
 	case ok := <-done:
 		if !ok {
 			t.Error("a queue of depth 2 accepted a number of requests other than 2")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Submit blocked on a full queue")
+	case <-ctx.Done():
+		t.Fatalf("Submit blocked on a full queue: %v", context.Cause(ctx))
 	}
 	if _, n, _ := k.counts(); n != 0 {
 		t.Errorf("%d prefetches issued from the submitting goroutine", n)
@@ -503,13 +504,14 @@ func TestDetachDuringInFlightFault(t *testing.T) {
 	}
 	close(release)
 
+	ctx := testdeadline.Context(t)
 	select {
 	case r := <-ch:
 		if r.out.Fallback && r.out.Reason == "" {
 			t.Error("the in-flight handler fell back with no reason")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("the in-flight handler never returned after a detach")
+	case <-ctx.Done():
+		t.Fatalf("the in-flight handler never returned after a detach: %v", context.Cause(ctx))
 	}
 	// After the detach, later invocations see no attachment but still
 	// produce a defined outcome.

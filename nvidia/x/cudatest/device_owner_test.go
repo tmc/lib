@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
@@ -871,9 +872,7 @@ func TestRequireOwnedPublicCanceled(t *testing.T) {
 
 func TestRequireOwnedPublicSkip(t *testing.T) {
 	if os.Getenv(publicEnv) != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		RequireOwned(ctx, t)
+		RequireOwned(testdeadline.Context(t), t)
 		t.Error("RequireOwned returned with driver bindings disabled")
 		return
 	}

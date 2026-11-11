@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
@@ -474,8 +475,7 @@ func compileRunTotal(t *testing.T, nvcc, target, dir, name, src string) (uint32,
 		return 0, err
 	}
 
-	runCtx, runCancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	run := exec.CommandContext(runCtx, bin)
 	out, _ := run.CombinedOutput()
 	retainClusterRun(t, dir, name, run.Args, out)
@@ -1179,13 +1179,12 @@ func runRankGeometryEnv(t *testing.T, getenv func(string) string, clusterSize in
 		return err
 	}
 
-	runCtx, runCancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	run := exec.CommandContext(runCtx, bin)
 	out, err := run.CombinedOutput()
 	retainClusterRun(t, dir, "geom", run.Args, out)
 	if runCtx.Err() != nil {
-		return fmt.Errorf("fixture timed out: %s", out)
+		return fmt.Errorf("fixture: %w: %s", context.Cause(runCtx), out)
 	}
 	if err != nil {
 		return fmt.Errorf("rank geometry fixture failed: %w: %s", err, out)

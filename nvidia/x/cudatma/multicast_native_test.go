@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This separate opt-in compiler packet is source only until the coordinator
@@ -46,11 +48,10 @@ func TestMulticastCompilePTX(t *testing.T) {
 		if err := os.WriteFile(input, []byte(s), 0600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		ctx := testdeadline.Context(t)
 		result, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", input, "-o", output).CombinedOutput()
-		cancel()
 		if err != nil {
-			t.Fatalf("rank%d compile: %v\n%s", rank, err, result)
+			t.Fatalf("rank%d compile: %v\n%s", rank, testdeadline.Err(ctx, err), result)
 		}
 		b, err := os.ReadFile(output)
 		if err != nil {

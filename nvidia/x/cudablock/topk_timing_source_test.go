@@ -1,13 +1,13 @@
 package cudablock
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This executes the actual candidate source with 128 host threads and a
@@ -47,10 +47,9 @@ void __syncthreads() {
 	if err := os.WriteFile(path, []byte(shim+topkParallelSource+main), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-pthread", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("parallel host build: %v\n%s", err, out)
+		t.Fatalf("parallel host build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	for _, f := range topkFixtures() {
 		t.Run(f.name, func(t *testing.T) {

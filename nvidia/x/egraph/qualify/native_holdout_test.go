@@ -364,7 +364,7 @@ func TestQualifyHoldoutNativeSM121A(t *testing.T) {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)
-	target := qualifyNativeArch()
+	target := qualifyNativeArch(t)
 	cudatest.SkipUnlessTarget(t, nvcc, target)
 
 	home, err := os.UserHomeDir()

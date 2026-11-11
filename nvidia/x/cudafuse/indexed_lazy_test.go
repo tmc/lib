@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
@@ -158,15 +158,12 @@ func runIndexedSource(t *testing.T, kernel FusedKernel, bindings map[string][]fl
 	if err := os.WriteFile(path, []byte("#include <math.h>\n"+kernel.Source+main.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if output, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("compile emitted source: %v\n%s", err, output)
+		t.Fatalf("compile emitted source: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
-	ctx, cancelRun := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelRun()
 	if output, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {
-		t.Fatalf("emitted source values/guards: %v\n%s", err, output)
+		t.Fatalf("emitted source values/guards: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 }
 

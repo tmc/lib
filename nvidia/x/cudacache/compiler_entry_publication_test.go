@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -202,10 +203,11 @@ func TestCompilerEntryMarkerFreshness(t *testing.T) {
 
 func compilerEntryWait(t *testing.T, done <-chan struct{}) {
 	t.Helper()
+	ctx := testdeadline.Context(t)
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("compiler entry operation did not finish")
+	case <-ctx.Done():
+		t.Fatalf("compiler entry operation did not finish: %v", context.Cause(ctx))
 	}
 }
 

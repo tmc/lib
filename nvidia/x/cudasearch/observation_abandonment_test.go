@@ -5,8 +5,8 @@ import (
 	"errors"
 	"runtime"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudatrial"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
@@ -73,13 +73,14 @@ func TestObserverCleanupAbandonment(t *testing.T) {
 						candidate.Close()
 						r.returned = true
 					}()
+					wait := testdeadline.Context(t)
 					select {
 					case r := <-done:
 						if r.returned || goexit && r.panicValue != nil || !goexit && r.panicValue != original {
 							t.Fatalf("abnormal exit replaced: %+v", r)
 						}
-					case <-time.After(5 * time.Second):
-						t.Fatal("abnormal evaluation did not exit")
+					case <-wait.Done():
+						t.Fatalf("abnormal evaluation did not exit: %v", context.Cause(wait))
 					}
 					if x.calls != 1 || terminal == nil || terminal.Candidate != nil || !errors.Is(terminal.Err, errEvaluationAbandoned) || compileFails && !errors.Is(terminal.Err, compileErr) {
 						t.Fatalf("cleanup calls=%d terminal=%+v", x.calls, terminal)

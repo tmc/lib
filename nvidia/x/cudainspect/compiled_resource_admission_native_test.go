@@ -3,7 +3,6 @@
 package cudainspect
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
@@ -27,8 +27,7 @@ func TestCompiledResourceNativeAdmissionBoundary(t *testing.T) {
 		runCompiledMLP(t, 0)
 		t.Fatal("compiled-resource fixture unexpectedly returned from early refusal")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCompiledResourceNativeAdmissionBoundary$", "-test.v")
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append(os.Environ(),
@@ -43,7 +42,7 @@ func TestCompiledResourceNativeAdmissionBoundary(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("admission-boundary child exit = %v; want1\n%s", err, out)
+		t.Fatalf("admission-boundary child exit = %v; want1\n%s", testdeadline.Err(ctx, err), out)
 	}
 	text := string(out)
 	if !strings.Contains(text, cudalock.ErrNotInherited.Error()) {

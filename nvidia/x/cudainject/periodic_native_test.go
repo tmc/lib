@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudainject"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
@@ -39,11 +40,11 @@ func TestAgentPeriodicDrainNative(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	defer cancel()
 	agent, err := cudainject.BuildAgent(ctx, cudainject.BuildOptions{Compiler: compiler, CUDAHome: home, Directory: filepath.Join(dir, "agent"), CUPTIInclude: os.Getenv("CUDAINJECT_CUPTI_INCLUDE"), CUPTILibrary: os.Getenv("CUDAINJECT_CUPTI_LIBRARY")})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	source := filepath.Join(dir, "worker.c")
 	if err := os.WriteFile(source, periodicWorkerSource, 0600); err != nil {
@@ -55,7 +56,7 @@ func TestAgentPeriodicDrainNative(t *testing.T) {
 	compile := exec.CommandContext(ctx, compiler, args...)
 	compile.Stdout, compile.Stderr = compileOutput, compileOutput
 	compile.WaitDelay = time.Second
-	compileErr := compile.Run()
+	compileErr := testdeadline.Err(ctx, compile.Run())
 	retainErr := os.WriteFile(filepath.Join(dir, "worker-compile.log"), compileOutput.Bytes(), 0600)
 	if err := errors.Join(compileErr, retainErr); err != nil {
 		t.Fatalf("worker compile: %v", err)
@@ -110,7 +111,7 @@ func TestAgentPeriodicDrainNative(t *testing.T) {
 		}
 	}
 	workerIdentity, workerErr := finishPeriodicWorker(found, workerPID, input, cancel, command.Wait, stdout, stderr, func(name string, body []byte) error { return os.WriteFile(filepath.Join(dir, name), body, 0600) })
-	workerErr = errors.Join(workerErr, runtimeErr)
+	workerErr = testdeadline.Err(ctx, errors.Join(workerErr, runtimeErr))
 	if workerErr != nil {
 		t.Fatalf("periodic completion: %v stdout=%s stderr=%s", workerErr, stdout.Bytes(), stderr.Bytes())
 	}

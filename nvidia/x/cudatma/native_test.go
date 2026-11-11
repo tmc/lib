@@ -1,7 +1,6 @@
 package cudatma
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
@@ -71,10 +70,9 @@ int main(){float h[32],o[32];for(int i=0;i<32;i++)h[i]=i;float*d=0,*q=0;if(cudaM
 	if o, e := exec.Command(nvcc, "-arch="+target, f, "-o", x).CombinedOutput(); e != nil {
 		t.Fatalf("compile: %v\n%s", e, o)
 	}
-	ctx, c := context.WithTimeout(context.Background(), 30*time.Second)
-	defer c()
+	ctx := testdeadline.Context(t)
 	if o, e := exec.CommandContext(ctx, x).CombinedOutput(); e != nil {
-		t.Fatalf("native: %v\n%s", e, o)
+		t.Fatalf("native: %v\n%s", testdeadline.Err(ctx, e), o)
 	}
 }
 
@@ -83,8 +81,7 @@ int main(){float h[32],o[32];for(int i=0;i<32;i++)h[i]=i;float*d=0,*q=0;if(cudaM
 // device call; the CPU-only parent supplies a real inherited lock identity.
 func TestFixtureEmissionErrorBeforeCompilation(t *testing.T) {
 	t.Setenv("GPU_LOCK_HELD", os.Getenv("GPU_LOCK_HELD"))
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	h, err := cudalock.Acquire(ctx, cudalock.WithDir(filepath.Join(t.TempDir(), "lock")))
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +99,7 @@ func TestFixtureEmissionErrorBeforeCompilation(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("refused fixture exit = %v, want 1\n%s", err, out)
+		t.Fatalf("refused fixture exit = %v, want 1\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if !strings.Contains(string(out), "emit fixture for invalid_fixture_target: unsupported target") {
 		t.Fatalf("fixture error was not reported before compilation:\n%s", out)

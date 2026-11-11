@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
@@ -268,8 +269,7 @@ func f(t *testing.T) {
 // released/stale lock directory before reaching FixtureSource or any compiler
 // or device path.
 func TestNativeTMAReferenceRefusesBogusAndStaleCustodyBeforeFixture(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	h, err := cudalock.Acquire(ctx, cudalock.WithDir(filepath.Join(t.TempDir(), "lock")))
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +300,7 @@ func TestNativeTMAReferenceRefusesBogusAndStaleCustodyBeforeFixture(t *testing.T
 			out, err := cmd.CombinedOutput()
 			var exitErr *exec.ExitError
 			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-				t.Fatalf("refused custody exit = %v, want 1\n%s", err, out)
+				t.Fatalf("refused custody exit = %v, want 1\n%s", testdeadline.Err(ctx, err), out)
 			}
 			text := string(out)
 			if !strings.Contains(text, cudalock.ErrNotInherited.Error()) {

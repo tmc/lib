@@ -2,7 +2,6 @@ package cudablock
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"math"
 	"os"
@@ -10,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
@@ -72,10 +71,9 @@ func topkBF16BuildHost(t *testing.T, source string) string {
 	if err := os.WriteFile(path, []byte(shim+source+main), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("BF16 source emulation build: %v\n%s", err, out)
+		t.Fatalf("BF16 source emulation build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin
 }
@@ -92,13 +90,12 @@ func topkBF16RunHost(t *testing.T, bin string, f topkBF16Case) topkAnswer {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdin = &input
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	a := topkAnswer{indices: make([]int32, f.c.Rows*f.c.K), values: make([]float32, f.c.Rows*f.c.K), counts: make([]int32, f.c.Rows), status: make([]int32, f.c.Rows)}
 	r := bytes.NewReader(out)

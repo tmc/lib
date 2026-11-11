@@ -4,16 +4,16 @@ package nvtelemetry
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"github.com/ebitengine/purego"
-	"github.com/tmc/lib/nvidia/dcgm"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
+
+	"github.com/ebitengine/purego"
+	"github.com/tmc/lib/nvidia/dcgm"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestPolicyNativePublicPipeline(t *testing.T) {
@@ -43,15 +43,14 @@ void fixture_emit(void){response r={0x2000020,64,{9007199254740993ULL,23},7};cb(
 	if runtime.GOOS == "darwin" {
 		args[0] = "-dynamiclib"
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v %s", err, out)
+		t.Fatalf("compile: %v %s", testdeadline.Err(ctx, err), out)
 	}
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyNativePipelineChild$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "NVTELEMETRY_POLICY_FIXTURE="+path)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("pipeline: %v %s", err, out)
+		t.Fatalf("pipeline: %v %s", testdeadline.Err(ctx, err), out)
 	}
 }
 

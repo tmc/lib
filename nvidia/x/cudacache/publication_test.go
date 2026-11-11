@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacache"
 )
 
@@ -67,10 +67,11 @@ func publicationGate(t *testing.T) (<-chan struct{}, func(), func()) {
 
 func waitPublication(t *testing.T, done <-chan struct{}) {
 	t.Helper()
+	ctx := testdeadline.Context(t)
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("publication callback or local operation did not finish")
+	case <-ctx.Done():
+		t.Fatalf("publication callback or local operation did not finish: %v", context.Cause(ctx))
 	}
 }
 

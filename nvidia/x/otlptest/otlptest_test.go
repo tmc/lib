@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func post(t *testing.T, s *Sink, ctx context.Context, path, body string) (*http.Response, string, error) {
@@ -154,13 +156,14 @@ func TestSinkHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		close(release)
+		wait := testdeadline.Context(t)
 		select {
 		case err := <-errc:
 			if err != nil {
 				t.Fatal(err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("released request was not answered")
+		case <-wait.Done():
+			t.Fatalf("released request was not answered: %v", context.Cause(wait))
 		}
 		if st := s.Requests()[0].Status; st != 200 {
 			t.Errorf("released request status %d, want 200", st)
@@ -178,10 +181,11 @@ func TestSinkHold(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() { s.Close(); close(done) }()
+		wait := testdeadline.Context(t)
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("Close waited for a held request")
+		case <-wait.Done():
+			t.Fatalf("Close waited for a held request: %v", context.Cause(wait))
 		}
 		<-errc
 	})

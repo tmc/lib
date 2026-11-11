@@ -1,16 +1,15 @@
 package cudainject
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	assets "github.com/tmc/lib/nvidia/internal/cudainject"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This runs the unchanged worker and stop function with a CPU CUPTI-call
@@ -74,12 +73,11 @@ int main(void) {
 	if err := os.WriteFile(path, []byte(adapter), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if b, err := exec.CommandContext(ctx, compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("worker compile: %v %s", err, b)
+		t.Fatalf("worker compile: %v %s", testdeadline.Err(ctx, err), b)
 	}
 	if b, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {
-		t.Fatalf("worker sequencing: %v %s", err, b)
+		t.Fatalf("worker sequencing: %v %s", testdeadline.Err(ctx, err), b)
 	}
 }

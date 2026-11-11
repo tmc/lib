@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudabatch"
 	"github.com/tmc/lib/nvidia/x/cudakv"
 )
@@ -18,7 +19,7 @@ func (retirementTokenizer) Decode(tokens []int32) (string, error) { return fmt.S
 
 func waitAdapterRequests(t *testing.T, a *BatchEngineAdapter, n int) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
+	wait := testdeadline.Context(t)
 	for {
 		a.mu.Lock()
 		ready := len(a.completions) == n
@@ -32,8 +33,8 @@ func waitAdapterRequests(t *testing.T, a *BatchEngineAdapter, n int) {
 			return
 		}
 		select {
-		case <-deadline:
-			t.Fatal("requests not submitted")
+		case <-wait.Done():
+			t.Fatalf("requests not submitted: %v", context.Cause(wait))
 		case <-time.After(time.Millisecond):
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
@@ -21,12 +22,12 @@ import (
 
 const hopperNativeEnv = "CUDA_EGRAPH_HOPPER_NATIVE"
 
-func hopperNativeArch() string {
+func hopperNativeArch(t *testing.T) string {
+	t.Helper()
 	if arch := os.Getenv("CUDA_EGRAPH_HOPPER_NATIVE_ARCH"); arch != "" {
 		return arch
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output(); err == nil {
 		fields := strings.Fields(string(out))
 		if len(fields) > 0 {
@@ -271,7 +272,7 @@ func TestHopperNativeQualification(t *testing.T) {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)
-	target := hopperNativeArch()
+	target := hopperNativeArch(t)
 
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -301,8 +302,7 @@ func TestHopperNativeQualification(t *testing.T) {
 		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
 	}
 
-	runCtx, runCancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	runCmd := exec.CommandContext(runCtx, binPath)
 	out, err := runCmd.CombinedOutput()
 	if err != nil {
@@ -311,7 +311,7 @@ func TestHopperNativeQualification(t *testing.T) {
 			exitCode = runCmd.ProcessState.ExitCode()
 		}
 		t.Fatalf("native qualification binary failed (exit=%d, arch=%s, CUDA=%s): %v\n%s",
-			exitCode, target, cudaVer, err, out)
+			exitCode, target, cudaVer, testdeadline.Err(runCtx, err), out)
 	}
 	outStr := string(out)
 	if !strings.Contains(outStr, "HOPPER_NATIVE_OK") || !strings.Contains(outStr, "mutant_rejected=1") {

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
@@ -543,8 +544,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
 	}
 
-	runCtx, runCancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	runCmd := exec.CommandContext(runCtx, harnessBin)
 	runOut, err := runCmd.CombinedOutput()
 	if err != nil {
@@ -553,7 +553,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 			exitCode = runCmd.ProcessState.ExitCode()
 		}
 		t.Fatalf("tcgen05 device harness failed (exit=%d, arch=%s, CUDA=%s): %v\n%s",
-			exitCode, devArch, cudaVer, err, runOut)
+			exitCode, devArch, cudaVer, testdeadline.Err(runCtx, err), runOut)
 	}
 	outStr := string(runOut)
 	if !strings.Contains(outStr, "TCGEN05_NATIVE_OK") || !strings.Contains(outStr, "mutant_rejected=1") {
@@ -1146,8 +1146,7 @@ func probeNVCCSupportsSM107A(t *testing.T, nvcc, dir, sampleTU string) bool {
 	if err := os.WriteFile(probeCU, []byte(sampleTU), 0o600); err != nil {
 		t.Fatalf("write %s: %v", probeCU, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_107a", "-cubin", probeCU, "-o", probeCubin).Run(); err != nil {
 		return false
 	}
@@ -1220,8 +1219,7 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 		t.Fatalf("nvcc Wave 12/13 harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
 	}
 
-	runCtx, runCancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	runCmd := exec.CommandContext(runCtx, harnessBin, harnessCubin)
 	runOut, err := runCmd.CombinedOutput()
 	if err != nil {
@@ -1230,7 +1228,7 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 			exitCode = runCmd.ProcessState.ExitCode()
 		}
 		t.Fatalf("tcgen05 Wave 12/13 harness failed (exit=%d, arch=%s, CUDA=%s): %v\n%s",
-			exitCode, devArch, cudaVer, err, runOut)
+			exitCode, devArch, cudaVer, testdeadline.Err(runCtx, err), runOut)
 	}
 	outStr := string(runOut)
 	if !strings.Contains(outStr, "TCGEN05_WAVE12_13_NATIVE_OK") || !strings.Contains(outStr, "wave12_13_mutant_rejected=1") {
@@ -1257,11 +1255,10 @@ func formatTCGen05U32List(v []uint32) string {
 
 func nvccSupportsTarget(t *testing.T, nvcc, target string) bool {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	out, err := cudatool.Run(ctx, nvcc, "", nil, "--list-gpu-code")
 	if err != nil {
-		t.Fatalf("nvcc --list-gpu-code: %v", err)
+		t.Fatalf("nvcc --list-gpu-code: %v", testdeadline.Err(ctx, err))
 	}
 	base := strings.TrimRight(target, "af")
 	for _, code := range strings.Fields(string(out.Stdout)) {
@@ -1279,11 +1276,10 @@ func inspectCubinWithNVDisasm(t *testing.T, cubinPath, target string) {
 		t.Logf("nvdisasm not found (%v); cubin %s verified by ptxas", err, filepath.Base(cubinPath))
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	out, err := exec.CommandContext(ctx, nvdisasm, cubinPath).CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvdisasm %s (%s): %v\n%s", cubinPath, target, err, out)
+		t.Fatalf("nvdisasm %s (%s): %v\n%s", cubinPath, target, testdeadline.Err(ctx, err), out)
 	}
 	sass := string(out)
 	if len(strings.TrimSpace(sass)) == 0 {
@@ -1294,8 +1290,7 @@ func inspectCubinWithNVDisasm(t *testing.T, cubinPath, target string) {
 
 func detectDeviceArchFlag(t *testing.T, nvcc string) string {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output(); err == nil {
 		lines := strings.Fields(string(out))
 		if len(lines) > 0 {

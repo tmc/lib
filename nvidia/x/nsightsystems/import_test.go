@@ -10,7 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 type snapshot map[string]Table
@@ -365,18 +366,17 @@ func TestOfficialSQLiteSchemaBodies(t *testing.T) {
 				t.Fatal(err)
 			}
 			db := filepath.Join(t.TempDir(), "synthetic.sqlite")
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			cmd := exec.CommandContext(ctx, tool, "-batch", "-init", "/dev/null", db)
 			cmd.Stdin = strings.NewReader(string(sql))
 			if output, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("documented schema: %v %s", err, output)
+				t.Fatalf("documented schema: %v %s", testdeadline.Err(ctx, err), output)
 			}
 			for _, name := range tableNames {
 				cmd := exec.CommandContext(ctx, tool, "-readonly", "-batch", "-init", "/dev/null", "-json", db, `PRAGMA table_info("`+name+`");`)
 				out, err := cmd.Output()
 				if err != nil {
-					t.Fatal(err)
+					t.Fatal(testdeadline.Err(ctx, err))
 				}
 				var rows []struct {
 					Name    string `json:"name"`

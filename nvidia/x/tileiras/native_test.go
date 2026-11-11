@@ -108,9 +108,7 @@ func TestAssembleNative(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	major, minor, err := nativeAdmission(os.Getenv, func(uuid string) (string, error) {
-		probeCtx, stop := context.WithTimeout(ctx, 10*time.Second)
-		defer stop()
-		data, err := exec.CommandContext(probeCtx, "nvidia-smi", "-i", uuid,
+		data, err := exec.CommandContext(ctx, "nvidia-smi", "-i", uuid,
 			"--query-gpu=uuid,compute_cap", "--format=csv,noheader,nounits").CombinedOutput()
 		return string(data), err
 	})

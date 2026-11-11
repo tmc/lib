@@ -1,7 +1,6 @@
 package dcgm
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,10 +8,10 @@ import (
 	"runtime"
 	"sync"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 const policyStub = `
@@ -81,15 +80,14 @@ func TestPolicyStub(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		args[0] = "-dynamiclib"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if output, err := exec.CommandContext(ctx, cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("compile stub: %v\n%s", err, output)
+		t.Fatalf("compile stub: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyStubChild$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "DCGM_POLICY_STUB=1", "DCGM_LIB_PATH="+library)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("stub child: %v\n%s", err, output)
+		t.Fatalf("stub child: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 }
 

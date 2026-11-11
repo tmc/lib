@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -37,11 +38,12 @@ func closeContextResponse(r *http.Request, status int) *http.Response {
 }
 func closeContextReceive[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
+	wait := testdeadline.Context(t)
 	select {
 	case v := <-ch:
 		return v
-	case <-time.After(2 * time.Second):
-		t.Fatal("controlled delivery did not complete")
+	case <-wait.Done():
+		t.Fatalf("controlled delivery did not complete: %v", context.Cause(wait))
 		var zero T
 		return zero
 	}

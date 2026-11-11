@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -48,6 +49,7 @@ func TestServeEndpointLifecycle(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	waitCtx := testdeadline.Context(t)
 	output := &endpointLine{addr: make(chan string, 1)}
 	done := make(chan error, 1)
 	go func() {
@@ -58,8 +60,8 @@ func TestServeEndpointLifecycle(t *testing.T) {
 	case addr = <-output.addr:
 	case err := <-done:
 		t.Fatal(err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("listener startup timeout")
+	case <-waitCtx.Done():
+		t.Fatalf("listener startup: %v", context.Cause(waitCtx))
 	}
 	client := &http.Client{Timeout: time.Second}
 	request := func(method, url, accept, bearer string) (int, string, http.Header) {
@@ -116,8 +118,8 @@ func TestServeEndpointLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("shutdown timeout")
+	case <-waitCtx.Done():
+		t.Fatalf("shutdown: %v", context.Cause(waitCtx))
 	}
 	if resp, err := client.Get(addr); err == nil {
 		resp.Body.Close()
@@ -189,14 +191,15 @@ func TestServeTLSRoundTrip(t *testing.T) {
 	if response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
 		t.Fatal("unverified TLS")
 	}
+	waitCtx := testdeadline.Context(t)
 	cancel()
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("TLS shutdown timeout")
+	case <-waitCtx.Done():
+		t.Fatalf("TLS shutdown: %v", context.Cause(waitCtx))
 	}
 }
 

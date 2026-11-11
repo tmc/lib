@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"go/ast"
 	goformat "go/format"
 	"go/parser"
@@ -12,7 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestGeneratedConstructorCleanupOwnership(t *testing.T) {
@@ -54,13 +54,12 @@ func TestGeneratedConstructorCleanupOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, "go", "test", "-race", "-count=3", ".")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("emitted constructor controls: %v\n%s", err, out)
+		t.Fatalf("emitted constructor controls: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 

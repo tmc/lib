@@ -1,15 +1,14 @@
 package cudatmem
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -320,9 +319,8 @@ func TestNativeTMEMReference(t *testing.T) {
 	if os.Getenv("CUDA_TMEM_TEST") != "1" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, outPath).CombinedOutput(); err != nil {
-		t.Fatalf("tcgen05 fixture run: %v\n%s", err, out)
+		t.Fatalf("tcgen05 fixture run: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }

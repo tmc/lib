@@ -4,7 +4,6 @@ package cudaoutputcoverage_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -21,8 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaoutputcoverage"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
@@ -404,13 +403,12 @@ func TestRecordedOutputControllerAdmissionCPU(t *testing.T) {
 			} else if err := os.WriteFile(path, []byte(tt.body), 0600); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestRecordedOutputNativeConsumer$")
 			cmd.Env = append(os.Environ(), "RECORDED_OUTPUT_NATIVE=1", "RECORDED_OUTPUT_OPTIONS="+path, "RECORDED_OUTPUT_PACKET=relative")
 			out, err := cmd.CombinedOutput()
 			if ctx.Err() != nil || err == nil || !bytes.Contains(out, []byte(tt.want)) {
-				t.Fatalf("actual controller refusal missing: err=%v ctx=%v output=%s", err, ctx.Err(), out)
+				t.Fatalf("actual controller refusal missing: err=%v ctx=%v output=%s", testdeadline.Err(ctx, err), ctx.Err(), out)
 			}
 			t.Logf("CPU controller actual child refusal %s: %s", tt.name, out)
 		})

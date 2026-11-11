@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
@@ -315,12 +316,11 @@ func runDeclarativeMathProgram(t *testing.T, program string) (string, error) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("CPU model compile (not an omission kill): %v\n%s", err, out)
 	}
-	runCtx, runCancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer runCancel()
+	runCtx := testdeadline.Context(t)
 	cmd = exec.CommandContext(runCtx, filepath.Join(dir, "math"))
 	cmd.WaitDelay = 3 * time.Second
 	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return string(out), testdeadline.Err(runCtx, err)
 }
 
 func TestDeclarativeTileMath(t *testing.T) {

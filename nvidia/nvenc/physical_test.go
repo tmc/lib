@@ -4,7 +4,6 @@ package nvenc_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvenc"
 )
 
@@ -272,15 +272,14 @@ func encodeFrames(t *testing.T, api *nvenc.API, encoder unsafe.Pointer, config *
 	if err := os.WriteFile(filepath.Join(dir, "input.nv12"), expected, 0644); err != nil {
 		return err
 	}
-	decodeContext, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	decodeContext := testdeadline.Context(t)
 	cmd := exec.CommandContext(decodeContext, "ffmpeg", "-v", "error", "-hwaccel", "none", "-threads", "1", "-i", outputPath, "-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1")
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	decoded, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("CPU decode: %w: %s", err, stderr.String())
+		return fmt.Errorf("CPU decode: %w: %s", testdeadline.Err(decodeContext, err), stderr.String())
 	}
 	if !bytes.Equal(decoded, expected) {
 		return fmt.Errorf("lossless CPU decode differs: got %d bytes sha256 %x, want %d bytes sha256 %x", len(decoded), sha256.Sum256(decoded), len(expected), sha256.Sum256(expected))

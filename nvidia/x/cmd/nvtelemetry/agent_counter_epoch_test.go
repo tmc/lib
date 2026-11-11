@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // The mock sampler emits a gauge and a cumulative counter, as real samplers
@@ -53,6 +55,7 @@ func TestAgentOTLPMetricsCounterEpoch(t *testing.T) {
 			}
 			a.ctx, a.cancel = context.WithCancel(t.Context())
 			defer a.Shutdown(context.Background())
+			waitCtx := testdeadline.Context(t)
 			if err := a.ReloadConfig(cfg); err != nil {
 				t.Fatal(err)
 			}
@@ -64,8 +67,8 @@ func TestAgentOTLPMetricsCounterEpoch(t *testing.T) {
 				if got := strings.Contains(body, `"gpu.total_energy_millijoules"`); got != tt.wantCounter {
 					t.Errorf("energy counter delivered = %v, want %v: %s", got, tt.wantCounter, body)
 				}
-			case <-time.After(3 * time.Second):
-				t.Fatalf("no metrics batch delivered; delivery failures = %d", a.metrics.deliveryFailures.Load())
+			case <-waitCtx.Done():
+				t.Fatalf("no metrics batch delivered: %v; delivery failures = %d", context.Cause(waitCtx), a.metrics.deliveryFailures.Load())
 			}
 		})
 	}

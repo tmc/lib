@@ -1,14 +1,14 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func sidecarNativeCases(t *testing.T, run func(*testing.T, bool)) {
@@ -36,8 +36,7 @@ func TestSidecarCasesFailureChild(t *testing.T) {
 
 func TestSidecarCasesStopAfterFailureCPU(t *testing.T) {
 	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSidecarCasesFailureChild$")
 	command.Env = append(os.Environ(), "SIDECAR_CPU_FAILURE_CHILD="+dir)
 	output, err := command.CombinedOutput()
@@ -46,7 +45,7 @@ func TestSidecarCasesStopAfterFailureCPU(t *testing.T) {
 		t.Fatalf("failing child passed: %s", output)
 	}
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("unexpected child exit: %v %s", err, output)
+		t.Fatalf("unexpected child exit: %v %s", testdeadline.Err(ctx, err), output)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "false")); err != nil {
 		t.Fatal(err)

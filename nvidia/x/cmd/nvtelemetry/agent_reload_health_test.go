@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -59,12 +60,13 @@ func TestReloadDrainDoesNotBlockRequests(t *testing.T) {
 	}
 
 	close(collectorDone)
+	waitCtx := testdeadline.Context(t)
 	select {
 	case err := <-reloaded:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("reload did not finish")
+	case <-waitCtx.Done():
+		t.Fatalf("reload did not finish: %v", context.Cause(waitCtx))
 	}
 }

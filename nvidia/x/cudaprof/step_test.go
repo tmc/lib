@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuptiactivity"
 )
 
@@ -772,9 +773,7 @@ func TestStepProfilerFinalizesOnSIGTERM(t *testing.T) {
 		t.Helper()
 		outDir = t.TempDir()
 		readyFile := filepath.Join(outDir, "ready")
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-
+		ctx := testdeadline.Context(t)
 		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStepProfilerFinalizesOnSIGTERM$")
 		cmd.Env = append(os.Environ(),
 			"CUDAPROF_SIGTERM_CHILD_MODE="+mode,
@@ -784,8 +783,7 @@ func TestStepProfilerFinalizesOnSIGTERM(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("cmd.Start(%s): %v", mode, err)
 		}
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
+		for ctx.Err() == nil {
 			if _, err := os.Stat(readyFile); err == nil {
 				break
 			}
@@ -793,13 +791,13 @@ func TestStepProfilerFinalizesOnSIGTERM(t *testing.T) {
 		}
 		if _, err := os.Stat(readyFile); err != nil {
 			_ = cmd.Process.Kill()
-			t.Fatalf("child(%s) never became ready: %v", mode, err)
+			t.Fatalf("child(%s) never became ready: %v", mode, testdeadline.Err(ctx, err))
 		}
 		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 			_ = cmd.Process.Kill()
 			t.Fatalf("Signal(SIGTERM): %v", err)
 		}
-		return outDir, cmd.Wait()
+		return outDir, testdeadline.Err(ctx, cmd.Wait())
 	}
 
 	// Positive case: receiving SIGTERM flushes and writes Perfetto, pprof, and StepSummary before exiting.

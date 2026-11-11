@@ -8,9 +8,9 @@ import (
 	"runtime"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
@@ -179,13 +179,14 @@ func TestStreamOperationSerializedWithClose(t *testing.T) {
 		_, err := stream.Query()
 		queryDone <- err
 	}()
+	ctx := testdeadline.Context(t)
 	select {
 	case err := <-queryDone:
 		if err == nil {
 			t.Fatal("Query crossed concurrent Close")
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Query remained blocked during cleanup callback")
+	case <-ctx.Done():
+		t.Fatalf("Query remained blocked during cleanup callback: %v", context.Cause(ctx))
 	}
 	releaseOnce()
 	if err := <-destroyDone; err != nil {
@@ -227,13 +228,14 @@ func TestWithHandleExcludesClose(t *testing.T) {
 	if err := <-submitDone; err != nil {
 		t.Fatal(err)
 	}
+	ctx := testdeadline.Context(t)
 	select {
 	case err := <-destroyDone:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("Close remained blocked after submission returned")
+	case <-ctx.Done():
+		t.Fatalf("Close remained blocked after submission returned: %v", context.Cause(ctx))
 	}
 	if err := stream.WithHandle(func(driver.Stream) error { return nil }); err == nil {
 		t.Fatal("WithHandle succeeded after Close")

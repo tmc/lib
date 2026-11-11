@@ -2,7 +2,6 @@ package cudainspect
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -17,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
@@ -149,11 +149,10 @@ func TestCompiledResourceAdmissionInheritedParent(t *testing.T) {
 		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	h, err := cudalock.Acquire(ctx, cudalock.WithDir(filepath.Join(t.TempDir(), "private-lock")))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	released := false
 	defer func() {
@@ -176,7 +175,7 @@ func TestCompiledResourceAdmissionInheritedParent(t *testing.T) {
 		"CUDATEST_NO_LOCK=",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("helper-only inherited-owner child: %v\n%s", err, out)
+		t.Fatalf("helper-only inherited-owner child: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if err := h.Release(); err != nil {
 		t.Fatal(err)

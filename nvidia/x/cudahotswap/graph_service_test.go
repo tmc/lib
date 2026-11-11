@@ -5,9 +5,9 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 )
@@ -133,14 +133,15 @@ func TestServiceGraphShutdownDrainsBeforeUnloading(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- s.Close(context.Background()) }()
+	wait := testdeadline.Context(t)
 	select {
 	case <-entered:
 	case err := <-done:
 		close(resume)
 		t.Fatalf("shutdown returned before draining graph: %v", err)
-	case <-time.After(2 * time.Second):
+	case <-wait.Done():
 		close(resume)
-		t.Fatal("shutdown did not begin draining graph")
+		t.Fatalf("shutdown did not begin draining graph: %v", context.Cause(wait))
 	}
 	if k.calls != 0 {
 		close(resume)
@@ -152,8 +153,8 @@ func TestServiceGraphShutdownDrainsBeforeUnloading(t *testing.T) {
 		if err != nil || k.calls != 1 || waits.Load() != 1 {
 			t.Fatalf("shutdown: %v, closes=%d waits=%d", err, k.calls, waits.Load())
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("shutdown did not finish after graph completion")
+	case <-wait.Done():
+		t.Fatalf("shutdown did not finish after graph completion: %v", context.Cause(wait))
 	}
 	if err := p.Wait(context.Background()); err != nil || waits.Load() != 1 {
 		t.Fatal("old pending handle repeats shutdown's synchronization")

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
@@ -91,11 +92,12 @@ func newWaitHarness(t *testing.T, l *serviceLoader) *waitHarness {
 
 func (h *waitHarness) next(t *testing.T) *blockedAcquire {
 	t.Helper()
+	wait := testdeadline.Context(t)
 	select {
 	case b := <-h.entered:
 		return b
-	case <-time.After(5 * time.Second):
-		t.Fatal("request did not enter acquisition")
+	case <-wait.Done():
+		t.Fatalf("request did not enter acquisition: %v", context.Cause(wait))
 		return nil
 	}
 }
@@ -109,11 +111,12 @@ func (h *waitHarness) writeOwner(t *testing.T, data string) {
 
 func receive[T any](t *testing.T, c <-chan T) T {
 	t.Helper()
+	wait := testdeadline.Context(t)
 	select {
 	case v := <-c:
 		return v
-	case <-time.After(5 * time.Second):
-		t.Fatal("request did not finish")
+	case <-wait.Done():
+		t.Fatalf("request did not finish: %v", context.Cause(wait))
 		var zero T
 		return zero
 	}

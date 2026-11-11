@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/otlptest"
 )
 
@@ -357,14 +358,15 @@ func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
 	<-transport.entered
 	finished := make(chan error, 1)
 	go func() { finished <- d.Close(context.Background()) }()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-finished:
 		if !errors.Is(err, ErrDeliveryIncomplete) {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-wait.Done():
 		close(transport.release)
-		t.Fatal("shutdown waited on uncooperative transport")
+		t.Fatalf("shutdown waited on uncooperative transport: %v", context.Cause(wait))
 	}
 	if d.Stats().PendingBatches != 1 {
 		t.Fatal("inflight ownership fabricated as released")
@@ -372,8 +374,8 @@ func TestDeliveryShutdownReturnsWithUncooperativeTransport(t *testing.T) {
 	close(transport.release)
 	select {
 	case <-d.done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("worker did not stop after transport returned")
+	case <-wait.Done():
+		t.Fatalf("worker did not stop after transport returned: %v", context.Cause(wait))
 	}
 }
 

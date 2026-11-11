@@ -8,9 +8,9 @@ import (
 	"runtime/debug"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
@@ -172,13 +172,14 @@ func TestDeviceSelfCopyDoesNotDeadlock(t *testing.T) {
 	defer s.Free()
 	done := make(chan error, 1)
 	go func() { done <- s.CopyDeviceToDevice(s) }()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("self-copy deadlocked")
+	case <-wait.Done():
+		t.Fatalf("self-copy deadlocked: %v", context.Cause(wait))
 	}
 }
 

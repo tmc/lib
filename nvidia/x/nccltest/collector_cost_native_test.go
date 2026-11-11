@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/cudalock"
@@ -82,8 +83,7 @@ func TestNativeCollectorCostComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	plan, err := defaultNativeCollectorCostWorkload(cfg.Devices)
 	if err != nil {
@@ -126,7 +126,7 @@ func TestNativeCollectorCostComparison(t *testing.T) {
 		return execState, runErr
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	summary := struct {
 		Source           string             `json:"source"`
@@ -264,7 +264,7 @@ func openBoundedCollectorFile(path string, maxBytes int64) (*os.File, error) {
 }
 
 func runNativeCollectorArmSubprocess(parentCtx context.Context, armCfg collectorArmConfig) (execState collectorArmExecution, rasCommHash string, err error) {
-	ctx, cancel := context.WithTimeout(parentCtx, 20*time.Second)
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 
 	if armCfg.Mode == collectorArmOn {
@@ -385,12 +385,12 @@ func TestNativeCollectorCostArm(t *testing.T) {
 	if err := stallRead(filepath.Join(armDir, "arm-config.json"), &armCfg); err != nil {
 		t.Fatal(err)
 	}
-	if err := executeNativeCollectorArmChild(armCfg); err != nil {
+	if err := executeNativeCollectorArmChild(t, armCfg); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func executeNativeCollectorArmChild(armCfg collectorArmConfig) error {
+func executeNativeCollectorArmChild(t *testing.T, armCfg collectorArmConfig) error {
 	plan, err := planNativeCollectorCostWorkload(armCfg.Case, armCfg.Options, armCfg.Cycles)
 	if err != nil {
 		return err
@@ -466,8 +466,7 @@ func executeNativeCollectorArmChild(armCfg collectorArmConfig) error {
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	client := ncclras.Client{Address: armCfg.RASAddr, Timeout: 5 * time.Second}
 
 	wallStart := setupEnd
@@ -529,9 +528,7 @@ func executeNativeCollectorArmChild(armCfg collectorArmConfig) error {
 					[2]int{os.Getpid(), os.Getpid()},
 					[2]string{hostname, hostname},
 				)
-				captureCtx, stop := context.WithTimeout(ctx, 8*time.Second)
-				defer stop()
-				capture, err := pollLiveCollectorCapture(captureCtx, dumpPath, expected, armCfg.Plugin, 100*time.Millisecond)
+				capture, err := pollLiveCollectorCapture(ctx, dumpPath, expected, armCfg.Plugin, 100*time.Millisecond)
 				if err != nil {
 					return err
 				}
@@ -549,7 +546,7 @@ func executeNativeCollectorArmChild(armCfg collectorArmConfig) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return testdeadline.Err(ctx, err)
 	}
 	wallEnd, err := stallNow()
 	if err != nil {
@@ -660,7 +657,7 @@ func TestNativeCollectorCostPreflightAndChildControls(t *testing.T) {
 		t.Fatal("verifyPinnedInspectorPlugin accepted symlinked plugin")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	defer cancel()
 	var raw bytes.Buffer
 	log := &stallLog{w: &raw, remaining: 1 << 20, cancel: cancel}
@@ -675,7 +672,7 @@ func TestNativeCollectorCostPreflightAndChildControls(t *testing.T) {
 	err := stallWaitChildren(ctx, filepath.Join(tmp, "missing-arm-receipt.json"), &receipt, []*stallChild{child})
 	<-child.done
 	if err == nil || errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("child exit became timeout: %v", err)
+		t.Fatalf("child exit became timeout: %v", testdeadline.Err(ctx, err))
 	}
 	if !strings.Contains(raw.String(), "cpu-only collector arm preflight refusal") || log.Err() != nil {
 		t.Fatalf("lost child stderr diagnostic: %q (%v)", raw.String(), log.Err())

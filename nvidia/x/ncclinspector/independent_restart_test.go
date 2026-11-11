@@ -2,7 +2,6 @@ package ncclinspector
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
 	"io"
 	"os"
@@ -10,7 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestIndependentFileFinishFreshness(t *testing.T) {
@@ -134,12 +134,11 @@ func TestIndependentCrossProcessResume(t *testing.T) {
 	if err = f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestIndependentCrossProcessResume$", "-test.count=1")
 	cmd.Env = append(os.Environ(), "INSPECTOR_OWN_RESTART_FILE="+path, "INSPECTOR_OWN_CURSOR="+base64.StdEncoding.EncodeToString(raw))
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("child %v %s", err, output)
+		t.Fatalf("child %v %s", testdeadline.Err(ctx, err), output)
 	}
 }
 func TestIndependentCumulativeResumeLimits(t *testing.T) {

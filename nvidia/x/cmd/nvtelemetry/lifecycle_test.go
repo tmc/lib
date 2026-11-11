@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -40,6 +41,7 @@ func newTestAgent(t *testing.T, customSampler nvtelemetry.Sampler) (*Agent, *end
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
+	waitCtx := testdeadline.Context(t)
 	done := make(chan error, 1)
 	go func() {
 		done <- agent.Start(ctx)
@@ -49,8 +51,8 @@ func newTestAgent(t *testing.T, customSampler nvtelemetry.Sampler) (*Agent, *end
 	case <-line.addr:
 	case err := <-done:
 		t.Fatalf("agent startup failed: %v", err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("agent startup timeout")
+	case <-waitCtx.Done():
+		t.Fatalf("agent startup: %v", context.Cause(waitCtx))
 	}
 
 	cleanup := func() {
@@ -58,8 +60,8 @@ func newTestAgent(t *testing.T, customSampler nvtelemetry.Sampler) (*Agent, *end
 		_ = agent.Shutdown(context.Background())
 		select {
 		case <-done:
-		case <-time.After(3 * time.Second):
-			t.Fatal("agent shutdown timeout")
+		case <-waitCtx.Done():
+			t.Fatalf("agent shutdown: %v", context.Cause(waitCtx))
 		}
 	}
 	return agent, line, cleanup
@@ -342,10 +344,11 @@ func TestAgentBlockedSourceRefusesRelease(t *testing.T) {
 
 	// Wait for sampler to enter Sample before triggering reload,
 	// proving the blocked-source precondition is established.
+	waitCtx := testdeadline.Context(t)
 	select {
 	case <-entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for sampler to enter Sample")
+	case <-waitCtx.Done():
+		t.Fatalf("waiting for sampler to enter Sample: %v", context.Cause(waitCtx))
 	}
 
 	// Now attempt reload to target B while target A (bs) is blocked

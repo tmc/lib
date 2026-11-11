@@ -1,12 +1,14 @@
 package cudamegacpu
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 )
@@ -41,14 +43,15 @@ func TestPublicationWaitsForProducerThreads(t *testing.T) {
 			e.wrap = func(b cudamega.Backend) cudamega.Backend {
 				return &publicationWorker{worker: b.(*worker), probe: probe}
 			}
+			ctx := testdeadline.Context(t)
 			control := make(chan error, 1)
 			go func() {
 				defer close(probe.release)
 				for _, event := range []<-chan struct{}{probe.held, probe.independent} {
 					select {
 					case <-event:
-					case <-time.After(2 * time.Second):
-						control <- fmt.Errorf("independent work failed to progress while producer was held")
+					case <-ctx.Done():
+						control <- fmt.Errorf("independent work failed to progress while producer was held: %w", context.Cause(ctx))
 						return
 					}
 				}

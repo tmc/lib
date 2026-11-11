@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 )
@@ -199,10 +200,10 @@ func TestCaptureResilience_CancellationRetainsFailureAndEvidence(t *testing.T) {
 		ready <- r
 	}()
 	// The child acknowledges target-side publication on stdout below.
-	deadline := time.After(20 * time.Second)
+	wait := testdeadline.Context(t)
 	select {
-	case <-deadline:
-		t.Fatal("target publication timeout")
+	case <-wait.Done():
+		t.Fatalf("target publication: %v", context.Cause(wait))
 	case <-stdout.ready:
 	}
 	cancel(cause)

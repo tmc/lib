@@ -70,7 +70,7 @@ func TestDecodeAttentionNative(t *testing.T) {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)
-	target := hopperNativeArch()
+	target := hopperNativeArch(t)
 	device := os.Getenv("CUDA_EGRAPH_DECODE_ATTN_DEVICE")
 	if device == "" {
 		device = "NVIDIA L4"

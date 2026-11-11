@@ -2,7 +2,6 @@ package cudafuse
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -10,7 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 const mhcHostShim = `
@@ -51,10 +51,9 @@ func mhcBuildHost(t *testing.T, s [2]FusedKernel) string {
 	if err := os.WriteFile(source, []byte(mhcHostShim+s[0].Source+s[1].Source+mhcHostMain), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", source, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("mhc emulation build: %v (context: %v)\n%s", err, ctx.Err(), out)
+		t.Fatalf("mhc emulation build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin
 }
@@ -66,13 +65,12 @@ func mhcRunHost(t *testing.T, bin string, f mhcFixture) mhcAnswer {
 			t.Fatal(err)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdin = &in
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("mhc emulation run: %v (context: %v)", err, ctx.Err())
+		t.Fatalf("mhc emulation run: %v", testdeadline.Err(ctx, err))
 	}
 	r := bytes.NewReader(out)
 	a := mhcAnswer{}

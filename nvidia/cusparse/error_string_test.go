@@ -1,13 +1,15 @@
 package cusparse
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestErrorStringsWithoutLibrary(t *testing.T) {
@@ -17,13 +19,16 @@ func TestErrorStringsWithoutLibrary(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		// Let the test runner print goroutine stacks before the parent kills it.
-		cmd := exec.CommandContext(ctx, exe, "-test.run=^TestErrorStringsWithoutLibrary$", "-test.v", "-test.timeout=9s")
+		ctx := testdeadline.Context(t)
+		args := []string{"-test.run=^TestErrorStringsWithoutLibrary$", "-test.v"}
+		if dl, ok := ctx.Deadline(); ok {
+			// Let the test runner print goroutine stacks before the parent kills it.
+			args = append(args, fmt.Sprintf("-test.timeout=%v", time.Until(dl)*9/10))
+		}
+		cmd := exec.CommandContext(ctx, exe, args...)
 		cmd.Env = append(os.Environ(), "CUSPARSE_ERROR_STRINGS_CHILD=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("missing-library subprocess: %v (context: %v)\n%s", err, ctx.Err(), out)
+			t.Fatalf("missing-library subprocess: %v\n%s", testdeadline.Err(ctx, err), out)
 		}
 		return
 	}

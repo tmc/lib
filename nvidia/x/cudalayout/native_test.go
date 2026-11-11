@@ -2,15 +2,14 @@ package cudalayout
 
 import (
 	"bytes"
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -63,11 +62,10 @@ func TestCompileLayoutFixture(t *testing.T) {
 	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+target, "-c", path, "-o", filepath.Join(dir, "layout_fixture.o"))
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile: %v\n%s", err, out)
+		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 
@@ -122,17 +120,16 @@ int main() {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "layout_fixture")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+target, path, "-o", exe).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile: %v\n%s", err, out)
+		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	run := exec.CommandContext(ctx, exe)
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr
 	err = run.Run()
 	if err != nil {
-		t.Fatalf("native execution: %v\nstdout=%s\nstderr=%s", err, stdout.Bytes(), stderr.Bytes())
+		t.Fatalf("native execution: %v\nstdout=%s\nstderr=%s", testdeadline.Err(ctx, err), stdout.Bytes(), stderr.Bytes())
 	}
 	t.Logf("native device: %s", strings.TrimSpace(stderr.String()))
 	fields := strings.Fields(stdout.String())

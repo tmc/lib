@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -319,11 +320,12 @@ func TestCollectorInitStreamFailureDoesNotDeadlockStop(t *testing.T) {
 		close(done)
 	}()
 
+	wait := testdeadline.Context(t)
 	select {
 	case <-done:
 		// Success! Stop did not deadlock.
-	case <-time.After(2 * time.Second):
-		t.Fatalf("Stop deadlocked after InitStream failure")
+	case <-wait.Done():
+		t.Fatalf("Stop deadlocked after InitStream failure: %v", context.Cause(wait))
 	}
 }
 

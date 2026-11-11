@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -20,12 +21,12 @@ import (
 
 const hopperNativeEnv = "CUDA_EGRAPH_HOPPER_NATIVE"
 
-func hopperNativeArch() string {
+func hopperNativeArch(t *testing.T) string {
+	t.Helper()
 	if arch := os.Getenv("CUDA_EGRAPH_HOPPER_NATIVE_ARCH"); arch != "" {
 		return arch
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output(); err == nil {
 		fields := strings.Fields(string(out))
 		if len(fields) > 0 {
@@ -66,7 +67,7 @@ func TestHopperNativeDecodeKernels(t *testing.T) {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
 	nvcc, cudaVer := cudatest.NVCC(t)
-	target := hopperNativeArch()
+	target := hopperNativeArch(t)
 	cudatest.SkipUnlessTarget(t, nvcc, target)
 
 	home, err := os.UserHomeDir()

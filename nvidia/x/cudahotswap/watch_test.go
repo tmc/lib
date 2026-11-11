@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 )
 
@@ -116,11 +117,12 @@ func watchRegister(t *testing.T, s *Service, name, path, code string, checker Ch
 
 func watchWait[T any](t *testing.T, ch <-chan T) T {
 	t.Helper()
+	wait := testdeadline.Context(t)
 	select {
 	case value := <-ch:
 		return value
-	case <-time.After(3 * time.Second):
-		t.Fatal("watch did not deliver the expected boundary")
+	case <-wait.Done():
+		t.Fatalf("watch did not deliver the expected boundary: %v", context.Cause(wait))
 		var zero T
 		return zero
 	}

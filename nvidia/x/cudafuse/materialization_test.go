@@ -1,15 +1,14 @@
 package cudafuse_test
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudafuse"
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
@@ -99,11 +98,10 @@ int main(){
 		if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
 			t.Fatalf("compile: %v\n%s", err, out)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx := testdeadline.Context(t)
 		out, err := exec.CommandContext(ctx, binary).CombinedOutput()
-		cancel()
 		if (err != nil) != (mutant != "") {
-			t.Fatalf("mutant=%q error=%v output=%s", mutant, err, out)
+			t.Fatalf("mutant=%q error=%v output=%s", mutant, testdeadline.Err(ctx, err), out)
 		}
 	}
 }

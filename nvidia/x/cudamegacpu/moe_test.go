@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
@@ -122,16 +122,15 @@ static unsigned __float_as_int(float a) { unsigned v;std::memcpy(&v,&a,4);return
 	if err := os.WriteFile(path, []byte(b.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, "/usr/bin/clang++", "-std=c++17", "-O0", "-ffp-contract=off", "-fno-fast-math", path, "-o", bin)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("compile actual ordinary source: %v\n%s", err, output)
+		t.Fatalf("compile actual ordinary source: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	cmd = exec.CommandContext(ctx, bin)
 	output, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("ordinary source execution: %v", err)
+		t.Fatalf("ordinary source execution: %v", testdeadline.Err(ctx, err))
 	}
 	if len(output) != int(inv.ScratchWords)*4 {
 		t.Fatalf("ordinary bytes=%d, want %d", len(output), inv.ScratchWords*4)
@@ -286,14 +285,15 @@ func TestMoEReadyOrderingControlsPoisonedRead(t *testing.T) {
 				}
 				return &moeReadyWorker{w, probe}
 			}
+			ctx := testdeadline.Context(t)
 			control := make(chan error, 1)
 			go func() {
 				defer close(probe.release)
 				for _, c := range []<-chan struct{}{probe.held, probe.decided} {
 					select {
 					case <-c:
-					case <-time.After(5 * time.Second):
-						control <- fmt.Errorf("ordering control failed to reach its channel barrier")
+					case <-ctx.Done():
+						control <- fmt.Errorf("ordering control failed to reach its channel barrier: %w", context.Cause(ctx))
 						return
 					}
 				}
@@ -418,6 +418,7 @@ func TestMoELaneErrorReleasesBarriers(t *testing.T) {
 	e := moeExecutor(t, 1, 4)
 	cause := errors.New("lane failed")
 	e.wrap = func(b cudamega.Backend) cudamega.Backend { return &moeFailWorker{b.(*worker), cause} }
+	ctx := testdeadline.Context(t)
 	done := make(chan error, 1)
 	go func() { _, err := e.RunMoE(p, b, 1, 0); done <- err }()
 	select {
@@ -425,8 +426,8 @@ func TestMoELaneErrorReleasesBarriers(t *testing.T) {
 		if !errors.Is(err, cause) {
 			t.Fatalf("primary lane error lost: %v", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("one lane error stranded a group barrier")
+	case <-ctx.Done():
+		t.Fatalf("one lane error stranded a group barrier: %v", context.Cause(ctx))
 	}
 }
 

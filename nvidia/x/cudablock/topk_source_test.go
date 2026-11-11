@@ -2,7 +2,6 @@ package cudablock
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -11,7 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 type topkMutation struct{ name, old, replacement, fixture string }
@@ -74,10 +74,9 @@ func topkBuildHost(t *testing.T, source string) string {
 	if err := os.WriteFile(path, []byte(topkHostShim+source+topkHostMain), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("host emulation build: %v\n%s", err, out)
+		t.Fatalf("host emulation build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin
 }
@@ -98,13 +97,12 @@ func topkRunHost(t *testing.T, bin string, f topkCase) topkAnswer {
 	write(f.input)
 	write(f.lengths)
 	write(f.offsets)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdin = &input
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("host emulation run: %v (context: %v)", err, ctx.Err())
+		t.Fatalf("host emulation run: %v", testdeadline.Err(ctx, err))
 	}
 	n := f.c.Rows * f.c.K
 	a := topkAnswer{indices: make([]int32, n), values: make([]float32, n), counts: make([]int32, f.c.Rows), status: make([]int32, f.c.Rows)}

@@ -1,14 +1,13 @@
 package cudatma
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -172,9 +171,8 @@ int main() {
 	if out, err := exec.Command(nvcc, "-gencode", gencode, cuPath, "-lcuda", "-o", binPath).CombinedOutput(); err != nil {
 		t.Fatalf("compile binary: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, binPath).CombinedOutput(); err != nil {
-		t.Fatalf("native execution failed: %v\n%s", err, out)
+		t.Fatalf("native execution failed: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }

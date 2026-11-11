@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -46,10 +47,11 @@ func heldDeliveryAgent(t *testing.T) (*Agent, *ParsedConfig, *nvtelemetry.Delive
 	if err := d.Enqueue(t.Context(), []byte(reloadPayload)); err != nil {
 		t.Fatal(err)
 	}
+	waitCtx := testdeadline.Context(t)
 	select {
 	case <-tr.entered:
-	case <-time.After(3 * time.Second):
-		t.Fatal("transport did not start")
+	case <-waitCtx.Done():
+		t.Fatalf("transport did not start: %v", context.Cause(waitCtx))
 	}
 	cfg := &ParsedConfig{ShutdownTimeout: 30 * time.Millisecond, MaxAge: time.Second, Interval: time.Hour, Budget: 10, Mock: true}
 	a, err := NewAgent(cfg, "", io.Discard, io.Discard)
@@ -71,10 +73,11 @@ func heldDeliveryAgent(t *testing.T) (*Agent, *ParsedConfig, *nvtelemetry.Delive
 
 func waitClosed(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
+	waitCtx := testdeadline.Context(t)
 	select {
 	case <-ch:
-	case <-time.After(3 * time.Second):
-		t.Fatal("channel did not close")
+	case <-waitCtx.Done():
+		t.Fatalf("channel did not close: %v", context.Cause(waitCtx))
 	}
 }
 func assertOpen(t *testing.T, ch <-chan struct{}) {
@@ -153,7 +156,7 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 	a, cfg, d, tr, cleaned := heldDeliveryAgent(t)
 	reloadDone := make(chan error, 1)
 	go func() { reloadDone <- a.ReloadConfig(cfg) }()
-	deadline := time.After(3 * time.Second)
+	waitCtx := testdeadline.Context(t)
 	for {
 		err := d.Enqueue(context.Background(), []byte(reloadPayload))
 		if errors.Is(err, nvtelemetry.ErrDeliveryClosed) {
@@ -163,8 +166,8 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 			t.Fatalf("waiting for reload admission close: %v", err)
 		}
 		select {
-		case <-deadline:
-			t.Fatal("reload did not close admission")
+		case <-waitCtx.Done():
+			t.Fatalf("reload did not close admission: %v", context.Cause(waitCtx))
 		default:
 			time.Sleep(time.Millisecond)
 		}
@@ -176,16 +179,16 @@ func TestConcurrentReloadShutdownRetainsDelivery(t *testing.T) {
 		if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("reload: %v", err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("reload blocked")
+	case <-waitCtx.Done():
+		t.Fatalf("reload blocked: %v", context.Cause(waitCtx))
 	}
 	select {
 	case err := <-shutdownDone:
 		if !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("shutdown: %v", err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("shutdown blocked")
+	case <-waitCtx.Done():
+		t.Fatalf("shutdown blocked: %v", context.Cause(waitCtx))
 	}
 	assertOpen(t, d.Done())
 	assertOpen(t, cleaned)
@@ -206,7 +209,7 @@ func TestReloadCancellationRetainsDelivery(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	reloadDone := make(chan error, 1)
 	go func() { reloadDone <- a.Reload(ctx) }()
-	deadline := time.After(3 * time.Second)
+	waitCtx := testdeadline.Context(t)
 	for {
 		err := d.Enqueue(context.Background(), []byte(reloadPayload))
 		if errors.Is(err, nvtelemetry.ErrDeliveryClosed) {
@@ -216,8 +219,8 @@ func TestReloadCancellationRetainsDelivery(t *testing.T) {
 			t.Fatalf("waiting for admission close: %v", err)
 		}
 		select {
-		case <-deadline:
-			t.Fatal("reload did not close admission")
+		case <-waitCtx.Done():
+			t.Fatalf("reload did not close admission: %v", context.Cause(waitCtx))
 		default:
 			time.Sleep(time.Millisecond)
 		}
@@ -228,8 +231,8 @@ func TestReloadCancellationRetainsDelivery(t *testing.T) {
 		if !errors.Is(err, context.Canceled) || !errors.Is(err, nvtelemetry.ErrDeliveryIncomplete) {
 			t.Fatalf("canceled reload: %v", err)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("canceled reload blocked")
+	case <-waitCtx.Done():
+		t.Fatalf("canceled reload blocked: %v", context.Cause(waitCtx))
 	}
 	assertOpen(t, d.Done())
 	assertOpen(t, cleaned)

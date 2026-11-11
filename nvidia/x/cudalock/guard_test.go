@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This helper is selected only by a parent that supplies an explicit private
@@ -104,6 +106,7 @@ func TestGuardChild(t *testing.T) {
 }
 
 type guardChild struct {
+	ctx   context.Context
 	cmd   *exec.Cmd
 	in    io.WriteCloser
 	lines chan string
@@ -113,8 +116,8 @@ type guardChild struct {
 
 func startGuardChild(t *testing.T, dir, mode string) *guardChild {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	c := &guardChild{cmd: exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGuardChild$", "-test.v"), lines: make(chan string, 32)}
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
+	c := &guardChild{ctx: ctx, cmd: exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGuardChild$", "-test.v"), lines: make(chan string, 32)}
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "GPU_LOCK_") && !strings.HasPrefix(value, "CUDALOCK_GUARD_TEST_") {
 			c.cmd.Env = append(c.cmd.Env, value)
@@ -194,7 +197,7 @@ func (c *guardChild) wait(t *testing.T, killed bool) {
 	err := c.cmd.Wait()
 	c.done = true
 	if (err != nil) != killed {
-		t.Fatalf("child terminal error %v, killed=%v; stderr %s", err, killed, c.err.String())
+		t.Fatalf("child terminal error %v, killed=%v; stderr %s", testdeadline.Err(c.ctx, err), killed, c.err.String())
 	}
 }
 

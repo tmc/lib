@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
@@ -37,6 +38,7 @@ func TestAgentDrainTimeout(t *testing.T) {
 				_ = a.Shutdown(context.Background())
 			})
 
+			waitCtx := testdeadline.Context(t)
 			done := make(chan error, 1)
 			go func() { done <- tt.run(a, cfg) }()
 			select {
@@ -44,8 +46,8 @@ func TestAgentDrainTimeout(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.want) {
 					t.Errorf("%s = %v, want %q", tt.name, err, tt.want)
 				}
-			case <-time.After(5 * time.Second):
-				t.Fatalf("%s waited for a collector that never drains", tt.name)
+			case <-waitCtx.Done():
+				t.Fatalf("%s waited for a collector that never drains: %v", tt.name, context.Cause(waitCtx))
 			}
 		})
 	}

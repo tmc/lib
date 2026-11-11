@@ -1,15 +1,14 @@
 package cudasass_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
@@ -71,11 +70,10 @@ func TestCandidateLoadCorroboratesLeaseOwner(t *testing.T) {
 
 func loadTestLease(t *testing.T) (*cudalock.Handle, func(string) string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	h, err := cudalock.Acquire(ctx, cudalock.WithDir(filepath.Join(t.TempDir(), "lock")))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Cleanup(func() {
 		if err := h.Release(); err != nil {

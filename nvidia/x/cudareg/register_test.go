@@ -1,15 +1,14 @@
 package cudareg
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -148,10 +147,9 @@ func TestNativeRegisterTransitionReference(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc compile: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, exe).CombinedOutput(); err != nil {
-		t.Fatalf("native fixture: %v\n%s", err, out)
+		t.Fatalf("native fixture: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 

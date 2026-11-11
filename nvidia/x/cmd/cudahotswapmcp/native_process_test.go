@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahotswap/httpapi"
 )
 
@@ -30,8 +30,7 @@ func TestNativeMCPStdioChildCPU(t *testing.T) {
 	if os.Getenv("CUDAHOTSWAP_CPU_MCP_CHILD") != "1" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	server := newServer(&httpapi.Client{URL: os.Getenv("CUDAHOTSWAP_CPU_MCP_URL"), HTTP: &http.Client{Timeout: time.Second}})
 	if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -41,8 +40,7 @@ func TestNativeMCPStdioChildCPU(t *testing.T) {
 }
 
 func TestNativeMCPCommandRetirementCPU(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	var requests atomic.Int32
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/list" {
@@ -63,7 +61,7 @@ func TestNativeMCPCommandRetirementCPU(t *testing.T) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "CPU-retirement", Version: "1"}, nil)
 	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: command, TerminateDuration: 3 * time.Second}, nil)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	closed := false
 	defer func() {
@@ -78,7 +76,7 @@ func TestNativeMCPCommandRetirementCPU(t *testing.T) {
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_kernels", Arguments: map[string]any{}})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	if result.IsError || requests.Load() != 1 {
 		t.Fatalf("list_kernels: error=%v HTTP requests=%d", result.IsError, requests.Load())

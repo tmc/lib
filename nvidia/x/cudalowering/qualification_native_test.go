@@ -4,7 +4,6 @@ package cudalowering
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -16,10 +15,10 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvvm"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 	"github.com/tmc/lib/nvidia/x/nvvmx"
@@ -107,13 +106,12 @@ func TestAddrSpaceQualification_Prepare(t *testing.T) {
 		t.Fatal(err)
 	}
 	build.Tools["nvvm"] = fmt.Sprintf("%s version=%d.%d", qualificationToolIdentity(t, nvvm.Path()), major, minor)
+	ctx := testdeadline.Context(t)
 	run := func(name string, args ...string) []byte {
 		build.Commands = append(build.Commands, append([]string{tools[name]}, args...))
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
 		out, err := exec.CommandContext(ctx, tools[name], args...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+			t.Fatalf("%s %v: %v\n%s", name, args, testdeadline.Err(ctx, err), out)
 		}
 		return out
 	}

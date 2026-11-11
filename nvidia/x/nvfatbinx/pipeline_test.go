@@ -1,7 +1,6 @@
 package nvfatbinx_test
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -9,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvfatbin"
 	"github.com/tmc/lib/nvidia/nvjitlink"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -72,16 +71,15 @@ func TestNativePackaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("fatbinary SHA256=%x bytes=%d", sha256.Sum256(r.Data), len(r.Data))
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	version, err := exec.CommandContext(ctx, tool, "--version").CombinedOutput()
 	if err != nil {
-		t.Fatalf("cuobjdump version: %v\n%s", err, version)
+		t.Fatalf("cuobjdump version: %v\n%s", testdeadline.Err(ctx, err), version)
 	}
 	t.Logf("cuobjdump: %s", version)
 	listing, err := exec.CommandContext(ctx, tool, "--list-ptx", path).CombinedOutput()
 	if err != nil {
-		t.Fatalf("cuobjdump inventory: %v\n%s", err, listing)
+		t.Fatalf("cuobjdump inventory: %v\n%s", testdeadline.Err(ctx, err), listing)
 	}
 	t.Logf("inventory: %s", listing)
 	for _, arch := range []string{"sm_80", "sm_90"} {

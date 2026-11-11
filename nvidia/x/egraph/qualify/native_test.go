@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -39,12 +40,12 @@ func checkQualifyNativeGate(getenv func(string) string) error {
 	return nil
 }
 
-func qualifyNativeArch() string {
+func qualifyNativeArch(t *testing.T) string {
+	t.Helper()
 	if arch := os.Getenv("CUDA_QUALIFY_NATIVE_ARCH"); arch != "" {
 		return arch
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	out, err := exec.CommandContext(ctx, "nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader").Output()
 	if err == nil {
 		if f := strings.Fields(string(out)); len(f) > 0 {
@@ -98,7 +99,7 @@ func TestQualifyNativeQualification(t *testing.T) {
 		t.Fatalf("%v: run under gpu-lock", err)
 	}
 	nvcc, ver := cudatest.NVCC(t)
-	target := qualifyNativeArch()
+	target := qualifyNativeArch(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)

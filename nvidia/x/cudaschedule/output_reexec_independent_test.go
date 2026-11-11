@@ -2,15 +2,14 @@ package cudaschedule
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"math"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaoutputcoverage"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
@@ -81,8 +80,7 @@ func TestIndependentOutputReexec(t *testing.T) {
 	}
 	for _, mode := range []string{"healthy", "residue", "wrong", "wrong_pid", "wrong_ptx", "duplicate", "torn"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			cmd := exec.CommandContext(ctx, exe, "-test.run=^TestIndependentOutputWorker$")
 			cmd.Env = append(os.Environ(), "CUDASCHEDULE_CPU_RECEIPT_WORKER="+mode)
 			var stdout, stderr bytes.Buffer
@@ -95,7 +93,7 @@ func TestIndependentOutputReexec(t *testing.T) {
 				t.Fatalf("invalid child PID %d", pid)
 			}
 			if err := cmd.Wait(); err != nil {
-				t.Fatalf("worker: %v: %s", err, stderr.String())
+				t.Fatalf("worker: %v: %s", testdeadline.Err(ctx, err), stderr.String())
 			}
 			clean, out, parseErr := takeOutputReceipt(stdout.String(), pid, strings.Repeat("c", 64))
 			if mode == "wrong_pid" || mode == "wrong_ptx" || mode == "duplicate" || mode == "torn" {

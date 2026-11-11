@@ -13,7 +13,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func retentionTestConfig(t *testing.T) (RetentionConfig, []byte) {
@@ -106,7 +107,7 @@ func TestRetentionLeaseProcess(t *testing.T) {
 
 func retentionChild(t *testing.T, path, mode string) func() {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRetentionLeaseProcess$")
 	cmd.Env = append(os.Environ(), "RETENTION_LEASE_CHILD="+path, "RETENTION_LEASE_MODE="+mode)
 	stdin, err := cmd.StdinPipe()
@@ -132,7 +133,7 @@ func retentionChild(t *testing.T, path, mode string) func() {
 	})
 	scanner := bufio.NewScanner(stdout)
 	if !scanner.Scan() || scanner.Text() != "lease-held" {
-		t.Fatalf("child admission: %q %v %s", scanner.Text(), scanner.Err(), stderr.String())
+		t.Fatalf("child admission: %q %v %s", scanner.Text(), testdeadline.Err(ctx, scanner.Err()), stderr.String())
 	}
 	return func() {
 		t.Helper()
@@ -145,7 +146,7 @@ func retentionChild(t *testing.T, path, mode string) func() {
 		finished = true
 		cancel()
 		if err != nil {
-			t.Fatalf("child: %v %s %s", err, rest, stderr.String())
+			t.Fatalf("child: %v %s %s", testdeadline.Err(ctx, err), rest, stderr.String())
 		}
 	}
 }

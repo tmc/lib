@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/ncclinspector"
@@ -197,14 +198,14 @@ func TestNativeTwoRankStallControl(t *testing.T) {
 		if err := stallWrite(filepath.Join(dir, "bootstrap.json"), boot); err != nil {
 			t.Fatal(err)
 		}
-		if err := stallControl(dir, address, boot); err != nil {
+		if err := stallControl(t, dir, address, boot); err != nil {
 			t.Fatalf("%s control: %v", control.name, err)
 		}
 	}
 }
 
-func stallControl(dir, address string, boot stallBootstrap) (err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func stallControl(t *testing.T, dir, address string, boot stallBootstrap) (err error) {
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	defer cancel()
 	var commands []*exec.Cmd
 	var files []*os.File
@@ -224,6 +225,7 @@ func stallControl(dir, address string, boot stallBootstrap) (err error) {
 		for _, file := range files {
 			err = errors.Join(err, file.Close())
 		}
+		err = testdeadline.Err(ctx, err)
 	}()
 	for rank := 0; rank < 2; rank++ {
 		stdout, e := os.OpenFile(filepath.Join(dir, fmt.Sprintf("rank-%d.stdout", rank)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -398,12 +400,12 @@ func TestNativeStallRank(t *testing.T) {
 	if boot.Version != 1 || boot.DelayNS < 0 || boot.DelayNS > int64(20*time.Millisecond) {
 		t.Fatal("invalid bootstrap")
 	}
-	if err := stallRank(dir, rank, boot); err != nil {
+	if err := stallRank(t, dir, rank, boot); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func stallRank(dir string, rank int, boot stallBootstrap) (err error) {
+func stallRank(t *testing.T, dir string, rank int, boot stallBootstrap) (err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	libraryPath, libraryHash, e := stallLoadNCCL()
@@ -531,11 +533,10 @@ func stallRank(dir string, rank int, boot stallBootstrap) (err error) {
 	if e := stallWrite(filepath.Join(dir, fmt.Sprintf("ready-%d.json", rank)), receipt); e != nil {
 		return e
 	}
-	waitCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	waitCtx := testdeadline.Context(t)
 	var start stallStart
 	if e := stallWait(waitCtx, filepath.Join(dir, "start.json"), &start); e != nil {
-		return e
+		return testdeadline.Err(waitCtx, e)
 	}
 	if e := ncclinspector.ValidateCommunicatorHash(start.Hash); e != nil {
 		return e
@@ -806,7 +807,7 @@ func TestNativeStallChildExit(t *testing.T) {
 		fmt.Fprintln(os.Stderr, "cpu-only rank initialization failure")
 		os.Exit(3)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	defer cancel()
 	var raw bytes.Buffer
 	log := &stallLog{w: &raw, remaining: 1 << 20, cancel: cancel}
@@ -821,7 +822,7 @@ func TestNativeStallChildExit(t *testing.T) {
 	err := stallWaitChildren(ctx, filepath.Join(t.TempDir(), "missing-ready.json"), &ready, []*stallChild{child})
 	<-child.done
 	if err == nil || errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-		t.Fatalf("early exit became readiness timeout: %v", err)
+		t.Fatalf("early exit became readiness timeout: %v", testdeadline.Err(ctx, err))
 	}
 	var exit *exec.ExitError
 	if !errors.As(child.err, &exit) || exit.ExitCode() != 3 {

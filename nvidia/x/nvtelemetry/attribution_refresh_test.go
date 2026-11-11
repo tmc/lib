@@ -13,6 +13,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaworkload"
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
@@ -510,13 +511,14 @@ func TestAttributionRefresherRunClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	wg.Wait()
+	wait := testdeadline.Context(t)
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("run = %v, want nil after close", err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("run did not return after close")
+	case <-wait.Done():
+		t.Fatalf("run did not return after close: %v", context.Cause(wait))
 	}
 	cycles := h.r.Status().Cycles
 	if err := h.r.Step(context.Background()); err == nil {

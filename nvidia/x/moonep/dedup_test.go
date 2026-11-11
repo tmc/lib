@@ -17,9 +17,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
 
@@ -195,22 +195,19 @@ for(auto*v:{&a,&b,&c,&d})std::fwrite(v->data(),4,v->size(),stdout);return std::f
 	if e = os.WriteFile(cu, []byte(source), 0600); e != nil {
 		t.Fatal(e)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, clang, "-O0", "-ffp-contract=off", cu, "-o", bin)
 	if raw, e := cmd.CombinedOutput(); e != nil {
-		t.Fatalf("compile: %v context=%v %s", e, ctx.Err(), raw)
+		t.Fatalf("compile: %v %s", testdeadline.Err(ctx, e), raw)
 	}
 	var in bytes.Buffer
 	binary.Write(&in, binary.LittleEndian, input)
 	binary.Write(&in, binary.LittleEndian, weight)
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel2()
-	cmd = exec.CommandContext(ctx2, bin)
+	cmd = exec.CommandContext(ctx, bin)
 	cmd.Stdin = &in
 	raw, e := cmd.Output()
 	if e != nil {
-		t.Fatalf("run: %v context=%v", e, ctx2.Err())
+		t.Fatalf("run: %v", testdeadline.Err(ctx, e))
 	}
 	reader := bytes.NewReader(raw)
 	var out DedupResult

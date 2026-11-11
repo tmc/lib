@@ -1,7 +1,6 @@
 package egraph_test
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,8 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/egraph"
 )
 
@@ -165,10 +164,9 @@ extern dim blockDim, blockIdx, threadIdx, gridDim;
 	if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-I", dir, sourcePath, "-o", binary).CombinedOutput(); err != nil {
 		t.Fatalf("compile emitted region: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {
-		t.Fatalf("emitted region produced wrong values: %v\n%s\ninputs=%v outputs=%v\n%s", err, out, region.Kernel.Inputs, region.Kernel.Outputs, source)
+		t.Fatalf("emitted region produced wrong values: %v\n%s\ninputs=%v outputs=%v\n%s", testdeadline.Err(ctx, err), out, region.Kernel.Inputs, region.Kernel.Outputs, source)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/otlptest"
 )
@@ -109,14 +110,15 @@ func startRun(ctx context.Context, args []string, stdin io.Reader) <-chan runRes
 
 func waitRun(t *testing.T, c <-chan runResult) runResult {
 	t.Helper()
+	ctx := testdeadline.Context(t)
 	select {
 	case r := <-c:
 		if r.err != nil {
 			t.Fatalf("run: %v (stderr=%s)", r.err, r.stderr)
 		}
 		return r
-	case <-time.After(5 * time.Second):
-		t.Fatal("run did not return")
+	case <-ctx.Done():
+		t.Fatalf("run did not return: %v", context.Cause(ctx))
 	}
 	panic("unreachable")
 }
@@ -218,7 +220,7 @@ func TestFollowFIFO(t *testing.T) {
 }
 
 // openFIFOWriter opens fifo for writing as llama-infer does, failing the
-// test if no reader opens it within 5s.
+// test if no reader opens it before the test's deadline.
 func openFIFOWriter(t *testing.T, fifo string) *os.File {
 	t.Helper()
 	type result struct {
@@ -230,13 +232,14 @@ func openFIFOWriter(t *testing.T, fifo string) *os.File {
 		f, err := os.OpenFile(fifo, os.O_WRONLY|os.O_APPEND, 0)
 		c <- result{f, err}
 	}()
+	ctx := testdeadline.Context(t)
 	select {
 	case r := <-c:
 		if r.err != nil {
 			t.Fatal(r.err)
 		}
 		return r.f
-	case <-time.After(5 * time.Second):
+	case <-ctx.Done():
 		// Unblock the pending open so the goroutine exits.
 		if r, err := os.OpenFile(fifo, os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
 			defer r.Close()
@@ -244,7 +247,7 @@ func openFIFOWriter(t *testing.T, fifo string) *os.File {
 				res.f.Close()
 			}
 		}
-		t.Fatal("no reader opened the FIFO")
+		t.Fatalf("no reader opened the FIFO: %v", context.Cause(ctx))
 	}
 	panic("unreachable")
 }

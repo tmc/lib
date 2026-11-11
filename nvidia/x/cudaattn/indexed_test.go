@@ -2,10 +2,8 @@ package cudaattn
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/driver"
 	"math"
 	"os"
 	"os/exec"
@@ -13,7 +11,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudablock"
@@ -70,10 +70,9 @@ func indexedEmulator(t *testing.T, source string) func(indexedFixture) indexedEm
 	if err := os.WriteFile(src, []byte(indexedShim+source+cudablock.TopKSource+indexedShimMain), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if output, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", src, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("compile host arithmetic control: %v\n%s", err, output)
+		t.Fatalf("compile host arithmetic control: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	return func(f indexedFixture) indexedEmulation {
 		t.Helper()
@@ -101,13 +100,11 @@ func indexedEmulator(t *testing.T, source string) func(indexedFixture) indexedEm
 				fmt.Fprint(&input, x, " ")
 			}
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
 		cmd := exec.CommandContext(ctx, bin)
 		cmd.Stdin = &input
 		output, err := cmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("run host arithmetic control: %v\n%s", err, output)
+			t.Fatalf("run host arithmetic control: %v\n%s", testdeadline.Err(ctx, err), output)
 		}
 		got := indexedEmulation{Status: make([]int32, e.Rows), Output: make([]float32, e.Query), LSE: make([]float32, e.Rows), IDs: make([]int32, e.IDs), Counts: make([]int32, e.Sets), Scores: make([]float32, e.Scores)}
 		reader := bytes.NewReader(output)

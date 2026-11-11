@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestSuccessorInheritedChild(t *testing.T) {
@@ -60,8 +62,7 @@ func TestSuccessorInheritedChild(t *testing.T) {
 
 func successorInheritedChild(t *testing.T, dir, mode string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSuccessorInheritedChild$", "-test.v")
 	for _, value := range os.Environ() {
 		if !strings.HasPrefix(value, "GPU_LOCK_") && !strings.HasPrefix(value, "SUCCESSOR_MODE=") {
@@ -70,7 +71,7 @@ func successorInheritedChild(t *testing.T, dir, mode string) {
 	}
 	cmd.Env = append(cmd.Env, "GPU_LOCKDIR="+dir, "GPU_LOCK_HELD="+strconv.Itoa(os.Getpid()), "SUCCESSOR_MODE="+mode)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("owned inherited child (%s): %v %s", mode, err, out)
+		t.Fatalf("owned inherited child (%s): %v %s", mode, testdeadline.Err(ctx, err), out)
 	}
 }
 
@@ -531,13 +532,12 @@ func TestSuccessorCanceledPublication(t *testing.T) {
 						t.Fatal("cleanup refusal changed owner")
 					}
 					// Pass the actual environment left by public Acquire, plus the helper marker.
-					cmdCtx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+					cmdCtx := testdeadline.Context(t)
 					cmd := exec.CommandContext(cmdCtx, os.Args[0], "-test.run=^TestSuccessorCanceledAuthorityChild$", "-test.v")
 					cmd.Env = append(os.Environ(), "CUDALOCK_CANCELED_AUTHORITY_CHILD=1")
 					out, childErr := cmd.CombinedOutput()
-					stop()
 					if childErr != nil {
-						t.Errorf("canceled publication authorized descendant: %v %s", childErr, out)
+						t.Errorf("canceled publication authorized descendant: %v %s", testdeadline.Err(cmdCtx, childErr), out)
 					}
 					if err := os.Chmod(blocked, 0755); err != nil {
 						t.Fatal(err)

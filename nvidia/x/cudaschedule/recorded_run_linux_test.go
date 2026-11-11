@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestRecordedPinnedFile(t *testing.T) {
@@ -165,10 +167,9 @@ func TestRecordedRetireAfterLeaderExit(t *testing.T) {
 	if err != nil || len(members) == 0 {
 		t.Fatalf("child not retained after leader exit: %v %v", members, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if err := recordedRetire(ctx, []int{group}); err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	members, err = recordedGroupMembers(group)
 	if err != nil || len(members) != 0 {

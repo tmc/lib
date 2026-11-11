@@ -1,12 +1,14 @@
 package cudamegacpu
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
@@ -61,12 +63,13 @@ func TestEntryBeforeAnyPublication(t *testing.T) {
 				result Result
 				err    error
 			}
+			ctx := testdeadline.Context(t)
 			done := make(chan outcome, 1)
 			go func() { r, err := e.Run(p, []uint32{4, 5, 6}, 1, 0); done <- outcome{r, err} }()
 			select {
 			case <-entered:
-			case <-time.After(5 * time.Second):
-				t.Fatal("late worker not entered")
+			case <-ctx.Done():
+				t.Fatalf("late worker not entered: %v", context.Cause(ctx))
 			}
 			deadline := time.Now().Add(5 * time.Second)
 			for state.arrivals.Load() == 0 && time.Now().Before(deadline) {
@@ -77,8 +80,8 @@ func TestEntryBeforeAnyPublication(t *testing.T) {
 			var out outcome
 			select {
 			case out = <-done:
-			case <-time.After(5 * time.Second):
-				t.Fatal("entry did not terminate")
+			case <-ctx.Done():
+				t.Fatalf("entry did not terminate: %v", context.Cause(ctx))
 			}
 			if arrivals != 1 || tickets != 0 || completed != 0 {
 				t.Fatalf("before all entries: arrivals=%d tickets=%d completed=%d", arrivals, tickets, completed)

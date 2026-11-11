@@ -2,7 +2,6 @@ package cudahotswap
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/nativereceipt"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func publicGoRunCPUFixture(t *testing.T) publicGoRunBinding {
@@ -69,8 +69,7 @@ func main(){cwd,_:=os.Getwd();json.NewEncoder(os.Stdout).Encode(struct{PID,Paren
 
 func TestPublicActualGoRunCPU(t *testing.T) {
 	binding := publicGoRunCPUFixture(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	candidate := filepath.Join(t.TempDir(), "candidate.cu")
 	receipt := filepath.Join(t.TempDir(), "receipt.json")
 	command, err := publicGoRunCommand(ctx, binding, candidate, receipt)
@@ -84,7 +83,7 @@ func TestPublicActualGoRunCPU(t *testing.T) {
 	start := time.Now()
 	output, err := command.Output()
 	if err != nil {
-		t.Fatalf("actual CPU go run: %v %s", err, output)
+		t.Fatalf("actual CPU go run: %v %s", testdeadline.Err(ctx, err), output)
 	}
 	wall := time.Since(start)
 	var worker struct {
@@ -189,14 +188,13 @@ func TestPublicGoRunStopChild(t *testing.T) {
 
 func TestPublicGoRunStopOnRefusalCPU(t *testing.T) {
 	dir := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPublicGoRunStopChild$")
 	command.Env = append(os.Environ(), "HOTSWAP_CPU_STOP_CHILD="+dir)
 	output, err := command.CombinedOutput()
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		t.Fatalf("owned failing child: %v %s", err, output)
+		t.Fatalf("owned failing child: %v %s", testdeadline.Err(ctx, err), output)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "0")); err != nil {
 		t.Fatal(err)

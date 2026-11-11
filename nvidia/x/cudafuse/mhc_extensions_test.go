@@ -2,9 +2,7 @@ package cudafuse
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
-	"github.com/tmc/lib/nvidia/x/cudatest"
 	"math"
 	"os"
 	"os/exec"
@@ -12,7 +10,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+	"github.com/tmc/lib/nvidia/x/cudatest"
 )
 
 // Select the nearest member of the BF16 value set by FP64 distances, with
@@ -61,23 +61,21 @@ func mhcBuildExtensionHost(t *testing.T, source, main string) string {
 	if err := os.WriteFile(path, []byte(mhcHostShim+source+main), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", path, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("extension build: %v context=%v\n%s", err, ctx.Err(), out)
+		t.Fatalf("extension build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin
 }
 
 func mhcRunExtensionHost(t *testing.T, bin string, input []byte) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("extension run: %v context=%v", err, ctx.Err())
+		t.Fatalf("extension run: %v", testdeadline.Err(ctx, err))
 	}
 	return out
 }

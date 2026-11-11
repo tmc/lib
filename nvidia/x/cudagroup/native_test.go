@@ -2,7 +2,6 @@ package cudagroup
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
 )
 
@@ -121,13 +120,12 @@ int main() {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc build: %v\n%s", err, out)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	run := exec.CommandContext(ctx, exe)
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr
 	if err := run.Run(); err != nil {
-		t.Fatalf("native run: %v\nstderr: %s", err, stderr.String())
+		t.Fatalf("native run: %v\nstderr: %s", testdeadline.Err(ctx, err), stderr.String())
 	}
 	t.Logf("target=%s %s", f.Target, stderr.String())
 	got, err := strconv.ParseFloat(strings.TrimSpace(stdout.String()), 32)
