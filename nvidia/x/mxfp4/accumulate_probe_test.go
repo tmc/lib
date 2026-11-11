@@ -416,6 +416,63 @@ func TestAccMatch(t *testing.T) {
 	}
 }
 
-// nvfp4MMAAccumulation names the hypothesis TestAccProbeNative requires
-// the device to match. It is empty until measured.
-const nvfp4MMAAccumulation = ""
+// nvfp4MMAAccumulation names the model of NVFP4MMAInstr's accumulation
+// measured on sm_121a by three rounds of probes: products aligned by their
+// unnormalised exponents and c by its exponent plus 4, bits more than 39
+// places below the largest truncated, the rest summed exactly and
+// truncated to FP32 (accRound3Models). Every native probe test requires
+// it to reproduce each probe bit for bit.
+const nvfp4MMAAccumulation = "raw39-rz-c+4"
+
+// accDeclared returns the model nvfp4MMAAccumulation names.
+func accDeclared(t *testing.T) func(*accProbe) float32 {
+	t.Helper()
+	for _, m := range accRound3Models() {
+		if m.name == nvfp4MMAAccumulation {
+			return m.eval
+		}
+	}
+	t.Fatalf("no model named %q", nvfp4MMAAccumulation)
+	return nil
+}
+
+// TestAccDeclaredFitsMeasured checks the declared model against every
+// recorded device result.
+func TestAccDeclaredFitsMeasured(t *testing.T) {
+	m := accDeclared(t)
+	rounds := []struct {
+		file   string
+		probes []accProbe
+	}{
+		{accMeasuredFile, accProbes()},
+		{accConfirmMeasuredFile, accConfirmProbes()},
+		{accRound3MeasuredFile, accRound3Probes()},
+	}
+	for _, r := range rounds {
+		measured := readAccMeasuredFile(t, r.file)
+		if len(measured) != len(r.probes) {
+			t.Fatalf("%s has %d results, want %d", r.file, len(measured), len(r.probes))
+		}
+		for _, p := range r.probes {
+			v, ok := measured[p.Name]
+			if !ok {
+				t.Fatalf("%s has no result for %s", r.file, p.Name)
+			}
+			if got := m(&p); math.Float32bits(got) != math.Float32bits(v) {
+				t.Errorf("%s: %s = %v, measured %v", nvfp4MMAAccumulation, p.Name, got, v)
+			}
+		}
+	}
+}
+
+// checkAccDeclared fails t unless the declared model reproduces every
+// device result.
+func checkAccDeclared(t *testing.T, probes []accProbe, mma []float32) {
+	t.Helper()
+	m := accDeclared(t)
+	for i, p := range probes {
+		if want := m(&p); math.Float32bits(mma[i]) != math.Float32bits(want) {
+			t.Errorf("%s: mma = %v, %s predicts %v", p.Name, mma[i], nvfp4MMAAccumulation, want)
+		}
+	}
+}

@@ -1,0 +1,16 @@
+{"arch": "sm_121a", "results": [
+{"probe": "c36-cancel-2^-4", "mma": 0.0625},
+{"probe": "c36-cancel-2^-5", "mma": 0.03125},
+{"probe": "c36-cancel-2^-6", "mma": 0.015625},
+{"probe": "c36-cancel-2^-7", "mma": 0.0078125},
+{"probe": "c36-cancel-2^-8", "mma": 0.00390625},
+{"probe": "c36-cancel-2^-9", "mma": 0.001953125},
+{"probe": "c36-cancel-2^-10", "mma": 0.0009765625},
+{"probe": "c36-cancel-2^-11", "mma": 0.00048828125},
+{"probe": "c36-cancel-2^-12", "mma": 0.000244140625},
+{"probe": "c36-cancel-2^-13", "mma": 0.0001220703125},
+{"probe": "c36-cancel-2^-14", "mma": 6.103515625e-05},
+{"probe": "c36-cancel-2^-15", "mma": 0},
+{"probe": "c36-cancel-2^-16", "mma": 0},
+{"probe": "c36-cancel-2^-17", "mma": 0}
+]}

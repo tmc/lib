@@ -108,9 +108,10 @@ func TestAccProbeNative(t *testing.T) {
 	}
 	matches := accMatch(measured, preds)
 	t.Logf("hypotheses consistent with every probe: %v", matches)
-	if len(matches) != 1 || matches[0] != nvfp4MMAAccumulation {
-		t.Errorf("measured accumulation matches %v, want exactly the declared %q", matches, nvfp4MMAAccumulation)
+	if len(matches) != 0 {
+		t.Errorf("measured accumulation matches preregistered %v; the recorded results match none", matches)
 	}
+	checkAccDeclared(t, probes, mma)
 }
 
 // runAccProbes runs probes on an sm_120-family GPU, skipping elsewhere, and
@@ -305,9 +306,10 @@ func TestAccConfirmNative(t *testing.T) {
 	}
 	matches := accConfirmMatch(measured, preds)
 	t.Logf("confirmation models consistent with every probe: %v", matches)
-	if len(matches) != 1 {
-		t.Errorf("confirmation matches %v, want exactly one", matches)
+	if len(matches) != 0 {
+		t.Errorf("confirmation matches %v; the recorded results match neither", matches)
 	}
+	checkAccDeclared(t, probes, mma)
 }
 
 // TestAccRound3Native runs the round-3 probes and requires exactly one of
@@ -323,7 +325,8 @@ func TestAccRound3Native(t *testing.T) {
 	}
 	matches := accRound3Match(measured, preds)
 	t.Logf("round-3 models consistent with every probe: %v", matches)
-	if len(matches) != 1 {
-		t.Errorf("round 3 matches %v, want exactly one", matches)
+	if len(matches) != 1 || matches[0] != nvfp4MMAAccumulation {
+		t.Errorf("round 3 matches %v, want exactly the declared %q", matches, nvfp4MMAAccumulation)
 	}
+	checkAccDeclared(t, probes, mma)
 }

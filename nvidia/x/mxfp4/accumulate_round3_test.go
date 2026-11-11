@@ -106,6 +106,7 @@ func accRound3Predictions() []accPrediction {
 const (
 	accRound3File          = "testdata/mma_accumulate_round3.json"
 	accConfirmMeasuredFile = "testdata/mma_accumulate_confirm_measured_sm121a.json"
+	accRound3MeasuredFile  = "testdata/mma_accumulate_round3_measured_sm121a.json"
 )
 
 // TestAccRound3Predictions checks the committed round-3 predictions, that
