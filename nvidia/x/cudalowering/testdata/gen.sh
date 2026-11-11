@@ -15,6 +15,9 @@
 #	lowering.sm121a.sass	 the same kernels for Blackwell, where ptxas
 #				 pads the double-precision pipe with NOPs
 #	other.sm90.sass		 a different module, matching no kernel here
+#
+# gen-life.sh records lowering.sm121a.rr24.life.sass, the rr24 life-range
+# build for sm_121a, in a pinned CUDA 13.5 container.
 set -e
 : "${CUDA:=/usr/local/cuda}"
 BIN="$CUDA/bin"

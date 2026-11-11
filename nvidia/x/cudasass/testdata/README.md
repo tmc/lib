@@ -171,3 +171,10 @@ mnemonic controls. TestDefsUsesAgreesWithLifeRanges holds DefsUses to the
 counts. ptxas reads the 64-bit timers with CS2R on sm_90 and CS2UR on
 sm_121a, and the sm_121a listing has no predicate column, which is why
 ParseLifeRangeCount reads the header row.
+
+The test also holds DefsUses to cudalowering's rr24 builds of lowering.cu:
+lowering.sm90.rr24.life.sass from that directory's gen.sh, and
+lowering.sm121a.rr24.life.sass from its gen-life.sh, which runs ptxas and
+nvdisasm 13.5 in the same pinned image and records their versions in
+lowering.sm121a.rr24.life.tool-version.txt. Its columns are GPR, PRED and
+UGPR, with no UPRED.

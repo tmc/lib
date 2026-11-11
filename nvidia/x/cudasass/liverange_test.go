@@ -19,6 +19,9 @@ var lifeRangeFixtures = []struct {
 	// ptxas's sm_90 build of cudalowering/testdata/lowering.cu at
 	// --maxrregcount=24; see that directory's gen.sh.
 	{"../cudalowering/testdata/lowering.sm90.rr24.life.sass", 194},
+	// The same build for sm_121a, recorded by that directory's gen-life.sh
+	// with nvdisasm 13.5.
+	{"../cudalowering/testdata/lowering.sm121a.rr24.life.sass", 184},
 	// testdata/liverange/cs2r.cu, the witness for CS2R and CS2UR, recorded
 	// by testdata/liverange/gen.sh with nvdisasm 13.5.
 	{"testdata/liverange/cs2r.sm_90.life.sass", 163},
