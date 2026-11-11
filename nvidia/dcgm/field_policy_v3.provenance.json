@@ -1,4 +1,16 @@
 {
+  "generator": "github.com/tmc/libgen/cmd/gen-dcgm#field-policy-v3",
+  "cwd": ".",
+  "argv": [
+    "gen-dcgm",
+    "-field-policy-v3",
+    "-upstream-version",
+    "1:4.7.0-2",
+    "-target",
+    "x86_64-unknown-linux-gnu",
+    "-output",
+    "${OUTPUT_DIR}"
+  ],
   "mode": "field-policy-v3",
   "package_version": "1:4.7.0-2",
   "target": "x86_64-unknown-linux-gnu",
