@@ -218,13 +218,16 @@ func TestRunPartitionedMegakernelNative(t *testing.T) {
 			math.Float32bits(natRep.FinalLoss), natRep.FinalLoss,
 			math.Float32bits(simRep.FinalLoss), simRep.FinalLoss)
 	}
+	// Served tokens are not compared for equality: the native serve role
+	// reads weights the train role is still publishing, while simulate
+	// serves from the final weights. See [cudamega.PartitionedProgram.SimulateCPU].
 	if len(natRep.ServedTokens) != len(simRep.ServedTokens) || natRep.ServedText == "" {
 		t.Errorf("ServedTokens length/text mismatch: native=%v (%q) vs simulate=%v",
 			natRep.ServedTokens, natRep.ServedText, simRep.ServedTokens)
 	}
 	for i, tok := range natRep.ServedTokens {
-		if tok < 0 || tok >= 256 {
-			t.Errorf("native ServedTokens[%d] = %d out of range [0, 256)", i, tok)
+		if tok < 1 || tok > 251 {
+			t.Errorf("native ServedTokens[%d] = %d out of range [1, 251]", i, tok)
 		}
 	}
 	if !slices.Equal(natRep.FrameChecksums, simRep.FrameChecksums) {

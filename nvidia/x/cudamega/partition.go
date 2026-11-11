@@ -452,8 +452,15 @@ func computeServedToken(promptTok int32, tokenStep int, workingBF16 []uint16) in
 }
 
 // SimulateCPU executes the deterministic host reference for p, returning a
-// [PartitionedRunReceipt] whose loss curve, updated weights, served tokens,
-// and raycast Doom corridor frames match [LaunchPartitionedProgram].
+// [PartitionedRunReceipt] whose loss curve, updated weights, and raycast Doom
+// corridor frames match [LaunchPartitionedProgram].
+//
+// Its served tokens are not a reference for the launch's. SimulateCPU
+// serves every token from the final BF16 weights. The launched serve role
+// reads the live BF16 weights while the train role is still publishing
+// them, with nothing ordering one against the other, so each launched
+// token is computed from whatever mixture of published weights it happened
+// to read. Only the count of served tokens and their range agree.
 func (p *PartitionedProgram) SimulateCPU(
 	initWeights []float32,
 	dataTokens []int32,
