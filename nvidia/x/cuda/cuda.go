@@ -1,6 +1,7 @@
 package cuda
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -43,13 +44,26 @@ func Devices() ([]*Device, error) {
 	if err != nil {
 		return nil, err
 	}
-	devs := make([]*Device, count)
-	for i := 0; i < count; i++ {
-		d, err := NewDevice(i)
+	return openDevices(count, NewDevice, (*Device).Close)
+}
+
+// openDevices opens devices 0 through n-1. If any open fails, it closes the
+// devices already opened and returns the open error joined with any close
+// errors.
+func openDevices(n int, open func(int) (*Device, error), closeDev func(*Device) error) ([]*Device, error) {
+	devs := make([]*Device, 0, n)
+	for i := 0; i < n; i++ {
+		d, err := open(i)
 		if err != nil {
-			return nil, err
+			errs := []error{err}
+			for _, d := range devs {
+				if cerr := closeDev(d); cerr != nil {
+					errs = append(errs, cerr)
+				}
+			}
+			return nil, errors.Join(errs...)
 		}
-		devs[i] = d
+		devs = append(devs, d)
 	}
 	return devs, nil
 }
