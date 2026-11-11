@@ -59,7 +59,11 @@ func (d *qwen35Dump) get(t *testing.T, name string) ([]float32, []int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	fi, err := f.Stat()
 	if err != nil {
 		t.Fatal(err)

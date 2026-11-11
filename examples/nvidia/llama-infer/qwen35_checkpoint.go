@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -80,31 +81,23 @@ func openQwen35Checkpoint(dir string) (*qwen35Checkpoint, error) {
 	ck := &qwen35Checkpoint{dir: dir, cfg: cfg, quant: quant, index: idx.WeightMap, shards: make(map[string]*qwen35Shard)}
 	for _, shard := range slices.Sorted(distinctValues(idx.WeightMap)) {
 		if filepath.Base(shard) != shard {
-			ck.Close()
-			return nil, fmt.Errorf("qwen35 checkpoint: index names shard %q outside the snapshot", shard)
+			return nil, errors.Join(fmt.Errorf("qwen35 checkpoint: index names shard %q outside the snapshot", shard), ck.Close())
 		}
 		f, err := os.Open(filepath.Join(dir, shard))
 		if err != nil {
-			ck.Close()
-			return nil, fmt.Errorf("qwen35 checkpoint: %w", err)
+			return nil, errors.Join(fmt.Errorf("qwen35 checkpoint: %w", err), ck.Close())
 		}
 		fi, err := f.Stat()
 		if err != nil {
-			f.Close()
-			ck.Close()
-			return nil, fmt.Errorf("qwen35 checkpoint: %w", err)
+			return nil, errors.Join(fmt.Errorf("qwen35 checkpoint: %w", err), f.Close(), ck.Close())
 		}
 		st, err := safetensors.NewFile(f, fi.Size())
 		if err != nil {
-			f.Close()
-			ck.Close()
-			return nil, fmt.Errorf("qwen35 checkpoint: %s: %w", shard, err)
+			return nil, errors.Join(fmt.Errorf("qwen35 checkpoint: %s: %w", shard, err), f.Close(), ck.Close())
 		}
 		var n [8]byte
 		if _, err := f.ReadAt(n[:], 0); err != nil {
-			f.Close()
-			ck.Close()
-			return nil, fmt.Errorf("qwen35 checkpoint: %s: %w", shard, err)
+			return nil, errors.Join(fmt.Errorf("qwen35 checkpoint: %s: %w", shard, err), f.Close(), ck.Close())
 		}
 		ck.shards[shard] = &qwen35Shard{f: f, st: st, base: 8 + int64(binary.LittleEndian.Uint64(n[:]))}
 	}
@@ -164,7 +157,10 @@ func (ck *qwen35Checkpoint) rows(name string, lo, hi int) (safetensors.Tensor, e
 	if s == nil {
 		return safetensors.Tensor{}, fmt.Errorf("qwen35 checkpoint: no tensor %q", name)
 	}
-	info, _ := s.st.Info(name)
+	info, ok := s.st.Info(name)
+	if !ok {
+		return safetensors.Tensor{}, fmt.Errorf("qwen35 checkpoint: no tensor %q in %s", name, ck.index[name])
+	}
 	if len(info.Shape) != 2 || lo < 0 || hi > info.Shape[0] || lo >= hi {
 		return safetensors.Tensor{}, fmt.Errorf("qwen35 checkpoint: rows [%d, %d) of %s %v", lo, hi, name, info.Shape)
 	}
@@ -246,12 +242,12 @@ func parseQwen35Manifest(data []byte) ([]qwen35ShardSum, error) {
 
 // verifyQwen35Shard hashes one shard in 64 MiB chunks, dropping each chunk
 // from the page cache once it is hashed, and compares size and sha256.
-func verifyQwen35Shard(dir string, want qwen35ShardSum) error {
+func verifyQwen35Shard(dir string, want qwen35ShardSum) (rerr error) {
 	f, err := os.Open(filepath.Join(dir, want.Name))
 	if err != nil {
 		return fmt.Errorf("qwen35 manifest: %w", err)
 	}
-	defer f.Close()
+	defer func() { rerr = errors.Join(rerr, f.Close()) }()
 	h := sha256.New()
 	buf := make([]byte, 64<<20)
 	var off int64

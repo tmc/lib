@@ -36,7 +36,11 @@ func qwen35Snapshot(t *testing.T) *qwen35Checkpoint {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ck.Close() })
+	t.Cleanup(func() {
+		if err := ck.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return ck
 }
 
