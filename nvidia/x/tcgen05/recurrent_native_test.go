@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -398,10 +400,9 @@ func TestTMNativeQualification(t *testing.T) {
 	}
 	if nvccSupportsTarget(t, nvcc, "sm_100a") {
 		cubin := filepath.Join(dir, "recurrent_kernels_sm100a.cubin")
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-		defer cancel()
+		ctx := testdeadline.Context(t)
 		if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", kernCU, "-o", cubin).CombinedOutput(); err != nil {
-			t.Fatalf("nvcc sm_100a cubin (CUDA %s): %v\n%s", cudaVer, err, out)
+			t.Fatalf("nvcc sm_100a cubin (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
 		inspectCubinWithNVDisasm(t, cubin, "sm_100a")
 	} else {
@@ -417,10 +418,9 @@ func TestTMNativeQualification(t *testing.T) {
 	if err := os.WriteFile(harnessCU, []byte(buildTMNativeHarness(cases)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	buildCtx, buildCancel := context.WithTimeout(t.Context(), 10*time.Minute)
-	defer buildCancel()
+	buildCtx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
+		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 	runCtx, runCancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer runCancel()

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -381,9 +383,9 @@ func TestTCGen05DecodeNativeQualification(t *testing.T) {
 		devArch = detectDeviceArchFlag(t, nvcc)
 	}
 	nvccRun := func(args ...string) ([]byte, error) {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-		defer cancel()
-		return exec.CommandContext(ctx, nvcc, args...).CombinedOutput()
+		ctx := testdeadline.Context(t)
+		out, err := exec.CommandContext(ctx, nvcc, args...).CombinedOutput()
+		return out, testdeadline.Err(ctx, err)
 	}
 	for name, src := range fx.tuFiles {
 		file := strings.NewReplacer("(", "_", ")", "").Replace(name)

@@ -1,7 +1,6 @@
 package tcgen05
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudalowering"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -75,11 +75,10 @@ func TestTCGen05Cluster2NativeCompile(t *testing.T) {
 	dir := t.TempDir()
 	run := func(t *testing.T, name string, args ...string) []byte {
 		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-		defer cancel()
+		ctx := testdeadline.Context(t)
 		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s %s (CUDA %s): %v\n%s", filepath.Base(name), strings.Join(args, " "), cudaVer, err, out)
+			t.Fatalf("%s %s (CUDA %s): %v\n%s", filepath.Base(name), strings.Join(args, " "), cudaVer, testdeadline.Err(ctx, err), out)
 		}
 		return out
 	}
