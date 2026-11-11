@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
+	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
@@ -937,11 +938,46 @@ func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
 
 // deltaAdviseBaseline adapts two DeltaCaptureRun steady-decode decompositions
 // to [advise.Baseline].
+//
+// The kernel term is the delta of the union of each steady step's kernel
+// intervals, when both runs carry their step records. Copies can overlap
+// kernels, so then the unresolved term holds the change in that overlap.
+// Without step records the kernel term is busy less copy time, a lower
+// bound on kernel-only time, and String says so.
 type deltaAdviseBaseline struct {
 	BaseRun   *DeltaCaptureRun   `json:"base"`
 	TargetRun *DeltaCaptureRun   `json:"target"`
 	OpDeltas  map[string]float64 `json:"op_deltas_ms_per_step"`
 	rules     opRules
+
+	// kernelMS is each run's mean kernel-only busy time per steady step,
+	// [base, target]; kernelUnion reports whether it was measured.
+	kernelMS    [2]float64
+	kernelUnion bool
+}
+
+// steadyKernelBusyMS returns the mean over run's steady decode steps of
+// the union of each step's kernel intervals, in ms. It reports false when
+// run has no step records.
+func steadyKernelBusyMS(run *DeltaCaptureRun) (float64, bool) {
+	if len(run.steadyDecodeIndices) == 0 || len(run.steps) == 0 {
+		return 0, false
+	}
+	var total float64
+	for _, idx := range run.steadyDecodeIndices {
+		s := run.steps[idx]
+		if len(s.WinRecords) == 0 {
+			return 0, false
+		}
+		var iv []timeline.Interval
+		for _, r := range s.WinRecords {
+			if r.act.Subtype == "kernel" {
+				iv = append(iv, timeline.Interval{Start: uint64(r.start), End: uint64(r.end)})
+			}
+		}
+		total += float64(timeline.Union(iv))
+	}
+	return total / float64(len(run.steadyDecodeIndices)) / 1e6, true
 }
 
 func newDeltaAdviseBaseline(baseRun, targetRun *DeltaCaptureRun, rules opRules) *deltaAdviseBaseline {
@@ -954,12 +990,18 @@ func newDeltaAdviseBaseline(baseRun, targetRun *DeltaCaptureRun, rules opRules) 
 			opDeltas[op] = round4(0 - bMS)
 		}
 	}
-	return &deltaAdviseBaseline{
+	b := &deltaAdviseBaseline{
 		BaseRun:   baseRun,
 		TargetRun: targetRun,
 		OpDeltas:  opDeltas,
 		rules:     rules,
 	}
+	baseMS, baseOK := steadyKernelBusyMS(baseRun)
+	targetMS, targetOK := steadyKernelBusyMS(targetRun)
+	if baseOK && targetOK {
+		b.kernelMS, b.kernelUnion = [2]float64{baseMS, targetMS}, true
+	}
+	return b
 }
 
 func (b *deltaAdviseBaseline) String() string {
@@ -974,14 +1016,16 @@ func (b *deltaAdviseBaseline) String() string {
 		b.TargetRun.DecodeStep.WallMS-b.BaseRun.DecodeStep.WallMS,
 		b.TargetRun.DecodeStep.BusyMS-b.BaseRun.DecodeStep.BusyMS,
 		b.TargetRun.DecodeStep.IdleMS-b.BaseRun.DecodeStep.IdleMS)
+	if !b.kernelUnion {
+		sb.WriteString("note: no step records; the kernel term is busy less copy time, a lower bound on kernel-only time\n")
+	}
 	return sb.String()
 }
 
 // TermDelta returns the delta of a steady-decode term over the target's
-// steps. A step's busy time is the union of its kernels, memcpys and
-// memsets, so the kernel term is busy less the memcpy/memset op time and
-// window = kernel + memcpy + idle. The memcpy term covers memsets, and
-// the memset term is zero.
+// steps, so that window = kernel + memcpy + idle + unresolved. A step's
+// busy time is the union of its kernels, memcpys and memsets. The memcpy
+// term covers memsets, and the memset term is zero.
 func (b *deltaAdviseBaseline) TermDelta(term string) int64 {
 	steps := int64(max(1, b.TargetRun.DecodeStep.Steps))
 	ns := func(ms float64) int64 { return int64(math.Round(ms*1e6)) * steps }
@@ -989,7 +1033,15 @@ func (b *deltaAdviseBaseline) TermDelta(term string) int64 {
 	case "window":
 		return ns(b.TargetRun.DecodeStep.WallMS - b.BaseRun.DecodeStep.WallMS)
 	case "kernel":
+		if b.kernelUnion {
+			return ns(b.kernelMS[1] - b.kernelMS[0])
+		}
 		return ns(b.TargetRun.DecodeStep.BusyMS - b.BaseRun.DecodeStep.BusyMS - b.OpDeltas["memcpy/memset"])
+	case "unresolved":
+		if !b.kernelUnion {
+			return 0
+		}
+		return b.TermDelta("window") - b.TermDelta("kernel") - b.TermDelta("memcpy") - b.TermDelta("idle")
 	case "memcpy":
 		return ns(b.OpDeltas["memcpy/memset"])
 	case "idle":

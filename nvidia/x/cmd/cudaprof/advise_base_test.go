@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -424,12 +426,79 @@ func TestDeltaAdviseBaselineTermsPartitionWindow(t *testing.T) {
 	if b.TermDelta("memcpy") == 0 {
 		t.Fatal("fixture memcpy/memset delta is zero; the test cannot tell a double count")
 	}
+	// Without step records there is no overlap to resolve: the kernel
+	// term is busy less copies, and the terms partition the window.
+	b = newDeltaAdviseBaseline(stripSteps(baseRun), stripSteps(targetRun), rules)
 	sum := b.TermDelta("kernel") + b.TermDelta("memcpy") + b.TermDelta("memset") + b.TermDelta("idle")
 	window := b.TermDelta("window")
 	// Each term is rounded to 0.1 us per step.
-	if tol := int64(4 * 100 * max(1, targetRun.DecodeStep.Steps)); abs64(sum-window) > tol {
-		t.Errorf("kernel %d + memcpy %d + memset %d + idle %d = %d ns, want window %d ns (within %d)",
-			b.TermDelta("kernel"), b.TermDelta("memcpy"), b.TermDelta("memset"), b.TermDelta("idle"), sum, window, tol)
+	if tol := int64(4 * 100 * max(1, targetRun.DecodeStep.Steps)); abs64(sum-window) > tol || b.TermDelta("unresolved") != 0 {
+		t.Errorf("kernel %d + memcpy %d + memset %d + idle %d = %d ns (unresolved %d), want window %d ns (within %d)",
+			b.TermDelta("kernel"), b.TermDelta("memcpy"), b.TermDelta("memset"), b.TermDelta("idle"), sum, b.TermDelta("unresolved"), window, tol)
+	}
+	if !strings.Contains(b.String(), "lower bound on kernel-only time") {
+		t.Errorf("baseline without step records does not call its kernel term a lower bound:\n%s", b.String())
+	}
+}
+
+// stripSteps returns a copy of run without its step records, as a run
+// not analyzed from a capture has none.
+func stripSteps(run *DeltaCaptureRun) *DeltaCaptureRun {
+	c := *run
+	c.steps, c.steadyDecodeIndices = nil, nil
+	return &c
+}
+
+// unionNanos merges intervals by sorting and sweeping.
+func unionNanos(iv [][2]int64) int64 {
+	slices.SortFunc(iv, func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) })
+	var total, end int64 = 0, math.MinInt64
+	for _, x := range iv {
+		if x[0] > end {
+			total += x[1] - x[0]
+			end = x[1]
+		} else if x[1] > end {
+			total += x[1] - end
+			end = x[1]
+		}
+	}
+	return total
+}
+
+func TestDeltaAdviseBaselineKernelUnion(t *testing.T) {
+	// sglang's copies overlap its kernels; ours' do not.
+	baseRun, targetRun, rules := analyzeFixturePair(t, "sglang-c16", "ours-c16")
+	kernelNS := func(run *DeltaCaptureRun) (kernels, busyLessCopies float64) {
+		for _, idx := range run.steadyDecodeIndices {
+			s := run.steps[idx]
+			var iv [][2]int64
+			for _, r := range s.WinRecords {
+				if r.act.Subtype == "kernel" {
+					iv = append(iv, [2]int64{r.start, r.end})
+				}
+			}
+			kernels += float64(unionNanos(iv))
+			busyLessCopies += float64(s.Busy - s.Ops["memcpy/memset"])
+		}
+		n := float64(len(run.steadyDecodeIndices))
+		return kernels / n, busyLessCopies / n
+	}
+	bK, bLB := kernelNS(baseRun)
+	tK, _ := kernelNS(targetRun)
+	if bK-bLB < 1000 {
+		t.Fatalf("baseline kernel union %.0f vs busy less copies %.0f ns/step: no overlap to measure", bK, bLB)
+	}
+	b := newDeltaAdviseBaseline(baseRun, targetRun, rules)
+	steps := float64(max(1, targetRun.DecodeStep.Steps))
+	if want := (tK - bK) * steps; math.Abs(float64(b.TermDelta("kernel"))-want) > steps {
+		t.Errorf("kernel term %d ns, want the kernel-only union delta %.0f", b.TermDelta("kernel"), want)
+	}
+	sum := b.TermDelta("kernel") + b.TermDelta("memcpy") + b.TermDelta("memset") + b.TermDelta("idle") + b.TermDelta("unresolved")
+	if sum != b.TermDelta("window") || b.TermDelta("unresolved") == 0 {
+		t.Errorf("terms sum to %d with unresolved %d, want window %d with the overlap change unresolved", sum, b.TermDelta("unresolved"), b.TermDelta("window"))
+	}
+	if strings.Contains(b.String(), "lower bound") {
+		t.Errorf("baseline with step records calls its kernel term a lower bound:\n%s", b.String())
 	}
 }
 
