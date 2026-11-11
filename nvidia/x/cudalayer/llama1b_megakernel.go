@@ -103,7 +103,12 @@ type LlamaDecodeConfig struct {
 	WeightDType       DecodeWeightDType
 	FP8Scale          float32
 	GridCTAs          int
-	ThreadsPerCTA     int
+
+	// ThreadsPerCTA is the block width. The kernel is compiled with
+	// __launch_bounds__ of it, so ptxas fits its registers to the
+	// block; above 256 that cap is below what the kernel uses, and it
+	// spills.
+	ThreadsPerCTA int
 }
 
 // Llama32_1BConfig returns the canonical configuration for
@@ -131,7 +136,7 @@ func Llama32_1BConfig() LlamaDecodeConfig {
 		WeightDType:       WeightDTypeBF16,
 		FP8Scale:          1.0,
 		GridCTAs:          48,
-		ThreadsPerCTA:     512,
+		ThreadsPerCTA:     256,
 	}
 }
 
@@ -1097,7 +1102,7 @@ extern "C" __global__ void mk_spec_verify_greedy_i32(
     }
 }
 
-extern "C" __global__ void %s(
+extern "C" __global__ void __launch_bounds__(%d, 1) %s(
     unsigned char* prof,
     const void* __restrict__ embed_w,
     const float* __restrict__ all_attn_norm_w,
@@ -1671,6 +1676,7 @@ func LlamaDecodeMegakernelSource(cfg LlamaDecodeConfig) (source, entry string, e
 	}
 	src := wDTypeDef + fmt.Sprintf(
 		llamaDecodeMegakernelTemplate,
+		cfg.ThreadsPerCTA,
 		entry,
 		cfg.HiddenSize,
 		cfg.IntermediateSize,

@@ -896,7 +896,6 @@ func cudaUnitsD() []unit {
 				{entry: "Llama1BDecodeMegakernel", block: llamaThreads, launcher: llamaLauncher},
 				specVerify,
 			},
-			findings: archFindings(allArchs, "Llama1BDecodeMegakernel", "512 threads at 136-180 registers and no __launch_bounds__: needs 69-94K registers per block, so the launch fails"),
 		},
 		{
 			name:   "cudalayer/llama1b-fp8",
@@ -907,7 +906,6 @@ func cudaUnitsD() []unit {
 				{entry: "llama1b_decode_megakernel_fp8", block: llamaThreads, launcher: llamaLauncher},
 				specVerify,
 			},
-			findings: archFindings(allArchs, "llama1b_decode_megakernel_fp8", "512 threads at 136-180 registers and no __launch_bounds__: needs 69-94K registers per block, so the launch fails"),
 		},
 		{
 			// No non-test code splices OuterKernelTemplate. The tree's only

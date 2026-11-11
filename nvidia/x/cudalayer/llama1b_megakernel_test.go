@@ -3,6 +3,7 @@ package cudalayer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -570,4 +571,40 @@ func maxAbsFloat32SliceDiff(a, b []float32) float64 {
 		}
 	}
 	return maxDiff
+}
+
+// TestLlamaDecodeMegakernelLaunchBounds checks that the megakernel is
+// compiled for the block it is launched with, one block per SM, so ptxas
+// never gives it more registers than the launch can hold.
+func TestLlamaDecodeMegakernelLaunchBounds(t *testing.T) {
+	canonical := Llama32_1BConfig()
+	unset := canonical
+	unset.ThreadsPerCTA = 0
+	wide := canonical
+	wide.ThreadsPerCTA = 1024
+	tests := []struct {
+		name string
+		cfg  LlamaDecodeConfig
+		want int
+	}{
+		{"canonical", canonical, 256},
+		{"unset", unset, 128},
+		{"wide", wide, 1024},
+		{"small", smallLlamaTestConfig(WeightDTypeFP8), 64},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			src, entry, err := LlamaDecodeMegakernelSource(test.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := fmt.Sprintf("__global__ void __launch_bounds__(%d, 1) %s(", test.want, entry)
+			if n := strings.Count(src, "__launch_bounds__"); n != 1 || !strings.Contains(src, want) {
+				t.Errorf("source has %d __launch_bounds__, want one: %q", n, want)
+			}
+			if got := test.cfg.withDefaults().ThreadsPerCTA; got != test.want {
+				t.Errorf("launch block = %d, bound %d", got, test.want)
+			}
+		})
+	}
 }
