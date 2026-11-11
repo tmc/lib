@@ -113,8 +113,8 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			return err
 		}
 
-		// 1. Embedding lookup
-		if err := cudalaunch.Kernel(rt.engine.embedFn).Grid(1, 1, 1).Block(256, 1, 1).
+		// 1. Embedding lookup: one thread per hidden element.
+		if err := cudalaunch.Kernel(rt.engine.embedFn).Grid(ceilDiv(cfg.HiddenSize, 256), 1, 1).Block(256, 1, 1).
 			Launch(rt.weights.EmbedTokens, rt.sp.TokenIn, rt.sp.X, int32(cfg.HiddenSize)); err != nil {
 			return err
 		}
@@ -202,6 +202,12 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 	})
 
 	return nextTok, err
+}
+
+// ceilDiv returns the number of blocks of d threads that cover n
+// elements.
+func ceilDiv(n, d int) uint32 {
+	return uint32((n + d - 1) / d)
 }
 
 // Close frees runtime allocations.
