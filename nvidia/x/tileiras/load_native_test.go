@@ -40,9 +40,9 @@ const addOneModule = `cuda_tile.module @m {
 // TestLoadNative loads a Tile IR kernel through the driver on a GPU. With
 // TILEIRAS_DRIVER_JIT=compat the driver must report version 13050 or
 // later, compile the kernel, and the kernel must add one to each input;
-// truncated bytecode must fail with a nonempty error log and not as
-// ErrDriverCannotJITTileIR. With TILEIRAS_DRIVER_JIT=580 Load must return
-// ErrDriverCannotJITTileIR with the driver version. Run it under gpu-lock.
+// truncated bytecode must be refused before the driver sees it. With
+// TILEIRAS_DRIVER_JIT=580 Load must return ErrDriverCannotJITTileIR with
+// the driver version. Run it under gpu-lock.
 func TestLoadNative(t *testing.T) {
 	mode := os.Getenv(driverJITEnv)
 	switch mode {
@@ -133,19 +133,10 @@ func TestLoadNative(t *testing.T) {
 		}
 	}
 
-	bad, err := tileiras.Load(dev, bc[:len(bc)-8])
-	t.Logf("truncated: err %v\nerror log: %s", err, bad.ErrorLog)
-	if bad.Module != 0 {
-		if m, err := cuda.OwnModule(dev, bad.Module); err == nil {
-			m.Close()
-		}
-	}
-	switch {
-	case err == nil:
-		t.Fatal("Load accepted truncated bytecode")
-	case errors.Is(err, tileiras.ErrDriverCannotJITTileIR):
-		t.Fatalf("truncated bytecode reported as ErrDriverCannotJITTileIR: %v", err)
-	case bad.ErrorLog == "":
-		t.Errorf("truncated bytecode failed with an empty error log: %v", err)
+	// The driver is given no length: cut short in place, the module would
+	// load, because the driver reads the 8 bytes after the slice.
+	cut, err := tileiras.Load(dev, bc[:len(bc)-8])
+	if err == nil || cut != nil || errors.Is(err, tileiras.ErrDriverCannotJITTileIR) {
+		t.Errorf("Load of truncated bytecode = %v, %v; want it refused before the driver", cut, err)
 	}
 }

@@ -40,8 +40,15 @@ func (f *fakeJIT) load(image, info, elog []byte) (driver.Module, error) {
 
 func noContext(fn func() error) error { return fn() }
 
+// framed is the smallest input Load passes to a driver: a header and the
+// end marker.
+var framed = append(append([]byte(nil), bytecodeMagic...), 13, 4, 0, 0, 0)
+
+// sections is a framed module of a plain section and an aligned one.
+var sections = string(framed[:12]) + "\x07\x01\x00" + "\x81\x02\x04\xcb\xcb\x01\x02" + "\x00"
+
 func TestLoad(t *testing.T) {
-	bc := append(append([]byte(nil), bytecodeMagic...), 1, 2, 3)
+	bc := framed
 	tests := []struct {
 		name      string
 		jit       fakeJIT
@@ -88,13 +95,64 @@ func TestLoad(t *testing.T) {
 	}
 }
 
-// TestLoadRefusesNonBytecode checks that text or a CUBIN never reaches the
-// driver, which would load it as PTX or machine code.
-func TestLoadRefusesNonBytecode(t *testing.T) {
-	for _, in := range [][]byte{nil, []byte("cuda_tile.module @m {}"), []byte("\x7fELF")} {
+// TestLoadRefusesUnframed checks that nothing but a whole module reaches
+// the driver: it would load text as PTX and a CUBIN as machine code, and
+// past the end of a module cut short it reads whatever memory follows.
+func TestLoadRefusesUnframed(t *testing.T) {
+	inputs := [][]byte{nil, []byte("cuda_tile.module @m {}"), []byte("\x7fELF")}
+	for n := range len(sections) {
+		inputs = append(inputs, []byte(sections[:n]))
+	}
+	inputs = append(inputs, []byte(sections+"\x00"))
+	for _, in := range inputs {
 		var f fakeJIT
-		if _, err := load(&f, noContext, in); err == nil || f.calls != 0 {
-			t.Errorf("load(%q) = %v after %d driver calls, want an error and none", in, err, f.calls)
+		if res, err := load(&f, noContext, in); err == nil || res != nil || f.calls != 0 {
+			t.Errorf("load(%q) = %v, %v after %d driver calls, want nil, an error and none", in, res, err, f.calls)
 		}
+	}
+}
+
+func TestCheckFrame(t *testing.T) {
+	head := string(framed[:12])
+	tests := []struct {
+		name string
+		in   string
+		want string // substring of the error; empty for none
+	}{
+		{name: "sections", in: sections},
+		{name: "no sections", in: head + "\x00"},
+		{name: "plain section", in: head + "\x07\x01\x00\x00"},
+		{name: "unknown section", in: head + "\x08\x00\x00"},
+		{name: "aligned section", in: head + "\x81\x02\x04\xcb\x01\x02\x00"},
+		{name: "two-byte length", in: head + "\x07\x80\x01" + strings.Repeat("x", 128) + "\x00"},
+		{name: "not bytecode", in: "\x7fELF", want: "not Tile IR bytecode"},
+		{name: "short header", in: head[:10], want: "ends in its header"},
+		{name: "no end marker", in: head, want: "without an end marker"},
+		{name: "section then nothing", in: head + "\x07\x01\x00", want: "without an end marker"},
+		{name: "section too long", in: head + "\x07\x03\x00\x00", want: "ends after the bytecode"},
+		{name: "section far too long", in: head + "\x07\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\x00", want: "ends after the bytecode"},
+		{name: "length cut", in: head + "\x07\x80", want: "bad length"},
+		{name: "length overlong", in: head + "\x07" + strings.Repeat("\x80", 11) + "\x00", want: "bad length"},
+		{name: "alignment missing", in: head + "\x81\x00", want: "bad alignment"},
+		{name: "alignment zero", in: head + "\x81\x00\x00\x00", want: "bad alignment"},
+		{name: "alignment not a power of two", in: head + "\x81\x00\x03\x00\x00\x00\x00", want: "bad alignment"},
+		{name: "alignment too large", in: head + "\x81\x00\x40\x00", want: "bad alignment"},
+		{name: "padding past the end", in: head + "\x81\x00\x08", want: "ends after the bytecode"},
+		{name: "bytes after the end marker", in: head + "\x00\x00", want: "after the end marker"},
+		{name: "aligned end marker", in: head + "\x80", want: "bad end marker"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkFrame([]byte(tt.in))
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("checkFrame = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("checkFrame = %v, want an error containing %q", err, tt.want)
+			}
+		})
 	}
 }

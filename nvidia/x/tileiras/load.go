@@ -18,7 +18,8 @@ import (
 var ErrDriverCannotJITTileIR = errors.New("tileiras: driver cannot JIT Tile IR")
 
 // A Loaded is the result of [Load]: the module the driver compiled, if it
-// compiled one, and what the driver said. It is returned on failure too.
+// compiled one, and what the driver said. It is returned on failure too,
+// if the driver was asked.
 type Loaded struct {
 	Module        driver.Module // zero if loading failed
 	DriverVersion int           // cuDriverGetVersion, such as 13050; 0 if unknown
@@ -53,6 +54,13 @@ const jitLogSize = 16 << 10
 // there is no CUBIN to cache or inspect, and no remarks. Use [Assemble]
 // for those, or for a driver that cannot JIT Tile IR, for which Load
 // returns a [*DriverJITError].
+//
+// The driver takes a module without its length and finds the end itself,
+// so Load first checks that bytecode is framed as a whole module: a header,
+// sections that lie inside it, and the end marker last. It returns a nil
+// Loaded and an error, without calling the driver, if it is not. The
+// driver given a module cut short reads the memory after it, and its
+// answer depends on what is there.
 func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
 	if dev == nil {
 		return nil, errors.New("tileiras: nil device")
@@ -83,8 +91,8 @@ func (cudaJIT) load(image, info, elog []byte) (driver.Module, error) {
 }
 
 func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*Loaded, error) {
-	if !IsBytecode(bytecode) {
-		return nil, errors.New("tileiras: load: input is not Tile IR bytecode")
+	if err := checkFrame(bytecode); err != nil {
+		return nil, fmt.Errorf("tileiras: load: %w", err)
 	}
 	res := &Loaded{}
 	if v, err := d.version(); err == nil {
