@@ -221,7 +221,12 @@ func TestMegakernelFlightProposeStageRewrites(t *testing.T) {
 	}
 
 	nodeCostBefore := (cudalower.Cost{}).NodeCost(egraph.ENode{Op: cudalower.OpGEMM}, nil)
-	estBefore := plan.EstimateNs(cudalower.CostConfig{Device: "NVIDIA H100"})
+	// GB10 has a measured tensor ceiling, so the plan can be priced.
+	costCfg := cudalower.CostConfig{Device: "NVIDIA GB10"}
+	estBefore, err := plan.EstimateNs(costCfg)
+	if err != nil {
+		t.Fatalf("EstimateNs: %v", err)
+	}
 
 	// Provide empty causal counters for q_proj so proposals come purely from
 	// stall hypotheses (Causal == false), and a direct causal counter for k_proj
@@ -242,7 +247,10 @@ func TestMegakernelFlightProposeStageRewrites(t *testing.T) {
 
 	// Verify e-graph NodeCost, baseline plan estimate, and causal observation map were not mutated.
 	nodeCostAfter := (cudalower.Cost{}).NodeCost(egraph.ENode{Op: cudalower.OpGEMM}, nil)
-	estAfter := plan.EstimateNs(cudalower.CostConfig{Device: "NVIDIA H100"})
+	estAfter, err := plan.EstimateNs(costCfg)
+	if err != nil {
+		t.Fatalf("EstimateNs: %v", err)
+	}
 	if nodeCostBefore != nodeCostAfter || estBefore != estAfter {
 		t.Fatalf("NodeCost or plan estimate mutated: nodeCost (%v -> %v), est (%v -> %v)", nodeCostBefore, nodeCostAfter, estBefore, estAfter)
 	}

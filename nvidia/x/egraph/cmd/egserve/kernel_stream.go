@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -324,7 +326,10 @@ func (s *EGServer) BuildKernelStreamIterations(mode string, bucketM int) ([]Kern
 		return nil, fmt.Errorf("plan l2 persistence: %w", err)
 	}
 
-	costCfg, _ := (cudalower.CostConfig{}).Norm()
+	costCfg, err := kernelStreamCostConfig(s.cfg.Arch)
+	if err != nil {
+		return nil, fmt.Errorf("kernel stream cost: %w", err)
+	}
 
 	iterations := make([]KernelStreamIteration, len(canonicalFlightPhases))
 	for iterIdx, phase := range canonicalFlightPhases {
@@ -349,6 +354,21 @@ func (s *EGServer) BuildKernelStreamIterations(mode string, bucketM int) ([]Kern
 	}
 	s.annotateIterationsWithIKET(iterations)
 	return iterations, nil
+}
+
+// kernelStreamCostConfig returns the cost config of arch: the measured
+// device ceiling of its product when arch has exactly one listed product
+// and cudaroofline measured it, and otherwise the architecture's ceiling.
+// It never prices arch as another architecture's device.
+func kernelStreamCostConfig(arch string) (cudalower.CostConfig, error) {
+	dev := arch
+	if ps := cudadevicetable.TargetProfiles(arch); len(ps) == 1 {
+		name := "NVIDIA " + ps[0].Product
+		if _, err := cudaroofline.LookupDeviceCeiling(name, cudaroofline.DeviceResident); err == nil {
+			dev = name
+		}
+	}
+	return cudalower.CostConfig{Device: dev}.Norm()
 }
 
 func (s *EGServer) buildSingleKernelIteration(
@@ -434,7 +454,11 @@ func (s *EGServer) buildSingleKernelIteration(
 			Output:  plan.Output,
 			Kernels: []cudalower.PlanKernel{st.Kernel},
 		}
-		analyticNs := max(singlePlan.EstimateNs(costCfg), 450.0+float64(i*120))
+		estNs, err := singlePlan.EstimateNs(costCfg)
+		if err != nil {
+			return KernelStreamIteration{}, fmt.Errorf("kernel stream stage %s: %w", st.Name, err)
+		}
+		analyticNs := max(estNs, 450.0+float64(i*120))
 		mult := cal.Multiplier(stageOpName(st), stageScheduleKey(st, iterIdx))
 		// Reflect iterative refinement progression in effective stage cost.
 		iterScale := []float64{1.35, 0.92, 0.58, 0.34}[clampInt(iterIdx, 0, 3)]

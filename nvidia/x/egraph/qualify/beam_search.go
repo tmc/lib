@@ -338,7 +338,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 	}
 	normCfg, err := cfg.Norm()
 	if err != nil {
-		normCfg = cfg
+		return nil, fmt.Errorf("extract structural plan beam: %w", err)
 	}
 
 	models := []egraph.CostModel{
@@ -523,11 +523,16 @@ func estimateCandidateNs(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg c
 	if plan == nil {
 		return math.Inf(1)
 	}
+	// A plan that cannot be priced on cfg's device ranks last; it is not
+	// priced as another device.
 	normCfg, err := cfg.Norm()
 	if err != nil {
-		normCfg = cfg
+		return math.Inf(1)
 	}
-	est := plan.EstimateNs(normCfg)
+	est, err := plan.EstimateNs(normCfg)
+	if err != nil {
+		return math.Inf(1)
+	}
 	if mega != nil && len(plan.Kernels) > 1 {
 		launchNs := normCfg.LaunchNs
 		if launchNs <= 0 {

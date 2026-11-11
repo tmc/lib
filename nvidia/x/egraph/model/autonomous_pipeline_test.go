@@ -240,7 +240,7 @@ func TestAutonomousFlightPipelineColdAndWarmStart(t *testing.T) {
 	cfg := AutonomousPipelineConfig{
 		Cache:            pgoCache,
 		CacheKey:         cacheKey,
-		Device:           "NVIDIA H100",
+		Device:           "NVIDIA H200",
 		Arch:             "sm_90a",
 		DeviceSMs:        132,
 		BeamWidth:        4,
@@ -391,7 +391,7 @@ func TestAutonomousFlightPipelineCrossLayerAndRollback(t *testing.T) {
 	}()
 
 	cfg := AutonomousPipelineConfig{
-		Device:         "NVIDIA H100",
+		Device:         "NVIDIA H200",
 		Arch:           "sm_90a",
 		DeviceSMs:      132,
 		BeamWidth:      3,
@@ -493,7 +493,7 @@ func TestRunAutonomousStackPipeline(t *testing.T) {
 	}()
 
 	cfg := AutonomousPipelineConfig{
-		Device:         "NVIDIA H100",
+		Device:         "NVIDIA H200",
 		Arch:           "sm_90a",
 		DeviceSMs:      132,
 		BeamWidth:      4,
@@ -692,7 +692,7 @@ func TestAutonomousFlightPipelineIntegratedWaveBD(t *testing.T) {
 	cfg := AutonomousPipelineConfig{
 		Cache:            pgoCache,
 		CacheKey:         activeKey,
-		Device:           "NVIDIA H100",
+		Device:           "NVIDIA H200",
 		Arch:             "sm_90a",
 		DeviceSMs:        132,
 		BeamWidth:        4,

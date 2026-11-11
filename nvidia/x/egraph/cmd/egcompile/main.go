@@ -339,7 +339,7 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 func extractLayerBeam(cfg model.ArchConfig, m, seqLen int, device string, beamWidth int) ([]qualify.StructuralBeamCandidate, error) {
 	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
 	if err != nil {
-		costCfg = cudalower.CostConfig{Device: device, MaxKeys: seqLen}
+		return nil, err
 	}
 	planName := fmt.Sprintf("layer_m%d", m)
 	prog, err := model.BuildLayerProgram(cfg, m, seqLen)
@@ -450,7 +450,7 @@ func rebuildBundleDispatcher(bundle *model.MultiBucketBundle, planSpecs []model.
 func buildCrossLayerForBucket(cfg model.ArchConfig, m, seqLen int, device string) (*crossLayerSummary, error) {
 	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: seqLen}).Norm()
 	if err != nil {
-		costCfg = cudalower.CostConfig{Device: device, MaxKeys: seqLen}
+		return nil, err
 	}
 	H := cfg.HiddenSize
 	qDim := cfg.NumAttentionHeads * cudalower.HeadDim

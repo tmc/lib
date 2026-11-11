@@ -73,7 +73,7 @@ func (c CostConfig) IsHopper() bool { return c.isHopper() }
 func (c CostConfig) IsBlackwell() bool { return c.isBlackwell() }
 
 // EstimateStepNs returns the analytical latency estimate in nanoseconds for k under cfg.
-func (k PlanKernel) EstimateStepNs(cfg CostConfig) float64 { return k.estimateStepNs(cfg) }
+func (k PlanKernel) EstimateStepNs(cfg CostConfig) (float64, error) { return k.estimateStepNs(cfg) }
 
 // PTXASSharedBytes returns the static shared-memory byte count recorded from ptxas.
 func (l Launch) PTXASSharedBytes() int { return l.ptxasShared }

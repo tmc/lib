@@ -45,7 +45,9 @@ func ExampleReselectWithSpans() {
 			qualify.SpanSample{Op: "row_kernel", Bucket: bucket, PredictedNs: 2000, MeasuredNs: 1600},
 			qualify.SpanSample{Op: "skinny_gemm", Bucket: bucket, PredictedNs: 2040, MeasuredNs: 2550})
 	}
-	r, err := qualify.ReselectWithSpans(b.G, root, 8, nil, spans, qualify.SpanReselectOptions{
+	cal := qualify.NewCalibratedCostModel(nil)
+	cal.SetCostConfig(cudalower.CostConfig{Device: "NVIDIA H200"})
+	r, err := qualify.ReselectWithSpans(b.G, root, 8, cal, spans, qualify.SpanReselectOptions{
 		Held:    func(bucket int) bool { return bucket == 64 },
 		MinGain: 0.25,
 	})

@@ -149,6 +149,15 @@ func NewCalibratedCostModel(base OpCostFunc) *CalibratedCostModel {
 	}
 }
 
+// SetCostConfig sets the device c prices lowered candidates on. It has no
+// default: [ExtractCalibratedStructuralBeam] refuses a model whose config
+// does not resolve to a ceiling.
+func (c *CalibratedCostModel) SetCostConfig(cfg cudalower.CostConfig) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.costConfig = cfg
+}
+
 // Observe updates c with a single empirical or compile-time [CostObservation].
 // Schedules with verified holdout wins (MeasuredHoldoutRatio > 1.0) receive
 // lower effective cost multipliers (< 1.0), whereas schedules with local memory
@@ -425,7 +434,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 
 	normCfg, err := cfg.Norm()
 	if err != nil {
-		normCfg = cfg
+		return nil, fmt.Errorf("extract calibrated structural beam: %w", err)
 	}
 	if outDType == 0 {
 		outDType = inferEGraphOutputDType(g)
@@ -710,7 +719,13 @@ func (c *CalibratedCostModel) calibrateCandidateNs(expr *egraph.Expr, plan *cuda
 			Output:  plan.Output,
 			Kernels: []cudalower.PlanKernel{step},
 		}
-		stepNs := c.spanCorrectedNs(step, single.EstimateNs(cfg))
+		est, err := single.EstimateNs(cfg)
+		if err != nil {
+			// The step cannot be priced on cfg's device; leave the
+			// candidate uncalibrated.
+			return rawNs
+		}
+		stepNs := c.spanCorrectedNs(step, est)
 		stepMult := c.stepMultiplier(step, tag)
 		stepWeightedNs += stepNs * stepMult
 	}

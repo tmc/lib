@@ -45,7 +45,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 		if optPlan.Kernels[0].GEMM.Prefetch < 2 {
 			t.Errorf("SkinnyGEMM.Prefetch = %d, want >= 2 for M=4 on H200", optPlan.Kernels[0].GEMM.Prefetch)
 		}
-		if optNs, unoptNs := optPlan.EstimateNs(cfg), unoptPlan.EstimateNs(cfg); optNs >= unoptNs {
+		if optNs, unoptNs := mustEstimateNs(t, optPlan, cfg), mustEstimateNs(t, unoptPlan, cfg); optNs >= unoptNs {
 			t.Errorf("optimized EstimateNs %.1f >= unoptimized EstimateNs %.1f", optNs, unoptNs)
 		}
 
@@ -95,7 +95,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 			t.Errorf("TileGEMM schedule = {WGMMA:%t Swizzle128B:%t GroupM:%d}, want {true true 8}",
 				tk.WGMMA, tk.Swizzle128B, tk.GroupM)
 		}
-		if optNs, unoptNs := optPlan.EstimateNs(cfg), unoptPlan.EstimateNs(cfg); optNs >= unoptNs {
+		if optNs, unoptNs := mustEstimateNs(t, optPlan, cfg), mustEstimateNs(t, unoptPlan, cfg); optNs >= unoptNs {
 			t.Errorf("optimized EstimateNs %.1f >= unoptimized EstimateNs %.1f", optNs, unoptNs)
 		}
 
@@ -139,7 +139,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 		if !optPlan.Kernels[0].Row.Cluster {
 			t.Errorf("RowKernel.Cluster = false, want true for Cols=%d", cols)
 		}
-		if optNs, baseNs := optPlan.EstimateNs(cfg), basePlan.EstimateNs(cfg); optNs >= baseNs {
+		if optNs, baseNs := mustEstimateNs(t, optPlan, cfg), mustEstimateNs(t, basePlan, cfg); optNs >= baseNs {
 			t.Errorf("clustered EstimateNs %.1f >= base EstimateNs %.1f", optNs, baseNs)
 		}
 
@@ -193,7 +193,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 		if ak == nil || !ak.Gate || !ak.Swizzle || ak.TableAhead != ak.Stages-1 || !ak.ClusterCombine || ak.WGMMA {
 			t.Fatalf("PagedAttention schedule = %+v, want Gate, Swizzle, TableAhead=Stages-1, ClusterCombine, WGMMA=false", ak)
 		}
-		if optNs, unoptNs := optPlan.EstimateNs(cfg), unfusedPlan.EstimateNs(cfg); optNs >= unoptNs {
+		if optNs, unoptNs := mustEstimateNs(t, optPlan, cfg), mustEstimateNs(t, unfusedPlan, cfg); optNs >= unoptNs {
 			t.Errorf("optimized EstimateNs %.1f >= unoptimized EstimateNs %.1f", optNs, unoptNs)
 		}
 	})
@@ -235,7 +235,7 @@ func TestCompileWithCostSchedules(t *testing.T) {
 		if ak == nil || !ak.WGMMA || !ak.QKFP8 || !ak.Gate || !ak.Swizzle || ak.TableAhead != ak.Stages-1 || !ak.ClusterCombine {
 			t.Fatalf("PagedAttention schedule = %+v, want WGMMA, QKFP8, Gate, Swizzle, TableAhead=Stages-1, ClusterCombine", ak)
 		}
-		if optNs, unoptNs := optPlan.EstimateNs(cfg), unoptPlan.EstimateNs(cfg); optNs >= unoptNs {
+		if optNs, unoptNs := mustEstimateNs(t, optPlan, cfg), mustEstimateNs(t, unoptPlan, cfg); optNs >= unoptNs {
 			t.Errorf("optimized EstimateNs %.1f >= unoptimized EstimateNs %.1f", optNs, unoptNs)
 		}
 	})
@@ -482,4 +482,14 @@ func ExampleCompileWithCost() {
 	tk := plan.Kernels[0].Tile
 	fmt.Println(tk.WGMMA, tk.Swizzle128B, tk.GroupM)
 	// Output: true true 8
+}
+
+// mustEstimateNs returns p.EstimateNs(cfg), failing t if it is an error.
+func mustEstimateNs(t *testing.T, p *Plan, cfg CostConfig) float64 {
+	t.Helper()
+	ns, err := p.EstimateNs(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ns
 }

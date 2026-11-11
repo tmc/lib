@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
@@ -313,9 +314,9 @@ func SearchTopologyAwareBeam(cfg TopologyBeamConfig) ([]TopologyBeamCandidate, e
 	// contains cudalower operators.
 	var computeBeam []qualify.StructuralBeamCandidate
 	if cfg.ComputeGraph != nil && !graphHasDistOps(cfg.ComputeGraph) {
-		normCostCfg, cErr := cfg.CostConfig.Norm()
-		if cErr != nil {
-			normCostCfg = cfg.CostConfig
+		normCostCfg, err := cfg.CostConfig.Norm()
+		if err != nil {
+			return nil, fmt.Errorf("search topology-aware beam: %w", err)
 		}
 		extracted, bErr := qualify.ExtractStructuralPlanBeam(cfg.ComputeGraph, cfg.ComputeRoot, name, outDType, normCostCfg, beamWidth)
 		if bErr != nil {
@@ -815,11 +816,14 @@ func (c *MultiRankEpochCoordinator) RollbackLastCommit(ctx context.Context) ([]c
 
 // DistAutonomousConfig configures [RunDistAutonomousPipeline].
 type DistAutonomousConfig struct {
-	DistCache     *autotune.DistVerifiedPGOCache
-	CacheKey      autotune.DistPGOCacheKey
-	Device        string
-	Arch          string
-	DeviceSMs     int
+	DistCache *autotune.DistVerifiedPGOCache
+	CacheKey  autotune.DistPGOCacheKey
+	Device    string
+	Arch      string
+	DeviceSMs int
+	// Ceiling prices the compute beam on a device cudaroofline does not
+	// list; when its PeakMemoryGBps is zero, Device or Arch is looked up.
+	Ceiling       cudaroofline.Ceiling
 	BeamWidth     int
 	DistParams    nvl72.DistFusionCostParams
 	PTXASCompiler qualify.PTXASCompiler
@@ -972,8 +976,9 @@ func RunDistAutonomousPipeline(
 
 	// Step 2: Topology-Aware Joint Compute+Collective Beam Search.
 	costCfg := cudalower.CostConfig{
-		Device: cfg.Device,
-		SMs:    cfg.DeviceSMs,
+		Device:  cfg.Device,
+		SMs:     cfg.DeviceSMs,
+		Ceiling: cfg.Ceiling,
 	}
 	if costCfg.Device == "" && cfg.Arch != "" {
 		costCfg.Device = cfg.Arch

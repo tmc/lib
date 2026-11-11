@@ -409,6 +409,9 @@ func (a DecodeAttention) plan(seqlens []int32, cfg CostConfig, combineNs float64
 	if err != nil {
 		return DecodePlan{}, fmt.Errorf("decode attention %s: %w", a.Name, err)
 	}
+	if cfg.SMs <= 0 {
+		return DecodePlan{}, fmt.Errorf("decode attention %s: no SM count for %s", a.Name, cfg.deviceName())
+	}
 	perSM := 16
 	if p, ok := cfg.profile(); ok {
 		if n := p.ThreadsPerSM.Value / 128; n > 0 {

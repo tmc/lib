@@ -983,7 +983,11 @@ func (ik *egraphIKET) predictedNs(k cudalower.PlanKernel) (int64, bool) {
 		return 0, false
 	}
 	p := &cudalower.Plan{Kernels: []cudalower.PlanKernel{k}}
-	ns := p.EstimateNs(ik.cost) - ik.cost.LaunchNs
+	est, err := p.EstimateNs(ik.cost)
+	if err != nil {
+		return 0, false
+	}
+	ns := est - ik.cost.LaunchNs
 	if ns <= 0 {
 		return 0, false
 	}

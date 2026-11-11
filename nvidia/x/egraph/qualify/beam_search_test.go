@@ -424,3 +424,15 @@ func TestStructuralBeamHoldoutTournamentSelection(t *testing.T) {
 		t.Fatalf("fallback Winner = %s, want baseline %s", fb.Winner.Handle(), baseline.Handle())
 	}
 }
+
+// TestExtractStructuralPlanBeamRefusesUnpricedDevice checks that a device
+// with no ceiling is refused rather than priced as another device.
+func TestExtractStructuralPlanBeamRefusesUnpricedDevice(t *testing.T) {
+	b, root := buildTransformerFFNGraph(4, 256, 256)
+	for _, dev := range []string{"", "NVIDIA B200"} {
+		beam, err := ExtractStructuralPlanBeam(b.G, root, "ffn", cudalower.BF16, cudalower.CostConfig{Device: dev}, 4)
+		if err == nil {
+			t.Errorf("ExtractStructuralPlanBeam(%q) = %d candidates, want error", dev, len(beam))
+		}
+	}
+}

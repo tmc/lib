@@ -59,7 +59,7 @@ func TestReselectWithSpansOnlyWhenHeldOutImproves(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cal := NewCalibratedCostModel(nil)
+			cal := newH200CostModel()
 			r, err := ReselectWithSpans(b.G, root, 8, cal, tt.samples, SpanReselectOptions{Held: heldOutLarge, MinGain: 0.25})
 			if err != nil {
 				t.Fatal(err)
@@ -81,11 +81,11 @@ func TestReselectWithSpansOnlyWhenHeldOutImproves(t *testing.T) {
 
 func TestSetSpanCalibrationScalesSteps(t *testing.T) {
 	b, root := buildTransformerFFNGraph(4, 256, 256)
-	base, err := ExtractCalibratedStructuralBeam(b.G, root, 8, NewCalibratedCostModel(nil))
+	base, err := ExtractCalibratedStructuralBeam(b.G, root, 8, newH200CostModel())
 	if err != nil {
 		t.Fatal(err)
 	}
-	cal := NewCalibratedCostModel(nil)
+	cal := newH200CostModel()
 	f := SpanCalibration{Factor: map[string]float64{"skinny_gemm": 2}}
 	cal.SetSpanCalibration(f)
 	f.Factor["skinny_gemm"] = 100 // The model keeps its own copy.

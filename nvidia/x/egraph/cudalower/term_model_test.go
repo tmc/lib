@@ -147,7 +147,7 @@ func TestTermPagedAttentionGateFusion(t *testing.T) {
 			}
 
 			cfg := CostConfig{Device: "NVIDIA H200"}
-			if fusedNs, unfusedNs := fusedPlan.EstimateNs(cfg), unfusedPlan.EstimateNs(cfg); fusedNs >= unfusedNs {
+			if fusedNs, unfusedNs := mustEstimateNs(t, fusedPlan, cfg), mustEstimateNs(t, unfusedPlan, cfg); fusedNs >= unfusedNs {
 				t.Errorf("fused EstimateNs %.1f >= unfused EstimateNs %.1f", fusedNs, unfusedNs)
 			}
 
@@ -275,7 +275,7 @@ func TestTermMoEFusionEmulated(t *testing.T) {
 	}
 
 	cfg := CostConfig{Device: "NVIDIA H200"}
-	if fusedNs, unfusedNs := fusedPlan.EstimateNs(cfg), unfusedPlan.EstimateNs(cfg); fusedNs >= unfusedNs {
+	if fusedNs, unfusedNs := mustEstimateNs(t, fusedPlan, cfg), mustEstimateNs(t, unfusedPlan, cfg); fusedNs >= unfusedNs {
 		t.Errorf("fused EstimateNs %.1f >= unfused EstimateNs %.1f", fusedNs, unfusedNs)
 	}
 

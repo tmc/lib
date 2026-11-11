@@ -203,7 +203,11 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan
 	if err := selectArchSchedules(plan, p.Config, p.BatchM, costCfg); err != nil {
 		return nil, nil, err
 	}
-	return plan, estimatePlanSteps(plan, costCfg), nil
+	est, err := estimatePlanSteps(plan, costCfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return plan, est, nil
 }
 
 func compileArchExpr(expr *egraph.Expr, name string, out cudalower.DType, batchM int) (*cudalower.Plan, error) {
@@ -394,19 +398,22 @@ func selectArchSchedules(p *cudalower.Plan, archCfg ArchConfig, batchM int, cost
 	return nil
 }
 
-func estimatePlanSteps(p *cudalower.Plan, costCfg cudalower.CostConfig) []CostEstimate {
+func estimatePlanSteps(p *cudalower.Plan, costCfg cudalower.CostConfig) ([]CostEstimate, error) {
 	normCfg, err := costCfg.Norm()
 	if err != nil {
-		normCfg = costCfg
+		return nil, fmt.Errorf("cost config: %w", err)
 	}
 	out := make([]CostEstimate, len(p.Kernels))
 	for i, k := range p.Kernels {
 		bytes, flops := k.Workload(normCfg)
-		ns := k.EstimateStepNs(normCfg)
 		name, op, sched := describePlanKernel(k)
+		ns, err := k.EstimateStepNs(normCfg)
+		if err != nil {
+			return nil, fmt.Errorf("estimate %s: %w", name, err)
+		}
 		out[i] = CostEstimate{Name: name, Op: op, Schedule: sched, Bytes: bytes, FLOPs: flops, EstimatedNs: ns}
 	}
-	return out
+	return out, nil
 }
 
 func describePlanKernel(k cudalower.PlanKernel) (name, op, sched string) {

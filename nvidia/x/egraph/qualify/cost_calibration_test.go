@@ -82,7 +82,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cal := NewCalibratedCostModel(nil)
+			cal := newH200CostModel()
 			if got := cal.Multiplier(tc.queryOp, tc.querySched); got != 1.0 {
 				t.Fatalf("initial multiplier = %v, want 1.0", got)
 			}
@@ -119,7 +119,7 @@ func TestCalibratedCostMultiplierAndSmoothing(t *testing.T) {
 }
 
 func TestCalibratedCostSpillProportionality(t *testing.T) {
-	calLow := NewCalibratedCostModel(nil)
+	calLow := newH200CostModel()
 	calLow.Observe(CostObservation{
 		Op:                 "tile_gemm",
 		ScheduleKey:        "sched_low_spill",
@@ -127,7 +127,7 @@ func TestCalibratedCostSpillProportionality(t *testing.T) {
 		TotalSpillBytes:    8,
 	})
 
-	calHigh := NewCalibratedCostModel(nil)
+	calHigh := newH200CostModel()
 	calHigh.Observe(CostObservation{
 		Op:                 "tile_gemm",
 		ScheduleKey:        "sched_high_spill",
@@ -211,7 +211,7 @@ func TestCalibratedCostBeamShiftFromVerifiedPGOCache(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g, root := tc.buildGraph(t)
 
-			uncalModel := NewCalibratedCostModel(nil)
+			uncalModel := newH200CostModel()
 			uncalBeam, err := ExtractCalibratedStructuralBeam(g, root, 8, uncalModel)
 			if err != nil {
 				t.Fatalf("ExtractCalibratedStructuralBeam (uncalibrated): %v", err)
@@ -297,7 +297,7 @@ ptxas info    : Used 224 registers, 32768 bytes smem, 384 bytes cmem[0]
 				PTXAS:              ptxRep,
 			})
 
-			calModel := NewCalibratedCostModel(nil)
+			calModel := newH200CostModel()
 			calModel.IngestPGOCache(entries)
 
 			calBeam, err := ExtractCalibratedStructuralBeam(g, root, 8, calModel)
@@ -322,5 +322,26 @@ ptxas info    : Used 224 registers, 32768 bytes smem, 384 bytes cmem[0]
 					calTop.EstimatedNs, uncalTop.EstimatedNs)
 			}
 		})
+	}
+}
+
+// newH200CostModel returns an uncalibrated model that prices candidates on
+// the H200.
+func newH200CostModel() *CalibratedCostModel {
+	cal := NewCalibratedCostModel(nil)
+	cal.SetCostConfig(cudalower.CostConfig{Device: "NVIDIA H200"})
+	return cal
+}
+
+// TestExtractCalibratedStructuralBeamRefusesNoDevice checks that a model
+// with no device is refused rather than priced as the H200.
+func TestExtractCalibratedStructuralBeamRefusesNoDevice(t *testing.T) {
+	b, root := buildTransformerFFNGraph(4, 256, 256)
+	beam, err := ExtractCalibratedStructuralBeam(b.G, root, 4, NewCalibratedCostModel(nil))
+	if err == nil {
+		t.Fatalf("ExtractCalibratedStructuralBeam with no device = %d candidates, want error", len(beam))
+	}
+	if _, err := ExtractCalibratedStructuralBeam(b.G, root, 4, newH200CostModel()); err != nil {
+		t.Fatalf("ExtractCalibratedStructuralBeam on H200: %v", err)
 	}
 }

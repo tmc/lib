@@ -132,7 +132,7 @@ func TestIKETEndToEndMegakernelLoop(t *testing.T) {
 	g := bGraph.G
 
 	// 1. Initial uncalibrated beam extraction selects prefetch=true candidate.
-	calModel := NewCalibratedCostModel(nil)
+	calModel := newH200CostModel()
 	beforeBeam, err := ExtractCalibratedStructuralBeam(g, root, 8, calModel)
 	if err != nil {
 		t.Fatalf("ExtractCalibratedStructuralBeam (before): %v", err)
@@ -319,7 +319,7 @@ func TestNativeIKETEndToEndMegakernel(t *testing.T) {
 	g := bGraph.G
 
 	// 1. Initial uncalibrated beam extraction selects prefetch=true candidate.
-	calModel := NewCalibratedCostModel(nil)
+	calModel := newH200CostModel()
 	beforeBeam, err := ExtractCalibratedStructuralBeam(g, root, 8, calModel)
 	if err != nil {
 		t.Fatalf("ExtractCalibratedStructuralBeam (before): %v", err)

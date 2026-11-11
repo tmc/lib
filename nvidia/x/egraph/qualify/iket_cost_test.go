@@ -15,7 +15,7 @@ func TestObserveIKETTraceShiftsBeam(t *testing.T) {
 	g := bGraph.G
 
 	// 1. Baseline uncalibrated extraction.
-	uncalModel := NewCalibratedCostModel(nil)
+	uncalModel := newH200CostModel()
 	uncalBeam, err := ExtractCalibratedStructuralBeam(g, root, 8, uncalModel)
 	if err != nil {
 		t.Fatalf("ExtractCalibratedStructuralBeam (uncalibrated): %v", err)
@@ -122,7 +122,7 @@ func TestObserveIKETTraceShiftsBeam(t *testing.T) {
 	// 2. Control: without planted slow region (measured == analytical 1500 ns, 0 wait gap),
 	// the original analytical pick holds.
 	ctrlTrace := makeTrace(1500, 0)
-	ctrlModel := NewCalibratedCostModel(nil)
+	ctrlModel := newH200CostModel()
 	if err := ctrlModel.ObserveIKETTrace(ctrlTrace, dag, bindings); err != nil {
 		t.Fatalf("ObserveIKETTrace (control): %v", err)
 	}
@@ -146,7 +146,7 @@ func TestObserveIKETTraceShiftsBeam(t *testing.T) {
 	slowTrace := makeTrace(9000, 3000)
 
 	runExtraction := func(feedConnected bool) ([]StructuralBeamCandidate, *CalibratedCostModel) {
-		cal := NewCalibratedCostModel(nil)
+		cal := newH200CostModel()
 		if feedConnected {
 			if err := cal.ObserveIKETTrace(slowTrace, dag, bindings); err != nil {
 				t.Fatalf("ObserveIKETTrace (planted slow): %v", err)
@@ -201,7 +201,7 @@ func TestObserveIKETTraceValidation(t *testing.T) {
 	if err := nilModel.ObserveIKETTrace(it, nil, []IKETRegionBinding{{Region: "r0", Op: "op", AnalyticalCost: 100}}); err == nil {
 		t.Fatal("expected error on nil CalibratedCostModel")
 	}
-	cal := NewCalibratedCostModel(nil)
+	cal := newH200CostModel()
 	if err := cal.ObserveIKETTrace(nil, nil, []IKETRegionBinding{{Region: "r0", Op: "op", AnalyticalCost: 100}}); err == nil {
 		t.Fatal("expected error on nil IKETTrace")
 	}
@@ -220,7 +220,7 @@ func TestObserveIKETTraceRejectsDAGViolations(t *testing.T) {
 	bGraph, root := buildTransformerFFNGraph(64, 256, 256)
 	g := bGraph.G
 
-	uncalBeam, err := ExtractCalibratedStructuralBeam(g, root, 4, NewCalibratedCostModel(nil))
+	uncalBeam, err := ExtractCalibratedStructuralBeam(g, root, 4, newH200CostModel())
 	if err != nil {
 		t.Fatalf("ExtractCalibratedStructuralBeam: %v", err)
 	}
@@ -301,7 +301,7 @@ func TestObserveIKETTraceRejectsDAGViolations(t *testing.T) {
 
 	// 1. ObserveIKETTrace must reject the violating trace with ErrIKETDAGViolation
 	// and leave the cost model uncalibrated (Multiplier == 1.0).
-	cal := NewCalibratedCostModel(nil)
+	cal := newH200CostModel()
 	err = cal.ObserveIKETTrace(violatingTrace, dag, bindings)
 	if !errors.Is(err, ErrIKETDAGViolation) {
 		t.Fatalf("ObserveIKETTrace(violatingTrace) error = %v, want errors.Is(_, ErrIKETDAGViolation)", err)

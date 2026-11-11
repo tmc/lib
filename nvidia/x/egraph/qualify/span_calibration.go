@@ -250,7 +250,8 @@ type SpanReselection struct {
 // ReselectWithSpans fits a span calibration on the samples outside opt.Held
 // and scores it on the rest. Only if the held-out error falls by opt.MinGain
 // does it re-rank the beam for root with the fit applied to a copy of cal;
-// cal itself is not changed.
+// cal itself is not changed. cal prices candidates on the device set by
+// [CalibratedCostModel.SetCostConfig]; it must not be nil.
 func ReselectWithSpans(g *egraph.EGraph, root egraph.Id, k int, cal *CalibratedCostModel, samples []SpanSample, opt SpanReselectOptions) (SpanReselection, error) {
 	if opt.Held == nil || opt.MinGain < 0 || opt.MinGain >= 1 {
 		return SpanReselection{}, fmt.Errorf("reselect with spans: invalid options: held set %v, min gain %v", opt.Held != nil, opt.MinGain)
@@ -261,7 +262,7 @@ func ReselectWithSpans(g *egraph.EGraph, root egraph.Id, k int, cal *CalibratedC
 		return SpanReselection{}, fmt.Errorf("reselect with spans: %w", err)
 	}
 	if cal == nil {
-		cal = NewCalibratedCostModel(nil)
+		return SpanReselection{}, errors.New("reselect with spans: nil cost model")
 	}
 	before, err := ExtractCalibratedStructuralBeam(g, root, k, cal)
 	if err != nil {

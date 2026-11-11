@@ -67,7 +67,10 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 			if err := selectArchSchedules(base.Plan, cfg, opts.BatchM, sm100Cost); err != nil {
 				return nil, err
 			}
-			base.Estimates = estimatePlanSteps(base.Plan, sm100Cost)
+			base.Estimates, err = estimatePlanSteps(base.Plan, sm100Cost)
+			if err != nil {
+				return nil, err
+			}
 			var totalNs float64
 			for _, est := range base.Estimates {
 				totalNs += est.EstimatedNs

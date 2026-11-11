@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -114,7 +115,7 @@ func TestDistAutonomousSearchTopologyAwareBeam(t *testing.T) {
 				DistGraph:    distG,
 				DistRoot:     distRoot,
 				OutDType:     cudalower.BF16,
-				CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148},
+				CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148, Ceiling: testB200Ceiling},
 				DistParams: nvl72.DistFusionCostParams{
 					WorldSize:        8,
 					SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
@@ -379,6 +380,7 @@ func TestDistAutonomousPipelineEndToEnd(t *testing.T) {
 		Device:    "NVIDIA B200",
 		Arch:      "sm_100a",
 		DeviceSMs: 148,
+		Ceiling:   testB200Ceiling,
 		BeamWidth: 4,
 		DistParams: nvl72.DistFusionCostParams{
 			WorldSize:        worldSize,
@@ -471,5 +473,48 @@ func TestDistAutonomousPipelineEndToEnd(t *testing.T) {
 		if sErr != nil || st.Version != 2 {
 			t.Fatalf("warm rank %d version = %d (err=%v), want 2", r, st.Version, sErr)
 		}
+	}
+}
+
+// testB200Ceiling prices the B200, which cudaroofline does not list. The
+// memory figure is cudadevicetable's datasheet bandwidth; the compute
+// peaks are unverified datasheet assumptions of this test.
+var testB200Ceiling = cudaroofline.Ceiling{
+	Architecture:      "sm_100",
+	Device:            "NVIDIA B200",
+	PeakTFLOPS:        80,
+	PeakMemoryGBps:    8000,
+	ComputeProvenance: cudaroofline.Unverified,
+	MemoryProvenance:  cudaroofline.Unverified,
+	PrecisionPeaks: map[cudaroofline.Precision]cudaroofline.PrecisionPeak{
+		cudaroofline.BF16Tensor: {PeakTFLOPS: 2250, Provenance: cudaroofline.Unverified},
+	},
+}
+
+// TestSearchTopologyAwareBeamRefusesUnpricedDevice checks that a device
+// with no ceiling is refused rather than priced as another device.
+func TestSearchTopologyAwareBeamRefusesUnpricedDevice(t *testing.T) {
+	compG, compRoot, _, _ := buildAutonomousTestGraph(t)
+	distG, distRoot := buildDistTPBlockGraph()
+	_, err := SearchTopologyAwareBeam(TopologyBeamConfig{
+		Name:         "tp_layer",
+		ComputeGraph: compG,
+		ComputeRoot:  compRoot,
+		DistGraph:    distG,
+		DistRoot:     distRoot,
+		OutDType:     cudalower.BF16,
+		CostConfig:   cudalower.CostConfig{Device: "NVIDIA B200", SMs: 148},
+		DistParams: nvl72.DistFusionCostParams{
+			WorldSize:        8,
+			SwitchBWGBps:     nvl72.NVL72NVLink5UniGBps,
+			SwitchLatencyUs:  0.8,
+			TensorCoreTFLOPS: nvl72.NVL72BlackwellTensorTFLOPS,
+			BatchTokens:      16,
+			Target:           "sm_100a",
+		},
+		BeamWidth: 4,
+	})
+	if err == nil || !strings.Contains(err.Error(), "NVIDIA B200") {
+		t.Fatalf("SearchTopologyAwareBeam on unpriced B200: err = %v, want a lookup error naming it", err)
 	}
 }

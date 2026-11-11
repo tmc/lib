@@ -1,6 +1,7 @@
 package cudalower
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,11 +13,14 @@ import (
 // CostConfig describes the hardware ceiling and launch parameters used by
 // [CompileWithCost], [Plan.SelectSchedules], and [Plan.EstimateNs].
 //
-// When Ceiling.PeakMemoryGBps is zero, Device (defaulting to "NVIDIA H200") is
-// resolved via [cudaroofline.LookupDeviceCeiling] or [cudaroofline.LookupCeiling].
+// When Ceiling.PeakMemoryGBps is zero, Device is resolved via
+// [cudaroofline.LookupDeviceCeiling] or [cudaroofline.LookupCeiling]; a
+// config naming neither a device nor a ceiling is an error. No value is
+// taken from another device: one the tables lack stays zero, and
+// [Plan.EstimateNs] refuses to price a kernel that needs it.
 type CostConfig struct {
 	// Device is the target GPU product or architecture name (e.g. "NVIDIA H200"
-	// or "sm_90"). Empty defaults to "NVIDIA H200".
+	// or "sm_90").
 	Device string
 
 	// Residency is the memory path for cudaroofline ceiling lookups; empty
@@ -27,12 +31,13 @@ type CostConfig struct {
 	Ceiling cudaroofline.Ceiling
 
 	// TensorTFLOPS is the BF16/FP16 tensor-core compute ceiling in TFLOPS.
-	// Zero defaults to 778.0 on Hopper (sm_90 / NVIDIA H200) or
-	// Ceiling.PeakTFLOPS.
+	// Zero uses the ceiling's BF16Tensor peak, or 778 on Hopper; otherwise
+	// it stays zero and tensor kernels cannot be priced.
 	TensorTFLOPS float64
 
 	// SMs is the streaming multiprocessor count. Zero uses the device
-	// profile, then the ceiling architecture's first profile, or 132.
+	// profile, then the ceiling architecture's first profile; with neither
+	// it stays zero.
 	SMs int
 
 	// LaunchNs is the per-kernel launch overhead in nanoseconds (0 defaults to 2000).
@@ -121,7 +126,7 @@ func (c CostConfig) norm() (CostConfig, error) {
 	if c.Ceiling.PeakMemoryGBps <= 0 {
 		dev := strings.TrimSpace(c.Device)
 		if dev == "" {
-			dev = "NVIDIA H200"
+			return c, errors.New("cudalower: cost config names no device or ceiling")
 		}
 		ceil, err := cudaroofline.LookupDeviceCeiling(dev, c.Residency)
 		if err != nil {
@@ -132,19 +137,18 @@ func (c CostConfig) norm() (CostConfig, error) {
 		}
 		c.Ceiling = ceil
 	}
-	if c.Ceiling.PeakTFLOPS <= 0 {
-		c.Ceiling.PeakTFLOPS = 67.0
-	}
-	isHopper := c.isHopper()
 	if c.TensorTFLOPS <= 0 {
-		if isHopper {
+		// Only the device's own tensor peak: the FP32 peak, or another
+		// architecture's tensor peak, would misprice a tensor kernel by up
+		// to an order of magnitude. cudaroofline has no Hopper tensor
+		// peak, so Hopper keeps its hand-entered dense BF16 figure.
+		if peak, _, err := cudaroofline.NewModelWithCeiling(c.Ceiling).PeakTFLOPSFor(cudaroofline.BF16Tensor); err == nil {
+			c.TensorTFLOPS = peak
+		} else if c.isHopper() {
 			c.TensorTFLOPS = 778.0
-		} else {
-			c.TensorTFLOPS = c.Ceiling.PeakTFLOPS
 		}
 	}
 	if c.SMs <= 0 {
-		c.SMs = 132
 		if p, ok := c.profile(); ok {
 			c.SMs = int(p.SMs.Value)
 		}
@@ -318,27 +322,30 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 // nanoseconds:
 //
 //	Σ_step (max(bytes / BW, FLOPs / TFLOPS) + LaunchNs)
-func (p *Plan) EstimateNs(cfg CostConfig) float64 {
+//
+// It is an error if cfg does not resolve to a ceiling, or if a step does
+// FLOPs at a precision cfg has no peak for.
+func (p *Plan) EstimateNs(cfg CostConfig) (float64, error) {
 	normed, err := cfg.norm()
 	if err != nil {
-		normed = CostConfig{
-			Ceiling:      cudaroofline.Ceiling{PeakTFLOPS: 67.0, PeakMemoryGBps: 2740.48},
-			TensorTFLOPS: 778.0,
-			SMs:          132,
-			LaunchNs:     2000.0,
-		}
+		return 0, fmt.Errorf("estimate %s: %w", p.Name, err)
 	}
 	var totalNs float64
 	for _, k := range p.Kernels {
-		totalNs += k.estimateStepNs(normed)
+		ns, err := k.estimateStepNs(normed)
+		if err != nil {
+			return 0, fmt.Errorf("estimate %s: %w", p.Name, err)
+		}
+		totalNs += ns
 	}
-	return totalNs
+	return totalNs, nil
 }
 
-func (k PlanKernel) estimateStepNs(cfg CostConfig) float64 {
+func (k PlanKernel) estimateStepNs(cfg CostConfig) (float64, error) {
 	bytes, flops := k.Workload(cfg)
 	bw := cfg.Ceiling.PeakMemoryGBps
 	tflops := cfg.Ceiling.PeakTFLOPS
+	peak := "FP32"
 	switch {
 	case k.GEMM != nil:
 		if k.GEMM.Prefetch > 0 {
@@ -348,7 +355,7 @@ func (k PlanKernel) estimateStepNs(cfg CostConfig) float64 {
 			bw *= 1.05
 		}
 	case k.Tile != nil:
-		tflops = cfg.TensorTFLOPS
+		tflops, peak = cfg.TensorTFLOPS, "tensor"
 		if !k.Tile.WGMMA && !k.Tile.BlackwellFP4 {
 			tflops *= 0.65
 		}
@@ -363,7 +370,7 @@ func (k PlanKernel) estimateStepNs(cfg CostConfig) float64 {
 			bw *= 1.25
 		}
 	case k.Attention != nil:
-		tflops = cfg.TensorTFLOPS
+		tflops, peak = cfg.TensorTFLOPS, "tensor"
 		if k.Attention.WGMMA {
 			tflops *= 1.50
 		}
@@ -374,9 +381,28 @@ func (k PlanKernel) estimateStepNs(cfg CostConfig) float64 {
 			bw *= 1.05
 		}
 	}
+	if bw <= 0 {
+		return 0, fmt.Errorf("cudalower: no memory bandwidth for %s", cfg.deviceName())
+	}
 	memNs := float64(bytes) / bw
+	if flops == 0 {
+		return memNs + cfg.LaunchNs, nil
+	}
+	if tflops <= 0 {
+		return 0, fmt.Errorf("cudalower: no %s peak for %s; set CostConfig.TensorTFLOPS or a ceiling that has one", peak, cfg.deviceName())
+	}
 	compNs := float64(flops) / (tflops * 1000.0)
-	return max(memNs, compNs) + cfg.LaunchNs
+	return max(memNs, compNs) + cfg.LaunchNs, nil
+}
+
+// deviceName names the device c describes, for errors.
+func (c CostConfig) deviceName() string {
+	for _, s := range []string{c.Device, c.Ceiling.Device, c.Ceiling.Architecture} {
+		if s != "" {
+			return s
+		}
+	}
+	return "the configured ceiling"
 }
 
 // Workload returns the estimated DRAM traffic in bytes and floating-point

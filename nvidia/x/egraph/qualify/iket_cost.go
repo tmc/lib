@@ -260,7 +260,7 @@ func BuildMegakernelRegionBindings(cand StructuralBeamCandidate, mega cudalower.
 					Output:  cand.Plan.Output,
 					Kernels: []cudalower.PlanKernel{st.Kernel},
 				}
-				if est := single.EstimateNs(cand.CostConfig); est > 0 {
+				if est, err := single.EstimateNs(cand.CostConfig); err == nil && est > 0 {
 					stageAnalytical = est
 				}
 			}

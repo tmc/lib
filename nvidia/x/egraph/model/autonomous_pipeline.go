@@ -192,10 +192,16 @@ func RunAutonomousStackPipeline(
 		if costCfg.Device == "" && cfg.Arch != "" {
 			costCfg.Device = cfg.Arch
 		}
-		if normed, cErr := costCfg.Norm(); cErr == nil {
-			costCfg = normed
+		normed, err := costCfg.Norm()
+		if err != nil {
+			return nil, fmt.Errorf("baseline cost config: %w", err)
 		}
+		costCfg = normed
 		basePlan := cloneHopperPlan(layers[0].Post)
+		baseEst, err := basePlan.EstimateNs(costCfg)
+		if err != nil {
+			return nil, fmt.Errorf("baseline estimate: %w", err)
+		}
 		baseName := basePlan.Name
 		if baseName == "" {
 			baseName = "l0_post_base"
@@ -204,7 +210,7 @@ func RunAutonomousStackPipeline(
 			Name:          baseName + "_base",
 			Plan:          basePlan,
 			PlanSignature: qualify.ComputePlanSignature(basePlan, nil),
-			EstimatedNs:   basePlan.EstimateNs(costCfg),
+			EstimatedNs:   baseEst,
 			CostConfig:    costCfg,
 		}
 	}
@@ -401,7 +407,7 @@ func RunAutonomousFlightPipeline(
 	}
 	normCostCfg, err := costCfg.Norm()
 	if err != nil {
-		normCostCfg = costCfg
+		return nil, fmt.Errorf("cost config: %w", err)
 	}
 
 	if cfg.CostCalibrator != nil && cfg.Cache != nil {
@@ -432,6 +438,7 @@ func RunAutonomousFlightPipeline(
 	if g != nil {
 		var extracted []qualify.StructuralBeamCandidate
 		if cfg.CostCalibrator != nil {
+			cfg.CostCalibrator.SetCostConfig(normCostCfg)
 			extracted, err = qualify.ExtractCalibratedStructuralBeam(g, root, beamWidth, cfg.CostCalibrator)
 		} else {
 			extracted, err = qualify.ExtractStructuralPlanBeam(g, root, name, out, normCostCfg, beamWidth)
@@ -461,7 +468,10 @@ func RunAutonomousFlightPipeline(
 			crossName = fusedPlan.Name
 		}
 		crossSig := qualify.ComputePlanSignature(fusedPlan, &megaCopy)
-		crossEst := fusedPlan.EstimateNs(normCostCfg)
+		crossEst, err := fusedPlan.EstimateNs(normCostCfg)
+		if err != nil {
+			return nil, fmt.Errorf("cross-layer estimate: %w", err)
+		}
 		addBeamCandidate(qualify.StructuralBeamCandidate{
 			Name:          crossName,
 			Plan:          fusedPlan,
@@ -629,7 +639,11 @@ func RunAutonomousFlightPipeline(
 				}
 			}
 			updated.PlanSignature = qualify.ComputePlanSignature(updated.Plan, updated.Megakernel)
-			updated.EstimatedNs = updated.Plan.EstimateNs(normCostCfg)
+			est, err := updated.Plan.EstimateNs(normCostCfg)
+			if err != nil {
+				return nil, fmt.Errorf("refined estimate %s: %w", updated.Name, err)
+			}
+			updated.EstimatedNs = est
 			if updated.PlanSignature != "" && !refinedSeen[updated.PlanSignature] {
 				refinedSeen[updated.PlanSignature] = true
 				refinedBeam = append(refinedBeam, updated)
