@@ -51,9 +51,12 @@ type BlockTime struct {
 // twice as many.
 var blockTimes = []BlockTime{
 	// GB10, 2026-11-11, one session of CUDAMEGA_BG_ITERS 64, 256, 1024, 4096,
-	// 16384 and 25600 at an SM clock of 2411 MHz. An earlier sweep of the
-	// previous source read about 6% lower; run back to back, the two sources
-	// agree, so the difference is the device's state, not the source.
+	// 16384 and 25600. nvidia-smi read the SM clock at 208 MHz (idle) and
+	// 46 C before the sweep, 2411 MHz and 54 C after it.
+	//
+	// The rows move with the device's state: an earlier sweep of the
+	// previous source read about 6% lower, and run back to back the two
+	// sources agree to 0.01 µs. Treat each row as ±6%.
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 64}, 1402 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 128}, 2173 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 256}, 3705 * time.Nanosecond},
