@@ -23,7 +23,7 @@ type MTPPagedAttention struct {
 	Softcap       float32 // optional logit softcap (>0 applies cap*tanh(s/cap))
 	KVFP8         bool    // E4M3 KV cache with float k_scale, v_scale
 	Gate          bool    // fuse sigmoid(Gate) multiply on output
-	Swizzle       bool    // 128B XOR shared-memory swizzle for K/V tiles
+	Swizzle       bool    // XOR shared-memory swizzle for K/V tiles (128B for WGMMA)
 	WGMMA         bool    // warpgroup m64n64k32 FP8 WGMMA when G*QTokensPerSeq >= 8 && HeadDim%32 == 0 && KVFP8
 }
 
@@ -126,18 +126,45 @@ func (a MTPPagedAttention) Grid(batch int) (grid, block [3]int) {
 	return [3]int{batch, a.KVHeads, 1}, [3]int{128, 1, 1}
 }
 
-// SharedBytes returns the dynamic shared memory size in bytes required when
-// WGMMA is enabled, or 0 otherwise.
+// SharedBytes returns the dynamic shared memory size in bytes the kernel
+// needs, or 0 if a is invalid.
 func (a MTPPagedAttention) SharedBytes() int {
 	a, err := a.norm()
-	if err != nil || !a.WGMMA {
+	if err != nil {
 		return 0
 	}
-	// sq and sk each hold 64 rows x max(128, HeadDim) bytes (aligned to 1024B).
-	qkStride := max(128, a.HeadDim)
-	qkBytes := ((64*qkStride + 1023) / 1024) * 1024
-	vBytes := 64 * a.HeadDim * 4
-	return 2*qkBytes + vBytes
+	if !a.WGMMA {
+		// sq [ROWS, D], sk and sv [TILE_K, D], all FP32.
+		g := a.NumHeads / a.KVHeads
+		return (g*a.QTokensPerSeq + 2*mtpTileK) * a.HeadDim * 4
+	}
+	// sq and sk are E4M3 [64, D] tiles; sv is FP32 [64, D].
+	return 2*a.qkTileBytes() + 64*a.HeadDim*4
+}
+
+// mtpTileK is the number of keys the warp path stages per tile.
+const mtpTileK = 16
+
+// qkTileBytes returns the bytes of one E4M3 [64, HeadDim] WGMMA operand tile
+// (sq or sk), a multiple of 1024. Without Swizzle the tile is packed core
+// matrices, 64 * HeadDim bytes. With Swizzle it is HeadDim/128 rounded up
+// 128B-swizzle atoms of 64 rows x 128 bytes, side by side along K.
+func (a MTPPagedAttention) qkTileBytes() int {
+	if a.Swizzle {
+		return (a.HeadDim + 127) / 128 * 64 * 128
+	}
+	return (64*a.HeadDim + 1023) / 1024 * 1024
+}
+
+// swizzleSpan returns the element span within which the warp path's swizzle
+// permutes a K/V row: 32 when HeadDim is a multiple of 32, else 16. XOR by a
+// value below the span keeps an element inside its aligned span, so the
+// swizzle is a bijection on [0, HeadDim) for every HeadDim norm accepts.
+func (a MTPPagedAttention) swizzleSpan() int {
+	if a.HeadDim%32 == 0 {
+		return 32
+	}
+	return 16
 }
 
 func (a MTPPagedAttention) params() []string {
@@ -188,8 +215,8 @@ func (a MTPPagedAttention) cudaWarp() string {
 		a.Name, strings.Join(a.params(), ",\n    "))
 	fmt.Fprintf(&b, "    constexpr int HQ = %d, HKV = %d, G = %d, QTOK = %d, ROWS = %d;\n",
 		a.NumHeads, a.KVHeads, g, a.QTokensPerSeq, rows)
-	fmt.Fprintf(&b, "    constexpr int D = %d, PAGE = %d, MAX_PAGES = %d, TILE_K = 16;\n",
-		a.HeadDim, a.PageSize, a.MaxPages)
+	fmt.Fprintf(&b, "    constexpr int D = %d, PAGE = %d, MAX_PAGES = %d, TILE_K = %d;\n",
+		a.HeadDim, a.PageSize, a.MaxPages, mtpTileK)
 	fmt.Fprintf(&b, "    constexpr float SM_SCALE = %s, SOFTCAP = %s;\n",
 		floatLiteral(a.Scale), floatLiteral(a.Softcap))
 
@@ -205,9 +232,11 @@ func (a MTPPagedAttention) cudaWarp() string {
     const int prefix_len = seqlen - QTOK;
     const float NEG_INF = -__uint_as_float(0x7f800000u);
 
-    alignas(16) __shared__ float sq[ROWS * D];
-    alignas(16) __shared__ float sk[TILE_K * D];
-    alignas(16) __shared__ float sv[TILE_K * D];
+    // sq [ROWS, D], sk and sv [TILE_K, D] in dynamic shared memory: at
+    // ROWS = 64 and D = 256 they need 96 KiB, past the 48 KiB static limit.
+    EG_DYNAMIC_SMEM(float, sq);
+    float* const sk = sq + ROWS * D;
+    float* const sv = sk + TILE_K * D;
     __shared__ uint64_t smask[QTOK];
 
     if (tid < QTOK) {
@@ -229,7 +258,7 @@ func (a MTPPagedAttention) cudaWarp() string {
     __syncthreads();
 `)
 	if a.Swizzle {
-		b.WriteString("    auto swz = [](int tk, int d) { return tk * D + ((d ^ ((tk & 7) << 2)) & (D - 1)); };\n")
+		fmt.Fprintf(&b, "    auto swz = [](int tk, int d) { return tk * D + (d ^ (((tk & 7) << 2) & %d)); };\n", a.swizzleSpan()-1)
 	} else {
 		b.WriteString("    auto swz = [](int tk, int d) { return tk * D + d; };\n")
 	}
@@ -363,8 +392,8 @@ func (a MTPPagedAttention) cudaWGMMA() string {
 		a.Name, strings.Join(a.params(), ",\n    "))
 	fmt.Fprintf(&b, "    constexpr int HQ = %d, HKV = %d, G = %d, QTOK = %d, ROWS = %d, MROWS = 64;\n",
 		a.NumHeads, a.KVHeads, g, a.QTokensPerSeq, rows)
-	fmt.Fprintf(&b, "    constexpr int D = %d, PAGE = %d, MAX_PAGES = %d, STEP = 64, KSTEPS = D / 32;\n",
-		a.HeadDim, a.PageSize, a.MaxPages)
+	fmt.Fprintf(&b, "    constexpr int D = %d, PAGE = %d, MAX_PAGES = %d, STEP = 64, KSTEPS = D / 32, QK_BYTES = %d;\n",
+		a.HeadDim, a.PageSize, a.MaxPages, a.qkTileBytes())
 	fmt.Fprintf(&b, "    constexpr float SM_SCALE = %s, SOFTCAP = %s;\n",
 		floatLiteral(a.Scale), floatLiteral(a.Softcap))
 	b.WriteString(`    const float ks = k_scale ? k_scale[0] : 1.0f;
@@ -378,8 +407,8 @@ func (a MTPPagedAttention) cudaWGMMA() string {
 
     EG_DYNAMIC_SMEM(unsigned char, dsmem);
     unsigned char* const sq = dsmem;
-    unsigned char* const sk = dsmem + 8192;
-    float* const sv = reinterpret_cast<float*>(dsmem + 16384);
+    unsigned char* const sk = dsmem + QK_BYTES;
+    float* const sv = reinterpret_cast<float*>(dsmem + 2 * QK_BYTES);
     __shared__ uint64_t smask[QTOK];
 
     if (tid < QTOK) {
@@ -393,7 +422,8 @@ func (a MTPPagedAttention) cudaWGMMA() string {
     }
 `)
 	if a.Swizzle {
-		b.WriteString("    auto kcore = [](int ks_idx, int r, int ch) { return (int)eg_swizzle_128b((uint32_t)(r * 128 + (ks_idx * 2 + ch) * 16)); };\n")
+		// One 128B-swizzle atom (64 rows x 128 bytes) per 4 k-steps of 32.
+		b.WriteString("    auto kcore = [](int ks_idx, int r, int ch) { return (ks_idx / 4) * 8192 + (int)eg_swizzle_128b((uint32_t)(r * 128 + ((ks_idx % 4) * 2 + ch) * 16)); };\n")
 	} else {
 		b.WriteString("    auto kcore = [](int ks_idx, int r, int ch) { return ((r / 8) * (KSTEPS * 2) + ks_idx * 2 + ch) * 128 + (r % 8) * 16; };\n")
 	}
@@ -460,7 +490,7 @@ func (a MTPPagedAttention) cudaWGMMA() string {
         for (int ks_idx = 0; ks_idx < KSTEPS; ++ks_idx) {
 `)
 	if a.Swizzle {
-		fmt.Fprintf(&b, "            %s(s, eg_wgmma_desc_128b(sq + ks_idx * 32, 1024), eg_wgmma_desc_128b(sk + ks_idx * 32, 1024));\n", wg)
+		fmt.Fprintf(&b, "            %s(s, eg_wgmma_desc_128b(sq + (ks_idx / 4) * 8192 + (ks_idx %% 4) * 32, 1024), eg_wgmma_desc_128b(sk + (ks_idx / 4) * 8192 + (ks_idx %% 4) * 32, 1024));\n", wg)
 	} else {
 		fmt.Fprintf(&b, "            %s(s, eg_wgmma_desc(sq + ks_idx * 256, 128, KSTEPS * 256), eg_wgmma_desc(sk + ks_idx * 256, 128, KSTEPS * 256));\n", wg)
 	}
@@ -573,7 +603,8 @@ func (a MTPPagedAttention) cudaWGMMA() string {
 //
 //	void Name_launch(int batch, <kernel params...>, cudaStream_t stream)
 //
-// that configures dynamic shared memory if needed and launches the kernel.
+// that raises the kernel's dynamic shared memory limit to
+// [MTPPagedAttention.SharedBytes] and launches it.
 func (a MTPPagedAttention) Launcher() (string, error) {
 	a, err := a.norm()
 	if err != nil {
@@ -583,15 +614,10 @@ func (a MTPPagedAttention) Launcher() (string, error) {
 	names := paramNames(params)
 	var b strings.Builder
 	fmt.Fprintf(&b, "inline void %s_launch(int batch, %s, cudaStream_t stream) {\n", a.Name, strings.Join(params, ", "))
-	smem := "0"
-	if a.WGMMA {
-		smem = "smem"
-		dsmem := a.SharedBytes()
-		fmt.Fprintf(&b, "    constexpr int smem = %d;\n", dsmem)
-		fmt.Fprintf(&b, "    static const cudaError_t attr = cudaFuncSetAttribute(%s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);\n    (void)attr;\n", a.Name)
-	}
+	fmt.Fprintf(&b, "    constexpr int smem = %d;\n", a.SharedBytes())
+	fmt.Fprintf(&b, "    static const cudaError_t attr = cudaFuncSetAttribute(%s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);\n    (void)attr;\n", a.Name)
 	fmt.Fprintf(&b, "    const dim3 grid(batch, %d, 1), block(128, 1, 1);\n", a.KVHeads)
-	fmt.Fprintf(&b, "    if (batch > 0) EG_LAUNCH(%s, grid, block, %s, stream, %s);\n}\n", a.Name, smem, strings.Join(names, ", "))
+	fmt.Fprintf(&b, "    if (batch > 0) EG_LAUNCH(%s, grid, block, smem, stream, %s);\n}\n", a.Name, strings.Join(names, ", "))
 	return b.String(), nil
 }
 
