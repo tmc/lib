@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
@@ -24,11 +25,11 @@ const (
 )
 
 const (
-	defaultThreadsPerCTA  = 256
-	defaultMaxRegsPerSM   = 65536
-	defaultMaxSharedPerSM = 101376
-	defaultMaxWarpsPerSM  = 48
-	warpSize              = 32
+	defaultThreadsPerCTA = 256
+	// defaultMaxRegsPerSM is the register file of every SM from sm_50 on;
+	// cudadevicetable does not record it.
+	defaultMaxRegsPerSM = 65536
+	warpSize            = 32
 )
 
 // Candidate describes one PTX register-budget, loop-unroll, and cp.async pipeline specialization.
@@ -60,16 +61,23 @@ type CandidateReceipt struct {
 }
 
 // CampaignConfig configures a closed-loop PTX autotuning [Campaign].
+//
+// TargetArch is required. A zero MaxSharedPerSM, MaxSharedPerCTA or
+// MaxWarpsPerSM is taken from the cudadevicetable profile of TargetArch,
+// and [NewCampaign] fails if it has none. MaxSharedPerCTA is the
+// opt-in limit on one CTA's shared memory, which is below the per-SM
+// capacity: 227 KB of 228 KB on Hopper, 99 KB of 100 KB on GB10.
 type CampaignConfig struct {
-	EntryName      string
-	BasePTX        string
-	TargetArch     string
-	ThreadsPerCTA  int
-	MaxRegsPerSM   int
-	MaxSharedPerSM int
-	MaxWarpsPerSM  int
-	ColdCallees    []string
-	Candidates     []Candidate
+	EntryName       string
+	BasePTX         string
+	TargetArch      string
+	ThreadsPerCTA   int
+	MaxRegsPerSM    int
+	MaxSharedPerSM  int
+	MaxSharedPerCTA int
+	MaxWarpsPerSM   int
+	ColdCallees     []string
+	Candidates      []Candidate
 }
 
 // Campaign evaluates candidate PTX register-budget, unroll, and pipeline stage
@@ -79,7 +87,8 @@ type Campaign struct {
 	receipts []CandidateReceipt
 }
 
-// NewCampaign validates cfg, applies default SM resource limits when unset, and returns a new [Campaign].
+// NewCampaign validates cfg, takes unset SM resource limits from the
+// cudadevicetable profile of cfg.TargetArch, and returns a new [Campaign].
 func NewCampaign(cfg CampaignConfig) (*Campaign, error) {
 	cfg.EntryName = strings.TrimSpace(cfg.EntryName)
 	if cfg.EntryName == "" {
@@ -90,7 +99,7 @@ func NewCampaign(cfg CampaignConfig) (*Campaign, error) {
 	}
 	cfg.TargetArch = strings.TrimSpace(cfg.TargetArch)
 	if cfg.TargetArch == "" {
-		cfg.TargetArch = "sm_121a"
+		return nil, errors.New("cudaautotune: empty target architecture")
 	}
 	if cfg.ThreadsPerCTA == 0 {
 		cfg.ThreadsPerCTA = defaultThreadsPerCTA
@@ -104,16 +113,28 @@ func NewCampaign(cfg CampaignConfig) (*Campaign, error) {
 	if cfg.MaxRegsPerSM < 0 {
 		return nil, fmt.Errorf("cudaautotune: invalid MaxRegsPerSM %d", cfg.MaxRegsPerSM)
 	}
-	if cfg.MaxSharedPerSM == 0 {
-		cfg.MaxSharedPerSM = defaultMaxSharedPerSM
+	if cfg.MaxSharedPerSM == 0 || cfg.MaxSharedPerCTA == 0 || cfg.MaxWarpsPerSM == 0 {
+		p, err := targetProfile(cfg.TargetArch)
+		if err != nil {
+			return nil, fmt.Errorf("cudaautotune: SM limits for %s: %w", cfg.TargetArch, err)
+		}
+		if cfg.MaxSharedPerSM == 0 {
+			cfg.MaxSharedPerSM = int(p.SharedPerSM.Value)
+		}
+		if cfg.MaxSharedPerCTA == 0 {
+			cfg.MaxSharedPerCTA = min(int(p.SharedPerBlockOptin.Value), cfg.MaxSharedPerSM)
+		}
+		if cfg.MaxWarpsPerSM == 0 {
+			cfg.MaxWarpsPerSM = int(p.ThreadsPerSM.Value) / warpSize
+		}
 	}
-	if cfg.MaxSharedPerSM < 0 {
+	if cfg.MaxSharedPerSM <= 0 {
 		return nil, fmt.Errorf("cudaautotune: invalid MaxSharedPerSM %d", cfg.MaxSharedPerSM)
 	}
-	if cfg.MaxWarpsPerSM == 0 {
-		cfg.MaxWarpsPerSM = defaultMaxWarpsPerSM
+	if cfg.MaxSharedPerCTA <= 0 || cfg.MaxSharedPerCTA > cfg.MaxSharedPerSM {
+		return nil, fmt.Errorf("cudaautotune: invalid MaxSharedPerCTA %d (per SM %d)", cfg.MaxSharedPerCTA, cfg.MaxSharedPerSM)
 	}
-	if cfg.MaxWarpsPerSM < 0 {
+	if cfg.MaxWarpsPerSM <= 0 {
 		return nil, fmt.Errorf("cudaautotune: invalid MaxWarpsPerSM %d", cfg.MaxWarpsPerSM)
 	}
 	if len(cfg.Candidates) == 0 {
@@ -224,10 +245,10 @@ func (c *Campaign) evaluateCandidate(cand Candidate) (CandidateReceipt, error) {
 			cand.Name, regsPerCTA, c.cfg.ThreadsPerCTA, regs, c.cfg.MaxRegsPerSM, c.cfg.TargetArch, cudaerrors.ErrUnsupported)
 		return rec, nil
 	}
-	if sharedBytes > c.cfg.MaxSharedPerSM {
+	if sharedBytes > c.cfg.MaxSharedPerCTA {
 		rec.State = StateRefused
-		rec.Err = fmt.Errorf("cudaautotune: candidate %q requires %d shared bytes/CTA, exceeding SM limit %d on %s: %w",
-			cand.Name, sharedBytes, c.cfg.MaxSharedPerSM, c.cfg.TargetArch, cudaerrors.ErrUnsupported)
+		rec.Err = fmt.Errorf("cudaautotune: candidate %q requires %d shared bytes/CTA, exceeding per-CTA limit %d on %s: %w",
+			cand.Name, sharedBytes, c.cfg.MaxSharedPerCTA, c.cfg.TargetArch, cudaerrors.ErrUnsupported)
 		return rec, nil
 	}
 
@@ -388,4 +409,20 @@ func (c *Campaign) BestMeasured() (CandidateReceipt, error) {
 	}
 	return CandidateReceipt{}, fmt.Errorf("cudaautotune: all %d candidates refused on %s: %w",
 		len(receipts), c.cfg.TargetArch, cudaerrors.ErrUnsupported)
+}
+
+// targetProfile returns the cudadevicetable profile of target, or of its
+// arch-specific form for a plain or family target such as "sm_90" or
+// "sm_100f": the products of one target share per-SM limits.
+func targetProfile(target string) (cudadevicetable.Profile, error) {
+	p, err := cudadevicetable.LookupProfile(target)
+	if err == nil {
+		return p, nil
+	}
+	if plain := cudadevicetable.Normalize(target); plain != "" {
+		if p, err2 := cudadevicetable.LookupProfile(plain + "a"); err2 == nil {
+			return p, nil
+		}
+	}
+	return cudadevicetable.Profile{}, err
 }

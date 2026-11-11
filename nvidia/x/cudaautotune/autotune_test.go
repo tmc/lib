@@ -2,6 +2,7 @@ package cudaautotune_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -45,9 +46,54 @@ func TestNewCampaignValidation(t *testing.T) {
 			cfg: cudaautotune.CampaignConfig{
 				EntryName:  "open_flapping_megakernel",
 				BasePTX:    testMegakernelPTX,
+				TargetArch: "sm_121a",
 				Candidates: validCand,
 			},
 			wantErr: false,
+		},
+		{
+			name: "EmptyTargetArch",
+			cfg: cudaautotune.CampaignConfig{
+				EntryName:  "open_flapping_megakernel",
+				BasePTX:    testMegakernelPTX,
+				Candidates: validCand,
+			},
+			wantErr: true,
+		},
+		{
+			name: "UnknownTargetArchDefaultLimits",
+			cfg: cudaautotune.CampaignConfig{
+				EntryName:  "open_flapping_megakernel",
+				BasePTX:    testMegakernelPTX,
+				TargetArch: "sm_107a",
+				Candidates: validCand,
+			},
+			wantErr: true,
+		},
+		{
+			name: "UnknownTargetArchExplicitLimits",
+			cfg: cudaautotune.CampaignConfig{
+				EntryName:       "open_flapping_megakernel",
+				BasePTX:         testMegakernelPTX,
+				TargetArch:      "sm_107a",
+				MaxSharedPerSM:  233472,
+				MaxSharedPerCTA: 232448,
+				MaxWarpsPerSM:   64,
+				Candidates:      validCand,
+			},
+			wantErr: false,
+		},
+		{
+			name: "PerCTAAbovePerSM",
+			cfg: cudaautotune.CampaignConfig{
+				EntryName:       "open_flapping_megakernel",
+				BasePTX:         testMegakernelPTX,
+				TargetArch:      "sm_121a",
+				MaxSharedPerSM:  102400,
+				MaxSharedPerCTA: 102401,
+				Candidates:      validCand,
+			},
+			wantErr: true,
 		},
 		{
 			name: "EmptyEntryName",
@@ -422,6 +468,44 @@ func TestCampaignRefusedAndMeasuredStates(t *testing.T) {
 			if bestM.Candidate.Name != tc.wantBestMeasured {
 				t.Errorf("BestMeasured = %q (%d ns), want %q",
 					bestM.Candidate.Name, bestM.MeasuredLatencyNs, tc.wantBestMeasured)
+			}
+		})
+	}
+}
+
+// TestCampaignSharedLimitIsPerCTA checks that a candidate is refused at the
+// target's per-CTA opt-in limit from cudadevicetable, not at its per-SM
+// capacity, and that each target gets its own limits rather than GB10's.
+func TestCampaignSharedLimitIsPerCTA(t *testing.T) {
+	tests := []struct {
+		target  string
+		shared  int
+		refused bool
+	}{
+		{"sm_121a", 101376, false}, // GB10: 99 KB per CTA
+		{"sm_121a", 102400, true},  // GB10's 100 KB per SM
+		{"sm_90a", 232448, false},  // H200: 227 KB per CTA
+		{"sm_90a", 233472, true},   // H200's 228 KB per SM
+		{"sm_90", 150000, false},   // plain target: sm_90a's limits
+		{"sm_89", 101377, true},    // Ada: 99 KB per CTA
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s/%d", tt.target, tt.shared), func(t *testing.T) {
+			camp, err := cudaautotune.NewCampaign(cudaautotune.CampaignConfig{
+				EntryName:  "open_flapping_megakernel",
+				BasePTX:    testMegakernelPTX,
+				TargetArch: tt.target,
+				Candidates: []cudaautotune.Candidate{{Name: "c", MaxNReg: 32, SharedBytes: tt.shared}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recs, err := camp.EvaluateAll()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := recs[0].State == cudaautotune.StateRefused; got != tt.refused {
+				t.Errorf("refused = %v (%v), want %v", got, recs[0].Err, tt.refused)
 			}
 		})
 	}
