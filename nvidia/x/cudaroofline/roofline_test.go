@@ -30,6 +30,15 @@ func TestLookupCeiling(t *testing.T) {
 			wantPeak: 40.0, wantMem: 162.4, wantMemSrc: cudaroofline.Measured},
 		{name: "sm_80/device", arch: "sm_80", residency: cudaroofline.DeviceResident,
 			wantPeak: 19.5, wantMem: 1935.0, wantMemSrc: cudaroofline.Unverified},
+		// A feature suffix names the plain architecture's entry.
+		{name: "sm_90a/device", arch: "sm_90a", residency: cudaroofline.DeviceResident,
+			wantPeak: 67.0, wantMem: 3350.0, wantMemSrc: cudaroofline.Unverified},
+		{name: "SM_90A/device", arch: " SM_90A ", residency: cudaroofline.DeviceResident,
+			wantPeak: 67.0, wantMem: 3350.0, wantMemSrc: cudaroofline.Unverified},
+		{name: "sm_121f/device", arch: "sm_121f", residency: cudaroofline.DeviceResident,
+			wantPeak: 40.0, wantMem: 239.6, wantMemSrc: cudaroofline.Measured},
+		{name: "sm_121f/host_page_table", arch: "sm_121f", residency: cudaroofline.HostPageTableResident,
+			wantPeak: 40.0, wantMem: 162.4, wantMemSrc: cudaroofline.Measured},
 
 		// A residency nobody characterized on this part must fail rather than
 		// hand back the device-resident number.
@@ -38,6 +47,13 @@ func TestLookupCeiling(t *testing.T) {
 		{name: "sm_121/unset", arch: "sm_121", shouldFail: true},
 		{name: "unknown arch", arch: "sm_999", residency: cudaroofline.DeviceResident, shouldFail: true},
 		{name: "empty arch", arch: "", residency: cudaroofline.DeviceResident, shouldFail: true},
+		// Normalizing a suffix must not reach a residency or an
+		// architecture the table does not hold.
+		{name: "sm_90a/host_page_table", arch: "sm_90a", residency: cudaroofline.HostPageTableResident, shouldFail: true},
+		{name: "sm_100a/device", arch: "sm_100a", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_100f/device", arch: "sm_100f", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_103f/device", arch: "sm_103f", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_120a/device", arch: "sm_120a", residency: cudaroofline.DeviceResident, shouldFail: true},
 	}
 
 	for _, tt := range tests {

@@ -45,7 +45,7 @@ func TestSinglePeakTableWithProvenance(t *testing.T) {
 // ones must fail, not land between them. Interpolation is the shape this defect
 // takes, because the numbers look plausible.
 func TestNoPeakInterpolationForUntestedSMVersion(t *testing.T) {
-	for _, arch := range []string{"sm_87", "sm_88", "sm_100", "sm_100a", "sm_103", "sm_120"} {
+	for _, arch := range []string{"sm_87", "sm_88", "sm_100", "sm_100a", "sm_100f", "sm_103", "sm_103a", "sm_110", "sm_110a", "sm_120", "sm_120f"} {
 		if _, err := LookupCeiling(arch, DeviceResident); err == nil {
 			t.Errorf("LookupCeiling(%q) succeeded; no entry was ever measured or cited for it", arch)
 		}

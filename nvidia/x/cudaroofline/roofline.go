@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
 // Classification labels for evaluated kernel launches.
@@ -205,6 +207,10 @@ type ceilingKey struct {
 //
 // The GB10 compute peaks are unverified and the GB10 L2 bandwidth was not
 // measured at all, so it is left zero.
+//
+// There is no entry for sm_87, sm_100, sm_103, sm_110 or sm_120. A ceiling
+// needs an FP32 peak, and cudadevicetable, which holds the datasheet
+// bandwidth of those parts, holds no compute peak to take one from.
 var knownCeilings = map[ceilingKey]Ceiling{
 	{"sm_70", DeviceResident}: {
 		Architecture: "sm_70", Residency: DeviceResident,
@@ -261,11 +267,22 @@ var knownCeilings = map[ceilingKey]Ceiling{
 // LookupCeiling returns the known ceiling for arch (e.g. "sm_90", "sm_121") at
 // the given residency. It fails rather than substituting another residency's
 // number: on GB10 those differ by 1.43x.
+//
+// A target with a feature suffix, such as "sm_90a" or "sm_100f", names the
+// architecture of its plain form: an entry for the target itself is used if
+// there is one, and otherwise the entry for the plain architecture. A suffix
+// never selects another architecture's entry.
 func LookupCeiling(arch string, residency Residency) (Ceiling, error) {
 	key := ceilingKey{strings.ToLower(strings.TrimSpace(arch)), residency}
 	if c, ok := knownCeilings[key]; ok {
 		c.PrecisionPeaks = maps.Clone(c.PrecisionPeaks)
 		return c, nil
+	}
+	if plain := cudadevicetable.Normalize(key.arch); plain != "" && plain != key.arch {
+		if c, err := LookupCeiling(plain, residency); err == nil {
+			return c, nil
+		}
+		key.arch = plain
 	}
 	if known := residenciesFor(key.arch); len(known) > 0 {
 		return Ceiling{}, fmt.Errorf("cudaroofline: no ceiling for %q at %q residency (have: %s)",
