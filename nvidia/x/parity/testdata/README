@@ -1,0 +1,4 @@
+qwen3_0.6b_hf_logits.json and serve_parity_llama32_1b.json are copies,
+unedited, of the goldens in examples/llama-infer/testdata at ca4ffcd1c. The
+generator for the first is qwen3_0.6b_hf_logits.py there. They are copied
+so that this module's tests can read real goldens offline.

@@ -158,6 +158,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [okcprofile](okcprofile/) | Package okcprofile reads Open Kernel Challenge judge profiles: the JSON a judge returns after timing a submission against its baseline. |
 | [otlptest](otlptest/) | Package otlptest provides a fake OTLP/HTTP collector for testing exporters, in the manner of net/http/httptest. |
 | [pairedtiming](pairedtiming/) | Package pairedtiming estimates the speedup of a candidate over a baseline from paired GPU timings run in ABBA blocks. |
+| [parity](parity/) | Package parity states numerical contracts between two arms of a model, such as a candidate kernel and a reference, and judges them against how much an arm disagrees with itself. |
 | [perfetto](perfetto/) | Package perfetto implements a streaming wire-format encoder for Perfetto trace files (.pftrace) compatible with the Chrome / Perfetto UI trace viewer. |
 | [ptxasinfo](ptxasinfo/) | Package ptxasinfo parses the resource report that ptxas prints with -v (--verbose), as in nvcc -Xptxas -v. |
 | [puffernet](puffernet/) | Package puffernet runs the default PufferLib 5.0 policy network on CUDA. |
