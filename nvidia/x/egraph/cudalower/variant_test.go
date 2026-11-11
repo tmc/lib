@@ -186,3 +186,38 @@ func ExampleSweepTileGEMM() {
 	// 21 proj_wg_n64s2 gemm/N=8192/K=1024/w=bf16/out=bf16/epi=$0
 	// block=256,warps=8,stages=2,bm=128,bn=64,mma=wgmma
 }
+
+// TestDispatcherBoundedRoutes requires every m a dispatcher accepts to
+// reach a kernel that handles it: a SkinnyGEMM instantiated for m <= 8 may
+// not take an unbounded route or a bound above 8, and the last route must be
+// unbounded so no m falls through without a launch.
+func TestDispatcherBoundedRoutes(t *testing.T) {
+	skinny, err := SkinnyGEMM{Name: "s", N: 64, K: 256, MaxM: 8, Weight: WeightBF16, Out: F32}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile, err := TileGEMM{Name: "t", N: 64, K: 256, Weight: WeightBF16, Out: F32, BN: 64}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		routes []Route
+		ok     bool
+	}{
+		{"bounded_then_tile", []Route{{Max: 8, Variant: skinny}, {Variant: tile}}, true},
+		{"below_bound", []Route{{Max: 4, Variant: skinny}, {Variant: tile}}, true},
+		{"skinny_unbounded", []Route{{Variant: skinny}}, false},
+		{"skinny_last_unbounded", []Route{{Max: 1, Variant: tile}, {Variant: skinny}}, false},
+		{"above_bound", []Route{{Max: 16, Variant: skinny}, {Variant: tile}}, false},
+		{"no_fallback", []Route{{Max: 8, Variant: skinny}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Dispatcher("d", tt.routes)
+			if (err == nil) != tt.ok {
+				t.Fatalf("Dispatcher = %v, want ok %v", err, tt.ok)
+			}
+		})
+	}
+}

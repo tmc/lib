@@ -34,6 +34,7 @@ type Launch struct {
 	RowsPerBlock    int    `json:"rows_per_block,omitempty"`   // W rows per block (SkinnyGEMM)
 	Unroll          int    `json:"unroll,omitempty"`           // loads in flight (SkinnyGEMM)
 	Prefetch        int    `json:"prefetch,omitempty"`         // prefetched K steps per warp (SkinnyGEMM)
+	MaxM            int    `json:"max_m,omitempty"`            // largest m the entry launches (SkinnyGEMM); 0 means any
 	MMA             string `json:"mma,omitempty"`              // tensor-core instruction: mma.sync or wgmma
 	SharedBytes     int    `json:"shared_bytes,omitempty"`     // dynamic shared memory
 	Registers       int    `json:"registers,omitempty"`        // registers per thread from ptxas -v
@@ -140,7 +141,7 @@ func (g SkinnyGEMM) Variant() (Variant, error) {
 		return Variant{}, err
 	}
 	key := fmt.Sprintf("gemm/N=%d/K=%d/w=%v/out=%v/%s", g.N, g.K, g.Weight, g.Out, epilogueKey(g.Epilogue, g.Extras))
-	l := Launch{Block: 32 * g.Warps, Warps: g.Warps, SplitK: g.SplitK, RowsPerBlock: g.RowsPerBlock, Unroll: g.Unroll, Prefetch: g.Prefetch}
+	l := Launch{Block: 32 * g.Warps, Warps: g.Warps, SplitK: g.SplitK, RowsPerBlock: g.RowsPerBlock, Unroll: g.Unroll, Prefetch: g.Prefetch, MaxM: g.MaxM}
 	return newVariant(g.Name, "skinny_gemm", key, l, append([]string{"int m"}, g.params()...), src), nil
 }
 
@@ -358,9 +359,21 @@ type Route struct {
 // the first argument. Every variant's parameters must be a subsequence of
 // the longest one's, which the dispatcher takes; for example a split-K
 // SkinnyGEMM's trailing workspace is passed only to it.
+//
+// The last route must be unbounded, so every m reaches a kernel, and a
+// variant with a Launch.MaxM bound may only take a route whose Max is
+// within it.
 func Dispatcher(name string, routes []Route) (string, error) {
 	if !cIdent(name) || len(routes) == 0 {
 		return "", fmt.Errorf("dispatcher %q: bad name or no routes", name)
+	}
+	if last := routes[len(routes)-1]; last.Max != 0 {
+		return "", fmt.Errorf("dispatcher %s: last route %s is bounded at %d; m > %d would launch nothing", name, last.Variant.Name, last.Max, last.Max)
+	}
+	for _, r := range routes {
+		if err := r.check(); err != nil {
+			return "", fmt.Errorf("dispatcher %s: %w", name, err)
+		}
 	}
 	var params []string
 	for _, r := range routes {
@@ -398,6 +411,20 @@ func Dispatcher(name string, routes []Route) (string, error) {
 	fmt.Fprintf(&b, "extern \"C\" void %s_c(%s, cudaStream_t stream) {\n    %s(%s, stream);\n}\n",
 		name, strings.Join(params, ", "), name, strings.Join(names, ", "))
 	return b.String(), nil
+}
+
+// check reports whether r's variant launches every m that r routes to it.
+func (r Route) check() error {
+	maxM := r.Variant.Launch.MaxM
+	switch {
+	case maxM <= 0:
+		return nil
+	case r.Max == 0:
+		return fmt.Errorf("variant %s launches m <= %d, not an unbounded route", r.Variant.Name, maxM)
+	case r.Max > maxM:
+		return fmt.Errorf("variant %s launches m <= %d, not m <= %d", r.Variant.Name, maxM, r.Max)
+	}
+	return nil
 }
 
 func subsequence(sub, full, names []string) ([]string, error) {

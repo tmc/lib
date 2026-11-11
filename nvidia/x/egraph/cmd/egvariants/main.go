@@ -279,13 +279,6 @@ func writeWithOptions(opts variantOptions) error {
 			if gvs[0].Op == "paged_attention" {
 				shapes = []int{1, 8, 32}
 			}
-			winners := make(map[int]cudalower.Variant, len(shapes))
-			winNames := make(map[int]string, len(shapes))
-			for _, sh := range shapes {
-				rk := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: sh, Batch: sh, MaxKeys: 80000}, cfg)
-				winners[sh] = rk[0].Variant
-				winNames[sh] = rk[0].Variant.Name
-			}
 			dispName := baseByKey[key]
 			if dispName == "" {
 				dispName = gvs[0].Name
@@ -293,12 +286,24 @@ func writeWithOptions(opts variantOptions) error {
 			if !strings.HasSuffix(dispName, "_dispatch") {
 				dispName += "_dispatch"
 			}
-			src, err := qualify.BuildHopperShapeDispatcher(dispName, shapes, winners)
-			if err != nil {
-				return err
-			}
-			if err := os.WriteFile(filepath.Join(opts.dir, dispName+".cu"), []byte(src), 0o644); err != nil {
-				return err
+			// A group whose variants all have a row bound, such as
+			// SkinnyGEMMs alone, has no kernel for large m: it gets no
+			// dispatcher.
+			var winNames map[int]string
+			if winners, err := rankShapes(gvs, shapes, cfg); err == nil {
+				src, err := qualify.BuildHopperShapeDispatcher(dispName, shapes, winners)
+				if err != nil {
+					return err
+				}
+				if err := os.WriteFile(filepath.Join(opts.dir, dispName+".cu"), []byte(src), 0o644); err != nil {
+					return err
+				}
+				winNames = make(map[int]string, len(winners))
+				for sh, v := range winners {
+					winNames[sh] = v.Name
+				}
+			} else {
+				dispName = ""
 			}
 			repRanked := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: shapes[len(shapes)-1], Batch: shapes[0], MaxKeys: 80000}, cfg)
 			groups = append(groups, rankedGroup{
@@ -320,11 +325,9 @@ func writeWithOptions(opts variantOptions) error {
 	for _, d := range s.Dispatch {
 		if len(d.Routes) == 0 && len(d.Shapes) > 0 && opts.rankDevice != "" && len(keyOrder) > 0 {
 			gvs := byKey[keyOrder[0]]
-			winners := make(map[int]cudalower.Variant, len(d.Shapes))
-			for _, sh := range d.Shapes {
-				m := max(sh, 1)
-				rk := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
-				winners[sh] = rk[0].Variant
+			winners, err := rankShapes(gvs, d.Shapes, cfg)
+			if err != nil {
+				return fmt.Errorf("dispatch %s: %w", d.Name, err)
 			}
 			src, err := qualify.BuildHopperShapeDispatcher(d.Name, d.Shapes, winners)
 			if err != nil {
@@ -355,6 +358,33 @@ func writeWithOptions(opts variantOptions) error {
 		}
 	}
 	return nil
+}
+
+// rankShapes returns, for each shape bucket, the best-ranked variant of vs
+// that launches every m its dispatcher route takes: m <= shape, or any m
+// for shape 0 and, without a shape 0, the largest shape.
+func rankShapes(vs []cudalower.Variant, shapes []int, cfg cudalower.CostConfig) (map[int]cudalower.Variant, error) {
+	largest := slices.Max(shapes)
+	unbounded := slices.Contains(shapes, 0)
+	winners := make(map[int]cudalower.Variant, len(shapes))
+	for _, sh := range shapes {
+		bound := sh
+		if sh == largest && !unbounded {
+			bound = 0
+		}
+		var fit []cudalower.Variant
+		for _, v := range vs {
+			if v.Launch.MaxM == 0 || bound > 0 && bound <= v.Launch.MaxM {
+				fit = append(fit, v)
+			}
+		}
+		if len(fit) == 0 {
+			return nil, fmt.Errorf("no variant launches every m routed to shape %d", sh)
+		}
+		m := max(sh, 1)
+		winners[sh] = qualify.RankHopperVariants(fit, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)[0].Variant
+	}
+	return winners, nil
 }
 
 func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string) (*refinedSummary, []cudalower.Variant, error) {

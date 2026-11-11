@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -51,6 +50,7 @@ type Launch struct {
 	RowsPerBlock    int    `json:"rows_per_block,omitempty"`
 	Unroll          int    `json:"unroll,omitempty"`
 	Prefetch        int    `json:"prefetch,omitempty"`
+	MaxM            int    `json:"max_m,omitempty"` // largest m the entry launches; 0 means any
 	MMA             string `json:"mma,omitempty"`
 	SharedBytes     int    `json:"shared_bytes,omitempty"`
 	Registers       int    `json:"registers,omitempty"`
@@ -408,8 +408,6 @@ func RankVariants(variants []Variant, shape TuningShape, cfg CostConfig) []Ranke
 	return ranked
 }
 
-var maxMRE = regexp.MustCompile(`\bMAXM\s*=\s*(\d+)`)
-
 const (
 	headDim     = 64
 	clusterSize = 8
@@ -437,7 +435,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 	case "skinny_gemm":
 		meta := parseGEMMKey(v.Key)
 		m := max(shape.M, 1)
-		maxM := parseSkinnyMaxM(v.Source)
+		maxM := v.Launch.MaxM
 		rowsPerBlock := max(v.Launch.RowsPerBlock, 1)
 		splitK := max(v.Launch.SplitK, 1)
 		rv.NumCTAs = max(((meta.n+rowsPerBlock-1)/rowsPerBlock)*splitK, 1)
@@ -637,15 +635,6 @@ func defaultVariantRegisters(v Variant) int {
 	default:
 		return 128
 	}
-}
-
-func parseSkinnyMaxM(src string) int {
-	if m := maxMRE.FindStringSubmatch(src); m != nil {
-		if n, err := strconv.Atoi(m[1]); err == nil {
-			return n
-		}
-	}
-	return 16
 }
 
 type extraOperandMeta struct {
@@ -1050,6 +1039,11 @@ type ShapeDispatcher struct {
 // the distinct winning variants across runtime batch/row buckets shapes and a
 // shape-routing entry function funcName (plus extern "C" <funcName>_c) that
 // dispatches each runtime m to its winning variant.
+//
+// Shape 0 is the route for every m above the largest bucket; without it,
+// the largest bucket's winner takes that route. The variant on that route
+// must accept any m (Launch.MaxM == 0), and each bucket's winner must
+// accept the bucket's bound.
 func BuildShapeDispatcher(funcName string, shapes []int, winners map[int]Variant) (string, error) {
 	if !cIdent(funcName) {
 		return "", fmt.Errorf("build shape dispatcher: bad function name %q", funcName)
@@ -1112,9 +1106,21 @@ func BuildShapeDispatcher(funcName string, shapes []int, winners map[int]Variant
 
 // Dispatcher emits a C++ translation unit holding every routed variant and a
 // shape-routing entry function name (and extern "C" <name>_c).
+//
+// The last route must be unbounded, so every m reaches a kernel, and a
+// variant with a Launch.MaxM bound may only take a route whose Max is
+// within it.
 func Dispatcher(name string, routes []Route) (string, error) {
 	if !cIdent(name) || len(routes) == 0 {
 		return "", fmt.Errorf("dispatcher %q: bad name or no routes", name)
+	}
+	if last := routes[len(routes)-1]; last.Max != 0 {
+		return "", fmt.Errorf("dispatcher %s: last route %s is bounded at %d; m > %d would launch nothing", name, last.Variant.Name, last.Max, last.Max)
+	}
+	for _, r := range routes {
+		if !r.Variant.launches(r.Max) {
+			return "", fmt.Errorf("dispatcher %s: variant %s launches m <= %d, not %s", name, r.Variant.Name, r.Variant.Launch.MaxM, boundString(r.Max))
+		}
 	}
 	var params []string
 	for _, r := range routes {
@@ -1152,6 +1158,19 @@ func Dispatcher(name string, routes []Route) (string, error) {
 	fmt.Fprintf(&b, "extern \"C\" void %s_c(%s, cudaStream_t stream) {\n    %s(%s, stream);\n}\n",
 		name, strings.Join(params, ", "), name, strings.Join(names, ", "))
 	return b.String(), nil
+}
+
+// launches reports whether v's entry launches every m <= bound, where
+// bound 0 means any m.
+func (v Variant) launches(bound int) bool {
+	return v.Launch.MaxM <= 0 || bound > 0 && bound <= v.Launch.MaxM
+}
+
+func boundString(bound int) string {
+	if bound == 0 {
+		return "any m"
+	}
+	return fmt.Sprintf("m <= %d", bound)
 }
 
 func paramNames(params []string) []string {
@@ -1234,6 +1253,11 @@ func (t Tuner) BuildDispatcher(funcName string, shapes []int, winners map[int]Va
 // TuneShapes filters variants against report (when report has functions),
 // ranks surviving variants at each bucket in shapes, and emits a shape-routed
 // C++ dispatcher for funcName.
+//
+// A bucket's candidates are the variants that launch every m up to its
+// bound; the route for m above the largest bucket (shape 0, or the largest
+// bucket when shapes has no 0) takes only variants that launch any m.
+// Shape 0 is ranked at one more than the largest bucket.
 func (t Tuner) TuneShapes(funcName string, variants []Variant, report ptxasinfo.Report, shapes []int) (string, map[int]Variant, []RejectedVariant, error) {
 	surviving := variants
 	var rejected []RejectedVariant
@@ -1243,12 +1267,29 @@ func (t Tuner) TuneShapes(funcName string, variants []Variant, report ptxasinfo.
 	if len(surviving) == 0 {
 		return "", nil, rejected, fmt.Errorf("tune shapes %s: no surviving variants", funcName)
 	}
+	largest, hasZero := 0, false
+	for _, s := range shapes {
+		largest = max(largest, s)
+		hasZero = hasZero || s == 0
+	}
 	winners := make(map[int]Variant, len(shapes))
 	for _, s := range shapes {
-		m := max(s, 1)
-		ranked := t.Rank(surviving, TuningShape{M: m, Batch: m})
+		bound, m := s, s
+		switch {
+		case s == 0:
+			m = largest + 1
+		case s == largest && !hasZero:
+			bound = 0
+		}
+		var fit []Variant
+		for _, v := range surviving {
+			if v.launches(bound) {
+				fit = append(fit, v)
+			}
+		}
+		ranked := t.Rank(fit, TuningShape{M: m, Batch: m})
 		if len(ranked) == 0 {
-			return "", nil, rejected, fmt.Errorf("tune shapes %s: no ranked variant for shape %d", funcName, s)
+			return "", nil, rejected, fmt.Errorf("tune shapes %s: no surviving variant launches %s for shape %d", funcName, boundString(bound), s)
 		}
 		winners[s] = ranked[0].Variant
 	}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/qualify"
 )
 
@@ -149,5 +150,33 @@ ptxas info    : Used 144 registers, 24576 bytes smem, 384 bytes cmem[0]
 	}
 	if !strings.Contains(stderr.String(), "-ptxas") {
 		t.Errorf("unexpected error message: %s", stderr.String())
+	}
+}
+
+// TestRankShapes checks that a SkinnyGEMM bounded at m <= 4 wins no
+// bucket above 4 and never the last, unbounded one, and that a group of
+// bounded variants alone yields no dispatcher.
+func TestRankShapes(t *testing.T) {
+	skinny, err := cudalower.SkinnyGEMM{Name: "s", N: 256, K: 512, MaxM: 4, Weight: cudalower.WeightBF16, Out: cudalower.BF16}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tile, err := cudalower.TileGEMM{Name: "t", N: 256, K: 512, Weight: cudalower.WeightBF16, Out: cudalower.BF16}.Variant()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := cudalower.CostConfig{Device: "NVIDIA H200"}
+	winners, err := rankShapes([]cudalower.Variant{skinny, tile}, []int{1, 4, 8}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if winners[1].Name != "s" || winners[4].Name != "s" || winners[8].Name != "t" {
+		t.Errorf("winners = %s %s %s, want s s t", winners[1].Name, winners[4].Name, winners[8].Name)
+	}
+	if winners, err := rankShapes([]cudalower.Variant{skinny, tile}, []int{1, 4}, cfg); err != nil || winners[4].Name != "t" {
+		t.Errorf("last bucket 4 without shape 0: winner %s, err %v; want t", winners[4].Name, err)
+	}
+	if _, err := rankShapes([]cudalower.Variant{skinny}, []int{1, 4}, cfg); err == nil {
+		t.Error("bounded variants only: no error")
 	}
 }
