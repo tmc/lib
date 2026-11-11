@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -120,14 +121,9 @@ func TestLlamaAOTBundleExportVerifyAndWarmLoad(t *testing.T) {
 		}
 	}
 
-	// Verify < 10ms warm load latency and exact source recovery.
-	loaded, sources, warmElapsed, err := fastestBundleLoad(bundlePath)
-	if err != nil {
-		t.Fatalf("LoadVerifiedLlamaBundle: %v", err)
-	}
-	if warmElapsed >= 10*time.Millisecond {
-		t.Fatalf("fastest of %d warm loads took %v, want < 10ms", bundleLoadTries, warmElapsed)
-	}
+	// Verify the warm load only reads and checks the archive, and exact
+	// source recovery.
+	loaded, sources := checkBundleLoadCost(t, bundlePath)
 	if loaded == nil {
 		t.Fatal("LoadVerifiedLlamaBundle returned nil manifest")
 	}
@@ -284,43 +280,106 @@ func TestLlamaAOTBundleFullLayerExportAndLoad(t *testing.T) {
 		}
 	}
 
-	loaded, sources, elapsed, err := fastestBundleLoad(bundlePath)
-	if err != nil {
-		t.Fatalf("LoadVerifiedLlamaBundle (full-layer): %v", err)
-	}
-	if elapsed >= 10*time.Millisecond {
-		t.Fatalf("fastest of %d full-layer warm loads took %v, want < 10ms", bundleLoadTries, elapsed)
-	}
+	loaded, sources := checkBundleLoadCost(t, bundlePath)
 	if loaded.BarriersSHA256 != manifest.BarriersSHA256 || len(sources) != len(buckets) {
 		t.Fatalf("loaded full-layer bundle mismatch")
 	}
 }
 
-// bundleLoadTries is how many warm loads fastestBundleLoad times.
+// bundleLoadTries is how many warm loads checkBundleLoadCost measures.
 const bundleLoadTries = 5
 
-// fastestBundleLoad loads bundlePath bundleLoadTries times and returns the
-// last result with the fastest load time. A single load can be stalled by
-// other work on the host; the fastest of several measures the load path.
-func fastestBundleLoad(bundlePath string) (*LlamaAOTBundleManifest, map[int]string, time.Duration, error) {
+// maxBundleLoadAllocs bounds the allocations of one warm load. A load
+// allocates per manifest entry, a few hundred for the test bundles; the
+// build that produced them allocates over 20,000.
+const maxBundleLoadAllocs = 1000
+
+// checkBundleLoadCost loads bundlePath bundleLoadTries times and checks
+// that a warm load only reads and verifies the archive: it allocates no
+// more than one read of the file plus a decode of its manifest, and at
+// most maxBundleLoadAllocs times. A load that rebuilt, recompiled or read
+// the file again would exceed one or both.
+//
+// The costs are allocation counts, not times, so host load cannot move
+// them; the fewest of several loads excludes allocations by other
+// goroutines. BenchmarkLoadVerifiedLlamaBundle measures the time.
+func checkBundleLoadCost(t *testing.T, bundlePath string) (*LlamaAOTBundleManifest, map[int]string) {
+	t.Helper()
+	data, err := os.ReadFile(bundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) < llamaBundleHeaderPrefix {
+		t.Fatalf("bundle is %d bytes, shorter than its header", len(data))
+	}
+	manifestLen := binary.LittleEndian.Uint64(data[8:16])
+	maxBytes := uint64(len(data)) + 4*manifestLen + 256<<10
+
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	var (
 		loaded  *LlamaAOTBundleManifest
 		sources map[int]string
-		best    time.Duration
+		allocs  uint64
+		nbytes  uint64
 	)
 	for i := range bundleLoadTries {
-		t0 := time.Now()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		m, s, err := LoadVerifiedLlamaBundle(bundlePath)
-		d := time.Since(t0)
+		runtime.ReadMemStats(&after)
 		if err != nil {
-			return nil, nil, 0, err
+			t.Fatalf("LoadVerifiedLlamaBundle: %v", err)
 		}
 		loaded, sources = m, s
-		if i == 0 || d < best {
-			best = d
+		if n := after.Mallocs - before.Mallocs; i == 0 || n < allocs {
+			allocs = n
+		}
+		if n := after.TotalAlloc - before.TotalAlloc; i == 0 || n < nbytes {
+			nbytes = n
 		}
 	}
-	return loaded, sources, best, nil
+	t.Logf("warm load: %d allocs, %d bytes (file %d, manifest %d)", allocs, nbytes, len(data), manifestLen)
+	if allocs > maxBundleLoadAllocs {
+		t.Errorf("warm load made %d allocations, want at most %d: it does more than read and verify the bundle", allocs, maxBundleLoadAllocs)
+	}
+	if nbytes > maxBytes {
+		t.Errorf("warm load allocated %d bytes, want at most %d (one read of the %d-byte file and a decode of its %d-byte manifest)", nbytes, maxBytes, len(data), manifestLen)
+	}
+	return loaded, sources
+}
+
+// BenchmarkLoadVerifiedLlamaBundle measures a warm load of a full-layer
+// bundle.
+func BenchmarkLoadVerifiedLlamaBundle(b *testing.B) {
+	cfg := ModelConfig{
+		ModelType:         "llama",
+		HiddenSize:        256,
+		IntermediateSize:  256,
+		NumHiddenLayers:   2,
+		NumAttentionHeads: 4,
+		NumKeyValueHeads:  1,
+		VocabSize:         256,
+		RmsNormEps:        1e-5,
+		RopeTheta:         10000,
+		MaxSeqLen:         64,
+	}
+	bundlePath := filepath.Join(b.TempDir(), "llama_full.egbundle")
+	if _, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
+		Model:     &cfg,
+		LayerL:    0,
+		LayerNext: 1,
+		FullLayer: true,
+		Buckets:   []int{1, 2, 4, 8},
+		Arch:      "sm_121a",
+	}, bundlePath); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, _, err := LoadVerifiedLlamaBundle(bundlePath); err != nil {
+			b.Fatal(err)
+		}
+	}
 }
 
 // TestLlamaBundleWeightSpecShapes checks that every weight spec's shape
