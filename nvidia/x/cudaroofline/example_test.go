@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
@@ -154,4 +155,36 @@ func ExampleModel_EvaluatePrecision() {
 		pt.Name, pt.AttainedTFLOPS, pt.Classification, pt.Efficiency*100, pt.CeilingProvenance)
 	// Output:
 	// gemm_bf16: 68.0 TFLOPS (compute_bound, 85% of measured ceiling)
+}
+
+func ExampleNewHostModel() {
+	// With no record for this host, the model divides by the table's
+	// value for the part and says it is nominal.
+	m, err := cudaroofline.NewHostModel("spark-1", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(m.Ceiling.PeakMemoryGBps, m.Ceiling.MemoryBasis())
+
+	// A record measured on this host replaces it.
+	rec := cudaroofline.BandwidthRecord{
+		Version: cudaroofline.BandwidthRecordVersion,
+		Host:    "spark-1", Device: "NVIDIA GB10", Architecture: "sm_121",
+		Residency: cudaroofline.DeviceResident, Driver: 13000,
+		Commit: "20b2486a8", Date: time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC),
+		Method:   "example record",
+		TotalSMs: 48, BufferBytes: 4 << 30, GBps: 231.5,
+		Sweep: []cudaroofline.BandwidthPoint{
+			{SMs: 48, BytesInFlightPerSM: 65536, Runs: 5, MinGBps: 230.9, MedianGBps: 231.5, MaxGBps: 231.8},
+		},
+	}
+	m, err = cudaroofline.NewHostModel("spark-1", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, []cudaroofline.BandwidthRecord{rec})
+	if err != nil {
+		log.Fatal(err)
+	}
+	pt := m.Evaluate("stream", 1, 115_750_000, 1_000_000) // 115.75 GB/s
+	fmt.Println(m.Ceiling.PeakMemoryGBps, pt.CeilingBasis, pt.Efficiency)
+	// Output:
+	// 239.6 nominal
+	// 231.5 host_measured 0.5
 }

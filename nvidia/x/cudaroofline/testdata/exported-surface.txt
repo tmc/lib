@@ -1,3 +1,23 @@
+  field BandwidthPoint.BytesInFlightPerSM int
+  field BandwidthPoint.MaxGBps float64
+  field BandwidthPoint.MedianGBps float64
+  field BandwidthPoint.MinGBps float64
+  field BandwidthPoint.Runs int
+  field BandwidthPoint.SMs int
+  field BandwidthRecord.Architecture string
+  field BandwidthRecord.BufferBytes uint64
+  field BandwidthRecord.Commit string
+  field BandwidthRecord.Date time.Time
+  field BandwidthRecord.Device string
+  field BandwidthRecord.DeviceUUID string
+  field BandwidthRecord.Driver int
+  field BandwidthRecord.GBps float64
+  field BandwidthRecord.Host string
+  field BandwidthRecord.Method string
+  field BandwidthRecord.Residency Residency
+  field BandwidthRecord.Sweep []BandwidthPoint
+  field BandwidthRecord.TotalSMs int
+  field BandwidthRecord.Version int
   field Ceiling.Architecture string
   field Ceiling.ComputeProvenance Provenance
   field Ceiling.Device string
@@ -5,6 +25,7 @@
   field Ceiling.L2BandwidthGBps float64
   field Ceiling.MaxSMClockMHz uint32
   field Ceiling.MemoryProvenance Provenance
+  field Ceiling.MemoryRecord *BandwidthRecord
   field Ceiling.PeakMemoryGBps float64
   field Ceiling.PeakTFLOPS float64
   field Ceiling.PrecisionPeaks map[Precision]PrecisionPeak
@@ -81,6 +102,7 @@
   field KernelPoint.AttainedGBps float64
   field KernelPoint.AttainedTFLOPS float64
   field KernelPoint.Bytes uint64
+  field KernelPoint.CeilingBasis CeilingBasis
   field KernelPoint.CeilingProvenance Provenance
   field KernelPoint.Classification string
   field KernelPoint.DurationNs uint64
@@ -130,6 +152,8 @@
   field Triple.Reason string
   field Triple.Verdict string
 const BF16Tensor
+const BandwidthRecordEnv
+const BandwidthRecordVersion
 const ClassAboveCeiling
 const ClassComputeBound
 const ClassMemoryBound
@@ -148,11 +172,13 @@ const FloorFromComputeOnly
 const FloorFromMemoryOnly
 const FloorUnavailable
 const GoldenVectorPath
+const HostMeasuredCeiling
 const HostPageTableResident
 const INT8Tensor
 const Measured
 const MemoryLimited
 const NoLimit
+const NominalCeiling
 const RecordVersion
 const TF32Tensor
 const Unverified
@@ -171,6 +197,12 @@ func (*Model) Judge(op Operation, durationNs uint64) Judgment
 func (*Model) KneeIntensity() float64
 func (*Model) PeakTFLOPSFor(p Precision) (float64, Provenance, error)
 func (*Model) RenderSVG(w io.Writer, points []KernelPoint) error
+func (BandwidthRecord) BestFullDevice() float64
+func (BandwidthRecord) Encode() ([]byte, error)
+func (BandwidthRecord) SaturatingSMs(frac float64) (int, bool)
+func (BandwidthRecord) Validate() error
+func (Ceiling) MemoryBasis() CeilingBasis
+func (Ceiling) WithBandwidthRecord(r BandwidthRecord) (Ceiling, error)
 func (Precision) IsFloatingPoint() bool
 func (Precision) IsValid() bool
 func (Record) Encode(w io.Writer) error
@@ -179,18 +211,26 @@ func AnalyticalDataMovement(problem, tileFactors, dtypes map[string]int, bypasse
 func AnalyticalGEMMHierarchy(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int) (HierarchyMovement, error)
 func AnalyticalGEMMSpatial(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int, profile GEMMSpatialProfile) (SpatialHierarchyMovement, error)
 func AnalyticalGEMMSplitK(mapping cudalayout.MapSpace, dtypes map[cudalayout.TensorRole]int, profile GEMMSpatialProfile) (GEMMSplitKMovement, error)
+func BandwidthRecordDir() (string, error)
 func ColdRingPlan(elemBytes, minWorkingSetBytes int64) (slots int, totalBytes int64, err error)
+func DecodeBandwidthRecord(data []byte) (BandwidthRecord, error)
 func DecodeRecord(rd io.Reader) (Record, error)
 func KernelPoints(pts []IKETRegionPoint) []KernelPoint
 func LookupCeiling(arch string, residency Residency) (Ceiling, error)
 func LookupDeviceCeiling(device string, residency Residency) (Ceiling, error)
+func NewHostModel(host, device, arch string, residency Residency, records []BandwidthRecord) (*Model, error)
 func NewModel(arch string, residency Residency) (*Model, error)
 func NewModelWithCeiling(c Ceiling) *Model
 func NewRecord(m *Model, judgments []Judgment) Record
 func PeakTFLOPSFor(arch string, p Precision) (float64, Provenance, error)
+func ReadBandwidthRecords(dir string) ([]BandwidthRecord, error)
+func SelectBandwidthRecord(records []BandwidthRecord, host, device string, residency Residency) (BandwidthRecord, bool)
 func ValidateCeiling(c Ceiling) error
 func VerifyHardwareExecution(target string, probe HardwareProbe) (HardwareCalibration, error)
+type BandwidthPoint struct
+type BandwidthRecord struct
 type Ceiling struct
+type CeilingBasis string
 type ColdCheckInput struct
 type ColdCheckResult struct
 type CompoundDataMovement struct

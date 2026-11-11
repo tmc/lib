@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -128,6 +129,11 @@ type Ceiling struct {
 	// peaks keyed by Precision for the single Architecture, Residency,
 	// DeviceName, and MaxSMClockMHz of this Ceiling.
 	PrecisionPeaks map[Precision]PrecisionPeak `json:"precision_peaks,omitempty"`
+
+	// MemoryRecord, when set, is the measurement on this host that
+	// PeakMemoryGBps came from (see [Ceiling.WithBandwidthRecord]). When it
+	// is nil the memory limit is nominal.
+	MemoryRecord *BandwidthRecord `json:"memory_record,omitempty"`
 }
 
 // provenanceFor returns the provenance of the limit on the given axis. A
@@ -468,6 +474,11 @@ func NewModel(arch string, residency Residency) (*Model, error) {
 // ValidateCeiling checks that it is at least stated.
 func NewModelWithCeiling(c Ceiling) *Model {
 	c.PrecisionPeaks = maps.Clone(c.PrecisionPeaks)
+	if c.MemoryRecord != nil {
+		r := *c.MemoryRecord
+		r.Sweep = slices.Clone(r.Sweep)
+		c.MemoryRecord = &r
+	}
 	return &Model{Ceiling: c}
 }
 
@@ -580,6 +591,12 @@ type KernelPoint struct {
 	//
 	// It is empty exactly when LimitingAxis is NoLimit.
 	CeilingProvenance Provenance
+
+	// CeilingBasis says whether the limit named by LimitingAxis was
+	// measured on this host ([HostMeasuredCeiling]) or is the table's
+	// value for the part ([NominalCeiling]). It is empty exactly when
+	// LimitingAxis is NoLimit.
+	CeilingBasis CeilingBasis
 }
 
 // KneeIntensity returns the operational arithmetic intensity where the memory
@@ -674,6 +691,7 @@ func (m *Model) evaluateWithPeak(kernelName string, flops uint64, bytesTransferr
 			pt.Efficiency = pt.AttainedTFLOPS / ceilingTFLOPS
 			pt.LimitingAxis = axis
 			pt.CeilingProvenance = prov
+			pt.CeilingBasis = m.Ceiling.basisFor(axis)
 		}
 	}
 
@@ -730,6 +748,15 @@ func ValidateCeiling(c Ceiling) error {
 	}
 	if err := validProvenance(c.MemoryProvenance); err != nil {
 		return fmt.Errorf("cudaroofline: MemoryProvenance: %w", err)
+	}
+	if r := c.MemoryRecord; r != nil {
+		if err := r.Validate(); err != nil {
+			return err
+		}
+		if c.PeakMemoryGBps != r.GBps || c.MemoryProvenance != Measured || c.Residency != r.Residency {
+			return fmt.Errorf("cudaroofline: PeakMemoryGBps %v (%s, %s) does not match its record %v (%s)",
+				c.PeakMemoryGBps, c.MemoryProvenance, c.Residency, r.GBps, r.Residency)
+		}
 	}
 	if len(c.PrecisionPeaks) > 0 {
 		if err := validatePrecisionPeaks(c); err != nil {

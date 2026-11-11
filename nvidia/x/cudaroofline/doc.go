@@ -51,6 +51,19 @@
 // ceiling has refuted the ceiling, and that is the most useful thing this
 // package can tell you.
 //
+// # Ceilings measured on this host
+//
+// Every table figure above is nominal for the host a model runs on: it is a
+// datasheet number or a measurement taken on another unit. A
+// [BandwidthRecord] is a streaming-read ceiling measured on this host, with
+// its device, driver, commit, date, method and the k-SM sweep it came from;
+// github.com/tmc/lib/nvidia/x/cudaroofline/streamread produces one.
+// Records live in [BandwidthRecordDir]. [NewHostModel] divides by the
+// host's record when one matches the device and residency, and by the
+// nominal table value when none does; [Ceiling.MemoryBasis] and
+// [KernelPoint.CeilingBasis] say which, as [HostMeasuredCeiling] or
+// [NominalCeiling].
+//
 // # Basic Usage
 //
 // Evaluate a kernel launch that reads mmap'd weights on a GB10:
