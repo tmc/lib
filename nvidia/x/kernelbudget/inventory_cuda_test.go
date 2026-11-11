@@ -404,10 +404,8 @@ var cudaSitesB = map[string]site{
 	"nvidia/x/cudafuse/indexed_lazy.go": {n: 1, skip: "user-supplied: FuseLazy/compileIndexedLazyRegion emit whatever lazy graph the caller builds; " +
 		"the only run-time compile is MaterializedPlan.Execute/ExecuteEager (execution.go:682) on caller graphs, and the one non-test caller of FuseLazy, " +
 		"egraph indexed_fusion.go via ExtractFusionRegions, returns text without compiling it (grep FuseLazy, CompileDeferredGraph, Execute outside _test.go)"},
-	"nvidia/x/cudafuse/boundary_source.go": {n: 2, gap: "compileSumKernel/compileScanKernel run only inside MaterializedPlan.Execute/ExecuteEager " +
-		"(execution_plan.go executionStep.source), which needs a *cuda.Stream; needs a device-free exported hook returning a plan's step sources"},
-	"nvidia/x/cudafuse/filter_source.go": {n: 2, gap: "compileFilterCount/compileFilterScatter run only inside MaterializedPlan.Execute " +
-		"(filter_execution.go:147,210), which needs a *cuda.Stream and the device-computed selected count; needs a device-free exported hook returning the filter step sources"},
+	"nvidia/x/cudafuse/boundary_source.go": {n: 2, units: []string{"cudafuse/exec-sum", "cudafuse/exec-sum-empty", "cudafuse/exec-scan"}},
+	"nvidia/x/cudafuse/filter_source.go":   {n: 2, units: []string{"cudafuse/exec-filter-count", "cudafuse/exec-filter-scatter"}},
 	"nvidia/x/cudafuse/mhc_pre_post.go": {n: 2, skip: "not built by any non-test code path: MHCPrePostFusedSource only returns text; " +
 		"its sole caller is mhc_pre_post_test.go, which checks the text without compiling it (grep MHCPrePostFusedSource across the repo)"},
 }
