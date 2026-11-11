@@ -5,4 +5,12 @@
 //
 // Read reports absent symbol tables explicitly. Neither a present table nor
 // any section or PT_LOAD mapping proves runtime storage or loaded addresses.
+//
+// For CUDA images, [OpenCubin] opens a cubin whose legacy header carries
+// the toolkit version in e_version (CUDA 12.9 writes 129), which
+// [debug/elf.NewFile] rejects, and [Arch] reads the SM its header records.
+// [NVInfoRecords] splits a .nv.info section into its EIATTR records, and
+// [Kernels] decodes each entry point's required and maximum CTA shape,
+// register ceiling and count, static shared memory and parameter layout.
+// Tests check both against cuobjdump -elf for cubins in testdata/cuobjdump.
 package elfinspect

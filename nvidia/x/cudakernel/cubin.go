@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/internal/cudaelf"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // CUBINInfo contains metadata parsed from an NVIDIA CUBIN ELF binary.
@@ -39,8 +39,8 @@ func ParseCUBIN(cubin []byte) (*CUBINInfo, error) {
 	}
 
 	// Legacy NVIDIA ELF uses e_version for the toolkit version (for example,
-	// nvcc 12.6 emits 126); cudaelf reads it without modifying cubin.
-	file, err := cudaelf.NewFile(bytes.NewReader(cubin))
+	// nvcc 12.6 emits 126); OpenCubin reads it without modifying cubin.
+	file, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("cudakernel: parse ELF: %w", err)
 	}

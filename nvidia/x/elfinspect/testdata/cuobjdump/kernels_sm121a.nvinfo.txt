@@ -1,0 +1,377 @@
+64-bit ELF: type=ET_EXEC, ABI=8, sm=121a, toolkit=13.5, flags=0x6007902
+Sections:
+Index Offset   Size ES Align                      Type    Flags Link     Info Name
+    1     40    31f  0  1                       STRTAB        0    0        0 .shstrtab
+    2    35f    152  0  1                       STRTAB        0    0        0 .strtab
+    3    4b8    1f8 18  8                       SYMTAB        0    2       15 .symtab
+    4    6b0    1a0  0  1                     PROGBITS        0    0        0 .debug_frame
+    5    850     a8  0  4                         NOTE  2000000    0        0 .note.nv.tkinfo
+    6    8f8     20  0  4                         NOTE  1000040    5        8 .note.nv.cuinfo
+    7    918     90  0  4                    CUDA_INFO        0    3        0 .nv.info
+    8    9a8     24  0  4             CUDA_COMPAT_INFO        0    0        0 .nv.compat
+    9    9cc     68  0  4                    CUDA_INFO       40    3       10 .nv.info.bigparam
+    a    a34     68  0  4                    CUDA_INFO       40    3       11 .nv.info.capped
+    b    a9c     7c  0  4                    CUDA_INFO       40    3       12 .nv.info.shared_k
+    c    b18     8c  0  4                    CUDA_INFO       40    3       13 .nv.info.bounded
+    d    ba4     20  8  4               CUDA_CALLGRAPH        0    3        0 .nv.callgraph
+    e    bc8      0 18  8                         RELA       40    3       12 .rela.text.shared_k
+    f    bc8     60 18  8                         RELA       40    3        4 .rela.debug_frame
+   10    c80    280  0 80                     PROGBITS        6    3        a .text.bigparam
+   11    f00    180  0 80                     PROGBITS        6    3        d .text.capped
+   12   1080    200  0 80                     PROGBITS        6    3        e .text.shared_k
+   13   1280    200  0 80                     PROGBITS        6    3       10 .text.bounded
+   14   1480     40  0  1                       NOBITS        3    0        0 .nv.shared.reserved.0
+   15   1480   13a0  0  4                       NOBITS       43    0       12 .nv.shared.shared_k
+   16   1480    3d8  0  4                     PROGBITS       42    0       10 .nv.constant0.bigparam
+   17   1858    398  0  4                     PROGBITS       42    0       11 .nv.constant0.capped
+   18   1bf0    398  0  4                     PROGBITS       42    0       12 .nv.constant0.shared_k
+   19   1f88    398  0  4                     PROGBITS       42    0       13 .nv.constant0.bounded
+   1a   2320    198 18  8                 UNKNOWN: 133 10000000    2        a .nv.merc.symtab
+   1b   24b8    1c0  0  1                     PROGBITS 10000000    0        0 .nv.merc.debug_frame
+   1c   2678     90  0  4                 UNKNOWN: 131 10000000   1a        0 .nv.merc.nv.info
+   1d   2708     6c  0  4                 UNKNOWN: 131 10000040   1a       24 .nv.merc.nv.info.bigparam
+   1e   2774     6c  0  4                 UNKNOWN: 131 10000040   1a       25 .nv.merc.nv.info.capped
+   1f   27e0     80  0  4                 UNKNOWN: 131 10000040   1a       26 .nv.merc.nv.info.shared_k
+   20   2860     90  0  4                 UNKNOWN: 131 10000040   1a       27 .nv.merc.nv.info.bounded
+   21   28f0     20  8  4                 UNKNOWN: 138 10000000   1a        0 .nv.merc.nv.callgraph
+   22   2910     18 18  8                 UNKNOWN: 130 10000040   1a       26 .nv.merc.rela.text.shared_k
+   23   2928     60 18  8                 UNKNOWN: 130 10000040   1a       1b .nv.merc.rela.debug_frame
+   24   2990    1c6  0 10                 UNKNOWN:  22 10000000   1a        a .nv.capmerc.text.bigparam
+   25   2b60     aa  0 10                 UNKNOWN:  22 10000000   1a        d .nv.capmerc.text.capped
+   26   2c10     ea  0 10                 UNKNOWN:  22 10000000   1a        e .nv.capmerc.text.shared_k
+   27   2d00     e2  0 10                 UNKNOWN:  22 10000000   1a       10 .nv.capmerc.text.bounded
+   28   2de2      0  0  1         CUDA_RESERVED_SHARED 10000003    0        0 .nv.merc.nv.shared.reserved.0
+
+.nv.info
+	<0x1>
+	Attribute:	EIATTR_REGCOUNT
+	Format:	EIFMT_SVAL
+	Value:	function: bounded(0x10)	register count: 8
+	<0x2>
+	Attribute:	EIATTR_FRAME_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: bounded(0x10)	frame size: 0x0
+	<0x3>
+	Attribute:	EIATTR_REGCOUNT
+	Format:	EIFMT_SVAL
+	Value:	function: shared_k(0xe)	register count: 10
+	<0x4>
+	Attribute:	EIATTR_FRAME_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: shared_k(0xe)	frame size: 0x0
+	<0x5>
+	Attribute:	EIATTR_REGCOUNT
+	Format:	EIFMT_SVAL
+	Value:	function: capped(0xd)	register count: 10
+	<0x6>
+	Attribute:	EIATTR_FRAME_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: capped(0xd)	frame size: 0x0
+	<0x7>
+	Attribute:	EIATTR_REGCOUNT
+	Format:	EIFMT_SVAL
+	Value:	function: bigparam(0xa)	register count: 22
+	<0x8>
+	Attribute:	EIATTR_FRAME_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: bigparam(0xa)	frame size: 0x0
+	<0x9>
+	Attribute:	EIATTR_MIN_STACK_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: bigparam(0xa)	min stack size: 0x0
+	<0x10>
+	Attribute:	EIATTR_MIN_STACK_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: capped(0xd)	min stack size: 0x0
+	<0x11>
+	Attribute:	EIATTR_MIN_STACK_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: shared_k(0xe)	min stack size: 0x0
+	<0x12>
+	Attribute:	EIATTR_MIN_STACK_SIZE
+	Format:	EIFMT_SVAL
+	Value:	function: bounded(0x10)	min stack size: 0x0
+
+
+
+.nv.info.bigparam
+	<0x1>
+	Attribute:	EIATTR_LANGUAGE
+	Format:	EIFMT_SVAL
+	Value:	Language:	 PTX
+
+	<0x2>
+	Attribute:	EIATTR_CUDA_API_VERSION
+	Format:	EIFMT_SVAL
+	Value:	0x87
+	<0x3>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x1	Offset  : 0x50	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x5	cbank : 0x1f	Parameter Space : CBANK
+	<0x4>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x0	Offset  : 0x0	Size    : 0x50
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x5>
+	Attribute:	EIATTR_SPARSE_MMA_MASK
+	Format:	EIFMT_HVAL
+	Value:	0x0
+	<0x6>
+	Attribute:	EIATTR_MAXREG_COUNT
+	Format:	EIFMT_HVAL
+	Value:	0xff
+	<0x7>
+	Attribute:	unknown Attribute
+	Format:	EIFMT_HVAL
+	Value:	0x101
+	<0x8>
+	Attribute:	EIATTR_VRC_CTA_INIT_COUNT
+	Format:	EIFMT_BVAL
+	Value:	0x0
+	<0x9>
+	Attribute:	EIATTR_EXIT_INSTR_OFFSETS
+	Format:	EIFMT_SVAL
+	Value:	0x1a0
+	<0x10>
+	Attribute:	EIATTR_CBANK_PARAM_SIZE
+	Format:	EIFMT_HVAL
+	Value:	0x58
+	<0x11>
+	Attribute:	EIATTR_PARAM_CBANK
+	Format:	EIFMT_SVAL
+	Value:	0x11 0x580380
+	<0x12>
+	Attribute:	EIATTR_SW_WAR
+	Format:	EIFMT_SVAL
+	Value:	0x0
+	<0x13>
+	Attribute:	EIATTR_NVSAL_SW_WAR
+	Format:	EIFMT_HVAL
+	Value:	 0x1
+	<0x14>
+	Attribute:	EIATTR_PREEXIT_USED
+	Format:	EIFMT_BVAL
+	Value:	0x0
+
+
+
+.nv.info.capped
+	<0x1>
+	Attribute:	EIATTR_LANGUAGE
+	Format:	EIFMT_SVAL
+	Value:	Language:	 PTX
+
+	<0x2>
+	Attribute:	EIATTR_CUDA_API_VERSION
+	Format:	EIFMT_SVAL
+	Value:	0x87
+	<0x3>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x1	Offset  : 0x10	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x5	cbank : 0x1f	Parameter Space : CBANK
+	<0x4>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x0	Offset  : 0x0	Size    : 0x10
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x5>
+	Attribute:	EIATTR_SPARSE_MMA_MASK
+	Format:	EIFMT_HVAL
+	Value:	0x0
+	<0x6>
+	Attribute:	EIATTR_MAXREG_COUNT
+	Format:	EIFMT_HVAL
+	Value:	0x28
+	<0x7>
+	Attribute:	unknown Attribute
+	Format:	EIFMT_HVAL
+	Value:	0x101
+	<0x8>
+	Attribute:	EIATTR_VRC_CTA_INIT_COUNT
+	Format:	EIFMT_BVAL
+	Value:	0x0
+	<0x9>
+	Attribute:	EIATTR_EXIT_INSTR_OFFSETS
+	Format:	EIFMT_SVAL
+	Value:	0xa0
+	<0x10>
+	Attribute:	EIATTR_CBANK_PARAM_SIZE
+	Format:	EIFMT_HVAL
+	Value:	0x18
+	<0x11>
+	Attribute:	EIATTR_PARAM_CBANK
+	Format:	EIFMT_SVAL
+	Value:	0x12 0x180380
+	<0x12>
+	Attribute:	EIATTR_SW_WAR
+	Format:	EIFMT_SVAL
+	Value:	0x0
+	<0x13>
+	Attribute:	EIATTR_NVSAL_SW_WAR
+	Format:	EIFMT_HVAL
+	Value:	 0x1
+	<0x14>
+	Attribute:	EIATTR_PREEXIT_USED
+	Format:	EIFMT_BVAL
+	Value:	0x0
+
+
+
+.nv.info.shared_k
+	<0x1>
+	Attribute:	EIATTR_LANGUAGE
+	Format:	EIFMT_SVAL
+	Value:	Language:	 PTX
+
+	<0x2>
+	Attribute:	EIATTR_CUDA_API_VERSION
+	Format:	EIFMT_SVAL
+	Value:	0x87
+	<0x3>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x2	Offset  : 0x10	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x4>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x1	Offset  : 0x8	Size    : 0x1
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x5>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x0	Offset  : 0x0	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x5	cbank : 0x1f	Parameter Space : CBANK
+	<0x6>
+	Attribute:	EIATTR_SPARSE_MMA_MASK
+	Format:	EIFMT_HVAL
+	Value:	0x0
+	<0x7>
+	Attribute:	EIATTR_MAXREG_COUNT
+	Format:	EIFMT_HVAL
+	Value:	0xff
+	<0x8>
+	Attribute:	EIATTR_NUM_BARRIERS
+	Format:	EIFMT_BVAL
+	Value:	0x1
+	<0x9>
+	Attribute:	unknown Attribute
+	Format:	EIFMT_HVAL
+	Value:	0x101
+	<0x10>
+	Attribute:	EIATTR_VRC_CTA_INIT_COUNT
+	Format:	EIFMT_BVAL
+	Value:	0x0
+	<0x11>
+	Attribute:	EIATTR_EXIT_INSTR_OFFSETS
+	Format:	EIFMT_SVAL
+	Value:	0x150
+	<0x12>
+	Attribute:	EIATTR_CBANK_PARAM_SIZE
+	Format:	EIFMT_HVAL
+	Value:	0x18
+	<0x13>
+	Attribute:	EIATTR_PARAM_CBANK
+	Format:	EIFMT_SVAL
+	Value:	0x13 0x180380
+	<0x14>
+	Attribute:	EIATTR_SW_WAR
+	Format:	EIFMT_SVAL
+	Value:	0x0
+	<0x15>
+	Attribute:	EIATTR_NVSAL_SW_WAR
+	Format:	EIFMT_HVAL
+	Value:	 0x1
+	<0x16>
+	Attribute:	EIATTR_PREEXIT_USED
+	Format:	EIFMT_BVAL
+	Value:	0x0
+
+
+
+.nv.info.bounded
+	<0x1>
+	Attribute:	EIATTR_LANGUAGE
+	Format:	EIFMT_SVAL
+	Value:	Language:	 PTX
+
+	<0x2>
+	Attribute:	EIATTR_CUDA_API_VERSION
+	Format:	EIFMT_SVAL
+	Value:	0x87
+	<0x3>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x2	Offset  : 0x10	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x4>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x1	Offset  : 0x8	Size    : 0x4
+		Pointee's logAlignment : 0x0	Space : 0x0	cbank : 0x1f	Parameter Space : CBANK
+	<0x5>
+	Attribute:	EIATTR_KPARAM_INFO
+	Format:	EIFMT_SVAL
+	Value:	Index : 0x0	Ordinal : 0x0	Offset  : 0x0	Size    : 0x8
+		Pointee's logAlignment : 0x0	Space : 0x5	cbank : 0x1f	Parameter Space : CBANK
+	<0x6>
+	Attribute:	EIATTR_SPARSE_MMA_MASK
+	Format:	EIFMT_HVAL
+	Value:	0x0
+	<0x7>
+	Attribute:	EIATTR_MAXREG_COUNT
+	Format:	EIFMT_HVAL
+	Value:	0xff
+	<0x8>
+	Attribute:	unknown Attribute
+	Format:	EIFMT_HVAL
+	Value:	0x101
+	<0x9>
+	Attribute:	EIATTR_VRC_CTA_INIT_COUNT
+	Format:	EIFMT_BVAL
+	Value:	0x0
+	<0x10>
+	Attribute:	EIATTR_EXIT_INSTR_OFFSETS
+	Format:	EIFMT_SVAL
+	Value:	0x70 0x100
+	<0x11>
+	Attribute:	EIATTR_MAX_THREADS
+	Format:	EIFMT_SVAL
+	Value:	0x100 0x1 0x1
+	<0x12>
+	Attribute:	EIATTR_CBANK_PARAM_SIZE
+	Format:	EIFMT_HVAL
+	Value:	0x18
+	<0x13>
+	Attribute:	EIATTR_PARAM_CBANK
+	Format:	EIFMT_SVAL
+	Value:	0x14 0x180380
+	<0x14>
+	Attribute:	EIATTR_SW_WAR
+	Format:	EIFMT_SVAL
+	Value:	0x0
+	<0x15>
+	Attribute:	EIATTR_NVSAL_SW_WAR
+	Format:	EIFMT_HVAL
+	Value:	 0x1
+	<0x16>
+	Attribute:	EIATTR_PREEXIT_USED
+	Format:	EIFMT_BVAL
+	Value:	0x0
+
+
+
+.text.bigparam
+lmem=0	smem=0
+
+.text.capped
+lmem=0	smem=0
+
+.text.shared_k
+lmem=0	smem=5024
+
+.text.bounded
+lmem=0	smem=0

@@ -8,7 +8,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/internal/cudaelf"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // ELF attribute IDs in NVIDIA .nv.info sections.
@@ -62,7 +62,7 @@ func (k KernelResourceInfo) Calculate(arch string, threadsPerBlock int) (Occupan
 // ReadKernelInfo parses a CUBIN ELF image from an io.ReaderAt and extracts
 // resource usage for all defined CUDA kernels.
 func ReadKernelInfo(r io.ReaderAt) ([]KernelResourceInfo, error) {
-	f, err := cudaelf.NewFile(r)
+	f, err := elfinspect.OpenCubin(r)
 	if err != nil {
 		return nil, fmt.Errorf("cudaoccupancy: read cubin elf: %w", err)
 	}
@@ -205,8 +205,8 @@ func parseELFInfo(f *elf.File) ([]KernelResourceInfo, error) {
 
 func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*KernelResourceInfo) {
 	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.attr, rec.payload
-		if rec.format == eifmtSVal && len(payload) >= 8 {
+		attr, payload := rec.Attr, rec.Value
+		if rec.Format == elfinspect.FormatSVal && len(payload) >= 8 {
 			symIdx := binary.LittleEndian.Uint32(payload[0:4])
 			val := binary.LittleEndian.Uint32(payload[4:8])
 			if symIdx > 0 && int(symIdx-1) < len(syms) {
@@ -242,7 +242,7 @@ func parseNVInfoGlobalInfo(data []byte, syms []elf.Symbol, kernels map[string]*K
 
 func parseNVInfoPerKernelInfo(data []byte, k *KernelResourceInfo) {
 	for _, rec := range nvinfoRecords(data) {
-		attr, payload := rec.attr, rec.payload
+		attr, payload := rec.Attr, rec.Value
 		switch attr {
 		case AttrRegCount:
 			if len(payload) >= 4 {
