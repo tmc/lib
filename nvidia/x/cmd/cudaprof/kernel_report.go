@@ -386,6 +386,16 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	var unavailable []string
 	if model != nil {
 		ceil = model.Ceiling
+		if peakTFLOPS <= 0 {
+			// The ceiling has no peak for this precision; judging the
+			// kernel against another precision's peak would be wrong
+			// by up to an order of magnitude.
+			unavailable = append(unavailable,
+				"speed_of_light.ceiling_peak_tflops",
+				"speed_of_light.ridge_flop_per_byte",
+				"speed_of_light.roofline_compute_pct",
+			)
+		}
 	} else {
 		unavailable = append(unavailable,
 			"speed_of_light.ceiling_peak_tflops",
@@ -535,17 +545,17 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		ridge          float64
 		boundClass     string
 	)
-	if ceil.PeakMemoryGBps > 0 {
+	if ceil.PeakMemoryGBps > 0 && peakTFLOPS > 0 {
 		ridge = (peakTFLOPS * 1e3) / ceil.PeakMemoryGBps
 	}
 	durUint := uint64(math.Round(durationNs))
 	if durUint == 0 {
 		durUint = 1
 	}
-	if flops > 0 && totalHBMBytes > 0 && model != nil {
+	if flops > 0 && totalHBMBytes > 0 && model != nil && peakTFLOPS > 0 {
 		pt, err := model.EvaluatePrecision(in.KernelName, precision, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
 		if err != nil {
-			pt = model.Evaluate(in.KernelName, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
+			return nil, fmt.Errorf("kernel report roofline: %w", err)
 		}
 		achievedTFLOPS = pt.AttainedTFLOPS
 		if peakTFLOPS > 0 {
@@ -630,7 +640,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	srcSection := buildSourceAttributionSection(in.PCSamples, in.SASSRecords, in.Disassembly, in.SourceLines, ptxLines)
 
 	// Section 6: Beyond ncu — In-Kernel IKET Stages.
-	iketSection, err := buildIKETStageSection(in.IKETTrace, in.IKETDAG, in.IKETStageWork, model)
+	iketSection, err := buildIKETStageSection(in.IKETTrace, in.IKETDAG, in.IKETStageWork, iketModel(model, precision, peakTFLOPS))
 	if err != nil {
 		return nil, err
 	}
@@ -740,7 +750,9 @@ func dedupe(list []string) []string {
 // its peak TFLOP/s at precision, and where the ceiling came from: in.Ceiling,
 // else the cudaroofline entry measured on in.DeviceName, else the
 // architecture-wide entry for in.Arch. It returns a nil model when none
-// applies; it does not substitute another device.
+// applies; it does not substitute another device. A peak of zero means the
+// ceiling has none for precision, and the source says so; it does not
+// substitute another precision's peak.
 func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, string, error) {
 	var ceil cudaroofline.Ceiling
 	var source string
@@ -770,11 +782,11 @@ func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency
 	}
 	source += fmt.Sprintf(" (compute %s, memory %s)", ceil.ComputeProvenance, ceil.MemoryProvenance)
 	m := cudaroofline.NewModelWithCeiling(ceil)
-	peakTFLOPS := ceil.PeakTFLOPS
-	if precision != "" && precision != cudaroofline.FP32 {
-		if pPeak, _, pErr := m.PeakTFLOPSFor(precision); pErr == nil && pPeak > 0 {
-			peakTFLOPS = pPeak
-		}
+	peakTFLOPS, _, err := m.PeakTFLOPSFor(precision)
+	if err != nil {
+		// Report the memory ceiling and leave the compute ceiling
+		// unknown rather than substituting the FP32 peak.
+		return m, 0, source + "; compute ceiling unknown: " + err.Error(), nil
 	}
 	return m, peakTFLOPS, source, nil
 }
@@ -1316,6 +1328,25 @@ func buildSourceAttributionSection(
 	}
 }
 
+// iketModel returns the model IKET stages are judged against: model with its
+// compute ceiling set to peak, the report precision's peak. IKET evaluation
+// reads Ceiling.PeakTFLOPS, the FP32 peak, so for any other precision the
+// ceiling is rewritten; with no peak for the precision it is zero, and stages
+// get a memory percentage but no classification or compute percentage.
+func iketModel(model *cudaroofline.Model, precision cudaroofline.Precision, peak float64) *cudaroofline.Model {
+	if model == nil || precision == cudaroofline.FP32 {
+		return model
+	}
+	c := model.Ceiling
+	c.PrecisionPeaks = nil
+	c.PeakTFLOPS = peak
+	if peak > 0 {
+		_, prov, _ := model.PeakTFLOPSFor(precision)
+		c.ComputeProvenance = prov
+	}
+	return cudaroofline.NewModelWithCeiling(c)
+}
+
 func buildIKETStageSection(
 	trace *iket.Trace,
 	dag *iket.DAG,
@@ -1421,8 +1452,8 @@ func buildIKETStageSection(
 			OnCriticalPath:       onCrit,
 		}
 		if rp, ok := roofByRegion[s.Name]; ok {
-			entry.Classification = rp.Point.Classification
 			if model.Ceiling.PeakTFLOPS > 0 {
+				entry.Classification = rp.Point.Classification
 				entry.ComputeCeilingPct = (rp.Point.AttainedTFLOPS / model.Ceiling.PeakTFLOPS) * 100.0
 			}
 			if model.Ceiling.PeakMemoryGBps > 0 {
