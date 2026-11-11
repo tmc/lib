@@ -242,3 +242,23 @@ step as DRAM traffic. M5 reads the clock directly.
 The l2 tile failed its own control in the block-time sweep: doubling
 ReadBytes scaled its block time by only 1.09, below 1.1. The l2 arm can
 run, but it cannot test M2 until that control passes.
+
+## Amendment 6, 2026-11-11: the tail run without traffic tiles
+
+Written before any tail arm has run. Only the sleep tile's block time is
+committed, so the run is limited to the arms
+compute, compute+pm, long+pm, sleep+pm and compute, in that order
+(amendment 4's order with l2, dram1 and dram4 removed).
+
+- M1, DRAM bandwidth contention: not run, no traffic tile.
+- M2, L2 eviction: not run, no traffic tile.
+- M3, M4, M5 and M6 are judged as amendment 4 says. The report covers
+  M4, M5 and M6. M3 is read from compute against long only as already
+  predicted.
+
+The decode megakernel itself hangs about once in 8 runs (amendment 3's
+result). A hung arm is recorded with its arm, block, completed steps
+and the kill layer that fired, and it stays in the denominator. A rerun
+is a new row. Each arm is stamped with the GPU contention state: who
+held or queued on gpu-lock, and which compute processes nvidia-smi
+listed during it.
