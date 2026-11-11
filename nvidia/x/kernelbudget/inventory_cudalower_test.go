@@ -653,6 +653,7 @@ func cudalowerUnits() []unit {
 // is lowered only for NVFP4 weights on a tcgen05 target, which no caller
 // of CompileFor builds.
 var cudalowerSites = map[string]site{
+	"nvidia/x/egraph/cudalower/mma_cfg6_source.go":      {n: 1, units: []string{"cudalower/mma-cfg6-hand-m8192", "cudalower/mma-cfg6-stage3-m256", "cudalower/mma-cfg12-m32", "cudalower/mma-cfg20-m1", "cudalower/mma-cfg21-m8", "cudalower/mma-cfg22-m16"}},
 	"nvidia/x/egraph/cudalower/align.go":                {n: 2, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 	"nvidia/x/egraph/cudalower/attention.go":            {n: 5, units: []string{"cudalower/qwen3moe-layer-h200-m8", "cudalower/attn-fp8-h200-q2"}},
 	"nvidia/x/egraph/cudalower/attention_decode.go":     {n: 1, skip: "not built by any non-test code path: no non-test code constructs a cudalower.DecodeAttention, and qualify.QualifyDecodeAttention, which takes one, has no non-test caller (grep across the repo)"},

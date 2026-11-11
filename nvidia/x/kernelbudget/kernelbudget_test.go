@@ -148,7 +148,7 @@ type site struct {
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), egraphUnits(), cudaUnits(), otherUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits())
 }
 
 // sites returns the kernel sites, by path under root.
