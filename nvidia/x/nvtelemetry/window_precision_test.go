@@ -155,8 +155,16 @@ func TestIndependentV3WindowSummaryPreservesUintAbove2Pow53(t *testing.T) {
 		if summary.Min != 0 || summary.Max != 0 || summary.StartValue != 0 || summary.EndValue != 0 {
 			t.Fatalf("%s exposed rounded extrema/endpoints: %+v", name, summary)
 		}
-		if summary.SampleCount != 2 || summary.TotalDurationNanos != 20 || summary.ArithmeticMean == 0 || summary.TimeWeightedMean == 0 {
-			t.Fatalf("%s lost row metadata or floating means: %+v", name, summary)
+		if summary.SampleCount != 2 || summary.TotalDurationNanos != 20 {
+			t.Fatalf("%s lost row metadata: %+v", name, summary)
+		}
+		if name == nvtelemetry.MetricTotalEnergyMJ {
+			// A counter is never averaged; its exact delta survives above 2^53.
+			if summary.Aggregation != nvtelemetry.AggregationDelta || summary.Delta != energyLast-large || summary.ArithmeticMean != 0 || summary.TimeWeightedMean != 0 {
+				t.Fatalf("%s counter delta or means: %+v", name, summary)
+			}
+		} else if summary.ArithmeticMean == 0 || summary.TimeWeightedMean == 0 {
+			t.Fatalf("%s lost floating means: %+v", name, summary)
 		}
 	}
 	for _, name := range []string{"precision_exact", "precision_zero", "precision_min_int"} {

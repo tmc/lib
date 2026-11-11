@@ -211,6 +211,21 @@ func AggregateWindow(windowName string, startMono, endMono int64, samples []Samp
 			MaxGapNanos:          maxGap,
 			SampleCount:          validCount,
 		}
+		if kind, _ := LookupMetricKind(k.metricName); kind == KindCounter {
+			// A running total has no meaningful mean; report its
+			// increase and rate over the window instead.
+			c := readCounter(points, meta, opts)
+			summary.Aggregation = AggregationDelta
+			summary.TimeWeightedMean = 0
+			summary.ArithmeticMean = 0
+			summary.DeltaReason = c.reason
+			if c.reason == "" {
+				summary.Delta = c.delta
+				if c.covered > 0 {
+					summary.RatePerSecond = float64(c.delta) / (float64(c.covered) / float64(time.Second))
+				}
+			}
+		}
 		if !sampleValuesExact {
 			summary.Min = 0
 			summary.Max = 0
@@ -326,81 +341,81 @@ func computeCumulativeEnergy(windowName, deviceUUID string, points []SamplePoint
 }
 
 // cumulativeEnergy derives energy from a cumulative counter. Meta, if non-nil,
-// parallels points. A V3 reading counts only when its observation kind is
-// counter with a nonempty counter epoch; a V3 counter reset or epoch change
-// is reported as a reset, never subtracted across.
+// parallels points.
 func cumulativeEnergy(windowName, deviceUUID string, points []SamplePoint, meta []counterMeta, startMono, endMono int64, opts WindowOptions) EnergySummary {
+	windowDuration := endMono - startMono
+	c := readCounter(points, meta, opts)
+	e := EnergySummary{
+		StartMonoNanos: startMono, EndMonoNanos: endMono,
+		DeviceUUID:         deviceUUID,
+		WindowName:         windowName,
+		Method:             "cumulative_counter",
+		TotalDurationNanos: windowDuration,
+		ResetDetected:      c.reason == ReasonCounterReset,
+		Valid:              c.reason == "",
+		Reason:             c.reason,
+	}
+	if !c.spanned {
+		return e
+	}
+	e.StartEnergyMJ = c.start.IntValue
+	e.EndEnergyMJ = c.end.IntValue
+	e.CoveredDurationNanos = c.covered
+	e.CoverageRatio = min(float64(c.covered)/float64(windowDuration), 1.0)
+	if e.Valid {
+		e.EnergyConsumedMJ = c.delta
+		e.EnergyConsumedJoules = float64(c.delta) / 1000.0
+	}
+	return e
+}
+
+// counterRead is a cumulative counter read across a window.
+type counterRead struct {
+	start, end SamplePoint // first and last points, set when spanned
+	covered    int64       // nanoseconds from start to end
+	spanned    bool        // start and end are available counter readings
+	delta      uint64      // end minus start, valid when reason is empty
+	reason     string      // why delta is invalid; empty when valid
+}
+
+// readCounter reads the increase of a cumulative counter from its first to
+// its last point. Meta, if non-nil, parallels points. A V3 reading counts only
+// when its observation kind is counter with a nonempty counter epoch; a V3
+// counter reset or epoch change is reported as a reset, never subtracted
+// across. Any unavailable point or excessive gap invalidates the delta, since
+// a reset could hide there.
+func readCounter(points []SamplePoint, meta []counterMeta, opts WindowOptions) counterRead {
 	if meta == nil {
 		meta = make([]counterMeta, len(points))
 	}
-	windowDuration := endMono - startMono
 	if len(points) < 2 {
-		return EnergySummary{
-			StartMonoNanos: startMono, EndMonoNanos: endMono,
-			DeviceUUID:         deviceUUID,
-			WindowName:         windowName,
-			Method:             "cumulative_counter",
-			TotalDurationNanos: windowDuration,
-			Valid:              false,
-			Reason:             "insufficient_samples",
-		}
+		return counterRead{reason: "insufficient_samples"}
 	}
-
 	// A V3 reading without an observation kind cannot be shown to be a
 	// counter at all; say so rather than calling its type wrong.
 	for i, p := range points {
 		if p.Available && meta[i].v3 && meta[i].kind == "" {
-			return EnergySummary{
-				StartMonoNanos: startMono, EndMonoNanos: endMono,
-				DeviceUUID:         deviceUUID,
-				WindowName:         windowName,
-				Method:             "cumulative_counter",
-				TotalDurationNanos: windowDuration,
-				Valid:              false,
-				Reason:             ReasonMissingCounterMetadata,
-			}
+			return counterRead{reason: ReasonMissingCounterMetadata}
 		}
 	}
 	for i, p := range points {
 		if p.Available && (!p.IsInt || meta[i].v3 && meta[i].kind != "counter") {
-			return EnergySummary{WindowName: windowName, DeviceUUID: deviceUUID, Method: "cumulative_counter", Reason: "invalid_counter_type"}
+			return counterRead{reason: "invalid_counter_type"}
 		}
 	}
 	// Without a counter epoch, readings cannot be shown to share one counter.
 	for i, p := range points {
 		if p.Available && meta[i].v3 && meta[i].epoch == "" {
-			return EnergySummary{
-				StartMonoNanos: startMono, EndMonoNanos: endMono,
-				DeviceUUID:         deviceUUID,
-				WindowName:         windowName,
-				Method:             "cumulative_counter",
-				TotalDurationNanos: windowDuration,
-				Valid:              false,
-				Reason:             "missing_counter_epoch",
-			}
+			return counterRead{reason: "missing_counter_epoch"}
 		}
 	}
 
 	start := points[0]
 	end := points[len(points)-1]
-
 	if !start.Available || !end.Available {
-		return EnergySummary{
-			StartMonoNanos: startMono, EndMonoNanos: endMono,
-			DeviceUUID:         deviceUUID,
-			WindowName:         windowName,
-			Method:             "cumulative_counter",
-			TotalDurationNanos: windowDuration,
-			Valid:              false,
-			Reason:             ReasonBlank,
-		}
+		return counterRead{reason: ReasonBlank}
 	}
-
-	covered := end.Timestamp - start.Timestamp
-	coverage := float64(covered) / float64(windowDuration)
-	if coverage > 1.0 {
-		coverage = 1.0
-	}
+	c := counterRead{start: start, end: end, covered: end.Timestamp - start.Timestamp, spanned: true}
 
 	// Check for gaps and resets across the sequence
 	// A V3 stream compares each available reading with the previous
@@ -433,58 +448,15 @@ func cumulativeEnergy(windowName, deviceUUID string, points []SamplePoint, meta 
 		resetDetected = p2.IntValue < prev.IntValue || m.reset || m.epoch != meta[0].epoch
 		prev = p2
 	}
-
-	if resetDetected {
-		return EnergySummary{
-			StartMonoNanos: startMono, EndMonoNanos: endMono,
-			DeviceUUID:           deviceUUID,
-			WindowName:           windowName,
-			Method:               "cumulative_counter",
-			StartEnergyMJ:        start.IntValue,
-			EndEnergyMJ:          end.IntValue,
-			CoveredDurationNanos: covered,
-			TotalDurationNanos:   windowDuration,
-			CoverageRatio:        coverage,
-			ResetDetected:        true,
-			Valid:                false,
-			Reason:               ReasonCounterReset,
-		}
+	switch {
+	case resetDetected:
+		c.reason = ReasonCounterReset
+	case gapExceeded:
+		c.reason = ReasonGapExceeded
+	default:
+		c.delta = end.IntValue - start.IntValue
 	}
-
-	if gapExceeded {
-		return EnergySummary{
-			StartMonoNanos: startMono, EndMonoNanos: endMono,
-			DeviceUUID:           deviceUUID,
-			WindowName:           windowName,
-			Method:               "cumulative_counter",
-			StartEnergyMJ:        start.IntValue,
-			EndEnergyMJ:          end.IntValue,
-			CoveredDurationNanos: covered,
-			TotalDurationNanos:   windowDuration,
-			CoverageRatio:        coverage,
-			Valid:                false,
-			Reason:               ReasonGapExceeded,
-		}
-	}
-
-	deltaMJ := end.IntValue - start.IntValue
-	deltaJoules := float64(deltaMJ) / 1000.0
-
-	return EnergySummary{
-		StartMonoNanos: startMono, EndMonoNanos: endMono,
-		DeviceUUID:           deviceUUID,
-		WindowName:           windowName,
-		Method:               "cumulative_counter",
-		StartEnergyMJ:        start.IntValue,
-		EndEnergyMJ:          end.IntValue,
-		EnergyConsumedMJ:     deltaMJ,
-		EnergyConsumedJoules: deltaJoules,
-		CoveredDurationNanos: covered,
-		TotalDurationNanos:   windowDuration,
-		CoverageRatio:        coverage,
-		ResetDetected:        false,
-		Valid:                true,
-	}
+	return c
 }
 
 // IntegratePowerToEnergy computes energy by integrating milliwatt readings over

@@ -378,6 +378,9 @@ type Manifest struct {
 	IncompleteReason            string                        `json:"incomplete_reason,omitempty"`
 }
 
+// AggregationDelta is the WindowSummary aggregation of a cumulative counter.
+const AggregationDelta = "delta"
+
 // WindowSummary aggregates one metric over a named window.
 type WindowSummary struct {
 	HistogramBoundaryCount  int                   `json:"histogram_boundary_count,omitempty"`
@@ -386,6 +389,16 @@ type WindowSummary struct {
 	DeviceUUID              string                `json:"device_uuid"`
 	MetricName              string                `json:"metric_name"`
 	Unit                    string                `json:"unit"`
+	// Aggregation is AggregationDelta for a cumulative counter, whose
+	// TimeWeightedMean and ArithmeticMean are zero because a running total
+	// has no meaningful mean. It is empty for a summary that holds means.
+	Aggregation string `json:"aggregation,omitempty"`
+	// Delta is a counter's increase from its first to its last reading in
+	// the window, and RatePerSecond is Delta per second between those
+	// readings. DeltaReason, when set, says why both are withheld.
+	Delta         uint64  `json:"delta,omitempty"`
+	RatePerSecond float64 `json:"rate_per_second,omitempty"`
+	DeltaReason   string  `json:"delta_reason,omitempty"`
 	// TimeWeightedMean is a float64 approximation computed by integrating
 	// floating-point sample values over covered intervals.
 	TimeWeightedMean float64 `json:"time_weighted_mean"`
