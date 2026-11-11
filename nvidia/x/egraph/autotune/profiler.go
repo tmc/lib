@@ -35,7 +35,7 @@ func (s StallProfile) effectiveTotal() uint64 {
 // RangeMetrics models CUPTI range profiler telemetry (cuptirange) and PTXAS/SASS
 // resource allocation counters for a kernel launch.
 type RangeMetrics struct {
-	DurationNS           uint64  `json:"duration_ns"`
+	DurationNS           uint64  `json:"duration_ns"` // 0 means unavailable, not a measured zero
 	AchievedTFLOPS       float64 `json:"achieved_tflops"`
 	AchievedHBMBWGBps    float64 `json:"achieved_hbm_bw_gbps"`
 	AchievedNVLinkBWGBps float64 `json:"achieved_nvlink_bw_gbps"`
@@ -195,7 +195,7 @@ type ScheduleCandidate struct {
 	UseLUTB          bool    `json:"use_lut_b"`
 	UseSparse2to4    bool    `json:"use_sparse_2to4"`
 	UseEarlyRelease  bool    `json:"use_early_release"`
-	AnalyticalCostUS float64 `json:"analytical_cost_us"`
+	AnalyticalCostUS float64 `json:"analytical_cost_us"`           // finite nonnegative estimate; 0 means unavailable
 	ProducerMaxRegs  int     `json:"producer_max_regs,omitempty"`  // setmaxnreg.dec target; 0 leaves the allocation
 	ConsumerMaxRegs  int     `json:"consumer_max_regs,omitempty"`  // setmaxnreg.inc target; 0 leaves the allocation
 	Swizzle128B      bool    `json:"swizzle_128b,omitempty"`       // 128-byte TMA shared memory swizzle
@@ -203,15 +203,16 @@ type ScheduleCandidate struct {
 }
 
 type candidateRecord struct {
-	Candidate      ScheduleCandidate `json:"candidate"`
-	Observations   int               `json:"observations"`
-	EMALatencyUS   float64           `json:"ema_latency_us"`
-	LastStalls     StallProfile      `json:"last_stalls"`
-	LastMetrics    RangeMetrics      `json:"last_metrics"`
-	EMALongSBRate  float64           `json:"ema_long_sb_rate"`
-	EMAMathRate    float64           `json:"ema_math_rate"`
-	EMAMIORate     float64           `json:"ema_mio_rate"`
-	EMABarrierRate float64           `json:"ema_barrier_rate"`
+	Candidate           ScheduleCandidate `json:"candidate"`
+	Observations        int               `json:"observations"`
+	LatencyObservations int               `json:"latency_observations"`
+	EMALatencyUS        float64           `json:"ema_latency_us"`
+	LastStalls          StallProfile      `json:"last_stalls"`
+	LastMetrics         RangeMetrics      `json:"last_metrics"`
+	EMALongSBRate       float64           `json:"ema_long_sb_rate"`
+	EMAMathRate         float64           `json:"ema_math_rate"`
+	EMAMIORate          float64           `json:"ema_mio_rate"`
+	EMABarrierRate      float64           `json:"ema_barrier_rate"`
 }
 
 type shapeHistory struct {
@@ -258,8 +259,20 @@ func (m *OnlineCostModel) ensureInitLocked() {
 }
 
 // RecordObservation records a runtime CUPTI stall profile and range metrics
-// observation for cand executing problem shape shapeKey.
-func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandidate, stalls StallProfile, metrics RangeMetrics) {
+// observation for cand executing problem shape shapeKey. DurationNS == 0 records
+// telemetry only: it never initializes or updates measured latency. Analytical
+// cost must be finite and nonnegative; zero means no estimate. Invalid input
+// returns an error without changing the model.
+func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandidate, stalls StallProfile, metrics RangeMetrics) error {
+	if err := validateAnalyticalCost(cand.AnalyticalCostUS); err != nil {
+		return fmt.Errorf("record observation: %w", err)
+	}
+	if err := validateRangeMetrics(metrics); err != nil {
+		return fmt.Errorf("record observation: %w", err)
+	}
+	if err := validateStallCounts(stalls); err != nil {
+		return fmt.Errorf("record observation: %w", err)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ensureInitLocked()
@@ -270,11 +283,6 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 			Candidates: make(map[string]*candidateRecord),
 		}
 		m.shapes[shapeKey] = sh
-	}
-
-	measuredUS := float64(metrics.DurationNS) / 1000.0
-	if measuredUS <= 0 {
-		measuredUS = cand.AnalyticalCostUS
 	}
 
 	total := stalls.effectiveTotal()
@@ -288,11 +296,13 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 	}
 
 	rec, exists := sh.Candidates[cand.Name]
-	if !exists || rec.Observations == 0 {
+	if exists && rec.Observations == int(^uint(0)>>1) {
+		return fmt.Errorf("record observation: observation count overflows")
+	}
+	if !exists {
 		rec = &candidateRecord{
 			Candidate:      cand,
 			Observations:   1,
-			EMALatencyUS:   measuredUS,
 			LastStalls:     stalls,
 			LastMetrics:    metrics,
 			EMALongSBRate:  longSB,
@@ -305,7 +315,6 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 		a := m.alpha
 		rec.Candidate = cand
 		rec.Observations++
-		rec.EMALatencyUS = a*measuredUS + (1.0-a)*rec.EMALatencyUS
 		rec.LastStalls = stalls
 		rec.LastMetrics = metrics
 		rec.EMALongSBRate = a*longSB + (1.0-a)*rec.EMALongSBRate
@@ -314,11 +323,22 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 		rec.EMABarrierRate = a*barRate + (1.0-a)*rec.EMABarrierRate
 	}
 
+	if metrics.DurationNS > 0 {
+		measuredUS := float64(metrics.DurationNS) / 1000
+		if rec.LatencyObservations == 0 {
+			rec.EMALatencyUS = measuredUS
+		} else {
+			rec.EMALatencyUS = m.alpha*measuredUS + (1-m.alpha)*rec.EMALatencyUS
+		}
+		rec.LatencyObservations++
+	}
+
 	if !sh.HasObservations || isMoreSevere(stalls, metrics, sh.WorstStalls, sh.WorstMetrics) {
 		sh.WorstStalls = stalls
 		sh.WorstMetrics = metrics
 		sh.HasObservations = true
 	}
+	return nil
 }
 
 func isMoreSevere(stallsA StallProfile, metricsA RangeMetrics, stallsB StallProfile, metricsB RangeMetrics) bool {
@@ -335,7 +355,10 @@ func isMoreSevere(stallsA StallProfile, metricsA RangeMetrics, stallsB StallProf
 
 // SelectBest evaluates candidates for shapeKey on twin by combining analytical
 // roofline cost with EMA measured latency and stall-based adjustments
-// (spillPenalty, longSBAdjustment, and mathPipeAdjustment).
+// (spillPenalty, longSBAdjustment, and mathPipeAdjustment). Invalid analytical
+// costs are excluded. Zero means unavailable: a candidate then needs actual
+// timing history. If no candidate has a finite positive score, SelectBest returns
+// an error instead of selecting an arbitrary candidate.
 func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candidates []ScheduleCandidate) (ScheduleCandidate, Recommendation, error) {
 	if len(candidates) == 0 {
 		return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: empty schedule candidates")
@@ -356,17 +379,20 @@ func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candida
 		rec = DiagnoseBottleneck(twin, StallProfile{}, RangeMetrics{})
 	}
 
-	bestIdx := 0
+	bestIdx := -1
 	bestScore := math.Inf(1)
 
 	for i, cand := range candidates {
 		score := m.scoreCandidate(cand, twin, sh, rec)
-		if score < bestScore {
+		if score > 0 && !math.IsNaN(score) && score < bestScore {
 			bestScore = score
 			bestIdx = i
 		}
 	}
 
+	if bestIdx < 0 {
+		return ScheduleCandidate{}, rec, fmt.Errorf("select best: no candidate has a usable cost")
+	}
 	chosen := candidates[bestIdx]
 	if sh != nil {
 		if obs, ok := sh.Candidates[chosen.Name]; ok && obs.Observations > 0 {
@@ -381,8 +407,22 @@ func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candida
 
 func (m *OnlineCostModel) scoreCandidate(cand ScheduleCandidate, twin HardwareTwin, sh *shapeHistory, shapeRec Recommendation) float64 {
 	baseCost := cand.AnalyticalCostUS
+	if validateAnalyticalCost(baseCost) != nil {
+		return math.Inf(1)
+	}
+	var observed *candidateRecord
+	if sh != nil {
+		observed = sh.Candidates[cand.Name]
+	}
+	if observed != nil && observed.LatencyObservations > 0 {
+		if baseCost == 0 {
+			baseCost = observed.EMALatencyUS
+		} else {
+			baseCost = 0.8*observed.EMALatencyUS + 0.2*baseCost
+		}
+	}
 	if baseCost <= 0 {
-		baseCost = 1.0
+		return math.Inf(1)
 	}
 
 	var (
@@ -393,9 +433,6 @@ func (m *OnlineCostModel) scoreCandidate(cand ScheduleCandidate, twin HardwareTw
 
 	if sh != nil {
 		if obs, ok := sh.Candidates[cand.Name]; ok && obs.Observations > 0 {
-			// Blend analytical roofline cost with EMA observed latency (80% EMA, 20% analytical).
-			baseCost = 0.8*obs.EMALatencyUS + 0.2*baseCost
-
 			spillBytes := obs.LastMetrics.LocalSpillLoadBytes + obs.LastMetrics.LocalSpillStoreBytes
 			if spillBytes > 0 || obs.LastMetrics.RegisterCount > 255 {
 				spillPenalty = 50.0 + float64(spillBytes)*0.05
@@ -466,24 +503,127 @@ func (m *OnlineCostModel) MarshalJSON() ([]byte, error) {
 	return json.Marshal(payload)
 }
 
-// UnmarshalJSON restores the online cost model's accumulated profile telemetry
-// from JSON.
+// UnmarshalJSON restores profile telemetry atomically after validation. Legacy
+// records without latency_observations retain counters but discard their EMA:
+// old EMA values may mix estimates and timings, even with a positive last duration.
 func (m *OnlineCostModel) UnmarshalJSON(data []byte) error {
 	var payload serializedCostModel
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return fmt.Errorf("unmarshal online cost model: %w", err)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if payload.Alpha <= 0 || payload.Alpha > 1 {
-		m.alpha = 0.5
-	} else {
-		m.alpha = payload.Alpha
+	if payload.Alpha == 0 {
+		payload.Alpha = 0.5
+	}
+	if !finite(payload.Alpha) || payload.Alpha <= 0 || payload.Alpha > 1 {
+		return fmt.Errorf("unmarshal online cost model: invalid alpha")
 	}
 	if payload.Shapes == nil {
-		m.shapes = make(map[string]*shapeHistory)
+		payload.Shapes = make(map[string]*shapeHistory)
+	}
+	for name, sh := range payload.Shapes {
+		if sh == nil {
+			return fmt.Errorf("unmarshal online cost model: nil shape %q", name)
+		}
+		if err := validateStallCounts(sh.WorstStalls); err != nil {
+			return fmt.Errorf("unmarshal online cost model: shape %q: %w", name, err)
+		}
+		if err := validateRangeMetrics(sh.WorstMetrics); err != nil {
+			return fmt.Errorf("unmarshal online cost model: shape %q: %w", name, err)
+		}
+		if sh.HasObservations != (len(sh.Candidates) > 0) {
+			return fmt.Errorf("unmarshal online cost model: inconsistent observations in shape %q", name)
+		}
+		if sh.Candidates == nil {
+			sh.Candidates = make(map[string]*candidateRecord)
+		}
+		for key, rec := range sh.Candidates {
+			if rec == nil || rec.Candidate.Name != key || rec.Observations <= 0 || rec.LatencyObservations < 0 || rec.LatencyObservations > rec.Observations {
+				return fmt.Errorf("unmarshal online cost model: invalid candidate record %q", key)
+			}
+			// A missing last timing is itself a telemetry-only observation. Even
+			// when earlier timings exist, not every observation can then be timed.
+			if rec.LastMetrics.DurationNS == 0 && rec.LatencyObservations == rec.Observations {
+				return fmt.Errorf("unmarshal online cost model: timing count contradicts last observation for %q", key)
+			}
+			if err := validateAnalyticalCost(rec.Candidate.AnalyticalCostUS); err != nil {
+				return fmt.Errorf("unmarshal online cost model: candidate %q: %w", key, err)
+			}
+			if err := validateStallCounts(rec.LastStalls); err != nil {
+				return fmt.Errorf("unmarshal online cost model: candidate %q: %w", key, err)
+			}
+			if err := validateRangeMetrics(rec.LastMetrics); err != nil {
+				return fmt.Errorf("unmarshal online cost model: candidate %q: %w", key, err)
+			}
+			if !finite(rec.EMALatencyUS) || rec.LatencyObservations == 0 && rec.EMALatencyUS != 0 || rec.LatencyObservations > 0 && rec.EMALatencyUS <= 0 {
+				return fmt.Errorf("unmarshal online cost model: invalid measured latency for %q", key)
+			}
+			for _, rate := range []float64{rec.EMALongSBRate, rec.EMAMathRate, rec.EMAMIORate, rec.EMABarrierRate} {
+				if !finite(rate) || rate < 0 || rate > 1 {
+					return fmt.Errorf("unmarshal online cost model: invalid stall rate for %q", key)
+				}
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.alpha, m.shapes = payload.Alpha, payload.Shapes
+	return nil
+}
+
+// UnmarshalJSON distinguishes absent legacy timing counts from an explicit new
+// count. Never infer measured history from observations or the last duration.
+func (r *candidateRecord) UnmarshalJSON(data []byte) error {
+	type plain candidateRecord
+	var value plain
+	wire := struct {
+		*plain
+		Timing json.RawMessage `json:"latency_observations"`
+	}{plain: &value}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if len(wire.Timing) == 0 {
+		value.LatencyObservations, value.EMALatencyUS = 0, 0
 	} else {
-		m.shapes = payload.Shapes
+		if string(wire.Timing) == "null" {
+			return fmt.Errorf("null latency observation count")
+		}
+		if err := json.Unmarshal(wire.Timing, &value.LatencyObservations); err != nil {
+			return err
+		}
+	}
+	*r = candidateRecord(value)
+	return nil
+}
+
+func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+func validateAnalyticalCost(cost float64) error {
+	if !finite(cost) || cost < 0 {
+		return fmt.Errorf("analytical cost must be finite and nonnegative")
+	}
+	return nil
+}
+
+func validateRangeMetrics(metrics RangeMetrics) error {
+	if metrics.RegisterCount < 0 || metrics.LocalSpillLoadBytes < 0 || metrics.LocalSpillStoreBytes < 0 || metrics.LocalSpillStoreBytes > math.MaxInt64-metrics.LocalSpillLoadBytes {
+		return fmt.Errorf("invalid resource counters")
+	}
+	for _, rate := range []float64{metrics.AchievedTFLOPS, metrics.AchievedHBMBWGBps, metrics.AchievedNVLinkBWGBps} {
+		if !finite(rate) || rate < 0 {
+			return fmt.Errorf("invalid achieved rate")
+		}
+	}
+	return nil
+}
+
+func validateStallCounts(stalls StallProfile) error {
+	var sum uint64
+	for _, n := range []uint64{stalls.StallMIOThrottle, stalls.StallMathPipeThrottle, stalls.StallLongScoreboard, stalls.StallShortScoreboard, stalls.StallBarrier, stalls.StallNotSelected} {
+		if n > math.MaxUint64-sum {
+			return fmt.Errorf("stall sample sum overflows")
+		}
+		sum += n
 	}
 	return nil
 }

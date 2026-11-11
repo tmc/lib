@@ -56,7 +56,7 @@ type Variant struct {
 
 // ProfileObservation is one sampled run of a variant.
 type ProfileObservation struct {
-	MedianUS float64      // median kernel duration over the sampled launches
+	MedianUS float64      // positive finite median; must be representable as nonzero uint64 nanoseconds
 	Metrics  RangeMetrics // register count and local-memory spill bytes
 }
 
@@ -136,6 +136,7 @@ type Trial struct {
 	Observation ProfileObservation
 	Stalls      StallHistogram
 	Err         error // nonnil if the candidate was disqualified
+	FeedbackErr error // model feedback failed; does not disqualify a valid measured winner
 }
 
 // A StepResult reports one [Daemon.Step].
@@ -502,17 +503,24 @@ func (d *Daemon) trialWith(ctx context.Context, col LiveCollector, c ScheduleCan
 	}
 	t.Observation, t.Stalls = obs, h
 	m := &measurement{variant: v, obs: obs, stalls: h}
+	ns := obs.MedianUS * 1000
+	validTiming := finite(obs.MedianUS) && ns >= 1 && ns < math.Ldexp(1, 64)
 	if obs.Metrics.LocalSpillLoadBytes > 0 || obs.Metrics.LocalSpillStoreBytes > 0 {
 		m.err = fmt.Errorf("%s: %d bytes spilled, %d reloaded: %w", c.Name,
 			obs.Metrics.LocalSpillStoreBytes, obs.Metrics.LocalSpillLoadBytes, ErrSpillDisqualified)
-	} else if obs.MedianUS <= 0 || math.IsNaN(obs.MedianUS) || math.IsInf(obs.MedianUS, 0) {
+	} else if !validTiming {
 		m.err = fmt.Errorf("%s: bad median %v us", c.Name, obs.MedianUS)
 	}
 	t.Err = m.err
 	d.measured[c.Name] = m
 	metrics := obs.Metrics
-	metrics.DurationNS = uint64(obs.MedianUS * 1000)
-	d.model.RecordObservation(d.cfg.ShapeKey, c, h.StallProfile(), metrics)
+	metrics.DurationNS = 0
+	if validTiming {
+		metrics.DurationNS = uint64(ns)
+	}
+	if err := d.model.RecordObservation(d.cfg.ShapeKey, c, h.StallProfile(), metrics); err != nil {
+		t.FeedbackErr = fmt.Errorf("record feedback %s: %w", c.Name, err)
+	}
 	d.weights = d.weights.Refine(d.cfg.Twin, c, h)
 	return t
 }

@@ -40,7 +40,7 @@ func ExampleOnlineCostModel() {
 	model := autotune.NewOnlineCostModel()
 	const shape = "M=128,N=4096,K=14336"
 
-	model.RecordObservation(
+	if err := model.RecordObservation(
 		shape,
 		candidates[0],
 		autotune.StallProfile{
@@ -52,7 +52,10 @@ func ExampleOnlineCostModel() {
 			DurationNS:    24000,
 			RegisterCount: 168,
 		},
-	)
+	); err != nil {
+		fmt.Println(err)
+		return
+	}
 
 	best, rec, err := model.SelectBest(shape, twin, candidates)
 	if err != nil {
