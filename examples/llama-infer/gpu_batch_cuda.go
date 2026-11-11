@@ -43,8 +43,33 @@ type GPUBatchScratchpad struct {
 	paged *pagedStep
 	fp8   *fp8Step
 
+	// step, if set on a scratchpad with neither paged nor fp8 bound, runs
+	// in place of the dense RoPE, StoreKV and attention launches. A test
+	// binds it to check another step against the engine's own.
+	step kvStep
+
 	// layer is non-nil only under LLAMA_INFER_CUDALAYER=1; see cudalayer_cuda.go.
 	layer *cudalayerRuntime
+}
+
+// kvStep is the attention of one forward call, run once per layer in place
+// of the dense launches: it rotates q and k, stores k and v at each row's
+// position, and attends. q and out hold rows of qHeads*headDim, k and v rows
+// of kvHeads*headDim.
+type kvStep interface {
+	attend(stream *cuda.Stream, counter *cudalaunch.Counter, layer int, q, k, v, out cudamem.Slice[float32], rows int, ropeTheta float32) error
+}
+
+// boundStep returns the step bound for the current batch, or nil for the
+// dense launches.
+func (sp *GPUBatchScratchpad) boundStep() kvStep {
+	switch {
+	case sp.paged != nil:
+		return sp.paged
+	case sp.fp8 != nil:
+		return sp.fp8
+	}
+	return sp.step
 }
 
 func newGPUBatchScratchpad(dev *cuda.Device, tracker *cudamem.Tracker, cfg *ModelConfig, capacity int) (*GPUBatchScratchpad, error) {
@@ -258,14 +283,8 @@ func gpuForwardBatchKV(ctx context.Context, eng *ModelEngine, sp *GPUBatchScratc
 		// (LLAMA_INFER_FP8_KV=1) does the same row by row on E4M3 caches;
 		// the dense path does the three launches per row against each row's
 		// own cache.
-		if sp.paged != nil {
-			if err := sp.paged.attend(eng.stream, &launches, layer,
-				sp.Q.Slice(0, batch*qDim), sp.K.Slice(0, batch*kvDim), sp.V.Slice(0, batch*kvDim), sp.AttnOut.Slice(0, batch*qDim),
-				batch, cfg.RopeTheta); err != nil {
-				return nil, stats, err
-			}
-		} else if sp.fp8 != nil {
-			if err := sp.fp8.attend(eng.stream, &launches, layer,
+		if step := sp.boundStep(); step != nil {
+			if err := step.attend(eng.stream, &launches, layer,
 				sp.Q.Slice(0, batch*qDim), sp.K.Slice(0, batch*kvDim), sp.V.Slice(0, batch*kvDim), sp.AttnOut.Slice(0, batch*qDim),
 				batch, cfg.RopeTheta); err != nil {
 				return nil, stats, err
