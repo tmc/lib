@@ -170,24 +170,50 @@ __device__ __forceinline__ unsigned int cudamega_resume(unsigned int* yield) {
     return atomicAdd(yield, CUDAMEGA_YIELD_EPOCH) + CUDAMEGA_YIELD_EPOCH;
 }
 
+__device__ __forceinline__ unsigned int cudamega_load_relaxed_ack(const unsigned int* ack) {
+#if defined(EG_HOST_EMU)
+    return __atomic_load_n(ack, __ATOMIC_RELAXED);
+#else
+    unsigned int v;
+    asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(ack) : "memory");
+    return v;
+#endif
+}
+
+// cudamega_wait_acks reads the acks with relaxed loads, eight in flight at
+// a time, and fences once they all hold w: acquire loads wait for one
+// another, and a scan of 47 of them took 9 us on GB10.
 __device__ unsigned int cudamega_wait_acks(const unsigned int* acks, unsigned int n, unsigned int w,
                                            unsigned int* abort, unsigned long long spins) {
     unsigned int i = 0u;
-    for (unsigned long long spin = 0ull; i < n && spin < spins;) {
-        const unsigned int a = cudamega_load_acquire_yield(acks + i);
-        if (a == w || (a & CUDAMEGA_YIELD_LEAVE) != 0u) {
-            ++i;
-            continue;
+    for (unsigned long long spin = 0ull; spin < spins; ++spin) {
+        for (; i < n; i += 8u) {
+            unsigned int a[8];
+#pragma unroll
+            for (unsigned int j = 0u; j < 8u; ++j) {
+                a[j] = i + j < n ? cudamega_load_relaxed_ack(acks + i + j) : w;
+            }
+            unsigned int k = 0u;
+#pragma unroll
+            for (unsigned int j = 0u; j < 8u; ++j) {
+                if (k == j && (a[j] == w || (a[j] & CUDAMEGA_YIELD_LEAVE) != 0u)) {
+                    ++k;
+                }
+            }
+            if (k < 8u) {
+                i += k;
+                break;
+            }
+        }
+        if (i >= n) {
+            __threadfence();
+            return 0u;
         }
         const unsigned int c = atomicAdd(abort, 0u);
         if (c != 0u) {
             return c;
         }
         __nanosleep(64);
-        ++spin;
-    }
-    if (i == n) {
-        return 0u;
     }
     return CUDAMEGA_ACK_TIMEOUT;
 }
