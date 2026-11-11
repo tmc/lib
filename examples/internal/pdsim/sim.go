@@ -45,8 +45,12 @@ type SimConfig struct {
 	// the step lasts as long as the slowest GPU's. If Router is nil, the
 	// mixed GPUs share one perfectly balanced batch.
 	Router Router
-	// ObserveStep, if set, is called for each step of a single-GPU run
-	// before the step's time advances.
+	// PerGPUClocks runs each routed GPU on its own clock instead: a GPU's
+	// step lasts as long as its own rows take. It needs a Router, two or
+	// more GPUs, and a static policy that keeps every GPU mixed.
+	PerGPUClocks bool
+	// ObserveStep, if set, is called for each step of a single-GPU or
+	// per-GPU clock run before the step's time advances.
 	ObserveStep func(StepRecord)
 	// Planner, if set, chooses each unified step of a single-GPU run: its
 	// prompt rows and whether they run as a separate prefill step. It is
@@ -57,9 +61,12 @@ type SimConfig struct {
 	Planner *continuousbatch.StepPlanner
 }
 
-// A StepRecord describes one simulated step of a single-GPU run.
+// A StepRecord describes one simulated step of a single-GPU or per-GPU
+// clock run.
 type StepRecord struct {
 	StartMS float64 `json:"start_ms"`
+	// GPU is the stepping GPU's index in a per-GPU clock run, else 0.
+	GPU int `json:"gpu,omitempty"`
 	// Green marks a step on one side of a green-context SM split: a
 	// prefill wave (no decode rows) or the decode step beside it.
 	Green         bool `json:"green,omitempty"`
@@ -276,6 +283,9 @@ func RunClosedLoop(cfg SimConfig, policy Policy, reqs []RequestSpec, concurrency
 	if concurrency <= 0 {
 		concurrency = 1
 	}
+	if cfg.PerGPUClocks {
+		return runPerGPU(cfg, policy, reqs, concurrency, true)
+	}
 	if cfg.NumGPUs <= 1 && cfg.Level == LevelGPU {
 		return runSingleGPU(cfg, policy, reqs, concurrency, true)
 	}
@@ -295,6 +305,9 @@ func RunOpenLoop(cfg SimConfig, policy Policy, reqs []RequestSpec) SimMetrics {
 // includes that wait. A limit of 0 means no cap.
 func RunCappedOpenLoop(cfg SimConfig, policy Policy, reqs []RequestSpec, limit int) SimMetrics {
 	limit = max(0, limit)
+	if cfg.PerGPUClocks {
+		return runPerGPU(cfg, policy, reqs, limit, false)
+	}
 	if cfg.NumGPUs <= 1 && cfg.Level == LevelGPU {
 		return runSingleGPU(cfg, policy, reqs, limit, false)
 	}
