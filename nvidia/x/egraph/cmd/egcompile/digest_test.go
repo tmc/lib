@@ -127,7 +127,8 @@ func TestOutputDigests(t *testing.T) {
 }
 
 // digestOutput runs c digestRuns times and returns sha256:<hex> of the
-// output, or refused: <message> if egcompile failed. It returns an error
+// output, or refused: <message> if egcompile failed, with a multi-line
+// message joined by "; ". It returns an error
 // if the runs disagree or a failure wrote output.
 func digestOutput(c digestCase) (string, error) {
 	args := append([]string{"-facts", filepath.Join("testdata", c.facts)}, c.flags...)
@@ -141,7 +142,10 @@ func digestOutput(c digestCase) (string, error) {
 		case out.Len() > 0:
 			return "", fmt.Errorf("exit %d with %d bytes of output", code, out.Len())
 		default:
-			result = "refused: " + strings.TrimSpace(strings.TrimPrefix(errBuf.String(), "egcompile: "))
+			// A refusal can name several facts, one per line; record it
+			// on one line so digests.txt keeps one case per line.
+			msg := strings.TrimSpace(strings.TrimPrefix(errBuf.String(), "egcompile: "))
+			result = "refused: " + strings.Join(strings.Fields(strings.ReplaceAll(msg, "\n", "; ")), " ")
 		}
 		if i == 0 {
 			first = result
