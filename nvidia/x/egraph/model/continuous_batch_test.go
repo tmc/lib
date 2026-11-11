@@ -5,18 +5,19 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudakv"
 	"github.com/tmc/lib/nvidia/x/egraph/specdecode"
 )
 
 // insertPrompt allocates sequence key a table for tokens, sharing the
 // longest recorded prefix, and records the whole pages of tokens as written.
-func insertPrompt(t *testing.T, tree *RadixKVTree, key int64, tokens []int) (pages []int, hits int, node *RadixNode, err error) {
+func insertPrompt(t *testing.T, tree *RadixKVTree, key int64, tokens []int) (pages []int, hits int, node *cudakv.RadixNode, err error) {
 	t.Helper()
 	shared, node, err := tree.allocSequence(key, tokens, len(tokens))
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	if err := tree.publish(key, tokens, len(tokens)); err != nil {
+	if node, err = tree.publish(key, tokens, len(tokens), node); err != nil {
 		t.Fatal(err)
 	}
 	return tree.table(key), len(shared), node, nil

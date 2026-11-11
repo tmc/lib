@@ -204,8 +204,8 @@ func TestRadixKVTreeInsertPrefixWholePages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(node.Tokens, tokens[:4]) || !slices.Equal(node.PageIDs, pages[:1]) {
-		t.Errorf("InsertPrefix recorded tokens %v pages %v, want %v %v: only the whole page", node.Tokens, node.PageIDs, tokens[:4], pages[:1])
+	if !slices.Equal(node.Tokens, int32s(tokens[:4])) || !slices.Equal(node.Blocks, pages[:1]) {
+		t.Errorf("InsertPrefix recorded tokens %v pages %v, want %v %v: only the whole page", node.Tokens, node.Blocks, tokens[:4], pages[:1])
 	}
 	for i, want := range []int{2, 1} {
 		if h, _ := tree.blocks.Holders(pages[i]); h != want {
@@ -291,15 +291,47 @@ func TestRadixKVTreeEvictCountsFreedPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pages, _, _, err := insertPrompt(t, tree, 1, []int{1, 2, 3, 4, 5, 6, 7, 8})
+	pages, _, pin, err := insertPrompt(t, tree, 1, []int{1, 2, 3, 4, 5, 6, 7, 8})
 	if err != nil {
 		t.Fatal(err)
 	}
+	tree.Release(pin)
 	tree.freeSequence(1)
 	if err := tree.blocks.Retain(pages[:1]); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := tree.EvictLRU(2); err == nil || n != 1 {
 		t.Errorf("EvictLRU(2) = %d, %v, want 1 and an error", n, err)
+	}
+}
+
+// TestContinuousBatchEvictionSkipsHeldPrefix checks that making room never
+// evicts a segment whose pages a live sequence holds: evicting it would free
+// nothing and lose the prefix.
+func TestContinuousBatchEvictionSkipsHeldPrefix(t *testing.T) {
+	tree, err := NewRadixKVTree(3, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{Arch: "sm_121a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := NewContinuousBatchScheduler(tree, table, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	if err := sched.Admit(&InFlightSequence{ID: "a", Phase: PhaseDecode, PromptTokens: prompt}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sched.Admit(&InFlightSequence{ID: "b", Phase: PhaseDecode, PromptTokens: []int{50, 51, 52, 53, 54, 55, 56, 57}}); err == nil {
+		t.Errorf("Admit with one free page for two: no error")
+	}
+	if _, pages, _ := tree.MatchPrefix(prompt); len(pages) != 2 {
+		t.Errorf("a's prefix lost to eviction: %d of 2 pages still cached", len(pages))
+	}
+	if err := sched.Check(); err != nil {
+		t.Error(err)
 	}
 }

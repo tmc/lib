@@ -30,35 +30,21 @@ const (
 	PhaseSpeculativeVerify SequencePhase = "speculative_verify"
 )
 
-// RadixNode is a prefix-tree node in [RadixKVTree] mapping a token slice edge
-// to shared physical KV page IDs. Every edge is a whole number of pages, and
-// children are keyed by their first page of tokens.
-type RadixNode struct {
-	Tokens     []int
-	PageIDs    []int
-	PrefixHash [32]byte
-	RefCount   int
-	LastAccess uint64
-	Parent     *RadixNode
-	Children   map[string]*RadixNode
-
-	key string // key in Parent.Children
-}
-
-// RadixKVTree is a reference-counted prefix-hash radix tree that maps token
-// prefixes to shared physical KV cache page IDs and evicts zero-reference leaf
-// nodes in LRU order when physical pages are needed.
+// RadixKVTree is a pool of physical KV pages with a prefix cache over them:
+// a [cudakv.BlockAllocator] that owns the pages and a [cudakv.RadixTree]
+// that maps token prefixes to the pages holding their KV, and evicts the
+// least recently matched segments when pages are needed.
 //
-// The pages belong to a [cudakv.BlockAllocator]. The tree holds each page it
-// records once, and each sequence of a [ContinuousBatchScheduler] holds the
-// pages of its table, so a page returns to the pool when the last of them
-// lets go. A page held by more than one is read-only.
+// Each sequence of a [ContinuousBatchScheduler] holds the pages of its
+// table, and the tree holds each page it records, so a page returns to the
+// pool when the last of them lets go. A page held by more than one is
+// read-only. A sequence pins the tree path covering the pages it holds, so
+// eviction drops only segments whose pages no sequence holds.
 type RadixKVTree struct {
 	mu        sync.Mutex
 	pageSize  int
 	blocks    *cudakv.BlockAllocator
-	root      *RadixNode
-	clock     uint64
+	tree      *cudakv.RadixTree
 	cacheHits int
 }
 
@@ -71,12 +57,12 @@ func NewRadixKVTree(totalPages, pageSize int) (*RadixKVTree, error) {
 	if pageSize <= 0 {
 		pageSize = 16
 	}
+	// Every segment holds at least one page, so a tree of totalPages
+	// segments never evicts for want of room in the tree itself.
 	return &RadixKVTree{
 		pageSize: pageSize,
 		blocks:   cudakv.NewBlockAllocator(pageSize, totalPages),
-		root: &RadixNode{
-			Children: make(map[string]*RadixNode),
-		},
+		tree:     cudakv.NewRadixTree(totalPages, pageSize),
 	}, nil
 }
 
@@ -111,7 +97,7 @@ func (t *RadixKVTree) FreePages() int {
 	return t.blocks.NumFreeBlocks()
 }
 
-// UsedPages returns the number of physical KV pages held by radix tree nodes
+// UsedPages returns the number of physical KV pages held by the prefix cache
 // or by sequences.
 func (t *RadixKVTree) UsedPages() int {
 	if t == nil {
@@ -133,99 +119,23 @@ func (t *RadixKVTree) CacheHits() int {
 	return t.cacheHits
 }
 
-// MatchPrefix walks the radix tree for the longest page-aligned prefix of
-// tokens, splitting an edge at a page boundary if the match ends inside it, and
-// returns the number of matched prefix tokens, the shared physical KV page IDs,
-// and the deepest matched [RadixNode].
-func (t *RadixKVTree) MatchPrefix(tokens []int) (matchedTokens int, pageIDs []int, node *RadixNode) {
+// int32s converts token IDs to the [cudakv.RadixTree] representation.
+func int32s(tokens []int) []int32 {
+	out := make([]int32, len(tokens))
+	for i, tok := range tokens {
+		out[i] = int32(tok)
+	}
+	return out
+}
+
+// MatchPrefix returns the longest recorded whole-page prefix of tokens: the
+// number of tokens matched, the pages holding them, and the node the match
+// ends at. It pins nothing.
+func (t *RadixKVTree) MatchPrefix(tokens []int) (matchedTokens int, pageIDs []int, node *cudakv.RadixNode) {
 	if t == nil || len(tokens) == 0 {
 		return 0, nil, nil
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.matchPrefixLocked(tokens)
-}
-
-func (t *RadixKVTree) matchPrefixLocked(tokens []int) (int, []int, *RadixNode) {
-	cur := t.root
-	t.clock++
-	cur.LastAccess = t.clock
-
-	var (
-		matched int
-		pages   []int
-		prefix  []int
-	)
-	rem := tokens
-	for len(rem) >= t.pageSize {
-		child, ok := cur.Children[pageKey(rem[:t.pageSize])]
-		if !ok {
-			break
-		}
-		// Only whole pages are shared: a page holding a token past the
-		// common prefix belongs to the other sequence.
-		common := commonPrefixLen(rem, child.Tokens)
-		common -= common % t.pageSize
-		if common == 0 {
-			break
-		}
-		if common < len(child.Tokens) {
-			child = t.splitNodeLocked(cur, child, common)
-		}
-		t.clock++
-		child.LastAccess = t.clock
-		prefix = append(prefix, child.Tokens...)
-		pages = append(pages, child.PageIDs...)
-		matched += len(child.Tokens)
-		rem = rem[len(child.Tokens):]
-		cur = child
-	}
-	return matched, pages, cur
-}
-
-func (t *RadixKVTree) splitNodeLocked(parent, child *RadixNode, splitToks int) *RadixNode {
-	splitPages := splitToks / t.pageSize
-
-	midTokens := slices.Clone(child.Tokens[:splitToks])
-	midPages := slices.Clone(child.PageIDs[:splitPages])
-
-	var pathToks []int
-	for p := parent; p != nil && p != t.root; p = p.Parent {
-		pathToks = append(slices.Clone(p.Tokens), pathToks...)
-	}
-	pathToks = append(pathToks, midTokens...)
-
-	mid := &RadixNode{
-		Tokens:     midTokens,
-		PageIDs:    midPages,
-		PrefixHash: PrefixHash(pathToks),
-		RefCount:   child.RefCount,
-		LastAccess: child.LastAccess,
-		Children:   make(map[string]*RadixNode, 1),
-	}
-
-	child.Tokens = slices.Clone(child.Tokens[splitToks:])
-	child.PageIDs = slices.Clone(child.PageIDs[splitPages:])
-	t.linkLocked(parent, mid)
-	t.linkLocked(mid, child)
-	return mid
-}
-
-// linkLocked makes child a child of parent, keyed by its first page.
-func (t *RadixKVTree) linkLocked(parent, child *RadixNode) {
-	child.key = pageKey(child.Tokens[:t.pageSize])
-	child.Parent = parent
-	parent.Children[child.key] = child
-}
-
-// pageKey returns the child key for an edge whose first page is page.
-func pageKey(page []int) string {
-	b := make([]byte, 0, 1+8*len(page))
-	b = append(b, 'p')
-	for _, tok := range page {
-		b = binary.LittleEndian.AppendUint64(b, uint64(tok))
-	}
-	return string(b)
+	return t.tree.MatchPrefix(int32s(tokens))
 }
 
 // InsertPrefix records that pages hold the KV of tokens, one page for each
@@ -236,80 +146,50 @@ func pageKey(page []int) string {
 // The KV must already be written, or its writes scheduled ahead of any
 // reader: [RadixKVTree.MatchPrefix] hands the pages to other sequences,
 // which read them and never write them. The tree holds each page it records
-// until it evicts the node. The returned node is not retained.
-func (t *RadixKVTree) InsertPrefix(tokens, pages []int) (*RadixNode, error) {
+// until it evicts the segment. The returned node is not pinned.
+func (t *RadixKVTree) InsertPrefix(tokens, pages []int) (*cudakv.RadixNode, error) {
 	if t == nil {
 		return nil, errors.New("radix kv tree: nil tree")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.insertLocked(tokens, pages)
-}
-
-func (t *RadixKVTree) insertLocked(tokens, pages []int) (*RadixNode, error) {
+	if err := t.insertLocked(tokens, pages); err != nil {
+		return nil, err
+	}
 	n := min(len(tokens)/t.pageSize, len(pages))
-	tokens = tokens[:n*t.pageSize]
-	matched, _, cur := t.matchPrefixLocked(tokens)
-	if matched == len(tokens) {
-		return cur, nil
-	}
-	added := pages[matched/t.pageSize : n]
-	if err := t.blocks.Retain(added); err != nil {
-		return nil, fmt.Errorf("radix kv tree: insert: %w", err)
-	}
-	leaf := &RadixNode{
-		Tokens:     slices.Clone(tokens[matched:]),
-		PageIDs:    slices.Clone(added),
-		PrefixHash: PrefixHash(tokens),
-		LastAccess: t.clock,
-		Children:   make(map[string]*RadixNode),
-	}
-	t.linkLocked(cur, leaf)
-	return leaf, nil
+	_, _, node := t.tree.MatchPrefix(int32s(tokens[:n*t.pageSize]))
+	return node, nil
 }
 
-// Retain increments the reference count for node and all of its ancestors.
-func (t *RadixKVTree) Retain(node *RadixNode) {
-	if t == nil || node == nil {
+func (t *RadixKVTree) insertLocked(tokens, pages []int) error {
+	n := min(len(tokens)/t.pageSize, len(pages))
+	if n == 0 {
+		return nil
+	}
+	taken, evicted, err := t.tree.Insert(int32s(tokens[:n*t.pageSize]), pages[:n])
+	if err != nil {
+		return fmt.Errorf("radix kv tree: insert: %w", err)
+	}
+	if err := t.blocks.Retain(taken); err != nil {
+		return fmt.Errorf("radix kv tree: insert: %w", err)
+	}
+	if err := t.blocks.Release(evicted); err != nil {
+		return fmt.Errorf("radix kv tree: insert: %w", err)
+	}
+	return nil
+}
+
+// Release unpins node, a node a sequence pinned. Releasing nil does nothing.
+func (t *RadixKVTree) Release(node *cudakv.RadixNode) {
+	if t == nil {
 		return
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.retainLocked(node)
+	t.tree.Release(node)
 }
 
-func (t *RadixKVTree) retainLocked(node *RadixNode) {
-	t.clock++
-	for p := node; p != nil && p != t.root; p = p.Parent {
-		p.RefCount++
-		p.LastAccess = t.clock
-	}
-}
-
-// Release decrements the reference count for node and all of its ancestors,
-// making zero-reference leaves eligible for future LRU eviction.
-func (t *RadixKVTree) Release(node *RadixNode) {
-	if t == nil || node == nil {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.releaseLocked(node)
-}
-
-func (t *RadixKVTree) releaseLocked(node *RadixNode) {
-	t.clock++
-	for p := node; p != nil && p != t.root; p = p.Parent {
-		if p.RefCount > 0 {
-			p.RefCount--
-		}
-		p.LastAccess = t.clock
-	}
-}
-
-// EvictLRU evicts zero-reference leaf nodes in least-recently-used order until
-// at least neededPages physical KV pages have been returned to the free pool.
-// Evicting a node frees only the pages no sequence still holds.
+// EvictLRU evicts unpinned segments in least-recently-matched order until at
+// least neededPages physical KV pages have been returned to the free pool.
+// It returns the number of pages freed.
 func (t *RadixKVTree) EvictLRU(neededPages int) (int, error) {
 	if t == nil {
 		return 0, errors.New("radix kv tree: nil tree")
@@ -322,17 +202,15 @@ func (t *RadixKVTree) EvictLRU(neededPages int) (int, error) {
 func (t *RadixKVTree) evictLRULocked(neededPages int) (int, error) {
 	freed := 0
 	for freed < neededPages {
-		victim := t.findLRUZeroRefLeafLocked(t.root)
-		if victim == nil {
+		victim := t.tree.Evict(1)
+		if len(victim) == 0 {
 			break
 		}
 		before := t.blocks.NumFreeBlocks()
-		if err := t.blocks.Release(victim.PageIDs); err != nil {
+		if err := t.blocks.Release(victim); err != nil {
 			return freed, fmt.Errorf("radix kv tree: evict: %w", err)
 		}
 		freed += t.blocks.NumFreeBlocks() - before
-		delete(victim.Parent.Children, victim.key)
-		victim.Parent = nil
 	}
 	if freed < neededPages {
 		return freed, fmt.Errorf("radix kv tree: evicted %d pages, still short of %d needed (active pinned refs prevent eviction)", freed, neededPages)
@@ -351,20 +229,21 @@ func (t *RadixKVTree) reserveLocked(needed int) error {
 }
 
 // allocSequence gives sequence key a page table covering tokens. It shares
-// the pages of the longest recorded prefix of tokens[:limit], retains that
-// prefix's node, and returns the shared pages and the node.
-func (t *RadixKVTree) allocSequence(key int64, tokens []int, limit int) ([]int, *RadixNode, error) {
+// the pages of the longest recorded prefix of tokens[:limit] and pins it.
+// It returns the shared pages and the pinned node, to pass to publish and
+// at last to Release.
+func (t *RadixKVTree) allocSequence(key int64, tokens []int, limit int) ([]int, *cudakv.RadixNode, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	_, shared, node := t.matchPrefixLocked(tokens[:limit])
-	t.retainLocked(node) // so that making room cannot evict the prefix
+	// Pin first, so that making room cannot evict the prefix.
+	_, shared, node := t.tree.Acquire(int32s(tokens[:limit]))
 	needed := (len(tokens)+t.pageSize-1)/t.pageSize - len(shared)
 	err := t.reserveLocked(needed)
 	if err == nil {
 		err = t.blocks.AllocSequence(key, shared, len(tokens))
 	}
 	if err != nil {
-		t.releaseLocked(node)
+		t.tree.Release(node)
 		return nil, nil, err
 	}
 	t.cacheHits += len(shared)
@@ -386,16 +265,21 @@ func (t *RadixKVTree) reserve(key int64, pos int) (int, error) {
 }
 
 // publish records the whole pages of the first written tokens of sequence
-// key, so later sequences can share them.
-func (t *RadixKVTree) publish(key int64, tokens []int, written int) error {
+// key, so later sequences can share them, and moves the sequence's pin from
+// pin to the node covering them, which it returns.
+func (t *RadixKVTree) publish(key int64, tokens []int, written int, pin *cudakv.RadixNode) (*cudakv.RadixNode, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	pages, err := t.blocks.Share(key, written)
 	if err != nil {
-		return err
+		return pin, err
 	}
-	_, err = t.insertLocked(tokens[:written], pages)
-	return err
+	if err := t.insertLocked(tokens[:written], pages); err != nil {
+		return pin, err
+	}
+	_, _, node := t.tree.Acquire(int32s(tokens[:len(pages)*t.pageSize]))
+	t.tree.Release(pin)
+	return node, nil
 }
 
 // table returns sequence key's page table.
@@ -412,51 +296,6 @@ func (t *RadixKVTree) freeSequence(key int64) {
 	t.blocks.FreeSequence(key)
 }
 
-func (t *RadixKVTree) findLRUZeroRefLeafLocked(cur *RadixNode) *RadixNode {
-	if cur == nil {
-		return nil
-	}
-	var best *RadixNode
-	for _, child := range cur.Children {
-		if len(child.Children) == 0 {
-			if child.RefCount == 0 && t.freesPageLocked(child) {
-				if best == nil || child.LastAccess < best.LastAccess {
-					best = child
-				}
-			}
-			continue
-		}
-		if cand := t.findLRUZeroRefLeafLocked(child); cand != nil {
-			if best == nil || cand.LastAccess < best.LastAccess {
-				best = cand
-			}
-		}
-	}
-	return best
-}
-
-// freesPageLocked reports whether evicting n would free a page: whether
-// the tree is the only holder of one of n's pages. Evicting a node whose
-// pages sequences still hold would free nothing and lose the prefix.
-func (t *RadixKVTree) freesPageLocked(n *RadixNode) bool {
-	for _, p := range n.PageIDs {
-		if h, _ := t.blocks.Holders(p); h == 1 {
-			return true
-		}
-	}
-	return false
-}
-
-func commonPrefixLen(a, b []int) int {
-	n := min(len(a), len(b))
-	for i := range n {
-		if a[i] != b[i] {
-			return i
-		}
-	}
-	return n
-}
-
 // InFlightSequence describes a single active request managed by
 // [ContinuousBatchScheduler].
 type InFlightSequence struct {
@@ -470,7 +309,9 @@ type InFlightSequence struct {
 	AcceptanceRate float64
 	PageIDs        []int
 	CachedPages    int
-	RadixNode      *RadixNode
+	// RadixNode is the end of the prefix-cache path the sequence pins:
+	// the pages it shares, then those it has published.
+	RadixNode *cudakv.RadixNode
 
 	key int64 // the sequence's ID in the tree's page allocator
 }
@@ -594,14 +435,13 @@ func (s *ContinuousBatchScheduler) Admit(seq *InFlightSequence) error {
 	}
 	seq.PageIDs = s.tree.table(seq.key)
 	seq.CachedPages = len(shared)
-	seq.RadixNode = node
 	written := len(seq.PromptTokens)
 	if prefill {
 		seq.PrefillOffset = max(seq.PrefillOffset, len(shared)*s.tree.PageSize())
 		written = seq.PrefillOffset
 	}
-	if err := s.tree.publish(seq.key, seq.PromptTokens, written); err != nil {
-		s.tree.Release(node)
+	if seq.RadixNode, err = s.tree.publish(seq.key, seq.PromptTokens, written, node); err != nil {
+		s.tree.Release(seq.RadixNode)
 		s.tree.freeSequence(seq.key)
 		return fmt.Errorf("continuous batch scheduler admit %s: %w", seq.ID, err)
 	}
@@ -618,7 +458,7 @@ func (s *ContinuousBatchScheduler) Admit(seq *InFlightSequence) error {
 	return nil
 }
 
-// Complete finishes seqID, releasing its pinned [RadixNode] reference count so
+// Complete finishes seqID, unpinning its prefix-cache path so
 // its KV pages can be shared by future prefixes or evicted under memory pressure.
 func (s *ContinuousBatchScheduler) Complete(seqID string) error {
 	if s == nil {
@@ -659,16 +499,16 @@ func (s *ContinuousBatchScheduler) Check() error {
 		return fmt.Errorf("continuous batch scheduler: %w", err)
 	}
 	holds := make([]int, t.blocks.TotalBlocks())
-	var walk func(n *RadixNode)
-	walk = func(n *RadixNode) {
-		for _, p := range n.PageIDs {
+	var walk func(n *cudakv.RadixNode)
+	walk = func(n *cudakv.RadixNode) {
+		for _, p := range n.Blocks {
 			holds[p]++
 		}
 		for _, c := range n.Children {
 			walk(c)
 		}
 	}
-	walk(t.root)
+	walk(t.tree.Root)
 	for _, seq := range s.sequences {
 		table := t.blocks.Table(seq.key)
 		if !slices.Equal(seq.PageIDs, table) {
@@ -850,7 +690,8 @@ func (s *ContinuousBatchScheduler) ScheduleStep(ctx context.Context) (*Scheduled
 				})
 			}
 			seq.PrefillOffset += chunk
-			if err := s.tree.publish(seq.key, seq.PromptTokens, seq.PrefillOffset); err != nil {
+			var err error
+			if seq.RadixNode, err = s.tree.publish(seq.key, seq.PromptTokens, seq.PrefillOffset, seq.RadixNode); err != nil {
 				return nil, fmt.Errorf("continuous batch scheduler: sequence %s: %w", seq.ID, err)
 			}
 			if seq.PrefillOffset >= len(seq.PromptTokens) {
