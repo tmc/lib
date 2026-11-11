@@ -15,6 +15,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -169,7 +170,9 @@ type MemoryWorkloadSection struct {
 	GlobalStoreEfficiencyPct float64 `json:"global_store_efficiency_pct"`
 }
 
-// OccupancySection is Section 3 of KernelProfileReport.
+// OccupancySection is Section 3 of KernelProfileReport. LimitsSource names
+// where the per-SM limits came from: the launch configuration, the
+// cudaoccupancy arch table, or both.
 type OccupancySection struct {
 	TheoreticalOccupancyPct float64 `json:"theoretical_occupancy_pct"`
 	AchievedOccupancyPct    float64 `json:"achieved_occupancy_pct"`
@@ -181,6 +184,7 @@ type OccupancySection struct {
 	RegisterLimitWarps      int     `json:"register_limit_warps"`
 	SharedMemLimitWarps     int     `json:"shared_mem_limit_warps"`
 	Limiter                 string  `json:"limiter"`
+	LimitsSource            string  `json:"limits_source,omitempty"`
 }
 
 // StallReasonEntry is one row of WarpStallSection.
@@ -512,7 +516,8 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	}
 
 	// Section 3: Occupancy.
-	occSection := buildOccupancySection(counters, in.OccupancyConfig)
+	occSection, occUnavailable := buildOccupancySection(counters, in.Arch, in.OccupancyConfig)
+	unavailable = append(unavailable, occUnavailable...)
 
 	// Section 4: Warp State & Stall Reasons.
 	instExec := counters["sm__inst_executed.sum"]
@@ -662,34 +667,63 @@ func resolveRooflineModel(deviceName, arch string, residency cudaroofline.Reside
 	return m, peakTFLOPS, nil
 }
 
-func buildOccupancySection(counters map[string]float64, cfg *OccupancyLaunchConfig) OccupancySection {
-	maxWarps := 48
-	maxBlocks := 24
-	maxRegs := 65536
-	maxShared := 102400
-	regGran := 256
-	sharedGran := 128
+// smLimits are the per-SM resource limits occupancy is computed from. A
+// zero field is unknown.
+type smLimits struct {
+	warps, blocks, regs, shared int
+	regGran, sharedGran         int
+}
 
+// occupancyLimits returns the per-SM limits of arch from the cudaoccupancy
+// table, each overridden by the launch configuration's device-reported
+// value, and names where they came from.
+func occupancyLimits(arch string, cfg *OccupancyLaunchConfig) (smLimits, string) {
+	var lim smLimits
+	var sources []string
+	if dev, err := cudaoccupancy.LookupDevice(arch); err == nil {
+		lim = smLimits{
+			warps:      dev.MaxWarpsPerSM,
+			blocks:     dev.MaxBlocksPerSM,
+			regs:       dev.MaxRegistersPerSM,
+			shared:     dev.MaxSharedMemoryPerSM,
+			regGran:    dev.RegAllocationUnit,
+			sharedGran: dev.SmemAllocationUnit,
+		}
+		src := "arch table " + dev.Architecture + " (datasheet)"
+		if dev.Source != "" {
+			src = "arch table " + dev.Architecture + " (probed on " + dev.Source + ")"
+		}
+		sources = append(sources, src)
+	}
 	if cfg != nil {
-		if cfg.MaxWarpsPerSM > 0 {
-			maxWarps = cfg.MaxWarpsPerSM
+		set := func(dst *int, v int) bool {
+			if v > 0 {
+				*dst = v
+				return true
+			}
+			return false
 		}
-		if cfg.MaxBlocksPerSM > 0 {
-			maxBlocks = cfg.MaxBlocksPerSM
-		}
-		if cfg.MaxRegistersPerSM > 0 {
-			maxRegs = cfg.MaxRegistersPerSM
-		}
-		if cfg.MaxSharedBytesPerSM > 0 {
-			maxShared = cfg.MaxSharedBytesPerSM
-		}
-		if cfg.RegisterAllocationGran > 0 {
-			regGran = cfg.RegisterAllocationGran
-		}
-		if cfg.SharedAllocationGran > 0 {
-			sharedGran = cfg.SharedAllocationGran
+		// Every set call must run, so none may short-circuit.
+		overridden := set(&lim.warps, cfg.MaxWarpsPerSM)
+		overridden = set(&lim.blocks, cfg.MaxBlocksPerSM) || overridden
+		overridden = set(&lim.regs, cfg.MaxRegistersPerSM) || overridden
+		overridden = set(&lim.shared, cfg.MaxSharedBytesPerSM) || overridden
+		overridden = set(&lim.regGran, cfg.RegisterAllocationGran) || overridden
+		overridden = set(&lim.sharedGran, cfg.SharedAllocationGran) || overridden
+		if overridden {
+			sources = append([]string{"launch config"}, sources...)
 		}
 	}
+	return lim, strings.Join(sources, " over ")
+}
+
+// buildOccupancySection computes theoretical occupancy and its limiters
+// from the launch configuration and the per-SM limits of arch. What it
+// cannot compute, because a limit or the launch configuration is unknown,
+// it returns in unavailable rather than assuming.
+func buildOccupancySection(counters map[string]float64, arch string, cfg *OccupancyLaunchConfig) (sec OccupancySection, unavailable []string) {
+	lim, source := occupancyLimits(arch, cfg)
+	missing := func(metric string) { unavailable = append(unavailable, "occupancy."+metric) }
 
 	achievedPct := firstPositive(counters,
 		"sm__warps_active.avg.pct_of_peak_sustained_active",
@@ -700,93 +734,110 @@ func buildOccupancySection(counters map[string]float64, cfg *OccupancyLaunchConf
 		"sm__maximum_warps_avg_per_active_cycle_pct",
 	)
 
-	blockLimitWarps := maxWarps
-	regLimitWarps := maxWarps
-	sharedLimitWarps := maxWarps
-	activeBlocks := maxBlocks
-	limiter := "warps_per_sm"
-
-	if cfg != nil && cfg.BlockSize > 0 {
+	var blockLimitWarps, regLimitWarps, sharedLimitWarps, activeBlocks int
+	limiter := ""
+	known := cfg != nil && cfg.BlockSize > 0 && lim.warps > 0
+	if known {
 		warpsPerBlock := (cfg.BlockSize + 31) / 32
-		if warpsPerBlock < 1 {
-			warpsPerBlock = 1
-		}
-		blocksByWarps := maxWarps / warpsPerBlock
-		blocksBySlot := maxBlocks
-		if blocksByWarps < blocksBySlot {
-			blockLimitWarps = blocksByWarps * warpsPerBlock
+		blocksByWarps := lim.warps / warpsPerBlock
+
+		blocksBySlot := lim.blocks
+		if blocksBySlot > 0 {
+			blockLimitWarps = min(blocksByWarps, blocksBySlot) * warpsPerBlock
 		} else {
-			blockLimitWarps = blocksBySlot * warpsPerBlock
-			if blockLimitWarps > maxWarps {
-				blockLimitWarps = maxWarps
+			missing("block_limit_warps")
+			known = false
+		}
+
+		blocksByRegs := 0
+		if cfg.RegistersPerThread > 0 && lim.regs > 0 && lim.regGran > 0 {
+			regsPerWarp := roundUp(cfg.RegistersPerThread*32, lim.regGran)
+			blocksByRegs = (lim.regs / regsPerWarp) / warpsPerBlock
+			regLimitWarps = min(blocksByRegs*warpsPerBlock, lim.warps)
+		} else {
+			missing("register_limit_warps")
+			known = false
+		}
+
+		blocksByShared := blocksByWarps
+		sharedLimitWarps = lim.warps
+		if total := cfg.StaticSharedBytes + cfg.DynamicSharedBytes; total > 0 {
+			if lim.shared > 0 && lim.sharedGran > 0 {
+				blocksByShared = lim.shared / roundUp(total, lim.sharedGran)
+				sharedLimitWarps = min(blocksByShared*warpsPerBlock, lim.warps)
+			} else {
+				sharedLimitWarps = 0
+				missing("shared_mem_limit_warps")
+				known = false
 			}
 		}
 
-		blocksByRegs := maxBlocks
-		if cfg.RegistersPerThread > 0 {
-			regsPerWarp := roundUp(cfg.RegistersPerThread*32, regGran)
-			maxWarpsByReg := maxRegs / regsPerWarp
-			blocksByRegs = maxWarpsByReg / warpsPerBlock
-			regLimitWarps = blocksByRegs * warpsPerBlock
-			if regLimitWarps > maxWarps {
-				regLimitWarps = maxWarps
+		if known {
+			activeBlocks = max(0, min(blocksByWarps, blocksBySlot, blocksByRegs, blocksByShared))
+			if theoreticalPct <= 0 {
+				theoWarps := min(activeBlocks*warpsPerBlock, lim.warps)
+				theoreticalPct = float64(theoWarps) / float64(lim.warps) * 100.0
+			}
+			minLimit := min(blockLimitWarps, regLimitWarps, sharedLimitWarps)
+			switch {
+			case regLimitWarps == minLimit && regLimitWarps < lim.warps:
+				limiter = "registers"
+			case sharedLimitWarps == minLimit && sharedLimitWarps < lim.warps:
+				limiter = "shared_memory"
+			case blockLimitWarps == minLimit && blockLimitWarps < lim.warps:
+				limiter = "block_size"
+			default:
+				limiter = "warps_per_sm"
 			}
 		}
-
-		blocksByShared := maxBlocks
-		totalSharedPerBlock := cfg.StaticSharedBytes + cfg.DynamicSharedBytes
-		if totalSharedPerBlock > 0 {
-			allocShared := roundUp(totalSharedPerBlock, sharedGran)
-			blocksByShared = maxShared / allocShared
-			sharedLimitWarps = blocksByShared * warpsPerBlock
-			if sharedLimitWarps > maxWarps {
-				sharedLimitWarps = maxWarps
-			}
-		}
-
-		activeBlocks = minInt(blocksByWarps, minInt(blocksBySlot, minInt(blocksByRegs, blocksByShared)))
-		if activeBlocks < 0 {
-			activeBlocks = 0
-		}
-		theoWarps := activeBlocks * warpsPerBlock
-		if theoWarps > maxWarps {
-			theoWarps = maxWarps
-		}
-		if theoreticalPct <= 0 && maxWarps > 0 {
-			theoreticalPct = (float64(theoWarps) / float64(maxWarps)) * 100.0
-		}
-
-		minLimit := minInt(blockLimitWarps, minInt(regLimitWarps, sharedLimitWarps))
-		switch {
-		case regLimitWarps == minLimit && regLimitWarps < maxWarps:
-			limiter = "registers"
-		case sharedLimitWarps == minLimit && sharedLimitWarps < maxWarps:
-			limiter = "shared_memory"
-		case blockLimitWarps == minLimit && blockLimitWarps < maxWarps:
-			limiter = "block_size"
-		default:
-			limiter = "warps_per_sm"
-		}
+	} else {
+		missing("block_limit_warps")
+		missing("register_limit_warps")
+		missing("shared_mem_limit_warps")
+	}
+	if !known {
+		missing("active_blocks_per_sm")
+		missing("limiter")
+	}
+	if lim.warps <= 0 {
+		missing("max_warps_per_sm")
 	}
 
-	if theoreticalPct <= 0 {
-		theoreticalPct = 100.0
+	var theoWarps, achWarps float64
+	if theoreticalPct > 0 {
+		if lim.warps > 0 {
+			theoWarps = theoreticalPct / 100.0 * float64(lim.warps)
+		} else {
+			missing("theoretical_active_warps_per_sm")
+		}
+	} else {
+		missing("theoretical_occupancy_pct")
+		missing("theoretical_active_warps_per_sm")
 	}
-	theoWarps := (theoreticalPct / 100.0) * float64(maxWarps)
-	achWarps := (achievedPct / 100.0) * float64(maxWarps)
+	if achievedPct > 0 {
+		if lim.warps > 0 {
+			achWarps = achievedPct / 100.0 * float64(lim.warps)
+		} else {
+			missing("achieved_active_warps_per_sm")
+		}
+	} else {
+		missing("achieved_occupancy_pct")
+		missing("achieved_active_warps_per_sm")
+	}
 
 	return OccupancySection{
 		TheoreticalOccupancyPct: theoreticalPct,
 		AchievedOccupancyPct:    achievedPct,
 		TheoreticalActiveWarps:  theoWarps,
 		AchievedActiveWarps:     achWarps,
-		MaxWarpsPerSM:           maxWarps,
+		MaxWarpsPerSM:           lim.warps,
 		ActiveBlocksPerSM:       activeBlocks,
 		BlockLimitWarps:         blockLimitWarps,
 		RegisterLimitWarps:      regLimitWarps,
 		SharedMemLimitWarps:     sharedLimitWarps,
 		Limiter:                 limiter,
-	}
+		LimitsSource:            source,
+	}, unavailable
 }
 
 func roundUp(n, gran int) int {
@@ -794,13 +845,6 @@ func roundUp(n, gran int) int {
 		return n
 	}
 	return ((n + gran - 1) / gran) * gran
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
 
 func isSelectedReason(reason string) bool {
@@ -1457,13 +1501,30 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintf(tw, "Global Efficiency:\tload=%.2f%%, store=%.2f%%\n\n",
 		r.MemoryWorkload.GlobalLoadEfficiencyPct, r.MemoryWorkload.GlobalStoreEfficiencyPct)
 
+	occ := r.Occupancy
+	maxWarps := metric("occupancy.max_warps_per_sm", "%.0f", float64(occ.MaxWarpsPerSM))
+	limiter := occ.Limiter
+	if !r.Has("occupancy.limiter") {
+		limiter = "unavailable"
+	}
+	limitsSource := occ.LimitsSource
+	if limitsSource == "" {
+		limitsSource = "unavailable"
+	}
 	fmt.Fprintf(tw, "== 3. Occupancy ==\n")
-	fmt.Fprintf(tw, "Theoretical Occupancy:\t%.2f%% (%.1f / %d warps/SM)\n",
-		r.Occupancy.TheoreticalOccupancyPct, r.Occupancy.TheoreticalActiveWarps, r.Occupancy.MaxWarpsPerSM)
-	fmt.Fprintf(tw, "Achieved Occupancy:\t%.2f%% (%.1f / %d warps/SM)\n",
-		r.Occupancy.AchievedOccupancyPct, r.Occupancy.AchievedActiveWarps, r.Occupancy.MaxWarpsPerSM)
-	fmt.Fprintf(tw, "Warp Limiters:\tlimiter=%s (block=%d, registers=%d, shared=%d warps/SM, active_blocks=%d)\n\n",
-		r.Occupancy.Limiter, r.Occupancy.BlockLimitWarps, r.Occupancy.RegisterLimitWarps, r.Occupancy.SharedMemLimitWarps, r.Occupancy.ActiveBlocksPerSM)
+	fmt.Fprintf(tw, "Theoretical Occupancy:\t%s (%s / %s warps/SM)\n",
+		metric("occupancy.theoretical_occupancy_pct", "%.2f%%", occ.TheoreticalOccupancyPct),
+		metric("occupancy.theoretical_active_warps_per_sm", "%.1f", occ.TheoreticalActiveWarps), maxWarps)
+	fmt.Fprintf(tw, "Achieved Occupancy:\t%s (%s / %s warps/SM)\n",
+		metric("occupancy.achieved_occupancy_pct", "%.2f%%", occ.AchievedOccupancyPct),
+		metric("occupancy.achieved_active_warps_per_sm", "%.1f", occ.AchievedActiveWarps), maxWarps)
+	fmt.Fprintf(tw, "Warp Limiters:\tlimiter=%s (block=%s, registers=%s, shared=%s warps/SM, active_blocks=%s)\n",
+		limiter,
+		metric("occupancy.block_limit_warps", "%.0f", float64(occ.BlockLimitWarps)),
+		metric("occupancy.register_limit_warps", "%.0f", float64(occ.RegisterLimitWarps)),
+		metric("occupancy.shared_mem_limit_warps", "%.0f", float64(occ.SharedMemLimitWarps)),
+		metric("occupancy.active_blocks_per_sm", "%.0f", float64(occ.ActiveBlocksPerSM)))
+	fmt.Fprintf(tw, "SM Limits:\t%s\n\n", limitsSource)
 
 	fmt.Fprintf(tw, "== 4. Warp State & Stall Reasons ==\n")
 	fmt.Fprintf(tw, "Executed Instructions:\t%.0f\n", r.WarpStalls.ExecutedInstructions)

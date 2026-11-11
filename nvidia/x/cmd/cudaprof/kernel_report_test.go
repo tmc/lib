@@ -9,9 +9,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
@@ -723,5 +725,77 @@ func TestKernelReportFLOPsUnavailable(t *testing.T) {
 	if rep.SoL.RooflineComputePct <= 0 || rep.SoL.SMThroughputPct != 0 || rep.Has("speed_of_light.sm_throughput_pct") {
 		t.Errorf("FLOPs without SM throughput: RooflineComputePct, SMThroughputPct = %v, %v (Unavailable %v); want >0, unavailable",
 			rep.SoL.RooflineComputePct, rep.SoL.SMThroughputPct, rep.Unavailable)
+	}
+}
+
+func TestKernelReportOccupancyLimits(t *testing.T) {
+	launch := &OccupancyLaunchConfig{BlockSize: 256, RegistersPerThread: 64, StaticSharedBytes: 24576}
+	tests := []struct {
+		name            string
+		arch            string
+		cfg             *OccupancyLaunchConfig
+		wantMaxWarps    int
+		wantTheoretical float64 // 0: unavailable
+		wantLimiter     string  // "": unavailable
+	}{
+		// 64 registers x 256 threads allow 4 blocks of 8 warps on either
+		// arch; sm_90 has 64 warps per SM, sm_89 48.
+		{name: "sm_90 table", arch: "sm_90", cfg: launch, wantMaxWarps: 64, wantTheoretical: 50, wantLimiter: "registers"},
+		{name: "sm_89 table", arch: "sm_89", cfg: launch, wantMaxWarps: 48, wantTheoretical: 32.0 / 48 * 100, wantLimiter: "registers"},
+		{name: "device overrides table", arch: "sm_90",
+			cfg:          &OccupancyLaunchConfig{BlockSize: 256, RegistersPerThread: 64, StaticSharedBytes: 24576, MaxWarpsPerSM: 32},
+			wantMaxWarps: 32, wantTheoretical: 100, wantLimiter: "warps_per_sm"},
+		{name: "unknown arch", arch: "sm_999", cfg: launch},
+		{name: "no launch config", arch: "sm_90", wantMaxWarps: 64},
+		{name: "no register count", arch: "sm_90", cfg: &OccupancyLaunchConfig{BlockSize: 256}, wantMaxWarps: 64},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			in.Arch = tt.arch
+			in.OccupancyConfig = tt.cfg
+			rep, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			occ := rep.Occupancy
+			if occ.MaxWarpsPerSM != tt.wantMaxWarps || rep.Has("occupancy.max_warps_per_sm") != (tt.wantMaxWarps > 0) {
+				t.Errorf("MaxWarpsPerSM = %d (has %v), want %d", occ.MaxWarpsPerSM, rep.Has("occupancy.max_warps_per_sm"), tt.wantMaxWarps)
+			}
+			if math.Abs(occ.TheoreticalOccupancyPct-tt.wantTheoretical) > 1e-9 || rep.Has("occupancy.theoretical_occupancy_pct") != (tt.wantTheoretical > 0) {
+				t.Errorf("TheoreticalOccupancyPct = %v (has %v), want %v", occ.TheoreticalOccupancyPct, rep.Has("occupancy.theoretical_occupancy_pct"), tt.wantTheoretical)
+			}
+			if occ.Limiter != tt.wantLimiter || rep.Has("occupancy.limiter") != (tt.wantLimiter != "") {
+				t.Errorf("Limiter = %q (has %v), want %q", occ.Limiter, rep.Has("occupancy.limiter"), tt.wantLimiter)
+			}
+			if tt.wantTheoretical == 0 {
+				return
+			}
+			// cudaoccupancy computes the same limits with its own code.
+			if tt.cfg.MaxWarpsPerSM == 0 {
+				want, err := cudaoccupancy.KernelResource{Registers: tt.cfg.RegistersPerThread, StaticSharedMem: tt.cfg.StaticSharedBytes}.Calculate(tt.arch, tt.cfg.BlockSize, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := int(math.Round(occ.TheoreticalActiveWarps)); got != want.TheoreticalWarps || occ.ActiveBlocksPerSM != want.ActiveBlocks {
+					t.Errorf("theoretical warps, active blocks = %d, %d; cudaoccupancy says %d, %d", got, occ.ActiveBlocksPerSM, want.TheoreticalWarps, want.ActiveBlocks)
+				}
+			}
+		})
+	}
+
+	// The text report says what it could not compute.
+	in := minimalKernelInput("K")
+	in.Arch = ""
+	rep, err := BuildKernelReport(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text bytes.Buffer
+	if err := rep.WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`Theoretical Occupancy:\s+unavailable`).MatchString(text.String()) {
+		t.Errorf("text report does not say theoretical occupancy is unavailable:\n%s", text.String())
 	}
 }
