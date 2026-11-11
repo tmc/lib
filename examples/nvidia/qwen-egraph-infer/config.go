@@ -18,6 +18,7 @@ type QwenConfig struct {
 	RopeTheta         float32 `json:"rope_theta"`
 	MaxSeqLen         int     `json:"max_position_embeddings"`
 	HeadDimVal        int     `json:"head_dim"`
+	TieWordEmbeddings bool    `json:"tie_word_embeddings"` // lm_head is the embedding matrix
 
 	// Nested text_config for Qwen3_5 / Qwen3.8 multimodal models
 	TextConfig *QwenConfig `json:"text_config,omitempty"`
@@ -38,6 +39,8 @@ func LoadConfig(path string) (*QwenConfig, error) {
 	var cfg *QwenConfig
 	if raw.TextConfig != nil && raw.TextConfig.HiddenSize > 0 {
 		cfg = raw.TextConfig
+		// Multimodal configs may tie the embeddings at the top level.
+		cfg.TieWordEmbeddings = cfg.TieWordEmbeddings || raw.TieWordEmbeddings
 	} else {
 		cfg = &raw
 	}

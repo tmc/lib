@@ -114,19 +114,16 @@ func main() {
 	fmt.Printf("[E-Graph Optimizer] Synthesized optimal Megakernel plan:\n  %s\n\n", engine.planSummary)
 
 	// 4. Load Weights onto GPU
-	var weights *GPUModelWeights
-	if modelDir != "" {
-		w, err := LoadGPUModel(dev, modelDir, cfg)
-		if err != nil {
-			fmt.Printf("[Model Notice] Failed loading safetensors from %s (%v)\n", modelDir, err)
-		} else {
-			weights = w
-			fmt.Println("[Model Weights] Real weights successfully loaded into GPU VRAM")
-		}
+	if modelDir == "" {
+		fmt.Println("[Model Error] No Qwen checkpoint found; pass -model")
+		return
 	}
-	if weights == nil {
-		weights, _ = LoadGPUModel(dev, "", cfg)
+	weights, err := LoadGPUModel(dev, modelDir, cfg)
+	if err != nil {
+		fmt.Printf("[Model Error] Failed loading safetensors from %s: %v\n", modelDir, err)
+		return
 	}
+	fmt.Println("[Model Weights] Real weights successfully loaded into GPU VRAM")
 	defer weights.Free()
 
 	// 5. Initialize Runtime

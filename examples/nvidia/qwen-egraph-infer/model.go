@@ -27,7 +27,9 @@ type GPUModelWeights struct {
 	EmbedTokens cudamem.Slice[float32]
 	Layers      []GPULayerWeights
 	Norm        cudamem.Slice[float32]
-	LMHead      cudamem.Slice[float32]
+	LMHead      cudamem.Slice[float32] // EmbedTokens itself when tied
+
+	tied bool // LMHead is EmbedTokens
 }
 
 // Free releases all GPU memory buffers.
@@ -49,9 +51,37 @@ func (mw *GPUModelWeights) Free() {
 	if mw.Norm.Len() > 0 {
 		mw.Norm.Free()
 	}
-	if mw.LMHead.Len() > 0 {
+	if mw.LMHead.Len() > 0 && !mw.tied {
 		mw.LMHead.Free()
 	}
+}
+
+// Names of the checkpoint tensors the LM head can come from.
+const (
+	lmHeadName = "lm_head.weight"
+	embedName  = "model.embed_tokens.weight"
+)
+
+// lmHead returns the LM head of the checkpoint sw. If sw has
+// lm_head.weight, lmHead returns its values. Otherwise, if tie is set, as
+// tie_word_embeddings sets it, the head is the embedding matrix and
+// lmHead returns tied true and no data. An untied checkpoint without
+// lm_head.weight is an error.
+func lmHead(sw *safetensors.Sharded, tie bool) (data []float32, tied bool, err error) {
+	if _, ok := sw.Info(lmHeadName); ok {
+		t, err := sw.Tensor(lmHeadName)
+		if err != nil {
+			return nil, false, err
+		}
+		return decodeTensorToFloat32(t.Data, string(t.Dtype)), false, nil
+	}
+	if !tie {
+		return nil, false, fmt.Errorf("missing tensor %s and tie_word_embeddings is false", lmHeadName)
+	}
+	if _, ok := sw.Info(embedName); !ok {
+		return nil, false, fmt.Errorf("missing tensor %s, which tie_word_embeddings makes the lm_head", embedName)
+	}
+	return nil, true, nil
 }
 
 // LoadGPUModel loads safetensors files from modelDir and transfers tensors to dev.
@@ -62,6 +92,19 @@ func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModel
 	}
 	defer sw.Close()
 
+	lmHeadData, tied, err := lmHead(sw, cfg.TieWordEmbeddings)
+	if err != nil {
+		return nil, fmt.Errorf("load lm_head: %w", err)
+	}
+
+	upload := func(data []float32) cudamem.Slice[float32] {
+		s, err := cudamem.Alloc[float32](dev, len(data))
+		if err != nil {
+			return cudamem.Slice[float32]{}
+		}
+		_ = s.CopyFromHost(data)
+		return s
+	}
 	getTensor := func(name string, defaultSize int) cudamem.Slice[float32] {
 		var data []float32
 		t, err := sw.Tensor(name)
@@ -73,12 +116,7 @@ func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModel
 				data[i] = 0.01
 			}
 		}
-		s, err := cudamem.Alloc[float32](dev, len(data))
-		if err != nil {
-			return cudamem.Slice[float32]{}
-		}
-		_ = s.CopyFromHost(data)
-		return s
+		return upload(data)
 	}
 
 	headDim := cfg.HeadDim()
@@ -87,10 +125,14 @@ func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModel
 
 	fmt.Printf("[Model Loader] Streaming %d layers into GPU VRAM...\n", cfg.NumHiddenLayers)
 	mw := &GPUModelWeights{
-		EmbedTokens: getTensor("model.embed_tokens.weight", cfg.VocabSize*cfg.HiddenSize),
+		EmbedTokens: getTensor(embedName, cfg.VocabSize*cfg.HiddenSize),
 		Norm:        getTensor("model.norm.weight", cfg.HiddenSize),
-		LMHead:      getTensor("lm_head.weight", cfg.VocabSize*cfg.HiddenSize),
 		Layers:      make([]GPULayerWeights, cfg.NumHiddenLayers),
+	}
+	if tied {
+		mw.LMHead, mw.tied = mw.EmbedTokens, true
+	} else {
+		mw.LMHead = upload(lmHeadData)
 	}
 
 	for i := 0; i < cfg.NumHiddenLayers; i++ {
