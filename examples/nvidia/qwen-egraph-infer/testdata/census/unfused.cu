@@ -22,20 +22,33 @@ extern "C" __global__ void QwenRMSNorm(
     float* __restrict__ outNormX,
     int hiddenSize, float eps
 ) {
-    __shared__ float s_variance;
+    __shared__ float s_warpSumSq[WARP_SIZE];
+    __shared__ float s_invRms;
+    int lane = threadIdx.x % WARP_SIZE;
+    int warp = threadIdx.x / WARP_SIZE;
     float localSumSq = 0.0f;
     for (int i = threadIdx.x; i < hiddenSize; i += blockDim.x) {
         float val = x[i];
         localSumSq += val * val;
     }
-    for (int offset = 16; offset > 0; offset /= 2) {
-        localSumSq += __shfl_down_sync(0xffffffff, localSumSq, offset);
+    for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
+        localSumSq += __shfl_down_sync(FULL_WARP_MASK, localSumSq, offset);
     }
-    if (threadIdx.x == 0) {
-        s_variance = rsqrtf(localSumSq / (float)hiddenSize + eps);
+    if (lane == 0) {
+        s_warpSumSq[warp] = localSumSq;
     }
     __syncthreads();
-    float invRms = s_variance;
+    if (warp == 0) {
+        float sumSq = lane < blockDim.x / WARP_SIZE ? s_warpSumSq[lane] : 0.0f;
+        for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2) {
+            sumSq += __shfl_down_sync(FULL_WARP_MASK, sumSq, offset);
+        }
+        if (lane == 0) {
+            s_invRms = rsqrtf(sumSq / (float)hiddenSize + eps);
+        }
+    }
+    __syncthreads();
+    float invRms = s_invRms;
     for (int i = threadIdx.x; i < hiddenSize; i += blockDim.x) {
         outNormX[i] = x[i] * normWeight[i] * invRms;
     }
