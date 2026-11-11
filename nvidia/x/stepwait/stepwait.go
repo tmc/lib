@@ -81,12 +81,19 @@ __device__ __forceinline__ unsigned long long eg_now_ns() {
 #endif
 }
 
+// eg_load_acquire_u64 loads *p with acquire semantics at GPU scope, or
+// with SYS at system scope, for words that peer GPUs write.
+template <bool SYS = false>
 __device__ __forceinline__ unsigned long long eg_load_acquire_u64(const unsigned long long* p) {
 #if defined(CUDAHOSTEMU)
     return std::atomic_ref<unsigned long long>(*const_cast<unsigned long long*>(p)).load(std::memory_order_acquire);
 #elif __CUDA_ARCH__ >= 700
     unsigned long long v;
-    asm volatile("ld.acquire.gpu.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
+    if (SYS) {
+        asm volatile("ld.acquire.sys.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
+    } else {
+        asm volatile("ld.acquire.gpu.global.u64 %0, [%1];" : "=l"(v) : "l"(p) : "memory");
+    }
     return v;
 #else
     const unsigned long long v = *reinterpret_cast<const volatile unsigned long long*>(p);
@@ -120,7 +127,9 @@ __device__ __forceinline__ unsigned eg_raise(unsigned* abort, unsigned cause) {
 // at or past deadline_ns raises STEPDESC_ABORT_DEADLINE; and the
 // spin_limit-th poll, if spin_limit is not zero, raises
 // STEPDESC_ABORT_SPIN_EXHAUSTED. abort may be null. There is no form
-// without a deadline.
+// without a deadline. eg_wait_ge<true> loads *word at system scope, for a
+// word that peer GPUs publish.
+template <bool SYS = false>
 __device__ __forceinline__ unsigned eg_wait_ge(
     const unsigned long long* word,
     unsigned long long want,
@@ -128,8 +137,31 @@ __device__ __forceinline__ unsigned eg_wait_ge(
     unsigned* abort,
     unsigned long long spin_limit
 ) {
+#if defined(CUDAHOSTEMU)
+    // Without a poll count, wait as cudahostemu's spin waits do, so the
+    // emulator schedules the threads that can end the wait. If it finds
+    // none can, the deadline is as good as passed.
+    if (spin_limit == 0ull) {
+        const bool ended = eg_emu_spin_until([=] {
+            return eg_load_acquire_u64<SYS>(word) >= want ||
+                (abort != nullptr && eg_load_abort(abort) != 0u) ||
+                eg_now_ns() >= deadline_ns;
+        });
+        if (eg_load_acquire_u64<SYS>(word) >= want) {
+            return STEPDESC_ABORT_NONE;
+        }
+        if (abort != nullptr) {
+            const unsigned c = eg_load_abort(abort);
+            if (c != 0u) {
+                return c;
+            }
+        }
+        (void)ended;
+        return eg_raise(abort, STEPDESC_ABORT_DEADLINE);
+    }
+#endif
     for (unsigned long long spins = 1ull;; ++spins) {
-        if (eg_load_acquire_u64(word) >= want) {
+        if (eg_load_acquire_u64<SYS>(word) >= want) {
             return STEPDESC_ABORT_NONE;
         }
         if (abort != nullptr) {

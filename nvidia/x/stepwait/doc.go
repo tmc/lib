@@ -9,6 +9,7 @@
 // [Header] returns the device code, CUDA C++ to paste ahead of a kernel:
 //
 //	eg_wait_ge(word, want, deadline_ns, abort, spin_limit) -> cause
+//	eg_wait_ge<true>(...): the same with system-scope loads, for peer GPUs
 //	eg_grid_barrier(slot, epoch, deadline_ns, abort, spin_limit) -> cause
 //
 // [WaitGE] is the host twin of eg_wait_ge, with the same order of checks
