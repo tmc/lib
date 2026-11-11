@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // TestInstalledCancellation observes exec of nvdisasm before canceling. A fixture
@@ -39,11 +41,10 @@ func TestInstalledCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	versionContext, stopVersion := context.WithTimeout(context.Background(), 5*time.Second)
+	versionContext := testdeadline.Context(t)
 	version, err := (Disassembler{Path: real}).Version(versionContext)
-	stopVersion()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(versionContext, err))
 	}
 	t.Logf("version %s: %s%s", version.Path, version.Stdout, version.Stderr)
 	dir := t.TempDir()

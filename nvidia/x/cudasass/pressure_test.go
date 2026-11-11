@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
@@ -379,13 +379,12 @@ func TestInstalledDisassembleWithPressure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	d := Disassembler{Path: os.Getenv("NVDISASM"), TempDir: t.TempDir()}
 	disasm, err := d.DisassembleWithPressure(ctx, b)
 	if err != nil {
-		t.Fatalf("DisassembleWithPressure failed: %v", err)
+		t.Fatalf("DisassembleWithPressure failed: %v", testdeadline.Err(ctx, err))
 	}
 
 	if len(disasm.Functions) == 0 {

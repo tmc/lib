@@ -2,7 +2,6 @@ package cudasass
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,7 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func checkKnownJSON(got, want *JSONDisassembly) error {
@@ -102,19 +102,18 @@ func TestInstalledKnownJSON(t *testing.T) {
 		t.Fatalf("CUBIN sha256 = %s, want pinned artifact %s", got, wantHash)
 	}
 	_, want := knownJSONReference(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	scratch := t.TempDir()
 	d := Disassembler{Path: os.Getenv("NVDISASM"), TempDir: scratch}
 	version, err := d.Version(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("input=%s sha256=%s tool=%s version=%s%s", p, wantHash, version.Path, version.Stdout, version.Stderr)
 	r, err := d.Disassemble(ctx, b, Options{Mode: JSON})
 	t.Logf("args=%q stderr=%s stdout_sha256=%x", r.Args, r.Stderr, sha256.Sum256(r.Stdout))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	got, err := ParseJSON(bytes.NewReader(r.Stdout))
 	if err != nil {

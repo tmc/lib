@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
@@ -300,12 +301,11 @@ func TestInstalledTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	d := Disassembler{Path: os.Getenv("NVDISASM"), TempDir: t.TempDir()}
 	v, err := d.Version(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("version %s: %s%s", v.Path, v.Stdout, v.Stderr)
 	for _, mode := range []Mode{Text, JSON, ControlFlow, BasicBlockFlow, RegisterLife} {
@@ -319,7 +319,7 @@ func TestInstalledTools(t *testing.T) {
 			continue
 		}
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(testdeadline.Err(ctx, err))
 		}
 		if len(r.Stdout) == 0 {
 			t.Fatal("empty disassembly")
@@ -340,12 +340,12 @@ func TestInstalledTools(t *testing.T) {
 	demangler := Demangler{Path: os.Getenv("CUFILT")}
 	v, err = demangler.Version(ctx)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("demangler %s: %s%s", v.Path, v.Stdout, v.Stderr)
 	r, err := demangler.Demangle(ctx, []string{"_Z3foov"})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	if strings.TrimSpace(string(r.Stdout)) != "foo()" {
 		t.Fatalf("demangle: %s", r.Stdout)
