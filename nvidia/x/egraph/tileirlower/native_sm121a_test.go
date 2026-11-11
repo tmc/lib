@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
@@ -138,11 +140,10 @@ func (g *nativeGPU) assemble(bc []byte, name string) (*cuda.Kernel, [3]uint32) {
 // load it a second time as an A/A control.
 func (g *nativeGPU) assembleCUBIN(bc []byte, name string) (*cuda.Kernel, [3]uint32, []byte) {
 	g.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(g.t)
 	res, err := tileiras.Assemble(ctx, bc, tileiras.WithGPUName("sm_121"), tileiras.WithOptLevel(3))
 	if err != nil {
-		g.t.Fatalf("tileiras: %v", err)
+		g.t.Fatalf("tileiras: %v", testdeadline.Err(ctx, err))
 	}
 	req, err := requiredBlock(res.CUBIN, name)
 	if err != nil {
