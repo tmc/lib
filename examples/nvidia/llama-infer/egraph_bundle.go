@@ -225,8 +225,8 @@ func defaultLlamaBundleWeightSpecs(cfg *ModelConfig, mw *ModelWeights, layerL, l
 
 	hidden := max(cfg.HiddenSize, 16)
 	inter := max(cfg.IntermediateSize, 32)
-	qDim := max(cfg.NumAttentionHeads*cfg.HeadDim(), hidden)
-	kvDim := max(cfg.NumKeyValueHeads*cfg.HeadDim(), cfg.HeadDim())
+	qDim := cfg.NumAttentionHeads * cfg.HeadDim()
+	kvDim := cfg.NumKeyValueHeads * cfg.HeadDim()
 
 	var specs []LlamaAOTWeightSpec
 	layers := []int{layerL, layerNext}

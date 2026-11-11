@@ -320,3 +320,39 @@ func fastestBundleLoad(bundlePath string) (*LlamaAOTBundleManifest, map[int]stri
 	}
 	return loaded, sources, best, nil
 }
+
+// TestLlamaBundleWeightSpecShapes checks that every weight spec's shape
+// describes its data when num_attention_heads*head_dim is not hidden_size.
+func TestLlamaBundleWeightSpecShapes(t *testing.T) {
+	width := map[string]int{"BF16": 2, "F32": 4}
+	tests := []struct {
+		name    string
+		headDim int
+	}{
+		{"qdim equals hidden", 64},
+		{"qdim below hidden", 32},
+		{"qdim above hidden", 128},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := ModelConfig{HiddenSize: 256, IntermediateSize: 256, NumHiddenLayers: 2,
+				NumAttentionHeads: 4, NumKeyValueHeads: 1, ExplicitHeadDim: tt.headDim, VocabSize: 256}
+			specs := defaultLlamaBundleWeightSpecs(&cfg, nil, 0, 1)
+			if len(specs) == 0 {
+				t.Fatal("no weight specs")
+			}
+			for _, s := range specs {
+				n := width[s.DType]
+				if n == 0 {
+					t.Fatalf("%s: unknown dtype %q", s.Name, s.DType)
+				}
+				for _, d := range s.Shape {
+					n *= d
+				}
+				if n != len(s.Data) {
+					t.Errorf("%s: shape %v %s is %d bytes, data is %d", s.Name, s.Shape, s.DType, n, len(s.Data))
+				}
+			}
+		})
+	}
+}
