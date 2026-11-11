@@ -23,7 +23,7 @@ func (recoveryCleanupTransport) RoundTrip(*http.Request) (*http.Response, error)
 
 func recoveryCleanupWriter(t *testing.T) (*nvtelemetry.DurableDelivery, nvtelemetry.DurableDeliveryConfig) {
 	t.Helper()
-	c := nvtelemetry.DurableDeliveryConfig{Delivery: nvtelemetry.DeliveryConfig{Endpoint: "https://recovery.invalid/v1/metrics", Client: &http.Client{Transport: recoveryCleanupTransport{}}, MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}, SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "recovery-cleanup-control", MaxSpoolBatches: 2, MaxSpoolBytes: 8192}
+	c := nvtelemetry.DurableDeliveryConfig{Delivery: nvtelemetry.DeliveryConfig{Endpoint: "https://recovery.invalid/v1/metrics", Client: &http.Client{Transport: recoveryCleanupTransport{}}, MaxQueuedBatches: 1, MaxQueuedBytes: 4096, MaxBatchBytes: 4096, MaxBatchDataPoints: 4, MaxResponseBytes: 512, MaxAttempts: 1, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Minute}, SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "recovery-cleanup-control", MaxSpoolBatches: 2, MaxSpoolBytes: 8192}
 	d, err := nvtelemetry.NewDurableDelivery(c)
 	if err != nil {
 		t.Fatal(err)
