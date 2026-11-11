@@ -31,6 +31,7 @@ func TestDecodeKernelVersions(t *testing.T) {
 		DynamicSharedMemory:  2048,
 		LocalMemoryPerThread: 64,
 		LocalMemoryTotalV2:   4096,
+		Cluster:              cupti.Dim3{X: 2, Y: 3, Z: 1},
 		CorrelationId:        42,
 		GridId:               99,
 		Name:                 101,
@@ -59,6 +60,7 @@ func TestDecodeKernelVersions(t *testing.T) {
 		DynamicSharedMemory:  2048,
 		LocalMemoryPerThread: 64,
 		LocalMemoryTotalV2:   4096,
+		Cluster:              cupti.Dim3{X: 2, Y: 3, Z: 1},
 		CorrelationId:        42,
 		GridId:               99,
 		Name:                 101,
@@ -88,6 +90,7 @@ func TestDecodeKernelVersions(t *testing.T) {
 		DynamicSharedMemory:  2048,
 		LocalMemoryPerThread: 64,
 		LocalMemoryTotalV2:   4096,
+		Cluster:              cupti.Dim3{X: 2, Y: 3, Z: 1},
 		CorrelationId:        42,
 		GridId:               99,
 		Name:                 101,
@@ -118,6 +121,7 @@ func TestDecodeKernelVersions(t *testing.T) {
 		DynamicSharedMemory:  2048,
 		LocalMemoryPerThread: 64,
 		LocalMemoryTotalV2:   4096,
+		Cluster:              cupti.Dim3{X: 2, Y: 3, Z: 1},
 		CorrelationId:        42,
 		GridId:               99,
 		Name:                 101,
@@ -222,6 +226,10 @@ func TestDecodeKernelVersions(t *testing.T) {
 			}
 			if r.LocalMemoryPerThread != 64 || r.LocalMemoryTotal != 4096 {
 				t.Errorf("Record local memory mismatch: %+v", r)
+			}
+			// 2,3,1 is asymmetric so a decoder that swapped two axes fails.
+			if gotUnified.Cluster != [3]uint32{2, 3, 1} || r.Cluster != gotUnified.Cluster || r.Kernel().Cluster != r.Cluster {
+				t.Errorf("cluster = %v, record cluster = %v, want 2,3,1", gotUnified.Cluster, r.Cluster)
 			}
 			if r.SourceGraphID != tt.wantSrcGraphID || r.SourceGraphNodeID != tt.wantSrcNodeID {
 				t.Errorf("Record source graph mismatch: got (%d, %d), want (%d, %d)", r.SourceGraphID, r.SourceGraphNodeID, tt.wantSrcGraphID, tt.wantSrcNodeID)

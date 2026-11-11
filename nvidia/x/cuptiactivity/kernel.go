@@ -42,9 +42,12 @@ type KernelRecord struct {
 	LocalMemoryPerThread uint32
 	LocalMemoryTotal     uint64
 	LaunchType           cupti.ActivityLaunchType
-	GraphID              uint32
-	GraphNodeID          uint64
-	DeviceLaunched       bool
+	// Cluster is the thread-block cluster size; 0,0,0 for a launch that
+	// set no cluster.
+	Cluster        [3]uint32
+	GraphID        uint32
+	GraphNodeID    uint64
+	DeviceLaunched bool
 
 	// Version-specific extensions:
 	Priority          int32  // Kernel11+ (CUDA 13.1+)
@@ -75,6 +78,7 @@ func (k KernelRecord) Record() Record {
 		DynamicSharedMemory:  k.DynamicSharedMemory,
 		LocalMemoryPerThread: k.LocalMemoryPerThread,
 		LocalMemoryTotal:     k.LocalMemoryTotal,
+		Cluster:              k.Cluster,
 		LaunchType:           k.LaunchType,
 		GraphID:              k.GraphID,
 		GraphNodeID:          k.GraphNodeID,
@@ -113,6 +117,7 @@ func (r Record) Kernel() KernelRecord {
 		DynamicSharedMemory:  r.DynamicSharedMemory,
 		LocalMemoryPerThread: r.LocalMemoryPerThread,
 		LocalMemoryTotal:     r.LocalMemoryTotal,
+		Cluster:              r.Cluster,
 		LaunchType:           r.LaunchType,
 		GraphID:              r.GraphID,
 		GraphNodeID:          r.GraphNodeID,
@@ -152,6 +157,7 @@ func DecodeKernel9(data []byte, name func(uintptr) (string, error)) (KernelRecor
 		DynamicSharedMemory:  a.DynamicSharedMemory,
 		LocalMemoryPerThread: a.LocalMemoryPerThread,
 		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		Cluster:              [3]uint32{a.Cluster.X, a.Cluster.Y, a.Cluster.Z},
 		GridID:               a.GridId,
 		RegistersPerThread:   a.RegistersPerThread,
 		Queued:               a.Queued,
@@ -201,6 +207,7 @@ func DecodeKernel10(data []byte, name func(uintptr) (string, error)) (KernelReco
 		DynamicSharedMemory:  a.DynamicSharedMemory,
 		LocalMemoryPerThread: a.LocalMemoryPerThread,
 		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		Cluster:              [3]uint32{a.Cluster.X, a.Cluster.Y, a.Cluster.Z},
 		GridID:               a.GridId,
 		RegistersPerThread:   a.RegistersPerThread,
 		Queued:               a.Queued,
@@ -251,6 +258,7 @@ func DecodeKernel11(data []byte, name func(uintptr) (string, error)) (KernelReco
 		DynamicSharedMemory:  a.DynamicSharedMemory,
 		LocalMemoryPerThread: a.LocalMemoryPerThread,
 		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		Cluster:              [3]uint32{a.Cluster.X, a.Cluster.Y, a.Cluster.Z},
 		GridID:               a.GridId,
 		RegistersPerThread:   a.RegistersPerThread,
 		Queued:               a.Queued,
@@ -302,6 +310,7 @@ func DecodeKernel12(data []byte, name func(uintptr) (string, error)) (KernelReco
 		DynamicSharedMemory:  a.DynamicSharedMemory,
 		LocalMemoryPerThread: a.LocalMemoryPerThread,
 		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		Cluster:              [3]uint32{a.Cluster.X, a.Cluster.Y, a.Cluster.Z},
 		GridID:               a.GridId,
 		RegistersPerThread:   a.RegistersPerThread,
 		Queued:               a.Queued,
@@ -354,6 +363,7 @@ func DecodeKernel13(data []byte, name func(uintptr) (string, error)) (KernelReco
 		DynamicSharedMemory:  a.DynamicSharedMemory,
 		LocalMemoryPerThread: a.LocalMemoryPerThread,
 		LocalMemoryTotal:     a.LocalMemoryTotalV2,
+		Cluster:              [3]uint32{a.Cluster.X, a.Cluster.Y, a.Cluster.Z},
 		GridID:               a.GridId,
 		RegistersPerThread:   a.RegistersPerThread,
 		Queued:               a.Queued,

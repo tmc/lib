@@ -39,6 +39,7 @@ type Record struct {
 	StaticSharedMemory, DynamicSharedMemory int32
 	LocalMemoryPerThread                    uint32
 	LocalMemoryTotal                        uint64
+	Cluster                                 [3]uint32 // thread-block cluster size; 0,0,0 when none
 	LaunchType                              cupti.ActivityLaunchType
 	// Graph identities belong to this process/context, not a global namespace.
 	// Zero graph/node IDs mean a non-graph launch in the qualified layout.
