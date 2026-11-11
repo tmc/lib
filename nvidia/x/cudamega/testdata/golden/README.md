@@ -18,9 +18,9 @@ and, downstream, what `ptxas` makes of the same source. So a second `.cu` per
 target would be a second copy of one file, and the PTX is where the targets
 actually differ.
 
-The `.ptx`, `.cubin` and `.sass` are built from the committed `.cu` on the
-authorized host. The `.cubin` is not committed: it is a build artifact of the
-text files that are.
+The `.ptx`, `.cubin` and `.sass` are built from the `.cu` on the authorized
+host. The `.cubin` is not committed: it is a build artifact of the text files
+that are.
 
 - host: `gpu-host` (192.0.2.1), NVIDIA GB10, compute capability 12.1,
   driver 580.173.02
@@ -39,6 +39,15 @@ text files that are.
   machine under authorization here is that one. `sm_80` and `sm_90` SASS would
   be a disassembly of a target nothing in this repository can run.
 - date: 2026-09-22
+
+The committed `.ptx` and `.sass` predate the current `.cu`. They were built
+on 2026-09-22 from the sources of 0ddde7430. The `.cu` were regenerated in
+de5e5cb66 and now also carry the launch-width check, the declared-maximum
+extent check, the all-worker entry protocol, and the bad- and
+stale-completion aborts (codes 5 and 6). Until the artifacts are rebuilt
+from these exact sources, `artifact_test.go` reads source that is no longer
+in the tree, and `TestAbortCodesReachTheArtifact` checks codes 2 through 4
+only.
 
 Commands, per fixture and per PTX target:
 
@@ -116,9 +125,10 @@ A fence sits on each edge, not once per task. An edge is ordered at
 `max(producer.Scope, consumer.Scope)`, and a producer's release is at the max
 of its own scope and every consumer's. That is why `device-2cta`'s `scale`,
 which declares `device` scope, releases with `fence.sc.sys`: its consumer
-`offset` is at `system`. The rule needs no admissibility check of its own --
-the max of two scopes is one of them, and each end is already refused
-individually on a target that cannot order it. Note the ordering in
+`offset` is at `system`. Admission separately refuses a CTA-scoped producer
+with a non-CTA consumer: CTA publication is an mbarrier protocol, and the
+max rule does not widen it. Each end is also refused on a target that cannot
+order it. Note the ordering in
 `cudataskgraph`: `cta < cluster < device < system`, so `cluster` is weaker than
 `device`, not stronger.
 
