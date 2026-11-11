@@ -183,14 +183,6 @@ inline void eg_nvl72_emu_run(int num_ranks, dim3 grid, dim3 block, size_t smem, 
 #define EG_NVL72_SHARED(T, name, dims) __shared__ T name dims
 #endif
 
-EG_DEV int eg_nvl72_rank() {
-#if defined(EG_HOST_EMU) || defined(EG_EMU)
-    return eg_nvl72_emu_rank_tls;
-#else
-    return 0;
-#endif
-}
-
 // eg_nvl72_tray_id returns the compute tray index (0..17) for rank in a
 // GB200 NVL72 rack (18 trays x 4 Blackwell GPUs per tray).
 EG_DEV int eg_nvl72_tray_id(int rank) {
@@ -232,6 +224,41 @@ EG_DEV void eg_nvl72_multicast_st_f32(float* mc_ptr, float val) {
 #endif
 }
 
+#endif // EG_NVL72_FABRIC_HELPERS
+`
+
+// NVL72FabricHelpers returns the device and host-emulation C++/PTX helpers for
+// GB200 NVL72 18-tray / 72-GPU rack topology, multicast stores
+// (multimem.st.global.s32), and the 72-rank host emulator runner
+// (eg_nvl72_emu_run). The wide-EP rank and barrier helpers are in
+// [NVL72WideEPHelpers].
+func NVL72FabricHelpers() string {
+	return nvl72FabricPrelude
+}
+
+// NVL72WideEPHelpers returns eg_nvl72_rank and eg_nvl72_multicast_barrier,
+// which the wide-EP kernels use. They run under host emulation only: any
+// other compilation stops at an #error, because the device path is not
+// implemented (see the package documentation).
+func NVL72WideEPHelpers() string {
+	return nvl72WideEPPrelude
+}
+
+const nvl72WideEPPrelude = `#ifndef EG_NVL72_WIDE_EP_HELPERS
+#define EG_NVL72_WIDE_EP_HELPERS
+
+#if !defined(EG_HOST_EMU) && !defined(EG_EMU)
+#error "nvl72 wide-EP runs under host emulation only. The device path needs a real rank parameter (eg_nvl72_rank returns 0 on the device), unicast/multicast pointer pairs from cuMulticast setup, and a bounded sys-scope wait in place of the unbounded spin in eg_nvl72_multicast_barrier. See the nvl72 package documentation."
+#endif
+
+EG_DEV int eg_nvl72_rank() {
+#if defined(EG_HOST_EMU) || defined(EG_EMU)
+    return eg_nvl72_emu_rank_tls;
+#else
+    return 0;
+#endif
+}
+
 // eg_nvl72_multicast_barrier performs an O(1) cross-rack NVSwitch multicast
 // barrier across num_ranks GPUs (up to 72 GPUs across 18 trays).
 // Thread 0 issues a system-scoped release fence followed by
@@ -267,17 +294,8 @@ EG_DEV void eg_nvl72_multicast_barrier(
     __syncthreads();
 }
 
-#endif // EG_NVL72_FABRIC_HELPERS
+#endif // EG_NVL72_WIDE_EP_HELPERS
 `
-
-// NVL72FabricHelpers returns the device and host-emulation C++/PTX helpers for
-// GB200 NVL72 18-tray / 72-GPU rack topology, O(1) NVSwitch multicast barriers
-// (multimem.red.release.sys.global.add.u32 + ld.acquire.sys.global.u32),
-// multicast stores (multimem.st.global.s32), and the 72-rank cooperative host
-// emulator runner (eg_nvl72_emu_run).
-func NVL72FabricHelpers() string {
-	return nvl72FabricPrelude
-}
 
 // NVL72WideEPPlan computes the deterministic MoonEP-compatible routing plan
 // across R <= 72 ranks and E total experts (E % R == 0). Given topk_ids
@@ -344,7 +362,8 @@ func (k NVL72WideEPPlan) params() []string {
 	}
 }
 
-// Grid returns the per-rank cooperative launch grid and block.
+// Grid returns the per-rank grid and block: one CTA per rank. Only the host
+// emulator launches it; see [NVL72WideEPHelpers].
 func (k NVL72WideEPPlan) Grid() (grid, block [3]int) {
 	normed, err := k.norm()
 	if err != nil {
@@ -475,7 +494,7 @@ func (k NVL72WideEPPlan) Source() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + src + "\n" + l, nil
+	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + NVL72WideEPHelpers() + "\n" + src + "\n" + l, nil
 }
 
 // Reference computes the Go reference outputs for NVL72WideEPPlan:
@@ -621,7 +640,8 @@ func (k NVL72WideEPDispatch) params() []string {
 	}
 }
 
-// Grid returns the per-rank cooperative launch grid and block.
+// Grid returns the per-rank grid and block: one CTA per rank. Only the host
+// emulator launches it; see [NVL72WideEPHelpers].
 func (k NVL72WideEPDispatch) Grid() (grid, block [3]int) {
 	normed, err := k.norm()
 	if err != nil {
@@ -718,7 +738,7 @@ func (k NVL72WideEPDispatch) Source() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + src + "\n" + l, nil
+	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + NVL72WideEPHelpers() + "\n" + src + "\n" + l, nil
 }
 
 // Reference computes the Go float64 reference for NVL72WideEPDispatch.
@@ -985,7 +1005,8 @@ func (k NVL72WideEPCombine) params() []string {
 	}
 }
 
-// Grid returns the per-rank cooperative launch grid and block.
+// Grid returns the per-rank grid and block: one CTA per rank. Only the host
+// emulator launches it; see [NVL72WideEPHelpers].
 func (k NVL72WideEPCombine) Grid() (grid, block [3]int) {
 	normed, err := k.norm()
 	if err != nil {
@@ -1135,7 +1156,7 @@ func (k NVL72WideEPCombine) Source() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + src + "\n" + l, nil
+	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + NVL72WideEPHelpers() + "\n" + src + "\n" + l, nil
 }
 
 // Reference computes the Go float64 reference for NVL72WideEPCombine.
@@ -1226,6 +1247,9 @@ func (k NVL72WideEPCombine) Reference(
 // NVL72WideEP bundles the complete 4-stage GB200 NVL72 Wide-EP pipeline:
 //
 //	NVL72WideEPPlan -> NVL72WideEPDispatch -> NVL72WideEPExpertScale -> NVL72WideEPCombine
+//
+// The pipeline runs under host emulation only; its sources refuse to compile
+// for the device (see [NVL72WideEPHelpers]).
 type NVL72WideEP struct {
 	Name          string
 	TokensPerRank int
@@ -1311,6 +1335,8 @@ func (w NVL72WideEP) Source() (string, error) {
 	b.WriteString(Prelude)
 	b.WriteByte('\n')
 	b.WriteString(NVL72FabricHelpers())
+	b.WriteByte('\n')
+	b.WriteString(NVL72WideEPHelpers())
 	b.WriteByte('\n')
 	for _, fn := range []func() (string, error){
 		plan.CUDA, plan.Launcher,

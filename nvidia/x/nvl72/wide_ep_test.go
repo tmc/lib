@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -12,21 +13,66 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
-func TestNVL72FabricHelpersPTX(t *testing.T) {
-	helpers := NVL72FabricHelpers()
-	for _, want := range []string{
-		"eg_nvl72_tray_id",
-		"eg_nvl72_tray_local_rank",
-		"eg_nvl72_multicast_barrier",
-		"fence.acq_rel.sys;",
-		"multimem.red.release.sys.global.add.u32 [%0], 1;",
-		"ld.acquire.sys.global.u32 %0, [%1];",
-		"multimem.st.global.s32 [%0], %1;",
-		"eg_nvl72_emu_run",
+// TestNVL72WideEPDeviceRefused checks that every wide-EP source stops at
+// the #error outside host emulation, and runs the host C preprocessor to
+// show that the guard fires, that host emulation passes it, and that
+// without it the device branch of the barrier is what a device compile
+// would get.
+func TestNVL72WideEPDeviceRefused(t *testing.T) {
+	const guard = "#if !defined(EG_HOST_EMU) && !defined(EG_EMU)\n#error \"nvl72 wide-EP runs under host emulation only."
+	if strings.Contains(NVL72FabricHelpers(), "eg_nvl72_multicast_barrier(") {
+		t.Fatal("NVL72FabricHelpers defines the wide-EP barrier outside the guard")
+	}
+	w := NVL72WideEP{TokensPerRank: 2, HiddenSize: 32, TopK: 2, TotalExperts: 4, Ranks: 2, DType: cudadtype.F32}
+	plan, disp, _, comb, err := w.Stages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name   string
+		source func() (string, error)
+	}{
+		{"NVL72WideEP", w.Source},
+		{"NVL72WideEPPlan", plan.Source},
+		{"NVL72WideEPDispatch", disp.Source},
+		{"NVL72WideEPCombine", comb.Source},
 	} {
-		if !strings.Contains(helpers, want) {
-			t.Fatalf("NVL72FabricHelpers missing %q", want)
+		src, err := tt.source()
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
 		}
+		g, k := strings.Index(src, guard), strings.Index(src, "__global__")
+		if g < 0 || k < 0 || g > k {
+			t.Errorf("%s: guard at %d, first kernel at %d; want the guard before the kernel", tt.name, g, k)
+		}
+	}
+
+	cxx, err := exec.LookPath("c++")
+	if err != nil {
+		t.Skip("no host C preprocessor")
+	}
+	preprocess := func(src string, defs ...string) (string, error) {
+		cmd := exec.Command(cxx, append(append([]string{"-E", "-P", "-x", "c++"}, defs...), "-")...)
+		cmd.Stdin = strings.NewReader(src)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	helpers := NVL72WideEPHelpers()
+	if out, err := preprocess(helpers, "-D__CUDA_ARCH__=900"); err == nil || !strings.Contains(out, "host emulation only") {
+		t.Errorf("device preprocessing passed the guard: err=%v\n%s", err, out)
+	}
+	if out, err := preprocess(helpers, "-DEG_HOST_EMU"); err != nil {
+		t.Errorf("host emulation stopped at the guard: %v\n%s", err, out)
+	}
+	// The mutant: without the #error line, the device compile gets the
+	// multicast barrier, so the guard is what stops it.
+	mutant := strings.Replace(helpers, "#error ", "// #error ", 1)
+	if mutant == helpers {
+		t.Fatal("mutant did not apply")
+	}
+	out, err := preprocess(mutant, "-D__CUDA_ARCH__=900")
+	if err != nil || !strings.Contains(out, "multimem.red.release.sys.global.add.u32") {
+		t.Errorf("unguarded device preprocessing: err=%v, want the multimem barrier\n%s", err, out)
 	}
 }
 
