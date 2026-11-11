@@ -5,6 +5,46 @@ import (
 	"strings"
 )
 
+// QuantFormat identifies a sub-byte or low-bit quantization format for dense
+// or 2:4 structured sparse weights.
+type QuantFormat uint8
+
+const (
+	// FormatNVFP4 is 4-bit float4_e2m1fn with per-group scales.
+	FormatNVFP4 QuantFormat = iota + 1
+
+	// FormatFP8E4M3 is 8-bit float8_e4m3fn with per-group scales.
+	FormatFP8E4M3
+
+	// FormatMXFP4 is 4-bit float4_e2m1fn with UE8M0 power-of-two block scales.
+	FormatMXFP4
+)
+
+func (f QuantFormat) String() string {
+	switch f {
+	case FormatNVFP4:
+		return "nvfp4"
+	case FormatFP8E4M3:
+		return "fp8_e4m3"
+	case FormatMXFP4:
+		return "mxfp4"
+	default:
+		return fmt.Sprintf("QuantFormat(%d)", uint8(f))
+	}
+}
+
+// Bits returns the bit-width per quantized non-zero weight element.
+func (f QuantFormat) Bits() int {
+	switch f {
+	case FormatNVFP4, FormatMXFP4:
+		return 4
+	case FormatFP8E4M3:
+		return 8
+	default:
+		return 0
+	}
+}
+
 // ArchSM107F is the canonical target string for Vera Rubin family compilation.
 const ArchSM107F Arch = TargetSM107F
 

@@ -21,6 +21,23 @@ const (
 	TargetSM121A MegakernelArchTarget = "sm_121a"
 )
 
+// Arch identifies an NVIDIA GPU SM target architecture.
+type Arch = string
+
+// Canonical SM target architecture constants.
+const (
+	ArchSM80   Arch = "sm_80"
+	ArchSM89   Arch = "sm_89"
+	ArchSM90   Arch = "sm_90"
+	ArchSM90A  Arch = "sm_90a"
+	ArchSM100  Arch = "sm_100"
+	ArchSM100A Arch = "sm_100a"
+	ArchSM103A Arch = "sm_103a"
+	ArchSM107A Arch = "sm_107a"
+	ArchSM120A Arch = "sm_120a"
+	ArchSM121A Arch = "sm_121a"
+)
+
 // AllMegakernelArchTargets lists the six canonical architecture targets emitted
 // by [MultiArchMegakernel.EmitAllTargets].
 var AllMegakernelArchTargets = []string{
