@@ -1,0 +1,893 @@
+package kernelbudget
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
+	"github.com/tmc/lib/nvidia/x/cuptipmsampling/dutycycle"
+	"github.com/tmc/lib/nvidia/x/moonep"
+	"github.com/tmc/lib/nvidia/x/mxfp4"
+	"github.com/tmc/lib/nvidia/x/nvl72"
+	"github.com/tmc/lib/nvidia/x/puffernet"
+	"github.com/tmc/lib/nvidia/x/tcgen05"
+)
+
+// The other lane: tcgen05, nvl72, and the rest of nvidia/ outside the
+// llama-infer, cudalower, egraph and cuda lanes.
+
+func otherUnits() []unit {
+	return slices.Concat(tcgen05Units(), nvl72Units(), miscUnits())
+}
+
+var otherSites = func() map[string]site {
+	m := make(map[string]site)
+	for _, s := range []map[string]site{tcgen05Sites, nvl72Sites, miscSites} {
+		maps.Copy(m, s)
+	}
+	return m
+}()
+
+// The tcgen05 emitters write CUDA C++ for callers to compile; the package
+// compiles nothing itself. Shipping callers are the e-graph lowerings
+// (egraph/model/arch_sm100.go, egraph/model/lower_all.go) and
+// cmd/nvl72doctor, which compiles with nvcc -std=c++17. The lowerings size
+// kernels from the model; the configurations below use Llama-3.1-8B
+// (hidden 4096, 32 query heads) with NVFP4
+// weights and a 64-token decode window. Emitters with no caller outside
+// tests use the configuration their native test (tcgen05/*_test.go)
+// builds, as cited per unit.
+//
+// The emitters bake Target into the source, so each unit is one target,
+// except scale_vec_4x, whose source has none.
+
+const (
+	tcgen05Hidden = 4096
+	tcgen05QHeads = 32
+	tcgen05SeqLen = 64
+)
+
+// tcgen05KDim is the K that egraph/model/lower_all.go
+// emitSpecializedKernelsForTarget gives the sm_100a/sm_103a GEMMs:
+// clampMultipleOf16(hidden, 64, 256) rounded down to 64.
+const tcgen05KDim = 256
+
+var tcgen05Flags = []string{"-std=c++17"}
+
+// tcgen05Threads returns the threads in block.
+func tcgen05Threads(block [3]int) int { return block[0] * block[1] * block[2] }
+
+// tcgen05GridThreads returns the threads per block of a Grid method.
+func tcgen05GridThreads(_, block [3]int) int { return tcgen05Threads(block) }
+
+// prelude returns a source that is tcgen05.Prelude followed by f's text,
+// as the CUDAFile methods and the native tests build a translation unit.
+func tcgen05WithPrelude(f func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		s, err := f()
+		if err != nil {
+			return "", err
+		}
+		return tcgen05.Prelude + "\n" + s, nil
+	}
+}
+
+var tcgen05LauncherSmemRE = regexp.MustCompile(`constexpr int smem = (\d+);`)
+
+// launcherSmem returns the dynamic shared memory the emitted host launcher
+// passes, or -1 if it names none.
+func tcgen05LauncherSmem(launcher func() (string, error)) int {
+	s, err := launcher()
+	if err != nil {
+		return -1
+	}
+	m := tcgen05LauncherSmemRE.FindStringSubmatch(s)
+	if m == nil {
+		return -1
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+func tcgen05Units() []unit {
+	// egraph/model/arch_sm100.go EmitSM100TCGen05Suite: g1.
+	gemm := tcgen05.TCGen05GEMM{
+		Name: "llama_tcgen05_gemm", N: tcgen05Hidden, K: tcgen05Hidden,
+		BM: 128, BN: 128, BK: 64,
+		Weight: tcgen05.WeightNVFP4, Out: cudadtype.BF16, Epilogue: tcgen05.TileLinear,
+	}
+	_, gemmBlock := gemm.Grid(1)
+
+	// egraph/model/arch_sm100.go EmitSM100TCGen05Suite: c2, with K
+	// clampMultipleOf16(hidden, 16, 64).
+	c2 := tcgen05.TCGen05Cluster2GEMM{Name: "llama_tcgen05_cluster2_gemm", M: 256, N: 128, K: 64}
+	// egraph/model/lower_all.go emitSpecializedKernelsForTarget, sm_100a.
+	bs := tcgen05.TCGen05BlockScaledGEMM{Name: "sm100_tcgen05_block_scaled_gemm", M: 128, N: 128, K: tcgen05KDim}
+	// egraph/model/arch_sm100.go EmitSM100TCGen05Suite: fa.
+	fa := tcgen05.TCGen05TMEMFlashAttention{Name: "llama_tcgen05_tmem_flash_attn", M: 128, KV: 64, D: 64}
+
+	// egraph/model/arch_sm100.go EmitLayerCLCKernels, the default
+	// projection kernel.
+	clc := tcgen05.CLCPersistentTileGEMM{
+		Name: "llama_clc_tile_gemm", N: tcgen05Hidden, K: tcgen05Hidden,
+		BM: 64, BN: 64, BK: 64, ActiveCTAs: 4,
+		Weight: tcgen05.WeightNVFP4, Out: cudadtype.BF16,
+	}
+
+	// egraph/model/lower_all.go emitSpecializedKernelsForTarget builds
+	// the paged attention from the model (Llama-3.1-8B: 32 Q heads, 8 KV
+	// heads, head dim 128, page 16, NVFP4 KV), and ptxas refuses that
+	// kernel on sm_100a and sm_103a: 355392 bytes of static shared memory,
+	// 232448 max. The units use the configuration
+	// tcgen05/native_test.go TestTCGen05NativeQualification builds, which
+	// assembles; the refusal is a finding for the emitter, not recorded
+	// here.
+	paged := func(name, target string) tcgen05.TCGen05PagedAttention {
+		return tcgen05.TCGen05PagedAttention{
+			Name: name, NumQHeads: 4, NumKVHeads: 2, HeadDim: 16,
+			PageSize: 8, MaxPages: 4, SeqLen: 12, Target: target, CTAGroup: 1, PingPong: true,
+			KVFormat: tcgen05.WeightNVFP4,
+		}
+	}
+	// egraph/model/lower_all.go emitSpecializedKernelsForTarget.
+	mla := func(name, target string) tcgen05.TCGen05MLAPagedAttention {
+		return tcgen05.TCGen05MLAPagedAttention{
+			Name: name, NumHeads: tcgen05QHeads, KVLoRARank: 16, RoPEDim: 8,
+			PageSize: 16, SeqLen: tcgen05SeqLen, Target: target, CTAGroup: 1, PingPong: true,
+		}
+	}
+	pa100, pa103 := paged("sm100_tcgen05_paged_attention", sm100a), paged("sm103_tcgen05_paged_attention", sm103a)
+	mla100, mla103 := mla("sm100_tcgen05_mla_paged_attention", sm100a), mla("sm103_tcgen05_mla_paged_attention", sm103a)
+
+	// egraph/model/lower_all.go emitSpecializedKernelsForTarget,
+	// AllowSparse2to4.
+	sparse := func(name, target string, k int) tcgen05.TCGen05SparseGEMM {
+		return tcgen05.TCGen05SparseGEMM{Name: name, M: 128, N: 128, K: k, Target: target, CTAGroup: 1, BlockScaledNVFP4: true}
+	}
+	sp100, sp103 := sparse("sm100_tcgen05_sparse_gemm", sm100a, tcgen05KDim), sparse("sm103_tcgen05_sparse_gemm", sm103a, 128)
+
+	// cmd/nvl72doctor/compile.go kernels compiles the zero value for
+	// sm_100* and sm_103*; egraph/model/lower_all.go builds M=N=K=128,
+	// which are its defaults.
+	sv4 := tcgen05.TCGen05ScaleVec4XGEMM{}
+
+	// egraph/model/lower_all.go emitSpecializedKernelsForTarget, sm_103a.
+	ldRed := tcgen05.TCGen05LdRed{M: 128, N: 128, RedOp: tcgen05.LdRedMax, Abs: true, Target: sm103a}
+
+	// No caller outside tests: tcgen05/native_decode_test.go
+	// buildTCGen05DecodeFixtures.
+	dyn := tcgen05.TCGen05DynSparseSwiGLU{Name: "decode_dynsparse_swiglu", Target: sm100a}
+	flash := tcgen05.FlashLogitsSchedule{Name: "decode_flash_logits", Target: sm100a, TileV: 64, VocabSize: 256, HiddenDim: 64, Temperature: 1, DoubleBuffer: true}
+	kvp := tcgen05.TCGen05KVSubspaceProject{Name: "decode_kv_subspace_project", Dim: 64, Rank: 32, Target: sm100a}
+
+	// No caller outside tests: tcgen05/recurrent_native_test.go
+	// tmNativeCases.
+	lora := tcgen05.SegmentedLoRASchedule{Name: "lora_native", Target: sm100a, DimIn: 64, DimOut: 128, TileN: 64, BK: 32, MaxRank: 64}
+	ssm := tcgen05.SSMChunkSchedule{Name: "ssm_native", Target: sm100a, Variant: tcgen05.SSMGatedDeltaNet, HeadDimK: 32, HeadDimV: 32, ChunkLen: 32, NumChunks: 4, ConvKernel: 4}
+	ttt := tcgen05.TTTSchedule{Name: "ttt_native", Target: sm100a, Variant: tcgen05.TTTTitansMomentum, HeadDim: 32, ChunkLen: 32, NumChunks: 3, LR: 0.003, WeightDecay: 0.01, Momentum: 0.5}
+	tube := tcgen05.TubeletPatchSpec{Name: "tubelet_native", Target: sm100a, Frames: 3, Height: 9, Width: 10, Channels: 4, PatchT: 2, PatchH: 4, PatchW: 4, EmbedDim: 256}
+	jag := tcgen05.JaggedAttention{Name: "jagged_native", Target: sm100a, Causal: true, MRoPE: tcgen05.MRoPESpec{HeadDim: 32, PairsT: 4, PairsH: 6, PairsW: 6, BaseTheta: 1e4}}
+
+	// No caller outside tests: tcgen05/mxfp8_fp6_test.go.
+	mx := tcgen05.TCGen05MXFP8GEMM{Name: "tcgen05_mxfp8_gemm", M: 128, N: 128, K: 64}
+	// No caller outside tests: tcgen05/cluster2_native_test.go
+	// cluster2Kernels.
+	tma := tcgen05.TCGen05TMAMulticastGatherGEMM{Name: "tma_multicast_gather_gemm", Target: sm100a}
+
+	const (
+		harness   = "nvidia/x/tcgen05/native_test.go buildTCGen05DeviceHarness"
+		wave1213  = "nvidia/x/tcgen05/native_test.go buildTCGen05Wave12And13Fixtures"
+		decode    = "nvidia/x/tcgen05/native_decode_test.go buildTCGen05DecodeFixtures"
+		recurrent = "nvidia/x/tcgen05/recurrent_native_test.go buildTMNativeHarness"
+		cluster2  = "nvidia/x/tcgen05/cluster2_native_test.go TestTCGen05Cluster2NativeCompile"
+	)
+
+	return []unit{
+		{
+			name:    "tcgen05/gemm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  gemm.Source,
+			kernels: []kernel{{entry: "_Z18llama_tcgen05_gemmiPKhS0_S0_S0_Pt", block: tcgen05Threads(gemmBlock), smem: tcgen05LauncherSmem(gemm.Launcher), declared: gemm.SharedBytes(), launcher: "nvidia/x/tcgen05/tcgen05.go TCGen05GEMM.Launcher"}},
+		},
+		{
+			name:     "tcgen05/cluster2_gemm",
+			archs:    []string{sm100a},
+			flags:    tcgen05Flags,
+			source:   tcgen05WithPrelude(c2.CUDA),
+			kernels:  []kernel{{entry: "_Z27llama_tcgen05_cluster2_gemmPKfS0_Pf", block: tcgen05GridThreads(c2.Grid()), launcher: cluster2}},
+			findings: map[string]string{"sm_100a _Z27llama_tcgen05_cluster2_gemmPKfS0_Pf": "49176 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+		},
+		{
+			name:    "tcgen05/block_scaled_gemm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithPrelude(bs.CUDA),
+			kernels: []kernel{{entry: "_Z31sm100_tcgen05_block_scaled_gemmPKhS0_S0_S0_Pf", block: tcgen05GridThreads(bs.Grid()), launcher: harness}},
+		},
+		{
+			name:     "tcgen05/tmem_flash_attention",
+			archs:    []string{sm100a},
+			flags:    tcgen05Flags,
+			source:   tcgen05WithPrelude(fa.CUDA),
+			kernels:  []kernel{{entry: "_Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf", block: tcgen05GridThreads(fa.Grid()), launcher: harness}},
+			findings: map[string]string{"sm_100a _Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf": "65576 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+		},
+		{
+			name:       "tcgen05/clc_tile_gemm",
+			archs:      []string{sm100a},
+			flags:      tcgen05Flags,
+			source:     clc.Source,
+			kernels:    []kernel{{entry: "_Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt", block: 128, launcher: "nvidia/x/tcgen05/clc.go CLCPersistentTileGEMM.Launcher"}},
+			exceptions: map[string]string{"sm_100a _Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt": "1024 B stack frame; known, not fixed in this lane"},
+		},
+		{
+			name:    "tcgen05/paged_attention_sm100",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  text(pa100.Source()),
+			kernels: []kernel{{entry: "_Z29sm100_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa100.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
+		},
+		{
+			name:    "tcgen05/paged_attention_sm103",
+			archs:   []string{sm103a},
+			flags:   tcgen05Flags,
+			source:  text(pa103.Source()),
+			kernels: []kernel{{entry: "_Z29sm103_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa103.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
+		},
+		{
+			name:    "tcgen05/mla_paged_attention_sm100",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  text(mla100.Source()),
+			kernels: []kernel{{entry: "_Z33sm100_tcgen05_mla_paged_attentionPKfS0_S0_S0_PKiPf", block: tcgen05Threads(mla100.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05MLAPagedAttention.Launcher"}},
+		},
+		{
+			name:    "tcgen05/mla_paged_attention_sm103",
+			archs:   []string{sm103a},
+			flags:   tcgen05Flags,
+			source:  text(mla103.Source()),
+			kernels: []kernel{{entry: "_Z33sm103_tcgen05_mla_paged_attentionPKfS0_S0_S0_PKiPf", block: tcgen05Threads(mla103.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05MLAPagedAttention.Launcher"}},
+		},
+		{
+			name:     "tcgen05/sparse_gemm_sm100",
+			archs:    []string{sm100a},
+			flags:    tcgen05Flags,
+			source:   sp100.CUDAFile,
+			kernels:  []kernel{{entry: "_Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp100.Grid()), launcher: harness}},
+			findings: map[string]string{"sm_100a _Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf": "200744 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+		},
+		{
+			name:     "tcgen05/sparse_gemm_sm103",
+			archs:    []string{sm103a},
+			flags:    tcgen05Flags,
+			source:   sp103.CUDAFile,
+			kernels:  []kernel{{entry: "_Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp103.Grid()), launcher: harness}},
+			findings: map[string]string{"sm_103a _Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf": "100392 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+		},
+		{
+			name:    "tcgen05/scale_vec_4x",
+			archs:   []string{sm100a, sm103a},
+			flags:   tcgen05Flags,
+			source:  sv4.CUDAFile,
+			kernels: []kernel{{entry: "_Z25tcgen05_scale_vec_4x_gemmPKhS0_S0_S0_Pf", block: tcgen05GridThreads(sv4.Grid()), launcher: harness}},
+		},
+		{
+			name:    "tcgen05/ld_red",
+			archs:   []string{sm103a},
+			flags:   tcgen05Flags,
+			source:  ldRed.CUDAFile,
+			kernels: []kernel{{entry: "_Z21eg_tcgen05_ld_red_f32PKfPfS1_ii", block: tcgen05GridThreads(ldRed.Grid()), launcher: wave1213}},
+		},
+		{
+			name:    "tcgen05/dynsparse_swiglu",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  dyn.CUDAFile,
+			kernels: []kernel{{entry: "_Z23decode_dynsparse_swigluPKfS0_S0_PfPjS1_S1_", block: tcgen05GridThreads(dyn.Grid()), launcher: decode}},
+		},
+		{
+			name:    "tcgen05/flash_logits",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  flash.CUDAFile,
+			kernels: []kernel{{entry: "_Z19decode_flash_logitsPKfS0_PKiPiPfS4_S4_", block: 128, launcher: decode}},
+		},
+		{
+			name:    "tcgen05/kv_subspace_project",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  kvp.CUDAFile,
+			kernels: []kernel{{entry: "_Z26decode_kv_subspace_projectPKfS0_Pf", block: tcgen05GridThreads(kvp.Grid()), launcher: decode}},
+		},
+		{
+			name:    "tcgen05/lora",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  lora.CUDAFile,
+			kernels: []kernel{{entry: "_Z11lora_nativeiiPKiS0_S0_S0_S0_S0_PKfS2_S2_S2_S2_Pf", block: tcgen05GridThreads(lora.Grid(64)), smem: lora.SharedBytes(), declared: lora.SharedBytes(), launcher: recurrent}},
+		},
+		{
+			name:       "tcgen05/ssm",
+			archs:      []string{sm100a},
+			flags:      tcgen05Flags,
+			source:     ssm.CUDAFile,
+			kernels:    []kernel{{entry: "_Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_", block: tcgen05GridThreads(ssm.Grid(2, 1)), smem: ssm.SharedBytes(), declared: ssm.SharedBytes(), launcher: recurrent}},
+			exceptions: map[string]string{"sm_100a _Z10ssm_nativeiPKfS0_S0_S0_S0_S0_S0_S0_PfS1_": "8 B stack frame, spills 4 B stores and 8 B loads; known, not fixed in this lane"},
+		},
+		{
+			name:    "tcgen05/ttt",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  ttt.CUDAFile,
+			kernels: []kernel{{entry: "_Z10ttt_nativeiPKfS0_S0_S0_PfS1_S1_", block: tcgen05GridThreads(ttt.Grid(2, 1)), smem: ttt.SharedBytes(), declared: ttt.SharedBytes(), launcher: recurrent}},
+		},
+		{
+			name:    "tcgen05/tubelet_patch",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithPrelude(tube.CUDA),
+			kernels: []kernel{{entry: "_Z14tubelet_nativePKfS0_Pf", block: tcgen05GridThreads(tube.Grid()), smem: tube.SharedBytes(), declared: tube.SharedBytes(), launcher: recurrent}},
+		},
+		{
+			name:    "tcgen05/jagged_attention",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithPrelude(jag.CUDA),
+			kernels: []kernel{{entry: "_Z13jagged_nativeiPKiS0_S0_PKfS0_S2_S2_S2_Pf", block: 128, smem: jag.SharedBytes(), declared: jag.SharedBytes(), launcher: recurrent}},
+		},
+		{
+			name:    "tcgen05/mxfp8_gemm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  mx.CUDAFile,
+			kernels: []kernel{{entry: "_Z18tcgen05_mxfp8_gemmPKhS0_S0_S0_Pf", block: tcgen05GridThreads(mx.Grid()), launcher: "nvidia/x/tcgen05/mxfp8_fp6_test.go TestTCGen05MXFP8AndW4A8GEMM"}},
+		},
+		{
+			name:    "tcgen05/tma_multicast_gather_gemm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tma.CUDAFile,
+			kernels: []kernel{{entry: "_Z25tma_multicast_gather_gemmPKfPKiS0_Pf", block: tcgen05GridThreads(tma.Grid()), launcher: cluster2}},
+		},
+	}
+}
+
+var tcgen05Sites = map[string]site{
+	"nvidia/x/tcgen05/attention.go":         {n: 2, units: []string{"tcgen05/paged_attention_sm100", "tcgen05/paged_attention_sm103", "tcgen05/mla_paged_attention_sm100", "tcgen05/mla_paged_attention_sm103"}},
+	"nvidia/x/tcgen05/clc.go":               {n: 1, units: []string{"tcgen05/clc_tile_gemm"}},
+	"nvidia/x/tcgen05/dynsparse.go":         {n: 1, units: []string{"tcgen05/dynsparse_swiglu"}},
+	"nvidia/x/tcgen05/flash_logits.go":      {n: 1, units: []string{"tcgen05/flash_logits"}},
+	"nvidia/x/tcgen05/kv_subspace.go":       {n: 1, units: []string{"tcgen05/kv_subspace_project"}},
+	"nvidia/x/tcgen05/ld_red_spcompress.go": {n: 2, units: []string{"tcgen05/ld_red"}}, // TCGen05LdSpCompress is sm_107a only; see rubin.go
+	"nvidia/x/tcgen05/lora.go":              {n: 1, units: []string{"tcgen05/lora"}},
+	"nvidia/x/tcgen05/multimodal.go":        {n: 2, units: []string{"tcgen05/tubelet_patch", "tcgen05/jagged_attention"}},
+	"nvidia/x/tcgen05/mxfp8_fp6.go":         {n: 1, units: []string{"tcgen05/mxfp8_gemm"}},
+	"nvidia/x/tcgen05/rubin.go":             {n: 2, skip: "unreachable: only built for sm_107a/sm_107f (Vera Rubin) by egraph/model/lower_all.go and the tcgen05 native tests; needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tcgen05/sparse.go":            {n: 1, units: []string{"tcgen05/sparse_gemm_sm100", "tcgen05/sparse_gemm_sm103"}},
+	"nvidia/x/tcgen05/spcompress.go":        {n: 1, skip: "unreachable: sm_107a/sm_107f only (Vera Rubin), built only by tcgen05/native_test.go; needs an sm_107a profile in cudadevicetable for the budget check"},
+	"nvidia/x/tcgen05/ssm.go":               {n: 1, units: []string{"tcgen05/ssm"}},
+	"nvidia/x/tcgen05/tcgen05.go":           {n: 1, units: []string{"tcgen05/gemm"}},
+	"nvidia/x/tcgen05/tcgen05_advanced.go":  {n: 3, units: []string{"tcgen05/cluster2_gemm", "tcgen05/block_scaled_gemm", "tcgen05/tmem_flash_attention", "tcgen05/scale_vec_4x"}},
+	"nvidia/x/tcgen05/tma_multicast.go":     {n: 1, units: []string{"tcgen05/tma_multicast_gather_gemm"}},
+	"nvidia/x/tcgen05/ttt.go":               {n: 1, units: []string{"tcgen05/ttt"}},
+	"nvidia/x/tcgen05/ws_exclusive.go":      {n: 1, skip: "unreachable: no caller outside tests; tcgen05/native_test.go builds it only for sm_107a (Vera Rubin); needs an sm_107a profile in cudadevicetable for the budget check"},
+}
+
+// The nvl72 emitters build whole translation units (preludes, kernels and
+// host launchers) that their callers compile with nvcc -std=c++17
+// (cmd/nvl72doctor compileOne, the nvl72 native tests). Multimem and
+// fabric PTX sits behind __CUDA_ARCH__ guards, so a unit with no target of
+// its own ships on allArchs. None of the kernels requests dynamic shared
+// memory.
+
+// nvl72Doctor are the collectives cmd/nvl72doctor compiles at 72 ranks
+// (nvidia/x/cmd/nvl72doctor/compile.go kernels), for the node's arch and
+// the gb200-nvl72 and gb300-nvl72 profiles' (check.go profiles); a GB10
+// development box adds sm_121a.
+var (
+	nvl72DoctorArchs   = []string{sm100a, sm103a, sm121a}
+	nvl72DoctorAR      = nvl72.AllReduceResidualRMSNorm{Name: "doctor_allreduce_rmsnorm", Cols: 8192, Ranks: 72, DType: cudadtype.BF16}
+	nvl72DoctorCombine = nvl72.NVLinkMoECombine{Name: "doctor_moe_combine", Cols: 8192, TopK: 8, Ranks: 72, DType: cudadtype.BF16}
+)
+
+// nvl72RackEP is ExampleCompileRackEPMegakernel's configuration
+// (nvidia/x/nvl72/example_rack_test.go); nothing outside the package's
+// tests calls CompileRackEPMegakernel.
+var nvl72RackEP = nvl72.RackEPMegakernelConfig{
+	Name:            "gb300_rack_ep",
+	Generation:      nvl72.GenGB300,
+	NumRacks:        2,
+	TokensPerRank:   64,
+	HiddenSize:      4096,
+	TopK:            8,
+	TotalExperts:    144,
+	TotalCTAs:       148,
+	ThreadsPerCTA:   256,
+	Microbatches:    2,
+	EnableC2CHybrid: true,
+	ColdTokenCount:  1,
+}
+
+func nvl72RackEPPlan() *nvl72.RackEPMegakernelPlan {
+	p, err := nvl72.CompileRackEPMegakernel(nvl72RackEP)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
+// nvl72WideEP is the intra-rack Wide-EP pipeline the rack megakernel plan
+// above derives (nvidia/x/nvl72/ep_megakernel.go CompileRackEPMegakernel);
+// NVL72WideEP has no other caller outside tests.
+func nvl72WideEP() nvl72.NVL72WideEP { return nvl72RackEPPlan().WideEP }
+
+func nvl72WideEPStages() (nvl72.NVL72WideEPPlan, nvl72.NVL72WideEPDispatch, nvl72.NVL72WideEPExpertScale, nvl72.NVL72WideEPCombine) {
+	p, d, s, c, err := nvl72WideEP().Stages()
+	if err != nil {
+		panic(err)
+	}
+	return p, d, s, c
+}
+
+// nvl72PD is the KV page transfer egraph/model's disaggregated engine
+// builds (nvidia/x/egraph/model/pd_engine.go) as egraph/cmd/egserve
+// configures it: MLA cache (512 latent + 64 RoPE, page 16 tokens:
+// 16*(512+2*64) bytes), Grace C2C staging, a 1024-token prompt (64 pages),
+// and two GB300 racks, so the rank count caps at NVL72MaxRanks.
+var nvl72PD = nvl72.NVL72KVPageTransfer{
+	Name:               "nvl72_kv_page_transfer",
+	NumPages:           64,
+	PageBytes:          16 * (512 + 2*64),
+	UseMLALatent:       true,
+	UseGraceC2CStaging: true,
+	NumRanks:           nvl72.NVL72MaxRanks,
+}
+
+// nvl72MultimemRMSNorm is what egraph/model's topology beam search emits
+// for RulePullMultimemLdReduce (nvidia/x/egraph/model/dist_autonomous.go
+// SearchTopologyAwareBeam): the default hidden size 7168, 128 threads, and
+// 72 ranks.
+var nvl72MultimemRMSNorm = nvl72.MultimemRMSNormKernel{Name: "dist_multimem_rmsnorm", Cols: 7168, Ranks: 72, Threads: 128}
+
+// The remaining emitters have no caller outside the nvl72 tests; each
+// unit uses its test's configuration.
+var (
+	nvl72CPRing = nvl72.ContextParallelRingKernel{
+		Name: "cp_ring_striped",
+		Schedule: nvl72.ContextParallelSchedule{Mode: nvl72.CPStripedRing, SeqLen: 64, TileM: 8, TileN: 8,
+			HeadDim: 8, NumQHeads: 4, NumKVHeads: 2, RingDeg: 4}, // context_parallel_test.go TestContextParallelRingKernelHostEmu
+	}
+	nvl72Router = nvl72.FusedMoERouter{
+		Name:   "native_router",
+		Config: nvl72.MoERouterConfig{NumExperts: 256, NumGroups: 8, TopGroups: 4, TopK: 8, Scoring: nvl72.RouterSigmoidBiasFree, MTile: 64},
+		Tokens: 64,
+		Warps:  8, // moe_router_test.go TestFusedMoERouterNative
+	}
+	nvl72SwitchBwd = nvl72.SwitchMoEBackwardKernel{
+		Name: "moe_bwd_combine",
+		Config: nvl72.MoEBackwardCombineConfig{NumRanks: 4, NumExperts: 12, TopK: 3, HiddenDim: 40,
+			HasSharedExp: true, UseSwitchRed: true}, // switch_moe_bwd_test.go TestSwitchMoEBackwardKernelHostEmu
+		Tokens: 8,
+	}
+	// c2c_hybrid_test.go TestC2CDoorbellNative: the default 16x64 task.
+	nvl72C2C = nvl72.C2CDoorbellKernel{Name: "c2c_doorbell", Rounds: 1000, Rows: 16, Cols: 64}
+	// example_rack_test.go ExamplePlanMultiRackHierarchicalCollective.
+	nvl72MultiRack = nvl72.MultiRackClusterSpec{
+		NumRacks:             8,
+		GPUsPerRack:          72,
+		IntraRackBWGBps:      900.0,
+		InterRackRDMA_BWGBps: 100.0,
+		EnableIBGDA:          true,
+		EnableSHARPv4:        true,
+		StragglerDeadlineNs:  50_000,
+	}
+)
+
+func nvl72Units() []unit {
+	std17 := []string{"-std=c++17"}
+	_, arBlock := nvl72DoctorAR.Grid(1)
+	_, combineBlock := nvl72DoctorCombine.Grid(1)
+	_, cpBlock := nvl72CPRing.Grid()
+	_, routerBlock := nvl72Router.Grid()
+	_, bwdBlock := nvl72SwitchBwd.Grid()
+	_, mmBlock := nvl72MultimemRMSNorm.Grid(1)
+	wPlan, wDisp, wScale, wComb := nvl72WideEPStages()
+	rackEP := nvl72RackEPPlan()
+	return []unit{
+		{
+			name:   "nvl72/allreduce_rmsnorm_72",
+			archs:  nvl72DoctorArchs,
+			flags:  std17,
+			source: nvl72DoctorAR.Source,
+			kernels: []kernel{
+				{entry: "_Z24doctor_allreduce_rmsnormiPKtS0_S0_PtS1_", block: arBlock[0], launcher: "nvidia/x/nvl72/collective.go AllReduceResidualRMSNorm.Launcher"},
+			},
+		},
+		{
+			name:   "nvl72/moe_combine_72",
+			archs:  nvl72DoctorArchs,
+			flags:  std17,
+			source: nvl72DoctorCombine.Source,
+			kernels: []kernel{
+				{entry: "_Z18doctor_moe_combineiiPKtPKiPKfPt", block: combineBlock[0], launcher: "nvidia/x/nvl72/collective.go NVLinkMoECombine.Launcher"},
+			},
+		},
+		{
+			name:   "nvl72/context_parallel_ring",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72CPRing.Source,
+			kernels: []kernel{
+				{entry: "_Z15cp_ring_stripedPKfS0_S0_Pf", block: cpBlock[0], launcher: "nvidia/x/nvl72/context_parallel_test.go TestContextParallelRingKernelHostEmu"},
+			},
+		},
+		{
+			name:   "nvl72/multimem_rmsnorm",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72MultimemRMSNorm.Source,
+			kernels: []kernel{
+				{entry: "_Z21dist_multimem_rmsnormiPKtS0_S0_Pf", block: mmBlock[0], launcher: "nvidia/x/nvl72/dist_egraph_test.go TestMultimemRMSNormKernelNative"},
+			},
+		},
+		{
+			name:   "nvl72/rack_ep_megakernel",
+			archs:  []string{sm103a}, // GenGB300: plan.TargetArch
+			flags:  std17,
+			source: text(rackEP.Source),
+			kernels: []kernel{
+				{entry: "_Z13gb300_rack_epiiiPKfPKiS0_S2_PfS3_S3_S3_S3_P19gb300_rack_ep_state", block: rackEP.ThreadsPerCTA, launcher: "none: nvidia/x/nvl72/ep_megakernel.go CompileRackEPMegakernel emits it, nothing launches it"},
+			},
+		},
+		{
+			name:   "nvl72/wide_ep",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72WideEP().Source,
+			kernels: []kernel{
+				{entry: "_Z24gb300_rack_ep_intra_planPKiPiS1_S1_Pjj", block: wPlan.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPPlan.Launcher"},
+				{entry: "_Z28gb300_rack_ep_intra_dispatchPKtPKiPKfS2_PtPiPfPjj", block: wDisp.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPDispatch.Launcher"},
+				{entry: "_Z32gb300_rack_ep_intra_expert_scalePKtPKiS0_S2_PtS3_Pjj", block: wScale.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPExpertScale.Launcher"},
+				{entry: "_Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj", block: wComb.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPCombine.Launcher"},
+			},
+			exceptions: map[string]string{
+				sm100a + " _Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj": "72-byte stack frame, spills 72 B; known, not fixed in this lane",
+				sm121a + " _Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj": "72-byte stack frame, spills 72 B; known, not fixed in this lane",
+			},
+		},
+		{
+			name:  "nvl72/kv_page_transfer",
+			archs: allArchs,
+			flags: std17,
+			// nvcc refuses the emitted text alone: it calls std::memcpy
+			// without including <cstring>.
+			source: text("#include <cstring>\n" + nvl72PD.Source()),
+			kernels: []kernel{
+				{entry: "_Z22nvl72_kv_page_transferiPKhPKiS2_PhPjS3_", block: nvl72PD.Block()[0], launcher: "nvidia/x/nvl72/pd_disagg.go NVL72KVPageTransfer.Launcher"},
+			},
+		},
+		{
+			name:   "nvl72/moe_router",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72Router.Source,
+			kernels: []kernel{
+				{entry: "_Z13native_routerPKfS0_PiPfS1_S1_S1_S2_", block: routerBlock[0], launcher: "nvidia/x/nvl72/moe_router.go FusedMoERouter.Launcher"},
+			},
+			exceptions: map[string]string{
+				sm100a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_": "32-byte stack frame, no spills, on sm_100a only; known, not fixed in this lane",
+			},
+		},
+		{
+			name:   "nvl72/switch_moe_bwd",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72SwitchBwd.Source,
+			kernels: []kernel{
+				{entry: "_Z15moe_bwd_combinePKfS0_S0_S0_PKiPfS3_", block: bwdBlock[0], launcher: "nvidia/x/nvl72/switch_moe_bwd_test.go TestSwitchMoEBackwardKernelHostEmu"},
+			},
+		},
+		{
+			name:   "nvl72/c2c_doorbell",
+			archs:  allArchs,
+			flags:  std17,
+			source: nvl72C2C.Source,
+			kernels: []kernel{
+				{entry: "_Z12c2c_doorbellPyPKfPfS_S2_Pj", block: 32, launcher: "nvidia/x/nvl72/c2c_hybrid_test.go TestC2CDoorbellNative"}, // __launch_bounds__(32), c2c_hybrid.go:439
+			},
+		},
+		{
+			name:  "nvl72/gin_wide_ep",
+			archs: allArchs,
+			flags: std17,
+			// gin_wide_ep_test.go TestGINHybridWideEPDispatchHostEmu; no caller outside tests.
+			source: func() (string, error) { return nvl72.GINHybridWideEPDispatch(3, 16, 2, 2, 2) },
+			kernels: []kernel{
+				{entry: "nvl72_gin_hybrid_dispatch", launcher: "nvidia/x/nvl72/gin_wide_ep_test.go TestGINHybridWideEPDispatchHostEmu"},
+			},
+		},
+		{
+			name:  "nvl72/multirack_ibgda",
+			archs: allArchs,
+			flags: std17,
+			source: func() (string, error) {
+				p, err := nvl72.PlanMultiRackHierarchicalCollective(nvl72MultiRack, 64<<20)
+				if err != nil {
+					return "", err
+				}
+				return p.IBGDADoorbellCUDA(), nil
+			},
+			kernels: []kernel{
+				{entry: "_Z44eg_multirack_straggler_resilient_moe_combineiijtP21eg_ibgda_wqe_ctrl_segPmPKmmPKfS5_S5_fPfPj", block: 256, launcher: "none: nvidia/x/nvl72/multirack_ibgda.go IBGDADoorbellCUDA emits it, nothing launches it"}, // __launch_bounds__(256), multirack_ibgda.go:312
+			},
+		},
+	}
+}
+
+var nvl72Sites = map[string]site{
+	"nvidia/x/nvl72/c2c_hybrid.go":       {n: 1, units: []string{"nvl72/c2c_doorbell"}},
+	"nvidia/x/nvl72/collective.go":       {n: 2, units: []string{"nvl72/allreduce_rmsnorm_72", "nvl72/moe_combine_72"}},
+	"nvidia/x/nvl72/context_parallel.go": {n: 1, units: []string{"nvl72/context_parallel_ring"}},
+	"nvidia/x/nvl72/dist_egraph.go":      {n: 1, units: []string{"nvl72/multimem_rmsnorm"}},
+	"nvidia/x/nvl72/ep_megakernel.go":    {n: 1, units: []string{"nvl72/rack_ep_megakernel"}},
+	"nvidia/x/nvl72/fabric_tensor.go":    {n: 1, skip: "nvcc 13.5 ptxas refuses its fabric.try_red.async.tensor and fabric.try_atom.async PTX for sm_107f (unexpected instruction types, arguments mismatch) in the text egraph/model/lower_all.go emits"},
+	"nvidia/x/nvl72/gin_wide_ep.go":      {n: 1, units: []string{"nvl72/gin_wide_ep"}},
+	"nvidia/x/nvl72/moe_router.go":       {n: 1, units: []string{"nvl72/moe_router"}},
+	"nvidia/x/nvl72/multirack_ibgda.go":  {n: 1, units: []string{"nvl72/multirack_ibgda"}},
+	"nvidia/x/nvl72/pd_disagg.go":        {n: 1, units: []string{"nvl72/kv_page_transfer"}},
+	"nvidia/x/nvl72/rubin_nvl144.go":     {n: 1, skip: "unreachable: targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and cudadevicetable has no sm_107 profile, so Check cannot judge it; needs a Rubin entry in cudadevicetable (nvcc 13.5 compiles it: 1 entry, no stack or spill)"},
+	"nvidia/x/nvl72/switch_moe_bwd.go":   {n: 1, units: []string{"nvl72/switch_moe_bwd"}},
+	"nvidia/x/nvl72/wide_ep.go":          {n: 4, units: []string{"nvl72/wide_ep"}},
+}
+
+// The rest of the lane compiles through nvrtcx with no -std flag, so at
+// NVRTC's default, C++17, for the device it runs on (WithDeviceArch), so
+// on allArchs, unless the unit says otherwise.
+
+var std17 = []string{"-std=c++17"}
+
+// prefixed returns a source that is p followed by s's text, as a launcher
+// that prepends #defines to a constant does.
+func prefixed(p string, s func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		text, err := s()
+		return p + text, err
+	}
+}
+
+// moonepDedupSpec is ExampleDedupSources' fixture
+// (nvidia/x/moonep/dedup_example_test.go); NewDedup has no caller outside
+// the moonep tests, and the sources differ only in their metadata arrays.
+var moonepDedupSpec = moonep.DedupSpec{Tokens: 1, Width: 17, K: 2, Slots: 2, Groups: [][3]int32{{0, 0, 1}}, DupLoffs: []int32{1}, Counts: [2]int32{1, 1}, RouteSlots: []int32{0, 1}, ExpertIDs: []int32{0, 1}, SourceID: "example-routes", RankMap: []int32{0}, BufferGeneration: 1}
+
+func moonepDedup(i int) func() (string, error) {
+	return func() (string, error) {
+		k, err := moonep.DedupSources(moonepDedupSpec)
+		return k[i].Source, err
+	}
+}
+
+// puffernetBreakout is the breakout policy of the puffernet package doc
+// (nvidia/x/puffernet/doc.go); nothing outside the package's tests calls
+// puffernet.New.
+var puffernetBreakout = puffernet.Config{InputSize: 118, HiddenSize: 32, NumLayers: 4, ActionSizes: []int{3}}
+
+// rankgroupExceptions are the all-reduce kernels' stack frames: each
+// indexes its by-value rankgroup_ptrs parameter with the loop's rank, so
+// ptxas copies the 64-byte array to local memory.
+func rankgroupExceptions() map[string]string {
+	m := make(map[string]string)
+	for _, arch := range allArchs {
+		for _, fn := range []string{"rankgroup_allreduce_f32", "rankgroup_allreduce_f32_residual", "rankgroup_allreduce_bf16", "rankgroup_allreduce_bf16_residual"} {
+			m[arch+" "+fn] = "64 B stack frame, no spills: the by-value pointer array indexed by rank; known, not fixed in this lane"
+		}
+	}
+	return m
+}
+
+func miscUnits() []unit {
+	// nvidia/x/puffernet/net.go New sizes the launch; the kernel's
+	// comment (net.go:37) declares its shared memory: a
+	// (max(in_dim, hidden)), b (hidden) and fused (3*hidden) floats.
+	pc := puffernetBreakout
+	h := pc.HiddenSize
+	pThreads := min(256, (max(3*h, pc.OutputSize())+31)&^31)
+	pLaunch := (max(pc.InputSize, h) + 4*h) * 4
+	pDeclared := (max(pc.InputSize, h) + h + 3*h) * 4
+
+	dedup := func(i int, name string) unit {
+		return unit{
+			name:   "moonep/" + name,
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "--fmad=false"}, // dedup.go dedupNativeOps
+			source: moonepDedup(i),
+			kernels: []kernel{
+				{entry: name, block: 256, launcher: "nvidia/x/moonep/dedup.go dedupNativeOps"},
+			},
+		}
+	}
+
+	// nvidia/x/examples/ptx-sass-trace/workload.go runWorkload launches
+	// every kernel with 256 threads; ds4_smem_stage_matvec stages x, cols
+	// floats (cols = 256, workload.go:203), and requests cols*4.
+	const ptxCols = 256
+	ptx := func(entry string) kernel {
+		k := kernel{entry: entry, block: 256, launcher: "nvidia/x/examples/ptx-sass-trace/workload.go runWorkload"}
+		if entry == "ds4_smem_stage_matvec" {
+			k.smem, k.declared = ptxCols*4, ptxCols*4
+		}
+		return k
+	}
+
+	harness := func(name, constant string) unit {
+		return unit{
+			name:   "kernelharness/" + name,
+			archs:  allArchs,
+			flags:  std17,
+			source: goConst("nvidia/examples/kernelharness", constant),
+			kernels: []kernel{
+				{entry: name, block: 256, launcher: "nvidia/examples/kernelharness/run.go Run"}, // tasks.go Tasks: Block 256
+			},
+		}
+	}
+
+	return []unit{
+		{
+			// examples/llama-infer/mxfp4_cuda.go builds the engine.
+			name:   "mxfp4/kernels",
+			archs:  allArchs,
+			flags:  std17,
+			source: goConst("nvidia/x/mxfp4", "mxfp4KernelsCU"),
+			kernels: []kernel{
+				{entry: "MXFP4Dequantize", block: 128, launcher: "nvidia/x/mxfp4/cuda.go Engine.Dequantize"},
+				{entry: "MXFP4LinearGEMV", block: 128, launcher: "nvidia/x/mxfp4/cuda.go Engine.LinearGEMVOn"},
+			},
+		},
+		{
+			// No caller outside tests: ExampleEmitNVFP4GEMV's
+			// configuration. The emitter accepts only the sm_120 family.
+			name:  "mxfp4/nvfp4_gemv",
+			archs: []string{sm121a},
+			flags: std17,
+			source: func() (string, error) {
+				return mxfp4.EmitNVFP4GEMV("q_proj_nvfp4", mxfp4.NVFP4GEMVConfig{N: 2048, K: 2048, TargetArch: sm121a})
+			},
+			kernels: []kernel{
+				{entry: "q_proj_nvfp4", block: 32, launcher: "nvidia/x/mxfp4/nvfp4_mma_native_test.go runNVFP4GEMVNative"},
+			},
+		},
+		dedup(0, "dedup_expand"),
+		dedup(1, "dedup_expert"),
+		dedup(2, "dedup_reduce"),
+		dedup(3, "dedup_combine"),
+		{
+			name:   "rankgroup/allreduce",
+			archs:  allArchs,
+			flags:  std17,
+			source: goConst("nvidia/x/rankgroup", "deviceAllReduceSource"),
+			kernels: []kernel{
+				{entry: "rankgroup_allreduce_f32", block: 256, launcher: "nvidia/x/rankgroup/allreduce.go DeviceAllReduce.AllReduce"},
+				{entry: "rankgroup_allreduce_f32_residual", block: 256, launcher: "nvidia/x/rankgroup/allreduce.go DeviceAllReduce.AllReduceResidual"},
+				{entry: "rankgroup_allreduce_bf16", block: 256, launcher: "nvidia/x/rankgroup/allreduce.go DeviceAllReduce.AllReduceBF16"},
+				{entry: "rankgroup_allreduce_bf16_residual", block: 256, launcher: "nvidia/x/rankgroup/allreduce.go DeviceAllReduce.AllReduceBF16Residual"},
+			},
+			exceptions: rankgroupExceptions(),
+		},
+		{
+			name:   "puffernet/step",
+			archs:  allArchs,
+			flags:  std17,
+			source: text(puffernet.KernelSource),
+			kernels: []kernel{
+				{entry: "puffernet_step", block: pThreads, smem: pLaunch, declared: pDeclared, launcher: "nvidia/x/puffernet/net.go Net.Step"},
+			},
+		},
+		{
+			// A known-duty-cycle control compiled only by
+			// cuptipmsampling/duty_linux_test.go.
+			name:   "dutycycle/duty_mma",
+			archs:  allArchs,
+			flags:  std17,
+			source: text(dutycycle.Source),
+			kernels: []kernel{
+				{entry: dutycycle.KernelName, block: 128, launcher: "nvidia/x/cuptipmsampling/duty_linux_test.go TestPhysicalDutyCycle"},
+			},
+		},
+		{
+			// capture.go compiles for "sm_XY" of the device with
+			// --generate-line-info.
+			name:   "ptx-sass-trace/kernels",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "-lineinfo"},
+			source: readFile("nvidia/x/examples/ptx-sass-trace/kernels.cu"),
+			kernels: []kernel{
+				ptx("ds4_q8_0_matvec"),
+				ptx("ds4_iq2_simd"),
+				ptx("ds4_iq2_scalar"),
+				ptx("ds4_moe_expert_dispatch"),
+				ptx("ds4_smem_stage_matvec"),
+				ptx("ds4_rmsnorm"),
+				ptx("ds4_swiglu"),
+				ptx("vector_add"),
+				ptx("compute"),
+			},
+		},
+		{
+			// counter_gemv.go newCounterGEMV prepends UNROLL.
+			name:   "cudaprof/counter_gemv",
+			archs:  allArchs,
+			flags:  std17,
+			source: prefixed("#define UNROLL 0\n", goConst("nvidia/x/cmd/cudaprof", "counterGEMVSource")),
+			kernels: []kernel{
+				{entry: "cudaprof_gemv", block: 128, launcher: "nvidia/x/cmd/cudaprof/counter_gemv.go counterGEMVWorkload.run"},
+			},
+		},
+		{
+			name:   "cudaprof/counter_gemv_unroll",
+			archs:  allArchs,
+			flags:  std17,
+			source: prefixed("#define UNROLL 1\n", goConst("nvidia/x/cmd/cudaprof", "counterGEMVSource")),
+			kernels: []kernel{
+				{entry: "cudaprof_gemv", block: 128, launcher: "nvidia/x/cmd/cudaprof/counter_gemv.go counterGEMVWorkload.run"},
+			},
+		},
+		{
+			// cudahotswap's loader compiles with WithDeviceArch only.
+			name:   "cudahotswap/saxpy",
+			archs:  allArchs,
+			flags:  std17,
+			source: goConst("nvidia/x/cmd/cudahotswap", "saxpySource"),
+			kernels: []kernel{
+				{entry: "saxpy", block: 32, launcher: "nvidia/x/cmd/cudahotswap/demo.go demoApplication.check"},
+			},
+		},
+		harness("axpby", "axpbyBaseline"),
+		harness("relu_axpby", "reluAxpbyBaseline"),
+		harness("rsqrt_scale", "rsqrtScaleBaseline"),
+	}
+}
+
+const (
+	breakoutSkip = "unreachable: cudabind's refModule/optModule compile vec.cu with NVRTC -default-device, -std=c++20 and in-memory shim headers (breakout.cu.gen.go compileRefModule); nvcc has no -default-device, so the host-annotated breakout code needs an NVRTC path in the census"
+	genDocSkip   = "in doc comments of the cudabind-generated bindings, not compiled"
+)
+
+var miscSites = map[string]site{
+	"nvidia/examples/kernelharness/tasks.go": {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
+
+	"nvidia/x/cmd/cudabind/doc.go":                         {n: 3, skip: "in doc comments, not compiled"},
+	"nvidia/x/cmd/cudabind/gen.go":                         {n: 1, skip: "test-only: the cudabind_layout kernel is emitted into generated *_test.go files (vec.cu.gen_test.go) and compiled only by them"},
+	"nvidia/x/cmd/cudabind/gen_witness.go":                 {n: 1, skip: "test-only: the cudabind_parameter_N kernels are emitted into generated witness tests (witness_native_test.go) and compiled only by them"},
+	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu":        {n: 8, skip: "test-only fixture: internal/testvec is imported only by cudabind_test.go and its own tests"},
+	"nvidia/x/cmd/cudabind/internal/testvec/vec.cu.gen.go": {n: 8, skip: genDocSkip},
+	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "in a string: the parser formats a kernel declaration for messages, not compiled"},
+	"nvidia/x/cmd/cudadoctor/probe.go":                     {n: 2, skip: "tooling probe: one string is parsed by libclang only, the other is a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
+	"nvidia/x/cmd/cudahotswap/demo.go":                     {n: 1, units: []string{"cudahotswap/saxpy"}},
+	"nvidia/x/cmd/cudahotswap/doc.go":                      {n: 1, skip: "in doc comments, not compiled"},
+	"nvidia/x/cmd/cudahotswap/main.go":                     {n: 1, skip: "user-supplied: the retained baseline is fmt.Sprintf'd with the user's -entry name next to the user's candidate; unreachable: needs a package-level source"},
+	"nvidia/x/cmd/cudahotswap/sidecar_session.go":          {n: 1, skip: "in a string: a token the sidecar matches in user source, not compiled"},
+	"nvidia/x/cmd/cudaprof/counter_gemv.go":                {n: 1, units: []string{"cudaprof/counter_gemv", "cudaprof/counter_gemv_unroll"}},
+	"nvidia/x/cmd/cudaprof/probe.go":                       {n: 1, skip: "tooling probe: a one-line smoke kernel inlined in nvrtcx.Compile; unreachable: needs a package-level constant"},
+	"nvidia/x/cmd/cudaprof/view.go":                        {n: 3, skip: "in comments, strings and a regexp that classify user source, not compiled"},
+
+	"nvidia/x/cuptipmsampling/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
+	"nvidia/x/examples/cuptibench/kernels.cu":         {n: 3, skip: "test-only: embedded and compiled only by cuptibench/benchmark_test.go; the directory has no non-test Go file"},
+	"nvidia/x/examples/ptx-sass-trace/kernels.cu":     {n: 9, units: []string{"ptx-sass-trace/kernels"}},
+
+	"nvidia/x/moonep/dedup_source.go":              {n: 1, units: []string{"moonep/dedup_expand", "moonep/dedup_expert", "moonep/dedup_reduce", "moonep/dedup_combine"}},
+	"nvidia/x/mxfp4/cuda.go":                       {n: 2, units: []string{"mxfp4/kernels"}},
+	"nvidia/x/mxfp4/nvfp4_mma.go":                  {n: 2, units: []string{"mxfp4/nvfp4_gemv"}}, // one is in the doc comment
+	"nvidia/x/nccldev/internal/ginprobe/kernel.go": {n: 1, skip: "test-only: internal/ginprobe is imported only by nccldev/gin_native_test.go, which compiles and links it against NCCL's nccldev.h"},
+
+	"nvidia/x/puffernet/breakout/breakout.cu":            {n: 2, skip: breakoutSkip},
+	"nvidia/x/puffernet/breakout/breakout.cu.gen.go":     {n: 5, skip: genDocSkip},
+	"nvidia/x/puffernet/breakout/breakout_opt.cu":        {n: 2, skip: breakoutSkip},
+	"nvidia/x/puffernet/breakout/breakout_opt.cu.gen.go": {n: 5, skip: genDocSkip},
+	"nvidia/x/puffernet/breakout/vec.cu":                 {n: 3, skip: breakoutSkip},
+	"nvidia/x/puffernet/net.go":                          {n: 1, units: []string{"puffernet/step"}},
+	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "emulator/host-only: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
+	"nvidia/x/rankgroup/allreduce.go":                    {n: 4, units: []string{"rankgroup/allreduce"}},
+}

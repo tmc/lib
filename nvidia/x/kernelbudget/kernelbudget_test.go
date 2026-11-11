@@ -1,0 +1,684 @@
+package kernelbudget
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
+)
+
+var (
+	recordImage = flag.String("record", "", "compile the inventory with nvcc into the census, recording `image` as where it ran")
+	recordUnits = flag.String("record-units", "", "with -record, compile only the units whose names match `regexp`, merging them into the census")
+	censusPath  = flag.String("census", census, "read the census from `file`")
+	recordOut   = flag.String("record-out", census, "with -record, write the census to `file`")
+	recordJobs  = flag.Int("record-jobs", 2, "with -record, run `n` compilations at once")
+	sassDir     = flag.String("sass-dir", "", "with -record, write each unit's SASS to `dir`")
+)
+
+// census is the recorded compiler output for the inventory, one JSON
+// record per line, written by testdata/census_gen.sh in the pinned CUDA
+// image. Do not edit it by hand.
+const census = "testdata/census.jsonl"
+
+const rerecord = "re-record with sh x/kernelbudget/testdata/census_gen.sh from nvidia/"
+
+// root is the repository root, relative to this package.
+const root = "../../.."
+
+// The shipping targets. Code that runs through NVRTC targets the device it
+// finds, as nvrtcx.NativeTarget names it.
+const (
+	sm90a  = "sm_90a"  // H100, H200
+	sm100a = "sm_100a" // B200, GB200
+	sm103a = "sm_103a" // B300, GB300
+	sm121a = "sm_121a" // GB10
+)
+
+// allArchs are the targets a unit ships on unless it needs features only
+// some of them have.
+var allArchs = []string{sm90a, sm100a, sm121a}
+
+// A unit is one translation unit the tree compiles at run time, through
+// NVRTC or an emitter, and the targets it ships on.
+type unit struct {
+	name  string   // census key, "pkg/what"
+	archs []string // targets
+	flags []string // nvcc flags equivalent to the run-time compile
+
+	// source returns the compiled text. For a file it reads the file
+	// under root; for an emitter it calls the emitter with the
+	// configuration the tree builds.
+	source func() (string, error)
+
+	kernels []kernel
+
+	// exceptions are the functions that may spill or use a stack frame
+	// on a target, keyed by "arch function", with why. The test requires
+	// Check to refuse each of them for that, and nothing else.
+	exceptions map[string]string
+
+	// findings are the functions the test refuses for any other reason,
+	// keyed and checked as exceptions are: a static shared memory limit
+	// exceeded, a launch that requests other than the kernel declares, a
+	// block that does not fit. Each is a defect recorded, not fixed.
+	findings map[string]string
+}
+
+// A kernel is one entry function of a unit and how the tree launches it.
+type kernel struct {
+	entry string // name as ptxas reports it: the extern "C" name, or mangled
+
+	// block is the threads per block the launcher uses, or the largest
+	// it uses; zero means the launcher takes it from its caller.
+	block int
+
+	// smem is the dynamic shared memory, in bytes, that the launcher
+	// requests, and declared is what the kernel declares it needs: the
+	// emitter's own size, or the size the source defines. The test
+	// requires them equal. Where the inventory can, it takes both from
+	// code rather than writing numbers down.
+	smem     int
+	declared int
+
+	launcher string // where the launch is: path and function
+}
+
+// A site is a file under the scanned trees that declares kernels.
+type site struct {
+	n     int      // occurrences of __global__ in the file
+	units []string // the units that compile its kernels
+	skip  string   // why no unit compiles them, when none does
+}
+
+// units returns the inventory.
+func units() []unit {
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), egraphUnits(), cudaUnits(), otherUnits())
+}
+
+// sites returns the kernel sites, by path under root.
+func sites(t *testing.T) map[string]site {
+	t.Helper()
+	all := make(map[string]site)
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites} {
+		for path, s := range m {
+			if _, ok := all[path]; ok {
+				t.Errorf("site %s listed twice", path)
+			}
+			all[path] = s
+		}
+	}
+	return all
+}
+
+// scanned are the trees TestKernelSites scans for kernels, under root.
+var scanned = []string{"nvidia", "examples/nvidia/llama-infer"}
+
+var globalRE = regexp.MustCompile(`\b__global__\b`)
+
+// TestKernelSites checks that every file declaring a kernel, in the
+// scanned trees outside tests and testdata, is listed in the sites with
+// its count of __global__, and that each is compiled by a unit or skipped
+// with a reason. A new kernel, or a new file of them, fails here by path.
+func TestKernelSites(t *testing.T) {
+	want := sites(t)
+	byName := make(map[string]bool)
+	for _, u := range units() {
+		byName[u.name] = true
+	}
+	got := make(map[string]int)
+	for _, dir := range scanned {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if name == "testdata" || strings.HasPrefix(name, ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			switch {
+			case strings.HasSuffix(name, "_test.go"):
+				return nil
+			case strings.HasSuffix(name, ".go"), strings.HasSuffix(name, ".cu"), strings.HasSuffix(name, ".cuh"):
+			default:
+				return nil
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			if n := len(globalRE.FindAllIndex(data, -1)); n > 0 {
+				rel, _ := filepath.Rel(root, path)
+				got[filepath.ToSlash(rel)] = n
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range sortedKeys(got) {
+		s, ok := want[path]
+		switch {
+		case !ok:
+			t.Errorf("%s declares %d kernels and is not in the inventory; add a unit that compiles it, or a site that skips it with a reason", path, got[path])
+		case s.n != got[path]:
+			t.Errorf("%s has %d __global__, inventory %d; add the new kernels to a unit and update the site", path, got[path], s.n)
+		}
+	}
+	for _, path := range sortedKeys(want) {
+		s := want[path]
+		if _, ok := got[path]; !ok {
+			t.Errorf("site %s declares no kernels; remove it", path)
+		}
+		switch {
+		case len(s.units) == 0 && s.skip == "":
+			t.Errorf("site %s: no unit compiles it and no reason to skip it", path)
+		case len(s.units) > 0 && s.skip != "":
+			t.Errorf("site %s: both compiled and skipped", path)
+		}
+		for _, u := range s.units {
+			if !byName[u] {
+				t.Errorf("site %s: no unit %q", path, u)
+			}
+		}
+	}
+}
+
+// A record is one unit compiled for one target.
+type record struct {
+	Unit   string   `json:"unit"`
+	Arch   string   `json:"arch"`
+	Flags  []string `json:"flags"`
+	Source string   `json:"source_sha256"` // of the compiled text
+
+	// PTXAS is ptxas -v's report, from its first line on, without the
+	// compile-time lines: each function's registers, stack frame, spills
+	// and static shared memory.
+	PTXAS []string `json:"ptxas,omitempty"`
+
+	// Smem is the dynamic shared memory each entry's launcher requests.
+	Smem map[string]int `json:"dynamic_smem,omitempty"`
+
+	SASS string `json:"sass_sha256,omitempty"` // of nvdisasm -c output
+
+	// Error is the compiler's refusal, if it refused the unit.
+	Error string `json:"error,omitempty"`
+}
+
+// A header is the first line of the census.
+type header struct {
+	Toolkit string `json:"toolkit"` // nvcc's release line
+	Image   string `json:"image"`   // where it ran
+}
+
+func (r *record) key() string { return r.Unit + "@" + r.Arch }
+
+// readCensus reads a census file, keyed by unit@arch.
+func readCensus(path string) (*header, map[string]*record, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(nil, 64<<20)
+	var h *header
+	recs := make(map[string]*record)
+	for n := 1; sc.Scan(); n++ {
+		dec := json.NewDecoder(bytes.NewReader(sc.Bytes()))
+		dec.DisallowUnknownFields()
+		if h == nil {
+			h = new(header)
+			if err := dec.Decode(h); err != nil {
+				return nil, nil, fmt.Errorf("%s:%d: %w", path, n, err)
+			}
+			continue
+		}
+		r := new(record)
+		if err := dec.Decode(r); err != nil {
+			return nil, nil, fmt.Errorf("%s:%d: %w", path, n, err)
+		}
+		if recs[r.key()] != nil {
+			return nil, nil, fmt.Errorf("%s:%d: %s recorded twice", path, n, r.key())
+		}
+		recs[r.key()] = r
+	}
+	if err := sc.Err(); err != nil {
+		return nil, nil, err
+	}
+	if h == nil {
+		return nil, nil, fmt.Errorf("%s: empty", path)
+	}
+	return h, recs, nil
+}
+
+// TestKernelBudgets checks every unit of the inventory, on every target
+// it ships on, against the census: no function may use a stack frame or
+// spill unless the unit records the exception, every entry function has
+// a kernel row and every row an entry, and each launch's dynamic shared
+// memory equals what the kernel declares and fits the target with the
+// kernel's static shared memory and its registers.
+func TestKernelBudgets(t *testing.T) {
+	h, recs, err := readCensus(*censusPath)
+	if err != nil {
+		t.Fatalf("%v; %s", err, rerecord)
+	}
+	seen := make(map[string]bool)
+	var refused []string
+	var mu sync.Mutex
+	for _, u := range units() {
+		for _, arch := range u.archs {
+			key := u.name + "@" + arch
+			if seen[key] {
+				t.Errorf("%s inventoried twice", key)
+				continue
+			}
+			seen[key] = true
+			t.Run(u.name+"/"+arch, func(t *testing.T) {
+				r := checkUnit(t, h, recs[key], u, arch)
+				mu.Lock()
+				refused = append(refused, r...)
+				mu.Unlock()
+			})
+		}
+	}
+	for _, key := range sortedKeys(recs) {
+		if !seen[key] {
+			t.Errorf("%s: in %s but not in the inventory; %s", key, census, rerecord)
+		}
+	}
+	slices.Sort(refused)
+	for _, r := range refused {
+		t.Logf("refused, as the inventory expects: %s", r)
+	}
+}
+
+// checkUnit checks unit u on arch against its record, and returns the
+// refusals the unit's exceptions and findings expect.
+func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string {
+	t.Helper()
+	src, err := u.text()
+	if err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	switch {
+	case r == nil:
+		t.Fatalf("not in %s; %s", census, rerecord)
+	case r.Source != sha256Hex([]byte(src)):
+		t.Fatalf("source sha256 %s, census %s; %s", sha256Hex([]byte(src)), r.Source, rerecord)
+	case !slices.Equal(r.Flags, u.flags):
+		t.Fatalf("flags %q, census %q; %s", u.flags, r.Flags, rerecord)
+	case r.Error != "":
+		t.Fatalf("nvcc refused the unit:\n%s", r.Error)
+	}
+	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
+	res := &cudacompilecheck.Result{
+		Toolkit: h.Toolkit,
+		Arch:    arch,
+		Flags:   r.Flags,
+		Source:  r.Source,
+		PTXAS:   []byte(strings.Join(r.PTXAS, "\n") + "\n"),
+		Cached:  true,
+	}
+	rep, _ := cudacompilecheck.Check(tu, res)
+	if rep == nil {
+		t.Fatal("Check parsed no report")
+	}
+
+	rows := make(map[string]kernel)
+	for _, k := range u.kernels {
+		if _, ok := rows[k.entry]; ok {
+			t.Errorf("kernel %s listed twice", k.entry)
+		}
+		rows[k.entry] = k
+	}
+	// problems are the refusals of each function, which an exception
+	// or a finding may expect.
+	problems := make(map[string][]string)
+	refuse := func(fn, format string, args ...any) {
+		problems[fn] = append(problems[fn], fn+": "+fmt.Sprintf(format, args...))
+	}
+	externShared := externSharedRE.MatchString(src)
+	tu.Budgets = make(map[string]cudacompilecheck.Budget)
+	compiled := make(map[string]bool)
+	for _, f := range rep.PTXAS.Functions() {
+		b := cudacompilecheck.BudgetOf(f)
+		b.StackFrame, b.SpillStores, b.SpillLoads = 0, 0, 0
+		tu.Budgets[f.Name] = b
+		if !f.Entry {
+			continue
+		}
+		compiled[f.Name] = true
+		k, ok := rows[f.Name]
+		if !ok {
+			t.Errorf("%s: entry function with no kernel row", f.Name)
+			continue
+		}
+		b.DynamicSharedMem = k.smem
+		tu.Budgets[f.Name] = b
+		if r.Smem[f.Name] != k.smem {
+			t.Errorf("%s: launcher requests %d bytes dynamic smem, census %d; %s", f.Name, k.smem, r.Smem[f.Name], rerecord)
+		}
+		if k.launcher == "" {
+			t.Errorf("%s: no launcher", f.Name)
+		}
+		if k.smem != k.declared {
+			refuse(f.Name, "launcher (%s) requests %d bytes dynamic smem, kernel declares %d", k.launcher, k.smem, k.declared)
+		}
+		if k.declared != 0 && !externShared {
+			refuse(f.Name, "declares %d bytes dynamic smem, source declares no extern __shared__", k.declared)
+		}
+		if err := fitsBlock(f.Registers, k.block); err != nil {
+			refuse(f.Name, "%v", err)
+		}
+	}
+	for _, e := range sortedKeys(rows) {
+		if !compiled[e] {
+			t.Errorf("%s: kernel row names no compiled entry function", e)
+		}
+	}
+
+	_, err = cudacompilecheck.Check(tu, res)
+	if err != nil {
+		errs := []error{err}
+		if j, ok := err.(interface{ Unwrap() []error }); ok {
+			errs = j.Unwrap()
+		}
+		for _, e := range errs {
+			fn, _, _ := strings.Cut(e.Error(), ": ")
+			problems[fn] = append(problems[fn], e.Error())
+		}
+	}
+	var refused []string
+	for _, fn := range sortedKeys(problems) {
+		for _, e := range problems[fn] {
+			expect := u.findings
+			if stackOrSpillRE.MatchString(e) {
+				expect = u.exceptions
+			}
+			why, ok := expect[arch+" "+fn]
+			if !ok {
+				t.Error(e)
+				continue
+			}
+			refused = append(refused, fmt.Sprintf("%s/%s: %s (%s)", u.name, arch, e, why))
+		}
+	}
+	stale := func(m map[string]string, what string, match func(string) bool) {
+		for _, key := range sortedKeys(m) {
+			a, fn, _ := strings.Cut(key, " ")
+			if a != arch {
+				continue
+			}
+			if !slices.ContainsFunc(problems[fn], match) {
+				t.Errorf("%s %q: %s is no longer refused for it; remove the entry", what, key, fn)
+			}
+		}
+	}
+	stale(u.exceptions, "exception", stackOrSpillRE.MatchString)
+	stale(u.findings, "finding", func(e string) bool { return !stackOrSpillRE.MatchString(e) })
+	return refused
+}
+
+// text returns u's source, ending in a newline as cudacompilecheck
+// compiles it.
+func (u unit) text() (string, error) {
+	s, err := u.source()
+	if err == nil && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	return s, err
+}
+
+var (
+	externSharedRE = regexp.MustCompile(`extern\s+(?:__shared__|"C"\s+__shared__)|__shared__[^;]*\[\s*\]`)
+	stackOrSpillRE = regexp.MustCompile(`bytes (stack frame|spill stores|spill loads), budget 0$`)
+)
+
+// fitsBlock reports whether a block of block threads, each using regs
+// registers, fits one SM's 64K-register file and the 1024-thread limit.
+// Registers are allocated per warp in units of 256.
+func fitsBlock(regs, block int) error {
+	if block == 0 {
+		return nil
+	}
+	if block > 1024 {
+		return fmt.Errorf("block of %d threads, above 1024", block)
+	}
+	warps := (block + 31) / 32
+	perWarp := (regs*32 + 255) / 256 * 256
+	if n := warps * perWarp; n > 65536 {
+		return fmt.Errorf("block of %d threads at %d registers needs %d registers, above 65536", block, regs, n)
+	}
+	return nil
+}
+
+// TestRecordKernelCensus compiles the inventory with a real nvcc into the
+// census. testdata/census_gen.sh runs it in the pinned CUDA image.
+func TestRecordKernelCensus(t *testing.T) {
+	if *recordImage == "" {
+		t.Skip("-record not set")
+	}
+	var filter *regexp.Regexp
+	if *recordUnits != "" {
+		filter = regexp.MustCompile(*recordUnits)
+	}
+	h := &header{Image: *recordImage}
+	recs := make(map[string]*record)
+	if filter != nil {
+		if old, prev, err := readCensus(*recordOut); err == nil {
+			h.Toolkit = old.Toolkit
+			recs = prev
+		}
+	}
+	type job struct {
+		u    unit
+		arch string
+	}
+	var jobs []job
+	keep := make(map[string]bool)
+	for _, u := range units() {
+		for _, arch := range u.archs {
+			keep[u.name+"@"+arch] = true
+			if filter == nil || filter.MatchString(u.name) {
+				jobs = append(jobs, job{u, arch})
+			}
+		}
+	}
+	for key := range recs {
+		if !keep[key] {
+			delete(recs, key)
+		}
+	}
+
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		toolkits = make(map[string]bool)
+		sem      = make(chan struct{}, max(1, *recordJobs))
+		tc       = &cudacompilecheck.Toolchain{}
+	)
+	for _, j := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			r := compileUnit(tc, j.u, j.arch)
+			mu.Lock()
+			defer mu.Unlock()
+			if r.toolkit != "" {
+				toolkits[r.toolkit] = true
+			}
+			recs[r.key()] = &r.record
+			if r.Error != "" {
+				t.Logf("%s: nvcc refused it:\n%s", r.key(), r.Error)
+			}
+			if *sassDir != "" && r.sass != nil {
+				path := filepath.Join(*sassDir, strings.ReplaceAll(j.u.name, "/", "_")+"."+j.arch+".sass")
+				if err := os.WriteFile(path, r.sass, 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	switch len(toolkits) {
+	case 0:
+		if h.Toolkit == "" {
+			t.Fatal("no unit compiled")
+		}
+	case 1:
+		for tk := range toolkits {
+			if h.Toolkit != "" && h.Toolkit != tk {
+				t.Fatalf("toolkit %q, census %q: re-record everything", tk, h.Toolkit)
+			}
+			h.Toolkit = tk
+		}
+	default:
+		t.Fatalf("toolkits %q", sortedKeys(toolkits))
+	}
+
+	var buf bytes.Buffer
+	line, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf.Write(line)
+	buf.WriteByte('\n')
+	for _, key := range sortedKeys(recs) {
+		line, err := json.Marshal(recs[key])
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	if err := os.WriteFile(*recordOut, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("recorded %d units of %d in %s", len(jobs), len(recs), *recordOut)
+}
+
+type compiled struct {
+	record
+	toolkit string
+	sass    []byte
+}
+
+// compileUnit compiles u for arch with tc.
+func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
+	c := compiled{record: record{Unit: u.name, Arch: arch, Flags: u.flags}}
+	src, err := u.text()
+	if err != nil {
+		c.Error = "source: " + err.Error()
+		return c
+	}
+	c.Source = sha256Hex([]byte(src))
+	c.Smem = make(map[string]int)
+	for _, k := range u.kernels {
+		if k.smem != 0 {
+			c.Smem[k.entry] = k.smem
+		}
+	}
+	if len(c.Smem) == 0 {
+		c.Smem = nil
+	}
+	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
+	res, err := tc.Compile(context.Background(), tu)
+	if err != nil {
+		c.Error = err.Error()
+		return c
+	}
+	if res.Source != c.Source {
+		c.Error = fmt.Sprintf("compiled text sha256 %s, source %s", res.Source, c.Source)
+		return c
+	}
+	c.toolkit = res.Toolkit
+	c.PTXAS = ptxasReport(res.PTXAS)
+	if len(c.PTXAS) == 0 {
+		c.Error = "no ptxas report in nvcc output:\n" + string(res.PTXAS)
+	}
+	c.SASS = sha256Hex(res.SASS)
+	c.sass = res.SASS
+	return c
+}
+
+// ptxasReport returns the lines of nvcc's output that are ptxas's report.
+func ptxasReport(out []byte) []string {
+	var lines []string
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimRight(line, "\n")
+		if lines == nil && !strings.HasPrefix(line, "ptxas") {
+			continue
+		}
+		if strings.HasPrefix(line, "ptxas info    : Compile time = ") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// readFile returns a source for the file at path under root.
+func readFile(path string) func() (string, error) {
+	return func() (string, error) {
+		data, err := os.ReadFile(filepath.Join(root, path))
+		return string(data), err
+	}
+}
+
+// concat returns a source joining the sources in order, as a launcher
+// that compiles them as one program does.
+func concat(srcs ...func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		var b strings.Builder
+		for i, s := range srcs {
+			text, err := s()
+			if err != nil {
+				return "", err
+			}
+			if i > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(text)
+		}
+		return b.String(), nil
+	}
+}
+
+// text returns a source that is s.
+func text(s string) func() (string, error) {
+	return func() (string, error) { return s, nil }
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func sortedKeys[M ~map[string]V, V any](m M) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}

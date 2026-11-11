@@ -1,0 +1,1249 @@
+package kernelbudget
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaattn"
+	"github.com/tmc/lib/nvidia/x/cudablock"
+	"github.com/tmc/lib/nvidia/x/cudafuse"
+	"github.com/tmc/lib/nvidia/x/cudair"
+	"github.com/tmc/lib/nvidia/x/cudalayer"
+	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/cudamoe"
+	"github.com/tmc/lib/nvidia/x/cudaprofile"
+	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
+	"github.com/tmc/lib/nvidia/x/cudaquant"
+	"github.com/tmc/lib/nvidia/x/cudareduce"
+	"github.com/tmc/lib/nvidia/x/cudaroofline/streamread"
+	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/cudatensor"
+	"github.com/tmc/lib/nvidia/x/nccldev"
+	"github.com/tmc/lib/nvidia/x/nvrtcx"
+)
+
+// cudaUnits are the units of the nvidia/x/cuda* packages.
+func cudaUnits() []unit {
+	us := slices.Concat(cudaUnitsA(), cudaUnitsB(), cudaUnitsC(), cudaUnitsD(), cudaUnitsE(), cudaUnitsF())
+	for i := range us {
+		if e, ok := cudaStackFrames[us[i].name]; ok {
+			us[i].exceptions = make(map[string]string)
+			for _, arch := range cmpOr(e.archs, us[i].archs) {
+				for _, fn := range e.funcs {
+					us[i].exceptions[arch+" "+fn] = e.why
+				}
+			}
+		}
+	}
+	return us
+}
+
+func cmpOr(a, b []string) []string {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// cudaStackFrames are the functions of the cuda units that ptxas gives a
+// stack frame, none spilling, by unit, on all its archs unless listed.
+// They are recorded, not fixed, in this inventory.
+var cudaStackFrames = map[string]struct {
+	archs []string
+	funcs []string
+	why   string
+}{
+	"cudaattn/indexed":                       {funcs: []string{"indexed_attention"}, why: "512 B stack frame, no spills; known, not fixed in this lane"},
+	"cudaattn/paged":                         {funcs: []string{"PagedRoPEStoreKV", "PackedPagedRoPEStoreKV"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudablock/topk":                         {funcs: []string{"topk_fp32"}, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
+	"cudablock/topkbf16":                     {funcs: []string{"topk_bf16"}, why: "128 B stack frame for the local selected[32], no spills; known, not fixed in this lane"},
+	"cudafuse/mhc-fused":                     {funcs: []string{"mhc_fused_fp32"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/fused-mlp64":                  {funcs: []string{"mlp64_kernel"}, why: "256 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/iket-decoder":                 {funcs: []string{"InstrumentedDecoderLayer"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/llama1b-bf16":                 {funcs: []string{"Llama1BDecodeMegakernel"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudalayer/llama1b-fp8":                  {funcs: []string{"llama1b_decode_megakernel_fp8"}, why: "64 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamega/llama-decode":                  {funcs: []string{"cudamega_llama_decode"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-argmax-epilogue-bf16":      {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_argmax_epilogue_bf16"}, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-spec-verify-epilogue-bf16": {archs: []string{sm100a, sm121a}, funcs: []string{"cudamoe_proj_spec_verify_epilogue_bf16"}, why: "32 B stack frame on sm_100a and sm_121a only, no spills; known, not fixed in this lane"},
+	"cudamoe/proj-topk-epilogue-bf16":        {funcs: []string{"cudamoe_proj_topk_epilogue_bf16"}, why: "544 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/shared-input-multiproj-bf16":    {funcs: []string{"cudamoe_shared_input_multiproj_bf16"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+	"cudamoe/small-m-matmul-bf16":            {funcs: []string{"cudamoe_small_m_matmul_bf16"}, why: "32 B stack frame, no spills; known, not fixed in this lane"},
+}
+
+// archFindings returns findings for fn on each of archs.
+func archFindings(archs []string, fn, why string) map[string]string {
+	m := make(map[string]string)
+	for _, a := range archs {
+		m[a+" "+fn] = why
+	}
+	return m
+}
+
+// cudaSites are the kernel sites of the nvidia/x/cuda* packages.
+var cudaSites = func() map[string]site {
+	m := make(map[string]site)
+	for _, s := range []map[string]site{cudaSitesA, cudaSitesB, cudaSitesC, cudaSitesD, cudaSitesE, cudaSitesF} {
+		maps.Copy(m, s)
+	}
+	return m
+}()
+
+func cudaUnitsA() []unit {
+	// The dense and paged decode kernels size their scores by the context
+	// window, so the request varies at run time. Both shipping engines
+	// default the window to 2048 (examples/nvidia/llama-infer/model.go:226,
+	// examples/llama-infer/engine_other.go:614); budget that.
+	const window = 2048
+	// examples/nvidia/llama-infer/decode_graph.go newDecodeGraphWith:
+	// DecodeSharedMemoryBytes(cfg.MaxSeqLen, attnThreads), attnThreads = 128
+	// (gpu_model.go:360). examples/llama-infer launches the same kernel with
+	// Block(1) and window*4 bytes (gpu_model_cuda.go:469), which the kernel
+	// allows; 128 is the largest block.
+	decodeSmem, _ := cudaattn.DecodeSharedMemoryBytes(window, 128)
+	// examples/llama-infer/paged_kv_cuda.go Decode:
+	// PagedSharedMemoryBytes(r.maxSeqLen, pagedThreads), pagedThreads = 32.
+	pagedSmem, _ := cudaattn.PagedSharedMemoryBytes(window, 32)
+	return []unit{
+		{
+			// cudaattn.Compile: WithPhysicalArch, no other options.
+			// Callers: examples/nvidia/llama-infer/main.go:394,
+			// examples/llama-infer/engine_other.go:756,
+			// examples/nvidia/cuda-attention-compile/main.go:29.
+			name:   "cudaattn/decode",
+			archs:  allArchs,
+			source: text(cudaattn.CausalFlashAttentionTemplate),
+			kernels: []kernel{
+				{entry: "CausalFlashAttentionDecode", block: 128, smem: decodeSmem, declared: decodeSmem, launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"},
+			},
+		},
+		{
+			// cudaattn.CompilePaged: WithPhysicalArch, no other options.
+			// Caller: examples/llama-infer/paged_kv_cuda.go newPagedKVRuntime.
+			name:   "cudaattn/paged",
+			archs:  allArchs,
+			source: text(cudaattn.BatchedPagedAttentionTemplate),
+			kernels: []kernel{
+				{entry: "BatchedPagedAttentionDecode", block: 32, smem: pagedSmem, declared: pagedSmem, launcher: "examples/llama-infer/paged_kv_cuda.go (*pagedKVRuntime).Decode"},
+				{entry: "PagedRoPEStoreKV", block: 32, launcher: "examples/llama-infer/paged_kv_cuda.go (*pagedKVRuntime).StoreKV"},
+				// Compiled into the module but launched by no code in the
+				// tree (only attn_test.go names them, as source text).
+				{entry: "BatchedPagedAttentionCausal", launcher: "none: compiled by cudaattn.CompilePaged, never launched"},
+				{entry: "PackedPagedRoPEStoreKV", launcher: "none: compiled by cudaattn.CompilePaged, never launched"},
+			},
+		},
+		{
+			// cudaattn.CompileIndexedArtifact (indexed_runtime.go
+			// indexedCompileSource): WithPhysicalArchTarget, --std=c++17,
+			// --fmad=false, --ftz=false.
+			name:   "cudaattn/indexed",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "--fmad=false", "--ftz=false"},
+			source: text(cudaattn.IndexedSource),
+			kernels: []kernel{
+				// indexed_runtime.go:394: block {1,1,1}, 0 dynamic smem.
+				{entry: "indexed_attention", block: 1, launcher: "nvidia/x/cudaattn/indexed_runtime.go (*IndexedAttention).launch"},
+			},
+		},
+		{
+			// cudaattn.CompileKDA (kda.go kdaCompileArtifact):
+			// WithPhysicalArchTarget, --std=c++17, --fmad=false, --ftz=false.
+			name:   "cudaattn/kda",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "--fmad=false", "--ftz=false"},
+			source: text(cudaattn.KDASource),
+			kernels: []kernel{
+				// kda.go:488: grid and block {1,1,1}, 0 dynamic smem.
+				{entry: "kda_fp32", block: 1, launcher: "nvidia/x/cudaattn/kda.go (*KDA).Execute"},
+			},
+		},
+		{
+			// cudablock.CompileTopK (topk_runtime.go topkCompileNamedArtifact):
+			// WithPhysicalArchTarget, --std=c++17, --generate-line-info.
+			name:   "cudablock/topk",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "-lineinfo"},
+			source: text(cudablock.TopKSource),
+			kernels: []kernel{
+				// topk_runtime.go:194,267: block {1,1,1}, 0 dynamic smem.
+				{entry: "topk_fp32", block: 1, launcher: "nvidia/x/cudablock/topk_runtime.go (*TopK).launchInput"},
+			},
+		},
+		{
+			// cudablock.CompileTopKBF16: same compile options as topk.
+			name:   "cudablock/topkbf16",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17", "-lineinfo"},
+			source: text(cudablock.TopKBF16Source),
+			kernels: []kernel{
+				// (*TopKBF16).Execute -> (*TopK).execute -> launchInput, block 1.
+				{entry: "topk_bf16", block: 1, launcher: "nvidia/x/cudablock/topk_runtime.go (*TopK).launchInput"},
+			},
+		},
+	}
+}
+
+var cudaSitesA = map[string]site{
+	"nvidia/x/cudaattn/attn.go":           {n: 5, units: []string{"cudaattn/decode", "cudaattn/paged"}},
+	"nvidia/x/cudaattn/indexed_source.go": {n: 1, units: []string{"cudaattn/indexed"}},
+	"nvidia/x/cudaattn/kda_source.go":     {n: 1, units: []string{"cudaattn/kda"}},
+	"nvidia/x/cudaattn/mla.go": {n: 1, skip: "not built by any non-test code path: MLACUDATemplate and GenerateMLACUDAShader are " +
+		"referenced only by cudaattn/splitk_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudaattn/mla_paged_fp8.go": {n: 1, skip: "not built by any non-test code path: FusedNormRoPEHadamardCastStoreKVSource is " +
+		"called only by cudaattn/mla_paged_fp8_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudaattn/splitk.go": {n: 2, skip: "not built by any non-test code path: SplitKCUDATemplate and GenerateSplitKCUDAShader are " +
+		"referenced only by cudaattn/splitk_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudaattn/tree_attn.go": {n: 1, skip: "not built by any non-test code path: TreeAttentionCUDA and GenerateTreeAttentionCUDAShader " +
+		"are referenced only by _test.go files in cudaattn, cudaspec and cudaplan (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudabatch/zos.go": {n: 1, skip: "not built by any non-test code path: ZOSRemapKernelSource is called only by " +
+		"cudabatch/zos_test.go, which checks the text (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudablock/topk_bf16_source.go": {n: 1, units: []string{"cudablock/topkbf16"}},
+	"nvidia/x/cudablock/topk_source.go":      {n: 1, units: []string{"cudablock/topk"}},
+	"nvidia/x/cudablock/topk_timing_source.go": {n: 1, skip: "test-only fixture: topkParallelSource is an unqualified timing candidate " +
+		"compiled only by topk_timing_native_test.go, topk_timing_source_test.go and topk_bf16_native_test.go"},
+	"nvidia/x/cudakvrot/fused_index_store.go": {n: 1, skip: "not built by any non-test code path: CompileFusedIndexKVStore is called " +
+		"only by cudakvrot/fused_index_store_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudamtp/confidence_head.go": {n: 1, skip: "not built by any non-test code path: GenerateConfidenceCudaSource is called " +
+		"only by cudamtp/confidence_head_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudamtp/mtp.go": {n: 1, skip: "not built by any non-test code path: GenerateMTPCudaSource is called only by " +
+		"cudamtp/native_test.go, cudamtp/mtp_test.go and cudaspec/native_cycle_test.go (grep of all .go files, repo-wide)"},
+	"nvidia/x/cudaspec/varlen_kernel.go": {n: 1, skip: "not built by any non-test code path: VarlenSeqlensKernelSource is called " +
+		"only by cudaspec/varlen_kernel_test.go (grep of all .go files, repo-wide)"},
+}
+
+// cudafuse emitters. No code outside cudafuse and its tests calls the MHC or
+// attention-residual builders (grep for MHCSource, MHCFusedSource,
+// MHCBF16Source, ExecuteMHC*, CompileMHC*, AttentionResidualSource,
+// CompileAttentionResidual outside nvidia/x/cudafuse finds nothing), so the
+// library's own entry points are the shipping callers and their configs
+// come from the caller. Each is bounded at the largest config validate admits
+// where it bounds one (mhc Repeat<=16; attention residual C<=8, R<=4, D<=129)
+// and at the package examples' width otherwise (Width 33, mhc_example_test.go).
+
+// cudaMHCConfigB is the MHC config the units build. Width and Repeat are
+// source-specialized; Batch is not.
+var cudaMHCConfigB = cudafuse.MHCConfig{Batch: 1, Width: 33, Repeat: 16, Epsilon: 1e-6}
+
+// cudaMHCB returns source i of MHCSource, or of MHCBF16Source when bf16.
+func cudaMHCB(i int, bf16 bool) func() (string, error) {
+	return func() (string, error) {
+		f := cudafuse.MHCSource
+		if bf16 {
+			f = cudafuse.MHCBF16Source
+		}
+		s, err := f(cudaMHCConfigB)
+		if err != nil {
+			return "", fmt.Errorf("mhc source: %w", err)
+		}
+		return s[i].Source, nil
+	}
+}
+
+// cudaWiringB lowers one source-wiring kernel as
+// nvidia/x/examples/source-wiring/main.go attribute does and returns the
+// text cudalineinfo.Compile hands NVRTC (cudalineinfo/compile.go:57),
+// less its #line directives. The graphs repeat examples/source-wiring/kernels.go,
+// which is package main and cannot be imported.
+func cudaWiringB(name string) func() (string, error) {
+	return func() (string, error) {
+		g := cudair.NewGraph()
+		shape := []int{4096}
+		in := func(n string) cudatensor.Tensor { return cudatensor.NewInput(g, n, shape, cudair.Float32) }
+		switch name {
+		case "fused_gate":
+			x, w := in("x"), in("w")
+			x.Silu().Mul(w)
+		case "fused_residual":
+			h, skip := in("h"), in("skip")
+			h.Add(skip).Relu()
+		case "fused_rescale":
+			v, d := in("v"), in("d")
+			v.Div(d.Sqrt()).Neg()
+		case "fused_layered":
+			x, w := in("x"), in("w")
+			x.Silu().Div(w.Sqrt())
+		default:
+			return "", fmt.Errorf("unknown source-wiring kernel %s", name)
+		}
+		fk, err := cudafuse.FuseWithSourceMap(g, name)
+		if err != nil {
+			return "", fmt.Errorf("fuse %s: %w", name, err)
+		}
+		// The #line directives name the caller's file by absolute path,
+		// which differs between hosts and the census container; they
+		// change only line info, so the unit drops them.
+		var b strings.Builder
+		for line := range strings.Lines(fk.SourceWithLineDirectives()) {
+			if !strings.HasPrefix(line, "#line ") {
+				b.WriteString(line)
+			}
+		}
+		return b.String(), nil
+	}
+}
+
+func cudaUnitsB() []unit {
+	// The MHC kernels compile through nativeExecutionOps
+	// (nvidia/x/cudafuse/execution.go:682): nvrtcx.WithArch(device) and
+	// --fmad=false. CompileMHC (mhc_artifact.go:31) passes the same flags;
+	// CompileMHCCached (mhc_cache.go:112) adds -std=c++17, --ftz=false,
+	// --prec-div=true and --prec-sqrt=true, which are the defaults.
+	// Launch: 256 threads, no dynamic shared memory (execution.go:706).
+	const mhcLauncher = "nvidia/x/cudafuse/execution.go nativeExecutionOps"
+	mhcFlags := []string{"--fmad=false"}
+
+	// source-wiring compiles with nvrtcx.WithLineInfo and
+	// WithPhysicalArchTarget(-arch, default sm_121) (cudalineinfo/compile.go:61);
+	// fastMath adds nvrtcx.WithFastMath for fused_gate (fastmath.go:29).
+	// Only fused_gate is launched: 256 threads, no dynamic shared memory
+	// (fastmath.go:155, through runOnce from profile and compare). The
+	// others are compiled and disassembled only; 256 is the block the
+	// package's own executor uses for these kernels (execution.go:706).
+	const wiringLauncher = "nvidia/x/examples/source-wiring/fastmath.go loadedKernel.launch"
+	wiring := func(name string, flags ...string) unit {
+		suffix := ""
+		if len(flags) > 1 {
+			suffix = "-fastmath"
+		}
+		return unit{
+			name:    "cudafuse/wiring-" + name[len("fused_"):] + suffix,
+			archs:   allArchs,
+			flags:   flags,
+			source:  cudaWiringB(name),
+			kernels: []kernel{{entry: name, block: 256, launcher: wiringLauncher}},
+		}
+	}
+
+	return []unit{
+		{
+			// AttentionResidualSource returns the same text for every entry
+			// and both paths: all five kernels, each compiled once per entry
+			// by compileAttentionResidualSources (attention_residual_source.go:121)
+			// with WithArch(major, minor) and these four flags. Launched with
+			// 32 threads, grid Rows, no dynamic shared memory
+			// (attention_residual.go:439); the kernels use static shared only.
+			name:  "cudafuse/attnres",
+			archs: allArchs,
+			flags: []string{"--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true"},
+			source: func() (string, error) {
+				s, err := cudafuse.AttentionResidualSource(cudafuse.AttentionResidualConfig{Candidates: 8, Rows: 4, Width: 129, Epsilon: 1e-5}, cudafuse.AttentionResidualFused)
+				if err != nil {
+					return "", fmt.Errorf("attention residual source: %w", err)
+				}
+				return s[0].Source, nil
+			},
+			kernels: []kernel{
+				{entry: "ar_validate", block: 32, launcher: "nvidia/x/cudafuse/attention_residual.go AttentionResidual.execute"},
+				{entry: "ar_score", block: 32, launcher: "nvidia/x/cudafuse/attention_residual.go AttentionResidual.execute"},
+				{entry: "ar_softmax", block: 32, launcher: "nvidia/x/cudafuse/attention_residual.go AttentionResidual.execute"},
+				{entry: "ar_contract", block: 32, launcher: "nvidia/x/cudafuse/attention_residual.go AttentionResidual.execute"},
+				{entry: "ar_fused", block: 32, launcher: "nvidia/x/cudafuse/attention_residual.go AttentionResidual.execute"},
+			},
+		},
+		{
+			// ExecuteMHC and ExecuteMHCBF16 (mhc.go:170 mhcExecute).
+			name:    "cudafuse/mhc-sinkhorn",
+			archs:   allArchs,
+			flags:   mhcFlags,
+			source:  cudaMHCB(0, false),
+			kernels: []kernel{{entry: "mhc_sinkhorn_fp32", block: 256, launcher: mhcLauncher}},
+		},
+		{
+			// ExecuteMHC (mhc.go:170 mhcExecute).
+			name:    "cudafuse/mhc-post",
+			archs:   allArchs,
+			flags:   mhcFlags,
+			source:  cudaMHCB(1, false),
+			kernels: []kernel{{entry: "mhc_post_fp32", block: 256, launcher: mhcLauncher}},
+		},
+		{
+			// ExecuteMHCBF16 (mhc_bf16.go:131, compiled by mhcBF16Ops).
+			name:    "cudafuse/mhc-post-bf16",
+			archs:   allArchs,
+			flags:   mhcFlags,
+			source:  cudaMHCB(1, true),
+			kernels: []kernel{{entry: "mhc_post_bf16", block: 256, launcher: mhcLauncher}},
+		},
+		{
+			// ExecuteMHCFused (mhc_fused.go:113 mhcFusedExecute).
+			name:  "cudafuse/mhc-fused",
+			archs: allArchs,
+			flags: mhcFlags,
+			source: func() (string, error) {
+				s, err := cudafuse.MHCFusedSource(cudaMHCConfigB)
+				if err != nil {
+					return "", fmt.Errorf("mhc fused source: %w", err)
+				}
+				return s.Source, nil
+			},
+			kernels: []kernel{{entry: "mhc_fused_fp32", block: 256, launcher: mhcLauncher}},
+		},
+		wiring("fused_gate", "-lineinfo"),
+		wiring("fused_gate", "-lineinfo", "--use_fast_math"),
+		wiring("fused_residual", "-lineinfo"),
+		wiring("fused_rescale", "-lineinfo"),
+		wiring("fused_layered", "-lineinfo"),
+	}
+}
+
+var cudaSitesB = map[string]site{
+	"nvidia/x/cudafuse/attention_residual_source.go": {n: 5, units: []string{"cudafuse/attnres"}},
+	"nvidia/x/cudafuse/mhc_source.go":                {n: 2, units: []string{"cudafuse/mhc-sinkhorn", "cudafuse/mhc-post"}},
+	"nvidia/x/cudafuse/mhc_bf16.go":                  {n: 1, units: []string{"cudafuse/mhc-post-bf16"}},
+	// One __global__ is the strings.Cut anchor (mhc_fused.go:23), not a kernel.
+	"nvidia/x/cudafuse/mhc_fused.go": {n: 2, units: []string{"cudafuse/mhc-fused"}},
+	// FuseWithSourceMap: the only shipping callers that compile its output
+	// with fixed graphs are examples/source-wiring (main.go attribute) and its
+	// fast-math rebuild. egraph (lazy_fusion.go ExtractFusionRegions) and
+	// cudatensor (Tensor.Compile, used by examples/nvidia/cuda-tensor-dsl)
+	// only return the text; MaterializedPlan.Execute compiles whatever lazy
+	// graph its caller builds.
+	"nvidia/x/cudafuse/fuse.go": {n: 1, units: []string{
+		"cudafuse/wiring-gate", "cudafuse/wiring-gate-fastmath", "cudafuse/wiring-residual",
+		"cudafuse/wiring-rescale", "cudafuse/wiring-layered",
+	}},
+	"nvidia/x/cudafuse/indexed_lazy.go": {n: 1, skip: "user-supplied kernels: FuseLazy/compileIndexedLazyRegion emit whatever lazy graph the caller builds; " +
+		"the only run-time compile is MaterializedPlan.Execute/ExecuteEager (execution.go:682) on caller graphs, and the one non-test caller of FuseLazy, " +
+		"egraph indexed_fusion.go via ExtractFusionRegions, returns text without compiling it (grep FuseLazy, CompileDeferredGraph, Execute outside _test.go)"},
+	"nvidia/x/cudafuse/boundary_source.go": {n: 2, skip: "unreachable: compileSumKernel/compileScanKernel run only inside MaterializedPlan.Execute/ExecuteEager " +
+		"(execution_plan.go executionStep.source), which needs a *cuda.Stream; needs a device-free exported hook returning a plan's step sources"},
+	"nvidia/x/cudafuse/filter_source.go": {n: 2, skip: "unreachable: compileFilterCount/compileFilterScatter run only inside MaterializedPlan.Execute " +
+		"(filter_execution.go:147,210), which needs a *cuda.Stream and the device-computed selected count; needs a device-free exported hook returning the filter step sources"},
+	"nvidia/x/cudafuse/mhc_pre_post.go": {n: 2, skip: "not built by any non-test code path: MHCPrePostFusedSource only returns text; " +
+		"its sole caller is mhc_pre_post_test.go, which checks the text without compiling it (grep MHCPrePostFusedSource across the repo)"},
+}
+
+// cudamega emits every kernel from Go: the embedded cudasrc/*.cu files are
+// fragments (fmt format strings) of one translation unit, never compiled
+// alone, so each unit calls the exported builder that assembles them. No
+// cudamega kernel declares extern __shared__ (only static __shared__), and
+// every launcher passes 0 dynamic bytes, so smem and declared are 0 throughout.
+
+// cudamegaFlagsC are the options of compilePartitionedKernel
+// (nvidia/x/cudamega/partition.go) and of the moe artifact identity
+// (moe_weight.go checkedMoEArtifact: --std=c++17 --fmad=false --ftz=false).
+var cudamegaFlagsC = []string{"-std=c++17", "--fmad=false", "--ftz=false"}
+
+// cudamegaProgramC returns the source of cudamega.NewProgram(tasks, ops,
+// grid, target).Source().
+func cudamegaProgramC(tasks []cudataskgraph.Task, ops map[string]cudamega.Operation, grid cudamega.Grid, target cudamega.Target) func() (string, error) {
+	return func() (string, error) {
+		g, err := cudataskgraph.New(tasks)
+		if err != nil {
+			return "", err
+		}
+		return cudamega.ProgramSource(g, ops, grid, target)
+	}
+}
+
+// cudamegaPairBodyC is the two-input body of TestMultiInputSource
+// (nvidia/x/cudamega/multi_input_test.go pairBody).
+type cudamegaPairBodyC struct{}
+
+func (cudamegaPairBodyC) Inputs() int { return 2 }
+func (cudamegaPairBodyC) Source(inputs []string, output string) (string, error) {
+	return output + " = " + inputs[0] + "*7u + " + inputs[1] + ";", nil
+}
+func (cudamegaPairBodyC) Evaluate(inputs []uint32) uint32 { return inputs[0]*7 + inputs[1] }
+
+// cudamegaChainC is the program of schedule_test.go chainProgram.
+func cudamegaChainC(ctas uint32, policy cudamega.Policy) (*cudamega.Program, error) {
+	g, err := cudataskgraph.New([]cudataskgraph.Task{
+		{ID: "a", Rank: 0, Scope: cudataskgraph.ScopeDevice},
+		{ID: "d", Rank: 0, Scope: cudataskgraph.ScopeDevice},
+		{ID: "b", Rank: 1, Deps: []string{"a"}, Scope: cudataskgraph.ScopeDevice},
+		{ID: "c", Rank: 2, Deps: []string{"b", "a"}, Inputs: []string{"b"}, Scope: cudataskgraph.ScopeSystem},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return cudamega.NewProgram(g, map[string]cudamega.Operation{
+		"a": {Kind: cudamega.Add, Scalar: 1},
+		"b": {Kind: cudamega.Multiply, Scalar: 3},
+		"c": {Kind: cudamega.Add, Scalar: 5},
+		"d": {Kind: cudamega.Add, Scalar: 7},
+	}, cudamega.Grid{CTAs: ctas, ThreadsPerCTA: 32, MaxElements: 1 << 12, Policy: policy}, cudamega.SM80)
+}
+
+// cudamegaMoEC is the shape the native packet and the counted compile test
+// build (moe_weight_native_test.go moePacketConfig, moe_counted_test.go:19).
+var cudamegaMoEC = cudamega.MoEWeightConfig{Layers: 3, Experts: 2, Intermediate: 16, Hidden: 17}
+
+// cudamegaPartitionC returns the source of DefaultPartitionedProgram(split,
+// train, serve, sim) rendered by emit.
+func cudamegaPartitionC(split cudamega.RoleSplit, train, serve, sim uint32, emit func(*cudamega.PartitionedProgram) (string, string, error)) func() (string, error) {
+	return func() (string, error) {
+		p, err := cudamega.DefaultPartitionedProgram(split, train, serve, sim)
+		if err != nil {
+			return "", err
+		}
+		src, _, err := emit(p)
+		return src, err
+	}
+}
+
+// cudamegaTestSplitC is the split partition_native_test.go and
+// partition_gin_test.go launch the traced and GIN kernels with.
+var cudamegaTestSplitC = cudamega.RoleSplit{TrainSMs: 36, ServeSMs: 8, SimSMs: 4, BlocksPerSM: 1, ThreadsPerCTA: 128}
+
+func cudaUnitsC() []unit {
+	// The persistent dag_worker as cudaagreement's MegaExecutor builds it: a
+	// chain of device-scope tasks in plan order (cudaagreement/mega.go
+	// MegaExecutor.program). Operations and Grid come from the executor's
+	// caller; the only callers are its tests (mega_fixture_test.go megaChain
+	// add3/mul5/add7, megaGrid {8, 128, 4096}, target sm_121a). Compile is
+	// caller-supplied too; the tests use plain nvcc, so flags are nil.
+	chain := []cudataskgraph.Task{
+		{ID: "add3", Rank: 0, Scope: cudataskgraph.ScopeDevice},
+		{ID: "mul5", Rank: 1, Deps: []string{"add3"}, Scope: cudataskgraph.ScopeDevice},
+		{ID: "add7", Rank: 2, Deps: []string{"mul5"}, Scope: cudataskgraph.ScopeDevice},
+	}
+	chainOps := map[string]cudamega.Operation{
+		"add3": {Kind: cudamega.Add, Scalar: 3},
+		"mul5": {Kind: cudamega.Multiply, Scalar: 5},
+		"add7": {Kind: cudamega.Add, Scalar: 7},
+	}
+	// The CTA-scope fixture (golden_test.go ctaFixture), the only shape
+	// that splices cudasrc/cta_barrier.cu's mbarrier into the worker.
+	cta := []cudataskgraph.Task{
+		{ID: "add3", Rank: 0, Bytes: 16, Scope: cudataskgraph.ScopeCTA},
+		{ID: "multiply2", Deps: []string{"add3"}, Rank: 1, Bytes: 16, Scope: cudataskgraph.ScopeCTA},
+	}
+	ctaOps := map[string]cudamega.Operation{
+		"add3":      {Kind: cudamega.Add, Scalar: 3},
+		"multiply2": {Kind: cudamega.Multiply, Scalar: 2},
+	}
+	// A bound program (declared extents and a two-input Body) takes the
+	// multi_input.go path: boundChecks in the worker and boundReference's
+	// ordinary_task instead of cudasrc/ordinary_task.cu
+	// (multi_input_test.go TestMultiInputSource).
+	bound := []cudataskgraph.Task{
+		{ID: "a", Scope: cudataskgraph.ScopeDevice, Extent: 5},
+		{ID: "b", Scope: cudataskgraph.ScopeDevice, Extent: 3},
+		{ID: "c", Rank: 1, Deps: []string{"a", "b"}, Inputs: []string{"b", "a"}, Scope: cudataskgraph.ScopeDevice, Extent: 3},
+	}
+	boundOps := map[string]cudamega.Operation{
+		"a": {Kind: cudamega.Add, Scalar: 1},
+		"b": {Kind: cudamega.Multiply, Scalar: 3},
+		"c": {Body: cudamegaPairBodyC{}},
+	}
+	// ordinary_task is the reference the tests launch with the worker's
+	// block (native_test.go: ordinary_task<<<..., threads>>>); no library
+	// code launches it.
+	const ordinaryLauncher = "nvidia/x/cudamega/native_test.go (test reference only)"
+
+	return []unit{
+		{
+			name:   "cudamega/dag-worker",
+			archs:  allArchs,
+			source: cudamegaProgramC(chain, chainOps, cudamega.Grid{CTAs: 8, ThreadsPerCTA: 128, MaxElements: 4096}, cudamega.SM121a),
+			kernels: []kernel{
+				{entry: "dag_worker", block: 128, launcher: "nvidia/x/cudaagreement/mega.go MegaExecutor.run"},
+				{entry: "ordinary_task", block: 128, launcher: ordinaryLauncher},
+			},
+		},
+		{
+			name:   "cudamega/dag-worker-cta",
+			archs:  allArchs,
+			source: cudamegaProgramC(cta, ctaOps, cudamega.Grid{CTAs: 1, ThreadsPerCTA: 128, MaxElements: 1048576}, cudamega.SM121a),
+			kernels: []kernel{
+				// MegaExecutor builds device-scope chains only.
+				{entry: "dag_worker", block: 128, launcher: "nvidia/x/cudamega/native_test.go (test only)"},
+				{entry: "ordinary_task", block: 128, launcher: ordinaryLauncher},
+			},
+		},
+		{
+			name:   "cudamega/multi-input",
+			archs:  allArchs,
+			source: cudamegaProgramC(bound, boundOps, cudamega.Grid{CTAs: 2, ThreadsPerCTA: 32, MaxElements: 5, Policy: cudamega.CountedPolicy}, cudamega.SM80),
+			kernels: []kernel{
+				// MegaExecutor's tasks carry no Extent or Inputs, so no
+				// shipping code builds a bound program.
+				{entry: "dag_worker", block: 32, launcher: "none: no non-test code builds a bound program"},
+				{entry: "ordinary_task", block: 32, launcher: ordinaryLauncher},
+			},
+		},
+		{
+			// Program.ScheduleSource: "compiled with NVRTC but never
+			// launched"; TestCompileScheduleSource compiles chainProgram(3,
+			// WavePolicy) with WithStandard("c++17").
+			name:  "cudamega/schedule",
+			archs: allArchs,
+			flags: []string{"-std=c++17"},
+			source: func() (string, error) {
+				p, err := cudamegaChainC(3, cudamega.WavePolicy)
+				if err != nil {
+					return "", err
+				}
+				return p.ScheduleSource()
+			},
+			kernels: []kernel{
+				{entry: "schedule_worker", block: 32, launcher: "nvidia/x/cudamega/schedule_test.go TestCompileScheduleSource (never launched)"},
+			},
+		},
+		{
+			// FiniteWorkerSource is the legacy ordinary fallback. Nothing
+			// in the tree compiles or launches it (finite_test.go only
+			// string-checks it), so no block is fixed.
+			name:   "cudamega/finite",
+			archs:  allArchs,
+			source: text(cudamega.FiniteWorkerSource()),
+			kernels: []kernel{
+				{entry: "finite_worker", block: 0, launcher: "none: FiniteWorkerSource has no launcher in the tree"},
+			},
+		},
+		{
+			// MoEWeightSource refuses any target but sm_121; the loader
+			// launches one 32-thread CTA per task (moe_weight.go:407).
+			name:   "cudamega/moe-weight",
+			archs:  []string{sm121a},
+			flags:  cudamegaFlagsC,
+			source: func() (string, error) { return cudamega.MoEWeightSource(cudamegaMoEC, "sm_121") },
+			kernels: []kernel{
+				{entry: "moe_weight_worker", block: 32, launcher: "nvidia/x/cudamega/moe_weight.go MoEWeightConsumer.submitBorrowed"},
+			},
+		},
+		{
+			// The counted TU prepends cudamoe's moe_weight_slab ordinary
+			// consumer (moe_counted.go MoECountedWeightSource).
+			name:   "cudamega/moe-counted",
+			archs:  []string{sm121a},
+			flags:  cudamegaFlagsC,
+			source: func() (string, error) { return cudamega.MoECountedWeightSource(cudamegaMoEC, "sm_121") },
+			kernels: []kernel{
+				{entry: "moe_weight_slab", block: 32, launcher: "nvidia/x/cudamoe/weight_storage_source.go MoEWeightConsumer.Execute"},
+				{entry: "moe_weight_counted_worker", block: 32, launcher: "nvidia/x/cudamega/moe_weight.go MoEWeightConsumer.submitBorrowed"},
+			},
+		},
+		{
+			// NewMoEMixtureProgram(...).Source() is moeMixtureSource: the
+			// slab consumer, moe_mixture_ordinary (MoEOrdinarySource) and
+			// moe_mixture_worker. It is "source, not a compiler, launch or
+			// device qualification receipt": nothing compiles or launches
+			// it, so flags are nil. Config and grid are the only builder's
+			// (moe_program_example_test.go ExampleNewMoEMixtureProgram:
+			// {3,2,8,17}, 1 CTA of 1 thread, SM80).
+			name:  "cudamega/moe-mixture",
+			archs: allArchs,
+			source: func() (string, error) {
+				p, err := cudamega.NewMoEMixtureProgram(cudamega.MoEWeightConfig{Layers: 3, Experts: 2, Intermediate: 8, Hidden: 17},
+					cudamega.Grid{CTAs: 1, ThreadsPerCTA: 1, MaxElements: 8, Policy: cudamega.CountedPolicy}, cudamega.SM80)
+				if err != nil {
+					return "", err
+				}
+				return p.Source()
+			},
+			kernels: []kernel{
+				{entry: "moe_weight_slab", block: 32, launcher: "nvidia/x/cudamoe/weight_storage_source.go MoEWeightConsumer.Execute"},
+				{entry: "moe_mixture_ordinary", block: 0, launcher: "none: MoEOrdinarySource has no launcher in the tree"},
+				{entry: "moe_mixture_worker", block: 1, launcher: "none: moe_mixture_worker has no launcher in the tree"},
+			},
+		},
+		{
+			// LlamaDecodeSource's only runner is TraceLlamaDecodeHostEmu
+			// (cudahostemu, 64-thread CTAs in llama_test.go
+			// PrepareCooperativeGrid(4, 64, ...)), which writes
+			// cudaprofile.cuh and iket.cuh next to the source; they are
+			// inlined here. Without CUDAHOSTEMU the device branches compile.
+			// Config and options: llama_test.go:130 with EnableIKET.
+			name:  "cudamega/llama-decode",
+			archs: allArchs,
+			source: func() (string, error) {
+				src, err := cudamega.LlamaDecodeSource(cudamega.LlamaDecodeConfig{
+					NumLayers: 2, BatchM: 4, HiddenDim: 32, IntermediateDim: 64,
+					NumQHeads: 4, NumKVHeads: 2, HeadDim: 8, MaxSeqLen: 16, MaxSlots: 1,
+					VocabSize: 48, RMSNormEps: 1e-5, RoPETheta: 10000.0,
+				}, cudamega.LlamaDecodeOptions{EnableIKET: true})
+				if err != nil {
+					return "", err
+				}
+				src = strings.Replace(src, `#include "cudaprofile.cuh"`, cudaprofile.Header, 1)
+				return strings.Replace(src, `#include "iket.cuh"`, iket.Header, 1), nil
+			},
+			kernels: []kernel{
+				{entry: "cudamega_llama_decode", block: 64, launcher: "nvidia/x/cudamega/llama.go TraceLlamaDecodeHostEmu (host emulation only)"},
+			},
+		},
+		{
+			// StepLoopSource needs the caller's cudamega_step; this is the
+			// body TestStepLoopSourceCompiles appends (steploop_source_test.go),
+			// compiled with WithStandard("c++17"). One CTA of 32 threads
+			// (cudamegacpu/steps_emu_test.go eg_emu_launch(dim3(1), dim3(32)...)).
+			name:  "cudamega/step-loop",
+			archs: allArchs,
+			flags: []string{"-std=c++17"},
+			source: text(cudamega.StepLoopSource() + `
+__device__ unsigned cudamega_step(const unsigned *in, int *tokens) {
+    if (threadIdx.x < in[CUDAMEGA_I_OUTPUTS]) tokens[threadIdx.x] = (int)in[CUDAMEGA_I_ROW_BASE] + 1;
+    return 0u;
+}
+`),
+			kernels: []kernel{
+				{entry: "cudamega_step_loop", block: 32, launcher: "nvidia/x/cudamegacpu/steps_emu_test.go (host emulation only)"},
+			},
+		},
+		{
+			// examples/mk/partition.go RunPartitionedMegakernel: split
+			// 36/8/4 SMs, 1 block/SM, 128 threads, 32 train steps, 24 serve
+			// tokens, 16 sim frames (normalizePartitionConfig, every
+			// target not starting sm_100), compiled for cfg.TargetArch
+			// (default sm_121a) by compilePartitionedKernel.
+			name:   "cudamega/partitioned",
+			archs:  []string{sm90a, sm121a},
+			flags:  cudamegaFlagsC,
+			source: cudamegaPartitionC(cudamega.RoleSplit{TrainSMs: 36, ServeSMs: 8, SimSMs: 4, BlocksPerSM: 1, ThreadsPerCTA: 128}, 32, 24, 16, (*cudamega.PartitionedProgram).KernelSource),
+			kernels: []kernel{
+				{entry: "cudamega_partitioned_tri_worker", block: 128, launcher: "nvidia/x/cudamega/partition.go LaunchPartitionedProgram"},
+			},
+		},
+		{
+			// The same, with normalizePartitionConfig's sm_100 split
+			// (116/24/8 SMs).
+			name:   "cudamega/partitioned-sm100",
+			archs:  []string{sm100a},
+			flags:  cudamegaFlagsC,
+			source: cudamegaPartitionC(cudamega.RoleSplit{TrainSMs: 116, ServeSMs: 24, SimSMs: 8, BlocksPerSM: 1, ThreadsPerCTA: 128}, 32, 24, 16, (*cudamega.PartitionedProgram).KernelSource),
+			kernels: []kernel{
+				{entry: "cudamega_partitioned_tri_worker", block: 128, launcher: "nvidia/x/cudamega/partition.go LaunchPartitionedProgram"},
+			},
+		},
+		{
+			// TracedKernelSource (cudaprofile.Header + iket.Header + the
+			// base kernel with its entry rewritten). LaunchPartitionedProgramIKET
+			// has no non-test caller; config is partition_native_test.go's
+			// (split 36/8/4x128, 8 train, 6 serve, 4 sim).
+			name:   "cudamega/partitioned-iket",
+			archs:  allArchs,
+			flags:  cudamegaFlagsC,
+			source: cudamegaPartitionC(cudamegaTestSplitC, 8, 6, 4, (*cudamega.PartitionedProgram).TracedKernelSource),
+			kernels: []kernel{
+				{entry: "cudamega_partitioned_tri_worker_iket", block: 128, launcher: "nvidia/x/cudamega/partition_iket.go LaunchPartitionedProgramIKET"},
+			},
+		},
+		{
+			// GINKernelSource under BackendLoopback, which compiles with
+			// NVRTC alone (LaunchPartitionedProgramGIN, through
+			// compilePartitionedKernel). Spec and config: partition_gin_test.go
+			// (signals 4, counters 2, 2 ranks, peer 0, data slot 0, signal
+			// slot 1). The BackendNCCLGin text #includes the NCCL device
+			// headers and links libnccl_device.ltoir
+			// (nccldev.Toolchain.CompileAndLink); it is not a unit.
+			name:  "cudamega/partitioned-gin",
+			archs: allArchs,
+			flags: cudamegaFlagsC,
+			source: cudamegaPartitionC(cudamegaTestSplitC, 8, 6, 4, func(p *cudamega.PartitionedProgram) (string, string, error) {
+				return p.GINKernelSource(cudamega.GINCollectiveSpec{
+					Desc:             nccldev.GinDescriptor{SignalCount: 4, CounterCount: 2},
+					NRanks:           2,
+					PeerRank:         0,
+					DataWindowSlot:   0,
+					SignalWindowSlot: 1,
+					Backend:          cudamega.BackendLoopback,
+				})
+			}),
+			kernels: []kernel{
+				{entry: "cudamega_partitioned_tri_worker_gin", block: 128, launcher: "nvidia/x/cudamega/partition_gin.go ginLaunch.run"},
+			},
+		},
+	}
+}
+
+var cudaSitesC = map[string]site{
+	"nvidia/x/cudamega/cudasrc/finite_worker.cu":   {n: 1, units: []string{"cudamega/finite"}},
+	"nvidia/x/cudamega/cudasrc/ordinary_task.cu":   {n: 1, units: []string{"cudamega/dag-worker", "cudamega/dag-worker-cta"}},
+	"nvidia/x/cudamega/cudasrc/schedule_worker.cu": {n: 1, units: []string{"cudamega/schedule"}},
+	"nvidia/x/cudamega/cudasrc/worker_entry.cu":    {n: 1, units: []string{"cudamega/dag-worker", "cudamega/dag-worker-cta", "cudamega/multi-input"}},
+	"nvidia/x/cudamega/llama.go":                   {n: 1, units: []string{"cudamega/llama-decode"}},
+	"nvidia/x/cudamega/moe_counted.go":             {n: 1, units: []string{"cudamega/moe-counted"}},
+	"nvidia/x/cudamega/moe_mixture.go":             {n: 2, units: []string{"cudamega/moe-mixture"}},
+	"nvidia/x/cudamega/moe_weight.go":              {n: 1, units: []string{"cudamega/moe-weight"}},
+	"nvidia/x/cudamega/multi_input.go":             {n: 1, units: []string{"cudamega/multi-input"}},
+	"nvidia/x/cudamega/partition.go":               {n: 1, units: []string{"cudamega/partitioned", "cudamega/partitioned-sm100"}},
+	"nvidia/x/cudamega/partition_gin.go":           {n: 2, units: []string{"cudamega/partitioned-gin"}},
+	"nvidia/x/cudamega/partition_iket.go":          {n: 2, units: []string{"cudamega/partitioned-iket", "cudamega/partitioned-gin"}},
+	"nvidia/x/cudamega/steploop_source.go":         {n: 1, units: []string{"cudamega/step-loop"}},
+}
+
+// inlineProfileHeadersD pastes the in-memory headers that cudalayer's
+// NVRTC compiles supply with nvrtcx.WithHeader in place of their #include
+// lines. iket.cuh includes nothing, so the order of the two is immaterial.
+func inlineProfileHeadersD(src string) string {
+	src = strings.ReplaceAll(src, `#include "cudaprofile.cuh"`, cudaprofile.Header)
+	return strings.ReplaceAll(src, `#include "iket.cuh"`, iket.Header)
+}
+
+// cudaUnitsD are the kernels of cudalayer and cudamoe.
+func cudaUnitsD() []unit {
+	// examples/llama-infer/cudalayer_cuda.go launches every cudalayer
+	// decoder kernel with cudalayerThreads = 256 (cudalayer_cuda.go:24).
+	const decoderThreads = 256
+	decoderReduce := func() int {
+		n, err := cudalayer.ProjectionNormConfig{Dim: 2048, Threads: decoderThreads, Epsilon: 1e-5}.SharedMemoryBytes()
+		if err != nil {
+			panic(err)
+		}
+		return n
+	}()
+
+	// The only callers of LaunchDecoderLayerIKET are examples/mk
+	// VerifyDecoderLayerIKET, whose only native caller is
+	// nvidia_x_bridge_test.go:242 with dim 32, threads 32, epsilon 1e-5.
+	iketCfg := cudalayer.ProjectionNormConfig{Dim: 32, Threads: 32, Epsilon: 1e-5}
+
+	// llama1b: Llama32_1BConfig is the canonical exported configuration;
+	// the tree builds it in both weight types (llama1b_native_test.go:27,376).
+	// No non-test code calls NewLlamaDecodeMegakernelGPU.
+	llama := func(dtype cudalayer.DecodeWeightDType) func() (string, error) {
+		return func() (string, error) {
+			cfg := cudalayer.Llama32_1BConfig()
+			cfg.WeightDType = dtype
+			src, _, err := cudalayer.LlamaDecodeMegakernelSource(cfg)
+			return inlineProfileHeadersD(src), err
+		}
+	}
+	llamaThreads := cudalayer.Llama32_1BConfig().ThreadsPerCTA
+	const llamaLauncher = "nvidia/x/cudalayer/llama1b_megakernel.go LlamaDecodeMegakernelGPU.runStep"
+	// mk_spec_verify_greedy_i32 is in the same translation unit; nothing in
+	// the tree launches it (llama1b_megakernel_test.go:231 checks its name).
+	specVerify := kernel{entry: "mk_spec_verify_greedy_i32", launcher: "none: never launched"}
+
+	gatherBlock := func() int {
+		_, block, err := cudamoe.GatherGeometry(1, 1, 16)
+		if err != nil {
+			panic(err)
+		}
+		return int(block[0])
+	}()
+	gather := func(tile int) func() (string, error) {
+		return func() (string, error) { return cudamoe.GatherSource(tile) }
+	}
+	const gatherLauncher = "nvidia/x/cudasearch/gather.go GatherCompiler.Compile"
+
+	epilogue := func(f func() (string, string)) func() (string, error) {
+		return func() (string, error) {
+			src, _ := f()
+			return src, nil
+		}
+	}
+
+	moeWeight := func(kind cudamoe.MoEWeightConsumerKind) func() (string, error) {
+		return func() (string, error) {
+			src, _, err := cudamoe.MoEWeightSource(kind)
+			return src, err
+		}
+	}
+	// The consumer contract (and the only compile, weight_storage_native_test.go:119)
+	// is sm_121 with --std=c++17 --fmad=false --ftz=false.
+	moeWeightFlags := []string{"-std=c++17", "--fmad=false", "--ftz=false"}
+	const moeWeightLauncher = "nvidia/x/cudamoe/weight_storage_source.go MoEWeightConsumer.Execute"
+
+	const epilogueFile = "nvidia/x/cudamoe/matrix_epilogue_kernel.go "
+
+	return []unit{
+		{
+			// cudalayer.Compile: nvrtcx.WithPhysicalArch, no other options.
+			name:   "cudalayer/decoder",
+			archs:  allArchs,
+			source: text(cudalayer.ProjectionResidualRMSNormTemplate),
+			kernels: []kernel{
+				// RMSNormQKV reduces through extern __shared__ reduce[blockDim.x]
+				// (layer.go:80) like ProjectionResidualRMSNorm, but qkv
+				// (cudalayer_cuda.go:157) requests no dynamic shared memory.
+				{entry: "RMSNormQKV", block: decoderThreads, smem: 0, declared: decoderReduce, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.qkv"},
+				{entry: "ProjectionResidualRMSNorm", block: decoderThreads, smem: decoderReduce, declared: decoderReduce, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
+				{entry: "GateUpSiLU", block: decoderThreads, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
+				{entry: "DownResidual", block: decoderThreads, launcher: "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.ffn"},
+			},
+			findings: archFindings(allArchs, "RMSNormQKV", "launch requests no dynamic smem; the kernel's block reduction writes 1024 B past it on every launch"),
+		},
+		{
+			// launchDecoderLayerWithPayloadExpr prepends the payload define,
+			// then the device-IKET define (iket_decoder.go:546-551).
+			name:  "cudalayer/iket-decoder",
+			archs: allArchs,
+			flags: []string{"-std=c++17"},
+			source: func() (string, error) {
+				src, _, err := cudalayer.InstrumentDecoderKernelSource(iketCfg)
+				src = "#define CUDALAYER_USE_IKET_DEVICE 1\n" +
+					"#define CUDALAYER_IKET_PAYLOAD_EXPR(tok) (((unsigned int)(tok)))\n" + src
+				return inlineProfileHeadersD(src), err
+			},
+			kernels: []kernel{
+				{entry: "InstrumentedDecoderLayer", block: iketCfg.Threads, launcher: "nvidia/x/cudalayer/iket_decoder.go launchDecoderLayerWithPayloadExpr"},
+			},
+		},
+		{
+			name:   "cudalayer/llama1b-bf16",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17"},
+			source: llama(cudalayer.WeightDTypeBF16),
+			kernels: []kernel{
+				{entry: "Llama1BDecodeMegakernel", block: llamaThreads, launcher: llamaLauncher},
+				specVerify,
+			},
+			findings: archFindings(allArchs, "Llama1BDecodeMegakernel", "512 threads at 136-180 registers and no __launch_bounds__: needs 69-94K registers per block, so the launch fails"),
+		},
+		{
+			name:   "cudalayer/llama1b-fp8",
+			archs:  allArchs,
+			flags:  []string{"-std=c++17"},
+			source: llama(cudalayer.WeightDTypeFP8),
+			kernels: []kernel{
+				{entry: "llama1b_decode_megakernel_fp8", block: llamaThreads, launcher: llamaLauncher},
+				specVerify,
+			},
+			findings: archFindings(allArchs, "llama1b_decode_megakernel_fp8", "512 threads at 136-180 registers and no __launch_bounds__: needs 69-94K registers per block, so the launch fails"),
+		},
+		{
+			// No non-test code splices OuterKernelTemplate. The tree's only
+			// configuration is the 3-layer width-64 MLP, spliced as in
+			// fused_mlp_test.go:23-83 and cudainspect/compiled_resource_fixture_test.go:20.
+			name:  "cudalayer/fused-mlp64",
+			archs: allArchs,
+			source: func() (string, error) {
+				m, err := cudalayer.NewFusedMLP(64, 64, 64, 3)
+				if err != nil {
+					return "", err
+				}
+				u, err := cudair.EmitTree(m, "fused_mlp64_eval")
+				if err != nil {
+					return "", err
+				}
+				return nvrtcx.SpliceTemplate(cudalayer.OuterKernelTemplate, map[string]string{
+					"FORWARD_DEVICE_FUNCTION": u.Source,
+					"LOSS_DEVICE_FUNCTION":    "",
+					"KERNEL_NAME":             "mlp64_kernel",
+					"FUNC_NAME":               "fused_mlp64_eval",
+					"IN_WIDTH":                "64",
+					"OUT_WIDTH":               "64",
+				})
+			},
+			kernels: []kernel{
+				{entry: "mlp64_kernel", launcher: "none: no launcher in the tree"},
+			},
+		},
+
+		// cudamoe gather: cudasearch.GatherCompiler compiles the scalar and
+		// tile 16/32 alternatives (cudasearch/gather.go:149,151) with
+		// WithPhysicalArchTarget, WithStandard("c++17"), WithToolkitIncludes
+		// (gather.go:150), launching GatherCandidates' geometry.
+		{
+			name:    "cudamoe/gather-scalar",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  text(cudamoe.GatherScalarSource()),
+			kernels: []kernel{{entry: "moe_gather_scalar", block: gatherBlock, launcher: gatherLauncher}},
+		},
+		{
+			name:    "cudamoe/gather16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  gather(16),
+			kernels: []kernel{{entry: "moe_gather", block: gatherBlock, launcher: gatherLauncher}},
+		},
+		{
+			name:    "cudamoe/gather32",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  gather(32),
+			kernels: []kernel{{entry: "moe_gather", block: gatherBlock, launcher: gatherLauncher}},
+		},
+
+		// cudamoe matrix epilogues: compileMatrixEpilogue admits sm_90,
+		// sm_90a, sm_100a, sm_121a with WithStandard("c++17")
+		// (matrix_epilogue_kernel.go:18-35).
+		{
+			name:    "cudamoe/shared-input-multiproj-bf16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  epilogue(cudamoe.SharedInputMultiProjBF16Source),
+			kernels: []kernel{{entry: "cudamoe_shared_input_multiproj_bf16", block: 128, launcher: epilogueFile + "LaunchSharedInputMultiProjBF16"}}, // :288
+		},
+		{
+			name:    "cudamoe/small-m-matmul-bf16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  epilogue(cudamoe.SmallMMatMulBF16Source),
+			kernels: []kernel{{entry: "cudamoe_small_m_matmul_bf16", block: 128, launcher: epilogueFile + "LaunchSmallMMatMulBF16"}}, // :391, :916
+		},
+		{
+			name:    "cudamoe/proj-argmax-epilogue-bf16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  epilogue(cudamoe.ProjArgmaxEpilogueBF16Source),
+			kernels: []kernel{{entry: "cudamoe_proj_argmax_epilogue_bf16", block: 64, launcher: epilogueFile + "LaunchProjArgmaxEpilogueBF16"}}, // :489, :927
+		},
+		{
+			name:    "cudamoe/proj-topk-epilogue-bf16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  epilogue(cudamoe.ProjTopKEpilogueBF16Source),
+			kernels: []kernel{{entry: "cudamoe_proj_topk_epilogue_bf16", block: 64, launcher: epilogueFile + "LaunchProjTopKEpilogueBF16"}}, // :594
+		},
+		{
+			name:    "cudamoe/proj-spec-verify-epilogue-bf16",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  epilogue(cudamoe.ProjSpecVerifyEpilogueBF16Source),
+			kernels: []kernel{{entry: "cudamoe_proj_spec_verify_epilogue_bf16", block: 64, launcher: epilogueFile + "LaunchProjSpecVerifyEpilogueBF16"}}, // :733
+		},
+		{
+			// f32ToBF16RNEArtifact is unexported; its source is the package const.
+			name:    "cudamoe/f32-to-bf16-rne",
+			archs:   allArchs,
+			flags:   []string{"-std=c++17"},
+			source:  goConst("nvidia/x/cudamoe", "f32ToBF16RNESource"),
+			kernels: []kernel{{entry: "cudamoe_f32_to_bf16_rne", block: 128, launcher: epilogueFile + "LaunchChainedStepPipelineBF16"}}, // :921
+		},
+
+		// cudamoe prefill: compilePrefill admits only sm_100a and sm_121a
+		// (prefill.go:49) with WithStandard("c++17"), WithToolkitIncludes;
+		// cudasearch.PrefillCompiler launches both with block 128
+		// (cudasearch/prefill.go:116).
+		{
+			name:    "cudamoe/prefill-w256",
+			archs:   []string{sm100a, sm121a},
+			flags:   []string{"-std=c++17"},
+			source:  cudamoe.PrefillW256Source,
+			kernels: []kernel{{entry: "moe_prefill_w256", block: 128, launcher: "nvidia/x/cudasearch/prefill.go prefillExecutable.run"}},
+		},
+		{
+			name:    "cudamoe/prefill-scalar",
+			archs:   []string{sm100a, sm121a},
+			flags:   []string{"-std=c++17"},
+			source:  goConst("nvidia/x/cudamoe", "prefillW256ScalarSource"),
+			kernels: []kernel{{entry: "moe_prefill_scalar", block: 128, launcher: "nvidia/x/cudasearch/prefill.go prefillExecutable.run"}},
+		},
+
+		// cudamoe weight consumers: Execute launches block 32
+		// (weight_storage_source.go:247).
+		{
+			name:    "cudamoe/weight-view",
+			archs:   []string{sm121a},
+			flags:   moeWeightFlags,
+			source:  moeWeight(cudamoe.MoEWeightViewConsumer),
+			kernels: []kernel{{entry: "moe_weight_view", block: 32, launcher: moeWeightLauncher}},
+		},
+		{
+			name:    "cudamoe/weight-slab",
+			archs:   []string{sm121a},
+			flags:   moeWeightFlags,
+			source:  moeWeight(cudamoe.MoEWeightSlabConsumer),
+			kernels: []kernel{{entry: "moe_weight_slab", block: 32, launcher: moeWeightLauncher}},
+		},
+	}
+}
+
+var cudaSitesD = map[string]site{
+	"nvidia/x/cudalayer/fused_mlp.go":          {n: 1, units: []string{"cudalayer/fused-mlp64"}},
+	"nvidia/x/cudalayer/iket_decoder.go":       {n: 1, units: []string{"cudalayer/iket-decoder"}},
+	"nvidia/x/cudalayer/layer.go":              {n: 4, units: []string{"cudalayer/decoder"}},
+	"nvidia/x/cudalayer/llama1b_megakernel.go": {n: 2, units: []string{"cudalayer/llama1b-bf16", "cudalayer/llama1b-fp8"}},
+	"nvidia/x/cudalayer/mlp_backward.go": {n: 3, skip: "unreachable: (*FusedMLP).backwardSource is unexported and its format string is inline, not a package const; " +
+		"needs an exported BackwardSource(MLPBackwardOptions). Its only compiler, BackwardBatch, has no non-test caller (grep BackwardBatch)"},
+	"nvidia/x/cudamoe/engram.go": {n: 1, skip: "not built by any non-test code path: nothing compiles FusedEngramGateSource; " +
+		"its only caller is engram_test.go:142, which checks the text (grep FusedEngramGateSource, engram_gate_kernel)"},
+	"nvidia/x/cudamoe/gather.go":                 {n: 1, units: []string{"cudamoe/gather-scalar"}},
+	"nvidia/x/cudamoe/matrix_epilogue_kernel.go": {n: 6, units: []string{"cudamoe/shared-input-multiproj-bf16", "cudamoe/small-m-matmul-bf16", "cudamoe/proj-argmax-epilogue-bf16", "cudamoe/proj-topk-epilogue-bf16", "cudamoe/proj-spec-verify-epilogue-bf16", "cudamoe/f32-to-bf16-rne"}},
+	"nvidia/x/cudamoe/moe.go":                    {n: 1, units: []string{"cudamoe/gather16", "cudamoe/gather32"}},
+	"nvidia/x/cudamoe/prefill.go":                {n: 2, units: []string{"cudamoe/prefill-w256", "cudamoe/prefill-scalar"}},
+	"nvidia/x/cudamoe/weight_storage_source.go":  {n: 1, units: []string{"cudamoe/weight-view", "cudamoe/weight-slab"}},
+}
+
+func cudaUnitsE() []unit {
+	// streamread: cmd/streamceiling compiles streamread.Source
+	// (nvidia/x/cmd/streamceiling/main.go:111) and sweeps
+	// streamread.DefaultConfigs over every kernel in streamread.Unrolls.
+	var streamBlock int
+	for _, c := range streamread.DefaultConfigs() {
+		streamBlock = max(streamBlock, c.Block)
+	}
+	var stream []kernel
+	for _, u := range streamread.Unrolls {
+		stream = append(stream, kernel{entry: streamread.KernelName(u), block: streamBlock,
+			launcher: "nvidia/x/cudaroofline/streamread/measure.go measure"})
+	}
+
+	// The segmented column sum takes groups*Threads doubles of dynamic
+	// shared memory (cudareduce/reduce.go SegmentColumnSum, and the
+	// cudareduce_segment_partials comment in cudareduce/header.go);
+	// groups is at most MaxGroups.
+	segmentSmem := cudareduce.MaxGroups * cudareduce.Threads * 8
+
+	ownedActivation := func(f cudaquant.ActivationFormat, entry string) unit {
+		return unit{
+			name:  "cudaquant/act-" + strings.ReplaceAll(string(f), "_", "-"),
+			archs: allArchs, // WithPhysicalArchTarget: sm_90, sm_90a, sm_100a, sm_121a
+			flags: []string{"-std=c++17"},
+			source: func() (string, error) {
+				src, _, err := cudaquant.OwnedActivationKernelSource(f)
+				return src, err
+			},
+			// Block: ownedActivationBlockSize (owned_activation_kernel.go:335),
+			// 32 to 256 threads by cols. No dynamic shared memory (:260).
+			kernels: []kernel{{entry: entry, block: 256,
+				launcher: "nvidia/x/cudaquant/owned_activation_kernel.go LaunchDeviceActivationQuant"}},
+		}
+	}
+
+	// cudaquant norm-quant artifacts are built by cudasearch.NormQuantCompiler
+	// (nvidia/x/cudasearch/norm_quant.go:204,210) and launched with
+	// the candidates' 32-thread blocks (cudaquant/norm_candidates.go:72).
+	normLauncher := "nvidia/x/cudasearch/sequence.go sequenceExecutable.run"
+
+	return []unit{
+		{
+			name:   "cudaoptim/adamw",
+			archs:  allArchs, // WithDeviceArch
+			source: includeHeaderE(goConst("nvidia/x/cudaoptim", "kernelSource"), "cudablock.cuh", cudablock.Header),
+			// blockThreads = 256 (cudaoptim/kernels.go:4), launched with no
+			// dynamic shared memory (cudaoptim/adamw.go:303).
+			kernels: []kernel{
+				{entry: "cudaoptim_norm_partials", block: 256, launcher: "nvidia/x/cudaoptim/adamw.go AdamW.launch"},
+				{entry: "cudaoptim_finalize", block: 256, launcher: "nvidia/x/cudaoptim/adamw.go AdamW.launch"},
+				{entry: "cudaoptim_adamw", block: 256, launcher: "nvidia/x/cudaoptim/adamw.go AdamW.launch"},
+			},
+		},
+		{
+			name:    "cudaquant/rmsnorm-q8-1",
+			archs:   allArchs, // WithPhysicalArchTarget
+			flags:   []string{"-std=c++17"},
+			source:  text(cudaquant.RMSNormQ8_1Source()),
+			kernels: []kernel{{entry: "rms_quant_q8_1", block: 32, launcher: normLauncher}},
+		},
+		{
+			name:   "cudaquant/rmsnorm-q8-1-unfused",
+			archs:  allArchs, // WithPhysicalArchTarget
+			flags:  []string{"-std=c++17"},
+			source: text(cudaquant.RMSNormQ8_1UnfusedSource()),
+			kernels: []kernel{
+				{entry: "rms_f32", block: 32, launcher: normLauncher},
+				{entry: "quant_q8_1", block: 32, launcher: normLauncher},
+			},
+		},
+		// LaunchOwnedActivationQuant takes the format from its caller
+		// (examples/mk/policy_search.go:1231); each format is its own program.
+		ownedActivation(cudaquant.ActFormatBF16, "cudaquant_act_bf16"),
+		ownedActivation(cudaquant.ActFormatFP8PerToken, "cudaquant_act_fp8_per_token"),
+		ownedActivation(cudaquant.ActFormatMXFP8Block32, "cudaquant_act_mxfp8_block32"),
+		{
+			name:   "cudareduce/reducer",
+			archs:  allArchs, // WithDeviceArch
+			source: includeHeaderE(goConst("nvidia/x/cudareduce", "kernelSource"), "cudareduce.cuh", cudareduce.Header),
+			kernels: []kernel{
+				{entry: "cudareduce_colsum", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
+				{entry: "cudareduce_segment_colsum", block: cudareduce.Threads, smem: segmentSmem, declared: segmentSmem, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
+				{entry: "cudareduce_layernorm_partials", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
+				{entry: "cudareduce_finish_kernel", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
+			},
+		},
+		{
+			name:    "streamread/stream",
+			archs:   allArchs, // WithPhysicalArch
+			source:  text(streamread.Source),
+			kernels: stream,
+		},
+		{
+			// cudasample.Compile: examples/nvidia/llama-infer/main.go:415,
+			// examples/llama-infer/engine_other.go:773.
+			name:   "cudasample/argmax",
+			archs:  allArchs, // WithPhysicalArch
+			source: text(cudasample.ArgmaxKernelTemplate),
+			kernels: []kernel{{entry: "ArgmaxLogits", block: cudasample.ArgmaxBlockDim,
+				launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"}},
+		},
+		{
+			// cudasample.CompileSampler: examples/llama-infer/serve_sample_cuda.go:45.
+			name:   "cudasample/sampler",
+			archs:  allArchs, // WithPhysicalArch
+			source: text(cudasample.SamplerKernelSource),
+			kernels: []kernel{{
+				// SampleRows is not extern "C"; mangling checked with clang++ (Itanium ABI).
+				entry:    "SampleRows",
+				block:    cudasample.SampleThreads,
+				launcher: "examples/llama-infer/serve_sample_cuda.go serveStep.sampleOps",
+			}},
+		},
+	}
+}
+
+// includeHeaderE returns src with its #include of name replaced by header,
+// as nvrtcx.WithHeader(name, header) supplies it to the run-time compile.
+func includeHeaderE(src func() (string, error), name, header string) func() (string, error) {
+	return func() (string, error) {
+		s, err := src()
+		if err != nil {
+			return "", err
+		}
+		inc := `#include "` + name + `"`
+		if strings.Count(s, inc) != 1 {
+			return "", fmt.Errorf("source does not include %s once", name)
+		}
+		return strings.Replace(s, inc, header, 1), nil
+	}
+}
+
+var cudaSitesE = map[string]site{
+	"nvidia/x/cudaoptim/kernels.go":             {n: 3, units: []string{"cudaoptim/adamw"}},
+	"nvidia/x/cudapipeline/attention_source.go": {n: 1, skip: "not built by any non-test code path: PipelineSchedule.AttentionSource's only non-test caller is egraph.NewOnlineAttentionSchedule, whose callers are all egraph _test.go files (grep NewOnlineAttentionSchedule); the kernel is emitted per caller-supplied shape, and no shipping code supplies one"},
+	"nvidia/x/cudapipeline/schedule.go":         {n: 1, skip: "not built by any non-test code path: PipelineSchedule.CopySources is called only from cudapipeline/schedule_source_test.go (grep CopySources)"},
+	"nvidia/x/cudaquant/norm_unfused.go":        {n: 2, units: []string{"cudaquant/rmsnorm-q8-1-unfused"}},
+	"nvidia/x/cudaquant/owned_activation_kernel.go": {n: 3, units: []string{
+		"cudaquant/act-bf16", "cudaquant/act-fp8-e4m3-pertoken", "cudaquant/act-mxfp8-e4m3-ue8m0-b32",
+	}},
+	"nvidia/x/cudaquant/quant.go":                {n: 1, units: []string{"cudaquant/rmsnorm-q8-1"}},
+	"nvidia/x/cudaquant/swiglu_quant.go":         {n: 1, skip: "not built by any non-test code path: FusedSwiGLUPerTokenCastSource is called only from cudaquant/swiglu_quant_test.go (grep); llama-infer uses the CPU SwiGLUPerTokenQuantCPU"},
+	"nvidia/x/cudareduce/distill_source.go":      {n: 1, skip: "unreachable: cudareduce.CompileSparseTeacherArtifact compiles SparseTeacherSource against a trimmed cudablock header built by the unexported distillBlockHeader; needs an exported sparse-teacher header (or source with it inlined)"},
+	"nvidia/x/cudareduce/header.go":              {n: 4, units: []string{"cudareduce/reducer"}},
+	"nvidia/x/cudaroofline/streamread/kernel.go": {n: 1, units: []string{"streamread/stream"}},
+	"nvidia/x/cudasample/sample.go":              {n: 1, units: []string{"cudasample/argmax"}},
+	"nvidia/x/cudasample/sampler.cu":             {n: 1, units: []string{"cudasample/sampler"}},
+}
+
+func cudaUnitsF() []unit {
+	return []unit{
+		{
+			// nvidia/x/cudadiagdemo/native.go RunNative: nvrtc.CreateProgram(nativeSource)
+			// then Compile("--gpu-architecture="+nvrtc.SmArch(device), "--fmad=false").
+			// Shipping caller: nvidia/x/cmd/gpudiagdemo/main.go (cudadiagdemo.RunNative).
+			name:   "cudadiagdemo/transform",
+			archs:  allArchs,
+			flags:  []string{"--fmad=false"},
+			source: goConst("nvidia/x/cudadiagdemo", "nativeSource"),
+			kernels: []kernel{
+				// native.go cudaNativeStream.launch: grid (n+127)/128, block 128, smem 0.
+				{entry: "transform", block: 128, smem: 0, declared: 0, launcher: "nvidia/x/cudadiagdemo/native.go cudaNativeStream.launch"},
+			},
+		},
+	}
+}
+
+// Fixture skips: checked with grep over the whole repo (nvidia, nvidia/cmd,
+// nvidia/x/cmd, examples) for non-_test.go callers of each generator, both
+// package-qualified and in-package.
+var cudaSitesF = map[string]site{
+	"nvidia/x/cudacheck/differential.go":   {n: 1, skip: "not built by any non-test code path: eval_graph_kernel is synthesized from the caller's cudair.Graph by unexported synthesizeGraphKernel, reached only via cudacheck.Compare; no non-test file in the repo imports nvidia/x/cudacheck (only cudacheck *_test.go)"},
+	"nvidia/x/cudacluster/fixture.go":      {n: 2, skip: "test-only fixture: ReductionFixture (dsmem_reduce) and unexported cooperativeReductionFixture (oracle) have no non-test callers; nvidia/x/cudacluster is imported by no non-test file, callers are cudacluster native_test.go, cluster_test.go, fixture_liveness_test.go"},
+	"nvidia/x/cudacmp/family.go":           {n: 1, skip: "__global__ appears only in a Go comment describing name stripping; not compiled"},
+	"nvidia/x/cudacompilecheck/check.go":   {n: 2, skip: "user-supplied kernels: one __global__ is in a doc comment, the other is the Fprintf template that wraps caller-provided TU.Probes; tooling compiles whatever it is given (cmd/cudacompilecheck takes .cu files from argv)"},
+	"nvidia/x/cudadiagdemo/native.go":      {n: 1, units: []string{"cudadiagdemo/transform"}},
+	"nvidia/x/cudagroup/fixture.go":        {n: 1, skip: "test-only fixture: GenerateReductionFixture/GenerateReductionFixtureForTarget are called only by GenerateReductionFixtureWithCapability (capability.go), and none of the three has a non-test caller (cudareg/cudatmem import cudagroup only for Group/WarpGroup types); callers are cudagroup *_test.go"},
+	"nvidia/x/cudahostemu/clc.go":          {n: 2, skip: "emulator/host-only: __global__ appears in a regexp (reCLCGlobalKernel) and an error string; cudahostemu runs user source on the host CPU"},
+	"nvidia/x/cudahostemu/condgraph.go":    {n: 2, skip: "emulator/host-only: __global__ appears in a struct field comment and a regexp (reCondGraphKernel); not compiled"},
+	"nvidia/x/cudahostemu/hazard.go":       {n: 4, skip: "emulator/host-only: __global__ appears in doc/field comments, a regexp (reGlobalKernel) and an error string; not compiled"},
+	"nvidia/x/cudahostemu/pdl.go":          {n: 2, skip: "emulator/host-only: __global__ appears in a struct field comment and a regexp (rePDLKernel); not compiled"},
+	"nvidia/x/cudalayout/fixture.go":       {n: 1, skip: "test-only fixture: FixtureSource/FixtureSourceForTarget (layout_copy) have no non-test callers; the many non-test importers of cudalayout use only layout types (Layout, Tile, Partition, ...), callers are cudalayout *_test.go"},
+	"nvidia/x/cudalineinfo/unit.go":        {n: 1, skip: "__global__ appears only in a Go doc comment about symbol matching; not compiled"},
+	"nvidia/x/cudareg/register.go":         {n: 2, skip: "test-only fixture: GenerateFixture (cudareg_fixture) and FixedBudgetSource (cudareg_fixed) have no non-test callers; non-test importers (cudainspect, cudasearch) use only cudareg.Resources/Budget/Fact types; callers are cudainspect and cudareg *_test.go"},
+	"nvidia/x/cudasanitizer/access.go":     {n: 1, skip: "__global__ appears only in a regexp matching compute-sanitizer log text (accessHeadline); not compiled"},
+	"nvidia/x/cudasanitizer/log.go":        {n: 1, skip: "__global__ appears only in a Go doc comment quoting a compute-sanitizer headline; not compiled"},
+	"nvidia/x/cudashared/fixture.go":       {n: 1, skip: "test-only fixture: StagedCopyFixtureSource/StagedCopyFixture (staged_copy) have no non-test callers; non-test importers (cudacluster, cudatrial, cudalaunch, cudaheadroom) use only Plan/Limits/Hazard types; callers are cudashared *_test.go"},
+	"nvidia/x/cudashared/q8_fixture.go":    {n: 1, skip: "test-only fixture: StagedQ8CopyFixture (staged_q8_copy) has no non-test callers; callers are cudashared q8_fixture_test.go, q8_native_test.go and mxfp4 fixture_owner_test.go"},
+	"nvidia/x/cudatest/nvrtc.go":           {n: 1, skip: "test-only probe: probeKernel is compiled only by RequireNVRTC/RequireNVRTCArch, which take testing.TB and have no non-test callers (examples/mk/native_exec.go uses cudatest.CompileSource on its own sources, not probeKernel)"},
+	"nvidia/x/cudatma/multicast_source.go": {n: 1, skip: "test-only fixture: MulticastPlan.Source (tma_multicast) is reached via NewMulticastPlan and MulticastSource (tma.go), none with a non-test caller; callers are cudatma native_test.go and other *_test.go"},
+	"nvidia/x/cudatma/ptx95.go":            {n: 1, skip: "test-only fixture: PTX95AllocClassFixtureSource has no non-test callers; non-test importers use only the Emit*/Audit* helpers, callers are cudatma *_test.go"},
+	"nvidia/x/cudatma/tma.go":              {n: 2, skip: "test-only fixtures: FixtureSource and TMAFixtureSource (both tma_fixture) have no non-test callers; non-test importers (tcgen05, egraph/model, nvl72, cudamega, cudakv, examples/mk) use Descriptor/Transfer/Multicast types and Emit* helpers only"},
+	"nvidia/x/cudatmem/fixture.go":         {n: 1, skip: "test-only fixture: GenerateFixture/GenerateMutantCUDA (cudatmem_fixture via unexported cudaFixture) have no non-test callers; non-test importers (tcgen05, egraph, nvl72) use Target/TraceEvent/VerifyTrace only, callers are cudatmem *_test.go"},
+}

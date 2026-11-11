@@ -1,0 +1,22 @@
+// Package kernelbudget holds the compile-time resource budgets of the CUDA
+// kernels the tree builds. It has no API; its tests are the gate.
+//
+// The inventory in the tests names every translation unit the tree compiles
+// at run time, through NVRTC or a code emitter, with the targets it ships on,
+// and each kernel's launch: threads per block and the dynamic shared memory
+// the launcher requests. testdata/census.jsonl records what nvcc, ptxas and
+// nvdisasm from the pinned CUDA 13.5 image report for each unit and target.
+// testdata/census_gen.sh rerecords it; nothing is launched, so no GPU is
+// needed.
+//
+// TestKernelBudgets replays the census through
+// [github.com/tmc/lib/nvidia/x/cudacompilecheck.Check]: no function may
+// spill or use a stack frame unless the inventory records the exception and
+// why, every entry function needs an inventory row, and each launcher's
+// request must equal the dynamic shared memory the kernel declares and fit
+// the target. TestKernelSites fails by file when a kernel is declared that
+// no unit covers.
+//
+// This package is outside the compatibility promise of
+// github.com/tmc/lib/nvidia.
+package kernelbudget
