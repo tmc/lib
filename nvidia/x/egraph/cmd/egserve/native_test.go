@@ -1,14 +1,14 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
@@ -74,8 +74,7 @@ func TestSimpleKernelTrajectoryNativeSM121A(t *testing.T) {
 		t.Fatalf("NewEGServer: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 
 	baseIters := srv.buildSimpleKernelStreamIterations(1)
 	nvdisasmPath := filepath.Join(filepath.Dir(nvccPath), "nvdisasm")
@@ -85,7 +84,7 @@ func TestSimpleKernelTrajectoryNativeSM121A(t *testing.T) {
 		NVDISASM: nvdisasmPath,
 	})
 	if err != nil {
-		t.Fatalf("CompileSimpleKernelTrajectoryLive (%s, CUDA %s): %v", arch, ver, err)
+		t.Fatalf("CompileSimpleKernelTrajectoryLive (%s, CUDA %s): %v", arch, ver, testdeadline.Err(ctx, err))
 	}
 	if len(liveIters) != 24 {
 		t.Fatalf("len(liveIters) = %d, want 24", len(liveIters))
