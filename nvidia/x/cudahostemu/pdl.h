@@ -58,7 +58,11 @@ inline std::vector<eg_emu_pdl_violation> eg_emu_pdl_violation_list;
 inline std::atomic<int> eg_emu_pdl_violations{0};
 
 inline int eg_emu_pdl_cur_cta = 0;
-inline thread_local int eg_emu_pdl_tid = 0;
+
+// eg_emu_pdl_thread returns the calling thread's linear index in its block.
+inline int eg_emu_pdl_thread() {
+    return static_cast<int>((threadIdx.z * blockDim.y + threadIdx.y) * blockDim.x + threadIdx.x);
+}
 inline bool eg_emu_pdl_in_kernel = false;
 inline std::map<uint32_t, bool> eg_emu_pdl_cta_waited;
 inline std::set<uint32_t> eg_emu_pdl_kernel_triggered_stages;
@@ -184,7 +188,7 @@ inline void eg_emu_pdl_wait(uint32_t stage_id = 1) {
         std::ostringstream oss;
         oss << "CTA " << eg_emu_pdl_cur_cta << " called eg_pdl_wait(" << stage_id
             << ") on unregistered stage";
-        eg_emu_pdl_record_violation_locked(stage_id, eg_emu_pdl_cur_cta, eg_emu_pdl_tid, oss.str());
+        eg_emu_pdl_record_violation_locked(stage_id, eg_emu_pdl_cur_cta, eg_emu_pdl_thread(), oss.str());
         return;
     }
     eg_emu_pdl_stage& st = it->second;
@@ -192,7 +196,7 @@ inline void eg_emu_pdl_wait(uint32_t stage_id = 1) {
         std::ostringstream oss;
         oss << "CTA " << eg_emu_pdl_cur_cta << " called eg_pdl_wait(" << stage_id
             << ") before producer triggered griddepcontrol.launch_dependents";
-        eg_emu_pdl_record_violation_locked(stage_id, eg_emu_pdl_cur_cta, eg_emu_pdl_tid, oss.str());
+        eg_emu_pdl_record_violation_locked(stage_id, eg_emu_pdl_cur_cta, eg_emu_pdl_thread(), oss.str());
         for (auto& b : st.bufs) {
             std::memset(b.ptr, 0xff, b.bytes);
         }
@@ -342,81 +346,9 @@ void eg_emu_pdl_run(dim3 grid, dim3 block, size_t smem, int cluster, F body,
             }
         }
 
-        std::memset(eg_emu_shared_start, eg_emu_smem_fill, eg_emu_shared_end - eg_emu_shared_start);
-        eg_emu_cluster cl(static_cast<int>(n * cluster));
-        std::vector<std::unique_ptr<eg_emu_block>> blocks;
-        for (int r = 0; r < cluster; ++r) {
-            blocks.emplace_back(new eg_emu_block(static_cast<int>(n)));
-            eg_emu_block& b = *blocks.back();
-            b.smem.assign(smem + 16, eg_emu_smem_fill);
-            for (int w = 0; w * 32 < n; ++w) {
-                b.warps.emplace_back(new eg_emu_warp(std::min(32, static_cast<int>(n) - 32 * w)));
-                b.warps.back()->stalled = &b.warp_stalled;
-            }
-            cl.blocks.push_back(&b);
-        }
-        std::vector<std::thread> threads;
-        for (int r = 0; r < cluster; ++r)
-            for (int i = 0; i < n; ++i)
-                threads.emplace_back([&, r, i] {
-                    eg_emu_block& b = *blocks[r];
-                    threadIdx = dim3(i % block.x, (i / block.x) % block.y, i / (block.x * block.y));
-                    blockIdx = dim3(cx + r, by, bz);
-                    eg_emu_cur_block = &b;
-                    eg_emu_cur_warp = b.warps[i / 32].get();
-                    eg_emu_cur_cluster = &cl;
-                    eg_emu_lane = i % 32;
-                    eg_emu_rank = r;
-                    eg_emu_pdl_tid = i;
-                    eg_emu_cp_pending.clear();
-                    eg_emu_cp_committed = 0;
-                    eg_emu_wg_async = false;
-                    eg_emu_wg_pending.clear();
-                    eg_emu_wg_accs.clear();
-                    eg_emu_wg_committed = 0;
-                    body();
-                    if (!eg_emu_wg_pending.empty()) {
-                        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread %d returned with %zu wgmma ops pending (no wgmma.wait_group)\n",
-                                     blockIdx.x, blockIdx.y, blockIdx.z, i, eg_emu_wg_pending.size());
-                        std::fflush(stderr);
-                        std::_Exit(3);
-                    }
-                    eg_emu_cur_warp->drop(eg_emu_lane);
-                    {
-                        std::lock_guard<std::mutex> lock(b.bar_mu);
-                        --b.live_threads;
-                        for (int j = 0; j < 16; ++j) {
-                            auto& m = b.named[j];
-                            if (m.arrived > 0 && (b.live_threads < m.expected || b.waiting_named == b.live_threads)) {
-                                std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived before exit)\n",
-                                             blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
-                                std::fflush(stderr);
-                                std::_Exit(3);
-                            }
-                        }
-                        if (b.sync_arrived > 0 && b.sync_arrived == b.live_threads) eg_emu_sync_release(&b, b.sync_arrived);
-                        eg_emu_check_deadlock(&b, "thread exit");
-                        eg_emu_release_delayers(&b);
-                    }
-                    cl.bar.arrive_and_drop();
-                });
-        for (auto& t : threads) t.join();
-        for (int r = 0; r < cluster; ++r) {
-            eg_emu_block& b = *blocks[r];
-            for (auto& [bar, m] : b.mbars) {
-                bool inflight = m.tx != 0;
-                for (auto& [dst, seq] : m.copies) {
-                    auto it = b.bulk.find(dst);
-                    if (it != b.bulk.end() && it->second.seq == seq && it->second.phase >= m.phase) inflight = true;
-                }
-                if (inflight) {
-                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) exited with mbarrier %p phase %lld incomplete: %lld transaction bytes outstanding\n",
-                                 cx + r, by, bz, (void*)bar, (long long)m.phase, (long long)m.tx);
-                    std::fflush(stderr);
-                    std::_Exit(3);
-                }
-            }
-        }
+        std::vector<dim3> ids;
+        for (int r = 0; r < cluster; ++r) ids.push_back(dim3(cx + r, by, bz));
+        eg_emu_run_group(ids, block, smem, false, -1, body);
 
         {
             std::lock_guard<std::mutex> lock(eg_emu_pdl_mu);
