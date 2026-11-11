@@ -1190,7 +1190,7 @@ func BuildCapabilityGapReport(rep *SearchPipelineReport) CapabilityGapReport {
 
 	sm121State := QualStateHardwarePending
 	sm121Evidence := "CUDA C++ & PTX codegen verified on host; native CUDA driver execution and GPU event timing pending on sm_121a hardware"
-	sm121Cmd := "/home/tmc/ml-explore/bin/gpu-lock env MK_SEARCH_NATIVE=1 go test -v -run '^TestSearchNativeEndToEndMilestone$' ./examples/mk"
+	sm121Cmd := "gpu-lock env MK_SEARCH_NATIVE=1 go test -v -run '^TestSearchNativeEndToEndMilestone$' ./examples/mk"
 	if nativeMeasured && arch == "sm_121a" {
 		sm121State = QualStateNativeMeasured
 		sm121Evidence = fmt.Sprintf("Compiled and timed on live sm_121a GPU; winner %s verified", winnerID)
@@ -1199,7 +1199,7 @@ func BuildCapabilityGapReport(rep *SearchPipelineReport) CapabilityGapReport {
 
 	sm103State := QualStateHardwarePending
 	sm103Evidence := "PTX lowering and TMA/TMEM descriptors modeled; native tcgen05 tensor-memory MMA execution pending on sm_100a/sm_103a hardware"
-	sm103Cmd := "/home/tmc/ml-explore/bin/gpu-lock env MK_SEARCH_NATIVE=1 go test -v -run '^TestSearchNativeEndToEndMilestone$' ./examples/mk"
+	sm103Cmd := "gpu-lock env MK_SEARCH_NATIVE=1 go test -v -run '^TestSearchNativeEndToEndMilestone$' ./examples/mk"
 	if nativeMeasured && (arch == "sm_100a" || arch == "sm_103a") {
 		sm103State = QualStateNativeMeasured
 		sm103Evidence = fmt.Sprintf("Compiled and timed on live %s GPU; winner %s verified", arch, winnerID)
@@ -1263,7 +1263,7 @@ func BuildCapabilityGapReport(rep *SearchPipelineReport) CapabilityGapReport {
 			Subsystem:          "MultiGPU_NVLink_EP4_AllToAll",
 			QualificationState: QualStateHardwarePending,
 			Evidence:           "Single-rank search and host disaggregated handoff verified; multi-GPU NVLink P2P/IMEX all-to-all dispatch requires multi-GPU node",
-			ClosingCommand:     "/home/tmc/ml-explore/bin/gpu-lock env MK_NATIVE_MULTIGPU_TEST=1 go test -v -run '^TestNativeMultiGPUNVLink$' ./examples/mk",
+			ClosingCommand:     "gpu-lock env MK_NATIVE_MULTIGPU_TEST=1 go test -v -run '^TestNativeMultiGPUNVLink$' ./examples/mk",
 		},
 	}
 
