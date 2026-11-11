@@ -141,6 +141,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [egraph](egraph/) | Package egraph implements a lightweight, pure-Go E-Graph (equivalence graph) and equality saturation engine for term rewriting, program optimization, kernel fusion, declarative CUDA Tile C++ generation, and sub-byte quantized inference. |
 | [elfinspect](elfinspect/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
 | [filemap](filemap/) | Package filemap maps a whole file into memory read-only. |
+| [flagcheck](flagcheck/) | Package flagcheck reports, without running anything, whether a command line uses only flags its Go binary defines. |
 | [goodput](goodput/) | Package goodput finds goodput at an SLO: the highest offered request rate at which every run of a fixed-size workload meets both a TTFT p99 and an ITL p99 target. |
 | [gpucampaign](gpucampaign/) | Package gpucampaign runs the phases of a bounded GPU measurement campaign as subprocesses and records a receipt for each, so that a campaign that loses its GPU, overruns its time or crashes still says what ran. |
 | [gpuhealth](gpuhealth/) | Package gpuhealth checks, from inside a process about to measure, that it can still reach an NVIDIA GPU: the device nodes open read-write, NVML answers through nvidia-smi, and the expected GPU is the one present. |
