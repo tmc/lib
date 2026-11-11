@@ -475,6 +475,7 @@ __global__ void __launch_bounds__(1024) moe8_align(
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, routes = tokens * K, ls = local_start[0];
     if (tid < 32) total[tid] = 0;
     auto expert = [&](int i) {
+        if (ids[i] < 0) return -1;
         const int e = ((ids[i] - ls) % E + E) % E;
         return e < LOCAL ? e : -1;
     };

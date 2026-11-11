@@ -500,11 +500,13 @@ __global__ void __launch_bounds__(256) moe8_route(
 #pragma unroll
         for (int j = 0; j < PER; ++j)
             if (lane == owner && lane * PER + j == col) { w = sc[j]; key[j] = -__uint_as_float(0x7f800000u); }
-        w = __shfl_sync(0xffffffffu, w, owner);
+        w = __shfl_sync(0xffffffffu, w, owner & 31);
+        // No key above -inf is left: the slot is empty.
+        if (col == 0x7fffffff) { col = -1; w = 0.0f; }
         total += w;
         if (lane == s) { my_id = col; my_w = w; }
     }
-    my_w = my_w / (total + 1e-15f) * 1.0f;
+    if (my_id >= 0) my_w = my_w / (total + 1e-15f) * 1.0f;
     if (lane < K) {
         ids[(size_t)r * K + lane] = my_id;
         weights[(size_t)r * K + lane] = my_w;

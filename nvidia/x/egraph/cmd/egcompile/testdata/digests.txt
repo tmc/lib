@@ -15,7 +15,7 @@ llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer | sha256:fe0b532fc6
 llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 | sha256:f52042e71dbe54ec1ffb6bdc8de27e2d667c3d5b11bbaf6c4ba71f600942baa4
 llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer | sha256:1cf42c12f4421555fb0dc52067bd403d4afdd3311f4043a26d9e1a02e52ca6dc
 llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:0f78c2c14335d4681864c115ce116c4deaa52bfab92c283efb949f8e6ea26e31
-moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:a0872afcfc93b75ff23a01a1dcfe94a1592993b72b05315d32897a998b3ff95c
+moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:48dfcf9b8b5186d863dd7b685169fb87e3393675d2012d1f522fc5c1f2885b2f
 moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:49a507219886c4f5f0f06da6b22a4eba0de303ecbba5033c25818b8081d602f9
-moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:522e8b547451bbc8ef331124e21d4de04e7355367c959208de53c025281b3e56
+moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:a95c68a6a4b5d2865d4952f38006c8ccf62315db3da65edd1ba04f690510d31a
 mixtral-8x7b-instruct.facts.json | -format cuda | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: layers.head_dim 128 is not lowered; arch config: layer 0: layers.attention.scale 0.08838834764831843 is not lowered; arch config: layer 0: layers.mlp.experts.score softmax is not lowered

@@ -2,6 +2,8 @@ package cudalower
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -9,6 +11,11 @@ import (
 // RowTopK selects, for each row of D values, the K columns with the largest
 // keys and writes their indices (I32 [rows, K], best first, ties to the
 // lower column) and weights (F32 [rows, K]). One warp owns a row.
+//
+// A key of -inf masks its column, and a NaN key is never selected either.
+// When a row has fewer than K other keys, the slots past them get id -1
+// and weight 0 and do not count toward Normalize's sum; [ExpertAlign]
+// routes id -1 to no expert.
 //
 // With x the row and b the optional per-column bias:
 //
@@ -130,13 +137,15 @@ func (k RowTopK) CUDA() (string, error) {
 #pragma unroll
         for (int j = 0; j < PER; ++j)
             if (lane == owner && lane * PER + j == col) { w = sc[j]; key[j] = -__uint_as_float(0x7f800000u); }
-        w = __shfl_sync(0xffffffffu, w, owner);
+        w = __shfl_sync(0xffffffffu, w, owner & 31);
+        // No key above -inf is left: the slot is empty.
+        if (col == 0x7fffffff) { col = -1; w = 0.0f; }
         total += w;
         if (lane == s) { my_id = col; my_w = w; }
     }
 `)
 	if k.Normalize {
-		fmt.Fprintf(&b, "    my_w = my_w / (total + %s) * %s;\n", floatLiteral(k.Eps), floatLiteral(k.Scale))
+		fmt.Fprintf(&b, "    if (my_id >= 0) my_w = my_w / (total + %s) * %s;\n", floatLiteral(k.Eps), floatLiteral(k.Scale))
 	}
 	b.WriteString(`    if (lane < K) {
         ids[(size_t)r * K + lane] = my_id;
@@ -192,18 +201,25 @@ func (k RowTopK) Reference(rows int, x, bias []float32) (ids []int32, weights []
 			}
 			key[c] = k.Key.Eval(sc[c], b)
 		}
+		// -inf and NaN keys are never selected.
+		cols = slices.DeleteFunc(cols, func(c int) bool { return !(key[c] > float32(math.Inf(-1))) })
 		sort.SliceStable(cols, func(i, j int) bool { return key[cols[i]] > key[cols[j]] })
+		cols = cols[:min(k.K, len(cols))]
 		var total float32
-		for _, c := range cols[:k.K] {
+		for _, c := range cols {
 			total += sc[c]
 		}
-		for _, c := range cols[:k.K] {
+		for _, c := range cols {
 			w := sc[c]
 			if k.Normalize {
 				w = w / (total + k.Eps) * k.Scale
 			}
 			ids = append(ids, int32(c))
 			weights = append(weights, w)
+		}
+		for range k.K - len(cols) {
+			ids = append(ids, -1)
+			weights = append(weights, 0)
 		}
 	}
 	return ids, weights, nil

@@ -8,7 +8,9 @@ import (
 // ExpertAlign sorts a step's (token, slot) routes by local expert, the
 // layout [TileGEMM] reads with Grouped and Gather. Route i = t·K + k goes
 // to expert ids[i]; it is local when e = (ids[i] - local_start) mod Experts
-// is below Local (moe8_decode_layer/reference.py:466). The kernel writes
+// is below Local (moe8_decode_layer/reference.py:466). A negative id, the
+// empty slot of a [RowTopK] row with fewer than K selectable keys, goes to
+// no expert. The kernel writes
 //
 //	offsets [Local+1]  expert e's routes are sorted rows offsets[e] .. offsets[e+1]
 //	rows    [T·K]      sorted row j reads token rows[j] (first offsets[Local] used)
@@ -60,6 +62,7 @@ func (a ExpertAlign) CUDA() (string, error) {
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, routes = tokens * K, ls = local_start[0];
     if (tid < 32) total[tid] = 0;
     auto expert = [&](int i) {
+        if (ids[i] < 0) return -1;
         const int e = ((ids[i] - ls) % E + E) % E;
         return e < LOCAL ? e : -1;
     };
@@ -140,6 +143,9 @@ func (a ExpertAlign) Reference(ids []int32, localStart int32) (offsets, rows, sl
 	}
 	byExpert := make([][]int, a.Local)
 	for i, id := range ids {
+		if id < 0 {
+			continue
+		}
 		e := ((int(id-localStart))%a.Experts + a.Experts) % a.Experts
 		if e < a.Local {
 			byExpert[e] = append(byExpert[e], i)
