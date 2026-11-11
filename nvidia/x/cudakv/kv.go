@@ -105,6 +105,51 @@ func (c *Cache) Reset() {
 	c.pos = 0
 }
 
+// ClearBuffers zeros every K and V buffer and reads it back to check that
+// each element is zero. It does not change the position; a caller clearing
+// related caches rewinds after all of them are clear.
+func (c *Cache) ClearBuffers() error {
+	if c == nil || c.closed || c.numLayers <= 0 || len(c.layers) != c.numLayers {
+		return fmt.Errorf("cudakv: cache closed or incomplete")
+	}
+	n := c.maxSeqLen * c.numKVHeads * c.headDim
+	for i, layer := range c.layers {
+		for _, b := range []struct {
+			name string
+			s    cudamem.Slice[float32]
+		}{{"K", layer.K}, {"V", layer.V}} {
+			if n <= 0 || b.s.Len() != n {
+				return fmt.Errorf("cudakv: layer %d %s buffer has %d elements, want %d", i, b.name, b.s.Len(), n)
+			}
+			if err := clearVerified(n, b.s.CopyFromHost, b.s.CopyToHost); err != nil {
+				return fmt.Errorf("cudakv: layer %d %s: %w", i, b.name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// clearVerified writes n zeros, reads n elements back into a buffer
+// poisoned with a NaN, and checks every element read is +0.
+func clearVerified(n int, write, read func([]float32) error) error {
+	buf := make([]float32, n)
+	if err := write(buf); err != nil {
+		return fmt.Errorf("clear: %w", err)
+	}
+	for i := range buf {
+		buf[i] = math.Float32frombits(0x7fc00001)
+	}
+	if err := read(buf); err != nil {
+		return fmt.Errorf("read back: %w", err)
+	}
+	for i, v := range buf {
+		if math.Float32bits(v) != 0 {
+			return fmt.Errorf("element %d is %#x, not zero", i, math.Float32bits(v))
+		}
+	}
+	return nil
+}
+
 // Close releases all GPU memory buffers allocated for the cache.
 // A failed release retains the remaining buffers for retry. Further use is refused.
 func (c *Cache) Close() error {
