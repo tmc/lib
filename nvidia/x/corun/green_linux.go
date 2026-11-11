@@ -175,18 +175,34 @@ func (t *GreenTile) Close() error {
 }
 
 // GreenStream returns a stream in partition i of p, for a foreground to
-// launch on, such as with cudalayer.WithDecodeStream, and the partition's
-// SM count, which sizes a persistent grid to it. dev must be the device p
-// was opened on. The caller closes the stream before p.
+// launch on, such as with cudalayer.WithDecodeStream, and the SM count
+// the partition's green context reports, which sizes a persistent grid to
+// it. dev must be the device p was opened on. The caller closes the stream
+// before p.
 //
-// TODO: check from the device that the partition held, as for OpenTile.
+// TODO: check with an SM probe that work on the stream stays in the
+// partition, as for OpenTile.
 func GreenStream(dev *cuda.Device, p *cudagreen.Partitions, i int) (*cuda.Stream, int, error) {
-	if i < 0 || i >= len(p.Plan.Partitions) {
-		return nil, 0, fmt.Errorf("corun: partition %d of %d", i, len(p.Plan.Partitions))
+	sms, err := PartitionSMs(p, i)
+	if err != nil {
+		return nil, 0, err
 	}
 	s, err := dev.NewGreenStream(p.GreenCtx(i))
 	if err != nil {
-		return s, 0, fmt.Errorf("corun: green stream for partition %d: %w", i, err)
+		return nil, 0, fmt.Errorf("corun: green stream for partition %d: %w", i, err)
 	}
-	return s, p.Plan.Partitions[i].SMs, nil
+	return s, sms, nil
+}
+
+// PartitionSMs returns the SM count that partition i's green context
+// reports to the driver, not the count p's plan asked for.
+func PartitionSMs(p *cudagreen.Partitions, i int) (int, error) {
+	if i < 0 || i >= len(p.Plan.Partitions) {
+		return 0, fmt.Errorf("corun: partition %d of %d", i, len(p.Plan.Partitions))
+	}
+	res, err := p.GreenCtx(i).DevResource(driver.DevResourceTypeSm)
+	if err != nil {
+		return 0, fmt.Errorf("corun: partition %d sm resource: %w", i, err)
+	}
+	return int(res.Sm().SmCount), nil
 }

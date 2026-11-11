@@ -44,8 +44,9 @@ func envInt(t *testing.T, name string, def int) int {
 //     the plan's SMs, with its persistent grid sized to them.
 //
 // Each way runs two arms: blocks of CORUN_BG_ITERS iterations (default
-// 64), sized from cudamega's TestNativeBackgroundBlockTime to stay under
-// 20 µs, and blocks of CORUN_BG_LONG_ITERS (default 50 times as many).
+// 1024), sized from cudamega's TestNativeBackgroundBlockTime to stay under
+// 20 µs (12.2 µs on GB10; 64 iters, 1.3 µs, spends the 1<<20 budget within
+// an A/B block there), and blocks of CORUN_BG_LONG_ITERS (default 50 times as many).
 // With a shared foreground the long arm is the paper's control and must
 // collapse attainment below 0.5; with a partitioned one it is logged, since
 // the tile holds none of the foreground's SMs.
@@ -127,6 +128,13 @@ func TestNativeCorun(t *testing.T) {
 	}
 	t.Logf("%s: %d SMs; foreground partition %d SMs, tile partition %d SMs, %d unassigned",
 		arch, total, plan.Partitions[fgPart].SMs, plan.Partitions[bgPart].SMs, plan.Unassigned)
+	for _, i := range []int{fgPart, bgPart} {
+		sms, err := corun.PartitionSMs(parts, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("device: partition %d (%v) green context holds %d SMs", i, plan.Partitions[i].Spec.Role, sms)
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
@@ -136,11 +144,16 @@ func TestNativeCorun(t *testing.T) {
 	}
 	defer cdev.Close()
 	cfg := cudalayer.Llama32_1BConfig()
+	// The default 512 threads per CTA asks more registers than an SM
+	// holds (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES on sm_121); use the
+	// cudalayer native test's 256.
+	cfg.ThreadsPerCTA = 256
+	cfg.MaxSeqLen = 512
 	roof, err := cfg.Roofline(1, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	iters := envInt(t, "CORUN_BG_ITERS", 64)
+	iters := envInt(t, "CORUN_BG_ITERS", 1024)
 
 	for _, mode := range modes {
 		var opts []cudalayer.DecodeOption
