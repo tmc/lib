@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -149,6 +150,42 @@ func Connect(address string, opts ConnectOptions) (*Session, error) {
 	}
 	if h == 0 {
 		return nil, errors.New("dcgm: Connect returned success with a zero handle")
+	}
+	return &Session{Handle: h}, nil
+}
+
+// ConnectURL is like [Connect] but takes a connection string naming the
+// transport, which is how a vsock host engine is reached:
+//
+//	tcp://192.0.2.1:5555
+//	tcp://192.0.2.1          (DCGM's default port)
+//	unix:///run/nvidia-hostengine.sock
+//	vsock://3:5555
+//	vsock://3                (DCGM's default port)
+//
+// The scheme says what opts.UnixSocket would, so setting it is an error.
+func ConnectURL(url string, opts ConnectOptions) (*Session, error) {
+	if !strings.HasPrefix(url, "tcp://") && !strings.HasPrefix(url, "unix://") && !strings.HasPrefix(url, "vsock://") {
+		return nil, fmt.Errorf("dcgm: ConnectURL: %q: want a tcp://, unix:// or vsock:// connection string", url)
+	}
+	if opts.UnixSocket {
+		return nil, errors.New("dcgm: ConnectURL: UnixSocket set; the connection string's scheme selects the transport")
+	}
+	params := ConnectV3Params{
+		Version:   ConnectV3ParamsVersion1,
+		TimeoutMs: uint32(opts.Timeout.Milliseconds()),
+	}
+	if opts.PersistAfterDisconnect {
+		params.PersistAfterDisconnect = 1
+	}
+	cstr := append([]byte(url), 0)
+	h, err := ConnectV3(&cstr[0], &params)
+	runtime.KeepAlive(cstr)
+	if err != nil {
+		return nil, err
+	}
+	if h == 0 {
+		return nil, errors.New("dcgm: ConnectURL returned success with a zero handle")
 	}
 	return &Session{Handle: h}, nil
 }

@@ -42,6 +42,7 @@ var boundSymbols = []string{
 	"dcgmInit",
 	"dcgmShutdown",
 	"dcgmConnect_v2",
+	"dcgmConnect_v3",
 	"dcgmDisconnect",
 	"dcgmStartEmbedded_v2",
 	"dcgmStopEmbedded",
