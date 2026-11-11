@@ -213,11 +213,24 @@ func TestServeValidatesDeliveryBeforeNativeAdmission(t *testing.T) {
 	}
 }
 
+// TestServeOwnedRecoveryAndInProcessSinkLifecycle runs serve twice against
+// one sink. Each run is stopped by the sink's own events, not by -duration:
+// run 1 when a batch of each kind has reached the sink in outage, so both
+// are spooled, and run 2 when the sink has received every recovered batch
+// and a live one of each kind. In outage the sink holds each request until
+// the client gives up, so the batches cannot exhaust their retries and fail;
+// they stay spooled however long the local handoff and drain take.
+// Run 1 must return having released both writer leases.
 func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	var sinkHealthy atomic.Bool
 	var sinkMu sync.Mutex
 	var metricsReceived [][]byte
 	var logsReceived [][]byte
+	var outageSeen = map[string]bool{}
+	var want map[string]int // with sinkHealthy, batches of each kind run 2 must deliver
+	outageBoth := make(chan struct{})
+	deliveredBoth := make(chan struct{})
+	var outageOnce, deliveredOnce sync.Once
 
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -225,23 +238,32 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 			t.Error(err)
 			return
 		}
+		if r.URL.Path != "/v1/metrics" && r.URL.Path != "/v1/logs" {
+			t.Errorf("unexpected sink path %s", r.URL.Path)
+			return
+		}
 		if !sinkHealthy.Load() {
+			sinkMu.Lock()
+			outageSeen[r.URL.Path] = true
+			if len(outageSeen) == 2 {
+				outageOnce.Do(func() { close(outageBoth) })
+			}
+			sinkMu.Unlock()
 			// Hold the request until run 1 abandons it at shutdown. An
 			// outage answered at once lets the bounded retries finish and
 			// drop the spooled batch before run 1 ends.
 			<-r.Context().Done()
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, "outage")
 			return
 		}
 		sinkMu.Lock()
-		switch r.URL.Path {
-		case "/v1/metrics":
+		if r.URL.Path == "/v1/metrics" {
 			metricsReceived = append(metricsReceived, body)
-		case "/v1/logs":
+		} else {
 			logsReceived = append(logsReceived, body)
-		default:
-			t.Errorf("unexpected sink path %s", r.URL.Path)
+		}
+		if len(metricsReceived) >= want["/v1/metrics"] && len(logsReceived) >= want["/v1/logs"] {
+			deliveredOnce.Do(func() { close(deliveredBoth) })
 		}
 		sinkMu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -249,13 +271,28 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	}))
 	defer sink.Close()
 
+	// runUntil runs serve with args until stop is closed, then cancels it.
+	runUntil := func(args []string, stop <-chan struct{}) error {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- runServeContext(ctx, args, io.Discard, io.Discard) }()
+		select {
+		case <-stop:
+			cancel()
+			return <-done
+		case err := <-done:
+			return fmt.Errorf("serve returned before the sink saw its batches: %v", err)
+		}
+	}
+
 	tmp := t.TempDir()
 	metricsCfgPath := filepath.Join(tmp, "otlp-metrics.json")
 	logsCfgPath := filepath.Join(tmp, "otlp-logs.json")
-	if err := os.WriteFile(metricsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":10000000000,"max_bytes":65536}`, sink.URL+"/v1/metrics")), 0600); err != nil {
+	if err := os.WriteFile(metricsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":30000000000,"max_bytes":65536}`, sink.URL+"/v1/metrics")), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(logsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":10000000000,"max_bytes":65536}`, sink.URL+"/v1/logs")), 0600); err != nil {
+	if err := os.WriteFile(logsCfgPath, []byte(fmt.Sprintf(`{"url":%q,"timeout_nanos":30000000000,"max_bytes":65536}`, sink.URL+"/v1/logs")), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -266,17 +303,14 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	manifestRun2 := filepath.Join(tmp, "recovery-run2.json")
 	owner := "task-133-serve"
 
-	// Run 1: sink is in outage (503). Batches are durably spooled to disk and retained stream 1 is published.
-	// The shutdown timeout bounds both a sample's handoff and the collector
-	// drain. If the drain loses that race, serve keeps the generation and its
-	// spool leases owned and returns with their workers still running, which
-	// in one test process leaks them into run 2. Give both room under load;
-	// the held outage keeps the batches spooled however long shutdown takes.
+	// Run 1: sink is in outage. Batches are durably spooled to disk and
+	// retained stream 1 is published. Run 1 is cancelled once a batch of
+	// each kind has arrived; the shutdown timeout bounds the held delivery
+	// and the wait for each delivery worker to release its spool lease.
 	run1Args := []string{
 		"-mock",
 		"-listen", "127.0.0.1:0",
 		"-interval", "5ms",
-		"-duration", "100ms",
 		"-shutdown-timeout", "1s",
 		"-budget", "100",
 		"-retention-dir", retentionDir,
@@ -287,7 +321,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		"-durable-logs-spool-dir", logsSpoolDir,
 		"-recovery-manifest-out", manifestRun1,
 	}
-	run1Err := runServeContext(t.Context(), run1Args, io.Discard, io.Discard)
+	run1Err := runUntil(run1Args, outageBoth)
 	if !errors.Is(run1Err, nvtelemetry.ErrDeliveryIncomplete) {
 		t.Fatalf("expected ErrDeliveryIncomplete during sink outage, got %v", run1Err)
 	}
@@ -359,12 +393,21 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 
 	// Run 2: sink becomes healthy. Serve verifies prior manifest, recovers stale leases/temp files,
 	// flushes recovered spooled batches plus new batches to the sink, and stores stream-0000000000002.jsonl.
+	if m1.MetricsFinal == nil || m1.LogsFinal == nil {
+		t.Fatalf("run 1 manifest has no final delivery stats: %+v", m1)
+	}
+	pending := map[string]int{"/v1/metrics": m1.MetricsFinal.PendingSpool, "/v1/logs": m1.LogsFinal.PendingSpool}
+	if pending["/v1/metrics"] < 1 || pending["/v1/logs"] < 1 {
+		t.Fatalf("run 1 left %v batches spooled, want at least one of each", pending)
+	}
+	sinkMu.Lock()
+	want = map[string]int{"/v1/metrics": pending["/v1/metrics"] + 1, "/v1/logs": pending["/v1/logs"] + 1}
+	sinkMu.Unlock()
 	sinkHealthy.Store(true)
 	run2Args := []string{
 		"-mock",
 		"-listen", "127.0.0.1:0",
 		"-interval", "5ms",
-		"-duration", "100ms",
 		"-shutdown-timeout", "2s",
 		"-budget", "100",
 		"-retention-dir", retentionDir,
@@ -376,7 +419,7 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		"-recovery-manifest-in", manifestRun1,
 		"-recovery-manifest-out", manifestRun2,
 	}
-	if err := runServeContext(t.Context(), run2Args, io.Discard, io.Discard); err != nil {
+	if err := runUntil(run2Args, deliveredBoth); err != nil {
 		t.Fatalf("run 2 recovery and serving failed: %v", err)
 	}
 
@@ -384,9 +427,6 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 	gotMetrics := len(metricsReceived)
 	gotLogs := len(logsReceived)
 	sinkMu.Unlock()
-	if gotMetrics < 2 || gotLogs < 2 {
-		t.Fatalf("expected recovered + live batches delivered to sink, got metrics=%d logs=%d", gotMetrics, gotLogs)
-	}
 
 	// Both spool directories must be completely drained with no leftover spool/pending/lease entries.
 	for _, dir := range []string{metricsSpoolDir, logsSpoolDir} {
@@ -440,6 +480,26 @@ func TestServeOwnedRecoveryAndInProcessSinkLifecycle(t *testing.T) {
 		m2.LogsDelivery.RemovedTempFiles != 1 ||
 		m2.LogsDelivery.PendingBatches < 1 {
 		t.Fatalf("unexpected run 2 logs recovery manifest: %+v", m2.LogsDelivery)
+	}
+
+	// Every batch run 1 spooled was recovered, and the sink received each
+	// recovered batch and at least one live batch, all accounted for.
+	for _, c := range []struct {
+		kind      string
+		recovered int
+		final     *nvtelemetry.DurableDeliveryStats
+		got       int
+	}{
+		{"/v1/metrics", m2.MetricsDelivery.PendingBatches, m2.MetricsFinal, gotMetrics},
+		{"/v1/logs", m2.LogsDelivery.PendingBatches, m2.LogsFinal, gotLogs},
+	} {
+		if c.recovered != pending[c.kind] || c.final == nil || c.final.RecoveredBatches != uint64(c.recovered) {
+			t.Errorf("%s: run 2 recovered %d (final %+v), run 1 spooled %d", c.kind, c.recovered, c.final, pending[c.kind])
+			continue
+		}
+		if c.got <= c.recovered || uint64(c.got) != c.final.SucceededBatches {
+			t.Errorf("%s: sink received %d, run 2 recovered %d and reports %d delivered; want recovered plus live, all reported", c.kind, c.got, c.recovered, c.final.SucceededBatches)
+		}
 	}
 }
 
