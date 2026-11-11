@@ -568,12 +568,14 @@ func (p *PartitionedProgram) SimulateCPU(
 		// Phase 2: Adam + Live BF16 Publish.
 		for i := 0; i < nWeights; i++ {
 			g := grad[i]
-			mi := beta1*m[i] + oneMinus1*g
-			vi := beta2*v[i] + oneMinus2*(g*g)
+			// Each product is converted on its own, as above, so Go does
+			// not fuse it into an FMA the kernel does not use.
+			mi := float32(beta1*m[i]) + float32(oneMinus1*g)
+			vi := float32(beta2*v[i]) + float32(oneMinus2*float32(g*g))
 			m[i] = mi
 			v[i] = vi
 			denom := float32(math.Sqrt(float64(vi))) + eps
-			step := lr * (mi / denom)
+			step := float32(lr * (mi / denom))
 			nw := w32[i] - step
 			w32[i] = nw
 			wBF16[i] = encodeBF16RNE(nw)
