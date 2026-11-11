@@ -55,9 +55,12 @@ func TestTCGen05Cluster2GEMM(t *testing.T) {
 		b[i] = float32(rng.IntN(9)-4) * 0.125
 	}
 
-	grid, block := k.Grid()
-	launch := fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d, %d, %d), 0, %s, a, b, out)",
-		grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name)
+	l, err := k.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src += "\n" + l
+	launch := k.Name + "_launch(a, b, out)"
 	res := runEmu(t, src, launch,
 		emuBuf{"a", "float", f32Bytes(a)},
 		emuBuf{"b", "float", f32Bytes(b)},
@@ -219,9 +222,12 @@ func TestTCGen05TMEMFlashAttention(t *testing.T) {
 		vals[i] = float32(rng.NormFloat64() * 0.25)
 	}
 
-	grid, block := k.Grid()
-	launch := fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d, %d, %d), 0, %s, q, k, v, out)",
-		grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name)
+	l, err := k.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src += "\n" + l
+	launch := k.Name + "_launch(q, k, v, out)"
 	res := runEmu(t, src, launch,
 		emuBuf{"q", "float", f32Bytes(q)},
 		emuBuf{"k", "float", f32Bytes(keys)},

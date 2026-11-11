@@ -242,9 +242,12 @@ func TestTCGen05SparseGEMM(t *testing.T) {
 		t.Fatalf("Reference failed: %v", err)
 	}
 
-	grid, block := k.Grid()
-	launch := fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d, %d, %d), 0, %s, a_compressed, a_meta, b, out)",
-		grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name)
+	l, err := k.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src += "\n" + l
+	launch := k.Name + "_launch(a_compressed, a_meta, b, out)"
 	res := runEmu(t, src, launch,
 		emuBuf{"a_compressed", "float", f32Bytes(aComp)},
 		emuBuf{"a_meta", "uint32_t", u32Bytes(aMeta)},

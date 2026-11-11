@@ -395,9 +395,8 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if !strings.Contains(sparse100Raw, "tcgen05.mma.sp") {
 		t.Fatalf("sparse100.CUDAFile missing tcgen05.mma.sp")
 	}
-	sparse100Src := prepareSparseDeviceSource(sparse100Raw)
 	sparse100CU := filepath.Join(dir, "tcgen05_sparse_gemm_sm100a.cu")
-	if err := os.WriteFile(sparse100CU, []byte(sparse100Src), 0o600); err != nil {
+	if err := os.WriteFile(sparse100CU, []byte(sparse100Raw), 0o600); err != nil {
 		t.Fatalf("write %s: %v", sparse100CU, err)
 	}
 	if nvccSupportsTarget(t, nvcc, "sm_100a") {
@@ -444,7 +443,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		t.Fatalf("sparse103.CUDAFile: %v", err)
 	}
 	sparse103CU := filepath.Join(dir, "tcgen05_sparse_gemm_sm103a.cu")
-	if err := os.WriteFile(sparse103CU, []byte(prepareSparseDeviceSource(sparse103Raw)), 0o600); err != nil {
+	if err := os.WriteFile(sparse103CU, []byte(sparse103Raw), 0o600); err != nil {
 		t.Fatalf("write %s: %v", sparse103CU, err)
 	}
 	if nvccSupportsTarget(t, nvcc, "sm_103a") {
@@ -1316,17 +1315,6 @@ func detectDeviceArchFlag(t *testing.T, nvcc string) string {
 	return "sm_80"
 }
 
-func prepareSparseDeviceSource(src string) string {
-	const target = "    EG_TCGEN05_SHARED(float, smem_b, [K * N]);"
-	const replacement = `#if defined(EG_EMU)
-    static __device__ float eg_emu_sparse_smem_b[64 * 128];
-    float* const smem_b = eg_emu_sparse_smem_b;
-#else
-    EG_DYNAMIC_SMEM(float, smem_b);
-#endif`
-	return strings.ReplaceAll(src, target, replacement)
-}
-
 func prepareFA4DeviceSource(src string) string {
 	src = strings.ReplaceAll(src, "EG_TCGEN05_SHARED(float, tmem, [128 * 512]);", "EG_TCGEN05_TMEM_BUF(tmem);")
 	src = strings.ReplaceAll(src, "#ifdef __CUDA_ARCH__", "#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ == 1000 || __CUDA_ARCH__ == 1030) && !defined(EG_EMU)")
@@ -1347,6 +1335,10 @@ func buildTCGen05DeviceHarness(t *testing.T, sv4xFile string) string {
 	sparseRaw, err := sparse100.CUDAFile()
 	if err != nil {
 		t.Fatalf("sparse100.CUDAFile: %v", err)
+	}
+	sparseLaunch, err := sparse100.Launcher()
+	if err != nil {
+		t.Fatalf("sparse100.Launcher: %v", err)
 	}
 
 	fa4 := TCGen05PagedAttention{
@@ -1420,7 +1412,7 @@ func buildTCGen05DeviceHarness(t *testing.T, sv4xFile string) string {
 	// can execute on any CUDA GPU while sm_100a/sm_103a PTX/cubin is verified above.
 	b.WriteString("#if !defined(__CUDA_ARCH__) || (__CUDA_ARCH__ != 1000 && __CUDA_ARCH__ != 1030)\n#define EG_EMU 1\n#endif\n")
 	b.WriteString(sv4xFile + "\n")
-	b.WriteString(prepareSparseDeviceSource(sparseRaw) + "\n")
+	b.WriteString(sparseRaw + "\n" + sparseLaunch + "\n")
 	b.WriteString(prepareFA4DeviceSource(fa4.Source()) + "\n")
 	b.WriteString(prepareFA4DeviceSource(mla.Source()) + "\n")
 	fmt.Fprintf(&b, `
@@ -1506,7 +1498,7 @@ int main() {
     auto* d_sp_b = dev_dup(h_sp_b.data(), h_sp_b.size());
     if (!d_sp_a || !d_sp_meta || !d_sp_b) return 2;
 
-    tcgen05_sparse_gemm_sm100a<<<1, 128>>>(d_sp_a, d_sp_meta, d_sp_b, d_out);
+    tcgen05_sparse_gemm_sm100a_launch(d_sp_a, d_sp_meta, d_sp_b, d_out, 0);
     if (cudaDeviceSynchronize() != cudaSuccess) return 4;
     if (cudaMemcpy(h_out.data(), d_out, M * N * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
     for (int i = 0; i < M * N; ++i) {
@@ -1517,7 +1509,7 @@ int main() {
     }
     std::vector<float> h_sp_a_mut(M * K_SP_HALF, 2.0f);
     if (cudaMemcpy(d_sp_a, h_sp_a_mut.data(), h_sp_a_mut.size() * sizeof(float), cudaMemcpyHostToDevice) != cudaSuccess) return 3;
-    tcgen05_sparse_gemm_sm100a<<<1, 128>>>(d_sp_a, d_sp_meta, d_sp_b, d_out);
+    tcgen05_sparse_gemm_sm100a_launch(d_sp_a, d_sp_meta, d_sp_b, d_out, 0);
     if (cudaDeviceSynchronize() != cudaSuccess) return 4;
     if (cudaMemcpy(h_out.data(), d_out, M * N * sizeof(float), cudaMemcpyDeviceToHost) != cudaSuccess) return 5;
     if (std::fabs(h_out[0] - 32.0f) <= 1e-3f) {

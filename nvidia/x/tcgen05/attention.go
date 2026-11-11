@@ -633,6 +633,32 @@ func carveSmem(b *strings.Builder, bufs []smemBuf) int {
 	return (off + 15) &^ 15
 }
 
+// smemLauncher returns the host launcher of kernel name, taking params (C
+// declarations), which opts in to and requests smem bytes of dynamic shared
+// memory.
+func smemLauncher(name string, params []string, grid, block [3]int, smem int) string {
+	args := make([]string, len(params))
+	for i, p := range params {
+		f := strings.Fields(p)
+		args[i] = f[len(f)-1]
+	}
+	return fmt.Sprintf(`inline void %[1]s_launch(%[2]s, cudaStream_t stream = 0) {
+    constexpr int smem = %[3]d;
+    static const cudaError_t attr = cudaFuncSetAttribute(%[1]s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
+    (void)attr;
+    const dim3 grid(%[4]d, %[5]d, %[6]d), block(%[7]d, %[8]d, %[9]d);
+    EG_LAUNCH(%[1]s, grid, block, smem, stream, %[10]s);
+}
+`, name, strings.Join(params, ", "), smem, grid[0], grid[1], grid[2], block[0], block[1], block[2], strings.Join(args, ", "))
+}
+
+// carve returns the declarations carveSmem writes for bufs.
+func carve(bufs []smemBuf) string {
+	var b strings.Builder
+	carveSmem(&b, bufs)
+	return b.String()
+}
+
 // SharedBytes returns the dynamic shared memory, in bytes, that k declares
 // and its launcher requests. The kernel declares no static shared memory
 // of its own on the device.

@@ -592,12 +592,8 @@ func (k TCGen05Cluster2GEMM) CUDA() (string, error) {
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const int rank = eg_tcgen05_cluster_rank();
 
-    EG_TCGEN05_SHARED(float, smem_a, [128 * K]);
-    EG_TCGEN05_SHARED(float, smem_b, [K * 64]);
     EG_TCGEN05_SHARED(float, tmem, [128 * 512]);
-    EG_TCGEN05_SHARED(uint32_t, alloc_slot, [1]);
-    EG_TCGEN05_SHARED(uint64_t, mbar, [1]);
-
+%s
     // 1. Both CTAs allocate 128 TMEM columns under cta_group::2.
     if (warp == 0) {
         eg_tcgen05_alloc_cta2(tmem, &alloc_slot[0], 0u, 128u);
@@ -638,8 +634,41 @@ func (k TCGen05Cluster2GEMM) CUDA() (string, error) {
     }
 }
 EG_REGISTER_CLUSTER2(%s)
-`, k.Name, k.K, idesc, k.Name)
+`, k.Name, k.K, idesc, carve(k.smemBufs()), k.Name)
 	return b.String(), nil
+}
+
+// smemBufs returns the buffers k carves from its dynamic shared memory:
+// each CTA's 128xK half of A and Kx64 half of B.
+func (k TCGen05Cluster2GEMM) smemBufs() []smemBuf {
+	return []smemBuf{
+		{"uint64_t", "mbar", 8},
+		{"uint32_t", "alloc_slot", 4},
+		{"float", "smem_a", 128 * k.K * 4},
+		{"float", "smem_b", k.K * 64 * 4},
+	}
+}
+
+// SharedBytes returns the dynamic shared memory, in bytes, that each CTA of
+// k declares and its launcher requests, or 0 if k is invalid.
+func (k TCGen05Cluster2GEMM) SharedBytes() int {
+	k, err := k.norm()
+	if err != nil {
+		return 0
+	}
+	var b strings.Builder
+	return carveSmem(&b, k.smemBufs())
+}
+
+// Launcher returns the host launcher of k, which requests SharedBytes of
+// dynamic shared memory.
+func (k TCGen05Cluster2GEMM) Launcher() (string, error) {
+	k, err := k.norm()
+	if err != nil {
+		return "", err
+	}
+	grid, block := k.Grid()
+	return smemLauncher(k.Name, []string{"const float* a", "const float* b", "float* out"}, grid, block, k.SharedBytes()), nil
 }
 
 // TCGen05BlockScaledGEMM emits an sm_100a/sm_103a NVFP4 block-scaled GEMM that stages
@@ -931,14 +960,8 @@ func (k TCGen05TMEMFlashAttention) CUDA() (string, error) {
     constexpr uint32_t IDESC_S = 0x%08xu, IDESC_O = 0x%08xu;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
 
-    EG_TCGEN05_SHARED(float, smem_q, [M * D]);
-    EG_TCGEN05_SHARED(float, smem_k, [KV * D]);
-    EG_TCGEN05_SHARED(float, smem_v, [KV * D]);
     EG_TCGEN05_SHARED(float, tmem, [128 * 512]);
-    EG_TCGEN05_SHARED(uint32_t, slot_s, [1]);
-    EG_TCGEN05_SHARED(uint32_t, slot_o, [1]);
-    EG_TCGEN05_SHARED(uint64_t, mbar, [1]);
-
+%s
     // 1. Allocate TMEM slices: [tmem_s / tmem_p] (64 cols at offset 0) and [tmem_o] (64 cols at offset 64).
     if (warp == 0) {
         eg_tcgen05_alloc_cta1(tmem, &slot_s[0], 0u, 64u);
@@ -1004,8 +1027,43 @@ func (k TCGen05TMEMFlashAttention) CUDA() (string, error) {
         eg_tcgen05_dealloc_cta1(tmem_o, 64u);
     }
 }
-`, k.Name, k.M, k.KV, k.D, floatLiteral(k.Scale), idescS, idescO)
+`, k.Name, k.M, k.KV, k.D, floatLiteral(k.Scale), idescS, idescO, carve(k.smemBufs()))
 	return b.String(), nil
+}
+
+// smemBufs returns the buffers k carves from its dynamic shared memory:
+// Q, K and V in fp32.
+func (k TCGen05TMEMFlashAttention) smemBufs() []smemBuf {
+	return []smemBuf{
+		{"uint64_t", "mbar", 8},
+		{"uint32_t", "slot_s", 4},
+		{"uint32_t", "slot_o", 4},
+		{"float", "smem_q", k.M * k.D * 4},
+		{"float", "smem_k", k.KV * k.D * 4},
+		{"float", "smem_v", k.KV * k.D * 4},
+	}
+}
+
+// SharedBytes returns the dynamic shared memory, in bytes, that k declares
+// and its launcher requests, or 0 if k is invalid.
+func (k TCGen05TMEMFlashAttention) SharedBytes() int {
+	k, err := k.norm()
+	if err != nil {
+		return 0
+	}
+	var b strings.Builder
+	return carveSmem(&b, k.smemBufs())
+}
+
+// Launcher returns the host launcher of k, which requests SharedBytes of
+// dynamic shared memory.
+func (k TCGen05TMEMFlashAttention) Launcher() (string, error) {
+	k, err := k.norm()
+	if err != nil {
+		return "", err
+	}
+	grid, block := k.Grid()
+	return smemLauncher(k.Name, []string{"const float* q", "const float* k", "const float* v", "float* out"}, grid, block, k.SharedBytes()), nil
 }
 
 // tf32InstDesc returns the dense .kind::tf32 instruction descriptor

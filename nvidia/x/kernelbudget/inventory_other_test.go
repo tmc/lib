@@ -83,6 +83,22 @@ func tcgen05WithPrelude(f func() (string, error)) func() (string, error) {
 	}
 }
 
+// tcgen05WithLauncher returns a source that is tcgen05.Prelude, the kernel
+// cuda returns and the host launcher launcher returns.
+func tcgen05WithLauncher(cuda, launcher func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		s, err := cuda()
+		if err != nil {
+			return "", err
+		}
+		l, err := launcher()
+		if err != nil {
+			return "", err
+		}
+		return tcgen05.Prelude + "\n" + s + "\n" + l, nil
+	}
+}
+
 var tcgen05LauncherSmemRE = regexp.MustCompile(`constexpr int smem = (\d+);`)
 
 // launcherSmem returns the dynamic shared memory the emitted host launcher
@@ -213,12 +229,11 @@ func tcgen05Units() []unit {
 			kernels: []kernel{{entry: "_Z18llama_tcgen05_gemmiPKhS0_S0_S0_Pt", block: tcgen05Threads(gemmBlock), smem: tcgen05LauncherSmem(gemm.Launcher), declared: gemm.SharedBytes(), launcher: "nvidia/x/tcgen05/tcgen05.go TCGen05GEMM.Launcher"}},
 		},
 		{
-			name:     "tcgen05/cluster2_gemm",
-			archs:    []string{sm100a},
-			flags:    tcgen05Flags,
-			source:   tcgen05WithPrelude(c2.CUDA),
-			kernels:  []kernel{{entry: "_Z27llama_tcgen05_cluster2_gemmPKfS0_Pf", block: tcgen05GridThreads(c2.Grid()), launcher: cluster2}},
-			findings: map[string]string{"sm_100a _Z27llama_tcgen05_cluster2_gemmPKfS0_Pf": "49176 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
+			name:    "tcgen05/cluster2_gemm",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithLauncher(c2.CUDA, c2.Launcher),
+			kernels: []kernel{{entry: "_Z27llama_tcgen05_cluster2_gemmPKfS0_Pf", block: tcgen05GridThreads(c2.Grid()), smem: tcgen05LauncherSmem(c2.Launcher), declared: c2.SharedBytes(), launcher: "nvidia/x/tcgen05/tcgen05_advanced.go TCGen05Cluster2GEMM.Launcher"}},
 		},
 		{
 			name:    "tcgen05/block_scaled_gemm",
@@ -228,12 +243,11 @@ func tcgen05Units() []unit {
 			kernels: []kernel{{entry: "_Z31sm100_tcgen05_block_scaled_gemmPKhS0_S0_S0_Pf", block: tcgen05GridThreads(bs.Grid()), launcher: harness}},
 		},
 		{
-			name:     "tcgen05/tmem_flash_attention",
-			archs:    []string{sm100a},
-			flags:    tcgen05Flags,
-			source:   tcgen05WithPrelude(fa.CUDA),
-			kernels:  []kernel{{entry: "_Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf", block: tcgen05GridThreads(fa.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_100a _Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf": "65576 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
+			name:    "tcgen05/tmem_flash_attention",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithLauncher(fa.CUDA, fa.Launcher),
+			kernels: []kernel{{entry: "_Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf", block: tcgen05GridThreads(fa.Grid()), smem: tcgen05LauncherSmem(fa.Launcher), declared: fa.SharedBytes(), launcher: "nvidia/x/tcgen05/tcgen05_advanced.go TCGen05TMEMFlashAttention.Launcher"}},
 		},
 		{
 			name:       "tcgen05/clc_tile_gemm",
@@ -272,20 +286,18 @@ func tcgen05Units() []unit {
 			kernels: []kernel{{entry: "_Z33sm103_tcgen05_mla_paged_attentionPKfS0_S0_S0_PKiPf", block: tcgen05Threads(mla103.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05MLAPagedAttention.Launcher"}},
 		},
 		{
-			name:     "tcgen05/sparse_gemm_sm100",
-			archs:    []string{sm100a},
-			flags:    tcgen05Flags,
-			source:   sp100.CUDAFile,
-			kernels:  []kernel{{entry: "_Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp100.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_100a _Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf": "200744 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
+			name:    "tcgen05/sparse_gemm_sm100",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithLauncher(sp100.CUDA, sp100.Launcher),
+			kernels: []kernel{{entry: "_Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp100.Grid()), smem: tcgen05LauncherSmem(sp100.Launcher), declared: sp100.SharedBytes(), launcher: "nvidia/x/tcgen05/sparse.go TCGen05SparseGEMM.Launcher"}},
 		},
 		{
-			name:     "tcgen05/sparse_gemm_sm103",
-			archs:    []string{sm103a},
-			flags:    tcgen05Flags,
-			source:   sp103.CUDAFile,
-			kernels:  []kernel{{entry: "_Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp103.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_103a _Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf": "100392 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
+			name:    "tcgen05/sparse_gemm_sm103",
+			archs:   []string{sm103a},
+			flags:   tcgen05Flags,
+			source:  tcgen05WithLauncher(sp103.CUDA, sp103.Launcher),
+			kernels: []kernel{{entry: "_Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp103.Grid()), smem: tcgen05LauncherSmem(sp103.Launcher), declared: sp103.SharedBytes(), launcher: "nvidia/x/tcgen05/sparse.go TCGen05SparseGEMM.Launcher"}},
 		},
 		{
 			name:    "tcgen05/scale_vec_4x",

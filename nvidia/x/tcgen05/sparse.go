@@ -400,14 +400,8 @@ func (k TCGen05SparseGEMM) CUDA() (string, error) {
     constexpr int K_HALF = K / 2, K_META = K / 32, K_GROUPS = K / 4;
     const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
 
-    EG_TCGEN05_SHARED(float, smem_a_comp, [M * K_HALF]);
-    EG_TCGEN05_SHARED(uint32_t, smem_a_meta, [M * K_META]);
-    EG_TCGEN05_SHARED(float, smem_b, [K * N]);
     EG_TCGEN05_TMEM_BUF(tmem);
-    EG_TCGEN05_SHARED(uint32_t, slot_d, [1]);
-    EG_TCGEN05_SHARED(uint32_t, slot_e, [1]);
-    EG_TCGEN05_SHARED(uint64_t, mbar, [1]);
-
+%s
     // 1. Allocate 128 accumulator columns (offset 0) and 32 metadata/scale columns (offset 128).
     if (warp == 0) {
         eg_tcgen05_alloc_cta1(tmem, &slot_d[0], 0u, 128u);
@@ -471,8 +465,43 @@ func (k TCGen05SparseGEMM) CUDA() (string, error) {
         eg_tcgen05_dealloc_cta1(e_taddr, 32u);
     }
 }
-`, k.Name, k.M, k.N, k.K, ctaGroupStr, idesc, mmaStmt)
+`, k.Name, k.M, k.N, k.K, carve(k.smemBufs()), ctaGroupStr, idesc, mmaStmt)
 	return b.String(), nil
+}
+
+// smemBufs returns the buffers k carves from its dynamic shared memory: the
+// 2:4 compressed A [M, K/2], its metadata [M, K/32] and dense B [K, N].
+func (k TCGen05SparseGEMM) smemBufs() []smemBuf {
+	return []smemBuf{
+		{"uint64_t", "mbar", 8},
+		{"uint32_t", "slot_d", 4},
+		{"uint32_t", "slot_e", 4},
+		{"float", "smem_a_comp", k.M * k.K / 2 * 4},
+		{"uint32_t", "smem_a_meta", k.M * k.K / 32 * 4},
+		{"float", "smem_b", k.K * k.N * 4},
+	}
+}
+
+// SharedBytes returns the dynamic shared memory, in bytes, that k declares
+// and its launcher requests, or 0 if k is invalid.
+func (k TCGen05SparseGEMM) SharedBytes() int {
+	k, err := k.norm()
+	if err != nil {
+		return 0
+	}
+	var b strings.Builder
+	return carveSmem(&b, k.smemBufs())
+}
+
+// Launcher returns the host launcher of k, which requests SharedBytes of
+// dynamic shared memory.
+func (k TCGen05SparseGEMM) Launcher() (string, error) {
+	k, err := k.norm()
+	if err != nil {
+		return "", err
+	}
+	grid, block := k.Grid()
+	return smemLauncher(k.Name, []string{"const float* a_compressed", "const uint32_t* a_meta", "const float* b", "float* out"}, grid, block, k.SharedBytes()), nil
 }
 
 // CUDAFile emits the self-contained CUDA C++ translation unit (including
