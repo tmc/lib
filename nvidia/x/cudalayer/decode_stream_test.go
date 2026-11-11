@@ -36,7 +36,7 @@ func TestDecodeSetup(t *testing.T) {
 	for _, tt := range tests {
 		cfg := Llama32_1BConfig()
 		cfg.GridCTAs = tt.grid
-		got, stream, err := decodeSetup(tt.dev, tt.devSMs, cfg, tt.opts)
+		got, stream, sms, err := decodeSetup(tt.dev, tt.devSMs, cfg, tt.opts)
 		if (err != nil) != tt.wantErr {
 			t.Errorf("%s: err %v, want error %v", tt.name, err, tt.wantErr)
 			continue
@@ -44,8 +44,12 @@ func TestDecodeSetup(t *testing.T) {
 		if err != nil {
 			continue
 		}
-		if got.GridCTAs != tt.wantGrid || (stream == s) != tt.adopt {
-			t.Errorf("%s: grid %d, adopted %v; want %d, %v", tt.name, got.GridCTAs, stream == s, tt.wantGrid, tt.adopt)
+		wantSMs := tt.devSMs
+		if tt.adopt {
+			wantSMs = tt.wantGrid
+		}
+		if got.GridCTAs != tt.wantGrid || (stream == s) != tt.adopt || sms != wantSMs {
+			t.Errorf("%s: grid %d, adopted %v, %d SMs; want %d, %v, %d", tt.name, got.GridCTAs, stream == s, sms, tt.wantGrid, tt.adopt, wantSMs)
 		}
 	}
 }
@@ -73,17 +77,25 @@ func (s *recordingStream) Close() error {
 	return nil
 }
 
-// A recordingKernel is a decodeKernel that records each launch's stream
-// and grid.
+// A recordingKernel is a decodeKernel that records each launch's stream,
+// grid and whether it was cooperative.
 type recordingKernel struct {
-	streams []driver.Stream
-	grids   [][3]uint32
-	fail    error
+	streams     []driver.Stream
+	grids       [][3]uint32
+	cooperative []bool
+	fail        error
 }
 
-func (k *recordingKernel) Launch(grid, block [3]uint32, _ uint32, s driver.Stream, _ []unsafe.Pointer) error {
-	k.streams = append(k.streams, s)
-	k.grids = append(k.grids, grid)
+func (k *recordingKernel) LaunchEx(cfg *driver.LaunchConfig, _ []unsafe.Pointer) error {
+	k.streams = append(k.streams, cfg.HStream)
+	k.grids = append(k.grids, [3]uint32{cfg.GridDim.X, cfg.GridDim.Y, cfg.GridDim.Z})
+	coop := false
+	for i := range cfg.Attrs {
+		if a := &cfg.Attrs[i]; a.Id == driver.LaunchAttributeCooperative && *a.Value.Cooperative() != 0 {
+			coop = true
+		}
+	}
+	k.cooperative = append(k.cooperative, coop)
 	return k.fail
 }
 
@@ -95,7 +107,7 @@ func TestLaunchUsesRunnerStream(t *testing.T) {
 	k := &recordingKernel{}
 	cfg := Llama32_1BConfig()
 	cfg.GridCTAs = 12
-	g := &LlamaDecodeMegakernelGPU{cfg: cfg, entry: "k", fn: k, stream: s}
+	g := &LlamaDecodeMegakernelGPU{cfg: cfg, entry: "k", fn: k, stream: s, maxGrid: 12}
 	for range 3 {
 		if err := g.launch(context.Background(), nil); err != nil {
 			t.Fatal(err)
@@ -105,8 +117,8 @@ func TestLaunchUsesRunnerStream(t *testing.T) {
 		t.Fatalf("%d launches and %d synchronizes, want 3 each", len(k.streams), s.syncs)
 	}
 	for i, raw := range k.streams {
-		if raw != s.raw || k.grids[i][0] != 12 {
-			t.Errorf("launch %d on stream %#x with grid %v, want stream %#x and 12 CTAs", i, raw, k.grids[i], s.raw)
+		if raw != s.raw || k.grids[i][0] != 12 || !k.cooperative[i] {
+			t.Errorf("launch %d on stream %#x with grid %v, cooperative %v; want stream %#x, 12 CTAs, cooperative", i, raw, k.grids[i], k.cooperative[i], s.raw)
 		}
 	}
 	k.fail = errors.New("launch failed")
@@ -121,6 +133,38 @@ func TestLaunchUsesRunnerStream(t *testing.T) {
 	g = &LlamaDecodeMegakernelGPU{stream: own, ownStream: true}
 	if err := g.Close(); err != nil || !own.closed {
 		t.Errorf("Close: %v, closed its own stream %v; want it closed", err, own.closed)
+	}
+}
+
+// TestLaunchRefusesOversubscribedGrid checks that launch refuses, before
+// the kernel sees it, a grid with more CTAs than can be resident at once,
+// whose grid barrier could never complete.
+func TestLaunchRefusesOversubscribedGrid(t *testing.T) {
+	tests := []struct {
+		grid, maxGrid int
+		ok            bool
+	}{
+		{24, 24, true},
+		{25, 24, false},
+		{48, 24, false},
+		{1, 0, false},
+	}
+	for _, tt := range tests {
+		s := &recordingStream{}
+		k := &recordingKernel{}
+		cfg := Llama32_1BConfig()
+		cfg.GridCTAs = tt.grid
+		g := &LlamaDecodeMegakernelGPU{cfg: cfg, entry: "k", fn: k, stream: s, maxGrid: tt.maxGrid}
+		err := g.launch(context.Background(), nil)
+		if tt.ok {
+			if err != nil || len(k.grids) != 1 {
+				t.Errorf("grid %d of at most %d: %v after %d launches; want one launch", tt.grid, tt.maxGrid, err, len(k.grids))
+			}
+			continue
+		}
+		if !errors.Is(err, ErrInvalidConfig) || len(k.grids) != 0 || s.syncs != 0 {
+			t.Errorf("grid %d of at most %d: %v after %d launches; want ErrInvalidConfig and none", tt.grid, tt.maxGrid, err, len(k.grids))
+		}
 	}
 }
 

@@ -2523,6 +2523,9 @@ type LlamaDecodeMegakernelGPU struct {
 	dCTABestIdx      cudamem.Slice[int32]
 	dBarSlot         cudamem.Slice[uint32] // the 64-bit grid barrier counter, as two words
 	dAbort           cudamem.Slice[uint32] // the abort word, then where it was seen
+
+	// maxGrid is the most CTAs the launch's SMs hold at once.
+	maxGrid int
 }
 
 // NewLlamaDecodeMegakernelGPU compiles and loads the persistent Llama decode
@@ -2540,7 +2543,7 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 	}
 	cfg = cfg.withDefaults()
 	smCount, _ := dev.MultiprocessorCount()
-	cfg, stream, err := decodeSetup(dev, smCount, cfg, opts)
+	cfg, stream, sms, err := decodeSetup(dev, smCount, cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -2579,6 +2582,26 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 		_ = mod.Close()
 		return nil, fmt.Errorf("cudalayer: lookup %s: %w", entry, err)
 	}
+	if stream != nil {
+		// A caller's stream is checked against the SMs the driver
+		// gives it, so a green context's grid cannot claim more.
+		n, err := streamSMs(stream)
+		if err == nil && n < sms {
+			err = fmt.Errorf("%w: decode stream holds %d SMs, not %d", ErrInvalidConfig, n, sms)
+		}
+		if err != nil {
+			_ = mod.Close()
+			return nil, err
+		}
+	}
+	maxGrid, err := residentGrid(dev, fn, cfg.ThreadsPerCTA, sms)
+	if err == nil {
+		err = checkResident(cfg, maxGrid)
+	}
+	if err != nil {
+		_ = mod.Close()
+		return nil, err
+	}
 	ownStream := stream == nil
 	if ownStream {
 		if stream, err = dev.NewStream(); err != nil {
@@ -2595,6 +2618,7 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 		fn:        fn,
 		stream:    stream,
 		ownStream: ownStream,
+		maxGrid:   maxGrid,
 	}
 	ok := false
 	defer func() {
@@ -3230,7 +3254,7 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 	}
 	cfg = cfg.withDefaults()
 	smCount, _ := dev.MultiprocessorCount()
-	cfg, stream, err := decodeSetup(dev, smCount, cfg, opts)
+	cfg, stream, sms, err := decodeSetup(dev, smCount, cfg, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -3273,6 +3297,26 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 		_ = mod.Close()
 		return nil, fmt.Errorf("cudalayer: lookup %s: %w", entry, err)
 	}
+	if stream != nil {
+		// A caller's stream is checked against the SMs the driver
+		// gives it, so a green context's grid cannot claim more.
+		n, err := streamSMs(stream)
+		if err == nil && n < sms {
+			err = fmt.Errorf("%w: decode stream holds %d SMs, not %d", ErrInvalidConfig, n, sms)
+		}
+		if err != nil {
+			_ = mod.Close()
+			return nil, err
+		}
+	}
+	maxGrid, err := residentGrid(dev, fn, cfg.ThreadsPerCTA, sms)
+	if err == nil {
+		err = checkResident(cfg, maxGrid)
+	}
+	if err != nil {
+		_ = mod.Close()
+		return nil, err
+	}
 	ownStream := stream == nil
 	if ownStream {
 		if stream, err = dev.NewStream(); err != nil {
@@ -3289,6 +3333,7 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 		fn:        fn,
 		stream:    stream,
 		ownStream: ownStream,
+		maxGrid:   maxGrid,
 	}
 	ok := false
 	defer func() {
