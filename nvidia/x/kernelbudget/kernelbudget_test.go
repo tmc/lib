@@ -72,6 +72,11 @@ type unit struct {
 	// Check to refuse each of them for that, and nothing else.
 	exceptions map[string]string
 
+	// refusal, if set, is what the compiler says refusing the unit: the
+	// census must record a refusal containing it. The unit is a shipped
+	// configuration that does not compile, held by name until it does.
+	refusal string
+
 	// findings are the functions the test refuses for any other reason,
 	// keyed and checked as exceptions are: a static shared memory limit
 	// exceeded, a launch that requests other than the kernel declares, a
@@ -314,7 +319,7 @@ func TestKernelBudgets(t *testing.T) {
 // refusals the unit's exceptions and findings expect.
 func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string {
 	t.Helper()
-	src, err := u.text()
+	src, err := u.source()
 	if err != nil {
 		t.Fatalf("source: %v", err)
 	}
@@ -325,6 +330,10 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 		t.Fatalf("source sha256 %s, census %s; %s", sha256Hex([]byte(src)), r.Source, rerecord)
 	case !slices.Equal(r.Flags, u.flags):
 		t.Fatalf("flags %q, census %q; %s", u.flags, r.Flags, rerecord)
+	case u.refusal != "" && !strings.Contains(r.Error, u.refusal):
+		t.Fatalf("census records no refusal containing %q; got %q", u.refusal, r.Error)
+	case u.refusal != "":
+		return []string{fmt.Sprintf("%s/%s: nvcc refuses it: %s", u.name, arch, u.refusal)}
 	case r.Error != "":
 		t.Fatalf("nvcc refused the unit:\n%s", r.Error)
 	}
@@ -435,16 +444,6 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 	stale(u.exceptions, "exception", stackOrSpillRE.MatchString)
 	stale(u.findings, "finding", func(e string) bool { return !stackOrSpillRE.MatchString(e) })
 	return refused
-}
-
-// text returns u's source, ending in a newline as cudacompilecheck
-// compiles it.
-func (u unit) text() (string, error) {
-	s, err := u.source()
-	if err == nil && !strings.HasSuffix(s, "\n") {
-		s += "\n"
-	}
-	return s, err
 }
 
 var (
@@ -586,7 +585,7 @@ type compiled struct {
 // compileUnit compiles u for arch with tc.
 func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	c := compiled{record: record{Unit: u.name, Arch: arch, Flags: u.flags}}
-	src, err := u.text()
+	src, err := u.source()
 	if err != nil {
 		c.Error = "source: " + err.Error()
 		return c
@@ -604,7 +603,7 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
 	res, err := tc.Compile(context.Background(), tu)
 	if err != nil {
-		c.Error = err.Error()
+		c.Error = refusal(err)
 		return c
 	}
 	if res.Source != c.Source {
@@ -620,6 +619,21 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	c.sass = res.SASS
 	return c
 }
+
+// refusal returns the error lines of a failed compilation, without the
+// temporary directory it ran in, so that the census stays the same from
+// run to run.
+func refusal(err error) string {
+	var lines []string
+	for i, line := range strings.Split(err.Error(), "\n") {
+		if i == 0 || strings.Contains(line, "error") {
+			lines = append(lines, tempDirRE.ReplaceAllString(strings.TrimSpace(line), ""))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+var tempDirRE = regexp.MustCompile(`/tmp/cudacompilecheck\d+/`)
 
 // ptxasReport returns the lines of nvcc's output that are ptxas's report.
 func ptxasReport(out []byte) []string {

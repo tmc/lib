@@ -41,6 +41,10 @@ const (
 const pdFabricPrelude = `#ifndef EG_PD_FABRIC_HELPERS
 #define EG_PD_FABRIC_HELPERS
 
+#ifndef __CUDACC_RTC__
+#include <cstring> // std::memcpy
+#endif
+
 // eg_fabric_peer_ptr maps a symmetric memory base pointer to target rank's
 // address space across the 72-GPU NVLink 5 fabric.
 template <typename T>

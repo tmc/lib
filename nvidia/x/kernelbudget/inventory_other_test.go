@@ -122,8 +122,8 @@ func tcgen05Units() []unit {
 	// kernel on sm_100a and sm_103a: 355392 bytes of static shared memory,
 	// 232448 max. The units use the configuration
 	// tcgen05/native_test.go TestTCGen05NativeQualification builds, which
-	// assembles; the refusal is a finding for the emitter, not recorded
-	// here.
+	// assembles; the model's configuration is recorded as refused by the
+	// llama8b units.
 	paged := func(name, target string) tcgen05.TCGen05PagedAttention {
 		return tcgen05.TCGen05PagedAttention{
 			Name: name, NumQHeads: 4, NumKVHeads: 2, HeadDim: 16,
@@ -198,7 +198,7 @@ func tcgen05Units() []unit {
 			flags:    tcgen05Flags,
 			source:   tcgen05WithPrelude(c2.CUDA),
 			kernels:  []kernel{{entry: "_Z27llama_tcgen05_cluster2_gemmPKfS0_Pf", block: tcgen05GridThreads(c2.Grid()), launcher: cluster2}},
-			findings: map[string]string{"sm_100a _Z27llama_tcgen05_cluster2_gemmPKfS0_Pf": "49176 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+			findings: map[string]string{"sm_100a _Z27llama_tcgen05_cluster2_gemmPKfS0_Pf": "49176 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
 		},
 		{
 			name:    "tcgen05/block_scaled_gemm",
@@ -213,7 +213,7 @@ func tcgen05Units() []unit {
 			flags:    tcgen05Flags,
 			source:   tcgen05WithPrelude(fa.CUDA),
 			kernels:  []kernel{{entry: "_Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf", block: tcgen05GridThreads(fa.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_100a _Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf": "65576 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+			findings: map[string]string{"sm_100a _Z29llama_tcgen05_tmem_flash_attnPKfS0_S0_Pf": "65576 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
 		},
 		{
 			name:       "tcgen05/clc_tile_gemm",
@@ -222,6 +222,23 @@ func tcgen05Units() []unit {
 			source:     clc.Source,
 			kernels:    []kernel{{entry: "_Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt", block: 128, launcher: "nvidia/x/tcgen05/clc.go CLCPersistentTileGEMM.Launcher"}},
 			exceptions: map[string]string{"sm_100a _Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt": "1024 B stack frame; known, not fixed in this lane"},
+		},
+		{
+			// The configuration egraph/model/lower_all.go builds for
+			// Llama-3.1-8B (emitSpecializedKernelsForTarget): it asks
+			// for more static shared memory than the target has.
+			name:    "tcgen05/paged_attention_llama8b_sm100",
+			archs:   []string{sm100a},
+			flags:   tcgen05Flags,
+			source:  text(llama8BPaged("sm100_tcgen05_paged_attention", "sm_100a").Source()),
+			refusal: "uses too much shared data (0x56c40 bytes, 0x38c00 max)",
+		},
+		{
+			name:    "tcgen05/paged_attention_llama8b_sm103",
+			archs:   []string{sm103a},
+			flags:   tcgen05Flags,
+			source:  text(llama8BPaged("sm103_tcgen05_paged_attention", "sm_103a").Source()),
+			refusal: "uses too much shared data (0x56c40 bytes, 0x38c00 max)",
 		},
 		{
 			name:    "tcgen05/paged_attention_sm100",
@@ -257,7 +274,7 @@ func tcgen05Units() []unit {
 			flags:    tcgen05Flags,
 			source:   sp100.CUDAFile,
 			kernels:  []kernel{{entry: "_Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp100.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_100a _Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf": "200744 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+			findings: map[string]string{"sm_100a _Z25sm100_tcgen05_sparse_gemmPKfPKjS0_Pf": "200744 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
 		},
 		{
 			name:     "tcgen05/sparse_gemm_sm103",
@@ -265,7 +282,7 @@ func tcgen05Units() []unit {
 			flags:    tcgen05Flags,
 			source:   sp103.CUDAFile,
 			kernels:  []kernel{{entry: "_Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf", block: tcgen05GridThreads(sp103.Grid()), launcher: harness}},
-			findings: map[string]string{"sm_103a _Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf": "100392 B static smem, above the 48 KiB static limit: ptxas accepts it, the launch fails; move it to dynamic smem"},
+			findings: map[string]string{"sm_103a _Z25sm103_tcgen05_sparse_gemmPKfPKjS0_Pf": "100392 B static smem, static smem above 48 KiB: ptxas builds the cubin, but the CUDA guide requires dynamic smem above 48 KiB and EG_TCGEN05_SHARED is always a static __shared__ array, launched with no dynamic smem"},
 		},
 		{
 			name:    "tcgen05/scale_vec_4x",
@@ -559,12 +576,10 @@ func nvl72Units() []unit {
 			},
 		},
 		{
-			name:  "nvl72/kv_page_transfer",
-			archs: allArchs,
-			flags: std17,
-			// nvcc refuses the emitted text alone: it calls std::memcpy
-			// without including <cstring>.
-			source: text("#include <cstring>\n" + nvl72PD.Source()),
+			name:   "nvl72/kv_page_transfer",
+			archs:  allArchs,
+			flags:  std17,
+			source: text(nvl72PD.Source()),
 			kernels: []kernel{
 				{entry: "_Z22nvl72_kv_page_transferiPKhPKiS2_PhPjS3_", block: nvl72PD.Block()[0], launcher: "nvidia/x/nvl72/pd_disagg.go NVL72KVPageTransfer.Launcher"},
 			},
@@ -890,4 +905,15 @@ var miscSites = map[string]site{
 	"nvidia/x/puffernet/net.go":                          {n: 1, units: []string{"puffernet/step"}},
 	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "emulator/host-only: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/rankgroup/allreduce.go":                    {n: 4, units: []string{"rankgroup/allreduce"}},
+}
+
+// llama8BPaged is the paged attention egraph/model/lower_all.go builds
+// for Llama-3.1-8B: 32 query heads, 8 KV heads, head dimension 128, pages
+// of 16, sequence length min(opts.SeqLen, 64), NVFP4 KV.
+func llama8BPaged(name, target string) tcgen05.TCGen05PagedAttention {
+	return tcgen05.TCGen05PagedAttention{
+		Name: name, NumQHeads: 32, NumKVHeads: 8, HeadDim: 128,
+		PageSize: 16, SeqLen: 64, Target: target, CTAGroup: 1, PingPong: true,
+		KVFormat: tcgen05.WeightNVFP4,
+	}
 }
