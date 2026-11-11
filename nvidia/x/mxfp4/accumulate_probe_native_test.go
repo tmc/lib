@@ -309,3 +309,21 @@ func TestAccConfirmNative(t *testing.T) {
 		t.Errorf("confirmation matches %v, want exactly one", matches)
 	}
 }
+
+// TestAccRound3Native runs the round-3 probes and requires exactly one of
+// accRound3Models to match.
+func TestAccRound3Native(t *testing.T) {
+	probes := accRound3Probes()
+	_, mma, tree := runAccProbes(t, probes)
+	preds := accRound3Predictions()
+	measured := map[string]float32{}
+	for i, p := range probes {
+		measured[p.Name] = mma[i]
+		t.Logf("%-22s mma %-16.10g exact %-22s tree %.10g", p.Name, mma[i], preds[i].Exact, tree[i])
+	}
+	matches := accRound3Match(measured, preds)
+	t.Logf("round-3 models consistent with every probe: %v", matches)
+	if len(matches) != 1 {
+		t.Errorf("round 3 matches %v, want exactly one", matches)
+	}
+}

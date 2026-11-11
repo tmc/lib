@@ -1,0 +1,8 @@
+{"arch": "sm_121a", "results": [
+{"probe": "lone-2^-20", "mma": 9.536743164e-07},
+{"probe": "lone-2^-19", "mma": 1.907348633e-06},
+{"probe": "big36-cancel-2^-19", "mma": 1.907348633e-06},
+{"probe": "c36-cancel-2^-19", "mma": 0},
+{"probe": "big36-cancel-2^-18", "mma": 3.814697266e-06},
+{"probe": "c36-cancel-2^-18", "mma": 0}
+]}

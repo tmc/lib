@@ -155,7 +155,14 @@ func TestAccConfirmPredictions(t *testing.T) {
 
 func readAccMeasured(t *testing.T) map[string]float32 {
 	t.Helper()
-	bs, err := os.ReadFile(accMeasuredFile)
+	return readAccMeasuredFile(t, accMeasuredFile)
+}
+
+// readAccMeasuredFile returns the MMA result of each probe in a measured
+// results file.
+func readAccMeasuredFile(t *testing.T, name string) map[string]float32 {
+	t.Helper()
+	bs, err := os.ReadFile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
