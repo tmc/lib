@@ -155,7 +155,7 @@ func TestReductionBytecodeFloatConversion(t *testing.T) {
 		{"missing mode", f32, f64, ""},
 		{"extra attribute", f32, f64, "{rounding_mode = nearest_even, flush_to_zero}"},
 		{"identity", f32, f32, "{rounding_mode = nearest_even}"},
-		{"half", f32, NewTile([]int64{4}, Float16), "{rounding_mode = nearest_even}"},
+		{"tf32", f32, NewTile([]int64{4}, TFloat32), "{rounding_mode = nearest_even}"},
 		{"integer", f32, NewTile([]int64{4}, Int32), "{rounding_mode = nearest_even}"},
 		{"shape", f32, NewTile([]int64{2}, Float64), "{rounding_mode = nearest_even}"},
 	} {

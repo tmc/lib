@@ -31,12 +31,18 @@ func astOpSpec(name string) (opSpec, bool) {
 func checkMemoryPointer(t *TileType) error {
 	p, ok := t.ElementType.(*PointerType)
 	if !ok || p == nil || (len(t.Shape) != 0 && !encodableWidth(t.Shape)) || p.Attr != "" {
-		return astUnsupported("memory pointer must be scalar or bounded rank-one tile<ptr<f32>> without classification")
+		return astUnsupported("memory pointer must be a scalar or bounded rank-one tile of pointers without classification")
 	}
-	if pointee, ok := p.Pointee.(PrimitiveType); !ok || pointee != Float32 {
-		return astUnsupported("memory pointer pointee must be canonical f32")
+	if pointee, ok := p.Pointee.(PrimitiveType); !ok || !memoryElement(pointee.kind) || pointee.name != pointee.kind.String() {
+		return astUnsupported("memory pointer pointee must be a canonical integer or f16, bf16, f32 or f64")
 	}
 	return nil
+}
+
+// pointeeKind returns the kind of the element that the pointers of a
+// tile accepted by checkMemoryPointer point to.
+func pointeeKind(pointer *TileType) TypeKind {
+	return pointer.ElementType.(*PointerType).Pointee.Kind()
 }
 
 // Decode the precise absent-ptr_attr 13.4 subset. The general structural
@@ -104,9 +110,9 @@ func scalarMemoryType(t Type, kind TypeKind) bool {
 }
 
 func memoryFlags(name string, operands []Type) (uint64, error) {
-	required, groups := 1, []TypeKind{KindInt1, KindFloat32, KindToken}
+	required := 1
 	if name == "cuda_tile.store_ptr_tko" {
-		required, groups = 2, []TypeKind{KindInt1, KindToken}
+		required = 2
 	}
 	if len(operands) < required {
 		return 0, astUnsupported("memory operand arity")
@@ -118,7 +124,15 @@ func memoryFlags(name string, operands []Type) (uint64, error) {
 	if err := checkMemoryPointer(pointer); err != nil {
 		return 0, err
 	}
-	if required == 2 && !matchingMemoryType(operands[1], pointer, KindFloat32) {
+	// The optional groups of a load are a mask, a padding value of the
+	// loaded element type and a token; a store has no padding value. An
+	// i1 operand of a load through pointers to i1 is taken as the mask.
+	elem := pointeeKind(pointer)
+	groups := []TypeKind{KindInt1, elem, KindToken}
+	if required == 2 {
+		groups = []TypeKind{KindInt1, KindToken}
+	}
+	if required == 2 && !matchingMemoryType(operands[1], pointer, elem) {
 		return 0, astUnsupported("store value shape/type mismatch")
 	}
 	var flags uint64
@@ -208,8 +222,8 @@ func checkMemoryOperands(name string, result Type, operands []Type) error {
 		return nil
 	}
 	tuple, ok := result.(*FunctionType)
-	if !ok || tuple == nil || len(tuple.Results) != 2 || !matchingMemoryType(tuple.Results[0], operands[0].(*TileType), KindFloat32) || !astTokenType(tuple.Results[1]) {
-		return astUnsupported("load results must be same-shape tile<f32>, token")
+	if !ok || tuple == nil || len(tuple.Results) != 2 || !matchingMemoryType(tuple.Results[0], operands[0].(*TileType), pointeeKind(operands[0].(*TileType))) || !astTokenType(tuple.Results[1]) {
+		return astUnsupported("load results must be a tile of the pointee type and shape, and a token")
 	}
 	return nil
 }

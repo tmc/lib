@@ -71,8 +71,8 @@ func TestASTRsqrtRejectsMalformed(t *testing.T) {
 		{"extra operand", func(m *tileir.Module) { m.Functions[0].Operations[0].Operands = []string{"%x", "%x"} }},
 		{"ftz payload", func(m *tileir.Module) { m.Functions[0].Operations[0].Attributes = "{flush_to_zero = false}" }},
 		{"unknown rounding", func(m *tileir.Module) { m.Functions[0].Operations[0].Attributes = "{rounding_mode = nearest_even}" }},
-		{"f64 outside subset", func(m *tileir.Module) {
-			typ := tileir.NewTile([]int64{16}, tileir.Float64)
+		{"tf32 outside subset", func(m *tileir.Module) {
+			typ := tileir.NewTile([]int64{16}, tileir.TFloat32)
 			m.Functions[0].Params[0].TypeVal = typ
 			m.Functions[0].Operations[0].TypeVal = typ
 			m.Functions[0].Returns = []string{typ.String()}

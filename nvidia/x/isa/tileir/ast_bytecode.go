@@ -19,19 +19,21 @@ var astBodyOps = map[string]bool{
 	"constant": true, "make_token": true, "join_tokens": true, "return": true,
 	"absf": true, "absi": true, "negf": true, "negi": true,
 	"addf": true, "subf": true, "mulf": true, "divf": true,
-	"addi": true, "subi": true, "muli": true,
+	"addi": true, "subi": true, "muli": true, "divi": true,
 	"maxf": true, "minf": true, "maxi": true, "mini": true,
 	"andi": true, "ori": true, "xori": true,
 	"cmpf": true, "cmpi": true, "select": true, "mmaf": true,
 	"load_ptr_tko": true, "store_ptr_tko": true,
 	"get_tile_block_id": true, "iota": true, "reshape": true,
 	"broadcast": true, "exti": true, "offset": true, "ftof": true, "exp": true, "rsqrt": true,
+	"trunci": true, "itof": true, "ftoi": true, "bitcast": true,
 }
 
 // Values and ordering come from NVIDIA/cuda-tile AttrDefs.td at 7e8e2e68.
 // Unit attributes have no payload: their presence is the flags bit itself.
 var astEnums = map[string][]string{
 	"rounding_mode":             {"nearest_even", "zero", "negative_inf", "positive_inf", "approx", "full", "nearest_int_to_zero", "nearest_away"},
+	"rounding":                  {"nearest_even", "zero", "negative_inf", "positive_inf", "approx", "full", "nearest_int_to_zero", "nearest_away"},
 	"overflow":                  {"none", "no_signed_wrap", "no_unsigned_wrap", "no_wrap"},
 	"signedness":                {"unsigned", "signed"},
 	"comparison_predicate":      {"equal", "not_equal", "less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"},
@@ -403,8 +405,8 @@ func checkASTOperands(name string, result Type, operands, returns []Type) error 
 	if name == "load_ptr_tko" || name == "store_ptr_tko" {
 		return checkMemoryOperands(name, result, operands)
 	}
-	if name == "ftof" {
-		return checkFloatConversion(result, operands)
+	if conversionOp(name) {
+		return checkConversion(name, result, operands)
 	}
 	if name == "return" {
 		if len(operands) != len(returns) {
@@ -439,16 +441,17 @@ func checkASTOperands(name string, result Type, operands, returns []Type) error 
 		return nil
 	}
 	// Ops.td:1844-1880 at NVIDIA/cuda-tile 7e8e2e68 permits full exp
-	// for f32 and f64. Approximate exp is deliberately outside this codec.
-	if name == "exp" && (len(operands) != 1 ||
-		(tile.ElementType.Kind() != KindFloat32 && tile.ElementType.Kind() != KindFloat64)) {
-		return astUnsupported("exp requires one f32 or f64 tile operand")
+	// for the base floating-point types, emulating f16 and bf16 in f32.
+	// Approximate exp is deliberately outside this codec.
+	if name == "exp" && (len(operands) != 1 || !baseFloat(tile.ElementType.Kind())) {
+		return astUnsupported("exp requires one f16, bf16, f32 or f64 tile operand")
 	}
-	// The pinned Ops.td RsqrtOp schema has one same-type floating operand,
-	// one result, optional flush_to_zero and no regions (opcode 0x5D).
-	// Admit f32 only here; broader vendor types need separate qualification.
-	if name == "rsqrt" && (len(operands) != 1 || tile.ElementType.Kind() != KindFloat32) {
-		return astUnsupported("rsqrt requires one f32 tile operand")
+	// The pinned Ops.td RsqrtOp schema (5522-5546) has one same-type base
+	// floating-point operand, one result, optional flush_to_zero and no
+	// regions (opcode 0x5D). Only the f32 form has been compared with
+	// vendor output.
+	if name == "rsqrt" && (len(operands) != 1 || !baseFloat(tile.ElementType.Kind())) {
+		return astUnsupported("rsqrt requires one f16, bf16, f32 or f64 tile operand")
 	}
 
 	if name == "mmaf" {
@@ -516,26 +519,6 @@ func checkASTOperands(name string, result Type, operands, returns []Type) error 
 		if !source.ElementType.IsInt() {
 			return astUnsupported("integer operation has floating type")
 		}
-	}
-	return nil
-}
-
-// checkFloatConversion admits only same-shape FP32 to FP64 and FP64 to FP32
-// conversions. Ops.td:2198-2240 and CudaTile.cpp:2952-3010 also permit
-// other float types and rounding modes; this subset pins nearest_even,
-// valid for both directions there (strict widening and the f64 to f32 row).
-func checkFloatConversion(result Type, operands []Type) error {
-	to, ok := result.(*TileType)
-	if !ok || to == nil || len(operands) != 1 {
-		return astUnsupported("ftof needs one tile operand")
-	}
-	from, ok := operands[0].(*TileType)
-	if !ok || from == nil || !sameASTShape(from, to) {
-		return astUnsupported("ftof changes shape")
-	}
-	a, b := from.ElementType.Kind(), to.ElementType.Kind()
-	if !(a == KindFloat32 && b == KindFloat64 || a == KindFloat64 && b == KindFloat32) {
-		return astUnsupported("ftof supports only f32 and f64 conversion")
 	}
 	return nil
 }
@@ -1048,13 +1031,8 @@ func (d *astDecoder) op() (*Operation, error) {
 	if len(attrs) != 0 {
 		op.Attributes = "{" + strings.Join(attrs, ", ") + "}"
 	}
-	// astModule decodes every body it encodes, so this is the single
-	// rounding check for both directions.
-	if short == "ftof" && op.Attributes != "{rounding_mode = nearest_even}" {
-		return nil, astUnsupported("ftof requires rounding_mode = nearest_even")
-	}
-	if short == "exp" && op.Attributes != "{rounding_mode = full}" {
-		return nil, astUnsupported("exp requires rounding_mode = full")
+	if err := checkAttributes(short, op.Attributes); err != nil {
+		return nil, err
 	}
 	count := uint64(len(spec.Operands))
 	if memoryOp(name) {

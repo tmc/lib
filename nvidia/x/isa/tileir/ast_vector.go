@@ -35,7 +35,7 @@ func checkVectorOperands(name string, result Type, operands []Type) (bool, error
 			return true, astUnsupported("vector iota requires rank-one tile<i64>")
 		}
 		return true, nil
-	case "reshape", "broadcast", "exti", "offset":
+	case "reshape", "broadcast", "offset":
 	default:
 		return false, nil
 	}
@@ -68,10 +68,6 @@ func checkVectorOperands(name string, result Type, operands []Type) (bool, error
 			if dim != to.Shape[i] && dim != 1 {
 				return true, astUnsupported("broadcast incompatible dimensions")
 			}
-		}
-	case "exti":
-		if len(operands) != 1 || !sameASTShape(from, to) || from.ElementType.Kind() != KindInt32 || to.ElementType.Kind() != KindInt64 {
-			return true, astUnsupported("vector extension must be i32 to i64 with equal shape")
 		}
 	case "offset":
 		if len(operands) != 2 || !typeEqual(from, to) {
