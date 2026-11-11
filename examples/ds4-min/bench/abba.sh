@@ -8,7 +8,7 @@
 set -eu
 
 if [[ ${DS4_ABBA_LOCKED:-} != 1 ]]; then
-  : "${GPU_LOCK:=/home/tmc/ml-explore/bin/gpu-lock}"
+  : "${GPU_LOCK:=$(command -v gpu-lock || echo "$HOME/ml-explore/bin/gpu-lock")}"
   exec "$GPU_LOCK" env DS4_ABBA_LOCKED=1 "$0" "$@"
 fi
 
