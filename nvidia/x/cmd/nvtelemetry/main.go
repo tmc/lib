@@ -521,8 +521,16 @@ func runSummary(args []string, stdout, stderr io.Writer) error {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "DEVICE\tMETRIC\tMEAN (TIME-WT)\tARITH-MEAN\tMIN\tMAX\tCOVERAGE\tUNIT")
 	for _, s := range summaries {
-		fmt.Fprintf(w, "%s\t%s\t%.2f\t%.2f\t%.2f\t%.2f\t%.1f%%\t%s\n",
-			shortUUID(s.DeviceUUID), s.MetricName, s.TimeWeightedMean, s.ArithmeticMean,
+		mean, arith := fmt.Sprintf("%.2f", s.TimeWeightedMean), fmt.Sprintf("%.2f", s.ArithmeticMean)
+		if s.Aggregation == nvtelemetry.AggregationDelta {
+			// Counters are never averaged; show the window delta.
+			mean, arith = fmt.Sprintf("delta %d", s.Delta), "-"
+			if s.DeltaReason != "" {
+				mean = "delta " + s.DeltaReason
+			}
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%.2f\t%.2f\t%.1f%%\t%s\n",
+			shortUUID(s.DeviceUUID), s.MetricName, mean, arith,
 			s.Min, s.Max, s.CoverageRatio*100, s.Unit)
 	}
 	w.Flush()

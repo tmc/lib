@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,9 @@ func TestCLI_RecordReplaySummaryWorkflow(t *testing.T) {
 	}
 	if !strings.Contains(summaryOut, "total_energy_millijoules") && !strings.Contains(summaryOut, "Energy Summary:") {
 		t.Fatalf("summary output missing energy summary: %s", summaryOut)
+	}
+	if !regexp.MustCompile(`(?m)^\S+\s+total_energy_millijoules\s+delta (\d+|[a-z_]+)\s+-\s`).MatchString(summaryOut) {
+		t.Fatalf("summary averaged the energy counter instead of showing its delta: %s", summaryOut)
 	}
 
 	// 4. Summary JSON
