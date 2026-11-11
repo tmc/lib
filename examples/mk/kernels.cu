@@ -85,6 +85,11 @@ __device__ __forceinline__ float warp_reduce_sum(float val) {
     return val;
 }
 
+// cta_reduce_sum_128 sums val across a 128-thread CTA, using smem_red[0:4].
+// Only thread 0 receives the total: warp_reduce_sum shifts down, so the
+// other lanes of warp 0 hold partial sums and warps 1-3 return 0. Every
+// thread of the CTA must call it, and a second call must be separated from
+// the first's reads of smem_red by __syncthreads.
 __device__ __forceinline__ float cta_reduce_sum_128(float val, float* smem_red) {
     int lane = threadIdx.x & 31;
     int warp = threadIdx.x >> 5;
