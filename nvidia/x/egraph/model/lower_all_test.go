@@ -8,6 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
+	"github.com/tmc/lib/nvidia/x/tcgen05"
 )
 
 func TestCompileProductionModelAllTargets(t *testing.T) {
@@ -431,6 +432,41 @@ func TestMathTelemetryDoesNotAuthorizeSparseWeights(t *testing.T) {
 			got := strings.Contains(plan.SpecializedKernels["gemm"], "tcgen05.mma.sp.")
 			if got != allow {
 				t.Errorf("sparse GEMM = %v, explicit permission = %v", got, allow)
+			}
+		})
+	}
+}
+
+func TestTCGen05PagedAttentionFits(t *testing.T) {
+	llama8B := ArchConfig{NumAttentionHeads: 32, NumKeyValueHeads: 8, HeadDim: 128}
+	small := ArchConfig{NumAttentionHeads: 8, NumKeyValueHeads: 2, HeadDim: 64}
+	wide := ArchConfig{NumAttentionHeads: 64, NumKeyValueHeads: 64, HeadDim: 128}
+	tests := []struct {
+		name         string
+		cfg          ArchConfig
+		target       string
+		wantPingPong bool
+		wantErr      bool
+	}{
+		{"small sm_100a", small, "sm_100a", true, false},
+		{"llama8b sm_100a", llama8B, "sm_100a", false, false},
+		{"llama8b sm_103a", llama8B, "sm_103a", false, false},
+		{"64 kv heads", wide, "sm_100a", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pa, err := tcgen05PagedAttention(tt.cfg, "pa", tt.target, 64, tcgen05.WeightNVFP4)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("tcgen05PagedAttention = %d bytes, want error", pa.SharedBytes())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pa.PingPong != tt.wantPingPong {
+				t.Errorf("PingPong = %v, want %v (%d bytes)", pa.PingPong, tt.wantPingPong, pa.SharedBytes())
 			}
 		})
 	}

@@ -1,6 +1,7 @@
 package kernelbudget
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cuptipmsampling/dutycycle"
+	"github.com/tmc/lib/nvidia/x/egraph/model"
 	"github.com/tmc/lib/nvidia/x/moonep"
 	"github.com/tmc/lib/nvidia/x/mxfp4"
 	"github.com/tmc/lib/nvidia/x/nvl72"
@@ -42,6 +44,13 @@ var otherSites = func() map[string]site {
 //
 // The emitters bake Target into the source, so each unit is one target,
 // except scale_vec_4x, whose source has none.
+
+// tcgen05Llama8B is Llama-3.1-8B with NVFP4 weights and FP8 KV, as
+// model.CompileProductionModel lowers it.
+var tcgen05Llama8B = model.ArchConfig{
+	HiddenSize: 4096, IntermediateSize: 14336, NumHiddenLayers: 32, NumAttentionHeads: 32, NumKeyValueHeads: 8, HeadDim: 128,
+	RMSNormEps: 1e-5, WeightDType: cudadtype.E2M1, KVDType: cudadtype.E4M3,
+}
 
 const (
 	tcgen05Hidden = 4096
@@ -118,17 +127,28 @@ func tcgen05Units() []unit {
 
 	// egraph/model/lower_all.go emitSpecializedKernelsForTarget builds
 	// the paged attention from the model (Llama-3.1-8B: 32 Q heads, 8 KV
-	// heads, head dim 128, page 16, NVFP4 KV), and ptxas refuses that
-	// kernel on sm_100a and sm_103a: 355392 bytes of static shared memory,
-	// 232448 max. The units use the configuration
-	// tcgen05/native_test.go TestTCGen05NativeQualification builds, which
-	// assembles; the model's configuration is recorded as refused by the
-	// llama8b units.
+	// heads, head dim 128, page 16, NVFP4 KV). Two ping-pong stages of
+	// fp32 K and V for 8 KV heads need 256 KiB, above the 227 KiB opt-in
+	// limit, so the lowering takes one stage. The units compile what
+	// CompileProductionModel emits, which must be this configuration.
 	paged := func(name, target string) tcgen05.TCGen05PagedAttention {
 		return tcgen05.TCGen05PagedAttention{
-			Name: name, NumQHeads: 4, NumKVHeads: 2, HeadDim: 16,
-			PageSize: 8, MaxPages: 4, SeqLen: 12, Target: target, CTAGroup: 1, PingPong: true,
+			Name: name, NumQHeads: tcgen05QHeads, NumKVHeads: 8, HeadDim: 128,
+			PageSize: 16, SeqLen: tcgen05SeqLen, Target: target, CTAGroup: 1,
 			KVFormat: tcgen05.WeightNVFP4,
+		}
+	}
+	shipped := func(pa tcgen05.TCGen05PagedAttention) func() (string, error) {
+		return func() (string, error) {
+			plan, err := model.CompileProductionModel(tcgen05Llama8B, model.ProductionCompileOptions{Target: pa.Target})
+			if err != nil {
+				return "", err
+			}
+			src := plan.SpecializedKernels["attention"]
+			if src != pa.Source() {
+				return "", fmt.Errorf("%s: CompileProductionModel emits another paged attention than the unit names", pa.Target)
+			}
+			return src, nil
 		}
 	}
 	// egraph/model/lower_all.go emitSpecializedKernelsForTarget.
@@ -224,35 +244,18 @@ func tcgen05Units() []unit {
 			exceptions: map[string]exception{"sm_100a _Z19llama_clc_tile_gemmiPKtPKhS2_PKfPt": {frame: 1024, why: "known, not fixed in this lane"}},
 		},
 		{
-			// The configuration egraph/model/lower_all.go builds for
-			// Llama-3.1-8B (emitSpecializedKernelsForTarget): it asks
-			// for more static shared memory than the target has.
-			name:    "tcgen05/paged_attention_llama8b_sm100",
-			archs:   []string{sm100a},
-			flags:   tcgen05Flags,
-			source:  text(llama8BPaged("sm100_tcgen05_paged_attention", "sm_100a").Source()),
-			refusal: "uses too much shared data (0x56c40 bytes, 0x38c00 max)",
-		},
-		{
-			name:    "tcgen05/paged_attention_llama8b_sm103",
-			archs:   []string{sm103a},
-			flags:   tcgen05Flags,
-			source:  text(llama8BPaged("sm103_tcgen05_paged_attention", "sm_103a").Source()),
-			refusal: "uses too much shared data (0x56c40 bytes, 0x38c00 max)",
-		},
-		{
 			name:    "tcgen05/paged_attention_sm100",
 			archs:   []string{sm100a},
 			flags:   tcgen05Flags,
-			source:  text(pa100.Source()),
-			kernels: []kernel{{entry: "_Z29sm100_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa100.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
+			source:  shipped(pa100),
+			kernels: []kernel{{entry: "_Z29sm100_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa100.Block()), smem: tcgen05LauncherSmem(text(pa100.Launcher())), declared: pa100.SharedBytes(), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
 		},
 		{
 			name:    "tcgen05/paged_attention_sm103",
 			archs:   []string{sm103a},
 			flags:   tcgen05Flags,
-			source:  text(pa103.Source()),
-			kernels: []kernel{{entry: "_Z29sm103_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa103.Block()), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
+			source:  shipped(pa103),
+			kernels: []kernel{{entry: "_Z29sm103_tcgen05_paged_attentionPKfS0_S0_PKiPf", block: tcgen05Threads(pa103.Block()), smem: tcgen05LauncherSmem(text(pa103.Launcher())), declared: pa103.SharedBytes(), launcher: "nvidia/x/tcgen05/attention.go TCGen05PagedAttention.Launcher"}},
 		},
 		{
 			name:    "tcgen05/mla_paged_attention_sm100",
@@ -895,15 +898,4 @@ var miscSites = map[string]site{
 	"nvidia/x/puffernet/net.go":                          {n: 1, units: []string{"puffernet/step"}},
 	"nvidia/x/rackemu/fanout.cu":                         {n: 1, skip: "host-only: emulator: run by cudahostemu.RunMultiRank (rackemu/fanout.go); rackemu never compiles it for a device"},
 	"nvidia/x/rankgroup/allreduce.go":                    {n: 4, units: []string{"rankgroup/allreduce"}},
-}
-
-// llama8BPaged is the paged attention egraph/model/lower_all.go builds
-// for Llama-3.1-8B: 32 query heads, 8 KV heads, head dimension 128, pages
-// of 16, sequence length min(opts.SeqLen, 64), NVFP4 KV.
-func llama8BPaged(name, target string) tcgen05.TCGen05PagedAttention {
-	return tcgen05.TCGen05PagedAttention{
-		Name: name, NumQHeads: 32, NumKVHeads: 8, HeadDim: 128,
-		PageSize: 16, SeqLen: 64, Target: target, CTAGroup: 1, PingPong: true,
-		KVFormat: tcgen05.WeightNVFP4,
-	}
 }

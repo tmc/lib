@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudatmem"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/discover"
@@ -436,6 +437,38 @@ func verifyTargetTraces(target string, traces [][]cudatmem.TraceEvent) error {
 	return nil
 }
 
+// tcgen05PagedAttention returns the paged attention cfg lowers to on a
+// tcgen05 target: ping-pong over two K/V stages when its shared memory
+// fits the target's opt-in limit, one stage when only that fits, and an
+// error when neither does. The fp32 K/V stages hold every KV head of a
+// page, so for Llama-3.1-8B (8 KV heads, head dim 128) the two stages
+// alone are 256 KiB.
+func tcgen05PagedAttention(cfg ArchConfig, name, target string, seqLen int, kv tcgen05.WeightFormat) (tcgen05.TCGen05PagedAttention, error) {
+	dev, err := cudaoccupancy.LookupDevice(target)
+	if err != nil {
+		return tcgen05.TCGen05PagedAttention{}, fmt.Errorf("paged attention %s: %w", name, err)
+	}
+	pa := tcgen05.TCGen05PagedAttention{
+		Name:       name,
+		NumQHeads:  cfg.NumAttentionHeads,
+		NumKVHeads: cfg.NumKeyValueHeads,
+		HeadDim:    max(64, (cfg.HeadDim/16)*16),
+		PageSize:   16,
+		SeqLen:     seqLen,
+		Target:     target,
+		CTAGroup:   1,
+		PingPong:   true,
+		KVFormat:   kv,
+	}
+	if pa.SharedBytes() > dev.MaxSharedMemoryOptin {
+		pa.PingPong = false
+	}
+	if n := pa.SharedBytes(); n > dev.MaxSharedMemoryOptin {
+		return tcgen05.TCGen05PagedAttention{}, fmt.Errorf("paged attention %s: %d bytes of shared memory, above the %d-byte opt-in limit of %s", name, n, dev.MaxSharedMemoryOptin, target)
+	}
+	return pa, nil
+}
+
 func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptions, rec autotune.Recommendation) (map[string]string, [][]cudatmem.TraceEvent, error) {
 	kernels := make(map[string]string, 8)
 	var traces [][]cudatmem.TraceEvent
@@ -516,17 +549,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
 		} else {
-			pa := tcgen05.TCGen05PagedAttention{
-				Name:       "sm100_tcgen05_paged_attention",
-				NumQHeads:  cfg.NumAttentionHeads,
-				NumKVHeads: cfg.NumKeyValueHeads,
-				HeadDim:    max(64, (cfg.HeadDim/16)*16),
-				PageSize:   16,
-				SeqLen:     min(opts.SeqLen, 64),
-				Target:     "sm_100a",
-				CTAGroup:   1,
-				PingPong:   true,
-				KVFormat:   tcgen05.WeightFormat(cfg.WeightFormat()),
+			pa, err := tcgen05PagedAttention(cfg, "sm100_tcgen05_paged_attention", "sm_100a", min(opts.SeqLen, 64), tcgen05.WeightFormat(cfg.WeightFormat()))
+			if err != nil {
+				return nil, nil, err
 			}
 			kernels["attention"] = pa.Source()
 			traces = append(traces, pa.TMEMTrace())
@@ -594,17 +619,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
 		} else {
-			pa := tcgen05.TCGen05PagedAttention{
-				Name:       "sm103_tcgen05_paged_attention",
-				NumQHeads:  cfg.NumAttentionHeads,
-				NumKVHeads: cfg.NumKeyValueHeads,
-				HeadDim:    max(64, (cfg.HeadDim/16)*16),
-				PageSize:   16,
-				SeqLen:     min(opts.SeqLen, 64),
-				Target:     "sm_103a",
-				CTAGroup:   1,
-				PingPong:   true,
-				KVFormat:   tcgen05.WeightNVFP4,
+			pa, err := tcgen05PagedAttention(cfg, "sm103_tcgen05_paged_attention", "sm_103a", min(opts.SeqLen, 64), tcgen05.WeightNVFP4)
+			if err != nil {
+				return nil, nil, err
 			}
 			kernels["attention"] = pa.Source()
 			traces = append(traces, pa.TMEMTrace())
@@ -711,17 +728,9 @@ func emitSpecializedKernelsForTarget(cfg ArchConfig, opts ProductionCompileOptio
 			kernels["attention"] = mla.Source()
 			traces = append(traces, mla.TMEMTrace())
 		} else {
-			pa := tcgen05.TCGen05PagedAttention{
-				Name:       "rubin_tcgen05_paged_attention",
-				NumQHeads:  cfg.NumAttentionHeads,
-				NumKVHeads: cfg.NumKeyValueHeads,
-				HeadDim:    max(64, (cfg.HeadDim/16)*16),
-				PageSize:   16,
-				SeqLen:     min(opts.SeqLen, 64),
-				Target:     "sm_103a",
-				CTAGroup:   1,
-				PingPong:   true,
-				KVFormat:   tcgen05.WeightNVFP4,
+			pa, err := tcgen05PagedAttention(cfg, "rubin_tcgen05_paged_attention", "sm_103a", min(opts.SeqLen, 64), tcgen05.WeightNVFP4)
+			if err != nil {
+				return nil, nil, err
 			}
 			kernels["attention"] = pa.Source()
 			traces = append(traces, pa.TMEMTrace())

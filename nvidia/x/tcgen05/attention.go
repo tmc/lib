@@ -579,16 +579,66 @@ func (k TCGen05PagedAttention) qRowsPerCTA() int {
 	return min(128, k.NumQHeads)
 }
 
-// SharedBytes returns the shared-memory footprint in bytes per CTA.
-func (k TCGen05PagedAttention) SharedBytes() int {
+// A smemBuf is one buffer a kernel carves from its dynamic shared memory.
+type smemBuf struct {
+	ctype, name string
+	bytes       int
+}
+
+// smemBufs returns the buffers k carves from its dynamic shared memory, in
+// order. PingPong doubles the fp32 K and V stages, which for every KV head
+// of a page dominate the total.
+func (k TCGen05PagedAttention) smemBufs() []smemBuf {
 	k = k.norm()
 	stages := 1
 	if k.PingPong {
 		stages = 2
 	}
-	qBytes := 128 * k.HeadDim * 4
-	kvBytes := stages * 2 * k.NumKVHeads * k.PageSize * k.HeadDim * 4
-	return qBytes + kvBytes + 1024
+	kvRows := k.NumKVHeads * k.PageSize
+	bufs := []smemBuf{
+		{"uint64_t", "mbar", 8},
+		{"uint32_t", "slot_o", 4},
+		{"uint32_t", "slot_s", 4},
+		{"uint32_t", "slot_scale", 4},
+		{"float", "s_m", 128 * 4},
+		{"float", "s_l", 128 * 4},
+		{"float", "smem_q", 128 * k.HeadDim * 4},
+		{"float", "smem_k", stages * kvRows * k.HeadDim * 4},
+		{"float", "smem_v", stages * kvRows * k.HeadDim * 4},
+	}
+	if k.KVFormat == WeightNVFP4 {
+		bufs = append(bufs,
+			smemBuf{"uint8_t", "smem_q_packed", 128 * k.HeadDim / 2},
+			smemBuf{"uint8_t", "smem_q_scales", 128 * k.HeadDim / 16},
+			smemBuf{"uint8_t", "smem_k_packed", kvRows * k.HeadDim / 2},
+			smemBuf{"uint8_t", "smem_k_scales", kvRows * k.HeadDim / 16},
+			smemBuf{"uint8_t", "smem_v_packed", kvRows * k.HeadDim / 2},
+			smemBuf{"uint8_t", "smem_v_scales", kvRows * k.HeadDim / 16},
+		)
+	}
+	return bufs
+}
+
+// carveSmem writes the declarations of bufs as pointers into the kernel's
+// dynamic shared memory, each 16-byte aligned, and returns the bytes they
+// span.
+func carveSmem(b *strings.Builder, bufs []smemBuf) int {
+	b.WriteString("    EG_DYNAMIC_SMEM(unsigned char, eg_dyn_smem);\n")
+	off := 0
+	for _, f := range bufs {
+		off = (off + 15) &^ 15
+		fmt.Fprintf(b, "    %s* const %s = reinterpret_cast<%s*>(eg_dyn_smem + %d);\n", f.ctype, f.name, f.ctype, off)
+		off += f.bytes
+	}
+	return (off + 15) &^ 15
+}
+
+// SharedBytes returns the dynamic shared memory, in bytes, that k declares
+// and its launcher requests. The kernel declares no static shared memory
+// of its own on the device.
+func (k TCGen05PagedAttention) SharedBytes() int {
+	var b strings.Builder
+	return carveSmem(&b, k.smemBufs())
 }
 
 // Grid returns the launch grid dimensions for k.
@@ -809,30 +859,16 @@ func (k TCGen05PagedAttention) CUDA() string {
     const int wg = warp >> 2; // 0: consumer WG0, 1: consumer WG1, 2: TMA producer warp
     const int rank = (CTA_GROUP == 2) ? eg_tcgen05_cluster_rank() : 0;
 
-    EG_TCGEN05_SHARED(float, smem_q, [128 * HEAD_DIM]);
-    EG_TCGEN05_SHARED(float, smem_k, [STAGES * NUM_KV_HEADS * PAGE_SIZE * HEAD_DIM]);
-    EG_TCGEN05_SHARED(float, smem_v, [STAGES * NUM_KV_HEADS * PAGE_SIZE * HEAD_DIM]);
-    EG_TCGEN05_SHARED(float, s_m, [128]);
-    EG_TCGEN05_SHARED(float, s_l, [128]);
     EG_TCGEN05_SHARED(float, tmem, [128 * 512]);
-    EG_TCGEN05_SHARED(uint32_t, slot_o, [1]);
-    EG_TCGEN05_SHARED(uint32_t, slot_s, [1]);
-    EG_TCGEN05_SHARED(uint32_t, slot_scale, [1]);
-    EG_TCGEN05_SHARED(uint64_t, mbar, [1]);
 `, clusterAttr, block[0], k.Name,
 		k.NumQHeads, k.NumKVHeads, k.HeadDim, k.PageSize, k.SeqLen, k.numPages(),
 		k.CTAGroup, qPerCTA, stages, floatLiteral(k.Scale*1.4426950408889634), k.idescDecls())
 
+	carveSmem(&b, k.smemBufs())
 	if k.KVFormat == WeightNVFP4 {
 		b.WriteString(`    constexpr int K_BYTES = HEAD_DIM / 2;
     constexpr int K_BLOCKS = HEAD_DIM / 16;
     constexpr int KV_ROWS = NUM_KV_HEADS * PAGE_SIZE;
-    EG_TCGEN05_SHARED(uint8_t, smem_q_packed, [128 * K_BYTES]);
-    EG_TCGEN05_SHARED(uint8_t, smem_q_scales, [128 * K_BLOCKS]);
-    EG_TCGEN05_SHARED(uint8_t, smem_k_packed, [KV_ROWS * K_BYTES]);
-    EG_TCGEN05_SHARED(uint8_t, smem_k_scales, [KV_ROWS * K_BLOCKS]);
-    EG_TCGEN05_SHARED(uint8_t, smem_v_packed, [KV_ROWS * K_BYTES]);
-    EG_TCGEN05_SHARED(uint8_t, smem_v_scales, [KV_ROWS * K_BLOCKS]);
 `)
 	}
 
@@ -1103,10 +1139,13 @@ func (k TCGen05PagedAttention) Launcher() string {
     const int32_t* page_table,
     float* out,
     cudaStream_t stream = 0) {
+    constexpr int smem = %d;
+    static const cudaError_t attr = cudaFuncSetAttribute(%s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
+    (void)attr;
     const dim3 grid(%d, %d, %d), block(%d, %d, %d);
-    EG_LAUNCH(%s, grid, block, 0, stream, q, k_pages, v_pages, page_table, out);
+    EG_LAUNCH(%s, grid, block, smem, stream, q, k_pages, v_pages, page_table, out);
 }
-`, k.Name, grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name)
+`, k.Name, k.SharedBytes(), k.Name, grid[0], grid[1], grid[2], block[0], block[1], block[2], k.Name)
 	return b.String()
 }
 

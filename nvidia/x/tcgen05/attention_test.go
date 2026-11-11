@@ -85,6 +85,16 @@ func TestTCGen05PagedAttention(t *testing.T) {
 			},
 		},
 		{
+			name:     "sm100a_cta1_nvfp4",
+			target:   "sm_100a",
+			ctaGroup: 1,
+			kvFormat: WeightNVFP4,
+			tol:      5e-2,
+			wantPTX: []string{
+				"tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale",
+			},
+		},
+		{
 			name:     "sm103a_cta1_nvfp4_scale_vec_4x",
 			target:   "sm_103a",
 			ctaGroup: 1,
