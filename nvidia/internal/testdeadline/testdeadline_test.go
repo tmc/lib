@@ -1,0 +1,98 @@
+package testdeadline
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeT is a T with a chosen deadline.
+type fakeT struct {
+	*testing.T
+	dl time.Time
+	ok bool
+}
+
+func (f fakeT) Deadline() (time.Time, bool) { return f.dl, f.ok }
+
+func TestContext(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name   string
+		dl     time.Time
+		ok     bool
+		want   time.Duration // ctx deadline before dl
+		noTime bool          // ctx has no deadline
+	}{
+		{name: "far deadline leaves MaxMargin", dl: now.Add(time.Hour), ok: true, want: MaxMargin},
+		{name: "near deadline leaves a tenth", dl: now.Add(20 * time.Second), ok: true, want: 2 * time.Second},
+		{name: "no deadline", noTime: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := Context(fakeT{t, tt.dl, tt.ok})
+			got, ok := ctx.Deadline()
+			if tt.noTime {
+				if ok {
+					t.Fatalf("deadline %v, want none", got)
+				}
+				return
+			}
+			if !ok {
+				t.Fatal("no deadline")
+			}
+			if margin := tt.dl.Sub(got); margin > tt.want || margin < tt.want-time.Second {
+				t.Fatalf("deadline %v before the test's, want %v", margin, tt.want)
+			}
+		})
+	}
+}
+
+func TestContextCanceledAtCleanup(t *testing.T) {
+	var ctx context.Context
+	t.Run("sub", func(t *testing.T) {
+		ctx = Context(fakeT{t, time.Now().Add(time.Hour), true})
+	})
+	if ctx.Err() == nil {
+		t.Fatal("context outlived its test")
+	}
+}
+
+func TestErr(t *testing.T) {
+	other := errors.New("exit status 1")
+	if err := Err(context.Background(), nil); err != nil {
+		t.Errorf("Err(nil) = %v", err)
+	}
+	if err := Err(context.Background(), other); err != other {
+		t.Errorf("Err without timeout = %v, want %v", err, other)
+	}
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := Err(canceled, other); err != other {
+		t.Errorf("Err after cancel = %v, want %v", err, other)
+	}
+}
+
+// TestErrKilledExec checks the case the package exists for: a subprocess
+// killed at the deadline reports a timeout, not only the signal.
+func TestErrKilledExec(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep command")
+	}
+	ctx := Context(fakeT{t, time.Now().Add(time.Second), true})
+	runErr := exec.CommandContext(ctx, sleep, "30").Run()
+	if runErr == nil {
+		t.Fatal("sleep 30 finished before a 1s deadline")
+	}
+	if strings.Contains(runErr.Error(), "timed out") {
+		t.Fatalf("exec error already says timed out: %v", runErr)
+	}
+	err = Err(ctx, runErr)
+	if !strings.Contains(err.Error(), "timed out") || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, runErr) {
+		t.Fatalf("Err = %v, want a timeout wrapping %v", err, runErr)
+	}
+}
