@@ -281,7 +281,6 @@ func TestSpinLoops(t *testing.T) {
 // eg_grid_barrier and delete its line.
 var unboundedWaits = map[string]int{
 	"nvidia/x/cudalayer/llama1b_megakernel.go:mega_grid_sync":               1,
-	"nvidia/x/cudamega/llama.go:cudamega_ready_wait":                        1,
 	"nvidia/x/egraph/contextparallel/pipeline_3d.go:eg_pp3d_p2p_wait_sys":   1,
 	"nvidia/x/egraph/cudalower/ready.go:eg_ready_wait":                      1,
 	"nvidia/x/egraph/cudalower/ready_sys.go:eg_ready_wait_sys":              2,

@@ -7,12 +7,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudaprofile"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
+	"github.com/tmc/lib/nvidia/x/stepwait"
 )
 
 // LlamaMaxDecodeM is the maximum batch/verification row count M supported by
@@ -168,12 +171,34 @@ func (c LlamaDecodeConfig) ReadyCounterWords() int {
 	return 1 + c.NumLayers*8 + 3
 }
 
+// DefaultSyncBudget is the bound on one grid barrier's wait in
+// [TraceLlamaDecodeHostEmu] when [LlamaDecodeOptions.SyncBudget] is zero.
+const DefaultSyncBudget = time.Minute
+
 // LlamaDecodeOptions configures code generation and negative-control fault
 // injection for [LlamaDecodeSource] and [TraceLlamaDecodeHostEmu].
 type LlamaDecodeOptions struct {
 	EnableIKET               bool
 	OmitInterStageGridSync   bool
 	OmitResidualAccumulation bool
+
+	// SyncBudget bounds each grid barrier's wait in
+	// [TraceLlamaDecodeHostEmu]; zero means [DefaultSyncBudget]. A CTA
+	// that waits longer raises [stepdesc.AbortDeadline] and the grid stops.
+	SyncBudget time.Duration
+	// Abort is the abort word at launch. A nonzero cause, as a host stop
+	// request would store, stops the grid at its first barrier.
+	Abort uint32
+}
+
+// An AbortError reports that the decode kernel stopped early, and the
+// cause from [stepdesc] its abort word held.
+type AbortError struct {
+	Cause uint32
+}
+
+func (e *AbortError) Error() string {
+	return fmt.Sprintf("cudamega: decode aborted: %s (cause %d)", stepdesc.AbortName(e.Cause), e.Cause)
 }
 
 // NewLlamaDecodeTaskGraph lowers cfg into a validated [cudataskgraph.Graph] and
@@ -316,58 +341,34 @@ __device__ __forceinline__ void cudamega_ready_stage(
 #endif
 }
 
-__device__ __forceinline__ void cudamega_ready_signal(
-    unsigned long long* slot,
-    unsigned int epoch,
-    unsigned int units
-) {
-#if defined(CUDAHOSTEMU)
-    eg_emu_ready_signal(slot, epoch, units);
-#else
-    __threadfence();
-    atomicMax(slot, (unsigned long long)epoch << 32);
-    atomicAdd(slot, (unsigned long long)units);
-#endif
-}
-
-__device__ __forceinline__ void cudamega_ready_wait(
-    const unsigned long long* slot,
-    unsigned int epoch,
-    unsigned int need
-) {
-#if defined(CUDAHOSTEMU)
-    eg_emu_ready_wait(slot, epoch, need);
-#else
-    const unsigned long long want = ((unsigned long long)epoch << 32) | (unsigned long long)need;
-    unsigned long long v = 0ull;
-    do {
-#if __CUDA_ARCH__ >= 700
-        asm volatile("ld.global.acquire.gpu.u64 %%0, [%%1];" : "=l"(v) : "l"(slot) : "memory");
-#else
-        v = *reinterpret_cast<const volatile unsigned long long*>(slot);
-#endif
-    } while (v < want);
-#if __CUDA_ARCH__ < 700
-    __threadfence();
-#endif
-#endif
-}
-
-__device__ __forceinline__ void cudamega_grid_sync(
+// cudamega_grid_sync is the barrier after a stage: eg_grid_barrier from
+// stepwait.Header, bounded by budget_ns from its start, after thread 0
+// registers the stage's output [staged_ptr, staged_ptr+staged_bytes) with
+// cudahostemu. It returns, alike in every thread of the CTA, zero when
+// the grid may go on, or the cause it must stop for, which *abort_code
+// then holds.
+__device__ __forceinline__ unsigned cudamega_grid_sync(
     unsigned long long* slot,
     unsigned int epoch,
     void* staged_ptr,
-    size_t staged_bytes
+    size_t staged_bytes,
+    unsigned* abort_code,
+    unsigned long long budget_ns
 ) {
-    __syncthreads();
     if (threadIdx.x == 0u) {
         cudamega_ready_stage(slot, epoch, gridDim.x, staged_ptr, staged_bytes);
-        cudamega_ready_signal(slot, epoch, 1u);
+    }
 #if CUDAMEGA_OMIT_GRID_SYNC == 0
-        cudamega_ready_wait(slot, epoch, gridDim.x);
-#endif
+    return eg_grid_barrier(slot, epoch, eg_now_ns() + budget_ns, abort_code, 0ull);
+#else
+    (void)abort_code; (void)budget_ns;
+    __syncthreads();
+    if (threadIdx.x == 0u) {
+        eg_grid_arrive(slot, epoch);
     }
     __syncthreads();
+    return 0u;
+#endif
 }
 
 __device__ __forceinline__ float cudamega_warp_sum(float v) {
@@ -416,7 +417,9 @@ extern "C" __global__ void cudamega_llama_decode(
     int* __restrict__ tokens_out,
     unsigned long long* __restrict__ ready_slots,
     int num_rows,
-    unsigned int epoch_arg
+    unsigned int epoch_arg,
+    unsigned* abort_code,
+    unsigned long long sync_budget_ns
 ) {
     constexpr int HIDDEN = %d;
     constexpr int INTER = %d;
@@ -498,7 +501,7 @@ extern "C" __global__ void cudamega_llama_decode(
             }
             __syncthreads();
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_norm1, tok_payload);
 
         // Stage 2: QKV projection across M rows.
@@ -553,7 +556,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 }
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, q_buf, (size_t)M * (size_t)Q_DIM * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, q_buf, (size_t)M * (size_t)Q_DIM * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_qkv, tok_payload);
 
         // Stage 3: Split-half RoPE + KV cache append.
@@ -596,7 +599,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 k_cache[kv_base + row1] = k0 * s + k1 * c;
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, q_buf, (size_t)M * (size_t)Q_DIM * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, q_buf, (size_t)M * (size_t)Q_DIM * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_rope, tok_payload);
 
         // Stage 4: Causal GQA online-softmax decode attention.
@@ -656,7 +659,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 if (d < HEAD_DIM) out_head[d] = acc[j] * inv_l;
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, attn_out_buf, (size_t)M * (size_t)Q_DIM * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, attn_out_buf, (size_t)M * (size_t)Q_DIM * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_attn, tok_payload);
 
         // Stage 5: O projection + attention residual accumulation.
@@ -692,7 +695,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 }
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, x_attn_buf, (size_t)M * (size_t)HIDDEN * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, x_attn_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_oproj, tok_payload);
 
         // Stage 6: Post-attention FFN RMSNorm across M rows.
@@ -720,7 +723,7 @@ extern "C" __global__ void cudamega_llama_decode(
             }
             __syncthreads();
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_norm2, tok_payload);
 
         // Stage 7: Fused Gate/Up SwiGLU + Down projection + FFN residual.
@@ -760,7 +763,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 }
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, hb_buf, (size_t)M * (size_t)INTER * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, hb_buf, (size_t)M * (size_t)INTER * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
 
         for (int row = global_warp; row < HIDDEN; row += total_warps) {
             const float* wd_row = wdown_l + (size_t)row * (size_t)INTER;
@@ -791,7 +794,7 @@ extern "C" __global__ void cudamega_llama_decode(
                 }
             }
         }
-        cudamega_grid_sync(ready_slots + (stage_slot++), epoch, x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float));
+        if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
         if (wprof != nullptr) iket_range_end(wprof, tok_mlp, tok_payload);
     }
 
@@ -821,7 +824,7 @@ extern "C" __global__ void cudamega_llama_decode(
         }
         __syncthreads();
     }
-    cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float));
+    if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
     if (wprof != nullptr) iket_range_end(wprof, tok_fnorm, final_payload);
 
     // Stage 9: LM head projection + cooperative greedy argmax across M rows.
@@ -892,7 +895,7 @@ extern "C" __global__ void cudamega_llama_decode(
             __syncthreads();
         }
     }
-    cudamega_grid_sync(ready_slots + (stage_slot++), epoch, cta_best_val, (size_t)M * (size_t)gridDim.x * sizeof(float));
+    if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, cta_best_val, (size_t)M * (size_t)gridDim.x * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
 
     if (blockIdx.x == 0u && threadIdx.x == 0u) {
         for (int m = 0; m < M; ++m) {
@@ -909,7 +912,7 @@ extern "C" __global__ void cudamega_llama_decode(
             tokens_out[m] = best_i;
         }
     }
-    cudamega_grid_sync(ready_slots + (stage_slot++), epoch, tokens_out, (size_t)M * sizeof(int));
+    if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, tokens_out, (size_t)M * sizeof(int), abort_code, sync_budget_ns) != 0u) return;
     if (wprof != nullptr) {
         iket_range_end(wprof, tok_lm, final_payload);
         for (int m = 0; m < M; ++m) {
@@ -939,7 +942,7 @@ func LlamaDecodeSource(cfg LlamaDecodeConfig, opts LlamaDecodeOptions) (string, 
 	if opts.OmitResidualAccumulation {
 		omitResid = 1
 	}
-	header := fmt.Sprintf(
+	header := stepwait.Header() + fmt.Sprintf(
 		"#define CUDAMEGA_ENABLE_IKET %d\n#define CUDAMEGA_OMIT_GRID_SYNC %d\n#define CUDAMEGA_OMIT_RESIDUAL %d\n",
 		enableIKET, omitSync, omitResid,
 	)
@@ -1265,7 +1268,10 @@ func DecodeLlamaCPUReference(
 
 // TraceLlamaDecodeHostEmu executes the persistent cooperative Llama decode
 // megakernel under [cudahostemu.Run] across grid.CTAs concurrent CTAs and
-// returns the numerical step result and decoded [iket.Trace].
+// returns the numerical step result and decoded [iket.Trace]. If the
+// kernel stops early, because opts.Abort is set or a barrier outwaited
+// opts.SyncBudget, the error is an [*AbortError] with the cause, and the
+// result holds what the kernel left in its buffers.
 func TraceLlamaDecodeHostEmu(
 	ctx context.Context,
 	cfg LlamaDecodeConfig,
@@ -1311,6 +1317,10 @@ func TraceLlamaDecodeHostEmu(
 
 	ctas := int(grid.CTAs)
 	threads := int(grid.ThreadsPerCTA)
+	budget := opts.SyncBudget
+	if budget <= 0 {
+		budget = DefaultSyncBudget
+	}
 	profBuf, err := iket.NewBuffer(iket.Config{
 		Grid:             [3]int{ctas, 1, 1},
 		Block:            [3]int{threads, 1, 1},
@@ -1377,8 +1387,9 @@ func TraceLlamaDecodeHostEmu(
 		`eg_emu_launch_cluster(dim3(%d), dim3(%d), 0, %d, cudamega_llama_decode, `+
 			`prof, all_attn_norm_w, all_wq, all_wk, all_wv, all_wo, all_ffn_norm_w, all_wgate, all_wup, all_wdown, `+
 			`final_norm_w, lm_head_w, x_buf, x_attn_buf, norm_x_buf, q_buf, k_raw_buf, attn_out_buf, hb_buf, `+
-			`k_cache, v_cache, slots, pos, logits_out, cta_best_val, cta_best_idx, tokens_out, ready_slots, %d, %du)`,
-		ctas, threads, ctas, m, epoch,
+			`k_cache, v_cache, slots, pos, logits_out, cta_best_val, cta_best_idx, tokens_out, ready_slots, %d, %du, `+
+			`abort_code, %dull)`,
+		ctas, threads, ctas, m, epoch, budget.Nanoseconds(),
 	)
 
 	res, err := cudahostemu.Run(ctx, dir, cudahostemu.Program{
@@ -1413,6 +1424,7 @@ func TraceLlamaDecodeHostEmu(
 			{Name: "cta_best_idx", CType: "int", Data: cudahostemu.Poison(m * ctas * 4)},
 			{Name: "tokens_out", CType: "int", Data: cudahostemu.Poison(m * 4)},
 			{Name: "ready_slots", CType: "unsigned long long", Data: u64Bytes(readySlots)},
+			{Name: "abort_code", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(nil, opts.Abort)},
 		},
 	})
 	if err != nil {
@@ -1441,6 +1453,18 @@ func TraceLlamaDecodeHostEmu(
 		return out
 	}
 
+	result := &LlamaDecodeStepResult{
+		XOut:       decodeF32(res["x_buf"], m*h),
+		FinalNormX: decodeF32(res["norm_x_buf"], m*h),
+		Logits:     decodeF32(res["logits_out"], m*cfg.VocabSize),
+		Tokens:     decodeI32(res["tokens_out"], m),
+		KCache:     decodeF32(res["k_cache"], cacheLen),
+		VCache:     decodeF32(res["v_cache"], cacheLen),
+		ReadySlots: decodeU64(res["ready_slots"], readyWords),
+	}
+	if c := binary.LittleEndian.Uint32(res["abort_code"]); c != stepdesc.AbortNone {
+		return result, nil, &AbortError{Cause: c}
+	}
 	var trace *iket.Trace
 	if opts.EnableIKET {
 		trace, err = iket.Decode(res["prof"], iket.LaunchInfo{
@@ -1456,15 +1480,7 @@ func TraceLlamaDecodeHostEmu(
 		}
 	}
 
-	return &LlamaDecodeStepResult{
-		XOut:       decodeF32(res["x_buf"], m*h),
-		FinalNormX: decodeF32(res["norm_x_buf"], m*h),
-		Logits:     decodeF32(res["logits_out"], m*cfg.VocabSize),
-		Tokens:     decodeI32(res["tokens_out"], m),
-		KCache:     decodeF32(res["k_cache"], cacheLen),
-		VCache:     decodeF32(res["v_cache"], cacheLen),
-		ReadySlots: decodeU64(res["ready_slots"], readyWords),
-	}, trace, nil
+	return result, trace, nil
 }
 
 // CooperativeDecodeConfig is a model-agnostic alias for [LlamaDecodeConfig].

@@ -65,6 +65,9 @@
 // final RMSNorm, and LM-head greedy argmax) for M = 1..4 rows with
 // occupancy-bounded cooperative grids, monotonic 64-bit epoch-tagged grid
 // barriers requiring zero per-step memset, and optional IKET stage tracing.
+// The barriers are [stepwait]'s: each wait is bounded by
+// [LlamaDecodeOptions.SyncBudget] and checks the abort word, and an early
+// stop is an [AbortError].
 //
 // [InstructionRing] is the host's side of a device-driven step loop: it
 // publishes one fixed-size [Instruction] per step into a ring of

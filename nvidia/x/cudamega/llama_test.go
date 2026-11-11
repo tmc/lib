@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamega"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestPrepareCooperativeGrid(t *testing.T) {
@@ -319,5 +322,83 @@ func TestLlamaDecodeHostEmuNegativeControls(t *testing.T) {
 	}
 	if diff, nonFinite := maxSliceAbsDiff(gotNoResid.Logits, ref.Logits); !nonFinite && diff <= 1e-2 {
 		t.Fatalf("OmitResidualAccumulation unexpectedly matched reference: maxAbsDiff=%g nonFinite=%v", diff, nonFinite)
+	}
+}
+
+// TestLlamaDecodeHostEmuAbort checks that the decode kernel's barriers
+// are bounded and stop the grid with a cause: a host stop request set at
+// launch, or a barrier budget too short for any peer to arrive in time.
+func TestLlamaDecodeHostEmuAbort(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skipf("host C++ compiler unavailable: %v", err)
+	}
+	cfg := cudamega.LlamaDecodeConfig{
+		NumLayers:       1,
+		BatchM:          1,
+		HiddenDim:       32,
+		IntermediateDim: 64,
+		NumQHeads:       4,
+		NumKVHeads:      2,
+		HeadDim:         8,
+		MaxSeqLen:       8,
+		MaxSlots:        1,
+		VocabSize:       32,
+		RMSNormEps:      1e-5,
+		RoPETheta:       10000.0,
+	}
+	w, err := cudamega.NewSyntheticLlamaWeights(cfg, 7)
+	if err != nil {
+		t.Fatalf("NewSyntheticLlamaWeights: %v", err)
+	}
+	grid, err := cudamega.PrepareCooperativeGrid(2, 64, 256, 2, 1)
+	if err != nil {
+		t.Fatalf("PrepareCooperativeGrid: %v", err)
+	}
+	xIn := make([]float32, cfg.BatchM*cfg.HiddenDim)
+	for i := range xIn {
+		xIn[i] = float32((i%7)-3) * 0.1
+	}
+	tests := []struct {
+		name string
+		opts cudamega.LlamaDecodeOptions
+		want uint32
+	}{
+		{"healthy", cudamega.LlamaDecodeOptions{}, stepdesc.AbortNone},
+		{"host request", cudamega.LlamaDecodeOptions{Abort: stepdesc.AbortHostRequest}, stepdesc.AbortHostRequest},
+		{"host request outlives deadline", cudamega.LlamaDecodeOptions{Abort: stepdesc.AbortShutdown, SyncBudget: time.Nanosecond}, stepdesc.AbortShutdown},
+		{"deadline", cudamega.LlamaDecodeOptions{SyncBudget: time.Nanosecond}, stepdesc.AbortDeadline},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := cudamega.TraceLlamaDecodeHostEmu(context.Background(), cfg, tt.opts, grid, w,
+				xIn, []int32{0}, []int32{0}, nil, nil, nil, 1)
+			var ae *cudamega.AbortError
+			switch {
+			case tt.want == stepdesc.AbortNone && err != nil:
+				t.Fatalf("TraceLlamaDecodeHostEmu: %v", err)
+			case tt.want == stepdesc.AbortNone:
+				if len(got.Tokens) != 1 || got.Tokens[0] < 0 || int(got.Tokens[0]) >= cfg.VocabSize {
+					t.Fatalf("tokens %v, want one in [0, %d)", got.Tokens, cfg.VocabSize)
+				}
+			case !errors.As(err, &ae):
+				t.Fatalf("TraceLlamaDecodeHostEmu = %v, want an AbortError with cause %s", err, stepdesc.AbortName(tt.want))
+			case ae.Cause != tt.want:
+				t.Fatalf("abort cause %s, want %s", stepdesc.AbortName(ae.Cause), stepdesc.AbortName(tt.want))
+			default:
+				// The grid must stop, not just report: no CTA passes the
+				// last barrier or writes a token, and a cause set at
+				// launch stops every CTA at the first barrier.
+				last := got.ReadySlots[len(got.ReadySlots)-1]
+				if full := uint64(1)<<32 | uint64(grid.CTAs); last == full {
+					t.Errorf("last barrier slot %#x: the grid passed every barrier", last)
+				}
+				if got.Tokens[0] != -1 {
+					t.Errorf("token %d written by an aborted grid, want the poison -1", got.Tokens[0])
+				}
+				if tt.opts.Abort != 0 && slices.ContainsFunc(got.ReadySlots[2:], func(v uint64) bool { return v != 0 }) {
+					t.Errorf("ready slots %#x: CTAs went past the first barrier", got.ReadySlots)
+				}
+			}
+		})
 	}
 }
