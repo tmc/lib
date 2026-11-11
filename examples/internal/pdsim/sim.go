@@ -1,6 +1,7 @@
 package pdsim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -59,6 +60,14 @@ type SimConfig struct {
 	// state and charges the cost model for the chosen step. Multi-GPU
 	// runs refuse a planner.
 	Planner *continuousbatch.StepPlanner
+	// BatchWait delays each decode step of a single-GPU unified run by
+	// the serving scheduler's batch wait, so requests arriving meanwhile
+	// join it. BurstCoalesce holds admission until the oldest unstarted
+	// prompt has waited that long, so a burst admits together. Both use
+	// the scheduler's rules (continuousbatch.DecodeDeadline and
+	// CoalesceHold). Green-split steps and multi-GPU runs refuse them.
+	BatchWait     time.Duration
+	BurstCoalesce time.Duration
 }
 
 // A StepRecord describes one simulated step of a single-GPU or per-GPU
@@ -662,6 +671,10 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 
 		// Branch 1: Green-Context SM split active on 1 GPU.
 		if curAlloc.UseGreenSplit && curAlloc.DecodeSMs > 0 && curAlloc.DecodeSMs < m.TotalSMs {
+			if cfg.BatchWait > 0 || cfg.BurstCoalesce > 0 {
+				planErr = errors.New("pdsim: batch wait and burst coalescing support unified steps only")
+				break
+			}
 			consecPrefill = 0
 			// Launch a new prefill batch on the prefill green context if idle and prompts are waiting.
 			if !greenPrefillBusy && len(pending) > 0 {
@@ -766,12 +779,29 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 
 		// Branch 2: Unified single-stream step (decode + packed prefill rows up to MaxStepRows,
 		// or the planner's choice).
+		if D > 0 && cfg.BatchWait > 0 {
+			// The scheduler opens a decode window when it finds active
+			// sequences and decodes when it closes; arrivals meanwhile
+			// may join the step.
+			tMS = simMS(continuousbatch.DecodeDeadline(time.Time{}, simTime(tMS), cfg.BatchWait))
+			admitUpTo(tMS)
+		}
+		holdMS := coalesceHoldMS(pending, tMS, cfg.BurstCoalesce)
+		if holdMS > 0 && D == 0 && !anyStarted(pending) {
+			// Nothing runs until the burst window closes.
+			tMS += holdMS
+			admitUpTo(tMS)
+			continue
+		}
 		maxStepRows := m.MaxStepRows
 		if curAlloc.MaxPrefillRowsPerStep > 0 && D > 0 && curAlloc.MaxPrefillRowsPerStep+D < maxStepRows {
 			maxStepRows = curAlloc.MaxPrefillRowsPerStep + D
 		}
 		room := max(0, maxStepRows-D)
 		slots := freeSlots()
+		if holdMS > 0 {
+			slots = 0
+		}
 		var (
 			plan          *continuousbatch.StepPlan
 			pendingPrompt int
@@ -903,6 +933,9 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 	}
 	if cfg.Planner != nil {
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs, Error: "pdsim: step planner supports single-GPU runs only"}
+	}
+	if cfg.BatchWait > 0 || cfg.BurstCoalesce > 0 {
+		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: numGPUs, Error: "pdsim: batch wait and burst coalescing support single-GPU runs only"}
 	}
 	check := envelopeCheck{env: m.Envelope}
 
@@ -1837,4 +1870,37 @@ func FormatCalibrationTable(pts []CalibrationPoint) string {
 		)
 	}
 	return b.String()
+}
+
+// simTime and simMS convert between simulated milliseconds and the
+// time.Time values the scheduler's rules take.
+func simTime(ms float64) time.Time { return time.Unix(0, 0).Add(DurationFromMS(ms)) }
+
+func simMS(t time.Time) float64 {
+	return float64(t.Sub(time.Unix(0, 0))) / float64(time.Millisecond)
+}
+
+// coalesceHoldMS returns how long the scheduler's BurstCoalesce rule
+// holds admission at nowMS, counted from the oldest unstarted prompt.
+func coalesceHoldMS(pending []*simReq, nowMS float64, wait time.Duration) float64 {
+	oldest, ok := 0.0, false
+	for _, r := range pending {
+		if !r.startedP && (!ok || r.arrivalMS < oldest) {
+			oldest, ok = r.arrivalMS, true
+		}
+	}
+	if !ok {
+		return 0
+	}
+	hold := continuousbatch.CoalesceHold(simTime(oldest), simTime(nowMS), wait)
+	return float64(hold) / float64(time.Millisecond)
+}
+
+func anyStarted(pending []*simReq) bool {
+	for _, r := range pending {
+		if r.startedP {
+			return true
+		}
+	}
+	return false
 }

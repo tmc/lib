@@ -39,6 +39,8 @@ func runPerGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency in
 	switch {
 	case cfg.Planner != nil:
 		return fail("pdsim: step planner supports single-GPU runs only")
+	case cfg.BatchWait > 0 || cfg.BurstCoalesce > 0:
+		return fail("pdsim: batch wait and burst coalescing support single-GPU runs only")
 	case cfg.Router == nil || numGPUs < 2:
 		return fail("pdsim: per-GPU clocks need a router and at least two GPUs")
 	}
