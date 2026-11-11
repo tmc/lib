@@ -87,6 +87,11 @@ type OccupancyLaunchConfig struct {
 // KernelReportInput supplies the raw or pre-evaluated telemetry for a single
 // CUDA kernel execution to BuildKernelReport.
 //
+// Ceiling, when set, is a ceiling measured on the device the kernel ran on;
+// it is preferred over cudaroofline's tables, which BuildKernelReport
+// otherwise consults by DeviceName and then by Arch. With neither, the
+// roofline ceilings are unavailable.
+//
 // SourceLines maps a SASS PC offset to its source location. The line
 // directives in PTXSource are keyed by PTX line, not PC, so they attribute
 // a PC only through the PTX line Disassembly records for it.
@@ -96,6 +101,7 @@ type KernelReportInput struct {
 	Arch             string                             `json:"arch,omitempty"`
 	Residency        cudaroofline.Residency             `json:"residency,omitempty"`
 	Precision        cudaroofline.Precision             `json:"precision,omitempty"`
+	Ceiling          *cudaroofline.Ceiling              `json:"ceiling,omitempty"`
 	FLOPs            float64                            `json:"flops,omitempty"`
 	DurationNs       float64                            `json:"duration_ns,omitempty"`
 	Counters         map[string]float64                 `json:"counters,omitempty"`
@@ -156,6 +162,7 @@ type SpeedOfLightSection struct {
 	RidgeFLOPPerByte      float64 `json:"ridge_flop_per_byte"`
 	Classification        string  `json:"classification"`
 	Bottleneck            string  `json:"bottleneck"`
+	CeilingSource         string  `json:"ceiling_source,omitempty"`
 }
 
 // MemoryWorkloadSection is Section 2 of KernelProfileReport.
@@ -355,11 +362,23 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		precision = cudaroofline.FP32
 	}
 
-	model, peakTFLOPS, err := resolveRooflineModel(in.DeviceName, in.Arch, residency, precision)
+	model, peakTFLOPS, ceilingSource, err := resolveRooflineModel(in, residency, precision)
 	if err != nil {
 		return nil, err
 	}
-	ceil := model.Ceiling
+	var ceil cudaroofline.Ceiling
+	var unavailable []string
+	if model != nil {
+		ceil = model.Ceiling
+	} else {
+		unavailable = append(unavailable,
+			"speed_of_light.ceiling_peak_tflops",
+			"speed_of_light.ceiling_peak_memory_gbps",
+			"speed_of_light.ridge_flop_per_byte",
+			"speed_of_light.dram_throughput_pct",
+			"speed_of_light.roofline_compute_pct",
+		)
+	}
 
 	// Section 2: Memory Workload Analysis (computed first so HBMTotalBytes
 	// feeds Section 1 roofline classification).
@@ -425,7 +444,6 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		dramPct = (dramGBps / ceil.PeakMemoryGBps) * 100.0
 	}
 
-	var unavailable []string
 	if smThroughputPct <= 0 {
 		unavailable = append(unavailable, "speed_of_light.sm_throughput_pct")
 	}
@@ -453,7 +471,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	if durUint == 0 {
 		durUint = 1
 	}
-	if flops > 0 && totalHBMBytes > 0 {
+	if flops > 0 && totalHBMBytes > 0 && model != nil {
 		pt, err := model.EvaluatePrecision(in.KernelName, precision, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
 		if err != nil {
 			pt = model.Evaluate(in.KernelName, uint64(math.Round(flops)), uint64(math.Round(totalHBMBytes)), durUint)
@@ -471,6 +489,9 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		if sec > 0 && flops > 0 {
 			achievedTFLOPS = (flops / sec) / 1e12
 		}
+		if flops > 0 && totalHBMBytes > 0 {
+			ai = flops / totalHBMBytes
+		}
 		// Without a FLOP count, compare the measured SM and DRAM
 		// throughputs, as Nsight Compute's Speed of Light does.
 		computePct := smThroughputPct
@@ -479,7 +500,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 			computePct = roofComputePct
 		}
 		switch {
-		case computePct <= 0:
+		case computePct <= 0 || model == nil:
 			unavailable = append(unavailable, "speed_of_light.classification")
 		case computePct > 100.0 || dramPct > 100.0:
 			boundClass = cudaroofline.ClassAboveCeiling
@@ -513,6 +534,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		RidgeFLOPPerByte:      ridge,
 		Classification:        boundClass,
 		Bottleneck:            bottleneck,
+		CeilingSource:         ceilingSource,
 	}
 
 	// Section 3: Occupancy.
@@ -569,7 +591,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		WarpStalls:        stallSection,
 		SourceAttribution: srcSection,
 		IKETStages:        iketSection,
-		Unavailable:       unavailable,
+		Unavailable:       dedupe(unavailable),
 	}, nil
 }
 
@@ -633,30 +655,49 @@ func sectorEfficiencyPct(counters map[string]float64, metric string) float64 {
 	return firstPositive(counters, metric+".ratio") / 32 * 100
 }
 
-func resolveRooflineModel(deviceName, arch string, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, error) {
-	dev := strings.TrimSpace(deviceName)
-	if dev == "" {
-		dev = "NVIDIA L4"
-	}
-	ceil, err := cudaroofline.LookupDeviceCeiling(dev, residency)
-	if err != nil {
-		upper := strings.ToUpper(dev)
-		switch {
-		case strings.Contains(upper, "GB10"):
-			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA GB10", residency)
-		case strings.Contains(upper, "L4"):
-			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA L4", residency)
-		case strings.Contains(upper, "H200"):
-			ceil, err = cudaroofline.LookupDeviceCeiling("NVIDIA H200", residency)
-		default:
-			if arch != "" {
-				ceil, err = cudaroofline.LookupCeiling(arch, residency)
+// dedupe returns list without repeats, in first-seen order.
+func dedupe(list []string) []string {
+	seen := make(map[string]bool, len(list))
+	return slices.DeleteFunc(list, func(s string) bool {
+		dup := seen[s]
+		seen[s] = true
+		return dup
+	})
+}
+
+// resolveRooflineModel returns the roofline model for the kernel's device,
+// its peak TFLOP/s at precision, and where the ceiling came from: in.Ceiling,
+// else the cudaroofline entry measured on in.DeviceName, else the
+// architecture-wide entry for in.Arch. It returns a nil model when none
+// applies; it does not substitute another device.
+func resolveRooflineModel(in KernelReportInput, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, string, error) {
+	var ceil cudaroofline.Ceiling
+	var source string
+	switch {
+	case in.Ceiling != nil:
+		if err := cudaroofline.ValidateCeiling(*in.Ceiling); err != nil {
+			return nil, 0, "", fmt.Errorf("kernel report ceiling: %w", err)
+		}
+		if in.Ceiling.Residency != residency {
+			return nil, 0, "", fmt.Errorf("kernel report ceiling: residency %q, kernel %q", in.Ceiling.Residency, residency)
+		}
+		ceil, source = *in.Ceiling, "input"
+	default:
+		if dev := strings.TrimSpace(in.DeviceName); dev != "" {
+			if c, err := cudaroofline.LookupDeviceCeiling(dev, residency); err == nil {
+				ceil, source = c, "device table "+c.Device
 			}
 		}
-		if err != nil {
-			return nil, 0, err
+		if source == "" && in.Arch != "" {
+			if c, err := cudaroofline.LookupCeiling(in.Arch, residency); err == nil {
+				ceil, source = c, "arch table "+c.Architecture
+			}
+		}
+		if source == "" {
+			return nil, 0, "", nil
 		}
 	}
+	source += fmt.Sprintf(" (compute %s, memory %s)", ceil.ComputeProvenance, ceil.MemoryProvenance)
 	m := cudaroofline.NewModelWithCeiling(ceil)
 	peakTFLOPS := ceil.PeakTFLOPS
 	if precision != "" && precision != cudaroofline.FP32 {
@@ -664,7 +705,7 @@ func resolveRooflineModel(deviceName, arch string, residency cudaroofline.Reside
 			peakTFLOPS = pPeak
 		}
 	}
-	return m, peakTFLOPS, nil
+	return m, peakTFLOPS, source, nil
 }
 
 // smLimits are the per-SM resource limits occupancy is computed from. A
@@ -1477,20 +1518,28 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 
 	fmt.Fprintf(tw, "== 1. Speed of Light (SoL) ==\n")
 	fmt.Fprintf(tw, "Duration:\t%.1f ns\n", r.SoL.DurationNs)
-	fmt.Fprintf(tw, "SM Compute Throughput:\t%s (roofline ceiling: %s of %.2f TFLOP/s, achieved %s)\n",
+	ceilingSource := r.SoL.CeilingSource
+	if ceilingSource == "" {
+		ceilingSource = "unavailable"
+	}
+	fmt.Fprintf(tw, "Roofline Ceiling:\t%s\n", ceilingSource)
+	fmt.Fprintf(tw, "SM Compute Throughput:\t%s (roofline ceiling: %s of %s, achieved %s)\n",
 		metric("speed_of_light.sm_throughput_pct", "%.2f%%", r.SoL.SMThroughputPct),
 		metric("speed_of_light.roofline_compute_pct", "%.2f%%", r.SoL.RooflineComputePct),
-		r.SoL.CeilingPeakTFLOPS,
+		metric("speed_of_light.ceiling_peak_tflops", "%.2f TFLOP/s", r.SoL.CeilingPeakTFLOPS),
 		metric("speed_of_light.achieved_tflops", "%.2f TFLOP/s", r.SoL.AchievedTFLOPS))
-	fmt.Fprintf(tw, "DRAM Bandwidth:\t%.2f GB/s (%.2f%% of %.1f GB/s ceiling)\n",
-		r.SoL.DRAMBandwidthGBps, r.SoL.DRAMThroughputPct, r.SoL.CeilingPeakMemoryGBps)
+	fmt.Fprintf(tw, "DRAM Bandwidth:\t%.2f GB/s (%s of %s ceiling)\n",
+		r.SoL.DRAMBandwidthGBps,
+		metric("speed_of_light.dram_throughput_pct", "%.2f%%", r.SoL.DRAMThroughputPct),
+		metric("speed_of_light.ceiling_peak_memory_gbps", "%.1f GB/s", r.SoL.CeilingPeakMemoryGBps))
 	fmt.Fprintf(tw, "L2 Bandwidth:\t%.2f GB/s\n", r.SoL.L2BandwidthGBps)
 	class, bottleneck := r.SoL.Classification, r.SoL.Bottleneck
 	if !r.Has("speed_of_light.classification") {
 		class, bottleneck = "unavailable", "unavailable"
 	}
-	fmt.Fprintf(tw, "Roofline Classification:\t%s (AI=%s, ridge=%.2f FLOP/B, bottleneck=%s)\n\n",
-		class, metric("speed_of_light.arithmetic_intensity", "%.2f FLOP/B", r.SoL.ArithmeticIntensity), r.SoL.RidgeFLOPPerByte, bottleneck)
+	fmt.Fprintf(tw, "Roofline Classification:\t%s (AI=%s, ridge=%s, bottleneck=%s)\n\n",
+		class, metric("speed_of_light.arithmetic_intensity", "%.2f FLOP/B", r.SoL.ArithmeticIntensity),
+		metric("speed_of_light.ridge_flop_per_byte", "%.2f FLOP/B", r.SoL.RidgeFLOPPerByte), bottleneck)
 
 	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
 	fmt.Fprintf(tw, "HBM Traffic:\t%.0f B total (read=%.0f B, write=%.0f B)\n",

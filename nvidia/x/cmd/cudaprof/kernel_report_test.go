@@ -799,3 +799,66 @@ func TestKernelReportOccupancyLimits(t *testing.T) {
 		t.Errorf("text report does not say theoretical occupancy is unavailable:\n%s", text.String())
 	}
 }
+
+func TestKernelReportCeilingSource(t *testing.T) {
+	sm89, err := cudaroofline.LookupCeiling("sm_89", cudaroofline.DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l4, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	measured := &cudaroofline.Ceiling{
+		Architecture: "sm_89", Residency: cudaroofline.DeviceResident,
+		PeakTFLOPS: 10, PeakMemoryGBps: 100,
+		ComputeProvenance: cudaroofline.Measured, MemoryProvenance: cudaroofline.Measured,
+	}
+	tests := []struct {
+		name       string
+		device     string
+		arch       string
+		ceiling    *cudaroofline.Ceiling
+		wantPeak   float64 // 0: unavailable
+		wantMemory float64
+		wantSource string // prefix
+	}{
+		{name: "no device", wantSource: ""},
+		{name: "unlisted device is not L4", device: "NVIDIA L40S", wantSource: ""},
+		{name: "unlisted device falls to arch", device: "NVIDIA L40S", arch: "sm_89",
+			wantPeak: sm89.PeakTFLOPS, wantMemory: sm89.PeakMemoryGBps, wantSource: "arch table sm_89"},
+		{name: "listed device", device: "NVIDIA L4", arch: "sm_89",
+			wantPeak: l4.PeakTFLOPS, wantMemory: l4.PeakMemoryGBps, wantSource: "device table NVIDIA L4"},
+		{name: "measured ceiling wins", device: "NVIDIA L4", arch: "sm_89", ceiling: measured,
+			wantPeak: 10, wantMemory: 100, wantSource: "input (compute measured, memory measured)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			in.DeviceName, in.Arch, in.Ceiling = tt.device, tt.arch, tt.ceiling
+			in.Counters["sm__throughput.avg.pct_of_peak_sustained_elapsed"] = 40
+			rep, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sol := rep.SoL
+			if sol.CeilingPeakTFLOPS != tt.wantPeak || sol.CeilingPeakMemoryGBps != tt.wantMemory {
+				t.Errorf("ceiling = %v TFLOP/s, %v GB/s; want %v, %v", sol.CeilingPeakTFLOPS, sol.CeilingPeakMemoryGBps, tt.wantPeak, tt.wantMemory)
+			}
+			if !strings.HasPrefix(sol.CeilingSource, tt.wantSource) || (tt.wantSource == "") != (sol.CeilingSource == "") {
+				t.Errorf("CeilingSource = %q, want prefix %q", sol.CeilingSource, tt.wantSource)
+			}
+			for _, m := range []string{"speed_of_light.ceiling_peak_tflops", "speed_of_light.ceiling_peak_memory_gbps", "speed_of_light.dram_throughput_pct", "speed_of_light.classification"} {
+				if rep.Has(m) != (tt.wantPeak > 0) {
+					t.Errorf("Has(%q) = %v, want %v", m, rep.Has(m), tt.wantPeak > 0)
+				}
+			}
+		})
+	}
+
+	in := minimalKernelInput("K")
+	in.Ceiling = &cudaroofline.Ceiling{Residency: cudaroofline.DeviceResident}
+	if _, err := BuildKernelReport(in); err == nil {
+		t.Error("BuildKernelReport accepted a ceiling with no peaks")
+	}
+}
