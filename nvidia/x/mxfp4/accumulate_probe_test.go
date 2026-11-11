@@ -477,6 +477,7 @@ func accRecordedRounds() []struct {
 		{accMeasuredFile, accProbes()},
 		{accConfirmMeasuredFile, accConfirmProbes()},
 		{accRound3MeasuredFile, accRound3Probes()},
+		{accRound4MeasuredFile, accRound4Probes()},
 	}
 }
 

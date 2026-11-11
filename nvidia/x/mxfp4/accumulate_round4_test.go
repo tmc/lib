@@ -111,7 +111,10 @@ func accRound4Predictions() []accPrediction {
 	return out
 }
 
-const accRound4File = "testdata/mma_accumulate_round4.json"
+const (
+	accRound4File         = "testdata/mma_accumulate_round4.json"
+	accRound4MeasuredFile = "testdata/mma_accumulate_round4_measured_sm121a.json"
+)
 
 // TestAccRound4Predictions checks the committed round-4 predictions, that
 // every model fits rounds 1-3, and that round 4 tells every pair apart.
@@ -135,7 +138,7 @@ func TestAccRound4Predictions(t *testing.T) {
 		t.Fatalf("%s is stale; the predictions were preregistered, so a change needs a new commit before any run", accRound4File)
 	}
 
-	for _, r := range accRecordedRounds() {
+	for _, r := range accRecordedRounds()[:3] { // the rounds before this one
 		measured := readAccMeasuredFile(t, r.file)
 		for _, m := range accRound4Models() {
 			for _, p := range r.probes {
