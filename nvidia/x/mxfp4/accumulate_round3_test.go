@@ -29,32 +29,26 @@ import (
 
 // rawModel aligns every product by its unnormalised exponent and c by
 // ilogb(c)+dc, truncates bits more than w places below the largest of
-// these, sums the rest exactly, and rounds the sum to FP32 with mode.
+// these, sums the rest exactly, and rounds the sum to FP32 with mode
+// (big.ToZero or big.ToNearestEven).
 func rawModel(w, dc int, mode big.RoundingMode) func(*accProbe) float32 {
+	return accParamsModel(accModelParams{window: w, cOffset: dc, roundEven: mode == big.ToNearestEven})
+}
+
+// accParamsModel evaluates a probe with nvfp4Accumulate.
+func accParamsModel(m accModelParams) func(*accProbe) float32 {
 	return func(p *accProbe) float32 {
-		anchor := math.MinInt
-		var vs []float64
-		if p.C != 0 {
-			anchor = math.Ilogb(float64(p.C)) + dc
-			vs = append(vs, float64(p.C))
-		}
-		prods := p.products()
-		for i, t := range p.Terms {
-			k := t.K / 16
-			e := math.Ilogb(float64(t.A)) + math.Ilogb(float64(t.B)) + math.Ilogb(float64(p.SFA[k])) + math.Ilogb(float64(p.SFB[k]))
-			anchor = max(anchor, e)
-			vs = append(vs, prods[i])
-		}
-		if anchor == math.MinInt {
-			return 0
-		}
-		unit := math.Ldexp(1, anchor-w)
-		s := new(big.Float).SetPrec(1000)
-		for _, v := range vs {
-			s.Add(s, new(big.Float).SetPrec(1000).SetFloat64(math.Trunc(v/unit)*unit))
-		}
-		return round32(s, mode)
+		a, b := p.operands()
+		return nvfp4Accumulate(p.C, &a, &b, &p.SFA, &p.SFB, m)
 	}
+}
+
+// operands returns the probe's E2M1 operands, zero outside its terms.
+func (p *accProbe) operands() (a, b [64]float32) {
+	for _, t := range p.Terms {
+		a[t.K], b[t.K] = t.A, t.B
+	}
+	return a, b
 }
 
 // accRound3Models are rawModel(39, dc) for the dc the first two rounds

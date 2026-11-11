@@ -424,31 +424,30 @@ func TestAccMatch(t *testing.T) {
 // it to reproduce each probe bit for bit.
 const nvfp4MMAAccumulation = "raw39-rz-c+4"
 
-// accDeclared returns the model nvfp4MMAAccumulation names.
+// accDeclared returns NVFP4MMAAccumulate, the implementation of the model
+// nvfp4MMAAccumulation names, after checking that the name is one of the
+// round-3 models.
 func accDeclared(t *testing.T) func(*accProbe) float32 {
 	t.Helper()
-	for _, m := range accRound3Models() {
-		if m.name == nvfp4MMAAccumulation {
-			return m.eval
-		}
+	if !slices.ContainsFunc(accRound3Models(), func(m struct {
+		name string
+		eval func(*accProbe) float32
+	}) bool {
+		return m.name == nvfp4MMAAccumulation
+	}) {
+		t.Fatalf("no model named %q", nvfp4MMAAccumulation)
 	}
-	t.Fatalf("no model named %q", nvfp4MMAAccumulation)
-	return nil
+	return func(p *accProbe) float32 {
+		a, b := p.operands()
+		return NVFP4MMAAccumulate(p.C, &a, &b, &p.SFA, &p.SFB)
+	}
 }
 
 // TestAccDeclaredFitsMeasured checks the declared model against every
 // recorded device result.
 func TestAccDeclaredFitsMeasured(t *testing.T) {
 	m := accDeclared(t)
-	rounds := []struct {
-		file   string
-		probes []accProbe
-	}{
-		{accMeasuredFile, accProbes()},
-		{accConfirmMeasuredFile, accConfirmProbes()},
-		{accRound3MeasuredFile, accRound3Probes()},
-	}
-	for _, r := range rounds {
+	for _, r := range accRecordedRounds() {
 		measured := readAccMeasuredFile(t, r.file)
 		if len(measured) != len(r.probes) {
 			t.Fatalf("%s has %d results, want %d", r.file, len(measured), len(r.probes))
@@ -462,6 +461,22 @@ func TestAccDeclaredFitsMeasured(t *testing.T) {
 				t.Errorf("%s: %s = %v, measured %v", nvfp4MMAAccumulation, p.Name, got, v)
 			}
 		}
+	}
+}
+
+// accRecordedRounds are the probe rounds whose device results are in
+// testdata.
+func accRecordedRounds() []struct {
+	file   string
+	probes []accProbe
+} {
+	return []struct {
+		file   string
+		probes []accProbe
+	}{
+		{accMeasuredFile, accProbes()},
+		{accConfirmMeasuredFile, accConfirmProbes()},
+		{accRound3MeasuredFile, accRound3Probes()},
 	}
 }
 

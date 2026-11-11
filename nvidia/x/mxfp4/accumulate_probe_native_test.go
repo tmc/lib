@@ -330,3 +330,22 @@ func TestAccRound3Native(t *testing.T) {
 	}
 	checkAccDeclared(t, probes, mma)
 }
+
+// TestAccRound4Native runs the round-4 probes and requires exactly the
+// declared model to match.
+func TestAccRound4Native(t *testing.T) {
+	probes := accRound4Probes()
+	_, mma, tree := runAccProbes(t, probes)
+	preds := accRound4Predictions()
+	measured := map[string]float32{}
+	for i, p := range probes {
+		measured[p.Name] = mma[i]
+		t.Logf("%-22s mma %-16.10g exact %-22s tree %.10g", p.Name, mma[i], preds[i].Exact, tree[i])
+	}
+	matches := accRound4Match(measured, preds)
+	t.Logf("round-4 models consistent with every probe: %v", matches)
+	if len(matches) != 1 || matches[0] != nvfp4MMAAccumulation {
+		t.Errorf("round 4 matches %v, want exactly the declared %q", matches, nvfp4MMAAccumulation)
+	}
+	checkAccDeclared(t, probes, mma)
+}
