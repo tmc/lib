@@ -9,15 +9,16 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
-// The partitioned kernel's own roles do not finish under cudahostemu (its
-// train role stops at step 0 with or without a background role), so this
-// test runs the yield protocol the partitioned kernel uses on a kernel of
-// the same shape. bg_partitioned has foreground CTAs 0 and 1, which mark
-// their acks left at the start, as the partitioned kernel does, wait for
-// the go word and leave through cudamega_foreground_exit on a leave word,
-// and background CTA 2, which runs the role with that leave word. A host
-// thread plays [Yield]: it replaces the yield word with plain stores and
-// reads the acks. It
+// TestPartitionedKernelYieldHostEmu runs the yield protocol on the
+// partitioned kernel itself, whose foreground leaves when its work is
+// done. This test runs it on a kernel whose foreground leaves on command,
+// so it can make the foreground leave while the role is paused.
+// bg_partitioned has foreground CTAs 0 and 1, which mark their acks left
+// at the start, as the partitioned kernel does, wait for the go word and
+// leave through cudamega_foreground_exit on a leave word, and background
+// CTA 2, which runs the role with that leave word. A host thread plays
+// [Yield]: it replaces the yield word with plain stores and reads the
+// acks. It
 //
 //	waits for two background blocks, pauses, waits for the acks, holds
 //	the pause for 20 ms, resumes, waits for the acks and two more blocks;

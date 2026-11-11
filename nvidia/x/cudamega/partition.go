@@ -698,6 +698,15 @@ constexpr unsigned int ROLE_SIM   = 3u;
 constexpr unsigned int ROLE_BACKGROUND = 4u;
 constexpr unsigned long long SPIN_LIMIT = 200000000ull;
 
+// CUDAMEGA_SHARED declares a per-block shared variable. Under cudahostemu,
+// whose static __shared__ is one object for all blocks running at once,
+// it uses the emulator's per-block shared memory instead.
+#if defined(CUDAHOSTEMU)
+#define CUDAMEGA_SHARED(T, name) CUDAHOSTEMU_SHARED(T, name##_cell, [1]); T& name = name##_cell[0]
+#else
+#define CUDAMEGA_SHARED(T, name) __shared__ T name
+#endif
+
 __device__ __forceinline__ unsigned int get_smid() {
 #if defined(EG_HOST_EMU)
     return blockIdx.x;
@@ -912,11 +921,11 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     unsigned int n_data,
     unsigned int n_prompt
 ) {
-    __shared__ unsigned int s_step;
-    __shared__ unsigned int s_phase;
-    __shared__ unsigned int s_local_task;
-    __shared__ unsigned int s_stop;
-    __shared__ unsigned int s_smid;
+    CUDAMEGA_SHARED(unsigned int, s_step);
+    CUDAMEGA_SHARED(unsigned int, s_phase);
+    CUDAMEGA_SHARED(unsigned int, s_local_task);
+    CUDAMEGA_SHARED(unsigned int, s_stop);
+    CUDAMEGA_SHARED(unsigned int, s_smid);
 
     if (threadIdx.x == 0u) {
         s_smid = get_smid();
