@@ -142,6 +142,10 @@ type CostModel struct {
 	// does not widen the envelope.
 	Envelope *Envelope `json:"envelope,omitempty"`
 
+	// TensorParallel, if set, prices every step on a tensor-parallel
+	// replica; see WithTensorParallel. Nil prices one GPU.
+	TensorParallel *TensorParallelCost `json:"tensor_parallel,omitempty"`
+
 	// TotalSMs is the total streaming multiprocessor count on one GPU
 	// (58 on NVIDIA L4 sm_89).
 	TotalSMs int `json:"total_sms"`
@@ -389,6 +393,10 @@ func (m *CostModel) Clone() *CostModel {
 		}
 		cp.Envelope = &env
 	}
+	if m.TensorParallel != nil {
+		tp := *m.TensorParallel
+		cp.TensorParallel = &tp
+	}
 	cp.Provenance.SourceFiles = append([]string(nil), m.Provenance.SourceFiles...)
 	cp.DecodeCurve = append([]DecodeLatencyPoint(nil), m.DecodeCurve...)
 	cp.PrefillSlopes = append([]PrefillSlopeEntry(nil), m.PrefillSlopes...)
@@ -398,8 +406,11 @@ func (m *CostModel) Clone() *CostModel {
 
 // ScaleModel returns a copy of m scaled to represent a larger model by scaling
 // compute/weight-read costs by computeScale and KV cache bytes per token by kvScale.
+// The copy prices one GPU: a tensor-parallel term measured for m does not
+// carry over to another model.
 func (m *CostModel) ScaleModel(name string, computeScale, kvScale float64) *CostModel {
 	cp := m.Clone()
+	cp.TensorParallel = nil
 	cp.Provenance.Model = name
 	// Scaling creates an estimate for another shape, not a measured fit.
 	cp.Provenance.StepFit = nil
@@ -497,6 +508,14 @@ func (m *CostModel) StepDurationMS(decodeRows, promptRows int) float64 {
 // milliseconds given consecutivePrefillSteps (1 for the first prefill step after
 // pure decode, >=2 for consecutive back-to-back mixed prefill steps).
 func (m *CostModel) StepDurationWithHistoryMS(decodeRows, promptRows, consecutivePrefillSteps int) float64 {
+	ms := m.singleStepMS(decodeRows, promptRows, consecutivePrefillSteps)
+	if m.TensorParallel != nil {
+		ms = m.TensorParallel.stepMS(ms, decodeRows+promptRows)
+	}
+	return ms
+}
+
+func (m *CostModel) singleStepMS(decodeRows, promptRows, consecutivePrefillSteps int) float64 {
 	base := m.PureDecodeMS(decodeRows)
 	if promptRows <= 0 {
 		return base
@@ -581,6 +600,14 @@ func (m *CostModel) GreenContextStepDurationMS(decodeRows, promptRows, decodeSMs
 		prefillMS = isoPrefill * math.Pow(ratio, m.GreenPrefillComputeExponent)
 		if decodeRows > 0 {
 			prefillMS += 1.25 * (float64(decodeRows) / 16.0)
+		}
+	}
+	if m.TensorParallel != nil {
+		if decodeRows > 0 {
+			decodeMS = m.TensorParallel.stepMS(decodeMS, decodeRows)
+		}
+		if promptRows > 0 {
+			prefillMS = m.TensorParallel.stepMS(prefillMS, promptRows)
 		}
 	}
 	return decodeMS, prefillMS
