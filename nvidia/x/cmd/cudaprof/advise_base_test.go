@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -379,4 +380,54 @@ func TestAdviseBaseEvidenceBackedRemedies(t *testing.T) {
 			t.Fatalf("expected register spill remedy for LDLK, got: %s", rem)
 		}
 	})
+}
+
+// analyzeFixturePair analyzes two trimmed why-slower fixture captures the
+// way adviseAgainstBase does.
+func analyzeFixturePair(t *testing.T, baseTag, targetTag string) (baseRun, targetRun *DeltaCaptureRun, rules opRules) {
+	t.Helper()
+	paths := materializeTrimmedFixtures(t, t.TempDir())
+	rules, err := loadDeltaOpRules("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := deltaOptions{prefillIndex: -1}
+	baseRun, err = analyzeDeltaCapture("baseline", paths[baseTag], rules, opts, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetRun, err = analyzeDeltaCapture("target", paths[targetTag], rules, opts, "", nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return baseRun, targetRun, rules
+}
+
+func TestDeltaAdviseBaselineTermsPartitionWindow(t *testing.T) {
+	baseRun, targetRun, rules := analyzeFixturePair(t, "vllm-c1", "ours-c1")
+
+	// Premise: a step's busy time is the union of its kernels and its
+	// copies, so the ops, memcpy/memset among them, sum to busy.
+	for _, run := range []*DeltaCaptureRun{baseRun, targetRun} {
+		d := run.DecodeStep
+		var ops float64
+		for _, ms := range d.Ops {
+			ops += ms
+		}
+		if copyMS := d.Ops["memcpy/memset"]; copyMS <= 0 || math.Abs(ops-d.BusyMS) >= copyMS {
+			t.Fatalf("%s: ops sum %.4f vs busy %.4f ms/step with memcpy/memset %.4f: busy does not include the copies", run.CapturePath, ops, d.BusyMS, copyMS)
+		}
+	}
+
+	b := newDeltaAdviseBaseline(baseRun, targetRun, rules)
+	if b.TermDelta("memcpy") == 0 {
+		t.Fatal("fixture memcpy/memset delta is zero; the test cannot tell a double count")
+	}
+	sum := b.TermDelta("kernel") + b.TermDelta("memcpy") + b.TermDelta("memset") + b.TermDelta("idle")
+	window := b.TermDelta("window")
+	// Each term is rounded to 0.1 us per step.
+	if tol := int64(4 * 100 * max(1, targetRun.DecodeStep.Steps)); abs64(sum-window) > tol {
+		t.Errorf("kernel %d + memcpy %d + memset %d + idle %d = %d ns, want window %d ns (within %d)",
+			b.TermDelta("kernel"), b.TermDelta("memcpy"), b.TermDelta("memset"), b.TermDelta("idle"), sum, window, tol)
+	}
 }

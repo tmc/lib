@@ -929,6 +929,11 @@ func (b *deltaAdviseBaseline) String() string {
 	return sb.String()
 }
 
+// TermDelta returns the delta of a steady-decode term over the target's
+// steps. A step's busy time is the union of its kernels, memcpys and
+// memsets, so the kernel term is busy less the memcpy/memset op time and
+// window = kernel + memcpy + idle. The memcpy term covers memsets, and
+// the memset term is zero.
 func (b *deltaAdviseBaseline) TermDelta(term string) int64 {
 	steps := int64(max(1, b.TargetRun.DecodeStep.Steps))
 	ns := func(ms float64) int64 { return int64(math.Round(ms*1e6)) * steps }
@@ -936,7 +941,7 @@ func (b *deltaAdviseBaseline) TermDelta(term string) int64 {
 	case "window":
 		return ns(b.TargetRun.DecodeStep.WallMS - b.BaseRun.DecodeStep.WallMS)
 	case "kernel":
-		return ns(b.TargetRun.DecodeStep.BusyMS - b.BaseRun.DecodeStep.BusyMS)
+		return ns(b.TargetRun.DecodeStep.BusyMS - b.BaseRun.DecodeStep.BusyMS - b.OpDeltas["memcpy/memset"])
 	case "memcpy":
 		return ns(b.OpDeltas["memcpy/memset"])
 	case "idle":
