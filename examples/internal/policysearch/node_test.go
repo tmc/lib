@@ -197,3 +197,29 @@ func TestLane55Arms(t *testing.T) {
 		}
 	}
 }
+
+// TestNodeSearchPerGPUClocks checks that a search with per-GPU clocks runs
+// the routed static candidates on them and every other candidate
+// lockstep, rather than failing those it cannot clock.
+func TestNodeSearchPerGPUClocks(t *testing.T) {
+	cands, err := NodeCandidates(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := pdsim.DefaultSimConfig(nil, pdsim.LevelNode, 2)
+	cfg.PerGPUClocks = true
+	cell := Cell{Name: "var/c16", Requests: pdsim.VarWorkloadSet(1)[:64], Concurrency: 16}
+	res, err := Search(&Simulator{Config: cfg, SLO: testSLO}, cands, []Cell{cell})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := cfg
+	direct.Router = cands[0].Router
+	want := pdsim.RunClosedLoop(direct, cands[0].Policy, cell.Requests, cell.Concurrency)
+	lock := direct
+	lock.PerGPUClocks = false
+	lockstep := pdsim.RunClosedLoop(lock, cands[0].Policy, cell.Requests, cell.Concurrency)
+	if got := res.Scores[0][0].Metrics; got != want || got == lockstep {
+		t.Fatalf("%s: search metrics %+v, per-GPU run %+v, lockstep %+v", cands[0].Name, got, want, lockstep)
+	}
+}

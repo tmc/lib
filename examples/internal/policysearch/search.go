@@ -79,6 +79,10 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	}
 	cfg := s.Config
 	cfg.Router = c.Router
+	// Per-GPU clocks apply to routed static all-mixed candidates; the
+	// others run lockstep.
+	_, static := c.Policy.(*pdsim.StaticPolicy)
+	cfg.PerGPUClocks = s.Config.PerGPUClocks && c.Router != nil && static
 	if c.MaxStepRows > 0 {
 		if cfg.Model == nil {
 			cfg.Model = pdsim.DefaultL4Llama1BCostModel()
