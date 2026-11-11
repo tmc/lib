@@ -187,12 +187,14 @@ func TestNativeCoopDecode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("COOP %s: grid %d CTAs x %d threads on %d SMs, at most %d resident", mode, r.cfg.GridCTAs, r.cfg.ThreadsPerCTA, sms, r.maxGrid)
+	grid, maxGrid, rsms := r.Residency()
+	t.Logf("COOP %s: grid %d CTAs x %d threads on %d SMs (device query %d), at most %d resident", mode, grid, r.cfg.ThreadsPerCTA, rsms, sms, maxGrid)
 	tok := int32(1)
 	t0 := time.Now()
-	for pos := range n {
-		if tok, err = step(t, r, tok, pos); err != nil {
-			t.Fatalf("step %d: %v", pos, err)
+	for i := range n {
+		// Positions wrap inside MaxSeqLen, so a long run keeps stepping.
+		if tok, err = step(t, r, tok, i%(r.cfg.MaxSeqLen-1)); err != nil {
+			t.Fatalf("step %d: %v", i, err)
 		}
 	}
 	t.Logf("COOP %s: %d steps in %v, last token %d", mode, n, time.Since(t0), tok)

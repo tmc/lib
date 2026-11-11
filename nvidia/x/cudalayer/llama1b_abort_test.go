@@ -3,6 +3,8 @@ package cudalayer
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -55,6 +57,12 @@ func TestLlamaDecodeMegakernelHostEmuAbort(t *testing.T) {
 			if ae.Barrier != "embed" || ae.Layer != -1 {
 				t.Errorf("stopped at barrier %q, layer %d; want the embed barrier, outside the layers", ae.Barrier, ae.Layer)
 			}
+			if tt.want == stepdesc.AbortDeadline {
+				// cudahostemu runs CTA 0 alone: it arrives, CTA 1 never starts.
+				if want := []BarrierCTA{{1, 0}}; ae.Epoch != 1 || ae.Arrived != 1 || !slices.Equal(ae.Missing, want) {
+					t.Errorf("epoch %d, %d arrived, missing %v; want epoch 1, 1 arrived, missing %v", ae.Epoch, ae.Arrived, ae.Missing, want)
+				}
+			}
 			if res.AcceptedCount != 0 || res.NewPos != 0 {
 				t.Errorf("AcceptedCount, NewPos = %d, %d after the abort; want 0, 0", res.AcceptedCount, res.NewPos)
 			}
@@ -68,30 +76,42 @@ func TestLlamaDecodeMegakernelHostEmuAbort(t *testing.T) {
 }
 
 func TestAbortErrorWhere(t *testing.T) {
+	deadline := uint32(stepdesc.AbortDeadline)
+	record := func(cause, where, epoch, arrived uint32, ctas ...uint32) []uint32 {
+		return append([]uint32{cause, where, epoch, arrived}, ctas...)
+	}
 	tests := []struct {
-		cause, where uint32
-		barrier      string
-		layer        int
-		timeout      bool
-		msg          string
+		w       []uint32
+		barrier string
+		layer   int
+		timeout bool
+		missing []BarrierCTA
+		msg     string
 	}{
-		{stepdesc.AbortDeadline, 0<<8 | 1, "embed", -1, true, "cudalayer: decode megakernel aborted at the embed barrier: deadline (cause 7)"},
-		{stepdesc.AbortDeadline, 7<<8 | 5, "attn", 7, true, "cudalayer: decode megakernel aborted at the attn barrier of layer 7: deadline (cause 7)"},
-		{stepdesc.AbortDeadline, 0<<8 | 11, "lm_head", -1, true, ""},
-		{stepdesc.AbortHostRequest, 3<<8 | 9, "down", 3, false, ""},
-		{stepdesc.AbortDeadline, 0, "", -1, true, "cudalayer: decode megakernel aborted: deadline (cause 7)"},
-		{stepdesc.AbortDeadline, 12, "", -1, true, ""},
+		{record(deadline, 0<<8|1, 1, 1, 1, 0), "embed", -1, true, []BarrierCTA{{1, 0}},
+			fmt.Sprintf("cudalayer: decode megakernel aborted at the embed barrier: deadline (cause %d); 1 of 2 CTAs at barrier epoch 1; missing CTA 1 at epoch 0", deadline)},
+		{record(deadline, 7<<8|5, 40, 2, 40, 39, 40), "attn", 7, true, []BarrierCTA{{1, 39}},
+			fmt.Sprintf("cudalayer: decode megakernel aborted at the attn barrier of layer 7: deadline (cause %d); 2 of 3 CTAs at barrier epoch 40; missing CTA 1 at epoch 39", deadline)},
+		{record(deadline, 0<<8|11, 9, 2, 9, 9), "lm_head", -1, true, nil, ""},
+		{record(stepdesc.AbortHostRequest, 3<<8|9, 5, 0, 5, 5), "down", 3, false, nil, ""},
+		{record(deadline, 0, 0, 0, 0, 0), "", -1, true, nil,
+			fmt.Sprintf("cudalayer: decode megakernel aborted: deadline (cause %d)", deadline)},
+		{record(deadline, 12, 3, 0, 3, 3), "", -1, true, nil, ""},
 	}
 	for _, tt := range tests {
-		e := abortError(tt.cause, tt.where)
+		grid := len(tt.w) - 4
+		e := abortError(tt.w, grid)
 		if e.Barrier != tt.barrier || e.Layer != tt.layer {
-			t.Errorf("abortError(%d, %#x) at %q layer %d, want %q layer %d", tt.cause, tt.where, e.Barrier, e.Layer, tt.barrier, tt.layer)
+			t.Errorf("abortError(%v) at %q layer %d, want %q layer %d", tt.w, e.Barrier, e.Layer, tt.barrier, tt.layer)
 		}
 		if got := errors.Is(e, ErrBarrierTimeout); got != tt.timeout {
-			t.Errorf("abortError(%d, %#x): errors.Is ErrBarrierTimeout = %v, want %v", tt.cause, tt.where, got, tt.timeout)
+			t.Errorf("abortError(%v): errors.Is ErrBarrierTimeout = %v, want %v", tt.w, got, tt.timeout)
+		}
+		if !slices.Equal(e.Missing, tt.missing) {
+			t.Errorf("abortError(%v) missing %v, want %v", tt.w, e.Missing, tt.missing)
 		}
 		if tt.msg != "" && e.Error() != tt.msg {
-			t.Errorf("abortError(%d, %#x) = %q, want %q", tt.cause, tt.where, e.Error(), tt.msg)
+			t.Errorf("abortError(%v) = %q, want %q", tt.w, e.Error(), tt.msg)
 		}
 	}
 }

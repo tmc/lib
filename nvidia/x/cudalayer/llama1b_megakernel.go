@@ -559,8 +559,15 @@ __device__ __forceinline__ float mega_warp_allreduce_sum(float val) {
 // the host must zero bar_slot before every launch. It waits at most
 // MEGA_SYNC_BUDGET_NS, which the host defines from the config's barrier
 // timeout, and returns, alike in every thread of the CTA, zero or the
-// cause the grid must stop for, which abort[0] then holds. The first CTA
-// to see a cause stores where into abort[1].
+// cause the grid must stop for, which abort[0] then holds.
+//
+// abort is also the record the host reads after a stop: until a cause is
+// raised, each CTA stores the epoch of the barrier it reaches into
+// abort[4 + blockIdx.x] before arriving, and the first CTA to see a cause
+// stores where into abort[1], the barrier's epoch into abort[2], and how
+// many CTAs had arrived at it into abort[3]. A CTA at epoch zero had
+// reached no barrier when the grid stopped: it was not resident, or had
+// not yet started.
 __device__ __forceinline__ unsigned int mega_grid_sync(
     unsigned long long* bar_slot,
     unsigned int* abort,
@@ -569,11 +576,16 @@ __device__ __forceinline__ unsigned int mega_grid_sync(
 ) {
     __threadfence();
     const unsigned int epoch = *s_epoch + 1u;
+    if (threadIdx.x == 0u && *(volatile unsigned int*)abort == 0u) {
+        *(volatile unsigned int*)(abort + 4u + blockIdx.x) = epoch;
+    }
     const unsigned int c = eg_grid_barrier(bar_slot, epoch, eg_now_ns() + MEGA_SYNC_BUDGET_NS, abort, 0ull);
     if (threadIdx.x == 0u) {
         *s_epoch = epoch;
-        if (c != 0u) {
-            atomicCAS(abort + 1, 0u, where);
+        if (c != 0u && atomicCAS(abort + 1, 0u, where) == 0u) {
+            const unsigned long long slot = *(volatile unsigned long long*)bar_slot;
+            abort[2] = epoch;
+            abort[3] = (unsigned int)(slot >> 32) == epoch ? (unsigned int)slot : 0u;
         }
     }
     __syncthreads();
@@ -2209,15 +2221,45 @@ type AbortError struct {
 	// barrier outside the layers. Barrier is empty if no CTA recorded one.
 	Barrier string
 	Layer   int
+
+	// Epoch is the barrier's number in the step, counting from 1, and
+	// Arrived how many of the grid's CTAs had arrived at it. Missing
+	// lists the CTAs that had not, each with the last barrier it reached
+	// before the stop: epoch 0 for a CTA that was not yet resident, a
+	// lower epoch for one still in an earlier phase.
+	Epoch   uint32
+	Arrived int
+	Grid    int
+	Missing []BarrierCTA
+}
+
+// A BarrierCTA is a CTA missing from a barrier that timed out, and the
+// epoch of the last barrier it reached.
+type BarrierCTA struct {
+	CTA   int
+	Epoch uint32
 }
 
 // megaBarrierSites names the megakernel's grid barriers, indexed by the
 // site in MEGA_WHERE: each phase's barrier is the one that ends it.
 var megaBarrierSites = []string{"embed", "attn_norm", "qkv", "rope", "attn", "o_proj", "ffn_norm", "gate_up", "down", "final_norm", "lm_head"}
 
-// abortError returns the error for the abort words cause and where.
-func abortError(cause, where uint32) *AbortError {
-	e := &AbortError{Cause: cause, Layer: -1}
+// abortWords is the length of the megakernel's abort record for a grid of
+// up to 256 CTAs: cause, where, epoch, arrivals, then one epoch per CTA.
+const abortWords = 4 + 256
+
+// abortError returns the error for the abort record w of a grid of grid
+// CTAs, laid out as mega_grid_sync writes it.
+func abortError(w []uint32, grid int) *AbortError {
+	cause, where := w[0], w[1]
+	e := &AbortError{Cause: cause, Layer: -1, Epoch: w[2], Arrived: int(w[3]), Grid: grid}
+	if e.Epoch != 0 {
+		for i := 0; i < grid && 4+i < len(w); i++ {
+			if w[4+i] < e.Epoch {
+				e.Missing = append(e.Missing, BarrierCTA{CTA: i, Epoch: w[4+i]})
+			}
+		}
+	}
 	site := int(where&0xff) - 1
 	if site >= 0 && site < len(megaBarrierSites) {
 		e.Barrier = megaBarrierSites[site]
@@ -2238,7 +2280,26 @@ func (e *AbortError) Error() string {
 	case e.Barrier != "":
 		at = fmt.Sprintf(" at the %s barrier", e.Barrier)
 	}
-	return fmt.Sprintf("cudalayer: decode megakernel aborted%s: %s (cause %d)", at, stepdesc.AbortName(e.Cause), e.Cause)
+	msg := fmt.Sprintf("cudalayer: decode megakernel aborted%s: %s (cause %d)", at, stepdesc.AbortName(e.Cause), e.Cause)
+	if e.Epoch == 0 {
+		return msg
+	}
+	msg += fmt.Sprintf("; %d of %d CTAs at barrier epoch %d", e.Arrived, e.Grid, e.Epoch)
+	if len(e.Missing) > 0 {
+		var b strings.Builder
+		for i, m := range e.Missing {
+			if i == 8 {
+				fmt.Fprintf(&b, " and %d more", len(e.Missing)-i)
+				break
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%d at epoch %d", m.CTA, m.Epoch)
+		}
+		msg += "; missing CTA " + b.String()
+	}
+	return msg
 }
 
 // Is reports whether target is [ErrBarrierTimeout] and e's cause is a
@@ -2403,7 +2464,7 @@ func traceLlamaDecodeMegakernelHostEmu(
 			{Name: "cta_best_val", CType: "float", Data: make([]byte, m*gridCTAs*4)},
 			{Name: "cta_best_idx", CType: "int", Data: make([]byte, m*gridCTAs*4)},
 			{Name: "bar_slot", CType: "unsigned long long", Data: make([]byte, 8)},
-			{Name: "abort", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, opts.abort), 0)},
+			{Name: "abort", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(make([]byte, 0, 4*(4+gridCTAs)), opts.abort)[:4*(4+gridCTAs)]},
 		},
 	})
 	if err != nil {
@@ -2424,15 +2485,21 @@ func traceLlamaDecodeMegakernelHostEmu(
 		}
 		return out
 	}
+	readUints := func(b []byte) []uint32 {
+		out := make([]uint32, len(b)/4)
+		for i := range out {
+			out[i] = binary.LittleEndian.Uint32(b[i*4:])
+		}
+		return out
+	}
 
 	if c := binary.LittleEndian.Uint32(res["abort"]); c != stepdesc.AbortNone {
-		where := binary.LittleEndian.Uint32(res["abort"][4:])
 		left := VerifyStepResult{
 			AcceptedCount: int(readInts(res["d_num_accepted"])[0]),
 			NewPos:        int(readInts(res["d_pos"])[0]),
 			NextTokenID:   readInts(res["d_next_token"])[0],
 		}
-		return nil, left, readFloats(res["logits_out"]), readFloats(res["k_cache"]), readFloats(res["v_cache"]), abortError(c, where)
+		return nil, left, readFloats(res["logits_out"]), readFloats(res["k_cache"]), readFloats(res["v_cache"]), abortError(readUints(res["abort"]), gridCTAs)
 	}
 
 	it, err := iket.Decode(res["prof"], iket.LaunchInfo{
@@ -2522,10 +2589,19 @@ type LlamaDecodeMegakernelGPU struct {
 	dCTABestVal      cudamem.Slice[float32]
 	dCTABestIdx      cudamem.Slice[int32]
 	dBarSlot         cudamem.Slice[uint32] // the 64-bit grid barrier counter, as two words
-	dAbort           cudamem.Slice[uint32] // the abort word, then where it was seen
+	dAbort           cudamem.Slice[uint32] // the abort record, abortWords long
 
-	// maxGrid is the most CTAs the launch's SMs hold at once.
+	// maxGrid is the most CTAs the launch's SMs hold at once, and sms
+	// those SMs.
 	maxGrid int
+	sms     int
+}
+
+// Residency returns the runner's grid in CTAs, the most CTAs the SMs its
+// launches may use hold at once, and that SM count, as the driver
+// reported them when the runner was built.
+func (g *LlamaDecodeMegakernelGPU) Residency() (grid, maxGrid, sms int) {
+	return g.cfg.GridCTAs, g.maxGrid, g.sms
 }
 
 // NewLlamaDecodeMegakernelGPU compiles and loads the persistent Llama decode
@@ -2619,6 +2695,7 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 		stream:    stream,
 		ownStream: ownStream,
 		maxGrid:   maxGrid,
+		sms:       sms,
 	}
 	ok := false
 	defer func() {
@@ -2786,7 +2863,7 @@ func NewLlamaDecodeMegakernelGPU(ctx context.Context, dev *cuda.Device, cfg Llam
 	if runner.dBarSlot, err = allocUints(2); err != nil {
 		return nil, err
 	}
-	if runner.dAbort, err = allocUints(2); err != nil {
+	if runner.dAbort, err = allocUints(abortWords); err != nil {
 		return nil, err
 	}
 
@@ -2851,7 +2928,7 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 	if err := g.dBarSlot.CopyFromHost([]uint32{0, 0}); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
-	if err := g.dAbort.CopyFromHost([]uint32{0, 0}); err != nil {
+	if err := g.dAbort.CopyFromHost(make([]uint32, abortWords)); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
 	if wantIKET {
@@ -2959,12 +3036,12 @@ func (g *LlamaDecodeMegakernelGPU) runStep(
 	if err := g.launch(ctx, args); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
-	abort := make([]uint32, 2)
+	abort := make([]uint32, abortWords)
 	if err := g.dAbort.CopyToHost(abort); err != nil {
 		return nil, VerifyStepResult{}, nil, err
 	}
 	if abort[0] != stepdesc.AbortNone {
-		return nil, VerifyStepResult{}, nil, abortError(abort[0], abort[1])
+		return nil, VerifyStepResult{}, nil, abortError(abort, g.cfg.GridCTAs)
 	}
 
 	targets := make([]int32, Llama1BMaxVerifyM)
@@ -3334,6 +3411,7 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 		stream:    stream,
 		ownStream: ownStream,
 		maxGrid:   maxGrid,
+		sms:       sms,
 	}
 	ok := false
 	defer func() {
@@ -3546,7 +3624,7 @@ func NewLlamaDecodeMegakernelGPUBenchmark(ctx context.Context, dev *cuda.Device,
 	if runner.dBarSlot, err = allocUints(2); err != nil {
 		return nil, err
 	}
-	if runner.dAbort, err = allocUints(2); err != nil {
+	if runner.dAbort, err = allocUints(abortWords); err != nil {
 		return nil, err
 	}
 
