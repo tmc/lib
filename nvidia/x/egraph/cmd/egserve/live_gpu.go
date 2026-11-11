@@ -508,8 +508,9 @@ if [ -n "$PRE_PIDS" ]; then
     echo "refusing gpu run: foreign compute pids before launch: $PRE_PIDS" >&2
     exit 2
 fi
-if [ -x /home/tmc/ml-explore/bin/gpu-lock ]; then
-    /home/tmc/ml-explore/bin/gpu-lock "$WDIR/benchmark_bin"
+GPU_LOCK=$(command -v gpu-lock || echo "$HOME/ml-explore/bin/gpu-lock")
+if [ -x "$GPU_LOCK" ]; then
+    "$GPU_LOCK" "$WDIR/benchmark_bin"
 else
     "$WDIR/benchmark_bin"
 fi
