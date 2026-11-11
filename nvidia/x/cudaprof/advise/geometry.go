@@ -10,10 +10,14 @@ import (
 )
 
 func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
+	auditLaunchGeometryWithPTX(cap, report, readPTX(cap))
+}
+
+func auditLaunchGeometryWithPTX(cap *cudacapture.Capture, report *Report, ptx parsedPTX) {
 	if cap == nil {
 		return
 	}
-	launches := extractLaunches(cap)
+	launches := extractLaunchesWithPTX(cap, ptx)
 
 	if cap.Profile != nil && len(cap.Profile.Sample) > 0 && len(launches) == 0 {
 		report.Items = append(report.Items, Item{
@@ -28,14 +32,14 @@ func auditLaunchGeometry(cap *cudacapture.Capture, report *Report) {
 		return
 	}
 
-	sms, hasSMCount := captureSMCount(cap)
+	sms, hasSMCount := captureSMCountWithPTX(cap, ptx)
 	smCount := sms.n
-	maxWarpsPerSM, maxBlocksPerSM, hasLimits := determineDeviceLimits(cap)
+	maxWarpsPerSM, maxBlocksPerSM, hasLimits := determineDeviceLimitsWithPTX(cap, ptx)
 
 	if cap.Profile != nil && len(launches) > 0 {
 		if !hasLimits {
 			report.Items = append(report.Items, skippedAuditItem(
-				unknownArchReason(parseArchFromCapture(cap))+"; advise does not query the local host's device, so the single-warp theoretical SM occupancy audit was skipped.",
+				unknownArchReason(archFromParsedPTX(cap, ptx))+"; advise does not query the local host's device, so the single-warp theoretical SM occupancy audit was skipped.",
 				"device compute capability supported by x/cudaoccupancy",
 			))
 		}
@@ -283,6 +287,10 @@ func worstKernel(stats map[string]*underSubscribedStat) (string, uint64) {
 // one warp per SM. The per-SM rule needs the device SM count; when the capture
 // does not record it, only the single-thread rule runs and the finding says so.
 func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
+	auditUnderSubscribedLaunchesWithPTX(cap, report, readPTX(cap))
+}
+
+func auditUnderSubscribedLaunchesWithPTX(cap *cudacapture.Capture, report *Report, ptx parsedPTX) {
 	if cap == nil {
 		return
 	}
@@ -291,7 +299,7 @@ func auditUnderSubscribedLaunches(cap *cudacapture.Capture, report *Report) {
 		return
 	}
 
-	smCount, hasSMCount := determineSMCount(cap)
+	smCount, hasSMCount := determineSMCountWithPTX(cap, ptx)
 	warpPerSMThreads := 0
 	if hasSMCount {
 		warpPerSMThreads = smCount * warpSize

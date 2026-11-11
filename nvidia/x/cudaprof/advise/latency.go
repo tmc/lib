@@ -47,7 +47,11 @@ func (g *kernelGeometry) dominantCTAs() int {
 // across more of them is the lever. Upstream ds4's one-CTA top-k sort and its
 // 64-CTA indexed attention on 48 SMs were both fixed that way.
 func auditLatencyBoundKernels(cap *cudacapture.Capture, report *Report) {
-	sms, ok := captureSMCount(cap)
+	auditLatencyBoundKernelsWithPTX(cap, report, readPTX(cap))
+}
+
+func auditLatencyBoundKernelsWithPTX(cap *cudacapture.Capture, report *Report, ptx parsedPTX) {
+	sms, ok := captureSMCountWithPTX(cap, ptx)
 	if !ok || sms.n <= 0 {
 		return
 	}

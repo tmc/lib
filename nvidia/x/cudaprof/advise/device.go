@@ -40,7 +40,16 @@ func determineSMCount(cap *cudacapture.Capture) (int, bool) {
 	return c.n, ok
 }
 
+func determineSMCountWithPTX(cap *cudacapture.Capture, ptx parsedPTX) (int, bool) {
+	c, ok := captureSMCountWithPTX(cap, ptx)
+	return c.n, ok
+}
+
 func captureSMCount(cap *cudacapture.Capture) (smCount, bool) {
+	return captureSMCountWithPTX(cap, readPTX(cap))
+}
+
+func captureSMCountWithPTX(cap *cudacapture.Capture, ptx parsedPTX) (smCount, bool) {
 	if cap == nil {
 		return smCount{}, false
 	}
@@ -50,7 +59,7 @@ func captureSMCount(cap *cudacapture.Capture) (smCount, bool) {
 	if p, ok := productProfile(captureDeviceName(cap)); ok {
 		return profileSMCount(p)
 	}
-	arch := parseArchFromCapture(cap)
+	arch := archFromParsedPTX(cap, ptx)
 	if p, ok := productProfile(arch); ok {
 		return profileSMCount(p)
 	}

@@ -16,6 +16,24 @@ import (
 	"github.com/tmc/lib/nvidia/x/internal/capturefiles"
 )
 
+// parsedPTX belongs to one analysis. A nil module retains a failed or absent
+// parse; consumers must not parse again or infer facts from it.
+type parsedPTX struct {
+	module *cudaptx.Module
+	file   string
+}
+
+func readPTX(cap *cudacapture.Capture) parsedPTX {
+	data, file, _ := capturefiles.PTX(cap)
+	var mod *cudaptx.Module
+	if len(data) > 0 {
+		if parsed, err := cudaptx.ParseBytes(data); err == nil {
+			mod = parsed
+		}
+	}
+	return parsedPTX{module: mod, file: file}
+}
+
 func architectureCompatible(target, req string) bool {
 	target = strings.ToLower(strings.TrimSpace(target))
 	req = strings.ToLower(strings.TrimSpace(req))
@@ -52,10 +70,14 @@ func parseSM(s string) int {
 // per SM for the capture's architecture via x/cudaoccupancy. It returns
 // ok=false when the capture does not record a known architecture.
 func determineDeviceLimits(cap *cudacapture.Capture) (maxWarps int, maxBlocks int, ok bool) {
+	return determineDeviceLimitsWithPTX(cap, readPTX(cap))
+}
+
+func determineDeviceLimitsWithPTX(cap *cudacapture.Capture, ptx parsedPTX) (maxWarps int, maxBlocks int, ok bool) {
 	if cap == nil {
 		return 0, 0, false
 	}
-	arch := parseArchFromCapture(cap)
+	arch := archFromParsedPTX(cap, ptx)
 	if arch == "" {
 		return 0, 0, false
 	}
@@ -97,16 +119,18 @@ func parseSMCountFromJSON(data []byte) int {
 }
 
 func parseArchFromCapture(cap *cudacapture.Capture) string {
+	return archFromParsedPTX(cap, readPTX(cap))
+}
+
+func archFromParsedPTX(cap *cudacapture.Capture, ptx parsedPTX) string {
 	if cap == nil {
 		return ""
 	}
 	if cap.SystemInfo != nil && cap.SystemInfo.SMArch != "" {
 		return cap.SystemInfo.SMArch
 	}
-	if ptxData, _, _ := capturefiles.PTX(cap); len(ptxData) > 0 {
-		if mod, err := cudaptx.ParseBytes(ptxData); err == nil && mod != nil && mod.Target != "" {
-			return mod.Target
-		}
+	if ptx.module != nil && ptx.module.Target != "" {
+		return ptx.module.Target
 	}
 	if len(cap.Metadata) > 0 {
 		var m map[string]any
@@ -188,6 +212,10 @@ type launchRecord struct {
 }
 
 func extractLaunches(cap *cudacapture.Capture) []launchRecord {
+	return extractLaunchesWithPTX(cap, readPTX(cap))
+}
+
+func extractLaunchesWithPTX(cap *cudacapture.Capture, ptx parsedPTX) []launchRecord {
 	if cap == nil {
 		return nil
 	}
@@ -266,26 +294,24 @@ func extractLaunches(cap *cudacapture.Capture) []launchRecord {
 	}
 
 	// 3. From PTX
-	if ptxData, ptxFile, _ := capturefiles.PTX(cap); len(ptxData) > 0 {
-		if mod, err := cudaptx.ParseBytes(ptxData); err == nil && mod != nil {
-			for _, k := range mod.Kernels {
-				threads := 0
-				if k.Tuning.ReqNTID[0] > 0 {
-					threads = k.Tuning.ReqNTID[0] * max(1, k.Tuning.ReqNTID[1]) * max(1, k.Tuning.ReqNTID[2])
-				} else if k.Tuning.MaxNTID[0] > 0 {
-					threads = k.Tuning.MaxNTID[0] * max(1, k.Tuning.MaxNTID[1]) * max(1, k.Tuning.MaxNTID[2])
-				}
-				if threads > 0 {
-					launches = append(launches, launchRecord{
-						Kernel:       k.Name,
-						BlockThreads: threads,
-						Location: Location{
-							Kernel: k.Name,
-							File:   ptxFile,
-							Line:   k.StartLine,
-						},
-					})
-				}
+	if mod, ptxFile := ptx.module, ptx.file; mod != nil {
+		for _, k := range mod.Kernels {
+			threads := 0
+			if k.Tuning.ReqNTID[0] > 0 {
+				threads = k.Tuning.ReqNTID[0] * max(1, k.Tuning.ReqNTID[1]) * max(1, k.Tuning.ReqNTID[2])
+			} else if k.Tuning.MaxNTID[0] > 0 {
+				threads = k.Tuning.MaxNTID[0] * max(1, k.Tuning.MaxNTID[1]) * max(1, k.Tuning.MaxNTID[2])
+			}
+			if threads > 0 {
+				launches = append(launches, launchRecord{
+					Kernel:       k.Name,
+					BlockThreads: threads,
+					Location: Location{
+						Kernel: k.Name,
+						File:   ptxFile,
+						Line:   k.StartLine,
+					},
+				})
 			}
 		}
 	}

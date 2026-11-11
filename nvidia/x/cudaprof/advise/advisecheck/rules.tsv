@@ -14,11 +14,11 @@ exposed-comm	2	timeline	flag	cost|context	activity timeline (comm kernels, peer 
 family-dominance	1	timeline	flag	read-first	profile kernel times or samples; kernel activity records (dispatch count)	pct>=50[R] duty.go:140; dispatches>=10[U] duty.go:140	UNPLANTED: fires on any capture one family dominates; scored as a precision cost
 fastmath	1	static	flag	cost	PTX; SASS; cubin frame size	argument-reduction guard 105615[M "taken from nvcc and NVRTC output"] fastmath.go:77; frame>0 or local>0[M "use_fast_math took the stack frame to zero"] fastmath.go:60	UNPLANTED: plantable as precise sinf with a stack frame; no section 3.2 row
 fp4-dequant	2	static	flag	cost	SASS; arch feature table	PRMT>=2*warp MMAs[U] tensor.go:163; PRMT>=32 `c.permutes >= 2*minWarpMMA`[U] tensor.go:163; target supports tcgen05 or mxf4 `targetSupports(arch, "tcgen05")`[H] tensor.go:136	NOT_PLANTABLE: needs a tcgen05 or mxf4 target
-frame-size	1	static	flag	context	cubin .nv.info (EIATTR_FRAME_SIZE)	FrameSizeBytes>0[R] occupancy.go:36	register-spill
-geometry-unlabeled	1	integrity	flag	context	profile samples (launch geometry labels)	samples>0 and launches==0[R] geometry.go:18	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
+frame-size	1	static	flag	context	cubin .nv.info (EIATTR_FRAME_SIZE)	FrameSizeBytes>0[R] occupancy.go:44	register-spill
+geometry-unlabeled	1	integrity	flag	context	profile samples (launch geometry labels)	samples>0 and launches==0[R] geometry.go:22	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 gpr-cliff	2	static	flag	cost	SASS (live GPR); arch	peakGPR>128[H] analyze.go:270; peakGPR>64[H] analyze.go:286; 128 threads/block default[U] analyze.go:253	occupancy-limit
 gpr-limit	1	static	flag	read-first	SASS (live GPR)	peakGPR>255[H] analyze.go:259	register-spill
-grid-starvation	1	geometry	flag	context	launch geometry labels; SM count	GridBlocks<SMCount[R] geometry.go:147	latency-tiny-grid
+grid-starvation	1	geometry	flag	context	launch geometry labels; SM count	GridBlocks<SMCount[R] geometry.go:151	latency-tiny-grid
 host-cost	1	timeline	flag	cost|context	API journal; memcpy activity	calls>=2[R] host.go:370; instantiates>=2 and 2*instantiates>=graph launches[U] host.go:383; negligibleDeviceNanos=500000[U] rank.go:306; negligibleHostSharePct=1.0[U] host.go:32	host-idle
 host-dispatch	1	timeline	flag	read-first	API journal (correlation); activity timeline	overhead/span>0.15[U] dispatch.go:62; dominant gap 25[M "one 63.8 ms gap out of 70.4 ms"] duty.go:576	host-idle
 host-loop	1	timeline	flag	cost	activity timeline	same-kernel launches>=50[U] sequence.go:265	launch-overhead
@@ -36,11 +36,11 @@ iteration-host-sync	1	iteration	flag	cost	iteration report	in >=half of steady i
 iteration-idle	1	iteration	flag	cost	iteration report	IdleShare=0.10[U] iteration/advise.go:65	host-idle
 iteration-steady-alloc	1	iteration	flag	cost	iteration report	in >=half of steady iterations `2*in >= n`[U] iteration/advise.go:106	UNPLANTED: plantable as a per-step cudaMalloc; no section 3.2 row
 kernel-patterns	1	aggregate	aggregate	context	other findings on one kernel	patterns per kernel>=2[R] rank.go:274	NOT_PLANTABLE: aggregate of other rules
-latency-bound	1	lane62	flag	cost	activity timeline (grid); SM count	latencyBoundSharePct=5[U] latency.go:15; CTAs<=SMs `ctas <= sms.n`[R] latency.go:104; CTAs<2*SMs and tail<=SMs/2[M "64-CTA indexed attention on 48 SMs"] latency.go:107	latency-tiny-grid
-maxreg	1	static	flag	cost	cubin .nv.info (EIATTR_MAXREG_COUNT)	Registers>=MaxRegCount[R] occupancy.go:52	register-spill
+latency-bound	1	lane62	flag	cost	activity timeline (grid); SM count	latencyBoundSharePct=5[U] latency.go:15; CTAs<=SMs `ctas <= sms.n`[R] latency.go:108; CTAs<2*SMs and tail<=SMs/2[M "64-CTA indexed attention on 48 SMs"] latency.go:111	latency-tiny-grid
+maxreg	1	static	flag	cost	cubin .nv.info (EIATTR_MAXREG_COUNT)	Registers>=MaxRegCount[R] occupancy.go:60	register-spill
 missing-module-code	1	integrity	flag	read-first	capture module census; kernel times	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 mma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit
-occupancy	1	static	flag	cost	cubin .nv.info; PTX tcgen05.alloc; launch geometry; device table	Occupancy<1.0[R] occupancy.go:84; 128 threads/block default[U] occupancy.go:22	occupancy-limit
+occupancy	1	static	flag	cost	cubin .nv.info; PTX tcgen05.alloc; launch geometry; device table	Occupancy<1.0[R] occupancy.go:92; 128 threads/block default[U] occupancy.go:30	occupancy-limit
 op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:244; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:249	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:271; delta>=0.10 ms/step[U] advise_base.go:282	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:366	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
@@ -48,13 +48,13 @@ ptx-arch	1	static	flag	read-first	PTX	module target below instruction minimum `!
 ptx-mad-wide	1	static	flag	context	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 2 rows per kernel[U] analyze.go:424	UNPLANTED: static PTX pattern read only without SASS
 ptx-scalar-load	2	static	flag	cost	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 3 rows then a summary[U] analyze.go:386	UNPLANTED: static PTX pattern read only without SASS
 rank-skew	1	timeline	flag	cost	multi-rank activity timelines	matched collectives>0[R] multirank.go:254	UNPLANTED: needs a multi-rank capture on the 2xL4
-reduction-block	1	geometry	flag	cost	launch geometry labels; kernel names	BlockThreads>=128[U] geometry.go:102; name ordered_chunks/pair_ordered/chunk+reduce[M "e.g. ds4_f16_pair_ordered_chunks"] geometry.go:104	UNPLANTED: kernel-name heuristic; invariance control renames ordered_chunks
+reduction-block	1	geometry	flag	cost	launch geometry labels; kernel names	BlockThreads>=128[U] geometry.go:106; name ordered_chunks/pair_ordered/chunk+reduce[M "e.g. ds4_f16_pair_ordered_chunks"] geometry.go:108	UNPLANTED: kernel-name heuristic; invariance control renames ordered_chunks
 round-trip	2	timeline	bound	context	activity timeline (adjacent kernel names, shapes, buffers)	-	NOT_PLANTABLE: upper bound from a kernel-name heuristic; scored by G3 pairs and invariance controls
 shared-activation	1	timeline	flag	context	activity timeline (adjacent GEMV names, shapes, buffers)	-	UNPLANTED: kernel-name heuristic; invariance control renames qa/kv kernels
 short-kernels	1	projection	prediction	cost	activity timeline; device bandwidth table	ShortKernelNanos=10000[U] projection.go:74; short share of projected step>=5%[U] projection.go:207	launch-overhead
 short-sequence	1	timeline	flag	context|cost	activity timeline; API journal (correlation)	run length>=5[U] sequence.go:119; median<10000 ns[U] sequence.go:16; lowDutyCyclePct=75[U] sequence.go:19; hostBehindFraction=0.75[U] sequence.go:23	launch-overhead
-single-thread	1	geometry	flag	read-first	activity timeline (grid x block)	threads==1[R] geometry.go:330	UNPLANTED: plantable as a grid 1 block 1 launch; no section 3.2 row
-single-warp	1	geometry	flag	cost	launch geometry labels; arch occupancy limits	BlockThreads<=32[H] geometry.go:54; GridBlocks==1 suppressed[R] geometry.go:60; resident warps<max warps/SM `residentWarpsPerSM >= maxWarpsPerSM`[R] geometry.go:77	latency-tiny-grid
+single-thread	1	geometry	flag	read-first	activity timeline (grid x block)	threads==1[R] geometry.go:338	UNPLANTED: plantable as a grid 1 block 1 launch; no section 3.2 row
+single-warp	1	geometry	flag	cost	launch geometry labels; arch occupancy limits	BlockThreads<=32[H] geometry.go:58; GridBlocks==1 suppressed[R] geometry.go:64; resident warps<max warps/SM `residentWarpsPerSM >= maxWarpsPerSM`[R] geometry.go:81	latency-tiny-grid
 skipped-audit	1	integrity	flag	context	capture provenance (arch, SM count)	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 spill	1	static	flag	read-first	SASS (LDL/STL/.LOCAL)	-	register-spill
 stall-branch	1	stall	flag	cost|read-first	pc samples stall_branch; SASS	ratio>=0.20[U] uncoalesced.go:279; stalls>=50[U] uncoalesced.go:279; read-first at ratio>=0.50[U] uncoalesced.go:281; candidates<=3[U] uncoalesced.go:476	UNPLANTED: plantable as warp divergence; no section 3.2 row
@@ -65,7 +65,7 @@ stall-mem-region	1	stall	flag	cost	pc samples stall_memory; SASS (LDG, or the LD
 stall-scoreboard	1	stall	flag	cost|read-first	pc samples stall_scoreboard; SASS	ratio>=0.25[U] uncoalesced.go:262; stalls>=50[U] uncoalesced.go:262; read-first at ratio>=0.50[U] uncoalesced.go:264; candidates<=3[U] uncoalesced.go:415	bank-conflict
 stall-scoreboard-region	1	stall	flag	cost	pc samples stall_scoreboard; SASS	ratio>=0.25 and stalls>=50[U] uncoalesced.go:262; candidates>3[U] uncoalesced.go:439	bank-conflict
 stall-wait	1	stall	flag	cost	pc samples stall_wait; a BAR opcode at or just before the sampled PC	ratio>=0.35[U] uncoalesced.go:297; stalls>=50[U] uncoalesced.go:297; top 3 rows[U] uncoalesced.go:539	barrier-stall
-sub-warp-grid	1	geometry	flag	cost	activity timeline (grid x block); SM count	threads<SMs*32 `threads < warpPerSMThreads`[H] geometry.go:334	latency-tiny-grid
+sub-warp-grid	1	geometry	flag	cost	activity timeline (grid x block); SM count	threads<SMs*32 `threads < warpPerSMThreads`[H] geometry.go:342	latency-tiny-grid
 target-projection	1	projection	prediction	cost|context	activity timeline; device bandwidth table	ShortKernelNanos=10000[U] projection.go:74; idle/projected<0.05 gives context[U] projection.go:155; bandwidths from cudadevicetable (Unverified) `sp.MemoryGBps`[H] projection.go:109	NOT_PLANTABLE: model of another device; scored by G3 L4-to-GB10 pairs
 tensor-path	1	static	flag	context	SASS	tensor ops>0[R] tensor.go:141	compute-bound-mma
 tma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit

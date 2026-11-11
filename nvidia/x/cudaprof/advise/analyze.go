@@ -50,6 +50,11 @@ func AnalyzeWithEvidence(cap *cudacapture.Capture, source cudaevidence.Source) (
 }
 
 func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, error) {
+	return analyzeWithPTX(cap, source, readPTX(cap))
+}
+
+// analyzeWithPTX uses one completed parse, including a failed or absent parse.
+func analyzeWithPTX(cap *cudacapture.Capture, source *cudaevidence.Source, ptx parsedPTX) (*Report, error) {
 	if cap == nil {
 		return nil, errors.New("nil capture")
 	}
@@ -128,7 +133,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 	}
 
 	// 2. Register Pressure Curves (via cudaprof/pressure.go)
-	launches := extractLaunches(cap)
+	launches := extractLaunchesWithPTX(cap, ptx)
 	launchesByKernel := make(map[string]launchRecord, len(launches))
 	for _, l := range launches {
 		launchesByKernel[l.Kernel] = l
@@ -140,16 +145,11 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 	resources, unreadResources := kernelResources(images)
 	report.ResourcesUnread = unreadResources
 	if len(resources) == 0 {
-		resources = ptxasResources(capturePTXASReport(cap), parseArchFromCapture(cap))
+		resources = ptxasResources(capturePTXASReport(cap), archFromParsedPTX(cap, ptx))
 	}
 
-	ptxData, ptxFile, _ := capturefiles.PTX(cap)
-	var ptxMod *cudaptx.Module
-	if len(ptxData) > 0 {
-		if mod, err := cudaptx.ParseBytes(ptxData); err == nil {
-			ptxMod = mod
-		}
-	}
+	ptxFile := ptx.file
+	ptxMod := ptx.module
 
 	// Precise float math, charged only where it costs local memory.
 	mathKernels, math := floatMathByKernel(disasm, ptxMod, ptxFile)
@@ -164,7 +164,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 		// No default: an occupancy figure computed for an architecture the
 		// capture does not name is another device's figure. The cliff
 		// findings below then state the register count without one.
-		arch := parseArchFromCapture(cap)
+		arch := archFromParsedPTX(cap, ptx)
 		for _, fn := range disasm.Functions {
 			var peakGPR, peakUGPR int
 			var peakGPRAddr, peakUGPRAddr uint64
@@ -323,7 +323,7 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 		}
 	}
 
-	auditTensorPath(parseArchFromCapture(cap), disasm, modules, report)
+	auditTensorPath(archFromParsedPTX(cap, ptx), disasm, modules, report)
 
 	// 3. PTX Architecture Audits (via x/cudaptx)
 	if mod := ptxMod; mod != nil {
@@ -453,14 +453,14 @@ func analyze(cap *cudacapture.Capture, source *cudaevidence.Source) (*Report, er
 	auditCaptureStatus(cap, report)
 
 	// 3. CUBIN ELF Resource & Microarchitecture Occupancy Audit (via x/cudaoccupancy)
-	auditCUBINResourceOccupancy(cap, report, resources, launchesByKernel, math, ptxTensorMemory(ptxMod))
+	auditCUBINResourceOccupancyWithPTX(cap, report, resources, launchesByKernel, math, ptxTensorMemory(ptxMod), ptx)
 
 	// 4. Launch Geometry Audits (Underpopulated Thread Block & SM Grid Starvation)
-	auditLaunchGeometry(cap, report)
+	auditLaunchGeometryWithPTX(cap, report, ptx)
 
 	// 5. Under-subscribed Launch Audit (Single-Threaded & Sub-Warp-Per-SM Grids)
-	auditUnderSubscribedLaunches(cap, report)
-	auditLatencyBoundKernels(cap, report)
+	auditUnderSubscribedLaunchesWithPTX(cap, report, ptx)
+	auditLatencyBoundKernelsWithPTX(cap, report, ptx)
 
 	// 6. Uncoalesced Memory Access Audit (SASS & PC Sampling & Remarks)
 	auditUncoalescedMemory(cap, report, disasm)

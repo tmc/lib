@@ -14,8 +14,16 @@ func auditCUBINResourceOccupancy(cap *cudacapture.Capture, report *Report, infos
 	if cap == nil || len(infos) == 0 {
 		return
 	}
+	auditCUBINResourceOccupancyWithPTX(cap, report, infos, launchesByKernel, math, tmem, readPTX(cap))
+}
 
-	arch := parseArchFromCapture(cap)
+// auditCUBINResourceOccupancyWithPTX shares the invocation-local completed parse.
+func auditCUBINResourceOccupancyWithPTX(cap *cudacapture.Capture, report *Report, infos []kernelResource, launchesByKernel map[string]launchRecord, math map[string]floatMath, tmem map[string]tensorMemory, ptx parsedPTX) {
+	if cap == nil || len(infos) == 0 {
+		return
+	}
+
+	arch := archFromParsedPTX(cap, ptx)
 	dev, deviceErr := cudaoccupancy.LookupDevice(arch)
 
 	for _, k := range infos {
