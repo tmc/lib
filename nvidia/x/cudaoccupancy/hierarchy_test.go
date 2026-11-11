@@ -236,6 +236,23 @@ func TestHierarchyTensorMemoryUse(t *testing.T) {
 	}
 }
 
+// TestHierarchyTensorMemoryAllocOnly checks that a kernel that allocates
+// Tensor Memory and never moves data through it still reads as using it.
+func TestHierarchyTensorMemoryAllocOnly(t *testing.T) {
+	k, fn := control(t, "sm_100a", "tmem_alloc_only")
+	h := build(t, cudaoccupancy.HierarchyInput{Name: k.Name, Arch: "sm_100a", Kernel: k, SASS: fn})
+	l := h.Level(tensorMemory)
+	if l.Use != "used" || l.Declared.Known() {
+		t.Errorf("use = %q, declared = %v %s; want used, unavailable", l.Use, l.Declared.Value, l.Declared.Basis)
+	}
+	// ptxas 13.5 writes two FIND_AND_SET for the alloc and one AND for the dealloc.
+	for name, want := range map[string]float64{"alloc": 3, "store_from_registers": 0, "load_to_registers": 0} {
+		if c := detail(t, l, name); c.Value != want {
+			t.Errorf("%s = %v, want %v", name, c.Value, want)
+		}
+	}
+}
+
 // TestHierarchyUnknownDevice checks that no level of a device absent from
 // the tables reports a capacity.
 func TestHierarchyUnknownDevice(t *testing.T) {
@@ -314,6 +331,7 @@ func TestHierarchyControls(t *testing.T) {
 		{"sm_121a", "shared_small", "shared_large", shared},
 		{"sm_100a", "shared_small", "shared_large", shared},
 		{"sm_100a", "tmem_unused", "tmem_used", tensorMemory},
+		{"sm_100a", "tmem_unused", "tmem_alloc_only", tensorMemory},
 	} {
 		t.Run(tt.arch+"/"+tt.differ.String(), func(t *testing.T) {
 			rec := func(name string) *cudaoccupancy.Hierarchy {

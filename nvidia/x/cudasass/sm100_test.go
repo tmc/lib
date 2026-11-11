@@ -105,9 +105,16 @@ func TestSM100ClassifyInst(t *testing.T) {
 			ok:   true,
 		},
 		{
-			name: "utcatomsws_not_classified",
+			name: "utcatomsws_alloc",
 			inst: Instruction{Opcode: "UTCATOMSWS.2CTA.FIND_AND_SET.ALIGN", Operands: "UP0, UR4, UR4"},
-			ok:   false,
+			want: SM100InstInfo{Kind: SM100Alloc, Mnemonic: "UTCATOMSWS.2CTA.FIND_AND_SET.ALIGN", CTAGroup: 2},
+			ok:   true,
+		},
+		{
+			name: "utcatomsws_dealloc",
+			inst: Instruction{Opcode: "UTCATOMSWS.AND", Operands: "URZ, UR4"},
+			want: SM100InstInfo{Kind: SM100Alloc, Mnemonic: "UTCATOMSWS.AND"},
+			ok:   true,
 		},
 		{
 			name: "non_sm100_ffma",

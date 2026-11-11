@@ -19,6 +19,7 @@ const (
 	SM100LDTM      SM100Kind = "LDTM"         // tcgen05.ld TMEM -> register load
 	SM100STTM      SM100Kind = "STTM"         // tcgen05.st register -> TMEM store
 	SM100ELECT     SM100Kind = "ELECT"        // elect.sync single-thread leader election
+	SM100Alloc     SM100Kind = "UTCATOMSWS"   // tcgen05.alloc / tcgen05.dealloc: TMEM column allocator
 )
 
 // SM100InstInfo holds decoded attributes of a Blackwell/Rubin sm_100a/sm_103a/sm_107a SASS instruction.
@@ -45,6 +46,7 @@ type SM100Summary struct {
 	LDTM         int
 	STTM         int
 	ELECT        int
+	UTCATOMSWS   int // Tensor Memory allocator operations
 	CTAGroup1    int
 	CTAGroup2    int
 	BlockScaled  int
@@ -73,6 +75,8 @@ func (s SM100Summary) Count(kind SM100Kind) int {
 		return s.STTM
 	case SM100ELECT:
 		return s.ELECT
+	case SM100Alloc:
+		return s.UTCATOMSWS
 	default:
 		if s.ByKind != nil {
 			return s.ByKind[kind]
@@ -148,6 +152,11 @@ func ClassifySM100Inst(inst Instruction) (SM100InstInfo, bool) {
 		kind = SM100STTM
 	case "ELECT":
 		kind = SM100ELECT
+	// ptxas 13.5 lowers tcgen05.alloc to UTCATOMSWS.FIND_AND_SET.ALIGN and
+	// tcgen05.dealloc to UTCATOMSWS.AND on the shared allocation word
+	// (cudaoccupancy/testdata/hierarchy/control.sm_100a.sass).
+	case "UTCATOMSWS":
+		kind = SM100Alloc
 	default:
 		return SM100InstInfo{}, false
 	}
@@ -327,6 +336,8 @@ func SummarizeSM100Function(fn Function) SM100Summary {
 			s.STTM++
 		case SM100ELECT:
 			s.ELECT++
+		case SM100Alloc:
+			s.UTCATOMSWS++
 		}
 	}
 	return s

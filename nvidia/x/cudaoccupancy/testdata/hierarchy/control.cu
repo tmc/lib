@@ -15,11 +15,13 @@ extern "C" __global__ void shared_small(float *out) { stage<256>(out); }
 extern "C" __global__ void shared_large(float *out) { stage<8192>(out); }
 
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
-// tmem_used and tmem_unused run the same code, except that where
-// tmem_used allocates 32 columns of Tensor Memory, round-trips a value
-// through them and frees them, tmem_unused keeps the same values live with
-// empty asm.
-template <bool UseTMEM>
+// tmem_used, tmem_alloc_only and tmem_unused run the same code, except
+// that where tmem_used allocates 32 columns of Tensor Memory, round-trips a
+// value through them and frees them, tmem_alloc_only only allocates and
+// frees them, and tmem_unused keeps the same values live with empty asm.
+enum { Unused, AllocOnly, RoundTrip };
+
+template <int Mode>
 __device__ void roundtrip(float *out) {
 	__shared__ unsigned slot;
 	unsigned v = threadIdx.x;
@@ -36,7 +38,7 @@ __device__ void roundtrip(float *out) {
 	__syncthreads();
 	if (threadIdx.x < 32) {
 		unsigned p = __cvta_generic_to_shared(&slot);
-		if (UseTMEM) {
+		if (Mode != Unused) {
 			asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], 32;" ::"r"(p));
 			asm volatile("tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;");
 		} else {
@@ -46,7 +48,7 @@ __device__ void roundtrip(float *out) {
 	__syncthreads();
 	unsigned taddr = slot;
 	if (threadIdx.x < 32) {
-		if (UseTMEM) {
+		if (Mode == RoundTrip) {
 			asm volatile("tcgen05.st.sync.aligned.32x32b.x1.b32 [%0], {%1};" ::"r"(taddr), "r"(v));
 			asm volatile("tcgen05.wait::st.sync.aligned;");
 			asm volatile("tcgen05.ld.sync.aligned.32x32b.x1.b32 {%0}, [%1];" : "=r"(v) : "r"(taddr));
@@ -57,7 +59,7 @@ __device__ void roundtrip(float *out) {
 	}
 	__syncthreads();
 	if (threadIdx.x < 32) {
-		if (UseTMEM) {
+		if (Mode != Unused) {
 			asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, 32;" ::"r"(taddr));
 		} else {
 			asm volatile("" ::"r"(taddr));
@@ -72,6 +74,7 @@ __device__ void roundtrip(float *out) {
 	out[threadIdx.x] = v + sum;
 }
 
-extern "C" __global__ void tmem_used(float *out) { roundtrip<true>(out); }
-extern "C" __global__ void tmem_unused(float *out) { roundtrip<false>(out); }
+extern "C" __global__ void tmem_used(float *out) { roundtrip<RoundTrip>(out); }
+extern "C" __global__ void tmem_alloc_only(float *out) { roundtrip<AllocOnly>(out); }
+extern "C" __global__ void tmem_unused(float *out) { roundtrip<Unused>(out); }
 #endif

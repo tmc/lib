@@ -448,6 +448,7 @@ func tensorMemoryLevel(in HierarchyInput, d device) HierarchyLevel {
 			{"store_from_registers", s.STTM},
 			{"load_to_registers", s.LDTM},
 			{"commit", s.UTMACMDFLUSH},
+			{"alloc", s.UTCATOMSWS},
 		} {
 			l.Details = append(l.Details, Cell{Name: k.name, Value: float64(k.n), Unit: "instructions", Basis: Compiled,
 				Source: "SASS " + in.SASS.Name + ", static count"})
