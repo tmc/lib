@@ -309,6 +309,9 @@ func (s *Service) Register(ctx context.Context, name string, source Source, labe
 	if contract, err = contract.declare(source.Contract); err != nil {
 		return State{}, err
 	}
+	if contract, err = contract.requireYield(c.PTX, source.Contract.Yield); err != nil {
+		return State{}, err
+	}
 	if err := admitLoad(c); err != nil {
 		return State{}, err
 	}

@@ -25,6 +25,11 @@ type Contract struct {
 	Access    []AccessClause
 	Overlap   []OverlapClause
 	Identity  ConfigIdentity
+
+	// Yield, if not nil, is how the kernel stops for a flag. Declared in
+	// Source.Contract it is a requirement; the candidate's contract holds
+	// the clause [DeriveYield] derived to meet it.
+	Yield *YieldClause
 }
 
 // An AlignmentClause requires the device address bound to parameter Param to

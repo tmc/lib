@@ -129,6 +129,9 @@ func (s *Service) prepareCandidate(ctx context.Context, name string, source Sour
 	if contract, err = contract.declare(source.Contract); err != nil {
 		return nil, err
 	}
+	if contract, err = contract.requireYield(c.PTX, source.Contract.Yield); err != nil {
+		return nil, err
+	}
 	if err := admitLoad(c); err != nil {
 		return nil, err
 	}

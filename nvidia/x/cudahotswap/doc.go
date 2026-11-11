@@ -7,7 +7,9 @@
 // vectorized candidate is refused before loading over a misaligned sub-slice
 // its predecessor accepted, or one that writes a buffer another parameter
 // reads without a declared overlap. A graph bound with an Identity accepts
-// only kernels declared for that configuration. Select and Revert switch
+// only kernels declared for that configuration. A Source that declares a
+// YieldClause accepts only a kernel that reads its yield flag within the
+// declared number of instructions (DeriveYield). Select and Revert switch
 // retained code. SetWatchPaths and Watch push source and tracked header
 // changes through the same checks. Subscribe receives bounded report events.
 //
