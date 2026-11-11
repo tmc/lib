@@ -1,0 +1,128 @@
+[
+ {
+  "name": "reverse_ignored",
+  "file": "cudahostemu.h",
+  "old": "        std::reverse(order.begin(), order.end());\n",
+  "new": "",
+  "want": "FAIL: (TestBlockOrder)"
+ },
+ {
+  "name": "shuffle_ignored",
+  "file": "cudahostemu.h",
+  "old": "for (size_t i = n; i > 1; --i) std::swap(order[i - 1], order[eg_emu_mix(s) % i]);",
+  "new": "(void)s;",
+  "want": "FAIL: (TestBlockOrder)"
+ },
+ {
+  "name": "shuffle_seed_ignored",
+  "file": "cudahostemu.h",
+  "old": "        uint64_t s = (uint64_t)EG_EMU_SEED;\n",
+  "new": "        uint64_t s = 0;\n",
+  "want": "FAIL: (TestBlockOrder)"
+ },
+ {
+  "name": "concurrent_ignored",
+  "file": "cudahostemu.h",
+  "old": "if (EG_EMU_CONCURRENT && cluster == 1) {",
+  "new": "if (false && EG_EMU_CONCURRENT && cluster == 1) {",
+  "want": "FAIL: (TestSequentialGridBarrierFails|TestConcurrentGridBarrier|TestConcurrentRefusesStaticShared)"
+ },
+ {
+  "name": "stall_ignored",
+  "file": "cudahostemu.h",
+  "old": "        if (linear == stall) {",
+  "new": "        if (false && linear == stall) {",
+  "want": "FAIL: (TestGridBarrierTimesOut)"
+ },
+ {
+  "name": "stall_never_started",
+  "file": "cudahostemu.h",
+  "old": "    if (stalled >= 0) {\n        threads.clear();",
+  "new": "    if (false && stalled >= 0) {\n        threads.clear();",
+  "want": "FAIL: (TestGridBarrierTimesOut)"
+ },
+ {
+  "name": "static_shared_allowed",
+  "file": "cudahostemu.h",
+  "old": "if (eg_emu_shared_end - eg_emu_shared_start > (long)sizeof eg_emu_shared_anchor) {",
+  "new": "if (false) {",
+  "want": "FAIL: (TestConcurrentRefusesStaticShared)"
+ },
+ {
+  "name": "clock_virtual_ignored",
+  "file": "cudahostemu.h",
+  "old": "#if EG_EMU_CLOCK_STEP_NS > 0\n    static std::atomic",
+  "new": "#if 0\n    static std::atomic",
+  "want": "FAIL: (TestVirtualClock|TestGridBarrierTimesOut)"
+ },
+ {
+  "name": "clock_returns_old",
+  "file": "cudahostemu.h",
+  "old": "return now.fetch_add(EG_EMU_CLOCK_STEP_NS) + EG_EMU_CLOCK_STEP_NS;",
+  "new": "return now.fetch_add(EG_EMU_CLOCK_STEP_NS);",
+  "want": "FAIL: (TestVirtualClock)"
+ },
+ {
+  "name": "points_seed_ignored",
+  "file": "cudahostemu.h",
+  "old": "eg_emu_sched_state = (uint64_t)EG_EMU_SEED ^ (linear << 20) ^ (uint64_t)i;",
+  "new": "eg_emu_sched_state = (linear << 20) ^ (uint64_t)i;",
+  "want": "FAIL: (TestSchedulePointsReplay)"
+ },
+ {
+  "name": "points_per_block_ignored",
+  "file": "cudahostemu.h",
+  "old": "eg_emu_sched_state = (uint64_t)EG_EMU_SEED ^ (linear << 20) ^ (uint64_t)i;",
+  "new": "eg_emu_sched_state = (uint64_t)EG_EMU_SEED ^ (uint64_t)i;",
+  "want": "FAIL: (TestSchedulePointsReplay)"
+ },
+ {
+  "name": "points_do_nothing",
+  "file": "cudahostemu.h",
+  "old": "#if EG_EMU_SCHED_POINTS\n    const uint64_t r",
+  "new": "#if 0\n    const uint64_t r",
+  "want": "FAIL: (TestSchedulePointsReplay)"
+ },
+ {
+  "name": "syncthreads_no_point",
+  "file": "cudahostemu.h",
+  "old": "inline void __syncthreads() {\n    eg_emu_sched_point();\n",
+  "new": "inline void __syncthreads() {\n",
+  "want": "FAIL: (TestSchedulePointsReplay)"
+ },
+ {
+  "name": "flags_drop_concurrent",
+  "file": "schedule.go",
+  "old": "\t\tf = append(f, \"-DEG_EMU_CONCURRENT=1\")\n",
+  "new": "",
+  "want": "FAIL: (TestScheduleFlags)"
+ },
+ {
+  "name": "check_allows_stall_alone",
+  "file": "schedule.go",
+  "old": "\tcase s.Stall && !s.Concurrent:\n",
+  "new": "\tcase false:\n",
+  "want": "FAIL: (TestScheduleFlags)"
+ },
+ {
+  "name": "check_allows_bad_order",
+  "file": "schedule.go",
+  "old": "case s.Order < GridOrder || s.Order > ShuffleOrder:",
+  "new": "case s.Order < GridOrder:",
+  "want": "FAIL: (TestScheduleFlags)"
+ },
+ {
+  "name": "run_drops_schedule",
+  "file": "cudahostemu.go",
+  "old": "p.Schedule.Flags()...)",
+  "new": "[]string{}...)",
+  "want": "FAIL: (TestBlockOrder|TestVirtualClock)"
+ },
+ {
+  "name": "error_drops_schedule",
+  "file": "cudahostemu.go",
+  "old": "fmt.Errorf(\"run (schedule %v): %v\\n%s\", p.Schedule, err, out.Bytes())",
+  "new": "fmt.Errorf(\"run: %v\\n%s\", err, out.Bytes())",
+  "want": "FAIL: (TestConcurrentRefusesStaticShared)"
+ }
+]

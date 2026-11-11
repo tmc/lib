@@ -79,6 +79,10 @@ type Program struct {
 	Buffers []Buffer // in the order they are bound
 	Flags   []string // extra compiler flags, such as -DEG_EMU_ZERO_SMEM
 	Mock    bool     // also include sgl_mock.h
+
+	// Schedule chooses block order, concurrency and the clock; its flags
+	// precede Flags.
+	Schedule Schedule
 }
 
 // Run compiles and runs p in dir, a scratch directory, and returns every
@@ -86,6 +90,9 @@ type Program struct {
 // spaces, follow p.Flags, so that a caller can rebuild every program
 // differently (-DEG_EMU_ZERO_SMEM, say) without editing it.
 func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) {
+	if err := p.Schedule.check(); err != nil {
+		return nil, err
+	}
 	cxx, err := Compiler()
 	if err != nil {
 		return nil, err
@@ -119,7 +126,8 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 		return nil, err
 	}
 	bin := filepath.Join(dir, "main")
-	args := append([]string{"-std=c++20", "-O1", "-w", "-pthread", "-I", dir, "-o", bin}, p.Flags...)
+	args := append([]string{"-std=c++20", "-O1", "-w", "-pthread", "-I", dir, "-o", bin}, p.Schedule.Flags()...)
+	args = append(args, p.Flags...)
 	args = append(args, strings.Fields(os.Getenv("CUDAHOSTEMU_FLAGS"))...)
 	args = append(args, cc)
 	if out, err := exec.CommandContext(ctx, cxx, args...).CombinedOutput(); err != nil {
@@ -129,7 +137,7 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("run: %v\n%s", err, out.Bytes())
+		return nil, fmt.Errorf("run (schedule %v): %v\n%s", p.Schedule, err, out.Bytes())
 	}
 	res := make(map[string][]byte, len(p.Buffers))
 	for _, b := range p.Buffers {

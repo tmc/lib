@@ -284,9 +284,13 @@ struct eg_emu_block {
     }
 };
 
+// An eg_emu_cluster is the blocks that run at once: one thread-block
+// cluster, or, in a concurrent launch (EG_EMU_CONCURRENT), the whole grid,
+// which has no cluster operations.
 struct eg_emu_cluster {
     std::barrier<> bar;
     std::vector<eg_emu_block*> blocks;
+    bool grid = false;
     explicit eg_emu_cluster(int threads) : bar(threads) {}
 };
 
@@ -296,6 +300,103 @@ inline thread_local eg_emu_cluster* eg_emu_cur_cluster;
 inline thread_local int eg_emu_lane;
 inline thread_local int eg_emu_rank;
 inline thread_local int& eg_emu_cluster_rank = eg_emu_rank;
+
+// --- schedule control ------------------------------------------------------
+//
+// These macros choose the schedule of an eg_emu_run launch. Each is a
+// compile-time constant, so a failing schedule replays by rebuilding with
+// the same -D flags (CUDAHOSTEMU_FLAGS does that without editing a test).
+//
+// EG_EMU_BLOCK_ORDER is the order in which blocks run one after another, or
+// in which a concurrent launch starts them: 0 grid order, 1 reverse, 2 a
+// shuffle drawn from EG_EMU_SEED. Clusters run whole, in that order.
+//
+// EG_EMU_CONCURRENT 1 runs every block of a non-cluster launch at once, as
+// a cooperative grid runs, so a grid barrier can complete. Static
+// __shared__ storage is one object, so a concurrent launch fails if the
+// program has any; per-block storage comes from CUDAHOSTEMU_SHARED or
+// dynamic shared memory. Cluster operations fail in a concurrent launch.
+//
+// EG_EMU_STALL_BLOCK k, in a concurrent launch, starts block k (linear,
+// x fastest) only once every other block has exited: a peer that never
+// arrives while the others wait, which bounded waits must survive.
+//
+// EG_EMU_SCHED_POINTS 1 perturbs threads at schedule points (spin-wait
+// polls, __syncthreads, atomics): each thread draws from a generator seeded
+// from EG_EMU_SEED and its block and thread index, and yields or sleeps
+// for a few microseconds by the draw. A seed replays the same draws, not
+// the host's exact interleaving.
+//
+// EG_EMU_CLOCK_STEP_NS n > 0 makes eg_emu_now_ns a virtual clock: one
+// process-wide counter that every read advances by n, so a bounded wait
+// times out after a number of polls instead of host time. It is the rule
+// of github.com/tmc/lib/nvidia/x/virtualclock. With 0, eg_emu_now_ns reads
+// the host's monotonic clock.
+#ifndef EG_EMU_BLOCK_ORDER
+#define EG_EMU_BLOCK_ORDER 0
+#endif
+#ifndef EG_EMU_SEED
+#define EG_EMU_SEED 0
+#endif
+#ifndef EG_EMU_CONCURRENT
+#define EG_EMU_CONCURRENT 0
+#endif
+#ifndef EG_EMU_STALL_BLOCK
+#define EG_EMU_STALL_BLOCK -1
+#endif
+#ifndef EG_EMU_SCHED_POINTS
+#define EG_EMU_SCHED_POINTS 0
+#endif
+#ifndef EG_EMU_CLOCK_STEP_NS
+#define EG_EMU_CLOCK_STEP_NS 0
+#endif
+
+// eg_emu_mix is splitmix64's step: it advances s and returns a draw.
+inline uint64_t eg_emu_mix(uint64_t& s) {
+    uint64_t z = (s += 0x9e3779b97f4a7c15ull);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    return z ^ (z >> 31);
+}
+
+inline thread_local uint64_t eg_emu_sched_state;
+
+// eg_emu_sched_point is a schedule point (EG_EMU_SCHED_POINTS).
+inline void eg_emu_sched_point() {
+#if EG_EMU_SCHED_POINTS
+    const uint64_t r = eg_emu_mix(eg_emu_sched_state);
+    if ((r & 3) == 0) {
+        for (uint64_t k = (r >> 2) & 63; k > 0; --k) std::this_thread::yield();
+    } else if ((r & 15) == 1) {
+        std::this_thread::sleep_for(std::chrono::microseconds((r >> 8) & 31));
+    }
+#endif
+}
+
+// eg_emu_now_ns is the emulated %globaltimer in nanoseconds (see
+// EG_EMU_CLOCK_STEP_NS).
+inline unsigned long long eg_emu_now_ns() {
+#if EG_EMU_CLOCK_STEP_NS > 0
+    static std::atomic<unsigned long long> now{0};
+    return now.fetch_add(EG_EMU_CLOCK_STEP_NS) + EG_EMU_CLOCK_STEP_NS;
+#else
+    return (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
+}
+
+// eg_emu_block_order returns the order in which to run n units.
+inline std::vector<size_t> eg_emu_block_order(size_t n) {
+    std::vector<size_t> order(n);
+    for (size_t i = 0; i < n; ++i) order[i] = i;
+    if (EG_EMU_BLOCK_ORDER == 1) {
+        std::reverse(order.begin(), order.end());
+    } else if (EG_EMU_BLOCK_ORDER == 2) {
+        uint64_t s = (uint64_t)EG_EMU_SEED;
+        for (size_t i = n; i > 1; --i) std::swap(order[i - 1], order[eg_emu_mix(s) % i]);
+    }
+    return order;
+}
 
 inline void eg_emu_wake_delayers() {
     if (eg_emu_cur_block && eg_emu_cur_block->delaying.load() > 0) eg_emu_cur_block->mbar_cv.notify_all();
@@ -406,6 +507,7 @@ template <class F> bool eg_emu_spin_until(F done) {
             }
         }
         std::this_thread::yield();
+        eg_emu_sched_point();
     }
     if (b) {
         std::lock_guard<std::mutex> lock(b->bar_mu);
@@ -423,6 +525,7 @@ inline void eg_emu_sync_release(eg_emu_block* b, int waiters) {
 }
 
 inline void __syncthreads() {
+    eg_emu_sched_point();
     eg_emu_block* b = eg_emu_cur_block;
     std::unique_lock<std::mutex> lock(b->bar_mu);
     if (++b->sync_arrived == b->live_threads) {
@@ -500,7 +603,7 @@ template <class A> A* eg_emu_shared(const char* key) {
 inline unsigned char* eg_emu_dynamic_smem() { return eg_emu_cur_block->smem.data(); }
 
 inline void eg_emu_cluster_sync() {
-    if (!eg_emu_cur_cluster) {
+    if (!eg_emu_cur_cluster || eg_emu_cur_cluster->grid) {
         std::fprintf(stderr, "cudahostemu: cluster_sync outside cluster\n");
         std::fflush(stderr);
         std::_Exit(3);
@@ -520,7 +623,7 @@ struct cluster_group {
     // same offset, in block r of the cluster. p must point into keyed or
     // dynamic shared memory; static __shared__ storage is not per block.
     template <class T> T* map_shared_rank(T* p, int r) const {
-        if (!eg_emu_cur_cluster || r < 0 || r >= (int)eg_emu_cur_cluster->blocks.size()) {
+        if (!eg_emu_cur_cluster || eg_emu_cur_cluster->grid || r < 0 || r >= (int)eg_emu_cur_cluster->blocks.size()) {
             std::fprintf(stderr, "cudahostemu: map_shared_rank(%d) outside cluster\n", r);
             std::fflush(stderr);
             std::_Exit(3);
@@ -587,6 +690,7 @@ inline int __popc(unsigned v) { return __builtin_popcount(v); }
 
 inline std::mutex eg_emu_atomic_mu;
 template <typename T> T atomicAdd(T* p, T v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     if constexpr (std::is_integral_v<T>) {
         return std::atomic_ref<T>(*p).fetch_add(v, std::memory_order_acq_rel);
@@ -597,10 +701,12 @@ template <typename T> T atomicAdd(T* p, T v) {
     }
 }
 inline unsigned long long atomicAdd(unsigned long long* p, unsigned long long v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     return std::atomic_ref<unsigned long long>(*p).fetch_add(v, std::memory_order_acq_rel);
 }
 template <typename T> T atomicMax(T* p, T v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     if constexpr (std::is_integral_v<T>) {
         std::atomic_ref<T> a(*p);
@@ -614,6 +720,7 @@ template <typename T> T atomicMax(T* p, T v) {
     }
 }
 inline unsigned long long atomicMax(unsigned long long* p, unsigned long long v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     std::atomic_ref<unsigned long long> a(*p);
     unsigned long long old = a.load(std::memory_order_acquire);
@@ -621,18 +728,21 @@ inline unsigned long long atomicMax(unsigned long long* p, unsigned long long v)
     return old;
 }
 template <typename T> T atomicMin(T* p, T v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     T old = *p;
     *p = v < old ? v : old;
     return old;
 }
 template <typename T> T atomicExch(T* p, T v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     T old = *p;
     *p = v;
     return old;
 }
 template <typename T> T atomicCAS(T* p, T cmp, T v) {
+    eg_emu_sched_point();
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     T old = *p;
     if (old == cmp) *p = v;
@@ -1721,9 +1831,112 @@ template <typename K> cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(
 // tests of launchers that size it.
 inline dim3 eg_emu_last_grid;
 
+// eg_emu_run_group runs body on every thread of the blocks ids, all at
+// once: one cluster, or a concurrent launch's whole grid. Threads start in
+// block order; the threads of block stall, if it is one of ids, start only
+// once every other block's have exited.
+template <typename F>
+void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, bool grid, long stall, F& body) {
+    const long n = (long)block.x * block.y * block.z;
+    const int count = (int)ids.size();
+    std::memset(eg_emu_shared_start, eg_emu_smem_fill, eg_emu_shared_end - eg_emu_shared_start);
+    eg_emu_cluster cl((int)(n * count));
+    cl.grid = grid;
+    std::vector<std::unique_ptr<eg_emu_block>> blocks;
+    for (int r = 0; r < count; ++r) {
+        blocks.emplace_back(new eg_emu_block((int)n));
+        eg_emu_block& b = *blocks.back();
+        b.smem.assign(smem + 16, eg_emu_smem_fill);
+        for (int w = 0; w * 32 < n; ++w) {
+            b.warps.emplace_back(new eg_emu_warp(std::min(32, (int)n - 32 * w)));
+            b.warps.back()->stalled = &b.warp_stalled;
+        }
+        cl.blocks.push_back(&b);
+    }
+    auto thread = [&](int r, int i) {
+        eg_emu_block& b = *blocks[r];
+        threadIdx = dim3(i % block.x, (i / block.x) % block.y, i / (block.x * block.y));
+        blockIdx = ids[r];
+        eg_emu_cur_block = &b;
+        eg_emu_cur_warp = b.warps[i / 32].get();
+        eg_emu_cur_cluster = &cl;
+        eg_emu_lane = i % 32;
+        eg_emu_rank = grid ? 0 : r;
+        const uint64_t linear = ((uint64_t)blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+        eg_emu_sched_state = (uint64_t)EG_EMU_SEED ^ (linear << 20) ^ (uint64_t)i;
+        eg_emu_mix(eg_emu_sched_state);
+        eg_emu_cp_pending.clear();
+        eg_emu_cp_committed = 0;
+        eg_emu_wg_async = false;
+        eg_emu_wg_pending.clear();
+        eg_emu_wg_accs.clear();
+        eg_emu_wg_committed = 0;
+        body();
+        if (!eg_emu_wg_pending.empty()) {
+            std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread %d returned with %zu wgmma ops pending (no wgmma.wait_group)\n",
+                         blockIdx.x, blockIdx.y, blockIdx.z, i, eg_emu_wg_pending.size());
+            std::fflush(stderr);
+            std::_Exit(3);
+        }
+        // Drop out of the warp first, so lanes waiting for this one are not
+        // counted as stalled once it is no longer live.
+        eg_emu_cur_warp->drop(eg_emu_lane);
+        {
+            std::lock_guard<std::mutex> lock(b.bar_mu);
+            --b.live_threads;
+            for (int j = 0; j < 16; ++j) {
+                auto& m = b.named[j];
+                if (m.arrived > 0 && (b.live_threads < m.expected || b.waiting_named == b.live_threads)) {
+                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived before exit)\n",
+                                 blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
+                    std::fflush(stderr);
+                    std::_Exit(3);
+                }
+            }
+            if (b.sync_arrived > 0 && b.sync_arrived == b.live_threads) eg_emu_sync_release(&b, b.sync_arrived);
+            eg_emu_check_deadlock(&b, "thread exit");
+            eg_emu_release_delayers(&b);
+        }
+        cl.bar.arrive_and_drop();
+    };
+    std::vector<std::thread> threads;
+    int stalled = -1;
+    for (int r = 0; r < count; ++r) {
+        const long linear = ((long)ids[r].z * gridDim.y + ids[r].y) * gridDim.x + ids[r].x;
+        if (linear == stall) {
+            stalled = r;
+            continue;
+        }
+        for (int i = 0; i < n; ++i) threads.emplace_back(thread, r, i);
+    }
+    for (auto& t : threads) t.join();
+    if (stalled >= 0) {
+        threads.clear();
+        for (int i = 0; i < n; ++i) threads.emplace_back(thread, stalled, i);
+        for (auto& t : threads) t.join();
+    }
+    for (int r = 0; r < count; ++r) {
+        eg_emu_block& b = *blocks[r];
+        for (auto& [bar, m] : b.mbars) {
+            bool inflight = m.tx != 0;
+            for (auto& [dst, seq] : m.copies) {
+                auto it = b.bulk.find(dst);
+                if (it != b.bulk.end() && it->second.seq == seq && it->second.phase >= m.phase) inflight = true;
+            }
+            if (inflight) {
+                std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) exited with mbarrier %p phase %lld incomplete: %lld transaction bytes outstanding\n",
+                             ids[r].x, ids[r].y, ids[r].z, (void*)bar, (long long)m.phase, (long long)m.tx);
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+        }
+    }
+}
+
 // eg_emu_run runs body on every thread of grid × block, cluster blocks at a
-// time along x. It reports an invalid configuration through
-// cudaGetLastError and runs nothing.
+// time along x, under the schedule the EG_EMU_* macros choose (see schedule
+// control). It reports an invalid configuration through cudaGetLastError
+// and runs nothing.
 template <typename F>
 void eg_emu_run(dim3 grid, dim3 block, size_t smem, int cluster, F body) {
     eg_emu_last_grid = grid;
@@ -1735,86 +1948,29 @@ void eg_emu_run(dim3 grid, dim3 block, size_t smem, int cluster, F body) {
     }
     gridDim = grid;
     blockDim = block;
+    // One unit per cluster, in grid order: the cluster's blocks along x.
+    std::vector<std::vector<dim3>> units;
     for (unsigned bz = 0; bz < grid.z; ++bz)
     for (unsigned by = 0; by < grid.y; ++by)
     for (unsigned cx = 0; cx < grid.x; cx += cluster) {
-        std::memset(eg_emu_shared_start, eg_emu_smem_fill, eg_emu_shared_end - eg_emu_shared_start);
-        eg_emu_cluster cl((int)(n * cluster));
-        std::vector<std::unique_ptr<eg_emu_block>> blocks;
-        for (int r = 0; r < cluster; ++r) {
-            blocks.emplace_back(new eg_emu_block((int)n));
-            eg_emu_block& b = *blocks.back();
-            b.smem.assign(smem + 16, eg_emu_smem_fill);
-            for (int w = 0; w * 32 < n; ++w) {
-                b.warps.emplace_back(new eg_emu_warp(std::min(32, (int)n - 32 * w)));
-                b.warps.back()->stalled = &b.warp_stalled;
-            }
-            cl.blocks.push_back(&b);
-        }
-        std::vector<std::thread> threads;
-        for (int r = 0; r < cluster; ++r)
-            for (int i = 0; i < n; ++i)
-                threads.emplace_back([&, r, i] {
-                    eg_emu_block& b = *blocks[r];
-                    threadIdx = dim3(i % block.x, (i / block.x) % block.y, i / (block.x * block.y));
-                    blockIdx = dim3(cx + r, by, bz);
-                    eg_emu_cur_block = &b;
-                    eg_emu_cur_warp = b.warps[i / 32].get();
-                    eg_emu_cur_cluster = &cl;
-                    eg_emu_lane = i % 32;
-                    eg_emu_rank = r;
-                    eg_emu_cp_pending.clear();
-                    eg_emu_cp_committed = 0;
-                    eg_emu_wg_async = false;
-                    eg_emu_wg_pending.clear();
-                    eg_emu_wg_accs.clear();
-                    eg_emu_wg_committed = 0;
-                    body();
-                    if (!eg_emu_wg_pending.empty()) {
-                        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread %d returned with %zu wgmma ops pending (no wgmma.wait_group)\n",
-                                     blockIdx.x, blockIdx.y, blockIdx.z, i, eg_emu_wg_pending.size());
-                        std::fflush(stderr);
-                        std::_Exit(3);
-                    }
-                    // Drop out of the warp first, so lanes waiting for this one are not
-                    // counted as stalled once it is no longer live.
-                    eg_emu_cur_warp->drop(eg_emu_lane);
-                    {
-                        std::lock_guard<std::mutex> lock(b.bar_mu);
-                        --b.live_threads;
-                        for (int j = 0; j < 16; ++j) {
-                            auto& m = b.named[j];
-                            if (m.arrived > 0 && (b.live_threads < m.expected || b.waiting_named == b.live_threads)) {
-                                std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived before exit)\n",
-                                             blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
-                                std::fflush(stderr);
-                                std::_Exit(3);
-                            }
-                        }
-                        if (b.sync_arrived > 0 && b.sync_arrived == b.live_threads) eg_emu_sync_release(&b, b.sync_arrived);
-                        eg_emu_check_deadlock(&b, "thread exit");
-                        eg_emu_release_delayers(&b);
-                    }
-                    cl.bar.arrive_and_drop();
-                });
-        for (auto& t : threads) t.join();
-        for (int r = 0; r < cluster; ++r) {
-            eg_emu_block& b = *blocks[r];
-            for (auto& [bar, m] : b.mbars) {
-                bool inflight = m.tx != 0;
-                for (auto& [dst, seq] : m.copies) {
-                    auto it = b.bulk.find(dst);
-                    if (it != b.bulk.end() && it->second.seq == seq && it->second.phase >= m.phase) inflight = true;
-                }
-                if (inflight) {
-                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) exited with mbarrier %p phase %lld incomplete: %lld transaction bytes outstanding\n",
-                                 cx + r, by, bz, (void*)bar, (long long)m.phase, (long long)m.tx);
-                    std::fflush(stderr);
-                    std::_Exit(3);
-                }
-            }
-        }
+        std::vector<dim3> u;
+        for (int r = 0; r < cluster; ++r) u.push_back(dim3(cx + r, by, bz));
+        units.push_back(u);
     }
+    const std::vector<size_t> order = eg_emu_block_order(units.size());
+    if (EG_EMU_CONCURRENT && cluster == 1) {
+        if (eg_emu_shared_end - eg_emu_shared_start > (long)sizeof eg_emu_shared_anchor) {
+            std::fprintf(stderr, "cudahostemu: a concurrent launch needs per-block shared memory, but the program has %ld bytes of static __shared__ storage; use CUDAHOSTEMU_SHARED or dynamic shared memory\n",
+                         (long)(eg_emu_shared_end - eg_emu_shared_start) - (long)sizeof eg_emu_shared_anchor);
+            std::fflush(stderr);
+            std::_Exit(3);
+        }
+        std::vector<dim3> ids;
+        for (size_t k : order) ids.push_back(units[k][0]);
+        eg_emu_run_group(ids, block, smem, true, EG_EMU_STALL_BLOCK, body);
+        return;
+    }
+    for (size_t k : order) eg_emu_run_group(units[k], block, smem, false, -1, body);
 }
 
 // eg_emu_cluster_kernels (aliased as shim_cluster_kernels) holds kernels that
