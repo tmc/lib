@@ -93,14 +93,16 @@ type ArchConfig struct {
 	KVDType             cudadtype.DType `json:"-"` // BF16 or E4M3
 }
 
-// ArchConfigFromFacts summarizes m as an [ArchConfig]. Every layer must
-// agree on the facts ArchConfig carries, and m must not need what the
-// compiled layer leaves out: post-norms, norm offsets, biases, a residual
-// multiplier, an activation other than SiLU, a sliding window, shared
-// experts, or expert routing other than normalized, unscaled sigmoid.
+// ArchConfigFromFacts summarizes m as an [ArchConfig] for
+// [BuildLayerProgram]. Every layer must agree on the facts ArchConfig
+// carries, and m must not need what the compiled layer leaves out; see
+// archCaps for each fact.
 func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
 	if err := m.Validate(); err != nil {
 		return ArchConfig{}, fmt.Errorf("arch config: %w", err)
+	}
+	if err := archCaps.Check(m); err != nil {
+		return ArchConfig{}, err
 	}
 	l0 := m.Layers[0]
 	c := ArchConfig{
@@ -111,7 +113,6 @@ func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
 		NumKeyValueHeads:  l0.KVHeads,
 		HeadDim:           l0.HeadDim,
 		RMSNormEps:        float32(l0.AttnNorm.Eps),
-		QKNorm:            l0.QKNorm != nil,
 		AttentionGate:     l0.Attention.OutputGate,
 		WeightDType:       formatDType[m.Weights],
 		KVDType:           formatDType[m.KVCache],
@@ -129,7 +130,86 @@ func ArchConfigFromFacts(m *modelfacts.Model) (ArchConfig, error) {
 
 var formatDType = map[string]cudadtype.DType{"bf16": cudadtype.BF16, "e4m3": cudadtype.E4M3, "nvfp4": cudadtype.E2M1}
 
-// archLayerFits reports how l differs from c or needs a fact c cannot hold.
+// archCaps records what [ArchConfigFromFacts] and [BuildLayerProgram] do
+// with each fact. The compiled layer binds weights to fixed input slots,
+// so tensor names are ignored. Facts it would compute wrongly are refused,
+// except where refusing would refuse every checkpoint egcompile serves:
+// those are ignored, and their reasons begin "owed:".
+var archCaps = &modelfacts.Caps{
+	Name: "arch config",
+	Fields: map[string]modelfacts.Cap{
+		"hidden": modelfacts.Lower(),
+		"vocab":  modelfacts.Ignore("the compiled layer has no embedding or output head"),
+		// E4M3 weights compile as BF16, and with an E4M3 cache fail to.
+		"weights":  modelfacts.Only("bf16", "nvfp4"),
+		"kv_cache": modelfacts.Ignore("owed: the compiled attention reads an E4M3 cache whatever the record says"),
+
+		"layers.heads":    modelfacts.Lower(),
+		"layers.kv_heads": modelfacts.Lower(),
+		// BuildLayerProgram sizes q, the caches and attention with
+		// cudalower.HeadDim, not ArchConfig.HeadDim.
+		"layers.head_dim": modelfacts.Only(64),
+
+		"layers.attn_norm.weight": modelfacts.Ignore("bound to slot attn_norm_w"),
+		"layers.attn_norm.eps":    modelfacts.Lower(),
+		"layers.attn_norm.offset": modelfacts.Only(0.0),
+		"layers.post_attn_norm":   modelfacts.Only(),
+		"layers.mlp_norm.weight":  modelfacts.Ignore("bound to slot ffn_norm_w"),
+		// archLayerFits requires it to equal attn_norm.eps.
+		"layers.mlp_norm.eps":    modelfacts.Lower(),
+		"layers.mlp_norm.offset": modelfacts.Only(0.0),
+		"layers.post_mlp_norm":   modelfacts.Only(),
+		// The compiled layer normalizes all of q as one row with the
+		// attention norm's eps and computes no k; the facts' norms are
+		// per head, on q and k.
+		"layers.qk_norm": modelfacts.Only(),
+
+		"layers.q.weight": modelfacts.Ignore("bound to slot wq"),
+		"layers.q.bias":   modelfacts.Only(""),
+		"layers.k.weight": modelfacts.Ignore("the compiled layer reads k from k_cache"),
+		"layers.k.bias":   modelfacts.Only(""),
+		"layers.v.weight": modelfacts.Ignore("the compiled layer reads v from v_cache"),
+		"layers.v.bias":   modelfacts.Only(""),
+		"layers.o.weight": modelfacts.Ignore("bound to slot wo"),
+		"layers.o.bias":   modelfacts.Only(""),
+
+		"layers.rope.theta":       modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
+		"layers.rope.rotary_dim":  modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
+		"layers.rope.interleaved": modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
+		"layers.rope.scaling":     modelfacts.Ignore("owed: the compiled layer applies no RoPE to q"),
+
+		// cudalower.PagedAttention scales scores by 1/sqrt(cudalower.HeadDim).
+		"layers.attention.scale":          modelfacts.Only(0.125),
+		"layers.attention.sliding_window": modelfacts.Only(0),
+		"layers.attention.output_gate":    modelfacts.Lower(),
+		"layers.attention.softcap":        modelfacts.Only(0.0),
+		"layers.attention.sinks":          modelfacts.Only(""),
+
+		"layers.residual":                 modelfacts.Only(1.0),
+		"layers.mlp.activation":           modelfacts.Only(modelfacts.ActivationSiLU),
+		"layers.mlp.intermediate":         modelfacts.Lower(),
+		"layers.mlp.gate.weight":          modelfacts.Ignore("bound to slot w_gate_up; archLayerFits refuses it beside experts"),
+		"layers.mlp.gate.bias":            modelfacts.Only(""),
+		"layers.mlp.up.weight":            modelfacts.Ignore("bound to slot w_gate_up"),
+		"layers.mlp.up.bias":              modelfacts.Only(""),
+		"layers.mlp.down.weight":          modelfacts.Ignore("bound to slot w_down"),
+		"layers.mlp.down.bias":            modelfacts.Only(""),
+		"layers.mlp.experts":              modelfacts.Lower(),
+		"layers.mlp.experts.count":        modelfacts.Lower(),
+		"layers.mlp.experts.top_k":        modelfacts.Lower(),
+		"layers.mlp.experts.intermediate": modelfacts.Lower(),
+		"layers.mlp.experts.router":       modelfacts.Ignore("bound to slot router_logits"),
+		// BuildLayerProgram routes with a fixed cudalower.RowTopK:
+		// sigmoid scores, normalized and unscaled.
+		"layers.mlp.experts.score":          modelfacts.Only(modelfacts.ScoreSigmoid),
+		"layers.mlp.experts.selection_bias": modelfacts.Ignore("bound to slot router_bias"),
+		"layers.mlp.experts.normalize":      modelfacts.Only(true),
+		"layers.mlp.experts.scale":          modelfacts.Only(1.0),
+	},
+}
+
+// archLayerFits reports how l differs from c, or pairs facts the compiled
+// layer cannot: archCaps refuses each fact alone.
 func archLayerFits(l *modelfacts.Layer, c *ArchConfig) error {
 	var experts [3]int
 	if e := l.MLP.Experts; e != nil {
@@ -140,36 +220,12 @@ func archLayerFits(l *modelfacts.Layer, c *ArchConfig) error {
 		return fmt.Errorf("heads %d/%d×%d differ from layer 0", l.Heads, l.KVHeads, l.HeadDim)
 	case l.MLP.Intermediate != c.IntermediateSize || experts != [3]int{c.NumExperts, c.NumExpertsPerTok, c.MoEIntermediateSize}:
 		return fmt.Errorf("mlp sizes differ from layer 0")
-	case (l.QKNorm != nil) != c.QKNorm || l.Attention.OutputGate != c.AttentionGate:
-		return fmt.Errorf("qk norm or output gate differs from layer 0")
+	case l.Attention.OutputGate != c.AttentionGate:
+		return fmt.Errorf("output gate differs from layer 0")
 	case float32(l.AttnNorm.Eps) != c.RMSNormEps || float32(l.MLPNorm.Eps) != c.RMSNormEps:
 		return fmt.Errorf("norm eps differs from layer 0")
-	case l.PostAttnNorm != nil || l.PostMLPNorm != nil:
-		return fmt.Errorf("post-norms are not compiled")
-	case l.AttnNorm.Offset != 0 || l.MLPNorm.Offset != 0 || l.QKNorm != nil && (l.QKNorm.Q.Offset != 0 || l.QKNorm.K.Offset != 0):
-		return fmt.Errorf("norm offsets are not compiled")
-	case l.Q.Bias != "" || l.K.Bias != "" || l.V.Bias != "" || l.O.Bias != "" || l.MLP.Gate.Bias != "" || l.MLP.Up.Bias != "" || l.MLP.Down.Bias != "":
-		return fmt.Errorf("biases are not compiled")
-	case l.Residual != 1:
-		return fmt.Errorf("residual multiplier %v is not compiled", l.Residual)
-	case l.MLP.Activation != "silu":
-		return fmt.Errorf("activation %s is not compiled", l.MLP.Activation)
-	case l.Attention.SlidingWindow != 0:
-		return fmt.Errorf("sliding window %d is not compiled", l.Attention.SlidingWindow)
-	}
-	if e := l.MLP.Experts; e != nil {
-		// BuildLayerProgram routes with a fixed cudalower.RowTopK:
-		// sigmoid scores, normalized, unscaled, and no shared experts.
-		switch {
-		case e.Score != modelfacts.ScoreSigmoid:
-			return fmt.Errorf("%s expert scores are not compiled", e.Score)
-		case !e.Normalize:
-			return fmt.Errorf("unnormalized expert weights are not compiled")
-		case e.Scale != 1:
-			return fmt.Errorf("expert scale %v is not compiled", e.Scale)
-		case l.MLP.Gate.Weight != "":
-			return fmt.Errorf("shared experts are not compiled")
-		}
+	case l.MLP.Experts != nil && l.MLP.Gate.Weight != "":
+		return fmt.Errorf("shared experts are not compiled")
 	}
 	return nil
 }

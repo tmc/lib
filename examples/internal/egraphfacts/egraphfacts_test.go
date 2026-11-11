@@ -164,7 +164,7 @@ func TestFromConfigMixtral(t *testing.T) {
 			t.Fatalf("layer %d: unlowered %q has no experts hole", i, l.Unlowered)
 		}
 	}
-	if _, err := model.ArchConfigFromFacts(got); err == nil || !strings.Contains(err.Error(), "softmax expert scores") {
+	if _, err := model.ArchConfigFromFacts(got); err == nil || !strings.Contains(err.Error(), "layers.mlp.experts.score softmax is not lowered") {
 		t.Errorf("ArchConfigFromFacts = %v, want a refusal of softmax expert scores", err)
 	}
 }
