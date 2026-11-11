@@ -21,6 +21,17 @@ func ExampleDecodeSharedMemoryBytes() {
 	// Output: 32 blocks, 16896 bytes of shared memory each
 }
 
+// The paged kernel needs shared memory proportional to the longest sequence a
+// block will scan; ask for the size before launching it.
+func ExamplePagedSharedMemoryBytes() {
+	n, err := cudaattn.PagedSharedMemoryBytes(1024, 256)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(n)
+	// Output: 5120
+}
+
 // Node 1 of a two-node candidate tree attends to its parent, node 0, and to
 // itself; node 0 attends only to itself.
 func ExampleTreeAttentionReference() {
