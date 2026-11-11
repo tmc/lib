@@ -1,0 +1,90 @@
+package tilebuild
+
+import (
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"math"
+	"strconv"
+
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+)
+
+// ConstF32 emits an f32 constant tile of the given shape, every element val.
+func (b *Builder) ConstF32(prefix string, val float32, shape []int64) string {
+	res := b.Name(prefix)
+	ty := tileir.NewTile(shape, tileir.Float32)
+	valStr := strconv.FormatFloat(float64(val), 'e', 8, 32)
+	if val == float32(int32(val)) && math.Abs(float64(val)) < 1e6 {
+		valStr = fmt.Sprintf("%.1f", val)
+	}
+	attr := fmt.Sprintf("{value = %s}", valStr)
+	b.Emit([]string{res}, "constant", nil, attr, ty)
+	return res
+}
+
+// ConstF64 emits an f64 constant tile of the given shape, every element val.
+func (b *Builder) ConstF64(prefix string, val float64, shape []int64) string {
+	res := b.Name(prefix)
+	ty := tileir.NewTile(shape, tileir.Float64)
+	valStr := fmt.Sprintf("%.1f", val)
+	attr := fmt.Sprintf("{value = %s}", valStr)
+	b.Emit([]string{res}, "constant", nil, attr, ty)
+	return res
+}
+
+// ConstI32 emits an i32 constant tile of the given shape, every element val.
+func (b *Builder) ConstI32(prefix string, val int, shape []int64) string {
+	res := b.Name(prefix)
+	ty := tileir.NewTile(shape, tileir.Int32)
+	attr := fmt.Sprintf("{value = %d}", val)
+	b.Emit([]string{res}, "constant", nil, attr, ty)
+	return res
+}
+
+// ConstI64 emits an i64 constant tile of the given shape, every element val.
+func (b *Builder) ConstI64(prefix string, val int64, shape []int64) string {
+	res := b.Name(prefix)
+	b.Emit([]string{res}, "constant", nil, fmt.Sprintf("{value = %d}", val), tileir.NewTile(shape, tileir.Int64))
+	return res
+}
+
+// Const emits a constant tile of the given shape whose every element has
+// the encoding in the low bits of bits: two's complement for an integer
+// element type, and the IEEE 754 or bfloat16 bit pattern for a
+// floating-point one. An i1 element is true if bits is odd. The element
+// type must be an integer or f16, bf16, f32 or f64.
+func (b *Builder) Const(prefix string, elem tileir.Type, bits uint64, shape []int64) string {
+	if elem.Kind() == tileir.KindInt1 {
+		// One byte of all zeros or all ones is a splat.
+		bits = -(bits & 1)
+	}
+	var raw [8]byte
+	binary.LittleEndian.PutUint64(raw[:], bits)
+	res := b.Name(prefix)
+	attr := fmt.Sprintf(`{value = dense<"0x%s">}`, hex.EncodeToString(raw[:elemBytes(elem)]))
+	b.Emit([]string{res}, "constant", nil, attr, tileir.NewTile(shape, elem))
+	return res
+}
+
+// elemBytes returns the size in bytes of a constant element of type elem.
+func elemBytes(elem tileir.Type) int {
+	switch elem.Kind() {
+	case tileir.KindInt1, tileir.KindInt8:
+		return 1
+	case tileir.KindInt16, tileir.KindFloat16, tileir.KindBFloat16:
+		return 2
+	case tileir.KindInt32, tileir.KindFloat32:
+		return 4
+	}
+	return 8
+}
+
+// BlockID emits cuda_tile.get_tile_block_id and returns the three scalar
+// i32 coordinates of the running tile block in the launch grid.
+func (b *Builder) BlockID() (x, y, z string) {
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	x, y, z = b.Name("bx"), b.Name("by"), b.Name("bz")
+	b.Emit([]string{x, y, z}, "get_tile_block_id", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
+	return x, y, z
+}
