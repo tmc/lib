@@ -40,6 +40,10 @@ type report struct {
 	Checks      []check           `json:"checks"`
 }
 
+// defaultSmokeArch is the virtual architecture the JIT smoke test
+// targets unless -arch names another.
+const defaultSmokeArch = "compute_75"
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, out, errout io.Writer) int {
@@ -48,7 +52,7 @@ func run(args []string, out, errout io.Writer) int {
 	workflow := fs.String("workflow", "jit", "jit, bind, aot, profile, sanitize, or tileir")
 	jsonOutput := fs.Bool("json", false, "write a JSON report")
 	smoke := fs.String("smoke", "none", "JIT smoke test: none, compile, load, or run (load/run use GPU)")
-	arch := fs.String("arch", "compute_75", "virtual architecture for the JIT smoke test")
+	arch := fs.String("arch", defaultSmokeArch, "virtual architecture for the JIT smoke test")
 	timeout := fs.Duration("timeout", 15*time.Second, "timeout for each probe")
 	probe := fs.String("probe", "", "internal subprocess probe")
 	health := fs.Bool("health", false, "check device nodes open read-write and nvidia-smi answers, without a CUDA context; alone, it skips the workflow checks")

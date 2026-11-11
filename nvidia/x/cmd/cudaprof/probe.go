@@ -112,6 +112,9 @@ func runProbeCommand(args []string) error {
 	return err
 }
 
+// probeKernelSource is the kernel collectProbe launches under the profiler.
+const probeKernelSource = `extern "C" __global__ void cudaprof_probe(unsigned* out) { out[0] = 7; }`
+
 func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool, memoryOptions memoryProbeOptions) (err error) {
 	dev, err := cuda.NewDevice(r.Device)
 	if err != nil {
@@ -164,7 +167,7 @@ func collectProbe(r *probeReport, metrics string, passes uint, um, managed bool,
 			return errors.Join(failures...)
 		})
 	}
-	cm, err := nvrtcx.Compile(`extern "C" __global__ void cudaprof_probe(unsigned* out) { out[0] = 7; }`, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
+	cm, err := nvrtcx.Compile(probeKernelSource, nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
 	if err != nil {
 		return err
 	}

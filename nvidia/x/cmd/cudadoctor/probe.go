@@ -110,11 +110,14 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 	return 0
 }
 
+// smokeSource is the kernel the smoke test compiles, loads and runs.
+const smokeSource = `extern "C" __global__ void doctor(int *out) { out[0] = 42; }`
+
 func smokeTest(stage, arch string) (err error) {
 	if !strings.HasPrefix(arch, "compute_") {
 		return fmt.Errorf("smoke compilation needs a virtual compute_* target")
 	}
-	cm, err := nvrtcx.Compile(`extern "C" __global__ void doctor(int *out) { out[0] = 42; }`, nvrtcx.WithFlag("--gpu-architecture="+arch), nvrtcx.WithOutput(nvrtcx.OutputPTX), nvrtcx.WithNoCache())
+	cm, err := nvrtcx.Compile(smokeSource, nvrtcx.WithFlag("--gpu-architecture="+arch), nvrtcx.WithOutput(nvrtcx.OutputPTX), nvrtcx.WithNoCache())
 	if err != nil {
 		return fmt.Errorf("compile: %w", err)
 	}
