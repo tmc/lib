@@ -39,6 +39,30 @@ func TestCUDAEngineCacheKey(t *testing.T) {
 	}
 }
 
+// TestCUDAEngineCacheKeyFP8Scale checks that the fp8 KV scale, which the
+// engine reads once at compile time, separates engines, and that a dense
+// engine ignores it.
+func TestCUDAEngineCacheKeyFP8Scale(t *testing.T) {
+	cfg := Llama3_2_1BConfig("model")
+	key := func(fp8, scale string) cudaEngineKey {
+		t.Setenv("LLAMA_INFER_FP8_KV", fp8)
+		t.Setenv("LLAMA_INFER_FP8_KV_SCALE", scale)
+		return cudaEngineCacheKey(cfg)
+	}
+	if key("1", "0.5") == key("1", "") {
+		t.Error("cache key aliases fp8 engines compiled under scales 0.5 and 1")
+	}
+	if key("1", "x") == key("1", "y") {
+		t.Error("cache key aliases two unparsable fp8 scales")
+	}
+	if key("1", "1") != key("1", "") {
+		t.Error("cache key separates scale 1 from the default, which is 1")
+	}
+	if key("", "0.5") != key("", "") {
+		t.Error("cache key separates dense engines by the fp8 scale")
+	}
+}
+
 func TestCUDAEngineCacheKeyIgnoresRequestSettings(t *testing.T) {
 	a := Llama3_2_1BConfig("model")
 	b := a

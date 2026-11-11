@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -403,9 +404,14 @@ type cudaEngineKey struct {
 	fuseEGraph   bool
 	// pagedKV is the environment switch at compile time, so a process that
 	// compiles one config both ways holds two engines rather than one.
-	pagedKV   bool
-	fp8KV     bool
-	cudaGraph bool
+	pagedKV bool
+	fp8KV   bool
+	// fp8KVScale is LLAMA_INFER_FP8_KV_SCALE as the fp8 engine reads it at
+	// compile time, or the raw setting if it does not parse, so engines
+	// compiled under two scales are two engines.
+	fp8KVScale    float32
+	rawFP8KVScale string
+	cudaGraph     bool
 	// mmapWeights separates an engine whose weights read a mapped
 	// checkpoint in place from one that uploaded them.
 	mmapWeights bool
@@ -422,21 +428,31 @@ func cudaEngineCacheKey(cfg Config) cudaEngineKey {
 	if err != nil {
 		rawPrecision = cfg.Precision
 	}
+	fp8KV := fp8KVEnabled()
+	var fp8Scale float32
+	var rawFP8Scale string
+	if fp8KV {
+		if fp8Scale, err = fp8KVScale(); err != nil {
+			rawFP8Scale = os.Getenv("LLAMA_INFER_FP8_KV_SCALE")
+		}
+	}
 	return cudaEngineKey{
-		name:         cfg.Name,
-		modelPath:    cfg.ModelPath,
-		dim:          cfg.Dim,
-		hiddenDim:    cfg.HiddenDim,
-		vocabSize:    cfg.VocabSize,
-		maxSeqLen:    cfg.MaxSeqLen,
-		weightDType:  weightDType,
-		fp8Serve:     fp8Serve,
-		rawPrecision: rawPrecision,
-		fuseEGraph:   cfg.FuseEGraph,
-		pagedKV:      pagedKVEnabled(),
-		fp8KV:        fp8KVEnabled(),
-		cudaGraph:    cudaGraphEnabled(),
-		mmapWeights:  cfg.MMapWeights,
+		name:          cfg.Name,
+		modelPath:     cfg.ModelPath,
+		dim:           cfg.Dim,
+		hiddenDim:     cfg.HiddenDim,
+		vocabSize:     cfg.VocabSize,
+		maxSeqLen:     cfg.MaxSeqLen,
+		weightDType:   weightDType,
+		fp8Serve:      fp8Serve,
+		rawPrecision:  rawPrecision,
+		fuseEGraph:    cfg.FuseEGraph,
+		pagedKV:       pagedKVEnabled(),
+		fp8KV:         fp8KV,
+		fp8KVScale:    fp8Scale,
+		rawFP8KVScale: rawFP8Scale,
+		cudaGraph:     cudaGraphEnabled(),
+		mmapWeights:   cfg.MMapWeights,
 	}
 }
 
