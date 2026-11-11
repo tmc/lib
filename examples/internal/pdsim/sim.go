@@ -157,7 +157,9 @@ type SimMetrics struct {
 
 	// ExtrapolatedSteps counts GPU steps outside the cost model's
 	// Envelope, priced by extrapolation. EnvelopeOwed reports that the
-	// model records no envelope, so no step was checked.
+	// model records no envelope, so no step was checked, or that the run
+	// took green-context split steps and the envelope records no measured
+	// split; those steps count as extrapolated.
 	ExtrapolatedSteps int  `json:"extrapolated_steps"`
 	EnvelopeOwed      bool `json:"envelope_owed,omitempty"`
 
@@ -174,8 +176,22 @@ type SimMetrics struct {
 
 // envelopeCheck counts the steps of a run that fall outside env.
 type envelopeCheck struct {
-	env     *Envelope
-	outside int
+	env       *Envelope
+	outside   int
+	greenOwed bool
+}
+
+// green notes one step on a side of a green-context SM split. Its cost
+// comes from the split coefficients, so it is inside env only when env
+// records where they were measured; otherwise it is extrapolated and the
+// run's envelope is owed.
+func (c *envelopeCheck) green(d, p, ctx int) {
+	if c.env != nil && c.env.GreenSplitSource != "" {
+		c.step(d, p, ctx)
+		return
+	}
+	c.outside++
+	c.greenOwed = true
 }
 
 // step notes one GPU step of d decode rows with mean context ctx and p
@@ -188,7 +204,7 @@ func (c *envelopeCheck) step(d, p, ctx int) {
 
 func (c *envelopeCheck) record(m *SimMetrics) {
 	m.ExtrapolatedSteps = c.outside
-	m.EnvelopeOwed = c.env == nil
+	m.EnvelopeOwed = c.env == nil || c.greenOwed
 }
 
 // admissiblePrompt returns the prompt tokens of the pending requests a
@@ -687,7 +703,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 						}
 						pending = rem
 					}
-					check.step(0, pRows, 0)
+					check.green(0, pRows, 0)
 					_, prefillDur := m.GreenContextStepDurationMS(D, pRows, curAlloc.DecodeSMs)
 					greenPrefillBusy = true
 					greenPrefillEndMS = tMS + prefillDur
@@ -703,7 +719,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 				if greenPrefillBusy {
 					activePrefill = greenPrefillRows
 				}
-				check.step(D, 0, ctxD)
+				check.green(D, 0, ctxD)
 				observe(StepRecord{StartMS: tMS, Green: true, DecodeRows: D, ContextTokens: ctxD}, pending, len(live)+len(greenPrefillDone))
 				decodeDur, _ := m.GreenContextStepDurationMS(D, activePrefill, curAlloc.DecodeSMs)
 				stepEnd := tMS + decodeDur

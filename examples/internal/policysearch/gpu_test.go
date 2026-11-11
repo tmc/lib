@@ -105,6 +105,9 @@ func gpuCells() []Cell {
 // that best serves within the SLO.
 func TestBadThetaLosesCells(t *testing.T) {
 	m := pdsim.DefaultL4Llama1BCostModel()
+	// This control tests the ranking, not calibration: mark the split
+	// coefficients measured so green candidates are scored, not rejected.
+	m.Envelope.GreenSplitSource = "control: treated as measured"
 	cands, err := HandGrid(m)
 	if err != nil {
 		t.Fatal(err)
@@ -195,5 +198,23 @@ func TestExtrapolatedRunScoresNoGoodput(t *testing.T) {
 	res, sc = eval(m.ScaleModel("estimate", 2, 2), 512)
 	if !sc.Metrics.EnvelopeOwed || !strings.Contains(res.Table(loose), "envelope owed") {
 		t.Fatalf("scaled model: owed=%v\n%s", sc.Metrics.EnvelopeOwed, res.Table(loose))
+	}
+}
+
+// TestGreenSplitRejectedWithoutFit checks that with no recorded fit of the
+// split coefficients a green candidate scores no goodput.
+func TestGreenSplitRejectedWithoutFit(t *testing.T) {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	c, err := GPUTheta{Green: true, DecodeSMs: 32}.Candidate(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loose := SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
+	sc, err := (&Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: loose}).Evaluate(c, gpuCells()[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sc.Extrapolated || !sc.Metrics.EnvelopeOwed || sc.Goodput != 0 {
+		t.Fatalf("green candidate: extrapolated %v owed %v goodput %g, want rejected", sc.Extrapolated, sc.Metrics.EnvelopeOwed, sc.Goodput)
 	}
 }

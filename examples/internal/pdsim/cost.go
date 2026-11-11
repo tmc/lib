@@ -108,6 +108,11 @@ type Envelope struct {
 	// and not checked.
 	Context *ContextRange `json:"context,omitempty"`
 	Source  string        `json:"source"`
+	// GreenSplitSource names the recorded fit of the green-context split
+	// coefficients (GreenDecodeMinEffSMs, GreenSharedDRAMContention,
+	// GreenPrefillComputeExponent and the split's fixed terms). Empty
+	// means no fit is recorded: every split step is outside the envelope.
+	GreenSplitSource string `json:"green_split_source,omitempty"`
 }
 
 // A ContextRange is an inclusive range of mean context lengths in tokens.
@@ -261,7 +266,8 @@ type CostModel struct {
 //     point (D=64, bl-logs), and the widest measured step is 512 rows
 //     (the sweep.log m=256..512 transitions at the servePrefillRows=512
 //     limit). No log records the context lengths, so the context range is
-//     owed.
+//     owed, and no log records a green-context split run, so the split
+//     coefficients are owed too.
 func DefaultL4Llama1BCostModel() *CostModel {
 	return &CostModel{
 		Provenance: CostProvenance{

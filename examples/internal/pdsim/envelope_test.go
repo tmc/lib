@@ -42,6 +42,8 @@ func TestRunCountsExtrapolatedSteps(t *testing.T) {
 	many := GenerateServebenchSet("env", 1, 1, 128, FixedDist(8), FixedDist(64))
 	wide := DefaultL4Llama1BCostModel()
 	wide.MaxStepRows = 2048
+	fittedWide := wide.Clone()
+	fittedWide.Envelope.GreenSplitSource = "synthetic test fit"
 	tests := []struct {
 		name   string
 		model  *CostModel
@@ -56,7 +58,7 @@ func TestRunCountsExtrapolatedSteps(t *testing.T) {
 		{"gpu inside", DefaultL4Llama1BCostModel(), LevelGPU, 1, NewStaticMixedPolicy(), nil, short, 64, false},
 		{"gpu wide step", wide, LevelGPU, 1, NewStaticMixedPolicy(), nil, long, 64, true},
 		{"gpu large batch", DefaultL4Llama1BCostModel(), LevelGPU, 1, NewStaticMixedPolicy(), nil, many, 128, true},
-		{"gpu green split wide", wide, LevelGPU, 1, NewStaticGreenSplitPolicy(32), nil, long, 64, true},
+		{"gpu green split fitted wide", fittedWide, LevelGPU, 1, NewStaticGreenSplitPolicy(32), nil, long, 64, true},
 		{"node inside", DefaultL4Llama1BCostModel(), LevelNode, 2, NewStaticMixedPolicy(), nil, short, 64, false},
 		{"node wide step", wide, LevelNode, 2, NewStaticMixedPolicy(), nil, long, 64, true},
 		{"node routed wide step", wide, LevelNode, 2, NewStaticMixedPolicy(), RoundRobinRouter{}, long, 64, true},
@@ -101,5 +103,35 @@ func TestCloneCopiesEnvelope(t *testing.T) {
 	cp.Envelope.Context.Max = 9
 	if m.Envelope.MaxStepRows != 512 || m.Envelope.Context.Max != 2 {
 		t.Fatalf("Clone shares the envelope: %+v %+v", m.Envelope, m.Envelope.Context)
+	}
+}
+
+// TestGreenSplitStepsAreOwed checks that a green-context split step is
+// outside the envelope while no fit of the split coefficients is
+// recorded, even when its rows are inside, and inside once one is.
+func TestGreenSplitStepsAreOwed(t *testing.T) {
+	reqs := GenerateServebenchSet("green", 1, 1, 16, UniformDist(32, 64), FixedDist(16))
+	var green int
+	run := func(m *CostModel) SimMetrics {
+		cfg := DefaultSimConfig(m, LevelGPU, 1)
+		green = 0
+		cfg.ObserveStep = func(r StepRecord) {
+			if r.Green {
+				green++
+			}
+		}
+		return RunClosedLoop(cfg, NewStaticGreenSplitPolicy(32), reqs, 8)
+	}
+	m := run(DefaultL4Llama1BCostModel())
+	if green == 0 || m.ExtrapolatedSteps != green || !m.EnvelopeOwed {
+		t.Fatalf("unfitted split: %d green steps, %d extrapolated, owed %v; want all green steps extrapolated and owed", green, m.ExtrapolatedSteps, m.EnvelopeOwed)
+	}
+	fitted := DefaultL4Llama1BCostModel()
+	fitted.Envelope.GreenSplitSource = "synthetic test fit"
+	if m := run(fitted); m.ExtrapolatedSteps != 0 || m.EnvelopeOwed {
+		t.Fatalf("fitted split: %d extrapolated, owed %v; want none", m.ExtrapolatedSteps, m.EnvelopeOwed)
+	}
+	if mixed := RunClosedLoop(DefaultSimConfig(nil, LevelGPU, 1), NewStaticMixedPolicy(), reqs, 8); mixed.ExtrapolatedSteps != 0 || mixed.EnvelopeOwed {
+		t.Fatalf("mixed run: %d extrapolated, owed %v; want none", mixed.ExtrapolatedSteps, mixed.EnvelopeOwed)
 	}
 }
