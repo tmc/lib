@@ -669,7 +669,7 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/attention.go":            {n: 5, units: []string{"cudalower/qwen3moe-layer-h200-m8", "cudalower/attn-fp8-h200-q2"}},
 	"nvidia/x/egraph/cudalower/attention_decode.go":     {n: 1, skip: "not built by any non-test code path: no non-test code constructs a cudalower.DecodeAttention, and qualify.QualifyDecodeAttention, which takes one, has no non-test caller (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/attention_mla.go":        {n: 2, skip: "not built by any non-test code path: no non-test code constructs a cudalower.MLAPagedAttention; model lowers MLA to tcgen05.TCGen05MLAPagedAttention (grep across the repo)"},
-	"nvidia/x/egraph/cudalower/attention_mtp.go":        {n: 2, skip: "checked by TestMTPAttentionBudgets in nvidia/x/egraph/cudalower against its own census, testdata/mtp_census.json"},
+	"nvidia/x/egraph/cudalower/attention_mtp.go":        {n: 2, units: []string{"cudalower/llama1b-prefill-mtp-attn"}},
 	"nvidia/x/egraph/cudalower/attention_prefill.go":    {n: 1, units: []string{"cudalower/llama1b-prefill-flash"}},
 	"nvidia/x/egraph/cudalower/dynquant.go":             {n: 2, skip: "not built by any non-test code path: no non-test code constructs RMSNormDynamicNVFP4Quant or SwiGLUDynamicNVFP4Quant; model/lower_all.go emits its own RMSNorm quantizer (grep across the repo)"},
 	"nvidia/x/egraph/cudalower/expertsum.go":            {n: 2, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
