@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
 
 // SLOConfig defines the service-level objective thresholds used to compute
@@ -43,6 +45,25 @@ type SimConfig struct {
 	// the step lasts as long as the slowest GPU's. If Router is nil, the
 	// mixed GPUs share one perfectly balanced batch.
 	Router Router
+	// ObserveStep, if set, is called for each step of a single-GPU run
+	// before the step's time advances.
+	ObserveStep func(StepRecord)
+}
+
+// A StepRecord describes one simulated step of a single-GPU run.
+type StepRecord struct {
+	StartMS float64 `json:"start_ms"`
+	// Green marks a step on one side of a green-context SM split: a
+	// prefill wave (no decode rows) or the decode step beside it.
+	Green         bool `json:"green,omitempty"`
+	DecodeRows    int  `json:"decode_rows"`
+	PromptRows    int  `json:"prompt_rows"`
+	ContextTokens int  `json:"context_tokens"`
+	// Running counts the requests holding a slot once the step is
+	// admitted: decoding or with prefill started. Waiting counts the
+	// arrived requests without one.
+	Running int `json:"running"`
+	Waiting int `json:"waiting"`
 }
 
 // DefaultSimConfig returns a standard SimConfig for the given model, actuator
@@ -136,6 +157,19 @@ func (c *envelopeCheck) step(d, p, ctx int) {
 func (c *envelopeCheck) record(m *SimMetrics) {
 	m.ExtrapolatedSteps = c.outside
 	m.EnvelopeOwed = c.env == nil
+}
+
+// waitingRunning counts the pending requests that have not started
+// prefill and those that have.
+func waitingRunning(pending []*simReq) (waiting, running int) {
+	for _, r := range pending {
+		if r.startedP {
+			running++
+		} else {
+			waiting++
+		}
+	}
+	return waiting, running
 }
 
 // meanContext returns the mean context length, prompt plus generated
@@ -246,6 +280,14 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		return SimMetrics{PolicyName: policy.Name(), Level: cfg.Level, NumGPUs: 1}
 	}
 	check := envelopeCheck{env: m.Envelope}
+	observe := func(rec StepRecord, pending []*simReq, holding int) {
+		if cfg.ObserveStep == nil {
+			return
+		}
+		waiting, running := waitingRunning(pending)
+		rec.Running, rec.Waiting = running+holding, waiting
+		cfg.ObserveStep(rec)
+	}
 
 	var (
 		pending    []*simReq
@@ -536,15 +578,11 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		ctxD := meanContext(live, func(i int) bool { return i < D })
 
 		// A request may start prefill only while fewer than MaxBatch
-		// requests are running, as a server's KV slots bound them.
+		// requests are running, as a server's KV slots bound them. The
+		// rule is the serving scheduler's.
 		freeSlots := func() int {
-			n := cfg.MaxBatch - len(live) - len(greenPrefillDone)
-			for _, r := range pending {
-				if r.startedP {
-					n--
-				}
-			}
-			return n
+			waiting, running := waitingRunning(pending)
+			return continuousbatch.Admit(waiting, cfg.MaxBatch, running+len(live)+len(greenPrefillDone))
 		}
 
 		// Branch 1: Green-Context SM split active on 1 GPU.
@@ -597,6 +635,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 					greenPrefillDone = finished
 					greenPrefillRows = pRows
 					prefillSteps++
+					observe(StepRecord{StartMS: tMS, Green: true, PromptRows: pRows}, pending, len(live)+len(greenPrefillDone))
 				}
 			}
 
@@ -606,6 +645,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 					activePrefill = greenPrefillRows
 				}
 				check.step(D, 0, ctxD)
+				observe(StepRecord{StartMS: tMS, Green: true, DecodeRows: D, ContextTokens: ctxD}, pending, len(live)+len(greenPrefillDone))
 				decodeDur, _ := m.GreenContextStepDurationMS(D, activePrefill, curAlloc.DecodeSMs)
 				stepEnd := tMS + decodeDur
 				decodeSteps++
@@ -689,6 +729,7 @@ func runSingleGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency
 		}
 
 		check.step(D, P, ctxD)
+		observe(StepRecord{StartMS: tMS, DecodeRows: D, PromptRows: P, ContextTokens: ctxD}, pending, len(live))
 		durMS := m.StepDurationWithHistoryMS(D, P, consecPrefill)
 		stepEnd := tMS + durMS
 		admitUpTo(stepEnd)
@@ -1082,13 +1123,8 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		// A request may start prefill only while fewer than MaxBatch
 		// requests per decoding GPU are running, as KV slots bound them.
 		freeSlots := func(gpus int) int {
-			n := gpus*cfg.MaxBatch - len(live) - len(inXfer)
-			for _, r := range pending {
-				if r.startedP {
-					n--
-				}
-			}
-			return n
+			waiting, running := waitingRunning(pending)
+			return continuousbatch.Admit(waiting, gpus*cfg.MaxBatch, running+len(live)+len(inXfer))
 		}
 
 		// Case A: All GPUs are mixed (or no dedicated P/D split).
@@ -1141,17 +1177,21 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 						totalD++
 					}
 				}
-				slotsG := make([]int, numGPUs)
-				for g := range slotsG {
-					slotsG[g] = cfg.MaxBatch
-				}
+				waitingG := make([]int, numGPUs)
+				runningG := make([]int, numGPUs)
 				for _, r := range live {
-					slotsG[r.gpu]--
+					runningG[r.gpu]++
 				}
 				for _, r := range pending {
 					if r.startedP {
-						slotsG[r.gpu]--
+						runningG[r.gpu]++
+					} else {
+						waitingG[r.gpu]++
 					}
+				}
+				slotsG := make([]int, numGPUs)
+				for g := range slotsG {
+					slotsG[g] = continuousbatch.Admit(waitingG[g], cfg.MaxBatch, runningG[g])
 				}
 				for _, r := range pending {
 					g := r.gpu
