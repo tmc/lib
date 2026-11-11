@@ -230,3 +230,84 @@ INNER:
 		})
 	}
 }
+
+// TestStopRunsLoopBetweenStops checks a loop that sits between two flag
+// reads: with a back edge and no flag read in it, the run from the first
+// read to the second is unbounded and must be refused, though the kernel
+// has stop points; with the read inside the loop, every cycle passes a
+// stop point and the run is bounded.
+func TestStopRunsLoopBetweenStops(t *testing.T) {
+	const tmpl = `.version 9.5
+.target sm_121a
+.address_size 64
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .pred %p<4>;
+	.reg .b32 %r<16>;
+	.reg .b64 %rd<4>;
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	cvta.to.global.u64 %rd2, %rd1;
+	ld.volatile.global.u32 %r2, [%rd2];
+L:
+	add.s32 %r1, %r1, -1;
+	READ_IN_LOOP
+	setp.ne.s32 %p1, %r1, 0;
+	@%p1 bra L;
+	ld.volatile.global.u32 %r4, [%rd2];
+	ret;
+}
+`
+	for _, tt := range []struct {
+		name   string
+		inLoop string
+		ok     bool
+	}{
+		{"no read in loop", "ld.global.u32 %r3, [%rd2+4];", false},
+		{"read in loop", "ld.volatile.global.u32 %r3, [%rd2];", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := ParseString(strings.Replace(tmpl, "READ_IN_LOOP", tt.inLoop, 1))
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := m.Kernel("k")
+			flagReads := 0
+			stop := func(i int) bool {
+				return strings.HasPrefix(k.Instructions[i].Opcode, "ld.volatile")
+			}
+			for i := range k.Instructions {
+				if stop(i) {
+					flagReads++
+				}
+			}
+			rb, err := StopRuns(k, stop)
+			if tt.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(rb.Stops) != 3 {
+					t.Errorf("stops %v, want 3", rb.Stops)
+				}
+				// The longest run is the entry to the first stop: 3
+				// params and cvta, the read; or a cycle: setp, bra,
+				// add, the read.
+				if want := int64(4); rb.MaxRun != want {
+					t.Errorf("MaxRun = %d, want %d", rb.MaxRun, want)
+				}
+				return
+			}
+			if len(rb.Stops) != 0 {
+				t.Errorf("refused, but returned stops %v", rb.Stops)
+			}
+			if !errors.Is(err, ErrUnboundedRun) || !strings.Contains(err.Error(), "loop at line 14") {
+				t.Fatalf("StopRuns = %v, want ErrUnboundedRun naming the loop at line 14", err)
+			}
+			// The kernel has two stop points; the loop between them
+			// is what is refused.
+			if flagReads != 2 {
+				t.Fatalf("fixture has %d flag reads, want 2", flagReads)
+			}
+		})
+	}
+}
