@@ -369,9 +369,25 @@ func (e *FusedQwenEngine) PlanSummary() string {
 	return e.planSummary
 }
 
-// OptimizeAndCompileQwen runs equality saturation on the Qwen layer DAG and
-// compiles dynamically generated JIT megakernels synthesized from the optimal plan.
-func OptimizeAndCompileQwen(dev *cuda.Device, cfg *QwenConfig) (*FusedQwenEngine, error) {
+// qwenFusionRules are the rewrites OptimizeAndCompileQwen saturates the
+// layer with.
+func qwenFusionRules() []*egraph.Rewrite {
+	return []*egraph.Rewrite{
+		egraph.MustRewrite("fuse_rmsnorm_gemv",
+			"(gemv (rmsnorm ?x ?w_norm ?eps) ?w_proj)",
+			"(fused_rmsnorm_gemv ?x ?w_norm ?eps ?w_proj)"),
+		egraph.MustRewrite("fuse_rope_store_kv",
+			"(store_kv (rope ?q ?pos ?th) (rope ?k ?pos ?th) ?v ?cache)",
+			"(fused_rope_store_kv ?q ?k ?v ?pos ?th ?cache)"),
+		egraph.MustRewrite("fuse_swiglu_gemv",
+			"(gemv (mul (silu (gemv ?nx ?w_g)) (gemv ?nx ?w_u)) ?w_d)",
+			"(fused_swiglu_gemv ?nx ?w_g ?w_u ?w_d)"),
+	}
+}
+
+// qwenLayerPlan returns the plan extracted from one Qwen decoder layer's
+// DAG after saturating it with rules.
+func qwenLayerPlan(rules []*egraph.Rewrite) (*egraph.Expr, error) {
 	eg := egraph.New()
 
 	x := eg.Add(egraph.NewLeaf("x"))
@@ -403,22 +419,20 @@ func OptimizeAndCompileQwen(dev *cuda.Device, cfg *QwenConfig) (*FusedQwenEngine
 
 	layerOut := eg.Add(egraph.NewNode("add", kvStore, ffnOut))
 
-	rules := []*egraph.Rewrite{
-		egraph.MustRewrite("fuse_rmsnorm_gemv",
-			"(gemv (rmsnorm ?x ?w_norm ?eps) ?w_proj)",
-			"(fused_rmsnorm_gemv ?x ?w_norm ?eps ?w_proj)"),
-		egraph.MustRewrite("fuse_rope_store_kv",
-			"(store_kv (rope ?q ?pos ?th) (rope ?k ?pos ?th) ?v ?cache)",
-			"(fused_rope_store_kv ?q ?k ?v ?pos ?th ?cache)"),
-		egraph.MustRewrite("fuse_swiglu_gemv",
-			"(gemv (mul (silu (gemv ?nx ?w_g)) (gemv ?nx ?w_u)) ?w_d)",
-			"(fused_swiglu_gemv ?nx ?w_g ?w_u ?w_d)"),
-	}
-
 	egraph.Saturate(eg, rules, 10)
-	bestPlan, _, err := egraph.ExtractBest(eg, layerOut, egraph.FusedMegakernelCost{})
+	plan, _, err := egraph.ExtractBest(eg, layerOut, egraph.FusedMegakernelCost{})
 	if err != nil {
 		return nil, fmt.Errorf("egraph extract plan: %w", err)
+	}
+	return plan, nil
+}
+
+// OptimizeAndCompileQwen runs equality saturation on the Qwen layer DAG and
+// compiles dynamically generated JIT megakernels synthesized from the optimal plan.
+func OptimizeAndCompileQwen(dev *cuda.Device, cfg *QwenConfig) (*FusedQwenEngine, error) {
+	bestPlan, err := qwenLayerPlan(qwenFusionRules())
+	if err != nil {
+		return nil, err
 	}
 
 	cudaSrc, err := generateQwenMegakernels(bestPlan, cfg)
