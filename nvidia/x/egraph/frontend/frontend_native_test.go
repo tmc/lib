@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -166,12 +168,13 @@ func TestFrontendNative(t *testing.T) {
 			if err := os.WriteFile(cu, []byte(buildFrontendNativeHarness(t, res)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+				t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(ctx, err), out)
 			}
-			out, err := exec.CommandContext(ctx, bin).CombinedOutput()
+			runCtx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+			defer cancel()
+			out, err := exec.CommandContext(runCtx, bin).CombinedOutput()
 			if err != nil || !strings.Contains(string(out), "FRONTEND_NATIVE_OK") {
 				t.Fatalf("native %s (%s): %v\n%s", name, target, err, out)
 			}
