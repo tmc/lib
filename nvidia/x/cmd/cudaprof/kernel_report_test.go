@@ -656,3 +656,72 @@ func TestKernelReportSectorEfficiency(t *testing.T) {
 		})
 	}
 }
+
+func TestKernelReportFLOPsUnavailable(t *testing.T) {
+	// SM throughput is 28.5% and DRAM throughput 200 GB/s of L4's 300:
+	// memory bound by the measured throughputs, with no FLOP count.
+	in := sampleMegakernelInput("NoFLOPs", 50000, 22000, 1.0e7, 28.5)
+	in.FLOPs = 0
+	rep, err := BuildKernelReport(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{"speed_of_light.achieved_tflops", "speed_of_light.roofline_compute_pct", "speed_of_light.arithmetic_intensity"} {
+		if rep.Has(m) {
+			t.Errorf("Has(%q) = true without a FLOP count", m)
+		}
+	}
+	if rep.SoL.AchievedTFLOPS != 0 || rep.SoL.RooflineComputePct != 0 || rep.SoL.ArithmeticIntensity != 0 {
+		t.Errorf("AchievedTFLOPS, RooflineComputePct, ArithmeticIntensity = %v, %v, %v; want 0 without a FLOP count",
+			rep.SoL.AchievedTFLOPS, rep.SoL.RooflineComputePct, rep.SoL.ArithmeticIntensity)
+	}
+	if rep.SoL.SMThroughputPct != 28.5 || !rep.Has("speed_of_light.sm_throughput_pct") {
+		t.Errorf("SMThroughputPct = %v (has %v), want the measured 28.5", rep.SoL.SMThroughputPct, rep.Has("speed_of_light.sm_throughput_pct"))
+	}
+	if rep.SoL.Classification != cudaroofline.ClassMemoryBound {
+		t.Errorf("Classification = %q, want %q from the measured throughputs", rep.SoL.Classification, cudaroofline.ClassMemoryBound)
+	}
+	var text bytes.Buffer
+	if err := rep.WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "achieved unavailable") {
+		t.Errorf("text report does not say achieved FLOP/s is unavailable:\n%s", text.String())
+	}
+
+	// The diff leaves out what either side could not determine.
+	base, err := BuildKernelReport(sampleMegakernelInput("WithFLOPs", 50000, 22000, 1.0e7, 28.5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, err := DiffKernelReports(base, rep, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range diff.SectionDeltas {
+		if d.Metric == "roofline_compute_pct" {
+			t.Errorf("diff has %s.%s delta %v, but the candidate has no FLOP count", d.Section, d.Metric, d.Delta)
+		}
+	}
+
+	// SM throughput absent: neither it nor the classification is known.
+	noSM := minimalKernelInput("NoSM")
+	rep, err = BuildKernelReport(noSM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Has("speed_of_light.sm_throughput_pct") || rep.Has("speed_of_light.classification") || rep.SoL.Classification != "" {
+		t.Errorf("without SM throughput or FLOPs: Unavailable = %v, Classification = %q; want both unavailable", rep.Unavailable, rep.SoL.Classification)
+	}
+
+	// A FLOP count gives roofline compute, which is not SM throughput.
+	noSM.FLOPs = 1e9
+	rep, err = BuildKernelReport(noSM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.SoL.RooflineComputePct <= 0 || rep.SoL.SMThroughputPct != 0 || rep.Has("speed_of_light.sm_throughput_pct") {
+		t.Errorf("FLOPs without SM throughput: RooflineComputePct, SMThroughputPct = %v, %v (Unavailable %v); want >0, unavailable",
+			rep.SoL.RooflineComputePct, rep.SoL.SMThroughputPct, rep.Unavailable)
+	}
+}

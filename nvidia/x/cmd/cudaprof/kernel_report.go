@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,6 +114,11 @@ type KernelReportInput struct {
 
 // KernelProfileReport is the structured 6-section Nsight Compute-depth report
 // produced by BuildKernelReport.
+//
+// Unavailable lists the metrics the input could not determine, each named
+// "section.metric" by its JSON names, such as
+// "speed_of_light.achieved_tflops". A listed metric reads as zero and is
+// not a measurement.
 type KernelProfileReport struct {
 	Validity          Validity                 `json:"validity"`
 	KernelName        string                   `json:"kernel_name"`
@@ -125,6 +131,13 @@ type KernelProfileReport struct {
 	WarpStalls        WarpStallSection         `json:"warp_stalls"`
 	SourceAttribution SourceAttributionSection `json:"source_attribution"`
 	IKETStages        IKETStageSection         `json:"iket_stages"`
+	Unavailable       []string                 `json:"unavailable,omitempty"`
+}
+
+// Has reports whether the report determined metric, named as in
+// Unavailable.
+func (r *KernelProfileReport) Has(metric string) bool {
+	return !slices.Contains(r.Unavailable, metric)
 }
 
 // SpeedOfLightSection is Section 1 of KernelProfileReport (Nsight Compute SoL).
@@ -408,9 +421,18 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		dramPct = (dramGBps / ceil.PeakMemoryGBps) * 100.0
 	}
 
+	var unavailable []string
+	if smThroughputPct <= 0 {
+		unavailable = append(unavailable, "speed_of_light.sm_throughput_pct")
+	}
+
+	// Achieved FLOP/s needs a FLOP count; SM throughput is not one.
 	flops := in.FLOPs
-	if flops <= 0 && smThroughputPct > 0 && peakTFLOPS > 0 && sec > 0 {
-		flops = (smThroughputPct / 100.0) * peakTFLOPS * 1e12 * sec
+	if flops <= 0 {
+		unavailable = append(unavailable, "speed_of_light.achieved_tflops", "speed_of_light.roofline_compute_pct")
+	}
+	if flops <= 0 || totalHBMBytes <= 0 {
+		unavailable = append(unavailable, "speed_of_light.arithmetic_intensity")
 	}
 
 	var (
@@ -445,32 +467,37 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		if sec > 0 && flops > 0 {
 			achievedTFLOPS = (flops / sec) / 1e12
 		}
+		// Without a FLOP count, compare the measured SM and DRAM
+		// throughputs, as Nsight Compute's Speed of Light does.
+		computePct := smThroughputPct
 		if peakTFLOPS > 0 && achievedTFLOPS > 0 {
 			roofComputePct = (achievedTFLOPS / peakTFLOPS) * 100.0
-		} else {
-			roofComputePct = smThroughputPct
+			computePct = roofComputePct
 		}
-		if roofComputePct > 100.0 || dramPct > 100.0 {
+		switch {
+		case computePct <= 0:
+			unavailable = append(unavailable, "speed_of_light.classification")
+		case computePct > 100.0 || dramPct > 100.0:
 			boundClass = cudaroofline.ClassAboveCeiling
-		} else if dramPct >= roofComputePct {
+		case dramPct >= computePct:
 			boundClass = cudaroofline.ClassMemoryBound
-		} else {
+		default:
 			boundClass = cudaroofline.ClassComputeBound
 		}
 	}
-	effectiveComputePct := smThroughputPct
-	if effectiveComputePct <= 0 {
-		effectiveComputePct = roofComputePct
-	}
-	bottleneck := "memory"
-	if boundClass == cudaroofline.ClassComputeBound {
+	var bottleneck string
+	switch boundClass {
+	case "":
+	case cudaroofline.ClassComputeBound:
 		bottleneck = "compute"
-	} else if boundClass == cudaroofline.ClassAboveCeiling {
+	case cudaroofline.ClassAboveCeiling:
 		bottleneck = "above_ceiling"
+	default:
+		bottleneck = "memory"
 	}
 	solSection := SpeedOfLightSection{
 		DurationNs:            durationNs,
-		SMThroughputPct:       effectiveComputePct,
+		SMThroughputPct:       smThroughputPct,
 		RooflineComputePct:    roofComputePct,
 		AchievedTFLOPS:        achievedTFLOPS,
 		CeilingPeakTFLOPS:     peakTFLOPS,
@@ -537,6 +564,7 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 		WarpStalls:        stallSection,
 		SourceAttribution: srcSection,
 		IKETStages:        iketSection,
+		Unavailable:       unavailable,
 	}, nil
 }
 
@@ -1311,6 +1339,12 @@ func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCan
 		addDelta("source_attribution", "total_sass_instructions", "inst", float64(base.SourceAttribution.TotalSASSInstructions), float64(cand.SourceAttribution.TotalSASSInstructions)),
 	}
 
+	// A metric either report could not determine has no delta.
+	sectionDeltas = slices.DeleteFunc(sectionDeltas, func(d SectionMetricDelta) bool {
+		key := d.Section + "." + d.Metric
+		return !base.Has(key) || !cand.Has(key)
+	})
+
 	baseByStage := make(map[string]IKETStageEntry, len(base.IKETStages.Stages))
 	candByStage := make(map[string]IKETStageEntry, len(cand.IKETStages.Stages))
 	stageNameSet := make(map[string]struct{})
@@ -1389,15 +1423,30 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprint(tw, r.Validity.FormatLines("  "))
 	fmt.Fprintln(tw)
 
+	// metric formats v, or says the report could not determine it.
+	metric := func(name, format string, v float64) string {
+		if !r.Has(name) {
+			return "unavailable"
+		}
+		return fmt.Sprintf(format, v)
+	}
+
 	fmt.Fprintf(tw, "== 1. Speed of Light (SoL) ==\n")
 	fmt.Fprintf(tw, "Duration:\t%.1f ns\n", r.SoL.DurationNs)
-	fmt.Fprintf(tw, "SM Compute Throughput:\t%.2f%% (roofline ceiling: %.2f%% of %.2f TFLOP/s, achieved %.2f TFLOP/s)\n",
-		r.SoL.SMThroughputPct, r.SoL.RooflineComputePct, r.SoL.CeilingPeakTFLOPS, r.SoL.AchievedTFLOPS)
+	fmt.Fprintf(tw, "SM Compute Throughput:\t%s (roofline ceiling: %s of %.2f TFLOP/s, achieved %s)\n",
+		metric("speed_of_light.sm_throughput_pct", "%.2f%%", r.SoL.SMThroughputPct),
+		metric("speed_of_light.roofline_compute_pct", "%.2f%%", r.SoL.RooflineComputePct),
+		r.SoL.CeilingPeakTFLOPS,
+		metric("speed_of_light.achieved_tflops", "%.2f TFLOP/s", r.SoL.AchievedTFLOPS))
 	fmt.Fprintf(tw, "DRAM Bandwidth:\t%.2f GB/s (%.2f%% of %.1f GB/s ceiling)\n",
 		r.SoL.DRAMBandwidthGBps, r.SoL.DRAMThroughputPct, r.SoL.CeilingPeakMemoryGBps)
 	fmt.Fprintf(tw, "L2 Bandwidth:\t%.2f GB/s\n", r.SoL.L2BandwidthGBps)
-	fmt.Fprintf(tw, "Roofline Classification:\t%s (AI=%.2f FLOP/B, ridge=%.2f FLOP/B, bottleneck=%s)\n\n",
-		r.SoL.Classification, r.SoL.ArithmeticIntensity, r.SoL.RidgeFLOPPerByte, r.SoL.Bottleneck)
+	class, bottleneck := r.SoL.Classification, r.SoL.Bottleneck
+	if !r.Has("speed_of_light.classification") {
+		class, bottleneck = "unavailable", "unavailable"
+	}
+	fmt.Fprintf(tw, "Roofline Classification:\t%s (AI=%s, ridge=%.2f FLOP/B, bottleneck=%s)\n\n",
+		class, metric("speed_of_light.arithmetic_intensity", "%.2f FLOP/B", r.SoL.ArithmeticIntensity), r.SoL.RidgeFLOPPerByte, bottleneck)
 
 	fmt.Fprintf(tw, "== 2. Memory Workload Analysis ==\n")
 	fmt.Fprintf(tw, "HBM Traffic:\t%.0f B total (read=%.0f B, write=%.0f B)\n",
