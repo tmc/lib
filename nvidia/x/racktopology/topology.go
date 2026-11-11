@@ -17,7 +17,10 @@ var (
 )
 
 // Validate reports whether t describes a rack: at least one tray of at
-// least one GPU, and fewer spare trays than trays.
+// least one GPU, fewer spare trays than trays, and a rank-to-tray mapping
+// that places every rank in exactly one tray, the one [Topology.Tray]
+// names. Code that waits for every rank of a tray relies on that: a rank
+// in no tray is a wait nothing ends.
 func (t Topology) Validate() error {
 	switch {
 	case t.Trays < 1:
@@ -26,6 +29,29 @@ func (t Topology) Validate() error {
 		return fmt.Errorf("racktopology: %d gpus per tray", t.GPUsPerTray)
 	case t.SpareTrays < 0 || t.SpareTrays >= t.Trays:
 		return fmt.Errorf("racktopology: %d spare trays of %d", t.SpareTrays, t.Trays)
+	}
+	tray := make([]int, t.GPUs())
+	for i := range tray {
+		tray[i] = -1
+	}
+	for i := range t.Trays {
+		for _, r := range t.Ranks(i) {
+			switch {
+			case r < 0 || r >= len(tray):
+				return fmt.Errorf("racktopology: tray %d holds rank %d of %d", i, r, len(tray))
+			case tray[r] >= 0:
+				return fmt.Errorf("racktopology: rank %d in trays %d and %d", r, tray[r], i)
+			}
+			tray[r] = i
+		}
+	}
+	for r, i := range tray {
+		switch {
+		case i < 0:
+			return fmt.Errorf("racktopology: rank %d in no tray", r)
+		case t.Tray(r) != i:
+			return fmt.Errorf("racktopology: rank %d in tray %d, Tray says %d", r, i, t.Tray(r))
+		}
 	}
 	return nil
 }

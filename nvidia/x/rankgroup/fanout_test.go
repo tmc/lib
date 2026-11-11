@@ -265,7 +265,10 @@ func TestFanoutNoAbortCheckHangs(t *testing.T) {
 	const deadline = 10 * time.Millisecond
 	c := FanoutConfig{Ranks: 8, Topology: racktopology.GB300NVL72, Epoch: 1, Deadline: deadline, Clock: clk.now,
 		Stall: func(r int, s uint64) bool { return r == 3 && s == 1 }}
-	f := startFanout(c, false)
+	f, err := newFanout(c, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.Step(allActive(8)); err != nil {
 		t.Fatal(err)
 	}

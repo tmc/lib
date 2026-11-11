@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -103,7 +104,11 @@ type fanoutRank struct {
 }
 
 // NewFanout starts the tray leaders and ranks c describes.
-func NewFanout(c FanoutConfig) (*Fanout, error) {
+func NewFanout(c FanoutConfig) (*Fanout, error) { return newFanout(c, true) }
+
+// newFanout is NewFanout; without checkAbort, ranks ignore the abort word,
+// for tests of the check itself.
+func newFanout(c FanoutConfig, checkAbort bool) (*Fanout, error) {
 	switch {
 	case c.Ranks < 1 || c.Ranks > stepdesc.MaxRanks:
 		return nil, fmt.Errorf("rankgroup: fanout: %d ranks, want 1 to %d", c.Ranks, stepdesc.MaxRanks)
@@ -114,7 +119,21 @@ func NewFanout(c FanoutConfig) (*Fanout, error) {
 	case c.Deadline <= 0:
 		return nil, fmt.Errorf("rankgroup: fanout: deadline %v", c.Deadline)
 	}
-	return startFanout(c, true), nil
+	// Step waits for every active rank, and only a tray serves a rank: a
+	// rank in no tray would be waited for until the deadline, which a fake
+	// clock never reaches.
+	served := make([]bool, c.Ranks)
+	for t := range c.trays() {
+		for _, r := range c.Topology.Ranks(t) {
+			if r >= 0 && r < c.Ranks {
+				served[r] = true
+			}
+		}
+	}
+	if r := slices.Index(served, false); r >= 0 {
+		return nil, fmt.Errorf("rankgroup: fanout: rank %d in none of %d trays", r, c.trays())
+	}
+	return startFanout(c, checkAbort), nil
 }
 
 func startFanout(c FanoutConfig, checkAbort bool) *Fanout {
