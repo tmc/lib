@@ -16,6 +16,61 @@ import (
 // behind LLAMA_SERVE_MEGAKERNEL=1.
 const serveMegaMaxRows = 16
 
+// A serveMegaAbortError reports that the serve megakernel stopped with
+// a nonzero abort word. For a barrier timeout it also says where: the
+// stage slot and number of the barrier, how many of the grid's CTAs had
+// arrived at it, and which had not, each with the last barrier it
+// reached, 0 for a CTA that was not yet resident.
+type serveMegaAbortError struct {
+	Cause   uint32
+	Stage   uint32
+	Barrier uint32
+	Arrived int
+	Grid    int
+	Missing [][2]uint32 // CTA, last barrier reached
+}
+
+func (e *serveMegaAbortError) Error() string {
+	msg := fmt.Sprintf("megakernel decode stopped with abort cause %d", e.Cause)
+	if e.Barrier == 0 {
+		return msg
+	}
+	msg += fmt.Sprintf(" at barrier %d (stage slot %d); %d of %d CTAs arrived", e.Barrier, e.Stage, e.Arrived, e.Grid)
+	for i, c := range e.Missing {
+		if i == 8 {
+			msg += fmt.Sprintf(" and %d more", len(e.Missing)-i)
+			break
+		}
+		sep := ", "
+		if i == 0 {
+			sep = "; missing CTA "
+		}
+		msg += fmt.Sprintf("%s%d at barrier %d", sep, c[0], c[1])
+	}
+	return msg
+}
+
+// serveMegaAbort returns the error for the abort record w of a launch of
+// grid CTAs, or nil if its abort word is zero.
+func serveMegaAbort(w []uint32, grid int) error {
+	if w[0] == 0 {
+		return nil
+	}
+	e := &serveMegaAbortError{Cause: w[0], Stage: w[1], Barrier: w[2], Arrived: int(w[3]), Grid: grid}
+	if e.Barrier != 0 {
+		for i := 0; i < grid && serveMegaAbortCTA0+i < len(w); i++ {
+			if r := w[serveMegaAbortCTA0+i]; r < e.Barrier {
+				e.Missing = append(e.Missing, [2]uint32{uint32(i), r})
+			}
+		}
+	}
+	return e
+}
+
+// serveMegaAbortCTA0 is the word of the abort record that holds CTA 0's
+// barrier count.
+const serveMegaAbortCTA0 = 4
+
 // serveMegakernelSource is the NVRTC CUDA C++ source for the persistent
 // cooperative decode megakernel used by serveStep when LLAMA_SERVE_MEGAKERNEL=1
 // for M <= serveMegaMaxRows decode steps.
@@ -38,8 +93,15 @@ const serveMegaMaxRows = 16
 // the word is nonzero. A cause the host stores before the launch stops the
 // grid before any work, and a row count outside 1..serveMegaMaxRows stops
 // it with stepdesc.AbortBadLaunch.
-var serveMegakernelSource = fmt.Sprintf("#define MEGA_ABORT_DEADLINE %du\n#define MEGA_ABORT_BAD_LAUNCH %du\n",
-	stepdesc.AbortDeadline, stepdesc.AbortBadLaunch) + serveMegakernelBody
+//
+// The abort word heads a record the host reads after a stop. Until a cause
+// is raised, each CTA stores the number of the grid barrier it reaches in
+// this launch, counting from 1, into word MEGA_ABORT_CTA0 + its index; the
+// CTA whose wait raises MEGA_ABORT_DEADLINE stores the barrier's stage slot
+// into word 1, its number into word 2, and how many CTAs had arrived at it
+// into word 3. The host zeroes the per-CTA words after each step.
+var serveMegakernelSource = fmt.Sprintf("#define MEGA_ABORT_DEADLINE %du\n#define MEGA_ABORT_BAD_LAUNCH %du\n#define MEGA_ABORT_CTA0 %du\n",
+	stepdesc.AbortDeadline, stepdesc.AbortBadLaunch, serveMegaAbortCTA0) + serveMegakernelBody
 
 const serveMegakernelBody = `
 #define MEGA_WARP 32
@@ -213,6 +275,11 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
     volatile unsigned int* vabort = (volatile unsigned int*)abort_code;
     if (omit_sync == 0 && gridDim.x > 1u) {
         if (threadIdx.x == 0u) {
+            const unsigned int bar = s_stop[1] + 1u;
+            s_stop[1] = bar;
+            if (*vabort == 0u) {
+                vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
+            }
             __threadfence();
             unsigned long long prev = atomicAdd(ready_epoch, 1ULL);
             unsigned int cur_epoch = (unsigned int)(prev >> 32);
@@ -230,7 +297,12 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
                         break;
                     }
                     if (mega_globaltimer() - t_wait0 > sync_budget_ns) {
-                        atomicCAS(abort_code, 0u, MEGA_ABORT_DEADLINE);
+                        if (atomicCAS(abort_code, 0u, MEGA_ABORT_DEADLINE) == 0u) {
+                            const unsigned long long now = *vready;
+                            vabort[1] = (unsigned int)stage_slot;
+                            vabort[2] = bar;
+                            vabort[3] = (unsigned int)(now >> 32) == cur_epoch ? (unsigned int)now : 0u;
+                        }
                         break;
                     }
                     __nanosleep(32);
@@ -240,7 +312,7 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
         }
     }
     if (threadIdx.x == 0u) {
-        *s_stop = *vabort;
+        s_stop[0] = *vabort;
     }
     __syncthreads();
     if (do_prof) {
@@ -248,7 +320,7 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
         prof_ns[0] += (t_sync1 - t_sync0);
         *t_cursor = t_sync1;
     }
-    return *s_stop != 0u;
+    return s_stop[0] != 0u;
 }
 
 // Register-blocked multi-row BF16 linear projection: loads each weight row once
@@ -784,14 +856,17 @@ extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegake
     __shared__ float s_m[8];
     __shared__ float s_l[8];
     __shared__ float s_acc[8][128];
-    __shared__ unsigned int s_stop;
+    // s_stop[0] is the CTA's copy of the abort word, s_stop[1] the number
+    // of grid barriers it has reached in this launch.
+    __shared__ unsigned int s_stop[2];
 
     // A cause stored before the launch stops the grid before any work.
     if (threadIdx.x == 0u) {
-        s_stop = *(volatile unsigned int*)abort_code;
+        s_stop[0] = *(volatile unsigned int*)abort_code;
+        s_stop[1] = 0u;
     }
     __syncthreads();
-    if (s_stop != 0u) {
+    if (s_stop[0] != 0u) {
         return;
     }
 
@@ -801,7 +876,7 @@ extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegake
 #define SERVE_MEGA_CASE(N) \
     case N: \
         serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
-            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, &s_stop, lm_head, vocab, head_best, out_tokens, \
+            k_cache, v_cache, x_buf, qkv_buf, attn_bf16, act_bf16, norm_x_bf16, ready_epoch, prof_ns, abort_code, sync_budget_ns, s_stop, lm_head, vocab, head_best, out_tokens, \
             s_red, s_m, s_l, s_acc, mo, h, inter, q_heads, kv_heads, head_dim, max_seq, layers, eps, attn_scale, omit_sync, omit_residual); \
         break;
     switch (m) {

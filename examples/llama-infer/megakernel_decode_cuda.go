@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,7 @@ type serveMegakernel struct {
 	// host reads it after a step without a copy and can store a cause
 	// while the grid runs.
 	abort        cudamem.MappedAllocation[uint32]
+	lastCTAs     uint32 // the grid of the last launch
 	syncBudgetNs uint64
 	// head runs greedy steps' LM head and argmax inside the kernel,
 	// folding each row's best (logit, index) key into headBest.
@@ -135,7 +137,7 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	if err := a.Err(); err != nil {
 		return nil, fmt.Errorf("allocate megakernel buffers: %w", err)
 	}
-	if m.abort, err = cudamem.AllocMapped[uint32](s.dev, 1); err != nil {
+	if m.abort, err = cudamem.AllocMapped[uint32](s.dev, serveMegaAbortCTA0+int(grid.CTAs)); err != nil {
 		return nil, fmt.Errorf("allocate megakernel abort word: %w", err)
 	}
 
@@ -185,6 +187,7 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		profPtr = m.profBuf.Ptr()
 	}
 	ctas := m.gridCTAs(rows)
+	m.lastCTAs = ctas
 	// The in-kernel head serves greedy steps only; a sampled step needs
 	// the logits, so it keeps the GEMM and the sampling launches.
 	head := m.head && mo > 0 && !sh.sampled
@@ -267,22 +270,24 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 
 // takeAbort returns an error naming the cause if the last launch stopped
 // on a nonzero abort word, and then clears the word and the ready counter
-// the stopped grid left mid-epoch. It must run after the stream has
-// synchronized.
+// the stopped grid left mid-epoch. It zeroes the per-CTA barrier counts
+// after every step, so the next launch's record starts empty. It must run
+// after the stream has synchronized.
 func (m *serveMegakernel) takeAbort() error {
 	if m == nil || m.abort.Len() == 0 {
 		return nil
 	}
-	word := &m.abort.HostSlice()[0]
-	cause := atomic.LoadUint32(word)
-	if cause == 0 {
+	w := m.abort.HostSlice()
+	if atomic.LoadUint32(&w[0]) == 0 {
+		clear(w[serveMegaAbortCTA0:])
 		return nil
 	}
-	err := fmt.Errorf("megakernel decode stopped with abort cause %d", cause)
+	err := serveMegaAbort(slices.Clone(w), int(m.lastCTAs))
 	if rerr := m.readyEpoch.CopyFromHost([]uint64{0}); rerr != nil {
 		return errors.Join(err, fmt.Errorf("reset megakernel ready epoch: %w", rerr))
 	}
-	atomic.StoreUint32(word, 0)
+	clear(w[1:])
+	atomic.StoreUint32(&w[0], 0)
 	return err
 }
 

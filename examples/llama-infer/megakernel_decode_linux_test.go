@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -1077,4 +1078,58 @@ func TestServeMegakernelL4Qualification(t *testing.T) {
 				megaFaster, megaSlower, medAANoise)
 		}
 	})
+}
+
+// TestServeMegakernelCooperativeNative grows the serve megakernel's grid
+// one CTA past what its SMs hold at once. The cooperative launch must be
+// refused by the driver, at once, rather than start a grid whose barrier
+// waits out its budget for a CTA that is never resident; the next step at
+// the real grid must then run. With a plain launch the step instead stops
+// after the budget, and the abort record names the missing CTA.
+func TestServeMegakernelCooperativeNative(t *testing.T) {
+	if os.Getenv("LLAMA_MEGAKERNEL_NATIVE") != "1" {
+		t.Skip("native qualification pending: LLAMA_MEGAKERNEL_NATIVE=1 required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	t.Setenv("LLAMA_SERVE_MEGAKERNEL", "1")
+	megaStep, err := newTestServeStep(t, dev, tracker, w, cfg, 8)
+	if err != nil {
+		t.Fatalf("newTestServeStep(megakernel): %v", err)
+	}
+	defer megaStep.close()
+	m := megaStep.mega
+	if m == nil {
+		t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
+	}
+	t.Logf("SERVE grid %d CTAs of %d threads, %d per SM on %d SMs", m.grid.CTAs, m.grid.ThreadsPerCTA, m.grid.MaxActivePerSM, m.grid.MultiProcessorCount)
+	// Room in the abort record for the extra CTA, in case it runs.
+	big, err := cudamem.AllocMapped[uint32](dev, serveMegaAbortCTA0+int(m.grid.CTAs)+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := m.abort
+	m.abort = big
+	defer func() {
+		m.abort = old
+		_ = big.Free()
+	}()
+
+	ctx := context.Background()
+	rows := []serveRow{{token: 3, slot: 0, pos: 0}, {token: 8, slot: 1, pos: 0}}
+	outputs := []int{0, 1}
+	m.grid.CTAs++
+	t0 := time.Now()
+	_, err = megaStep.run(ctx, rows, outputs)
+	m.grid.CTAs--
+	t.Logf("SERVE grid %d: %v after %v", m.grid.CTAs+1, err, time.Since(t0))
+	if !errors.Is(err, driver.ErrCooperativeLaunchTooLarge) {
+		t.Fatalf("grid one CTA past residency: %v; want driver.ErrCooperativeLaunchTooLarge", err)
+	}
+	if _, err := megaStep.run(ctx, rows, outputs); err != nil {
+		t.Fatalf("step at the real grid after the refusal: %v", err)
+	}
 }

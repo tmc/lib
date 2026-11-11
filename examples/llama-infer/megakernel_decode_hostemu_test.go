@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,6 +61,7 @@ type serveMegaEmuRun struct {
 
 type serveMegaEmuResult struct {
 	abort   uint32
+	err     error // the abort record, as takeAbort reports it
 	ready   uint64
 	elapsed time.Duration
 	normX   []byte
@@ -76,7 +78,7 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), r.deadline)
 	defer cancel()
-	abort := binary.LittleEndian.AppendUint32(nil, r.abort)
+	abort := binary.LittleEndian.AppendUint32(make([]byte, 0, 4*(serveMegaAbortCTA0+r.ctas)), r.abort)[:4*(serveMegaAbortCTA0+r.ctas)]
 	out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 		Source: "#include <thread>\n" + serveMegakernelSource,
 		Launch: fmt.Sprintf(serveMegaEmuLaunch, r.host, r.ctas, uint64(r.budget), launch),
@@ -90,8 +92,13 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 	if err != nil {
 		t.Fatalf("host emulation (limit %v): %v", r.deadline, err)
 	}
+	words := make([]uint32, len(out["abort_word"])/4)
+	for i := range words {
+		words[i] = binary.LittleEndian.Uint32(out["abort_word"][4*i:])
+	}
 	return serveMegaEmuResult{
-		abort:   binary.LittleEndian.Uint32(out["abort_word"]),
+		abort:   words[0],
+		err:     serveMegaAbort(words, r.ctas),
 		ready:   binary.LittleEndian.Uint64(out["ready"]),
 		elapsed: time.Duration(binary.LittleEndian.Uint64(out["elapsed"])),
 		normX:   out["norm_x"],
@@ -114,6 +121,11 @@ func TestServeMegakernelHostEmuStalledPeer(t *testing.T) {
 	}
 	if got.elapsed < budget || got.elapsed > budget+10*time.Second {
 		t.Errorf("launch took %v, want at least the %v budget and not much more", got.elapsed, budget)
+	}
+	// CTA 1 never ran while CTA 0 waited: the record must say so.
+	e, ok := got.err.(*serveMegaAbortError)
+	if !ok || e.Barrier != 1 || e.Arrived != 1 || !slices.Equal(e.Missing, [][2]uint32{{1, 0}}) {
+		t.Errorf("abort record %v, want barrier 1 with 1 of 2 arrived and CTA 1 missing at barrier 0", got.err)
 	}
 }
 
