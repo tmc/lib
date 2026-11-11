@@ -144,10 +144,9 @@ func TestQualifyNativeQualification(t *testing.T) {
 	if err := os.WriteFile(cu, []byte(buildQualifyNativeHarness(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, ver, err, out)
+		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, ver, testdeadline.Err(ctx, err), out)
 	}
 	rctx, rcancel := context.WithTimeout(t.Context(), time.Minute)
 	defer rcancel()

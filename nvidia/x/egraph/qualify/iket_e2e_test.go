@@ -13,6 +13,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -217,11 +219,10 @@ func compileMegakernelPTXAndCubinWithNVCC(t *testing.T, dir, nvcc, arch, name, s
 	ptxArgs := []string{"-ptx", "-std=c++17", "-O3", "-arch=" + arch}
 	ptxArgs = append(ptxArgs, extraFlags...)
 	ptxArgs = append(ptxArgs, cuPath, "-o", ptxPath)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, nvcc, ptxArgs...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc %v: %v\n%s", ptxArgs, err, out)
+		t.Fatalf("nvcc %v: %v\n%s", ptxArgs, testdeadline.Err(ctx, err), out)
 	}
 	ptxBytes, err := os.ReadFile(ptxPath)
 	if err != nil {
@@ -233,7 +234,7 @@ func compileMegakernelPTXAndCubinWithNVCC(t *testing.T, dir, nvcc, arch, name, s
 	cubinArgs = append(cubinArgs, cuPath, "-o", cubinPath)
 	cubinCmd := exec.CommandContext(ctx, nvcc, cubinArgs...)
 	if out, err := cubinCmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc %v: %v\n%s", cubinArgs, err, out)
+		t.Fatalf("nvcc %v: %v\n%s", cubinArgs, testdeadline.Err(ctx, err), out)
 	}
 	cubinBytes, err := os.ReadFile(cubinPath)
 	if err != nil {

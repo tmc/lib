@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -397,11 +399,10 @@ func TestQualifyHoldoutNativeSM121A(t *testing.T) {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 
-	buildCtx, buildCancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer buildCancel()
+	buildCtx := testdeadline.Context(t)
 	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-lineinfo", "-arch="+target, cuPath, "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 
 	runCtx, runCancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -508,11 +509,10 @@ func compileCubinAndVerifyDigest(t *testing.T, dir, nvcc, target, cudaVer, prefi
 	if err := os.WriteFile(cuPath, []byte(src), 0o600); err != nil {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-lineinfo", "--cubin", "-arch="+target, cuPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, target, cudaVer, err, out)
+		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, target, cudaVer, testdeadline.Err(ctx, err), out)
 	}
 	cubin, err := os.ReadFile(cubinPath)
 	if err != nil {

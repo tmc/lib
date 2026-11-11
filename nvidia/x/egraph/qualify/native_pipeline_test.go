@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
@@ -356,8 +358,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		NVCC:       nvcc,
 		ExtraFlags: []string{"-std=c++17", "-O3", "-lineinfo"},
 	}
-	loopCtx, loopCancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer loopCancel()
+	loopCtx := testdeadline.Context(t)
 	loopRes, err := RefinePlanByPTXASLoop(loopCtx, loopPlan, ptxasCompiler, PTXASLoopConfig{
 		Arch:          target,
 		Device:        "NVIDIA GB10",
@@ -370,7 +371,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("RefinePlanByPTXASLoop (real NVCCPTXASCompiler on %s): %v", target, err)
+		t.Fatalf("RefinePlanByPTXASLoop (real NVCCPTXASCompiler on %s): %v", target, testdeadline.Err(loopCtx, err))
 	}
 	if len(loopRes.Iterations) < 1 {
 		t.Fatalf("len(loopRes.Iterations) = %d, want >= 1", len(loopRes.Iterations))
@@ -404,11 +405,10 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 
-	buildCtx, buildCancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer buildCancel()
+	buildCtx := testdeadline.Context(t)
 	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O3", "-lineinfo", "-arch="+target, cuPath, "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 
 	runCtx, runCancel := context.WithTimeout(t.Context(), 2*time.Minute)
@@ -595,11 +595,10 @@ func compileCubinO3AndVerifyDigest(t *testing.T, dir, nvcc, target, cudaVer, pre
 	if err := os.WriteFile(cuPath, []byte(src), 0o600); err != nil {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O3", "-lineinfo", "--cubin", "-arch="+target, cuPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, target, cudaVer, err, out)
+		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, target, cudaVer, testdeadline.Err(ctx, err), out)
 	}
 	cubin, err := os.ReadFile(cubinPath)
 	if err != nil {
