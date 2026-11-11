@@ -15,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cublasltx"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // tunedPlansTolerance is the largest difference from a plan's default
@@ -101,11 +102,11 @@ func TestServeTunedPlansAgree(t *testing.T) {
 			x, w   driver.DevicePtr
 			d      cudamem.Slice[float32]
 		}{
-			{"qkv", step.qkvP, serveWidths(servePrefillRows), normX, last.qkv, step.qkv},
-			{"o", step.oP, serveWidths(servePrefillRows), attn, last.o, resD},
-			{"gate-up", step.guP, serveWidths(servePrefillRows), normX, last.gateUp, step.gu},
-			{"down", step.downP, serveWidths(servePrefillRows), act, last.down, resD},
-			{"lm-head", step.headP, serveWidths(serveOutputRows), normX, step.lmHead, step.logits},
+			{"qkv", step.qkvP, stepdesc.PadWidths(servePrefillRows), normX, last.qkv, step.qkv},
+			{"o", step.oP, stepdesc.PadWidths(servePrefillRows), attn, last.o, resD},
+			{"gate-up", step.guP, stepdesc.PadWidths(servePrefillRows), normX, last.gateUp, step.gu},
+			{"down", step.downP, stepdesc.PadWidths(servePrefillRows), act, last.down, resD},
+			{"lm-head", step.headP, stepdesc.PadWidths(serveOutputRows), normX, step.lmHead, step.logits},
 		} {
 			for _, m := range g.widths {
 				p := g.plans[m]

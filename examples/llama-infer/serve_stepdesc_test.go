@@ -65,9 +65,9 @@ func TestServePlanGraphKey(t *testing.T) {
 
 func TestServeGraphKeyInjective(t *testing.T) {
 	seen := map[uint64][4]int{}
-	for _, rows := range serveWidths(2048) {
-		for _, outs := range append([]int{0}, serveWidths(128)...) {
-			for _, singles := range append([]int{0}, serveWidths(64)...) {
+	for _, rows := range stepdesc.PadWidths(2048) {
+		for _, outs := range append([]int{0}, stepdesc.PadWidths(128)...) {
+			for _, singles := range append([]int{0}, stepdesc.PadWidths(64)...) {
 				for tiles := range 2 {
 					k := serveGraphKey(rows, outs, singles, tiles == 1)
 					v := [4]int{rows, outs, singles, tiles}

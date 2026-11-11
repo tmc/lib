@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"slices"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestServeStepAllocRowsAndPlannedWarmShapes(t *testing.T) {
@@ -15,7 +17,7 @@ func TestServeStepAllocRowsAndPlannedWarmShapes(t *testing.T) {
 	if got := serveStepAllocRows(def); got != 512 {
 		t.Fatalf("default serveStepAllocRows = %d, want 512", got)
 	}
-	if got := len(serveWidths(serveStepAllocRows(def))); got != 26 {
+	if got := len(stepdesc.PadWidths(serveStepAllocRows(def))); got != 26 {
 		t.Fatalf("default GEMM plan widths = %d, want 26", got)
 	}
 	wide := *def

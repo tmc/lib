@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudasample"
 	"github.com/tmc/lib/nvidia/x/rankgroup"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // GPUWeights aliases GPUModelWeights for tensor-parallel sharding helpers.
@@ -460,7 +461,7 @@ func newServeTPStep(dev0 *cuda.Device, explicitDevs []*cuda.Device, tracker *cud
 			}
 			tp.oNoAccumP[r] = make(map[int]*servePlan)
 			tp.downNoAccumP[r] = make(map[int]*servePlan)
-			for _, m := range serveWidths(stepR.maxRows) {
+			for _, m := range stepdesc.PadWidths(stepR.maxRows) {
 				if tp.oNoAccumP[r][m], perr = newServePlan(stepR.lt, m, h, qDim, false, true); perr != nil {
 					return perr
 				}

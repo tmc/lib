@@ -15,29 +15,6 @@ import (
 	"time"
 )
 
-// serveRows returns the row count a step of n rows runs at. Steps are
-// padded to a fixed set of widths so that a small set of matrix plans
-// covers them; padding rows store and attend nothing.
-func serveRows(n int) int {
-	for _, w := range [...]int{1, 2, 4, 8, 16, 24, 32, 48, 64, 68, 72, 80} {
-		if n <= w {
-			return w
-		}
-	}
-	return (n + 31) / 32 * 32
-}
-
-// serveWidths returns every width serveRows can return for at most max rows.
-func serveWidths(max int) []int {
-	var ws []int
-	for n := 1; n <= max; n++ {
-		if w := serveRows(n); len(ws) == 0 || ws[len(ws)-1] != w {
-			ws = append(ws, w)
-		}
-	}
-	return ws
-}
-
 // serveTuneCacheKey identifies a cuBLASLt matrix multiply plan for disk
 // caching of empirical autotuning results. It holds every input to the
 // heuristic's candidate list and to the choice among them: the device and

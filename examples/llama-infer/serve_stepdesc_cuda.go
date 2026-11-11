@@ -90,10 +90,7 @@ func (p *serveDescPlanner) checkStep(s *serveStep) error {
 // checkShape reports whether sh, the geometry the executor laid the rows
 // out in, is the one the descriptor's graph key names.
 func (c *serveStepControl) checkShape(sh serveShape) error {
-	if k := serveGraphKey(sh.rows, sh.outputs, sh.singles, sh.tiles); k != c.graphKey {
-		return fmt.Errorf("serve step: graph key %#x, rows lay out as %#x", c.graphKey, k)
-	}
-	return nil
+	return checkGraphKey(c.graphKey, sh)
 }
 
 // descSettings returns the settings snapshot of s.

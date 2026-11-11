@@ -69,8 +69,9 @@ type Header struct {
 	// RankTokens is the number of rows each rank runs. A rank not in
 	// ActiveRanks runs none.
 	RankTokens [MaxRanks]uint32
-	// GraphKey names the captured graph the step replays. The planner
-	// computes it; the executor checks it against the rows.
+	// GraphKey names the captured graph the step replays: the
+	// [Geometry.Key] of its launch geometry. The planner computes it;
+	// the executor checks it against the rows.
 	GraphKey uint64
 	// Abort is [AbortNone] to run the step, or a nonzero cause code
 	// telling the executor not to.

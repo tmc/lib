@@ -31,6 +31,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudasample"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 //go:embed serve.cu
@@ -811,7 +812,7 @@ func (s *serveStep) buildPlans(autotune bool) error {
 		return fmt.Errorf("create cuBLASLt handle: %w", err)
 	}
 	s.qkvP, s.oP, s.guP, s.downP, s.headP = map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}, map[int]*servePlan{}
-	for _, m := range serveWidths(R) {
+	for _, m := range stepdesc.PadWidths(R) {
 		for _, p := range []struct {
 			plans              map[int]*servePlan
 			n, k               int
@@ -835,7 +836,7 @@ func (s *serveStep) buildPlans(autotune bool) error {
 			}
 		}
 	}
-	for _, m := range serveWidths(serveOutputRows) {
+	for _, m := range stepdesc.PadWidths(serveOutputRows) {
 		if s.fp8 {
 			s.headP[m], err = newServePlanFP8(s.lt, m, vocab, h, false, true, s.wScales.Ptr())
 		} else {
@@ -1104,7 +1105,7 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 		}
 	}
 	R := s.maxRows
-	m := serveRows(n)
+	m := stepdesc.PadRows(n)
 	io := func(i int) []int32 { return s.hostIO[i*R : (i+1)*R] }
 	tokens, slots, pos, outIdx, tiles, single := io(ioTokens), io(ioSlots), io(ioPos), io(ioOutputs), io(ioTiles), io(ioSingle)
 	for i := range m {
@@ -1960,7 +1961,7 @@ func (s *serveStep) tuneCacheDir() string {
 }
 
 // tunePlans empirically benchmarks up to serveHeuristicCandidates algorithms
-// for each projection plan across serveWidths using CUDA events
+// for each projection plan across stepdesc.PadWidths using CUDA events
 // (serveTuneWarmup untimed launches + serveTuneReps timed launches per
 // candidate), caching the winning algorithms on disk keyed by
 // serveTuneCacheKey.
@@ -2180,7 +2181,7 @@ func (s *serveStep) tunePlans() error {
 		for i, l := range s.layers {
 			qkvW[i], oW[i], guW[i], downW[i] = l.qkv, l.o, l.gateUp, l.down
 		}
-		for _, m := range serveWidths(servePrefillRows) {
+		for _, m := range stepdesc.PadWidths(servePrefillRows) {
 			if err := tuneOne(s.qkvP[m], normX, s.qkv, qkvW); err != nil {
 				return err
 			}
@@ -2196,7 +2197,7 @@ func (s *serveStep) tunePlans() error {
 		}
 	}
 	headW := []driver.DevicePtr{s.lmHead}
-	for _, m := range serveWidths(serveOutputRows) {
+	for _, m := range stepdesc.PadWidths(serveOutputRows) {
 		if err := tuneOne(s.headP[m], normX, s.logits, headW); err != nil {
 			return err
 		}

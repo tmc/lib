@@ -61,3 +61,28 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 		}
 	}
 }
+
+// TestStepPlanDescriptorLayout checks, without a GPU, that the executor's
+// layout of the rows of every descriptor stepplan.LowerStep writes is the
+// geometry its graph key names, so checkShape accepts the step.
+func TestStepPlanDescriptorLayout(t *testing.T) {
+	const R = 2048
+	s := &serveStep{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R, hostIO: make([]int32, ioOut*R), tiled: true}
+	for i, d := range stepPlanDescriptors(t, 500) {
+		rows := make([]serveRow, len(d.Rows))
+		for j, row := range d.Rows {
+			rows[j] = serveRow{token: row.Token, slot: int(row.Slot), pos: int(row.Pos)}
+		}
+		outputs := make([]int, len(d.Outputs))
+		for j, o := range d.Outputs {
+			outputs[j] = int(o)
+		}
+		sh, err := s.layout(rows, outputs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := (&serveStepControl{graphKey: d.GraphKey}).checkShape(sh); err != nil {
+			t.Fatalf("descriptor %d (%d rows, %d outputs): %v", i, len(d.Rows), len(d.Outputs), err)
+		}
+	}
+}

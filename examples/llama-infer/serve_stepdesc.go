@@ -79,42 +79,30 @@ func serveStepControlOf(d *stepdesc.Descriptor) *serveStepControl {
 	return c
 }
 
-// serveGraphKey packs a step's launch geometry: its padded rows, output
-// rows and rows attended one at a time, and whether it has attention
-// tiles. It is the key of the step's captured graph.
+// serveGraphKey returns the graph key of a step padded to rows rows with
+// outputs output rows, singles rows attended one at a time, and attention
+// tiles if tiles is set: the key of the step's captured graph.
 func serveGraphKey(rows, outputs, singles int, tiles bool) uint64 {
-	k := uint64(uint16(rows)) | uint64(uint16(outputs))<<16 | uint64(uint16(singles))<<32
-	if tiles {
-		k |= 1 << 48
+	return stepdesc.Geometry{Rows: rows, Outputs: outputs, Singles: singles, Tiles: tiles}.Key()
+}
+
+// checkGraphKey reports whether key, a descriptor's graph key, names sh,
+// the geometry the executor laid the step's rows out in.
+func checkGraphKey(key uint64, sh serveShape) error {
+	if k := serveGraphKey(sh.rows, sh.outputs, sh.singles, sh.tiles); k != key {
+		return fmt.Errorf("serve step: graph key %#x, rows lay out as %#x", key, k)
 	}
-	return k
+	return nil
 }
 
 // servePlanGraphKey returns the graph key of a step of rows with outputs
 // output rows, grouping rows into attention tiles of up to tile rows as
 // the executor's layout does when tiled is set.
 func servePlanGraphKey(rows []stepdesc.Row, outputs int, tiled bool, tile int) uint64 {
-	n, nt, ns := len(rows), 0, 0
-	for i := 0; i < n; {
-		j := i + 1
-		for j < n && j-i < tile && tiled && rows[j].Slot == rows[i].Slot && rows[j].Pos == rows[j-1].Pos+1 {
-			j++
-		}
-		if j-i > 1 {
-			nt++
-		} else {
-			ns++
-		}
-		i = j
+	if !tiled {
+		tile = 0
 	}
-	singles, outs := 0, 0
-	if ns > 0 {
-		singles = serveRows(ns)
-	}
-	if outputs > 0 {
-		outs = serveRows(outputs)
-	}
-	return serveGraphKey(serveRows(n), outs, singles, nt > 0)
+	return stepdesc.Layout(rows, outputs, tile).Key()
 }
 
 // A serveDescPlanner writes the descriptor of each serving step. It holds

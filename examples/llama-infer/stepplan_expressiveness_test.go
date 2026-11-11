@@ -149,23 +149,7 @@ func parseServeCUDAOracleParams(t *testing.T, f *ast.File) serveCUDAOracleParams
 }
 
 func TestStepPlanExpressivenessServeCUDA(t *testing.T) {
-	// 1. Verify ServeRows and ServeWidths match serve_plan_cache.go:serveRows and serveWidths identically.
-	for n := 1; n <= 4096; n++ {
-		got := stepplan.ServeRows(n)
-		want := serveRows(n)
-		if got != want {
-			t.Fatalf("ServeRows(%d) = %d, want %d", n, got, want)
-		}
-	}
-	for _, maxRows := range []int{64, 512, 2048, 4096} {
-		gotW := stepplan.ServeWidths(maxRows)
-		wantW := serveWidths(maxRows)
-		if !slices.Equal(gotW, wantW) {
-			t.Fatalf("ServeWidths(%d) = %v, want %v", maxRows, gotW, wantW)
-		}
-	}
-
-	// 2. Parse serve_cuda.go AST to verify the stage/kernel structure and launch constants of (*serveStep).ops(sh).
+	// 1. Parse serve_cuda.go AST to verify the stage/kernel structure and launch constants of (*serveStep).ops(sh).
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "serve_cuda.go", nil, 0)
 	if err != nil {
@@ -200,7 +184,7 @@ func TestStepPlanExpressivenessServeCUDA(t *testing.T) {
 		t.Fatalf("serve_cuda.go:ops stage literals = %v, want %v", stageLiterals, wantStages)
 	}
 
-	// 3. Zero-diff comparison between stepplan.LowerServeOps and referenceServeOps(dims, sh, oracleParams)
+	// 2. Zero-diff comparison between stepplan.LowerServeOps and referenceServeOps(dims, sh, oracleParams)
 	// across BF16 (GQA group=4 and group=8) and FP8 buckets, plus 1-kernel planted mutant control.
 	dimsBF16 := stepplan.DefaultLlama1BModelDims()
 	dimsGQA8 := dimsBF16
@@ -246,7 +230,7 @@ func TestStepPlanExpressivenessServeCUDA(t *testing.T) {
 		}
 	}
 
-	// 4. Replay the embedded 48-step L4 sample in nvidia/x/egraph/stepplan/testdata
+	// 3. Replay the embedded 48-step L4 sample in nvidia/x/egraph/stepplan/testdata
 	// and optional external trace logs when LLAMA_STEPPLAN_TRACE_GLOB is set.
 	embeddedTrace := filepath.Join("..", "..", "nvidia", "x", "egraph", "stepplan", "testdata", "lane58_l4_recorded_steps.jsonl")
 	verifiedEmbedded := verifyStepTraceFile(t, embeddedTrace)

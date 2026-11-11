@@ -11,6 +11,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestServeRowsBuckets(t *testing.T) {
@@ -43,15 +45,15 @@ func TestServeRowsBuckets(t *testing.T) {
 		{n: 512, want: 512},
 	}
 	for _, tt := range tests {
-		if got := serveRows(tt.n); got != tt.want {
-			t.Errorf("serveRows(%d) = %d, want %d", tt.n, got, tt.want)
+		if got := stepdesc.PadRows(tt.n); got != tt.want {
+			t.Errorf("stepdesc.PadRows(%d) = %d, want %d", tt.n, got, tt.want)
 		}
 	}
 
 	wantOutputWidths := []int{1, 2, 4, 8, 16, 24, 32, 48, 64, 68, 72, 80, 96, 128}
-	gotOutputWidths := serveWidths(128)
+	gotOutputWidths := stepdesc.PadWidths(128)
 	if !slices.Equal(gotOutputWidths, wantOutputWidths) {
-		t.Errorf("serveWidths(128) = %v, want %v", gotOutputWidths, wantOutputWidths)
+		t.Errorf("stepdesc.PadWidths(128) = %v, want %v", gotOutputWidths, wantOutputWidths)
 	}
 }
 
@@ -200,7 +202,7 @@ func TestServeTuneKeyComplete(t *testing.T) {
 func TestServeTuneCacheRowCounts(t *testing.T) {
 	dir := t.TempDir()
 	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
-	widths := serveWidths(512)
+	widths := stepdesc.PadWidths(512)
 	for i, m := range widths {
 		e := serveTuneCacheEntry{Key: host.key(m, 2048, 8192, true, false, true), AlgoData: [8]uint64{uint64(m)}}
 		if err := saveServeTuneCache(dir, e); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // TestServeStepTiming reports the wall time of serving steps: a prefill of
@@ -99,7 +100,7 @@ func TestServeStepTiming(t *testing.T) {
 	t.Logf("mixed 16 decode and %d prompt rows: median %v", len(mixed)-16, d)
 	opTimes(t, step, mixed, mixedOuts)
 	opTimes(t, step, prompt, []int{ctxLen - 1})
-	for _, m := range []int{serveRows(16), serveRows(ctxLen)} {
+	for _, m := range []int{stepdesc.PadRows(16), stepdesc.PadRows(ctxLen)} {
 		planTimes(t, step, m)
 	}
 }
@@ -146,7 +147,7 @@ func planTimes(t *testing.T, step *serveStep, m int) {
 }
 
 // TestServePlanTimes compares heuristic first-choice (candidates[0]) vs
-// top-16 tuned plan times across serveWidths in bf16 and fp8, and flags any
+// top-16 tuned plan times across stepdesc.PadWidths in bf16 and fp8, and flags any
 // non-monotonic width transitions where a smaller width m is slower than the
 // next larger width. Run with LLAMA_SERVE_TIMING=1.
 func TestServePlanTimes(t *testing.T) {
@@ -174,7 +175,7 @@ func TestServePlanTimes(t *testing.T) {
 			if step.fp8 {
 				normX, attn, act, resD = step.normXFP8.Ptr(), step.attnFP8.Ptr(), step.actFP8.Ptr(), step.qkv.Ptr()
 			}
-			widths := serveWidths(serveDecodeRows)
+			widths := stepdesc.PadWidths(serveDecodeRows)
 			err = step.dev.WithContext(func() error {
 				for _, g := range []struct {
 					name   string
@@ -188,7 +189,7 @@ func TestServePlanTimes(t *testing.T) {
 					{"o", step.oP, widths, 1, attn, resD, func(l serveLayer) driver.DevicePtr { return l.o }},
 					{"gate-up", step.guP, widths, 1, normX, step.gu.Ptr(), func(l serveLayer) driver.DevicePtr { return l.gateUp }},
 					{"down", step.downP, widths, 1, act, resD, func(l serveLayer) driver.DevicePtr { return l.down }},
-					{"lm-head", step.headP, serveWidths(serveOutputRows), max(1, len(step.layers)), normX, step.logits.Ptr(), func(serveLayer) driver.DevicePtr { return step.lmHead }},
+					{"lm-head", step.headP, stepdesc.PadWidths(serveOutputRows), max(1, len(step.layers)), normX, step.logits.Ptr(), func(serveLayer) driver.DevicePtr { return step.lmHead }},
 				} {
 					tunedByWidth := map[int]time.Duration{}
 					for _, m := range g.widths {

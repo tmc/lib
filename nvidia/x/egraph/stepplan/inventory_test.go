@@ -5,6 +5,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
 	"github.com/tmc/lib/nvidia/x/egraph/tensorparallel"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 type nativeTraceStatus string
@@ -292,7 +293,7 @@ func buildInventoryPlan(id string, model stepplan.ModelDims) (*stepplan.Plan, er
 		burstBuckets := append([]stepplan.BucketKey(nil), defaultBuckets...)
 		for _, w := range []int{1024, 2048, 4096} {
 			burstBuckets = append(burstBuckets, stepplan.BucketKey{
-				DecodeRows: 0, PromptRows: w, PaddedRows: stepplan.ServeRows(w), OutputRows: 1, SingleRows: 0, Tiles: true,
+				DecodeRows: 0, PromptRows: w, PaddedRows: stepdesc.PadRows(w), OutputRows: 1, SingleRows: 0, Tiles: true,
 			})
 		}
 		cfg.Buckets = burstBuckets

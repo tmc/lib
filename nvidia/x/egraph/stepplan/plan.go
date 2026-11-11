@@ -71,12 +71,15 @@ type ModelDims struct {
 	DType        string // "bf16" or "fp8"
 	ScaleLogits  bool
 	TiledPrefill bool
-	Experts      int
-	TopK         int
-	SharedInter  int
-	QKVBias      bool
-	Eps          float32
-	AttnSplits   int // optional override for TP attention splits; 0 uses default
+	// PrefillTile is the most rows of one sequence attended as one tile
+	// when TiledPrefill is set; 0 means 16.
+	PrefillTile int
+	Experts     int
+	TopK        int
+	SharedInter int
+	QKVBias     bool
+	Eps         float32
+	AttnSplits  int // optional override for TP attention splits; 0 uses default
 }
 
 // DefaultLlama1BModelDims returns the canonical Llama-3.2-1B-Instruct BF16
@@ -116,6 +119,9 @@ func (m ModelDims) normalized() ModelDims {
 	if out.Eps == 0 {
 		out.Eps = 1e-5
 	}
+	if out.PrefillTile == 0 {
+		out.PrefillTile = 16
+	}
 	return out
 }
 
@@ -127,6 +133,9 @@ func (m ModelDims) Validate() error {
 	}
 	if m.Heads%m.KVHeads != 0 {
 		return fmt.Errorf("stepplan: heads %d not divisible by kv heads %d: %w", m.Heads, m.KVHeads, ErrUnsupported)
+	}
+	if m.PrefillTile < 0 {
+		return fmt.Errorf("stepplan: negative prefill tile %d: %w", m.PrefillTile, ErrUnsupported)
 	}
 	switch m.DType {
 	case "bf16", "fp8":
@@ -314,9 +323,9 @@ func (p *Plan) ComputeHash() [32]byte {
 	m := p.Model.normalized()
 	fmt.Fprintf(h, "stepplan:v1\n")
 	fmt.Fprintf(h, "name:%q config:%q\n", p.Name, p.ConfigID)
-	fmt.Fprintf(h, "model:layers=%d hidden=%d inter=%d heads=%d kv=%d hd=%d vocab=%d maxseq=%d page=%d dtype=%q scale_logits=%t tiled=%t experts=%d topk=%d shared=%d bias=%t eps=%g splits=%d\n",
+	fmt.Fprintf(h, "model:layers=%d hidden=%d inter=%d heads=%d kv=%d hd=%d vocab=%d maxseq=%d page=%d dtype=%q scale_logits=%t tiled=%t tile=%d experts=%d topk=%d shared=%d bias=%t eps=%g splits=%d\n",
 		m.Layers, m.Hidden, m.Intermediate, m.Heads, m.KVHeads, m.HeadDim, m.Vocab, m.MaxSeqLen, m.PageSize,
-		m.DType, m.ScaleLogits, m.TiledPrefill, m.Experts, m.TopK, m.SharedInter, m.QKVBias, m.Eps, m.AttnSplits)
+		m.DType, m.ScaleLogits, m.TiledPrefill, m.PrefillTile, m.Experts, m.TopK, m.SharedInter, m.QKVBias, m.Eps, m.AttnSplits)
 	fmt.Fprintf(h, "schedule:kind=%q chunk=%d idle=%d slice=%d graph=%t\n",
 		p.Schedule.Kind, p.Schedule.PrefillChunk, p.Schedule.IdlePrefillRows, p.Schedule.LayerSlice, p.Schedule.CUDAGraph)
 	fmt.Fprintf(h, "partition:total=%d decode=%d prefill=%d green=%t\n",
@@ -436,27 +445,4 @@ func (p *Plan) Validate() error {
 		return fmt.Errorf("stepplan: plan hash mismatch: have %x, want %x", p.PlanHash, got)
 	}
 	return nil
-}
-
-// ServeRows returns the padded row width for a serving step of n rows, matching
-// examples/llama-infer/serve_plan_cache.go:serveRows.
-func ServeRows(n int) int {
-	for _, w := range [...]int{1, 2, 4, 8, 16, 24, 32, 48, 64, 68, 72, 80} {
-		if n <= w {
-			return w
-		}
-	}
-	return (n + 31) / 32 * 32
-}
-
-// ServeWidths returns every distinct padded width [ServeRows] can return for
-// 1..maxRows, matching examples/llama-infer/serve_plan_cache.go:serveWidths.
-func ServeWidths(maxRows int) []int {
-	var ws []int
-	for n := 1; n <= maxRows; n++ {
-		if w := ServeRows(n); len(ws) == 0 || ws[len(ws)-1] != w {
-			ws = append(ws, w)
-		}
-	}
-	return ws
 }

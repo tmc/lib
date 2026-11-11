@@ -54,7 +54,7 @@
 //	StepDescriptor.DeadlineNS       -> stepdesc.Header.DeadlineNs (from ThetaValues.StepBudgetNS)
 //	StepDescriptor.ActiveRanksMask  -> stepdesc.Header.ActiveRanks[0]
 //	StepDescriptor.DPRankTokens     -> stepdesc.Header.RankTokens (sum equals len(Rows))
-//	StepDescriptor.GraphKey.Hash()  -> stepdesc.Header.GraphKey
+//	stepdesc.Layout of the rows     -> stepdesc.Header.GraphKey (with the partition's SMs under par_split)
 //	StepDescriptor.AbortWordOffset  -> stepdesc.Header.Abort
 //	!StepDescriptor.GraphKey.WarmHit -> stepdesc.Header.Flags (stepdesc.Eager)
 //	StepDescriptor.Rows[i]          -> stepdesc.Descriptor.Rows[i] (Token, Pos, Slot, Seq)

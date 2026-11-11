@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 func TestBurstPrefillTokens(t *testing.T) {
@@ -46,8 +47,8 @@ func TestDefaultAllocCapacityMatchBaseline(t *testing.T) {
 	if got := burstPrefillCapacity(s.Model.MaxAllocRows); got != 512 {
 		t.Fatalf("burstPrefillCapacity(%d) = %d, want 512", s.Model.MaxAllocRows, got)
 	}
-	if got := len(serveWidths(burstPrefillCapacity(s.Model.MaxAllocRows))); got != 26 {
-		t.Fatalf("len(serveWidths(512)) = %d, want 26", got)
+	if got := len(stepdesc.PadWidths(burstPrefillCapacity(s.Model.MaxAllocRows))); got != 26 {
+		t.Fatalf("len(stepdesc.PadWidths(512)) = %d, want 26", got)
 	}
 }
 

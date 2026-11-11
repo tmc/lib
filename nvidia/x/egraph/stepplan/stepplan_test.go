@@ -1288,11 +1288,41 @@ func TestLowerStepAndWireDescriptor(t *testing.T) {
 		t.Fatalf("LowerStep(C09 mismatched DPRankTokens) err = %v, want wrapping ErrUnsupported", err)
 	}
 
-	// 3. GraphKey sensitivity to PartitionSMs.
-	gk14 := stepplan.GraphKey{PaddedRows: 64, OutputRows: 2, SingleRows: 1, Tiles: true, SubstepKind: "decode", PartitionSMs: 14}
-	gk28 := stepplan.GraphKey{PaddedRows: 64, OutputRows: 2, SingleRows: 1, Tiles: true, SubstepKind: "decode", PartitionSMs: 28}
-	if gk14.Hash() == gk28.Hash() {
-		t.Fatalf("GraphKey.Hash() did not change when PartitionSMs changed from 14 to 28: %#x", gk14.Hash())
+	// 3. The wire graph key is the stepdesc geometry of the descriptor's own
+	// rows: whole-device (SMs 0) for an unpartitioned plan, and carrying the
+	// partition's SMs for a spatial split, so 14 and 28 decode SMs differ.
+	if got, want := stepdesc.GeometryOf(d.GraphKey), stepdesc.Layout(d.Rows, len(d.Outputs), 16); got != want {
+		t.Fatalf("C09 graph key geometry = %+v, want %+v", got, want)
+	}
+	parKey := func(decodeSMs int) uint64 {
+		t.Helper()
+		key := stepplan.BucketKey{DecodeRows: 4, PromptRows: 64, PaddedRows: 68, OutputRows: 5, SingleRows: 4, Tiles: true}
+		plan, err := stepplan.LowerPlan(stepplan.PlanConfig{
+			Name:      "par-split",
+			ConfigID:  "C08",
+			Model:     stepplan.DefaultLlama1BModelDims(),
+			Schedule:  stepplan.ScheduleSpec{Kind: stepplan.ScheduleParSplit, PrefillChunk: 512, CUDAGraph: true},
+			Partition: stepplan.PartitionSpec{TotalSMs: 56, DecodeSMs: decodeSMs, PrefillSMs: 56 - decodeSMs, GreenContext: true},
+			Placement: stepplan.PlacementSpec{Group: "gpu0", Ranks: 1, TP: 1, EP: 1, DP: 1},
+			Buckets:   []stepplan.BucketKey{key},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		descs, _, err := stepplan.LowerStep(plan, stepplan.StepInput{
+			DecodeRows: 4, PromptRows: 64, PaddedRows: 68, OutputRows: 5, SingleRows: 4, Tiles: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := stepdesc.GeometryOf(descs[0].Desc.GraphKey)
+		if g.SMs != decodeSMs || g.SMs != descs[0].Partition.SMs {
+			t.Fatalf("par split decode key SMs = %d, want %d (partition %d)", g.SMs, decodeSMs, descs[0].Partition.SMs)
+		}
+		return descs[0].Desc.GraphKey
+	}
+	if k14, k28 := parKey(14), parKey(28); k14 == k28 {
+		t.Fatalf("par split decode graph key %#x did not change when its SMs changed from 14 to 28", k14)
 	}
 
 	// 4. Dynamic PD role switching (C11) via ThetaValues.PendingPrompts.

@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 // A serveShape names the padded matrix and attention grids of one step.
@@ -26,12 +27,12 @@ func (sh serveShape) graphKey() serveShape {
 }
 
 func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
-	sh := serveShape{rows: serveRows(rows), tiles: tiles}
+	sh := serveShape{rows: stepdesc.PadRows(rows), tiles: tiles}
 	if outputs > 0 {
-		sh.outputs = serveRows(outputs)
+		sh.outputs = stepdesc.PadRows(outputs)
 	}
 	if singles > 0 {
-		sh.singles = serveRows(singles)
+		sh.singles = stepdesc.PadRows(singles)
 	}
 	return sh
 }
@@ -43,7 +44,7 @@ func specVerifyShapes(k int) []serveShape {
 		return nil
 	}
 	var shapes []serveShape
-	for _, rows := range serveWidths(k + 1) {
+	for _, rows := range stepdesc.PadWidths(k + 1) {
 		shapes = append(shapes, serveShape{rows: rows, outputs: rows, singles: rows})
 	}
 	return shapes
@@ -52,7 +53,7 @@ func specVerifyShapes(k int) []serveShape {
 // fp8DecodeWarmShapes returns the power-of-two decode graph shapes captured
 // for FP8 serving steps when eager mode is disabled.
 func fp8DecodeWarmShapes() []serveShape {
-	widths := serveWidths(serveDecodeRows)
+	widths := stepdesc.PadWidths(serveDecodeRows)
 	shapes := make([]serveShape, len(widths))
 	for i, m := range widths {
 		shapes[i] = serveShape{rows: m, outputs: m, singles: m}
@@ -88,7 +89,7 @@ func plannedWarmShapes(next *servesettings.Snapshot, fp8, tiled bool, slots int,
 }
 
 // settingsWarmShapes covers every mixed-step shape within the configured
-// prompt and cost budgets, plus opening prefill shapes across serveWidths.
+// prompt and cost budgets, plus opening prefill shapes across stepdesc.PadWidths.
 // The actual row layout still decides which of these shapes it uses.
 func settingsWarmShapes(next *servesettings.Snapshot, tiled bool, slots int) []serveShape {
 	slots = min(serveDecodeRows, max(1, slots))
@@ -134,7 +135,7 @@ func settingsWarmShapes(next *servesettings.Snapshot, tiled bool, slots int) []s
 	}
 	// Opening prefills with no leftover singleton tail (singles == 0 when
 	// tiled) across all padded widths up to the chunk/burst frontier.
-	for _, rows := range serveWidths(max(next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens)) {
+	for _, rows := range stepdesc.PadWidths(max(next.Prefill.ChunkRows, next.Prefill.BurstPrefillTokens)) {
 		for _, outputs := range shapeWidths(0, min(slots, rows)) {
 			if !tiled {
 				add(rows, outputs, rows, false)
@@ -184,7 +185,7 @@ func shapeWidths(lo, hi int) []int {
 	for n := lo; n <= hi; n++ {
 		w := 0
 		if n > 0 {
-			w = serveRows(n)
+			w = stepdesc.PadRows(n)
 		}
 		if len(widths) == 0 || widths[len(widths)-1] != w {
 			widths = append(widths, w)

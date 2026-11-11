@@ -2,7 +2,6 @@ package stepplan
 
 import (
 	"fmt"
-	"hash/fnv"
 
 	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -33,15 +32,6 @@ type GraphKey struct {
 	Tiles        bool
 	SubstepKind  string
 	PartitionSMs int
-}
-
-// Hash returns the deterministic 64-bit FNV-1a digest of k used as
-// [stepdesc.Header.GraphKey].
-func (k GraphKey) Hash() uint64 {
-	h := fnv.New64a()
-	fmt.Fprintf(h, "graph:rows=%d:out=%d:single=%d:tiles=%t:kind=%q:sms=%d",
-		k.PaddedRows, k.OutputRows, k.SingleRows, k.Tiles, k.SubstepKind, k.PartitionSMs)
-	return h.Sum64()
 }
 
 // PartitionSlice describes the spatial SM slice and stream assigned to one
@@ -487,12 +477,12 @@ func lowerSequentialSubsteps(model ModelDims, sched ScheduleSpec, part Partition
 	decKey := BucketKey{
 		DecodeRows: decRows,
 		PromptRows: 0,
-		PaddedRows: ServeRows(decRows),
+		PaddedRows: stepdesc.PadRows(decRows),
 		OutputRows: decRows,
 		SingleRows: decRows,
 		Tiles:      false,
 	}
-	prefPad := ServeRows(prefRows)
+	prefPad := stepdesc.PadRows(prefRows)
 	prefTiles := model.TiledPrefill && prefRows >= 2 && prefPad%2 == 0
 	prefSingle := prefRows
 	if prefTiles {
@@ -552,12 +542,12 @@ func lowerParSplitSubsteps(model ModelDims, sched ScheduleSpec, part PartitionSp
 	decKey := BucketKey{
 		DecodeRows: decRows,
 		PromptRows: 0,
-		PaddedRows: ServeRows(decRows),
+		PaddedRows: stepdesc.PadRows(decRows),
 		OutputRows: decRows,
 		SingleRows: decRows,
 		Tiles:      false,
 	}
-	prefPad := ServeRows(prefRows)
+	prefPad := stepdesc.PadRows(prefRows)
 	prefTiles := model.TiledPrefill && prefRows >= 2 && prefPad%2 == 0
 	prefSingle := prefRows
 	if prefTiles {
@@ -607,7 +597,7 @@ func lowerParSplitSubsteps(model ModelDims, sched ScheduleSpec, part PartitionSp
 func lowerDisaggregatedSubsteps(model ModelDims, part PartitionSpec, place PlacementSpec, key BucketKey) []LoweredSubstep {
 	prefRows := max(1, key.PromptRows)
 	decRows := max(1, key.DecodeRows)
-	prefPad := ServeRows(prefRows)
+	prefPad := stepdesc.PadRows(prefRows)
 	prefTiles := model.TiledPrefill && prefRows >= 2 && prefPad%2 == 0
 	prefSingle := prefRows
 	if prefTiles {
@@ -624,7 +614,7 @@ func lowerDisaggregatedSubsteps(model ModelDims, part PartitionSpec, place Place
 	decKey := BucketKey{
 		DecodeRows: decRows,
 		PromptRows: 0,
-		PaddedRows: ServeRows(decRows),
+		PaddedRows: stepdesc.PadRows(decRows),
 		OutputRows: decRows,
 		SingleRows: decRows,
 		Tiles:      false,
@@ -1367,7 +1357,7 @@ func LowerStep(plan *Plan, step StepInput) ([]StepDescriptor, [][]LaunchOp, erro
 	}
 	padded := step.PaddedRows
 	if padded <= 0 {
-		padded = ServeRows(max(1, step.DecodeRows+step.PromptRows))
+		padded = stepdesc.PadRows(max(1, step.DecodeRows+step.PromptRows))
 	}
 	lookupKey := BucketKey{
 		DecodeRows: step.DecodeRows,
@@ -1582,7 +1572,6 @@ func buildStepdescDescriptor(
 			Epoch:      step.Epoch,
 			StepID:     step.StepID,
 			DeadlineNs: int64(deadlineNS),
-			GraphKey:   gk.Hash(),
 			Abort:      step.AbortCode,
 		},
 	}
@@ -1614,6 +1603,16 @@ func buildStepdescDescriptor(
 			d.Outputs = append(d.Outputs, uint32(i))
 		}
 	}
+
+	tile := 0
+	if m := plan.Model.normalized(); m.TiledPrefill {
+		tile = m.PrefillTile
+	}
+	geom := stepdesc.Layout(d.Rows, len(d.Outputs), tile)
+	if plan.Schedule.Kind == ScheduleParSplit {
+		geom.SMs = gk.PartitionSMs
+	}
+	d.GraphKey = geom.Key()
 
 	ranks := max(1, plan.Placement.Ranks)
 	var activeMask uint64
