@@ -304,7 +304,7 @@ func (r *Report) addELF(base *ReportSchemaV1) {
 	case base.RegCountKnown:
 		r.set("allocated_registers", StateObserved, base.RegCount, "registers", info+" EIATTR_REGCOUNT")
 	default:
-		r.unavailable("allocated_registers", StateUnknown, "no nonzero allocation attribute for the symbol")
+		r.unavailable("allocated_registers", StateUnknown, "no present unambiguous allocation attribute for the symbol")
 	}
 	switch shared := ".nv.shared." + sym; {
 	case countSections(base.SectionDetails, shared) > 1:
@@ -448,9 +448,6 @@ func checkRegisters(v json.RawMessage) error {
 	var n uint32
 	if err := decodeValue(v, &n); err != nil {
 		return err
-	}
-	if n == 0 {
-		return errors.New("zero registers")
 	}
 	return nil
 }

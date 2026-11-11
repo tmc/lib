@@ -19,20 +19,24 @@ import (
 )
 
 type ReportSchemaV1 struct {
-	SchemaVersion string   `json:"schema_version"`
-	Symbol        string   `json:"symbol"`
-	Digest        string   `json:"digest"`
-	RegCount      uint32   `json:"allocated_reg_count"`
-	PeakGPR       uint32   `json:"measured_peak_gpr"`
-	Toolchain     string   `json:"toolchain_stamp"`
-	Architecture  string   `json:"architecture,omitempty"`
-	Sections      []string `json:"sections,omitempty"`
-	SharedMemory  uint32   `json:"static_shared_memory"`
-	ByteLength    int      `json:"byte_length"`
-	ELFClass      string   `json:"elf_class"`
-	RegCountKnown bool     `json:"allocated_reg_count_known"`
-	PeakGPRKnown  bool     `json:"peak_live_gpr_known"`
-	Unknowns      []string `json:"unknowns,omitempty"`
+	// RawRegisterCount retains decoded forensic data even when allocation metadata is invalid.
+	// It is not an observed allocation unless RegisterAllocation is present.
+	RawRegisterCount   *int                             `json:"raw_register_count,omitempty"`
+	RegisterAllocation cudaoccupancy.RegisterAllocation `json:"register_allocation_state,omitempty"`
+	SchemaVersion      string                           `json:"schema_version"`
+	Symbol             string                           `json:"symbol"`
+	Digest             string                           `json:"digest"`
+	RegCount           uint32                           `json:"allocated_reg_count"`
+	PeakGPR            uint32                           `json:"measured_peak_gpr"`
+	Toolchain          string                           `json:"toolchain_stamp"`
+	Architecture       string                           `json:"architecture,omitempty"`
+	Sections           []string                         `json:"sections,omitempty"`
+	SharedMemory       uint32                           `json:"static_shared_memory"`
+	ByteLength         int                              `json:"byte_length"`
+	ELFClass           string                           `json:"elf_class"`
+	RegCountKnown      bool                             `json:"allocated_reg_count_known"`
+	PeakGPRKnown       bool                             `json:"peak_live_gpr_known"`
+	Unknowns           []string                         `json:"unknowns,omitempty"`
 	// ELFParsed means debug/elf read the header and section table. It does not
 	// establish that the image is loadable or that section payloads are valid.
 	ELFParsed                bool          `json:"elf_parsed"`
@@ -86,6 +90,8 @@ func (i *Inspector) Inspect(cubin []byte, symbol string) (*ReportSchemaV1, error
 	var sharedMemory uint32
 	var regCount uint32
 	var regCountKnown bool
+	var rawRegisterCount *int
+	var allocation cudaoccupancy.RegisterAllocation
 	var toolchain string
 	if len(cubin) >= 5 && string(cubin[:4]) == "\x7fELF" {
 		if cubin[4] == 1 {
@@ -119,11 +125,16 @@ func (i *Inspector) Inspect(cubin []byte, symbol string) (*ReportSchemaV1, error
 				unknowns = append(unknowns, "kernel resource metadata unavailable: "+err.Error())
 			}
 			// Use the allocation attribute parser, not a compiler register ceiling
-			// or a live-register observation. Its zero cannot distinguish absence.
+			// or a live-register observation. Only a present decoded attribute
+			// establishes an allocation, including an explicitly recorded zero.
 			if resources, err := cudaoccupancy.InspectCubin(cubin); err == nil {
 				for _, resource := range resources {
-					if resource.Name == symbol && resource.Registers > 0 && uint64(resource.Registers) <= uint64(^uint32(0)) {
-						regCount, regCountKnown = uint32(resource.Registers), true
+					if resource.Name == symbol {
+						raw := resource.Registers
+						rawRegisterCount, allocation = &raw, resource.RegisterAllocation
+						if allocation == cudaoccupancy.RegisterAllocationPresent && raw >= 0 && uint64(raw) <= uint64(^uint32(0)) {
+							regCount, regCountKnown = uint32(raw), true
+						}
 					}
 				}
 			} else {
@@ -159,25 +170,27 @@ func (i *Inspector) Inspect(cubin []byte, symbol string) (*ReportSchemaV1, error
 		unknowns = removeUnknown(unknowns, "toolchain stamp unavailable")
 	}
 	return &ReportSchemaV1{
-		SchemaVersion:     "v1.1.0",
-		Symbol:            symbol,
-		Digest:            hex.EncodeToString(h[:]),
-		Architecture:      architecture,
-		Sections:          sections,
-		SharedMemory:      sharedMemory,
-		RegCount:          regCount,
-		RegCountKnown:     regCountKnown,
-		Toolchain:         toolchain,
-		ByteLength:        len(cubin),
-		ELFClass:          elfClass,
-		Unknowns:          unknowns,
-		ELFParsed:         elfValid,
-		ELFMachine:        elfMachine,
-		ELFType:           elfType,
-		ELFData:           elfData,
-		SectionDetails:    sectionDetails,
-		CodeSymbols:       codeSymbols,
-		SharedMemoryKnown: sharedMemoryKnown,
+		SchemaVersion:      "v1.1.0",
+		RawRegisterCount:   rawRegisterCount,
+		RegisterAllocation: allocation,
+		Symbol:             symbol,
+		Digest:             hex.EncodeToString(h[:]),
+		Architecture:       architecture,
+		Sections:           sections,
+		SharedMemory:       sharedMemory,
+		RegCount:           regCount,
+		RegCountKnown:      regCountKnown,
+		Toolchain:          toolchain,
+		ByteLength:         len(cubin),
+		ELFClass:           elfClass,
+		Unknowns:           unknowns,
+		ELFParsed:          elfValid,
+		ELFMachine:         elfMachine,
+		ELFType:            elfType,
+		ELFData:            elfData,
+		SectionDetails:     sectionDetails,
+		CodeSymbols:        codeSymbols,
+		SharedMemoryKnown:  sharedMemoryKnown,
 	}, nil
 }
 

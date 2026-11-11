@@ -419,9 +419,9 @@ func TestReportValidateRejects(t *testing.T) {
 			r.Feature("memory_access_widths").Value = json.RawMessage(`{"global_load":{"256":1}}`)
 		}},
 		{"local_shape", func(r *Report) { r.Feature("local_memory_ops").Value = json.RawMessage(`{"spills":1}`) }},
-		{"registers_zero", func(r *Report) {
+		{"registers_negative", func(r *Report) {
 			f := r.Feature("allocated_registers")
-			f.State, f.Value, f.Evidence = StateObserved, json.RawMessage(`0`), []string{"claimed"}
+			f.State, f.Value, f.Evidence = StateObserved, json.RawMessage(`-1`), []string{"claimed"}
 		}},
 		{"dynamic_shared_observed", func(r *Report) {
 			f := r.Feature("dynamic_shared_bytes")

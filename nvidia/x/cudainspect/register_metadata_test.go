@@ -40,7 +40,7 @@ func TestAllocatedRegistersExcludeLimits(t *testing.T) {
 		{"allocation_only", allocation, true, 24},
 		{"distinct_limit", append(append([]byte(nil), limit...), allocation...), true, 24},
 		{"absent", nil, false, 0},
-		{"ambiguous_zero", attribute(cudaoccupancy.AttrRegCount, 0), false, 0},
+		{"explicit_zero", attribute(cudaoccupancy.AttrRegCount, 0), true, 0},
 		{"unqualified_attribute", attribute(2, 64), false, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
