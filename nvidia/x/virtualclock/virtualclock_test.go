@@ -47,19 +47,22 @@ func TestAdvance(t *testing.T) {
 // TestConcurrentReads checks that reads from many goroutines each advance
 // the shared time once and return distinct times.
 func TestConcurrentReads(t *testing.T) {
-	const readers, reads = 8, 1000
+	const readers, reads = 8, 20000
 	c := virtualclock.New(time.Nanosecond)
 	seen := make([][]uint64, readers)
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for r := range readers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-start // overlap the reads, or one reader may finish before the next starts
 			for range reads {
 				seen[r] = append(seen[r], c.Now())
 			}
 		}()
 	}
+	close(start)
 	wg.Wait()
 	all := make(map[uint64]bool)
 	for _, s := range seen {
