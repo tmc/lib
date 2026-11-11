@@ -78,6 +78,9 @@ const (
 	ReasonZeroTokens       = "zero_tokens"
 	ReasonMisalignedClock  = "misaligned_clock"
 	ReasonIntegerPrecision = "integer_not_exactly_representable_as_float64"
+	// ReasonMissingCounterMetadata marks a V3 counter reading whose
+	// observation is absent or has no kind, so it cannot be read as a counter.
+	ReasonMissingCounterMetadata = "missing_counter_metadata"
 )
 
 // WindowSampleValuesUnavailable marks withheld integer extrema and endpoints.

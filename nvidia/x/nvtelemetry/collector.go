@@ -462,6 +462,7 @@ func (c *Collector) collectSample(ctx context.Context) (*Sample, error) {
 		c.startTime = start
 		c.startTimeU = c.clock.NowUnix()
 	}
+	epoch := c.counterEpochLocked()
 	c.mu.Unlock()
 
 	readings, err := c.sampler.Sample(ctx)
@@ -490,6 +491,7 @@ func (c *Collector) collectSample(ctx context.Context) (*Sample, error) {
 					}
 				}
 				r.Value, r.IntValue, r.IsInt = 0, 0, false
+				c.attachCounterObservation(r, epoch)
 			}
 		}
 	}
@@ -589,6 +591,38 @@ func (c *Collector) collectSample(ctx context.Context) (*Sample, error) {
 	}
 
 	return &sample, nil
+}
+
+// counterEpochLocked returns the prefix of the counter epoch the collector
+// assigns to registered counters. It names this run: the run ID and its start
+// time. It is empty when the run has no ID.
+func (c *Collector) counterEpochLocked() string {
+	if c.runID == "" {
+		return ""
+	}
+	return "collector:" + c.runID + ":" + strconv.FormatInt(c.startTimeU, 10)
+}
+
+// attachCounterObservation gives a V3+ reading of a registered counter that
+// arrived without an observation the counter kind and a counter epoch scoped
+// to this run and device. One run reads each device through one sampler, so
+// its readings share one counter; a reset within the run still shows as a
+// decrease. A reading that already has an observation is left as supplied.
+func (c *Collector) attachCounterObservation(r *Reading, epoch string) {
+	if r.Observation != nil {
+		return
+	}
+	if kind, ok := LookupMetricKind(r.Name); !ok || kind != KindCounter {
+		return
+	}
+	o := &Observation{Kind: KindCounter}
+	if epoch != "" {
+		o.CounterEpoch = epoch + ":" + r.DeviceUUID
+	}
+	if c.streamVersion() >= SchemaVersionV4 {
+		o.Observer.SamplingCoverage = &SamplingCoverage{Status: "unknown"}
+	}
+	r.Observation = o
 }
 
 func (c *Collector) notifySample(sample Sample) {

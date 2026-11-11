@@ -135,7 +135,7 @@ func TestV3WindowEnergy(t *testing.T) {
 		{"counter-reset", []v3Point{{ts: 150, num: u64(base), obs: counter(false)}, {ts: 250, num: u64(base + 10), obs: counter(true)}}, false, 0, true, nvtelemetry.ReasonCounterReset},
 		{"epoch-change", []v3Point{{ts: 150, num: u64(5), obs: counter(false)}, {ts: 250, num: u64(15), obs: &nvtelemetry.Observation{Kind: "counter", CounterEpoch: "boot-2"}}}, false, 0, true, nvtelemetry.ReasonCounterReset},
 		{"gauge-kind", []v3Point{{ts: 150, num: u64(5), obs: &nvtelemetry.Observation{Kind: "gauge"}}, {ts: 250, num: u64(15), obs: &nvtelemetry.Observation{Kind: "gauge"}}}, false, 0, false, "invalid_counter_type"},
-		{"no-observation", []v3Point{{ts: 150, num: u64(5)}, {ts: 250, num: u64(15)}}, false, 0, false, "invalid_counter_type"},
+		{"no-observation", []v3Point{{ts: 150, num: u64(5)}, {ts: 250, num: u64(15)}}, false, 0, false, nvtelemetry.ReasonMissingCounterMetadata},
 		{"float-counter", []v3Point{{ts: 150, num: f64(5), obs: counter(false)}, {ts: 250, num: f64(15), obs: counter(false)}}, false, 0, false, "invalid_counter_type"},
 		{"negative-end", []v3Point{{ts: 150, num: i64(5), obs: counter(false)}, {ts: 250, num: i64(-1), obs: counter(false)}}, false, 0, false, nvtelemetry.ReasonBlank},
 		{"histogram-end", []v3Point{{ts: 150, num: u64(5), obs: counter(false)}, {ts: 250, obs: hist}}, false, 0, false, nvtelemetry.ReasonBlank},

@@ -346,6 +346,21 @@ func cumulativeEnergy(windowName, deviceUUID string, points []SamplePoint, meta 
 		}
 	}
 
+	// A V3 reading without an observation kind cannot be shown to be a
+	// counter at all; say so rather than calling its type wrong.
+	for i, p := range points {
+		if p.Available && meta[i].v3 && meta[i].kind == "" {
+			return EnergySummary{
+				StartMonoNanos: startMono, EndMonoNanos: endMono,
+				DeviceUUID:         deviceUUID,
+				WindowName:         windowName,
+				Method:             "cumulative_counter",
+				TotalDurationNanos: windowDuration,
+				Valid:              false,
+				Reason:             ReasonMissingCounterMetadata,
+			}
+		}
+	}
 	for i, p := range points {
 		if p.Available && (!p.IsInt || meta[i].v3 && meta[i].kind != "counter") {
 			return EnergySummary{WindowName: windowName, DeviceUUID: deviceUUID, Method: "cumulative_counter", Reason: "invalid_counter_type"}
