@@ -10,14 +10,17 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
+	"github.com/tmc/lib/nvidia/x/otlptest"
 	"github.com/tmc/lib/nvidia/x/redact"
 )
 
-// body returns every body rc received, joined.
-func body(rc *receiver) []byte {
-	rc.mu.Lock()
-	defer rc.mu.Unlock()
-	return bytes.Join(rc.bodies, nil)
+// body returns every body s received, joined.
+func body(s *otlptest.Sink) []byte {
+	var b []byte
+	for _, r := range s.Requests() {
+		b = append(b, r.Body...)
+	}
+	return b
 }
 
 func spansWith(t *testing.T, attrs map[string]any) *bytes.Buffer {
