@@ -169,7 +169,7 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), exampleSmallUnits(), breakoutUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), exampleSmallUnits(), breakoutUnits(), qwenUnits())
 }
 
 // sites returns the kernel sites, by path under root.
@@ -203,15 +203,14 @@ func kernelFile(name string) bool {
 // areaOf). It is a ratchet: covering a gap lowers an area's count, and a
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
-	"examples/llama-infer":              1,
-	"examples/mk":                       7,
-	"examples/nvidia/qwen-egraph-infer": 10,
-	"nvidia/x/cmd":                      3,
-	"nvidia/x/cudafuse":                 4,
-	"nvidia/x/cudareduce":               1,
-	"nvidia/x/egraph":                   33,
-	"nvidia/x/nvl72":                    2,
-	"nvidia/x/tcgen05":                  2,
+	"examples/llama-infer": 1,
+	"examples/mk":          7,
+	"nvidia/x/cmd":         3,
+	"nvidia/x/cudafuse":    4,
+	"nvidia/x/cudareduce":  1,
+	"nvidia/x/egraph":      33,
+	"nvidia/x/nvl72":       2,
+	"nvidia/x/tcgen05":     2,
 }
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)

@@ -374,13 +374,6 @@ const exMegakernelGap = "shipped behind LLAMA_SERVE_MEGAKERNEL=1 (newServeMegake
 	"The source is fmt.Sprintf of the format at megakernel_decode_source.go:41 with stepdesc.AbortDeadline and " +
 	"stepdesc.AbortBadLaunch, then the constant serveMegakernelBody; unblock by recording in a VM with more memory"
 
-// exQwenGap is why qwen-egraph-infer has no unit.
-const exQwenGap = "shipped (main.go:109 OptimizeAndCompileQwen) but built at run time: generateQwenMegakernels " +
-	"(egraph_opt.go:309) concatenates the returns of seven generate* functions of package main, two of them " +
-	"chosen by the extracted e-graph plan, and the plan's String(); goConst reads only package-level " +
-	"constants and the nvidia module cannot import package main. Unblock by making each kernel text a " +
-	"package-level constant, or by moving the generator into a package the nvidia module can import"
-
 var exampleSmallSites = map[string]site{
 	exLlama + "/cudagraph_cuda.go":                       {n: 3, units: []string{"ex-llama-infer/decode-graph-pos"}},
 	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
@@ -395,7 +388,7 @@ var exampleSmallSites = map[string]site{
 	exNVIDIA + "/features/main.go":                       {n: 1, units: []string{"features/noop"}},
 	exNVIDIA + "/jit-vector-add/main.go":                 {n: 1, units: []string{"jit-vector-add/add"}},
 	exNVIDIA + "/laya-infer/forward.cu":                  {n: 20, units: []string{"laya-infer/forward"}},
-	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 10, gap: exQwenGap},
+	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 10, units: []string{"qwen-egraph-infer/fused", "qwen-egraph-infer/unfused"}},
 	exNVIDIA + "/simple-addition/main.go":                {n: 1, units: []string{"simple-addition/vectoradd"}},
 	"examples/internal/faultbench/cmd/gpustream/main.go": {n: 1, units: []string{"faultbench/gpustream"}},
 	"examples/internal/ropecheck/ropecheck.go": {n: 1, skip: "host-only: ropecheck is compiled by a host C++ compiler and run on the CPU under " +
