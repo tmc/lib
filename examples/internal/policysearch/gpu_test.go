@@ -2,6 +2,7 @@ package policysearch
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,5 +160,40 @@ func TestChunkAboveStepCap(t *testing.T) {
 	}
 	if m.MaxStepRows != 512 {
 		t.Errorf("evaluating a chunk changed the shared model's step cap to %d", m.MaxStepRows)
+	}
+}
+
+// TestExtrapolatedRunScoresNoGoodput checks that a run taking steps outside
+// the cost model's envelope is rejected even when it meets the SLO, and
+// that a model with no envelope is reported as owed.
+func TestExtrapolatedRunScoresNoGoodput(t *testing.T) {
+	loose := goodput.SLO{TTFTP99: time.Hour, ITLP99: time.Hour}
+	cell := Cell{Name: "long/c8", Requests: pdsim.GenerateServebenchSet("extrap", 1, 1, 8, pdsim.FixedDist(1500), pdsim.FixedDist(8)), Concurrency: 8}
+	eval := func(m *pdsim.CostModel, chunk int) (*Result, Score) {
+		t.Helper()
+		c, err := GPUTheta{Chunk: chunk}.Candidate(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Search(&Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: loose}, []Candidate{c}, []Cell{cell})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, res.Scores[0][0]
+	}
+	m := pdsim.DefaultL4Llama1BCostModel()
+	if _, sc := eval(m, 512); sc.Extrapolated || !sc.MetSLO || sc.Goodput <= 0 {
+		t.Fatalf("chunk 512: %+v, want measured goodput", sc)
+	}
+	res, sc := eval(m, 2048)
+	if !sc.Extrapolated || !sc.MetSLO || sc.Goodput != 0 {
+		t.Fatalf("chunk 2048: extrapolated=%v met=%v goodput=%g, want rejected", sc.Extrapolated, sc.MetSLO, sc.Goodput)
+	}
+	if tab := res.Table(loose); !strings.Contains(tab, "extrap") {
+		t.Fatalf("table does not mark the extrapolated run:\n%s", tab)
+	}
+	res, sc = eval(m.ScaleModel("estimate", 2, 2), 512)
+	if !sc.Metrics.EnvelopeOwed || !strings.Contains(res.Table(loose), "envelope owed") {
+		t.Fatalf("scaled model: owed=%v\n%s", sc.Metrics.EnvelopeOwed, res.Table(loose))
 	}
 }

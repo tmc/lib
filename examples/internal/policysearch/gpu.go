@@ -82,8 +82,9 @@ func (p chunkPolicy) Decide(pdsim.ClusterState) pdsim.Allocation {
 
 // GPUChunks are the chunk sizes HandGrid sweeps, lane 24's grid included.
 // A chunk above the cost model's MaxStepRows raises that cap for its
-// candidate. The default L4 model was calibrated on steps of at most 512
-// rows, so its cost for larger steps extrapolates its last prefill slope.
+// candidate. The default L4 model was measured on steps of at most 512
+// rows, so a run that takes a larger step is outside its envelope and
+// scores no goodput.
 var GPUChunks = []int{64, 128, 256, 384, 512, 1024, 2048}
 
 // HandGrid enumerates the single-GPU hand grid for m: mixed steps at every

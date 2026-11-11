@@ -44,10 +44,15 @@ type Candidate struct {
 
 // A Score is one candidate's result in one cell.
 type Score struct {
-	// Goodput is requests per second if the run met the SLO, else 0.
+	// Goodput is requests per second if the run met the SLO without
+	// extrapolating, else 0.
 	Goodput float64
 	MetSLO  bool
-	Metrics pdsim.SimMetrics
+	// Extrapolated reports that the run priced a step outside the cost
+	// model's envelope. A search drifts toward whatever the model gets
+	// wrong, so such a run scores no goodput even when it met the SLO.
+	Extrapolated bool
+	Metrics      pdsim.SimMetrics
 }
 
 // An Evaluator scores a candidate in a cell.
@@ -87,8 +92,8 @@ func (s *Simulator) Evaluate(c Candidate, cell Cell) (Score, error) {
 	} else {
 		m = pdsim.RunCappedOpenLoop(cfg, c.Policy, cell.Requests, cell.Cap)
 	}
-	sc := Score{MetSLO: s.SLO.Met(outcome(m)), Metrics: m}
-	if sc.MetSLO {
+	sc := Score{MetSLO: s.SLO.Met(outcome(m)), Extrapolated: m.ExtrapolatedSteps > 0, Metrics: m}
+	if sc.MetSLO && !sc.Extrapolated {
 		sc.Goodput = m.ReqPerSec
 	}
 	return sc, nil
@@ -167,6 +172,9 @@ func Search(eval Evaluator, cands []Candidate, cells []Cell) (*Result, error) {
 func (r *Result) Table(slo goodput.SLO) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "goodput req/s at %v\n", slo)
+	if r.envelopeOwed() {
+		fmt.Fprintf(&b, "cost model envelope owed: no step was checked for extrapolation\n")
+	}
 	fmt.Fprintf(&b, "%-2s%-44s", "", "candidate")
 	for _, c := range r.Cells {
 		fmt.Fprintf(&b, " %10s", c.Name)
@@ -181,7 +189,10 @@ func (r *Result) Table(slo goodput.SLO) string {
 		for j := range r.Cells {
 			sc := r.Scores[i][j]
 			s := "miss"
-			if sc.MetSLO {
+			switch {
+			case sc.Extrapolated:
+				s = "extrap"
+			case sc.MetSLO:
 				s = fmt.Sprintf("%.2f", sc.Goodput)
 			}
 			if r.CellBest[j] == i && sc.Goodput > 0 {
@@ -192,4 +203,17 @@ func (r *Result) Table(slo goodput.SLO) string {
 		fmt.Fprintf(&b, " %6.1f%%\n", 100*r.Regret[i])
 	}
 	return b.String()
+}
+
+// envelopeOwed reports whether any score came from a cost model with no
+// envelope.
+func (r *Result) envelopeOwed() bool {
+	for _, row := range r.Scores {
+		for _, sc := range row {
+			if sc.Metrics.EnvelopeOwed {
+				return true
+			}
+		}
+	}
+	return false
 }
