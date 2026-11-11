@@ -674,6 +674,10 @@ inline float __fmul_rn(float a, float b) { return a * b; }
 inline float __fadd_rn(float a, float b) { return a + b; }
 inline float __fsub_rn(float a, float b) { return a - b; }
 inline float __fdiv_rn(float a, float b) { return a / b; }
+inline float __fsqrt_rn(float x) { return std::sqrt(x); }
+// std::nearbyint rounds to nearest even in the default rounding mode, as
+// cvt.rni does; out-of-range values are left to the host's conversion.
+inline int __float2int_rn(float x) { return (int)std::nearbyint(x); }
 // expf, sqrtf and the rest come from <math.h> in the global namespace;
 // libstdc++ does not declare them in std.
 using std::min; using std::max;
