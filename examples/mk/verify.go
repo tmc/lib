@@ -813,6 +813,22 @@ func NewSpecDrafter(draftK, numTaps, hiddenDim, vocabSize int) (*SpecDrafter, er
 	}, nil
 }
 
+// fuse writes the drafter state for tapVector and bonusToken to dst,
+// as mk_drafter_fuse does: a per-dimension weighted sum of the token
+// embedding and each tap, gated by SiLU.
+func (sd *SpecDrafter) fuse(dst, tapVector []float32, bonusToken int32) {
+	h := sd.HiddenDim
+	embedRow := sd.TokenEmbed[int(bonusToken)*h : (int(bonusToken)+1)*h]
+	for d := range h {
+		acc := embedRow[d] * sd.FuseWeights[sd.NumTaps*h+d]
+		for t := range sd.NumTaps {
+			acc += tapVector[t*h+d] * sd.FuseWeights[t*h+d]
+		}
+		sig := float32(1 / (1 + math.Exp(float64(-acc))))
+		dst[d] = acc * sig
+	}
+}
+
 // DraftTokens fuses `tapVector` (`[NumTaps * HiddenDim]`) with `bonusToken`'s
 // embedding via `mk_drafter_fuse` and rolls out `DraftK` speculative draft tokens
 // via `mk_drafter_step`.
@@ -832,14 +848,7 @@ func (sd *SpecDrafter) DraftTokens(tapVector []float32, bonusToken int32, halted
 		return drafts, fusedState, nil
 	}
 
-	embedRow := sd.TokenEmbed[int(bonusToken)*sd.HiddenDim : (int(bonusToken)+1)*sd.HiddenDim]
-	for d := 0; d < sd.HiddenDim; d++ {
-		acc := embedRow[d] * sd.FuseWeights[sd.NumTaps*sd.HiddenDim+d]
-		for t := 0; t < sd.NumTaps; t++ {
-			acc += tapVector[t*sd.HiddenDim+d] * sd.FuseWeights[t*sd.HiddenDim+d]
-		}
-		fusedState[d] = acc
-	}
+	sd.fuse(fusedState, tapVector, bonusToken)
 
 	state := make([]float32, sd.HiddenDim)
 	copy(state, fusedState)

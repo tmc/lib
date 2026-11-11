@@ -1317,18 +1317,8 @@ func DraftTokensStochastic(
 		bonusToken = ((bonusToken % int32(sd.VocabSize)) + int32(sd.VocabSize)) % int32(sd.VocabSize)
 	}
 
-	fusedState := make([]float32, sd.HiddenDim)
-	embedRow := sd.TokenEmbed[int(bonusToken)*sd.HiddenDim : (int(bonusToken)+1)*sd.HiddenDim]
-	for d := 0; d < sd.HiddenDim; d++ {
-		acc := embedRow[d] * sd.FuseWeights[sd.NumTaps*sd.HiddenDim+d]
-		for t := 0; t < sd.NumTaps; t++ {
-			acc += tapVector[t*sd.HiddenDim+d] * sd.FuseWeights[t*sd.HiddenDim+d]
-		}
-		fusedState[d] = acc
-	}
-
 	state := make([]float32, sd.HiddenDim)
-	copy(state, fusedState)
+	sd.fuse(state, tapVector, bonusToken)
 
 	drafts = make([]int32, sd.DraftK)
 	draftProbs = make([][]float32, sd.DraftK)
