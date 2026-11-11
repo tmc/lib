@@ -17,12 +17,16 @@ var listingJS string
 //go:embed core.js
 var coreJS string
 
+//go:embed hierarchy.js
+var hierarchyJS string
+
 // Render writes a self-contained pipeline page.
 func Render(w io.Writer, data *PipelineViewData) error {
 	tmpl, err := template.New("pipeline").Funcs(template.FuncMap{
-		"coreJS":    func() template.JS { return template.JS(coreJS) },
-		"join":      strings.Join,
-		"listingJS": func() template.JS { return template.JS(listingJS) },
+		"coreJS":      func() template.JS { return template.JS(coreJS) },
+		"hierarchyJS": func() template.JS { return template.JS(hierarchyJS) },
+		"join":        strings.Join,
+		"listingJS":   func() template.JS { return template.JS(listingJS) },
 	}).Parse(pipelineHTML)
 	if err != nil {
 		return fmt.Errorf("parse template: %w", err)

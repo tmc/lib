@@ -25,6 +25,7 @@ function onKernelChange(name) {
   tiers.forEach((t,i)=>{mainListings[i].set(t);document.querySelector('#tier-col-'+i+' .tier-filename').textContent=t.file_name||'not in capture';});
   document.getElementById('inspector').textContent='Select an instruction';
   searchMatches=[];searchPosition=-1;
+  renderHierarchy(name);
 }
 
 function searchListings() {

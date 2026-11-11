@@ -35,6 +35,8 @@ func newPipelineServerHandler(data *cudaview.PipelineViewData) http.Handler {
 		}
 	})
 
+	mux.HandleFunc("GET /api/hierarchy", hierarchyHandler(data))
+
 	mux.HandleFunc("GET /api/inventory", func(w http.ResponseWriter, r *http.Request) {
 		type module struct {
 			ID      string   `json:"id"`

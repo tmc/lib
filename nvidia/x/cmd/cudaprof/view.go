@@ -280,6 +280,9 @@ func buildSinglePipelineViewData(cap *cudacapture.Capture, capName, activeKernel
 	// 3. Discover kernels across PTX, SASS, CUDA C++, and Tile IR
 	kernelNames := discoverKernelNames(ptxContent, sassContent, cuContent, tileContent)
 	data.Kernels = kernelNames
+	hierarchy, diags := captureHierarchies(cap, data.Architecture, sassContent, kernelNames)
+	data.Hierarchy = hierarchy
+	data.Diagnostics = append(data.Diagnostics, diags...)
 
 	// 4. Extract stall metrics from PC sampling data in profile (gpu.pprof)
 	stallMap, fusion := extractSASSStallMap(cap, kernelNames)

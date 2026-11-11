@@ -9,13 +9,14 @@ import (
 // snapshot interns source text and annotated lines. Kernel selections refer to
 // the same data as full listings; no source text is repeated in an export.
 type snapshot struct {
-	Diagnostics  []string                  `json:"diagnostics,omitempty"`
-	Modules      []moduleSnapshot          `json:"modules,omitempty"`
-	Sources      []string                  `json:"sources"`
-	Lines        []snapshotLine            `json:"lines"`
-	Tiers        []snapshotTier            `json:"tiers"`
-	KernelTiers  map[string][]snapshotTier `json:"kernel_tiers"`
-	ActiveKernel string                    `json:"active_kernel"`
+	Diagnostics  []string                   `json:"diagnostics,omitempty"`
+	Modules      []moduleSnapshot           `json:"modules,omitempty"`
+	Sources      []string                   `json:"sources"`
+	Lines        []snapshotLine             `json:"lines"`
+	Tiers        []snapshotTier             `json:"tiers"`
+	KernelTiers  map[string][]snapshotTier  `json:"kernel_tiers"`
+	ActiveKernel string                     `json:"active_kernel"`
+	Hierarchy    map[string]json.RawMessage `json:"hierarchy,omitempty"`
 }
 
 // snapshotLine is a PipelineLine as the page reads it. Every string the
@@ -53,7 +54,7 @@ type snapshotTier struct {
 }
 
 func makeSnapshot(data *PipelineViewData) snapshot {
-	s := snapshot{Diagnostics: data.Diagnostics, ActiveKernel: data.ActiveKernel, KernelTiers: make(map[string][]snapshotTier)}
+	s := snapshot{Diagnostics: data.Diagnostics, ActiveKernel: data.ActiveKernel, KernelTiers: make(map[string][]snapshotTier), Hierarchy: data.Hierarchy}
 	texts := make(map[string]int)
 	intern := func(text string) int {
 		if n, ok := texts[text]; ok {

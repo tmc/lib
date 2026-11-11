@@ -413,6 +413,29 @@ select:focus, input[type="text"]:focus {
 .viewer-tools input,.viewer-tools button {background:var(--bg-secondary);color:var(--text-primary);border:1px solid var(--border-color);border-radius:4px;padding:4px;}
 .viewer-tools {padding:6px; display:flex; flex-wrap:wrap; gap:6px;}
 #inspector {white-space:pre-wrap; max-height:160px; overflow:auto;}
+.hier-panel {background:var(--bg-secondary); border-bottom:1px solid var(--border-color); padding:6px 16px; font-size:12px; color:var(--text-primary); max-height:45vh; overflow:auto;}
+.hier-panel summary {cursor:pointer; font-weight:600;}
+.hier-note {color:var(--text-muted); margin:4px 0;}
+.hier-row {display:grid; grid-template-columns:110px minmax(160px,320px) 1fr; gap:4px 12px; align-items:center; padding:5px 0; border-top:1px solid var(--border-color);}
+.hier-name {font-weight:600; color:var(--text-primary);}
+.hier-bar {position:relative; height:16px; border:1px solid #76b900; border-radius:3px; background:var(--bg-tier); overflow:hidden;}
+.hier-bar-soft {border-style:dashed; border-color:#f39c12;}
+.hier-bar-unknown {border-style:dotted; border-color:var(--text-muted);}
+.hier-bar-text {position:absolute; left:6px; top:0; font-size:10px; line-height:14px; color:var(--text-muted);}
+.hier-fill {position:absolute; left:0; top:0; bottom:0; background:#76b900;}
+.hier-fill-soft {background:repeating-linear-gradient(45deg,#f39c12 0 4px,transparent 4px 8px);}
+.hier-region {position:absolute; top:9px; bottom:0; background:#00add8; border-left:1px solid var(--bg-tier);}
+.hier-cells {display:flex; flex-wrap:wrap; gap:4px 10px;}
+.hier-cell {display:inline-flex; gap:4px; align-items:baseline; padding:1px 6px; border-radius:4px; border:1px solid var(--border-color); color:var(--text-primary);}
+.hier-solid {border-color:#76b900;}
+.hier-soft {border-style:dashed; border-color:#f39c12;}
+.hier-unavail {color:var(--text-muted); border-style:dotted;}
+.hier-label {color:var(--text-muted);}
+.hier-value {font-family:"SFMono-Regular",Consolas,Menlo,monospace;}
+.hier-basis {font-size:10px; text-transform:uppercase; color:var(--text-muted);}
+.hier-why {font-size:10px; color:var(--text-muted); font-style:italic;}
+.hier-regions {grid-column:2 / 4; border-collapse:collapse; font-family:"SFMono-Regular",Consolas,Menlo,monospace; font-size:11px; color:var(--text-primary);}
+.hier-regions th, .hier-regions td {padding:1px 8px; border-bottom:1px solid var(--border-color); text-align:left; color:var(--text-primary);}
 </style>
 </head>
 <body>
@@ -505,6 +528,7 @@ select:focus, input[type="text"]:focus {
 </div>
 <div id="analysisStatus" role="status">{{range .Diagnostics}}{{.}} {{end}}</div>
 <details><summary>Instruction inspector</summary><pre id="inspector">Select an instruction</pre></details>
+<details class="hier-panel" id="hierarchyPanel" open><summary>Memory hierarchy: <span id="hierarchyKernel"></span></summary><div id="hierarchyBody"></div></details>
 <main class="pipeline-container" id="pipelineGrid">
   {{range $idx, $tier := .Tiers}}
   <div class="tier-column {{if eq $idx 0}}tab-active{{end}}" id="tier-col-{{$idx}}">
@@ -526,6 +550,7 @@ select:focus, input[type="text"]:focus {
 <script>
 const viewData = {{.Snapshot}};
 {{coreJS}}
+{{hierarchyJS}}
 {{listingJS}}
 {{if .Recompile}}
 let recompileResult = null;

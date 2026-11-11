@@ -1,5 +1,7 @@
 package cudaview
 
+import "encoding/json"
+
 // PipelineTier represents one stage in the Go -> CUDA C++ -> Tile IR -> PTX -> SASS compilation hierarchy.
 type PipelineTier struct {
 	Name     string         `json:"name"`
@@ -50,6 +52,9 @@ type PipelineViewData struct {
 	TileIRAudit   string                    `json:"tileir_audit,omitempty"`
 	TileIROpcodes map[string]int            `json:"tileir_opcodes,omitempty"`
 	CFGDot        string                    `json:"cfg_dot,omitempty"`
+	// Hierarchy maps a kernel to the JSON of its memory-hierarchy record, a
+	// cudaoccupancy.Hierarchy, which the hierarchy panel draws.
+	Hierarchy map[string]json.RawMessage `json:"hierarchy,omitempty"`
 	// Recompile carries one entry per module the NVRTC panel can recompile.
 	// It is empty when the capture retained no CUDA C++ source.
 	Recompile []*RecompileSource `json:"recompile,omitempty"`

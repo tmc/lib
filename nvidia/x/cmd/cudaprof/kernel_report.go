@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,12 +30,18 @@ import (
 // PC sampling was requested/supplied with zero collected samples.
 var ErrIncompleteKernelReport = errors.New("cudaprof: incomplete kernel report")
 
-const kernelUsage = `usage: cudaprof kernel [-json] [-diff <base.json>] <input.json>
+const kernelUsage = `usage: cudaprof kernel [-json] [-diff <base.json> | -hierarchy] <input.json>
 
 Render a 6-section Nsight Compute-depth report for a single CUDA kernel
 (Speed of Light, Memory Workload Analysis, Occupancy, Warp State & Stall
 Reasons, Source / PTX / SASS Line Attribution, and In-Kernel IKET Stages),
 or compare two egraph candidate kernels with -diff.
+
+With -hierarchy, print instead how the kernel uses each memory level --
+registers, shared memory, Tensor Memory, L2 and device memory -- with the
+basis of every value: measured, probed, compiled, planned, table, or
+unavailable. The input's "cubin" and "sass" files supply the compiled
+values and "counters" the measured ones.
 `
 
 // KernelReportMetricNames lists the canonical Nsight Compute / CUPTI Range
@@ -117,6 +124,15 @@ type KernelReportInput struct {
 	IKETDAG          *iket.DAG                          `json:"iket_dag,omitempty"`
 	IKETStageWork    map[string]cudaroofline.RegionWork `json:"iket_stage_work,omitempty"`
 	Validity         *Validity                          `json:"validity,omitempty"`
+
+	// CUBIN and SASS name the kernel's CUBIN (raw or hex) and its
+	// disassembly, relative to the input file, for the memory-hierarchy
+	// record of -hierarchy. TMEMAllocations and SharedPlan are the Tensor
+	// Memory and shared memory one CTA was planned to hold.
+	CUBIN           string                     `json:"cubin,omitempty"`
+	SASS            string                     `json:"sass,omitempty"`
+	TMEMAllocations []cudaoccupancy.TMEMRegion `json:"tmem_allocations,omitempty"`
+	SharedPlan      *SharedPlanInput           `json:"shared_plan,omitempty"`
 }
 
 // KernelProfileReport is the structured 6-section Nsight Compute-depth report
@@ -1763,16 +1779,29 @@ func runKernelCLI(args []string, stdout io.Writer) error {
 	fs.SetOutput(io.Discard)
 	jsonOut := fs.Bool("json", false, "emit JSON output")
 	diffBase := fs.String("diff", "", "baseline kernel report input JSON to diff against")
+	hierarchy := fs.Bool("hierarchy", false, "print the kernel's memory-hierarchy record")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if fs.NArg() != 1 {
+	if fs.NArg() != 1 || *hierarchy && *diffBase != "" {
 		return fmt.Errorf("%s", strings.TrimSpace(kernelUsage))
 	}
 
 	targetInput, err := loadKernelReportInputFile(fs.Arg(0))
 	if err != nil {
 		return err
+	}
+	if *hierarchy {
+		h, err := buildKernelHierarchy(targetInput, filepath.Dir(fs.Arg(0)))
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(h)
+		}
+		return h.WriteText(stdout)
 	}
 	targetReport, err := BuildKernelReport(targetInput)
 	if err != nil {
