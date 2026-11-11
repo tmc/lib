@@ -15,20 +15,10 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 )
 
-func wrapperAdmissionUnloaded(t *testing.T) {
-	t.Helper()
-	if driver.Loaded() {
-		t.Fatal("host admission test requires an unloaded driver")
-	}
-	t.Cleanup(func() {
-		if driver.Loaded() {
-			t.Error("host admission test loaded the driver")
-		}
-	})
-}
-
 func TestWrapperAdmissionStream(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	callbackErr := errors.New("callback")
 	for _, tt := range []struct {
 		name string
@@ -66,7 +56,9 @@ func TestWrapperAdmissionStream(t *testing.T) {
 // The callbacks replace only context entry and the raw destroy call in the real
 // private close state machines; no device operation is modeled as successful.
 func TestWrapperAdmissionStreamClose(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	s := &Stream{raw: driver.Stream(19)}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
@@ -106,7 +98,9 @@ func TestWrapperAdmissionStreamClose(t *testing.T) {
 }
 
 func TestWrapperAdmissionStreamRetainedClose(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	refused := errors.New("destroy refused")
 	for _, tt := range []struct {
 		name       string
@@ -139,7 +133,9 @@ func TestWrapperAdmissionStreamRetainedClose(t *testing.T) {
 }
 
 func TestWrapperAdmissionElapsed(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	e := &Event{raw: driver.Event(23), device: &Device{}}
 	if _, err := e.ElapsedSince(nil); err == nil {
 		t.Fatal("nil start admitted")
@@ -160,7 +156,9 @@ func TestWrapperAdmissionElapsed(t *testing.T) {
 }
 
 func TestWrapperAdmissionElapsedContextBoundary(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	for _, alias := range []bool{false, true} {
 		t.Run(map[bool]string{false: "distinct", true: "alias"}[alias], func(t *testing.T) {
 			dev := &Device{}
@@ -210,7 +208,9 @@ func TestWrapperAdmissionElapsedContextBoundary(t *testing.T) {
 }
 
 func TestWrapperAdmissionElapsedConcurrentClose(t *testing.T) {
-	wrapperAdmissionUnloaded(t)
+	if !runWithUnloadedDriver(t) {
+		return
+	}
 	for round := range 64 {
 		a := &Event{raw: driver.Event(round + 43), device: &Device{}}
 		b := &Event{raw: driver.Event(round + 107), device: &Device{}}

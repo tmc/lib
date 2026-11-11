@@ -259,14 +259,9 @@ func TestContextOwnerConcurrentCloseAndCleanup(t *testing.T) {
 // checks bind the public entry points to the per-call context and real raw
 // operations, so passing a different callback route cannot hide behind them.
 func TestContextOwnerPublicCloseRoute(t *testing.T) {
-	if driver.Loaded() {
-		t.Fatal("host controls require an unloaded driver")
+	if !runWithUnloadedDriver(t) {
+		return
 	}
-	t.Cleanup(func() {
-		if driver.Loaded() {
-			t.Error("host controls loaded a driver")
-		}
-	})
 	_, filename, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("missing source location")
