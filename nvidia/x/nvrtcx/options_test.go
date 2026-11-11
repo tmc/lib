@@ -237,7 +237,7 @@ func TestSimpleOptions(t *testing.T) {
 		{"DefaultExecutionSpace", WithDefaultExecutionSpace(), "--device-as-default-execution-space"},
 		{"ExtraDeviceVectorization", WithExtraDeviceVectorization(), "--extra-device-vectorization"},
 		{"DeviceVectorization", WithDeviceVectorization(), "--extra-device-vectorization"},
-		{"WarningsAsErrors", WithWarningsAsErrors(), "--warning-as-error"},
+		{"WarningsAsErrors", WithWarningsAsErrors(), "--warning-as-error=all-warnings"},
 		{"DisableWarnings", WithDisableWarnings(), "-w"},
 		{"DeviceDebug", WithDeviceDebug(), "--device-debug"},
 	}

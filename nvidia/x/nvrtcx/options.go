@@ -122,6 +122,7 @@ func WithUndefines(macros ...string) Option {
 // WithStandard configures the C++ language standard (-std).
 // Supported values are "c++11", "c++14", "c++17", "c++20", "c++23",
 // as well as shorthand versions "11", "14", "17", "20", "23".
+// C++23 requires NVRTC 13.3 or later.
 func WithStandard(std string) Option {
 	return func(o *options) {
 		s := strings.ToLower(strings.TrimSpace(std))
@@ -263,15 +264,17 @@ func WithMaxRegisters(n int) Option {
 	}
 }
 
-// WithWarningsAsErrors treats all compiler warnings as errors (--warning-as-error).
+// WithWarningsAsErrors treats all compiler warnings as errors
+// (--warning-as-error=all-warnings). It requires NVRTC 13.1 or later; the
+// option takes a list of warning kinds, and NVRTC rejects it without one.
 func WithWarningsAsErrors() Option {
 	return func(o *options) {
 		for _, f := range o.flags {
-			if f == nvrtc.FlagWarningAsError || f == "-Werror" {
+			if f == nvrtc.FlagWarningAsError+"=all-warnings" || f == "-Werror=all-warnings" {
 				return
 			}
 		}
-		o.flags = append(o.flags, nvrtc.FlagWarningAsError)
+		o.flags = append(o.flags, nvrtc.FlagWarningAsError+"=all-warnings")
 	}
 }
 
@@ -353,6 +356,7 @@ func WithBundledHeaders(cacheDir ...string) Option {
 }
 
 // WithPCH enables precompiled header processing (-pch).
+// It requires NVRTC 12.8 or later.
 func WithPCH() Option {
 	return func(o *options) {
 		for _, f := range o.flags {
@@ -365,6 +369,7 @@ func WithPCH() Option {
 }
 
 // WithCreatePCH instructs the compiler to create a precompiled header file (--create-pch=<file>).
+// It requires NVRTC 12.8 or later.
 func WithCreatePCH(file string) Option {
 	return func(o *options) {
 		if file == "" {
@@ -380,6 +385,7 @@ func WithCreatePCH(file string) Option {
 }
 
 // WithUsePCH instructs the compiler to use a precompiled header file (--use-pch=<file>).
+// It requires NVRTC 12.8 or later.
 func WithUsePCH(file string) Option {
 	return func(o *options) {
 		if file == "" {
