@@ -129,11 +129,13 @@ cannot be resident would hit the megakernel's bounded grid barrier), or
 any shared assertion.
 
 Caveats:
-- Neither partition is checked from the device yet: cudagreen's SM probe
-  (a3b476c91, work/gpuos-ceilings, queued for b13) is not on this branch.
-  TODO in x/cudamega/greentile_linux.go (GreenTile). Until b13
-  lands, a partitioned arm that looks like the shared one is the first
-  thing to suspect.
+- Both partitions are checked from the device with cudagreen's SM probe,
+  once per open, before any step: cudamega.OpenGreenTile runs
+  Partitions.Verify on the tile's stream, and the test probes the
+  foreground's green stream. The log has a `device: ... stream ran the SM
+  probe's N blocks on K SMs` line for each. A probe run on the stream does
+  not show where a later launch runs, but the tile and decode launches go
+  to the same streams in the same way the probe did.
 - Steps and windows are timed with the host clock (the runner returns
   once its token is on the host), so each step includes its launch and
   copy-back; the A/A floor shows that noise. The runner's copies are

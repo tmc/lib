@@ -25,11 +25,6 @@ const tileThreads = 128
 // mma.sync per warp per block, a block whose time on the device was
 // measured. The yield word is set with a stream memory write on a second
 // stream, which needs no SM.
-//
-// TODO: check from the device that the partition held, with the SM probe
-// in cudagreen from work/gpuos-ceilings (a3b476c91, queued for b13), once
-// it is on this branch. Until then a tile that ran on every SM, as a graph
-// node given a green context can, is not detected here.
 type GreenTile struct {
 	ctx    driver.Context
 	stream driver.Stream // the partition's stream
@@ -40,6 +35,7 @@ type GreenTile struct {
 	grid   uint32
 	iters  uint32
 	block  corun.BlockTime
+	spread cudagreen.SMSpread
 }
 
 // OpenGreenTile compiles the background tile for dev and loads it in
@@ -47,6 +43,11 @@ type GreenTile struct {
 // refuses, with an error wrapping corun.ErrUnmeasured, a tile whose block
 // time on dev that test has not measured: the block time is the longest a
 // foreground waits for the tile to leave an SM.
+//
+// OpenGreenTile also checks from the device, with [cudagreen.Partitions.Verify],
+// that a launch on the partition's stream, where the tile launches, stays
+// on the partition's SMs, and returns an error wrapping
+// [cudagreen.ErrPartitionEscaped] if it does not.
 func OpenGreenTile(ctx context.Context, dev driver.Device, p *cudagreen.Partitions, i int, tile BackgroundTile) (_ *GreenTile, err error) {
 	if i < 0 || i >= len(p.Plan.Partitions) {
 		return nil, fmt.Errorf("cudamega: partition %d of %d", i, len(p.Plan.Partitions))
@@ -93,7 +94,10 @@ func OpenGreenTile(ctx context.Context, dev driver.Device, p *cudagreen.Partitio
 		if t.words, err = driver.MemAllocBytes(16); err != nil {
 			return err
 		}
-		t.yield, err = driver.NewStream(driver.StreamNonBlocking)
+		if t.yield, err = driver.NewStream(driver.StreamNonBlocking); err != nil {
+			return err
+		}
+		t.spread, err = p.Verify(i)
 		return err
 	})
 	if err != nil {
@@ -122,6 +126,9 @@ func (t *GreenTile) do(f func() error) (err error) {
 // BlockTime returns the measured time of one of t's blocks, the longest a
 // foreground waits for t to leave an SM after [GreenTile.Yield].
 func (t *GreenTile) BlockTime() corun.BlockTime { return t.block }
+
+// Spread returns the SMs the partition check at open ran on.
+func (t *GreenTile) Spread() cudagreen.SMSpread { return t.spread }
 
 // CTAs returns the CTAs a launch runs.
 func (t *GreenTile) CTAs() int { return int(t.grid) }

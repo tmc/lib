@@ -33,6 +33,38 @@ func envInt(t *testing.T, name string, def int) int {
 	return n
 }
 
+// verifyStream runs cudagreen's SM probe on s, a stream of green context
+// g, and fails unless it stays on limit SMs. It restores the thread's
+// context.
+func verifyStream(t *testing.T, g driver.GreenCtx, s *cuda.Stream, total, limit int) cudagreen.SMSpread {
+	t.Helper()
+	ctx, err := driver.CtxFromGreenCtx(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ctx.PushCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	defer driver.CtxPopCurrent()
+	probe, err := cudagreen.NewSMProbe(ctx, 4*total)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	if err := s.WithHandle(probe.Launch); err != nil {
+		t.Fatal(err)
+	}
+	smids, err := probe.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spread, err := cudagreen.CheckSMSpread(smids, limit)
+	if err != nil {
+		t.Fatalf("foreground stream: %v", err)
+	}
+	return spread
+}
+
 // TestNativeCorun co-runs a Llama 3.2 1B decode step, with benchmark
 // weights, beside cudamega's background tile on a green context of about
 // CORUN_BG_FRACTION_PCT percent (default 17) of the SMs. The foreground
@@ -178,6 +210,8 @@ func TestNativeCorun(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			spread := verifyStream(t, parts.GreenCtx(fgPart), s, total, sms)
+			t.Logf("device: foreground stream ran the SM probe's %d blocks on %d SMs, partition holds %d", spread.Blocks, len(spread.SMs), spread.Limit)
 			defer s.Close()
 			opts = append(opts, cudalayer.WithDecodeStream(s, sms))
 		}
@@ -198,6 +232,8 @@ func TestNativeCorun(t *testing.T) {
 				runner.Close()
 				t.Fatalf("%s/%s: %v", mode, arm.name, err)
 			}
+			sp := tile.Spread()
+			t.Logf("device: tile stream ran the SM probe's %d blocks on %d SMs, partition holds %d", sp.Blocks, len(sp.SMs), sp.Limit)
 			gpu := corun.GPU{
 				Name:       arch + "/" + mode + "/" + arm.name,
 				L2Bytes:    int64(l2),
