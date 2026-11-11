@@ -130,10 +130,8 @@ func TestSchedulerBindingTracksOutstandingOwner(t *testing.T) {
 	}
 }
 
-type unownedBlockManager struct{ KVBlockManager }
-
 func TestTrackerRequiresActualPool(t *testing.T) {
-	target := NewMemoryBudgetTracker(unownedBlockManager{})
+	target := NewMemoryBudgetTracker(nil)
 	if target.CanAdmit(1, nil) {
 		t.Fatal("unknown pool admitted")
 	}

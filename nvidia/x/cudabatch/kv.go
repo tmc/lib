@@ -2,36 +2,23 @@ package cudabatch
 
 import (
 	"fmt"
-	"github.com/tmc/lib/nvidia/x/cudakv"
 	"sync"
-)
 
-// KVBlockManager abstracts KV block allocation and reference counting.
-// cudakv.BlockAllocator and cudakv.PagedCache satisfy or interface with this.
-type KVBlockManager interface {
-	AllocSequence(seqID int64, shared []int, tokens int) error
-	AppendToken(seqID int64) error
-	FreeSequence(seqID int64)
-	Retain(blocks []int) error
-	Release(blocks []int) error
-	NumFreeBlocks() int
-	Table(seqID int64) []int
-	BlockSize() int
-}
+	"github.com/tmc/lib/nvidia/x/cudakv"
+)
 
 // MemoryBudgetTracker tracks admission and allocation limits against KV pool blocks.
 type MemoryBudgetTracker struct {
 	mu          sync.Mutex
-	kvMgr       KVBlockManager
+	pool        *cudakv.BlockAllocator
 	allocations map[int64]uint64
 }
 
-// NewMemoryBudgetTracker wraps a KVBlockManager. Allocation-bound scheduling
-// requires an actual *cudakv.BlockAllocator; unsupported managers refuse admission
-// and binding rather than inventing pool ownership.
-func NewMemoryBudgetTracker(kvMgr KVBlockManager) *MemoryBudgetTracker {
+// NewMemoryBudgetTracker returns a tracker of pool. A tracker of a nil
+// pool refuses admission and binding rather than inventing pool ownership.
+func NewMemoryBudgetTracker(pool *cudakv.BlockAllocator) *MemoryBudgetTracker {
 	return &MemoryBudgetTracker{
-		kvMgr:       kvMgr,
+		pool:        pool,
 		allocations: make(map[int64]uint64),
 	}
 }
@@ -41,8 +28,8 @@ func NewMemoryBudgetTracker(kvMgr KVBlockManager) *MemoryBudgetTracker {
 func (t *MemoryBudgetTracker) CanAdmit(promptTokens int, sharedBlocks []int) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil || pool.BlockSize() <= 0 || promptTokens <= 0 || pool.TotalBlocks() < 0 {
+	pool := t.pool
+	if pool == nil || pool.BlockSize() <= 0 || promptTokens <= 0 || pool.TotalBlocks() < 0 {
 		return false
 	}
 	blockSize := pool.BlockSize()
@@ -61,31 +48,31 @@ func (t *MemoryBudgetTracker) CanAdmit(promptTokens int, sharedBlocks []int) boo
 	if neededBlocks <= 0 {
 		return true
 	}
-	return t.kvMgr.NumFreeBlocks() >= neededBlocks
+	return pool.NumFreeBlocks() >= neededBlocks
 }
 
 // AllocSequence allocates initial physical KV blocks for seqID.
 func (t *MemoryBudgetTracker) AllocSequence(seqID int64, shared []int, promptTokens int) ([]int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil || pool.BlockSize() <= 0 || promptTokens <= 0 {
+	pool := t.pool
+	if pool == nil || pool.BlockSize() <= 0 || promptTokens <= 0 {
 		return nil, fmt.Errorf("%w: actual initialized block allocator required", ErrCorruptBlockTable)
 	}
 
-	if err := t.kvMgr.AllocSequence(seqID, shared, promptTokens); err != nil {
+	if err := pool.AllocSequence(seqID, shared, promptTokens); err != nil {
 		return nil, fmt.Errorf("cudabatch: alloc sequence %d: %w", seqID, err)
 	}
 	t.allocations[seqID], _ = pool.AllocationGeneration(seqID)
-	return t.kvMgr.Table(seqID), nil
+	return pool.Table(seqID), nil
 }
 
 // AppendToken reserves room for an additional generated token.
 func (t *MemoryBudgetTracker) AppendToken(seqID int64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil {
+	pool := t.pool
+	if pool == nil {
 		return ErrCorruptBlockTable
 	}
 	length, ok := pool.SequenceLength(seqID)
@@ -93,7 +80,7 @@ func (t *MemoryBudgetTracker) AppendToken(seqID int64) error {
 		return ErrCorruptBlockTable
 	}
 
-	if err := t.kvMgr.AppendToken(seqID); err != nil {
+	if err := pool.AppendToken(seqID); err != nil {
 		return fmt.Errorf("cudabatch: append token %d: %w", seqID, err)
 	}
 	return nil
@@ -101,13 +88,10 @@ func (t *MemoryBudgetTracker) AppendToken(seqID int64) error {
 
 // FreeSequence frees sequence blocks when all execution holders complete.
 func (t *MemoryBudgetTracker) FreeSequence(seqID int64) {
-	if t.kvMgr == nil {
-		return
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil {
+	pool := t.pool
+	if pool == nil {
 		return
 	}
 	length, ok := pool.SequenceLength(seqID)
@@ -115,7 +99,7 @@ func (t *MemoryBudgetTracker) FreeSequence(seqID int64) {
 		return
 	}
 
-	t.kvMgr.FreeSequence(seqID)
+	pool.FreeSequence(seqID)
 	delete(t.allocations, seqID)
 }
 
@@ -127,8 +111,8 @@ func (t *MemoryBudgetTracker) FreeSequence(seqID int64) {
 func (t *MemoryBudgetTracker) RetainPrefix(seqID int64, tokens int) ([]int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil {
+	pool := t.pool
+	if pool == nil {
 		return nil, ErrCorruptBlockTable
 	}
 	blocks, err := pool.Share(seqID, tokens)
@@ -143,10 +127,10 @@ func (t *MemoryBudgetTracker) RetainPrefix(seqID int64, tokens int) ([]int, erro
 
 // ReleasePrefix releases blocks returned by RetainPrefix.
 func (t *MemoryBudgetTracker) ReleasePrefix(blocks []int) error {
-	if t.kvMgr == nil || len(blocks) == 0 {
+	if t.pool == nil || len(blocks) == 0 {
 		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.kvMgr.Release(blocks)
+	return t.pool.Release(blocks)
 }

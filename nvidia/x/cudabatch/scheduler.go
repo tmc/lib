@@ -118,8 +118,8 @@ func (s *BatchScheduler) Submit(req *Request) error {
 		return s.configErr
 	}
 	if s.kvTracker != nil {
-		pool, ok := s.kvTracker.kvMgr.(*cudakv.BlockAllocator)
-		if !ok || pool == nil || pool.BlockSize() <= 0 {
+		pool := s.kvTracker.pool
+		if pool == nil || pool.BlockSize() <= 0 {
 			return fmt.Errorf("%w: actual block allocator required", ErrCorruptBlockTable)
 		}
 	}
@@ -298,7 +298,7 @@ func (s *BatchScheduler) Schedule() (*ScheduledIteration, error) {
 				s.retainTerminalLocked(req)
 				continue
 			}
-			req.BlockTable = s.kvTracker.kvMgr.Table(seqHash)
+			req.BlockTable = s.kvTracker.pool.Table(seqHash)
 		}
 
 		iter.DecodeSeqIDs = append(iter.DecodeSeqIDs, req.ID)
@@ -554,8 +554,8 @@ func (s *BatchScheduler) BindIteration(iter *ScheduledIteration, bucket ShapeBuc
 	t := s.kvTracker
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	pool, ok := t.kvMgr.(*cudakv.BlockAllocator)
-	if !ok || pool == nil {
+	pool := t.pool
+	if pool == nil {
 		return nil, fmt.Errorf("%w: actual block allocator required", ErrCorruptBlockTable)
 	}
 	ids := make([]int64, len(iter.AllocatedRows))

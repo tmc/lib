@@ -58,7 +58,7 @@ func TestRetainPrefixWholeBlocks(t *testing.T) {
 	if n := pool.NumFreeBlocks(); n != 8 {
 		t.Errorf("%d free blocks after releasing everything, want 8", n)
 	}
-	if _, err := NewMemoryBudgetTracker(unownedBlockManager{}).RetainPrefix(1, 0); !errors.Is(err, ErrCorruptBlockTable) {
+	if _, err := NewMemoryBudgetTracker(nil).RetainPrefix(1, 0); !errors.Is(err, ErrCorruptBlockTable) {
 		t.Errorf("RetainPrefix on an unowned manager: %v, want ErrCorruptBlockTable", err)
 	}
 }
