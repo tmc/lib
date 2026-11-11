@@ -2,8 +2,9 @@
 //
 // It checks formatting (gofmt -l), cross-platform vet (darwin/arm64,
 // linux/amd64, linux/arm64) for both modules, vet of the files that build
-// only with a custom tag (each under the smallest tag set and first of those
-// targets that selects it, with the tags read from the //go:build lines),
+// only with a custom tag (each file's smallest tag set, read from the
+// //go:build lines, on every one of those targets a //hostgate:refuse file
+// does not rule out),
 // x/README.md inventory parity
 // (xinventory -check), root-package upstream provenance (TestUpstreamOutputs),
 // and go test ./... for both modules. Each check is reported individually with

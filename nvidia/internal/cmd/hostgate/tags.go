@@ -16,9 +16,13 @@ import (
 // A tagBuild is one go vet invocation that compiles files the plain vet
 // checks never see: those whose //go:build line needs a custom tag.
 type tagBuild struct {
-	goos, goarch string
-	tags         []string
-	dirs         []string // module-relative package directories
+	target
+	tags []string
+	dirs []string // module-relative package directories
+}
+
+func (b tagBuild) String() string {
+	return fmt.Sprintf("-tags=%s %s/%s", strings.Join(b.tags, ","), b.goos, b.goarch)
 }
 
 // tagScan is what scanTags found in one module.
@@ -27,18 +31,21 @@ type tagScan struct {
 	files  int      // files that need a custom tag
 	missed []string // of those, files no hostgate target can build
 
-	refused []string // files marked //hostgate:refuse
+	refused       []string   // files marked //hostgate:refuse
+	refusedBuilds []tagBuild // builds a refusal file holds under, not run
 }
 
 // scanTags reads the //go:build line of every Go file in the module at dir
 // and, for each file that builds only with a custom tag, finds the smallest
-// set of its tags and the first target that select it. Files that build
-// without any custom tag are left to the plain vet checks. Directories
-// named testdata, vendor, or starting with . or _ are skipped, as are
-// nested modules.
+// set of its tags that selects it on some target. Each such tag set is
+// then built on every target, for the packages of the files that need it,
+// except where a refusal file's constraint holds: that combination is
+// declared unsupported. Files that build without any custom tag are left
+// to the plain vet checks. Directories named testdata, vendor, or starting
+// with . or _ are skipped, as are nested modules.
 func scanTags(dir string, targets []target, known func(string) bool) (tagScan, error) {
-	type key struct{ goos, goarch, tags string }
-	groups := make(map[key]map[string]bool)
+	groups := make(map[string]map[string]bool) // tag set -> package dirs
+	var refusals []constraint.Expr
 	var scan tagScan
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -66,6 +73,7 @@ func scanTags(dir string, targets []target, known func(string) bool) (tagScan, e
 		if refuse {
 			rel, _ := filepath.Rel(dir, path)
 			scan.refused = append(scan.refused, filepath.ToSlash(rel))
+			refusals = append(refusals, expr)
 			return nil
 		}
 		var custom []string
@@ -87,7 +95,7 @@ func scanTags(dir string, targets []target, known func(string) bool) (tagScan, e
 		if err != nil {
 			return err
 		}
-		tags, tgt, ok := selectTags(expr, custom, targets)
+		tags, _, ok := selectTags(expr, custom, targets)
 		if tags == nil && ok {
 			return nil // builds without a custom tag
 		}
@@ -96,7 +104,7 @@ func scanTags(dir string, targets []target, known func(string) bool) (tagScan, e
 			scan.missed = append(scan.missed, filepath.ToSlash(rel))
 			return nil
 		}
-		k := key{tgt.goos, tgt.goarch, strings.Join(tags, ",")}
+		k := strings.Join(tags, ",")
 		if groups[k] == nil {
 			groups[k] = make(map[string]bool)
 		}
@@ -107,12 +115,22 @@ func scanTags(dir string, targets []target, known func(string) bool) (tagScan, e
 		return tagScan{}, err
 	}
 	for k, dirs := range groups {
-		b := tagBuild{goos: k.goos, goarch: k.goarch, tags: strings.Split(k.tags, ",")}
+		tags := strings.Split(k, ",")
+		var pkgs []string
 		for d := range dirs {
-			b.dirs = append(b.dirs, d)
+			pkgs = append(pkgs, d)
 		}
-		sort.Strings(b.dirs)
-		scan.builds = append(scan.builds, b)
+		sort.Strings(pkgs)
+		for _, t := range targets {
+			b := tagBuild{target: t, tags: tags, dirs: pkgs}
+			if slices.ContainsFunc(refusals, func(e constraint.Expr) bool {
+				return e.Eval(func(tag string) bool { return t.satisfies(tag) || slices.Contains(tags, tag) })
+			}) {
+				scan.refusedBuilds = append(scan.refusedBuilds, b)
+				continue
+			}
+			scan.builds = append(scan.builds, b)
+		}
 	}
 	sort.Slice(scan.builds, func(i, j int) bool {
 		a, b := scan.builds[i], scan.builds[j]
@@ -222,15 +240,31 @@ func runVetTags(dir string, targets []target) checkResult {
 	var res checkResult
 	var out strings.Builder
 	var failed []string
+	empty := 0
 	for _, b := range scan.builds {
-		name := fmt.Sprintf("-tags=%s %s/%s", strings.Join(b.tags, ","), b.goos, b.goarch)
-		cmd := exec.Command("go", append([]string{"vet", "-tags=" + strings.Join(b.tags, ",")}, b.dirs...)...)
-		cmd.Dir = dir
-		cmd.Env = withEnv(os.Environ(), "GOWORK=off", "GOOS="+b.goos, "GOARCH="+b.goarch)
-		if o, err := cmd.CombinedOutput(); err != nil {
+		env := withEnv(os.Environ(), "GOWORK=off", "GOOS="+b.goos, "GOARCH="+b.goarch)
+		tags := "-tags=" + strings.Join(b.tags, ",")
+		// A package with no file for this target cannot be vetted there.
+		list := exec.Command("go", append([]string{"list", "-e", tags, "-f", "{{if or .GoFiles .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}"}, b.dirs...)...)
+		list.Dir, list.Env = dir, env
+		o, err := list.Output()
+		if err != nil {
 			res.Failed++
-			failed = append(failed, name)
-			fmt.Fprintf(&out, "go vet %s %s:\n%s", name, strings.Join(b.dirs, " "), o)
+			failed = append(failed, b.String())
+			fmt.Fprintf(&out, "go list %s: %v\n", b, err)
+			continue
+		}
+		pkgs := strings.Fields(string(o))
+		if len(pkgs) == 0 {
+			empty++
+			continue
+		}
+		vet := exec.Command("go", append([]string{"vet", tags}, pkgs...)...)
+		vet.Dir, vet.Env = dir, env
+		if o, err := vet.CombinedOutput(); err != nil {
+			res.Failed++
+			failed = append(failed, b.String())
+			fmt.Fprintf(&out, "go vet %s %s:\n%s", b, strings.Join(pkgs, " "), o)
 			continue
 		}
 		res.Passed++
@@ -240,12 +274,19 @@ func runVetTags(dir string, targets []target) checkResult {
 	if !res.OK {
 		res.Status = "FAIL"
 	}
-	res.Detail = fmt.Sprintf("%d tagged files in %d tag builds: %d clean, %d failed", scan.files, len(scan.builds), res.Passed, res.Failed)
+	res.Detail = fmt.Sprintf("%d tagged files in %d tag builds: %d clean, %d failed, %d with no package for the target", scan.files, len(scan.builds), res.Passed, res.Failed, empty)
 	if len(scan.missed) > 0 {
 		res.Detail += fmt.Sprintf("; %d files no target builds (not checked): %s", len(scan.missed), strings.Join(scan.missed, ", "))
 	}
 	if len(scan.refused) > 0 {
+		var builds []string
+		for _, b := range scan.refusedBuilds {
+			builds = append(builds, b.String())
+		}
 		res.Detail += fmt.Sprintf("; %d refusal files not built: %s", len(scan.refused), strings.Join(scan.refused, ", "))
+		if len(builds) > 0 {
+			res.Detail += fmt.Sprintf("; %d tag builds refused: %s", len(builds), strings.Join(builds, ", "))
+		}
 	}
 	if len(failed) > 0 {
 		res.Detail += " [failed: " + strings.Join(failed, "; ") + "]"

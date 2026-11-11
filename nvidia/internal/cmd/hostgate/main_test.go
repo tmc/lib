@@ -174,15 +174,18 @@ func TestVetTags(t *testing.T) {
 	write("p.go", "package m\n\nfunc F() int { return 1 }\n")
 	write("plain_test.go", "//go:build !slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestPlain(t *testing.T) {}\n")
 	write("slow_test.go", "//go:build slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) { _ = F() }\n")
-	write("refuse.go", "//go:build slow && fast\n\n//hostgate:refuse\n\npackage m\n\nvar _ = slowCannotUseFast\n")
+	// The slow tests do not build on darwin; the refusal says so.
+	write("refuse.go", "//go:build darwin && slow\n\n//hostgate:refuse\n\npackage m\n\nvar _ = slowNeedsLinux\n")
+	write("slow_linux_test.go", "//go:build linux && slow\n\npackage m\n\nfunc linuxOnly() {}\n")
+	write("slow_other_test.go", "//go:build !linux && slow\n\npackage m\n\nvar _ = linuxOnly\n")
 	write("plan9_test.go", "//go:build plan9 && slow\n\npackage m\n")
-	targets := []target{{"linux", "amd64"}}
+	targets := []target{{"linux", "amd64"}, {"darwin", "arm64"}}
 
 	res := runVetTags(dir, targets)
 	if !res.OK || res.Passed != 1 {
 		t.Fatalf("clean tree: %s %s\n%s", res.Status, res.Detail, res.Output)
 	}
-	for _, want := range []string{"2 tagged files in 1 tag builds", "1 files no target builds (not checked): plan9_test.go", "1 refusal files not built: refuse.go"} {
+	for _, want := range []string{"4 tagged files in 1 tag builds: 1 clean, 0 failed", "1 files no target builds (not checked): plan9_test.go", "1 refusal files not built: refuse.go", "1 tag builds refused: -tags=slow darwin/arm64"} {
 		if !strings.Contains(res.Detail, want) {
 			t.Errorf("detail %q lacks %q", res.Detail, want)
 		}
@@ -193,5 +196,16 @@ func TestVetTags(t *testing.T) {
 	res = runVetTags(dir, targets)
 	if res.OK || res.Failed != 1 || !strings.Contains(res.Detail, "-tags=slow linux/amd64") || !strings.Contains(res.Output, "undefined: G") {
 		t.Fatalf("broken tagged test: %s %s\n%s", res.Status, res.Detail, res.Output)
+	}
+
+	// The second mutant: without the refusal, slow is built on darwin too,
+	// where slow_other_test.go does not compile.
+	write("slow_test.go", "//go:build slow\n\npackage m\n\nimport \"testing\"\n\nfunc TestSlow(t *testing.T) { _ = F() }\n")
+	if err := os.Remove(filepath.Join(dir, "refuse.go")); err != nil {
+		t.Fatal(err)
+	}
+	res = runVetTags(dir, targets)
+	if res.OK || res.Failed != 1 || !strings.Contains(res.Detail, "-tags=slow darwin/arm64") || !strings.Contains(res.Output, "undefined: linuxOnly") {
+		t.Fatalf("unrefused darwin build: %s %s\n%s", res.Status, res.Detail, res.Output)
 	}
 }
