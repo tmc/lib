@@ -89,8 +89,9 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 	}
 
 	smCount, err := s.dev.Attribute(driver.DevAttrMultiprocessorCount)
-	if err != nil || smCount <= 0 {
-		smCount = 1
+	if err != nil {
+		_ = mod.Close()
+		return nil, fmt.Errorf("megakernel SM count: %w", err)
 	}
 	var maxActiveRaw int32
 	err = s.dev.WithContext(func() error {
@@ -98,14 +99,14 @@ func newServeMegakernel(s *serveStep) (_ *serveMegakernel, resultErr error) {
 		maxActiveRaw, occErr = fn.Raw().MaxActiveBlocksPerMultiprocessor(serveMegaThreads, 0)
 		return occErr
 	})
+	if err != nil {
+		_ = mod.Close()
+		return nil, fmt.Errorf("megakernel occupancy: %w", err)
+	}
+	// A grid sized from a guessed occupancy could hold CTAs that are
+	// never resident, so a count of zero is refused, not rounded up.
 	maxActive := int(maxActiveRaw)
-	if err != nil || maxActive <= 0 {
-		maxActive = 1
-	}
 	requestedCTAs := maxActive * smCount
-	if requestedCTAs <= 0 {
-		requestedCTAs = 1
-	}
 	grid, err := cudamega.PrepareCooperativeGrid(uint32(requestedCTAs), serveMegaThreads, 0, maxActive, smCount)
 	if err != nil {
 		_ = mod.Close()
@@ -197,9 +198,13 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		{
 			name: "megakernel-decode",
 			run: func() error {
+				// Cooperative, so the driver refuses a grid whose CTAs
+				// cannot all be resident instead of starting one whose
+				// grid barrier waits out its budget.
 				return k(m.fn).
 					Grid(ctas, 1, 1).
 					Block(uint32(m.grid.ThreadsPerCTA), 1, 1).
+					WithCooperative(true).
 					Launch(
 						s.embed,
 						tokens,
