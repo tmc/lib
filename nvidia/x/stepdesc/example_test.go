@@ -26,7 +26,7 @@ func Example() {
 		log.Fatal(err)
 	}
 	fmt.Println(got.StepID, got.Rows[0].Token, got.Flags&stepdesc.Eager != 0, d.Size())
-	// Output: 1 791 true 608
+	// Output: 1 791 true 680
 }
 
 func ExampleReplay() {
@@ -87,4 +87,15 @@ func ExampleCauseHeader() {
 		}
 	}
 	// Output: #define STEPDESC_ABORT_DEADLINE 7u
+}
+
+func ExampleHeader_SetRole() {
+	// Give the last 16 of 148 CTAs to background work, and pause them.
+	var h stepdesc.Header
+	for c := 132; c < 148; c++ {
+		h.SetRole(c, stepdesc.RoleBackground)
+	}
+	h.Yield++
+	fmt.Println(h.Role(131) == stepdesc.RoleForeground, h.Role(147) == stepdesc.RoleBackground, h.Yield%2 == 1)
+	// Output: true true true
 }

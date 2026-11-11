@@ -12,7 +12,7 @@ import (
 
 func sample() *Descriptor {
 	d := &Descriptor{
-		Header: Header{Epoch: 3, StepID: 41, DeadlineNs: 1_000_000, GraphKey: 0xfeedface, Flags: Eager | Trace},
+		Header: Header{Epoch: 3, StepID: 41, DeadlineNs: 1_000_000, GraphKey: 0xfeedface, Yield: 5, Flags: Eager | Trace},
 		Rows: []Row{
 			{Token: 128000, Pos: 0, Slot: 2, Seq: 7},
 			{Token: 791, Pos: 1, Slot: 2, Seq: 7},
@@ -21,6 +21,8 @@ func sample() *Descriptor {
 		Outputs: []uint32{1, 2},
 	}
 	d.SetActive(0, 3)
+	d.SetRole(1, RoleBackground)
+	d.SetRole(65, RoleBackground)
 	return d
 }
 
@@ -33,6 +35,10 @@ func TestRoundTrip(t *testing.T) {
 	ranks.SetActive(0, 1)
 	ranks.SetActive(70, 1)
 	ranks.SetActive(MaxRanks-1, 1)
+	roles := &Descriptor{Header: Header{Yield: 1<<32 - 1}}
+	for c := range MaxCTAs {
+		roles.SetRole(c, RoleBackground)
+	}
 	tests := []struct {
 		name string
 		d    *Descriptor
@@ -42,6 +48,7 @@ func TestRoundTrip(t *testing.T) {
 		{"abort", &Descriptor{Header: Header{StepID: 9, Abort: 2}}},
 		{"negative deadline", &Descriptor{Header: Header{DeadlineNs: -1}}},
 		{"ranks", ranks},
+		{"roles", roles},
 		{"max", big},
 	}
 	for _, tt := range tests {
@@ -86,8 +93,8 @@ func TestRoundTrip(t *testing.T) {
 // TestLayout pins the offsets of the header fields, so a change to the
 // layout is a deliberate change to this test and to Version.
 func TestLayout(t *testing.T) {
-	if HeaderSize != 584 {
-		t.Fatalf("HeaderSize = %d, want 584", HeaderSize)
+	if HeaderSize != 656 {
+		t.Fatalf("HeaderSize = %d, want 656", HeaderSize)
 	}
 	b, err := sample().MarshalBinary()
 	if err != nil {
@@ -113,6 +120,11 @@ func TestLayout(t *testing.T) {
 		{"outputs", 52, 2, 4},
 		{"active ranks", 56, 1, 8},
 		{"rank 0 tokens", 72, 3, 4},
+		{"yield", 584, 5, 4},
+		{"reserved", 588, 0, 4},
+		{"background ctas 0-63", 592, 1 << 1, 8},
+		{"background ctas 64-127", 600, 1 << 1, 8},
+		{"background ctas 448-511", 648, 0, 8},
 		{"row 0 token", HeaderSize, 128000, 4},
 		{"row 2 slot", HeaderSize + 2*RowSize + 8, 0, 4},
 		{"row 2 pos", HeaderSize + 2*RowSize + 4, 33, 4},
@@ -175,6 +187,7 @@ func TestRefused(t *testing.T) {
 		{"output range", edit(func(b []byte) []byte { le.PutUint32(b[HeaderSize+3*RowSize:], 3); return resum(b) })},
 		{"inactive rank", edit(func(b []byte) []byte { le.PutUint32(b[72+4:], 1); return resum(b) })},
 		{"rank sum", edit(func(b []byte) []byte { le.PutUint32(b[72:], 2); return resum(b) })},
+		{"reserved", edit(func(b []byte) []byte { le.PutUint32(b[588:], 1); return resum(b) })},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -281,3 +294,27 @@ func BenchmarkMarshal(b *testing.B) {
 }
 
 func crcOf(b []byte) uint32 { return crc32.Checksum(b, castagnoli) }
+
+func TestRole(t *testing.T) {
+	var h Header
+	for _, c := range []int{0, 63, 64, MaxCTAs - 1} {
+		h.SetRole(c, RoleBackground)
+	}
+	h.SetRole(64, RoleForeground)
+	for _, tt := range []struct {
+		c    int
+		want Role
+	}{
+		{-1, RoleForeground},
+		{0, RoleBackground},
+		{1, RoleForeground},
+		{63, RoleBackground},
+		{64, RoleForeground},
+		{MaxCTAs - 1, RoleBackground},
+		{MaxCTAs, RoleForeground},
+	} {
+		if got := h.Role(tt.c); got != tt.want {
+			t.Errorf("Role(%d) = %d, want %d", tt.c, got, tt.want)
+		}
+	}
+}

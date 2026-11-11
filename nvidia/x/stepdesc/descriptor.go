@@ -10,7 +10,7 @@ import (
 )
 
 // Version is the encoding version this package writes and reads.
-const Version = 1
+const Version = 2
 
 // Magic begins every encoded descriptor: "SDSC" in little-endian order.
 const Magic = 0x43534453
@@ -23,12 +23,14 @@ const (
 	MaxRows = 1 << 14
 	// MaxOutputs is the most output rows one descriptor carries.
 	MaxOutputs = 1 << 12
+	// MaxCTAs is the number of CTAs whose role the header describes.
+	MaxCTAs = 512
 )
 
 // Encoded sizes, in bytes.
 const (
 	// HeaderSize is the size of the encoded header.
-	HeaderSize = 4 + 2 + 2 + 4 + 4 + 8 + 8 + 8 + 8 + 4 + 4 + 8*(MaxRanks/64) + 4*MaxRanks
+	HeaderSize = 4 + 2 + 2 + 4 + 4 + 8 + 8 + 8 + 8 + 4 + 4 + 8*(MaxRanks/64) + 4*MaxRanks + 4 + 4 + 8*(MaxCTAs/64)
 	// RowSize is the size of one encoded row.
 	RowSize = 16
 	// OutputSize is the size of one encoded output index.
@@ -55,6 +57,17 @@ const (
 	knownFlags = Eager | Correlate | Trace
 )
 
+// A Role is the work a CTA of the step's persistent kernel does.
+type Role uint8
+
+const (
+	// RoleForeground runs the step.
+	RoleForeground Role = iota
+	// RoleBackground runs bounded background blocks beside the step and
+	// reads [Header.Yield] between them.
+	RoleBackground
+)
+
 // A Header is the fixed-size part of a descriptor.
 type Header struct {
 	// Epoch is the membership epoch the planner wrote the step under.
@@ -76,6 +89,13 @@ type Header struct {
 	// Abort is [AbortNone] to run the step, or a nonzero cause code
 	// telling the executor not to.
 	Abort uint32
+	// Yield is the yield epoch of the step's background CTAs: they run
+	// while it is even and pause at the end of their current block while
+	// it is odd. The zero value lets them run.
+	Yield uint32
+	// BackgroundCTAs has bit c set when CTA c of the step's persistent
+	// kernel has [RoleBackground]. Every other CTA has [RoleForeground].
+	BackgroundCTAs [MaxCTAs / 64]uint64
 	// Flags are the step's settings.
 	Flags Flags
 }
@@ -107,6 +127,23 @@ func (h *Header) Active(r int) bool {
 func (h *Header) SetActive(r int, tokens uint32) {
 	h.ActiveRanks[r/64] |= 1 << (r % 64)
 	h.RankTokens[r] = tokens
+}
+
+// Role returns the role of CTA c.
+func (h *Header) Role(c int) Role {
+	if c >= 0 && c < MaxCTAs && h.BackgroundCTAs[c/64]&(1<<(c%64)) != 0 {
+		return RoleBackground
+	}
+	return RoleForeground
+}
+
+// SetRole gives CTA c the role r.
+func (h *Header) SetRole(c int, r Role) {
+	if r == RoleBackground {
+		h.BackgroundCTAs[c/64] |= 1 << (c % 64)
+	} else {
+		h.BackgroundCTAs[c/64] &^= 1 << (c % 64)
+	}
 }
 
 // Size returns the encoded size of d.
@@ -178,6 +215,11 @@ func (d *Descriptor) AppendBinary(b []byte) ([]byte, error) {
 	}
 	for _, n := range d.RankTokens {
 		b = le.AppendUint32(b, n)
+	}
+	b = le.AppendUint32(b, d.Yield)
+	b = le.AppendUint32(b, 0) // reserved
+	for _, w := range d.BackgroundCTAs {
+		b = le.AppendUint64(b, w)
 	}
 	for _, r := range d.Rows {
 		b = le.AppendUint32(b, uint32(r.Token))
@@ -303,6 +345,15 @@ func (d *Descriptor) decode(b []byte, nrows, nout int) error {
 	for i := range d.RankTokens {
 		d.RankTokens[i] = le.Uint32(b[p:])
 		p += 4
+	}
+	d.Yield = le.Uint32(b[p:])
+	if r := le.Uint32(b[p+4:]); r != 0 {
+		return formatErr("reserved word %#x, want 0", r)
+	}
+	p += 8
+	for i := range d.BackgroundCTAs {
+		d.BackgroundCTAs[i] = le.Uint64(b[p:])
+		p += 8
 	}
 	if nrows > 0 {
 		d.Rows = make([]Row, nrows)

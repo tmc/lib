@@ -6,8 +6,9 @@
 // per-row records ([Row]: token, position, KV slot and sequence) and the
 // indices of the rows that produce a token. The header carries the
 // membership epoch, step id, deadline, active-ranks mask, per-rank token
-// counts, graph key, abort word and the step's [Flags]. An executor driven
-// by descriptors reads no other per-step state.
+// counts, graph key, abort word, the background CTAs' yield word, each
+// CTA's [Role] and the step's [Flags]. An executor driven by descriptors
+// reads no other per-step state.
 //
 // The Abort constants are the one table of cause codes that abort words
 // carry, on the host, in the planner and in cudamega's persistent kernels.
@@ -26,7 +27,7 @@
 // tokens differ from the recorded ones.
 //
 // The layout is provisional. Lane 69 (the rack control plane) owns it and
-// may amend it before it is frozen; until then [Version] is 1 and readers
-// refuse every other version. The package has no cgo and no CUDA
+// may amend it before it is frozen; until then readers refuse every
+// version but [Version]. Version 2 added the yield word and CTA roles. The package has no cgo and no CUDA
 // dependency, so host code and cudahostemu can import it.
 package stepdesc
