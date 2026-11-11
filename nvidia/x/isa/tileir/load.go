@@ -67,6 +67,10 @@ const jitLogSize = 16 << 10
 // driver, if it is not. The
 // driver given a module cut short reads the memory after it, and its
 // answer depends on what is there.
+//
+// Load returns a [*DriverJITError] only if the driver also fails [Probe]:
+// a driver that compiles Tile IR answers some modules it rejects as one
+// that does not would.
 func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
 	if dev == nil {
 		return nil, errors.New("tileiras: nil device")
@@ -76,10 +80,12 @@ func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
 
 // A jitDriver is the part of the CUDA driver Load uses; tests replace it.
 // load loads image, writing the driver's NUL-terminated info and error
-// logs into info and elog.
+// logs into info and elog; unload unloads what it returned. Both run with
+// the device's context current.
 type jitDriver interface {
 	version() (int, error)
 	load(image, info, elog []byte) (driver.Module, error)
+	unload(driver.Module) error
 }
 
 type cudaJIT struct{}
@@ -95,6 +101,8 @@ func (cudaJIT) load(image, info, elog []byte) (driver.Module, error) {
 	runtime.KeepAlive(image)
 	return mod, err
 }
+
+func (cudaJIT) unload(mod driver.Module) error { return mod.Close() }
 
 func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*Loaded, error) {
 	if err := checkFrame(bytecode); err != nil {
@@ -114,10 +122,20 @@ func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*
 	if err == nil {
 		return res, nil
 	}
-	if cannotJIT(err, res.ErrorLog) {
+	if !cannotJIT(err, res.ErrorLog) {
+		return res, fmt.Errorf("tileiras: load (driver version %d): %w: %s", res.DriverVersion, err, strings.TrimSpace(res.ErrorLog))
+	}
+	// The driver says it has no Tile IR compiler. Believe it only if it
+	// cannot compile the probe module either.
+	perr := probe(d, withContext)
+	var je *DriverJITError
+	switch {
+	case perr == nil:
+		return res, fmt.Errorf("tileiras: load (driver version %d): driver compiles Tile IR but not this module: %w: %s", res.DriverVersion, err, strings.TrimSpace(res.ErrorLog))
+	case errors.As(perr, &je):
 		return res, &DriverJITError{DriverVersion: res.DriverVersion, ErrorLog: res.ErrorLog, Err: err}
 	}
-	return res, fmt.Errorf("tileiras: load (driver version %d): %w: %s", res.DriverVersion, err, strings.TrimSpace(res.ErrorLog))
+	return res, fmt.Errorf("tileiras: load (driver version %d): %w: %s (and %v)", res.DriverVersion, err, strings.TrimSpace(res.ErrorLog), perr)
 }
 
 // cannotJIT reports whether err and the driver's error log say that the
@@ -126,6 +144,12 @@ func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*
 // fails to load the compiler, or it does not recognize bytecode as a
 // module format at all (CUDA_ERROR_INVALID_IMAGE with a log ending
 // "Binary format for key=... is not recognized"; seen with 580.173.02).
+//
+// What it says is true of the module only if the module is good. The
+// cuda-compat 13.5 driver, which has a compiler, answers
+// CUDA_ERROR_JIT_COMPILER_NOT_FOUND with the log "Can't JIT TileIR
+// without libtileiras" for a module with a section it does not know or
+// with a bytecode version it does not read, such as 13.9.
 func cannotJIT(err error, errorLog string) bool {
 	if errors.Is(err, driver.ErrJitCompilerNotFound) || strings.Contains(errorLog, "Failed to load TileIR compiler") {
 		return true
