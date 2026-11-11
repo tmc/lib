@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -34,33 +35,48 @@ func TestServeAttentionFit(t *testing.T) {
 		name                   string
 		group, headDim, maxSeq int
 		optin                  int
-		want                   int
+		want                   int // threads
+		tile128, tileWant      int // tiles at 128 threads and at want
 	}{
-		{"GB10/G8/HD128/2048", 8, 128, 2048, optinGB10, 224},
-		{"H100/G8/HD128/2048", 8, 128, 2048, optinH100, 256},
-		{"B200/G8/HD128/2048", 8, 128, 2048, optinB200, 256},
-		{"GB10/G4/HD64/2048", 4, 64, 2048, optinGB10, 256},
-		// 4256 + 32*(2779+256) = 101376 exactly.
-		{"GB10/G8/HD128/2779", 8, 128, 2779, optinGB10, 64},
-		{"GB10/G8/HD128/2780", 8, 128, 2780, optinGB10, 0},
-		// 4256 + 32*(6000+1024) = 229024.
-		{"H100/G8/HD128/6000", 8, 128, 6000, optinH100, 256},
-		// 4256 + 32*(6200+896) = 231328; 256 threads needs 235424.
-		{"H100/G8/HD128/6200", 8, 128, 6200, optinH100, 224},
-		{"B200/G8/HD128/7000", 8, 128, 7000, optinB200, 0},
+		{"GB10/G8/HD128/2048", 8, 128, 2048, optinGB10, 256, 2048, 1984},
+		{"H100/G8/HD128/2048", 8, 128, 2048, optinH100, 256, 2048, 2048},
+		{"B200/G8/HD128/2048", 8, 128, 2048, optinB200, 256, 2048, 2048},
+		{"GB10/G4/HD64/2048", 4, 64, 2048, optinGB10, 256, 2048, 2048},
+		// (101376-4256)/32 = 3035 floats per head: 3035-512 positions
+		// at 128 threads, 3035-1024 at 256, rounded down to 32.
+		{"GB10/G8/HD128/2779", 8, 128, 2779, optinGB10, 256, 2496, 1984},
+		{"GB10/G8/HD128/32768", 8, 128, 32768, optinGB10, 256, 2496, 1984},
+		{"GB10/G8/HD128/1000000", 8, 128, 1000000, optinGB10, 256, 2496, 1984},
+		// (232448-4256)/32 = 7131 floats per head.
+		{"H100/G8/HD128/7000", 8, 128, 7000, optinH100, 256, 6592, 6080},
+		{"B200/G8/HD128/131072", 8, 128, 131072, optinB200, 256, 6592, 6080},
+		// 1055 floats per head: 31 positions at 256 threads, fewer than
+		// 32, so 224 threads with 159 positions, rounded down to 128.
+		{"small/G8/HD128", 8, 128, 2048, serveAttentionStatic + 32*1055, 224, 512, 128},
+		// 287 floats per head: 31 positions even at 64 threads.
+		{"none/G8/HD128", 8, 128, 2048, serveAttentionStatic + 32*287, 0, 0, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := serveAttentionFit(tt.group, tt.headDim, tt.maxSeq, serveAttentionStatic, tt.optin)
+			budget := tt.optin - serveAttentionStatic
+			got := serveAttentionFit(tt.group, tt.headDim, tt.maxSeq, budget)
 			if got != tt.want {
-				t.Fatalf("serveAttentionFit(%d, %d, %d, %d, %d) = %d, want %d",
-					tt.group, tt.headDim, tt.maxSeq, serveAttentionStatic, tt.optin, got, tt.want)
+				t.Fatalf("serveAttentionFit(%d, %d, %d, %d) = %d, want %d", tt.group, tt.headDim, tt.maxSeq, budget, got, tt.want)
 			}
 			if got == 0 {
 				return
 			}
-			if total := serveAttentionStatic + serveAttentionShared(tt.group, tt.headDim, tt.maxSeq, got); total > tt.optin {
-				t.Errorf("%d threads needs %d bytes, above %d", got, total, tt.optin)
+			for _, c := range []struct{ threads, want int }{{128, tt.tile128}, {got, tt.tileWant}} {
+				tile := serveAttentionTile(tt.group, tt.headDim, tt.maxSeq, c.threads, budget)
+				if tile != c.want {
+					t.Errorf("serveAttentionTile(%d, %d, %d, %d, %d) = %d, want %d", tt.group, tt.headDim, tt.maxSeq, c.threads, budget, tile, c.want)
+				}
+				if tile < tt.maxSeq && tile%32 != 0 {
+					t.Errorf("%d threads: tile %d of %d positions is not a multiple of 32", c.threads, tile, tt.maxSeq)
+				}
+				if total := serveAttentionStatic + serveAttentionShared(tt.group, tt.headDim, tile, c.threads); total > tt.optin {
+					t.Errorf("%d threads, tile %d: %d bytes, above %d", c.threads, tile, total, tt.optin)
+				}
 			}
 		})
 	}
@@ -88,10 +104,11 @@ func TestAttentionThreads(t *testing.T) {
 	}
 }
 
-// TestNativeServeAttentionFit loads a one-layer checkpoint with a group of
-// 8, head dimension 128 and 2048 positions, the shape whose 256-thread
-// launch does not fit GB10, and checks ServeAttention at each thread count
-// the step can choose against a float64 reference.
+// TestNativeServeAttentionFit loads one-layer checkpoints with a group of
+// 8 and head dimension 128 at 2048 positions, whose 256-thread launch
+// takes two tiles on GB10, and at 8192, which no untiled launch fits on
+// GB10, and checks ServeAttention at each thread count the step can
+// choose against a float64 reference.
 func TestNativeServeAttentionFit(t *testing.T) {
 	if os.Getenv("MK_NATIVE_TEST") != "1" {
 		t.Skip("native qualification pending: MK_NATIVE_TEST=1 required")
@@ -99,10 +116,25 @@ func TestNativeServeAttentionFit(t *testing.T) {
 	if err := requireMKNativeLock(os.Getenv, "MK_NATIVE_TEST"); err != nil {
 		t.Fatalf("native gate enabled but %v: run under gpu-lock", err)
 	}
-	const (
-		qHeads, kvHeads, hd = 8, 1, 128
-		maxSeq              = 2048
-	)
+	if major, minor, err := nvrtc.Version(); err == nil {
+		t.Logf("NVRTC %d.%d (NVRTC_LIB_PATH=%q)", major, minor, os.Getenv("NVRTC_LIB_PATH"))
+	}
+	for _, maxSeq := range []int{2048, 8192} {
+		t.Run(fmt.Sprint(maxSeq), func(t *testing.T) {
+			testNativeServeAttention(t, maxSeq, []int{0, 224, serveAttentionMaxThreads})
+		})
+	}
+	if maps, err := os.ReadFile("/proc/self/maps"); err == nil {
+		for line := range strings.Lines(string(maps)) {
+			if strings.Contains(line, "libnvrtc.so") && strings.Contains(line, "r-xp") {
+				t.Logf("mapped: %s", strings.TrimSpace(line[strings.LastIndex(line, " "):]))
+			}
+		}
+	}
+}
+
+func testNativeServeAttention(t *testing.T, maxSeq int, plans []int) {
+	const qHeads, kvHeads, hd = 8, 1, 128
 	dir := t.TempDir()
 	writeAttentionCheckpoint(t, dir, qHeads, kvHeads, hd, maxSeq)
 	s, err := NewCheckpointServeStep(dir, 1, maxSeq)
@@ -122,17 +154,7 @@ func TestNativeServeAttentionFit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("device opt-in %d bytes per block, ServeAttention static %d bytes, fit %d threads", optin, static, s.k.attnMaxThreads)
-	if major, minor, err := nvrtc.Version(); err == nil {
-		t.Logf("NVRTC %d.%d (NVRTC_LIB_PATH=%q)", major, minor, os.Getenv("NVRTC_LIB_PATH"))
-	}
-	if maps, err := os.ReadFile("/proc/self/maps"); err == nil {
-		for line := range strings.Lines(string(maps)) {
-			if strings.Contains(line, "libnvrtc.so") && strings.Contains(line, "r-xp") {
-				t.Logf("mapped: %s", strings.TrimSpace(line[strings.LastIndex(line, " "):]))
-			}
-		}
-	}
+	t.Logf("device opt-in %d bytes per block, ServeAttention static %d bytes, opted in to %d, fit %d threads", optin, static, s.k.attnBudget, s.k.attnMaxThreads)
 
 	// A step through the whole serve path at the default block.
 	rows := []serveRow{{token: 1, slot: 0, pos: 0}, {token: 2, slot: 0, pos: 1}, {token: 3, slot: 0, pos: 2}}
@@ -140,22 +162,10 @@ func TestNativeServeAttentionFit(t *testing.T) {
 		t.Fatalf("RunStep: %v", err)
 	}
 
-	// Two rows: all 2048 positions, and 1000.
-	pos := []int32{maxSeq - 1, 999}
-	qkvDim := (qHeads + 2*kvHeads) * hd
-	kvDim := kvHeads * hd
-	rng := rand.New(rand.NewPCG(1, 2))
-	uniform := func() float32 { return bf16Exact(2*rng.Float32() - 1) }
-	q := make([]float32, len(pos)*qkvDim)
-	for i := range q {
-		q[i] = uniform()
-	}
-	kc := make([]uint16, maxSeq*kvDim)
-	vc := make([]uint16, maxSeq*kvDim)
-	for i := range kc {
-		kc[i] = bf16Bits(uniform())
-		vc[i] = bf16Bits(uniform())
-	}
+	// Two rows: all positions, and 1000.
+	tt := attentionCase{qHeads: qHeads, kvHeads: kvHeads, hd: hd, maxSeq: maxSeq, pos: []int32{int32(maxSeq) - 1, 999}}
+	q, kc, vc := attentionInputs(tt, 1)
+	pos := tt.pos
 	scale := float32(1 / math.Sqrt(hd))
 	want := attentionReference(q, kc, vc, pos, qHeads, kvHeads, hd, scale)
 	// The control: the reference one position short must fail the
@@ -178,9 +188,10 @@ func TestNativeServeAttentionFit(t *testing.T) {
 	}
 	defer posDev.Free()
 
-	for _, plan := range []int{0, serveAttentionMaxThreads} {
+	for _, plan := range plans {
 		s.attnThreads = plan
 		threads := s.attentionThreads()
+		tile := s.attentionTile(threads)
 		shared := s.attentionSharedForThreads(threads)
 		got := make([]uint16, len(pos)*qHeads*hd)
 		err := s.dev.WithContext(func() error {
@@ -204,7 +215,7 @@ func TestNativeServeAttentionFit(t *testing.T) {
 			}
 			if err := cudalaunch.OwnedKernel(s.k.Attention).On(s.stream).
 				Grid(kvHeads, uint32(len(pos)), 1).Block(uint32(threads), 1, 1).SharedMem(shared).
-				Launch(s.qkv, s.kCache, s.vCache, slots, posDev, s.attn, int32(qHeads), int32(kvHeads), int32(hd), int32(maxSeq), int32(0), int32(1), scale); err != nil {
+				Launch(s.qkv, s.kCache, s.vCache, slots, posDev, s.attn, int32(qHeads), int32(kvHeads), int32(hd), int32(maxSeq), int32(tile), int32(0), int32(1), scale); err != nil {
 				return err
 			}
 			if err := s.stream.Synchronize(context.Background()); err != nil {
@@ -220,8 +231,8 @@ func TestNativeServeAttentionFit(t *testing.T) {
 			gotF[i] = float64(math.Float32frombits(uint32(b) << 16))
 		}
 		d, bad := compareBF16(want, gotF)
-		t.Logf("plan %d: %d threads, %d bytes dynamic + %d static = %d of %d; max abs error %.3g, %d of %d outputs out of bounds",
-			plan, threads, shared, static, int(shared)+static, optin, d, bad, len(want))
+		t.Logf("plan %d: %d threads, tile %d (%d tiles), %d bytes dynamic + %d static = %d of %d; max abs error %.3g, %d of %d outputs out of bounds",
+			plan, threads, tile, (maxSeq+tile-1)/tile, shared, static, int(shared)+static, optin, d, bad, len(want))
 		if int(shared)+static > optin {
 			t.Errorf("%d threads: %d bytes shared memory, above %d", threads, int(shared)+static, optin)
 		}

@@ -130,17 +130,20 @@ extern "C" __global__ void ServeRoPEStore(float* __restrict__ qkv, const float* 
 // heads attend positions 0..pos[r] of its slot. One block handles one row
 // and one key/value head, and the group of query heads that share it.
 //
-// Phase one scores each position against every query head of the group,
-// one position per thread; phase two exponentiates and sums; phase three
-// accumulates the values.
+// The block takes the positions tile at a time, so its shared memory does
+// not grow with the sequence. For each tile, phase one scores each position
+// against every query head of the group, one position per thread; phase
+// two exponentiates against the running maximum and sums; phase three
+// accumulates the values. When a tile raises the running maximum, the sums
+// and accumulators so far are first scaled by exp(old - new).
 //
 // Grid: (kv_heads, rows). Block: a multiple of 32.
-// Dynamic shared memory: group*(max_seq + head_dim*blockDim/32) floats.
+// Dynamic shared memory: group*(tile + head_dim*blockDim/32) floats.
 // group is at most 8 and head_dim at most 128, a multiple of 8.
 extern "C" __global__ void ServeAttention(const float* __restrict__ qkv,
     const bf16* __restrict__ k_cache, const bf16* __restrict__ v_cache,
     const int* __restrict__ slots, const int* __restrict__ pos, bf16* __restrict__ out,
-    int q_heads, int kv_heads, int head_dim, int max_seq, int layer, int layers, float scale) {
+    int q_heads, int kv_heads, int head_dim, int max_seq, int tile, int layer, int layers, float scale) {
     extern __shared__ float scores[];
     __shared__ float red[WARP];
     __shared__ float qs[8 * 128];
@@ -154,77 +157,120 @@ extern "C" __global__ void ServeAttention(const float* __restrict__ qkv,
     long long base = ((long long)slot * layers + layer) * max_seq * kv_dim + kh * head_dim;
     const bf16* kb = k_cache + base;
     const bf16* vb = v_cache + base;
-
-    float local_max = -3.402823466e+38f;
-    for (int p = threadIdx.x; p < n; p += blockDim.x) {
-        const uint4* k4 = reinterpret_cast<const uint4*>(kb + (long long)p * kv_dim);
-        float acc[8];
-        #pragma unroll
-        for (int g = 0; g < 8; g++) acc[g] = 0.0f;
-        for (int c = 0; c < head_dim / 8; c++) {
-            uint4 u = k4[c];
-            float k[8] = {
-                __uint_as_float(u.x << 16), __uint_as_float(u.x & 0xffff0000u),
-                __uint_as_float(u.y << 16), __uint_as_float(u.y & 0xffff0000u),
-                __uint_as_float(u.z << 16), __uint_as_float(u.z & 0xffff0000u),
-                __uint_as_float(u.w << 16), __uint_as_float(u.w & 0xffff0000u),
-            };
-            #pragma unroll
-            for (int g = 0; g < 8; g++) {
-                if (g < group) {
-                    const float* qg = qs + g * head_dim + c * 8;
-                    #pragma unroll
-                    for (int j = 0; j < 8; j++) acc[g] += qg[j] * k[j];
-                }
-            }
-        }
-        for (int g = 0; g < group; g++) {
-            scores[g * max_seq + p] = acc[g];
-            local_max = fmaxf(local_max, acc[g]);
-        }
-    }
-    // A shared maximum over the group is a valid softmax shift for each head.
-    float m = block_max(local_max, red);
-    float local_sum[8];
-    #pragma unroll
-    for (int g = 0; g < 8; g++) local_sum[g] = 0.0f;
-    for (int p = threadIdx.x; p < n; p += blockDim.x) {
-        for (int g = 0; g < group; g++) {
-            float e = __expf(scores[g * max_seq + p] - m);
-            scores[g * max_seq + p] = e;
-            local_sum[g] += e;
-        }
-    }
-    __shared__ float sums[8];
-    for (int g = 0; g < group; g++) {
-        float s = block_sum(local_sum[g], red);
-        if (threadIdx.x == 0) sums[g] = s;
-    }
-    __syncthreads();
-
-    // Warps split the positions; each lane accumulates two dimensions of
-    // every query head in the group, so V is read once per block.
     int lane = threadIdx.x % WARP, wid = threadIdx.x / WARP, nw = blockDim.x / WARP;
-    float* part = scores + group * max_seq;
-    for (int d = lane * 2; d < head_dim; d += WARP * 2) {
-        float a0[8], a1[8];
-        #pragma unroll
-        for (int g = 0; g < 8; g++) a0[g] = a1[g] = 0.0f;
-        for (int p = wid; p < n; p += nw) {
-            unsigned u = *reinterpret_cast<const unsigned*>(vb + (long long)p * kv_dim + d);
-            float v0 = __uint_as_float(u << 16), v1 = __uint_as_float(u & 0xffff0000u);
+
+    // m is the running maximum. A maximum shared over the group is a valid
+    // softmax shift for each head.
+    float m = -3.402823466e+38f;
+    float local_sum[8];
+    // Warps split the positions; each lane accumulates dimensions lane*2,
+    // lane*2+1, and the same 64 further on, of every query head in the
+    // group, so V is read once per block.
+    float a0[2][8], a1[2][8];
+    #pragma unroll
+    for (int g = 0; g < 8; g++) {
+        local_sum[g] = 0.0f;
+        a0[0][g] = a1[0][g] = a0[1][g] = a1[1][g] = 0.0f;
+    }
+    for (int t0 = 0; t0 < n; t0 += tile) {
+        int tn = min(tile, n - t0);
+        float local_max = -3.402823466e+38f;
+        for (int i = threadIdx.x; i < tn; i += blockDim.x) {
+            const uint4* k4 = reinterpret_cast<const uint4*>(kb + (long long)(t0 + i) * kv_dim);
+            float acc[8];
+            #pragma unroll
+            for (int g = 0; g < 8; g++) acc[g] = 0.0f;
+            for (int c = 0; c < head_dim / 8; c++) {
+                uint4 u = k4[c];
+                float k[8] = {
+                    __uint_as_float(u.x << 16), __uint_as_float(u.x & 0xffff0000u),
+                    __uint_as_float(u.y << 16), __uint_as_float(u.y & 0xffff0000u),
+                    __uint_as_float(u.z << 16), __uint_as_float(u.z & 0xffff0000u),
+                    __uint_as_float(u.w << 16), __uint_as_float(u.w & 0xffff0000u),
+                };
+                #pragma unroll
+                for (int g = 0; g < 8; g++) {
+                    if (g < group) {
+                        const float* qg = qs + g * head_dim + c * 8;
+                        #pragma unroll
+                        for (int j = 0; j < 8; j++) acc[g] += qg[j] * k[j];
+                    }
+                }
+            }
             #pragma unroll
             for (int g = 0; g < 8; g++) {
                 if (g < group) {
-                    float w = scores[g * max_seq + p];
-                    a0[g] += w * v0;
-                    a1[g] += w * v1;
+                    scores[g * tile + i] = acc[g];
+                    local_max = fmaxf(local_max, acc[g]);
                 }
             }
         }
-        for (int g = 0; g < group; g++) {
-            part[(wid * group + g) * head_dim + d] = a0[g];
-            part[(wid * group + g) * head_dim + d + 1] = a1[g];
+        float tm = block_max(local_max, red);
+        float mt = fmaxf(m, tm);
+        float alpha = __expf(m - mt);
+        m = mt;
+        #pragma unroll
+        for (int g = 0; g < 8; g++) {
+            local_sum[g] *= alpha;
+            a0[0][g] *= alpha;
+            a1[0][g] *= alpha;
+            a0[1][g] *= alpha;
+            a1[1][g] *= alpha;
+        }
+        for (int i = threadIdx.x; i < tn; i += blockDim.x) {
+            #pragma unroll
+            for (int g = 0; g < 8; g++) {
+                if (g < group) {
+                    float e = __expf(scores[g * tile + i] - m);
+                    scores[g * tile + i] = e;
+                    local_sum[g] += e;
+                }
+            }
+        }
+        __syncthreads();
+        for (int i = wid; i < tn; i += nw) {
+            const bf16* vp = vb + (long long)(t0 + i) * kv_dim;
+            #pragma unroll
+            for (int c = 0; c < 2; c++) {
+                int d = lane * 2 + c * WARP * 2;
+                if (d < head_dim) {
+                    unsigned u = *reinterpret_cast<const unsigned*>(vp + d);
+                    float v0 = __uint_as_float(u << 16), v1 = __uint_as_float(u & 0xffff0000u);
+                    #pragma unroll
+                    for (int g = 0; g < 8; g++) {
+                        if (g < group) {
+                            float w = scores[g * tile + i];
+                            a0[c][g] += w * v0;
+                            a1[c][g] += w * v1;
+                        }
+                    }
+                }
+            }
+        }
+        // The next tile overwrites the scores.
+        __syncthreads();
+    }
+
+    __shared__ float sums[8];
+    #pragma unroll
+    for (int g = 0; g < 8; g++) {
+        if (g < group) {
+            float s = block_sum(local_sum[g], red);
+            if (threadIdx.x == 0) sums[g] = s;
+        }
+    }
+    float* part = scores + group * tile;
+    #pragma unroll
+    for (int c = 0; c < 2; c++) {
+        int d = lane * 2 + c * WARP * 2;
+        if (d < head_dim) {
+            #pragma unroll
+            for (int g = 0; g < 8; g++) {
+                if (g < group) {
+                    part[(wid * group + g) * head_dim + d] = a0[c][g];
+                    part[(wid * group + g) * head_dim + d + 1] = a1[c][g];
+                }
+            }
         }
     }
     __syncthreads();

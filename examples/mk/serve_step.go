@@ -51,8 +51,10 @@ type serveStepKernels struct {
 	L2Prefetch *cuda.Kernel `cuda:"ServeL2Prefetch"`
 
 	// attnMaxThreads is the most threads Attention fits at the step's
-	// shape on its device, as fitAttention chose.
+	// shape on its device, and attnBudget the dynamic shared memory, in
+	// bytes, it is opted in to, as fitAttention chose them.
 	attnMaxThreads int
+	attnBudget     int
 }
 
 type graphBucketKey struct {
@@ -646,7 +648,7 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 		return nil, fmt.Errorf("checkpoint serve step plans: %w", err)
 	}
 
-	if s.k.attnMaxThreads, err = s.fitAttention(s.k.Attention); err != nil {
+	if s.k.attnMaxThreads, s.k.attnBudget, err = s.fitAttention(s.k.Attention); err != nil {
 		return nil, fmt.Errorf("checkpoint serve step: %w", err)
 	}
 	s.championK = s.k
@@ -770,59 +772,77 @@ func validAttentionThreads(t int) bool {
 	return t >= serveAttentionMinThreads && t <= serveAttentionMaxThreads && t%32 == 0
 }
 
+// attentionTile returns how many positions ServeAttention scores at a
+// time with threads per block: as many as fit the opt-in fitAttention made.
+func (s *CheckpointServeStep) attentionTile(threads int) int {
+	group := s.topo.NumAttentionHeads / s.topo.NumKeyValueHeads
+	return serveAttentionTile(group, s.topo.HeadDim, s.maxSeqLen, threads, s.k.attnBudget)
+}
+
 func (s *CheckpointServeStep) attentionSharedForThreads(threads int) uint32 {
 	group := s.topo.NumAttentionHeads / s.topo.NumKeyValueHeads
-	return uint32(serveAttentionShared(group, s.topo.HeadDim, s.maxSeqLen, threads))
+	return uint32(serveAttentionShared(group, s.topo.HeadDim, s.attentionTile(threads), threads))
 }
 
 // serveAttentionShared returns the dynamic shared memory, in bytes, that
-// ServeAttention needs with threads per block: group*(maxSeq +
-// headDim*threads/32) floats (serve_step.cu).
-func serveAttentionShared(group, headDim, maxSeq, threads int) int {
-	return 4 * group * (maxSeq + headDim*threads/32)
+// ServeAttention needs with threads per block and tile positions at a
+// time: group*(tile + headDim*threads/32) floats (serve_step.cu).
+func serveAttentionShared(group, headDim, tile, threads int) int {
+	return 4 * group * (tile + headDim*threads/32)
+}
+
+// serveAttentionTile returns how many positions ServeAttention scores at
+// a time with threads per block and budget bytes of dynamic shared
+// memory: all maxSeq if they fit, else the most that fit, a multiple of
+// 32. It returns 0 if fewer than 32 fit.
+func serveAttentionTile(group, headDim, maxSeq, threads, budget int) int {
+	n := budget/(4*group) - headDim*threads/32
+	if n >= maxSeq {
+		return maxSeq
+	}
+	if n < 32 {
+		return 0
+	}
+	return n &^ 31
 }
 
 // serveAttentionFit returns the most threads per block, a multiple of 32
 // from serveAttentionMinThreads to serveAttentionMaxThreads, at which
-// ServeAttention's static plus dynamic shared memory fits optin bytes,
-// the device's opt-in limit per block. It returns 0 if none fits.
-func serveAttentionFit(group, headDim, maxSeq, static, optin int) int {
+// ServeAttention fits a tile of positions in budget bytes of dynamic
+// shared memory. It returns 0 if none does.
+func serveAttentionFit(group, headDim, maxSeq, budget int) int {
 	for t := serveAttentionMaxThreads; t >= serveAttentionMinThreads; t -= 32 {
-		if static+serveAttentionShared(group, headDim, maxSeq, t) <= optin {
+		if serveAttentionTile(group, headDim, maxSeq, t, budget) > 0 {
 			return t
 		}
 	}
 	return 0
 }
 
-// fitAttention opts fn, a ServeAttention kernel, in to the dynamic shared
-// memory it needs at the most threads that fit the device, and returns
-// that thread count. It returns an error if no thread count fits.
-func (s *CheckpointServeStep) fitAttention(fn *cuda.Kernel) (int, error) {
+// fitAttention opts fn, a ServeAttention kernel, in to all the dynamic
+// shared memory the device allows beside its static shared memory, and
+// returns the most threads at which a tile of positions fits it and the
+// bytes opted in to. It returns an error if no thread count fits.
+func (s *CheckpointServeStep) fitAttention(fn *cuda.Kernel) (threads, budget int, err error) {
 	static, err := fn.Attribute(driver.FuncAttributeSharedSizeBytes)
 	if err != nil {
-		return 0, fmt.Errorf("attention static shared memory: %w", err)
+		return 0, 0, fmt.Errorf("attention static shared memory: %w", err)
 	}
 	optin, err := s.dev.Attribute(driver.DevAttrMaxSharedMemoryPerBlockOptin)
 	if err != nil {
-		return 0, fmt.Errorf("device opt-in shared memory: %w", err)
+		return 0, 0, fmt.Errorf("device opt-in shared memory: %w", err)
 	}
 	group := s.topo.NumAttentionHeads / s.topo.NumKeyValueHeads
-	threads := serveAttentionFit(group, s.topo.HeadDim, s.maxSeqLen, static, optin)
+	budget = optin - static
+	threads = serveAttentionFit(group, s.topo.HeadDim, s.maxSeqLen, budget)
 	if threads == 0 {
-		need := static + serveAttentionShared(group, s.topo.HeadDim, s.maxSeqLen, serveAttentionMinThreads)
-		return 0, fmt.Errorf("attention with group %d, head dim %d and %d positions needs %d bytes shared memory at %d threads, above the device's %d-byte limit per block",
-			group, s.topo.HeadDim, s.maxSeqLen, need, serveAttentionMinThreads, optin)
+		return 0, 0, fmt.Errorf("attention with group %d and head dim %d fits no 32-position tile at %d threads in %d bytes shared memory, the device's %d-byte limit per block less %d static",
+			group, s.topo.HeadDim, serveAttentionMinThreads, budget, optin, static)
 	}
-	shared := int(s.attentionSharedForThreads(threads))
-	if err := fn.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, shared); err != nil {
-		return 0, fmt.Errorf("attention shared memory %d bytes at %d threads: %w", shared, threads, err)
+	if err := fn.SetAttribute(driver.FuncAttributeMaxDynamicSharedSizeBytes, budget); err != nil {
+		return 0, 0, fmt.Errorf("attention shared memory %d bytes: %w", budget, err)
 	}
-	return threads, nil
-}
-
-func (s *CheckpointServeStep) attentionShared() uint32 {
-	return s.attentionSharedForThreads(s.attentionThreads())
+	return threads, budget, nil
 }
 
 // Topology returns the checkpoint topology.
@@ -1018,6 +1038,7 @@ func (s *CheckpointServeStep) launchGraphBody(m, mo int) error {
 	scale := float32(1 / math.Sqrt(float64(hd)))
 	var noRows cudamem.Slice[int32]
 	attnThreads := uint32(s.attentionThreads())
+	attnTile := int32(s.attentionTile(int(attnThreads)))
 	attnShared := s.attentionSharedForThreads(int(attnThreads))
 
 	if s.l2PrefetchBytes > 0 && s.k.L2Prefetch != nil && len(s.layers) > 0 {
@@ -1063,7 +1084,7 @@ func (s *CheckpointServeStep) launchGraphBody(m, mo int) error {
 			return err
 		}
 		if err := k(s.k.Attention).Grid(uint32(kvH), uint32(m), 1).Block(attnThreads, 1, 1).SharedMem(attnShared).
-			Launch(s.qkv, s.kCache, s.vCache, slots, pos, s.attn, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale); err != nil {
+			Launch(s.qkv, s.kCache, s.vCache, slots, pos, s.attn, int32(qH), int32(kvH), int32(hd), maxSeq, attnTile, int32(i), layers, scale); err != nil {
 			return err
 		}
 		if err := s.gemm(s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr()); err != nil {
@@ -1469,8 +1490,9 @@ func (s *CheckpointServeStep) launchLayersProfiled(
 			return stepErr
 		}
 		if !runOp("attn", func() error {
-			return k(s.k.Attention).Grid(uint32(kvH), uint32(m), 1).Block(uint32(s.attentionThreads()), 1, 1).SharedMem(s.attentionShared()).
-				Launch(s.qkv, s.kCache, s.vCache, slots, pos, s.attn, int32(qH), int32(kvH), int32(hd), maxSeq, int32(i), layers, scale)
+			threads := s.attentionThreads()
+			return k(s.k.Attention).Grid(uint32(kvH), uint32(m), 1).Block(uint32(threads), 1, 1).SharedMem(s.attentionSharedForThreads(threads)).
+				Launch(s.qkv, s.kCache, s.vCache, slots, pos, s.attn, int32(qH), int32(kvH), int32(hd), maxSeq, int32(s.attentionTile(threads)), int32(i), layers, scale)
 		}) {
 			return stepErr
 		}
@@ -1894,7 +1916,7 @@ func (e *BatchEngine) LoadCandidate(cubin []byte, symbol string) error {
 				err = errors.Join(err, mod.Close())
 				return fmt.Errorf("bind candidate module kernels: %w", err)
 			}
-			if nextK.attnMaxThreads, err = step.fitAttention(nextK.Attention); err != nil {
+			if nextK.attnMaxThreads, nextK.attnBudget, err = step.fitAttention(nextK.Attention); err != nil {
 				err = errors.Join(err, mod.Close())
 				return fmt.Errorf("candidate: %w", err)
 			}
@@ -1929,12 +1951,12 @@ func (e *BatchEngine) LoadCandidate(cubin []byte, symbol string) error {
 		case "ServeRoPEStore":
 			step.k.RoPEStore = fn
 		case "ServeAttention":
-			threads, fitErr := step.fitAttention(fn)
+			threads, budget, fitErr := step.fitAttention(fn)
 			if fitErr != nil {
 				return fmt.Errorf("candidate: %w", fitErr)
 			}
 			step.k.Attention = fn
-			step.k.attnMaxThreads = threads
+			step.k.attnMaxThreads, step.k.attnBudget = threads, budget
 		case "ServeSwiGLU":
 			step.k.SwiGLU = fn
 		case "ServeArgmax":
