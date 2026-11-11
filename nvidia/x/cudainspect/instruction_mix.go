@@ -44,7 +44,7 @@ var sassTensorShape = regexp.MustCompile(`^(?:[0-9]+|M[0-9]+N[0-9]+K[0-9]+)$`)
 var nonArithmeticMnemonics = map[string]bool{
 	// Memory loads, stores, constants, atomics, barriers, cache control.
 	"LD": true, "LDG": true, "LDGDEPBAR": true, "LDGSTS": true, "LDSM": true,
-	"LDS": true, "LDL": true, "LDC": true, "LDCU": true, "LDTM": true,
+	"LDS": true, "LDL": true, "LDC": true, "LDCU": true, "ULDC": true, "LDTM": true,
 	"ST": true, "STG": true, "STS": true, "STL": true, "STSM": true, "STTM": true,
 	"ATOM": true, "ATOMS": true, "ATOMG": true, "RED": true, "REDG": true, "REDS": true,
 	"CCTL": true, "CCTLL": true, "CCTLT": true, "MEMBAR": true, "ERRBAR": true,
@@ -54,7 +54,7 @@ var nonArithmeticMnemonics = map[string]bool{
 	"BRA": true, "BRX": true, "BRXU": true, "JMP": true, "JMX": true, "JMXU": true,
 	"CALL": true, "RET": true, "EXIT": true, "BREAK": true, "CONT": true,
 	"BSSY": true, "BSYNC": true, "WARPSYNC": true, "YIELD": true, "NANOSLEEP": true,
-	"BAR": true, "BPT": true, "ELECT": true, "ENDCOLLECTIVE": true, "RPCMOV": true,
+	"BAR": true, "BPT": true, "ELECT": true, "PREEXIT": true, "ENDCOLLECTIVE": true, "RPCMOV": true,
 	// Data movement, special registers, predicate and uniform manipulation, nop.
 	"NOP": true, "MOV": true, "UMOV": true, "MOVM": true, "PRMT": true, "UPRMT": true,
 	"SEL": true, "USEL": true, "SHFL": true, "VOTE": true, "UVOTE": true, "VOTEU": true,
