@@ -41,9 +41,18 @@ that are.
   be a disassembly of a target nothing in this repository can run.
 - date: 2026-11-11
 
+`PROVENANCE` records the SHA-256 of every `.cu`, `.ptx` and `.sass` here, and
+`TestArtifactsWereBuiltFromTheCommittedSource` fails when a `.cu` no longer
+hashes to the value its artifacts were built from. `-update-golden` rewrites
+the `.cu` but not `PROVENANCE`: after regenerating a `.cu`, rebuild its
+artifacts on the host above with the commands below, then record them with
+
+    go test -count=1 -run TestArtifactsWereBuiltFromTheCommittedSource ./x/cudamega/ -update-provenance
+
 The artifacts before 2026-11-11 were built from the sources of 0ddde7430 and
 stood unrebuilt after de5e5cb66 regenerated the `.cu`, which added the
-all-worker entry protocol and abort codes 5 and 6.
+all-worker entry protocol and abort codes 5 and 6. Nothing caught it; that
+is what `PROVENANCE` is for.
 
 Commands, per fixture and per PTX target:
 

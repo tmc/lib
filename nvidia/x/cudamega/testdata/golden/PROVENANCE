@@ -1,0 +1,30 @@
+# Content hashes of every file under testdata/golden.
+#
+# Written by:  go test ./x/cudamega/ -run TestArtifactsWereBuiltFromTheCommittedSource -update-provenance
+# Checked by:  TestArtifactsWereBuiltFromTheCommittedSource
+#
+# The .ptx and .sass here are compiled from the .cu by a toolchain that is not
+# present on most machines that run these tests, so the tests that assert on
+# them are reading bytes the run did not produce. These hashes are what ties
+# those bytes to the source beside them.
+#
+# Regenerating a .cu with -update-golden does NOT update this file. That is the
+# point: after changing a .cu you must rebuild its artifacts on the authorized
+# host (see README.md) and only then record the result here.
+#
+# sha256  filename
+097e32286757b526bf642cb1779624e79e9563943f05dabe4eb974c9252b09d0  cross-2cta.cu
+db726f6c9c2014c671efabe4940dd96c59ef8561caa4d50d5866bf430768a9fe  cross-2cta.sm_121a.ptx
+abc46d461946ef62fafdf699bcd1748b1a15c22a7262ad3223231cded5c3beb6  cross-2cta.sm_121a.sass
+b963db0b0a14cb8fe292efa929877d675a1722cbd0493cafed70fcdc66409ba5  cross-2cta.sm_80.ptx
+8a1ab997a82cc89b0011ea0e97d5b686a8920fb251a5da8c27ed445fdd13777f  cross-2cta.sm_90.ptx
+a9dea1231ca0a38d74e06e0ee696c92695948b8357ba4efe649906f32a0d5fea  cta-1cta.cu
+600f79bd985398650bdc290cab9983929c23c65086d1b5684bf98829d6c9a041  cta-1cta.sm_121a.ptx
+6dab095b9357b8d553415b3380a76f4553597e1c1d6bf810c192817e41b24321  cta-1cta.sm_121a.sass
+59ac6979305fe35ad73b35896430205378949ff313e40129c4ae405124c8065a  cta-1cta.sm_80.ptx
+df0efa1c56e417194a62162496550128aa49faf599625bbf874d3c0808e0e294  cta-1cta.sm_90.ptx
+f59c824d25047fa5defe36899ab636fe879b1ebbc4ad3d2a6a150667a76ff32b  device-2cta.cu
+15a596870f9397aadf7d0d7929ffb08d5385d8ba660fbb253f44b22e6f4153f4  device-2cta.sm_121a.ptx
+17e70e5e0a0006522d5dba06c692598e5ea1a8d6ab3aeccdf99b48126b9137af  device-2cta.sm_121a.sass
+ace50d41cd3966420293062bea7378b8059e244124f1ab3a2ea2919a2df5de31  device-2cta.sm_80.ptx
+f8e704043d156eb14133f7d36c2e253da0406bd18d1b1099821fc0ec99e7bef9  device-2cta.sm_90.ptx
