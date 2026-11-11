@@ -169,14 +169,14 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), exampleSmallUnits(), breakoutUnits(), qwenUnits())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits(), mkGenInventory(), exampleSmallUnits(), breakoutUnits(), qwenUnits())
 }
 
 // sites returns the kernel sites, by path under root.
 func sites(t *testing.T) map[string]site {
 	t.Helper()
 	all := make(map[string]site)
-	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, exampleSmallSites, breakoutSites} {
+	for _, m := range []map[string]site{llamaInferSites, cudalowerSites, egraphSites, cudaSites, otherSites, ds4Sites, mkSites, mkGenSites(), exampleSmallSites, breakoutSites} {
 		for path, s := range m {
 			if _, ok := all[path]; ok {
 				t.Errorf("site %s listed twice", path)
@@ -204,7 +204,6 @@ func kernelFile(name string) bool {
 // new gap is a visible edit here. An area with no gaps has no entry.
 var gapKernels = map[string]int{
 	"examples/llama-infer": 1,
-	"examples/mk":          7,
 	"nvidia/x/cmd":         3,
 	"nvidia/x/cudafuse":    4,
 	"nvidia/x/cudareduce":  1,
