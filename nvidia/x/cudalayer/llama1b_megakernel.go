@@ -170,10 +170,6 @@ func (c LlamaDecodeConfig) Validate() error {
 	if c.HeadDim <= 0 || c.HeadDim%2 != 0 || c.HeadDim > 128 {
 		return fmt.Errorf("%w: head_dim=%d must be even and in [2, 128]", ErrInvalidConfig, c.HeadDim)
 	}
-	if c.NumAttentionHeads*c.HeadDim != c.HiddenSize {
-		return fmt.Errorf("%w: q_heads*head_dim (%d*%d) != hidden_size (%d)",
-			ErrInvalidConfig, c.NumAttentionHeads, c.HeadDim, c.HiddenSize)
-	}
 	if c.VocabSize <= 0 || c.MaxSeqLen <= 0 {
 		return fmt.Errorf("%w: non-positive vocab_size=%d or max_seq_len=%d", ErrInvalidConfig, c.VocabSize, c.MaxSeqLen)
 	}

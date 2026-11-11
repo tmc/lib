@@ -131,9 +131,14 @@ func TestLlama32_1BRoofline(t *testing.T) {
 			c.HiddenSize = 24
 			return c.Validate()
 		}},
-		{"bad head dim", func() error {
+		{"odd head dim", func() error {
 			c := cfg
-			c.HeadDim = 32
+			c.HeadDim = 33
+			return c.Validate()
+		}},
+		{"head dim above 128", func() error {
+			c := cfg
+			c.HeadDim = 256
 			return c.Validate()
 		}},
 		{"bad kv heads", func() error {
