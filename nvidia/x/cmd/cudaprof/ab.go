@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaevidence"
 )
 
 // Ab runs a matched A/B: it captures a base and a target command back to
@@ -59,7 +60,7 @@ import (
 // target or control ran at an SM clock more than -clock-tolerance percent
 // or a temperature more than -temp-tolerance degrees away from the base.
 
-const abUsage = "usage: cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'compare flags'] [-clock-tolerance=pct] [-temp-tolerance=C] [-json] [-- capture flags...]"
+const abUsage = "usage: cudaprof ab -o dir -manifest file -base 'command' -target 'command' [-base-capture-flags 'flags'] [-target-capture-flags 'flags'] [-control] [-order base,target,control] [-quiet 'command'] [-compare 'compare flags'] [-clock-tolerance=pct] [-temp-tolerance=C] [-json] [-- capture flags...]"
 
 // The arms of an A/B.
 const (
@@ -82,15 +83,27 @@ type abOptions struct {
 	clockTolerance float64
 	tempTolerance  float64
 
-	// captureFlags are passed to every capture; compareArgs are compare's
-	// flags. Compare reads the limits each capture records, so capture's
-	// limit flags need no counterpart here.
+	// captureFlags are passed to every capture, and baseFlags and
+	// targetFlags after them to the base's (and the control's) and the
+	// target's alone; compareArgs are compare's flags. Compare reads the
+	// limits each capture records, so capture's limit flags need no
+	// counterpart here.
 	captureFlags []string
+	baseFlags    []string
+	targetFlags  []string
 	compareArgs  []string
 
 	// capture captures command to out, writing its output to log. It is a
 	// field so tests can run without a GPU.
 	capture func(flags []string, out, log string, command []string) error
+
+	// manifest binds the binaries to a source revision, self is this
+	// cudaprof, harness runs the preflight, and checkCapture checks each
+	// capture against the manifest's revision (captureHarnessCheck).
+	manifest     string
+	self         string
+	harness      harness
+	checkCapture func(cap *cudacapture.Capture, revision string) error
 }
 
 // runABCommand implements "cudaprof ab".
@@ -100,6 +113,11 @@ func runABCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	opts.capture = captureSelf
+	if opts.self, err = os.Executable(); err != nil {
+		return err
+	}
+	opts.harness = defaultHarness(opts.manifest)
+	opts.checkCapture = captureHarnessCheck
 	return runAB(opts, stdout, stderr)
 }
 
@@ -119,6 +137,9 @@ func parseABArgs(args []string, stdout io.Writer) (*abOptions, error) {
 	fs.Float64Var(&opts.clockTolerance, "clock-tolerance", 2, "warn when an SM clock differs from the base by more than `pct` percent")
 	fs.Float64Var(&opts.tempTolerance, "temp-tolerance", 5, "warn when a temperature differs from the base by more than `C` degrees")
 	fs.BoolVar(&opts.json, "json", false, "write the summary as JSON")
+	fs.StringVar(&opts.manifest, "manifest", "", "JSON `file` naming the source_revision and the sha256 of the agent, this cudaprof and both commands' binaries")
+	baseFlags := fs.String("base-capture-flags", "", "capture `flags` for the base and control captures alone, after the shared ones")
+	targetFlags := fs.String("target-capture-flags", "", "capture `flags` for the target capture alone, after the shared ones")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, abUsage)
@@ -128,7 +149,7 @@ func parseABArgs(args []string, stdout io.Writer) (*abOptions, error) {
 		}
 		return nil, fmt.Errorf("ab: %w\n%s", err, abUsage)
 	}
-	if opts.dir == "" || *base == "" || *target == "" {
+	if opts.dir == "" || opts.manifest == "" || *base == "" || *target == "" {
 		return nil, errors.New(abUsage)
 	}
 	var err error
@@ -145,7 +166,13 @@ func parseABArgs(args []string, stdout io.Writer) (*abOptions, error) {
 		return nil, errors.New("ab: negative tolerance")
 	}
 	opts.captureFlags = fs.Args()
-	for _, f := range opts.captureFlags {
+	if opts.baseFlags, err = splitWords(*baseFlags); err != nil {
+		return nil, fmt.Errorf("ab: -base-capture-flags: %w", err)
+	}
+	if opts.targetFlags, err = splitWords(*targetFlags); err != nil {
+		return nil, fmt.Errorf("ab: -target-capture-flags: %w", err)
+	}
+	for _, f := range slices.Concat(opts.captureFlags, opts.baseFlags, opts.targetFlags) {
 		name, _, _ := strings.Cut(f, "=")
 		switch name {
 		case "-o", "--":
@@ -184,33 +211,68 @@ func parseABArgs(args []string, stdout io.Writer) (*abOptions, error) {
 	return opts, nil
 }
 
+// flagsFor returns an arm's capture flags: the shared flags, then the
+// target's own for the target and the base's for the base and the control.
+func (opts *abOptions) flagsFor(arm string) []string {
+	if arm == armTarget {
+		return slices.Concat(opts.captureFlags, opts.targetFlags)
+	}
+	return slices.Concat(opts.captureFlags, opts.baseFlags)
+}
+
 // abReport is what an A/B run reports.
 type abReport struct {
 	Dir          string   `json:"dir"`
 	Order        []string `json:"order"`
 	CaptureFlags []string `json:"capture_flags"`
-	CompareFlags []string `json:"compare_flags"`
-	Runs         []*abRun `json:"runs"`
+	// ArmCaptureFlags is the base's and the target's own capture flags,
+	// which follow CaptureFlags in their captures; the control takes the
+	// base's.
+	ArmCaptureFlags map[string][]string `json:"arm_capture_flags,omitempty"`
+	CompareFlags    []string            `json:"compare_flags"`
+	Runs            []*abRun            `json:"runs"`
 
 	// Target is base to target; Control, base to control, is the noise
-	// floor Target is read against.
-	Target  *abDelta `json:"target"`
-	Control *abDelta `json:"control,omitempty"`
+	// floor Target is read against. Each is one run per arm.
+	Target   *abDelta `json:"target,omitempty"`
+	Control  *abDelta `json:"control,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 
-	// NoiseRatio is |Δwindow| of Target over |Δwindow| of Control, absent
-	// without a control or when the control's delta is zero.
-	NoiseRatio *float64 `json:"noise_ratio,omitempty"`
-	Warnings   []string `json:"warnings,omitempty"`
+	// Preflight binds the binaries to the manifest's source revision, and
+	// NativeKnobs is each command's agent knobs as capture exports them.
+	// Refused says why the preflight refused the A/B, which then ran
+	// nothing and has no verdict.
+	Preflight   *harnessPreflight                     `json:"preflight,omitempty"`
+	NativeKnobs map[string]map[string]nativeKnobValue `json:"native_knobs,omitempty"`
+	Refused     string                                `json:"refused,omitempty"`
+	Postflight  *harnessPostflight                    `json:"postflight,omitempty"`
+	// Diagnostic says an arm ran a diagnostic configuration, and
+	// DiagnosticArms names its switches; the verdict is then UNQUALIFIED
+	// at best.
+	Diagnostic     bool            `json:"diagnostic"`
+	DiagnosticArms diagnosticArms  `json:"diagnostic_arms,omitempty"`
+	Verdict        *harnessVerdict `json:"verdict,omitempty"`
 }
 
 // abRun is one capture of an A/B.
 type abRun struct {
-	Arm       string    `json:"arm"`
-	Command   []string  `json:"command"`
-	Capture   string    `json:"capture"`
-	Log       string    `json:"log"`
-	Started   time.Time `json:"started"`
-	WallNanos int64     `json:"wall_ns"`
+	Arm          string    `json:"arm"`
+	Command      []string  `json:"command"`
+	CaptureFlags []string  `json:"capture_flags"`
+	Capture      string    `json:"capture"`
+	Log          string    `json:"log"`
+	Started      time.Time `json:"started"`
+	WallNanos    int64     `json:"wall_ns"`
+
+	// Diagnostic names the diagnostic switches the capture's agent
+	// reports; see diagnosticArms.
+	Diagnostic []string `json:"diagnostic,omitempty"`
+
+	// Outcome is what became of the run, and Failure why it did not pass.
+	Outcome cudaevidence.Outcome `json:"outcome,omitempty"`
+	Failure string               `json:"failure,omitempty"`
+	// captured is set once the capture exists to be measured.
+	captured bool
 
 	WindowNanos int64          `json:"window_ns"`
 	BusyNanos   int64          `json:"busy_ns"`
@@ -265,11 +327,60 @@ func (c *abCUPTI) version() string {
 
 // abDelta is one comparison of an A/B: its identity terms and the files
 // holding the whole of it.
+//
+// Terms are single-run differences. Window is their window term as a
+// summary over runs: with one run per arm it is always UNMEASURED, and no
+// delta of an A/B is a result.
 type abDelta struct {
-	Name  string        `json:"name"`
-	Terms []GapIntDelta `json:"terms"`
-	Text  string        `json:"text"`
-	JSON  string        `json:"json"`
+	Name   string                 `json:"name"`
+	Terms  []GapIntDelta          `json:"terms"`
+	Window cudaevidence.Statistic `json:"window_ns"`
+	Text   string                 `json:"text"`
+	JSON   string                 `json:"json"`
+}
+
+// abPreflight runs the harness preflight over the agent, this cudaprof and
+// both commands' binaries, and builds each command's native knob receipt as
+// capture will export it, refusing inherited switches.
+func abPreflight(opts *abOptions, dir string) (harnessPreflight, map[string]map[string]nativeKnobValue, error) {
+	var files []harnessRole
+	knobs := make(map[string]map[string]nativeKnobValue)
+	var bad []string
+	for _, arm := range []string{armBase, armTarget} {
+		cmd := opts.base
+		if arm == armTarget {
+			cmd = opts.target
+		}
+		path, err := exec.LookPath(cmd[0])
+		if err != nil {
+			return harnessPreflight{}, nil, fmt.Errorf("preflight refused: %s: %w", arm, err)
+		}
+		capture, err := parseCaptureArgs(append(append(opts.flagsFor(arm), "-o", filepath.Join(dir, "preflight.pprof"), "--"), cmd...))
+		if err != nil {
+			return harnessPreflight{}, nil, fmt.Errorf("preflight refused: %s: %w", arm, err)
+		}
+		if arm == armBase {
+			if capture.Inject == "" {
+				return harnessPreflight{}, nil, errors.New("preflight refused: no injection library (--inject or CUDAPROF_INJECT)")
+			}
+			files = append(files, harnessRole{"agent", capture.Inject}, harnessRole{"cudaprof", opts.self})
+		} else if capture.Inject != files[0].path {
+			return harnessPreflight{}, nil, fmt.Errorf("preflight refused: the arms inject different agents, %s and %s", files[0].path, capture.Inject)
+		}
+		files = append(files, harnessRole{arm + "_binary", path})
+		knobs[arm] = nativeKnobReceipt(os.Environ(), captureEnvironment(capture, "preflight", dir), captureKnobSources(capture))
+		if err := refuseInheritedSwitches(knobs[arm]); err != nil {
+			bad = append(bad, fmt.Sprintf("%s: %v", arm, err))
+		}
+	}
+	pre, err := opts.harness.preflight(files, os.Environ())
+	if err != nil {
+		bad = append(bad, err.Error())
+	}
+	if len(bad) > 0 {
+		return pre, knobs, errors.New(strings.Join(bad, "; "))
+	}
+	return pre, knobs, nil
 }
 
 func runAB(opts *abOptions, stdout, stderr io.Writer) error {
@@ -281,8 +392,11 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 		return fmt.Errorf("ab: %w", err)
 	}
 	rep := &abReport{Dir: dir, Order: opts.order, CaptureFlags: opts.captureFlags, CompareFlags: opts.compareArgs}
+	if len(opts.baseFlags)+len(opts.targetFlags) > 0 {
+		rep.ArmCaptureFlags = map[string][]string{armBase: opts.baseFlags, armTarget: opts.targetFlags}
+	}
 	for _, arm := range opts.order {
-		r := &abRun{Arm: arm, Command: opts.base,
+		r := &abRun{Arm: arm, Command: opts.base, CaptureFlags: opts.flagsFor(arm),
 			Capture: filepath.Join(dir, arm+".pprof"), Log: filepath.Join(dir, arm+".log")}
 		if arm == armTarget {
 			r.Command = opts.target
@@ -293,53 +407,140 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 		}
 		rep.Runs = append(rep.Runs, r)
 	}
+	pre, knobs, err := abPreflight(opts, dir)
+	rep.Preflight, rep.NativeKnobs = &pre, knobs
+	if err != nil {
+		rep.Refused = err.Error()
+		if werr := rep.save(stdout, opts.json); werr != nil {
+			return werr
+		}
+		return fmt.Errorf("ab: %w", err)
+	}
 
+	// A run that fails stops the A/B: the runs after it are missing.
+	var failed error
 	for i, r := range rep.Runs {
 		if opts.quiet != "" {
 			fmt.Fprintf(stderr, "ab: quiet check before %s\n", r.Arm)
 			if err := runQuiet(opts.quiet, filepath.Join(dir, "quiet.log"), r.Arm); err != nil {
-				return fmt.Errorf("ab: quiet check before %s: %w", r.Arm, err)
+				failed = fmt.Errorf("ab: quiet check before %s: %w", r.Arm, err)
+				break
 			}
 		}
 		fmt.Fprintf(stderr, "ab: capture %d/%d %s: %s\n", i+1, len(rep.Runs), r.Arm, strings.Join(r.Command, " "))
 		r.Started = time.Now()
-		err := opts.capture(opts.captureFlags, r.Capture, r.Log, r.Command)
+		err := opts.capture(r.CaptureFlags, r.Capture, r.Log, r.Command)
 		r.WallNanos = int64(time.Since(r.Started))
 		if err != nil {
-			return fmt.Errorf("ab: capture %s: %w (log %s)", r.Arm, err, r.Log)
+			r.Outcome, r.Failure = cudaevidence.Errored, err.Error()
+			failed = fmt.Errorf("ab: capture %s: %w (log %s)", r.Arm, err, r.Log)
+			break
 		}
+		if post := pre.postflight(); len(post.Changed) > 0 {
+			r.Outcome, r.Failure = cudaevidence.Failed, "binary: "+strings.Join(post.Changed, "; ")
+			failed = fmt.Errorf("ab: after %s: %s", r.Arm, r.Failure)
+			break
+		}
+		r.captured = true
+	}
+	// Every capture taken is measured and checked, whatever came after it.
+	sides, err := measureAB(opts, rep, pre.Revision)
+	if failed == nil {
+		failed = err
+	}
+	if failed == nil {
+		failed = compareAB(opts, rep, sides)
+		rep.Warnings = abWarnings(rep.Runs, opts)
 	}
 
-	copts, _, err := parseCompareArgs(append(slices.Clone(opts.compareArgs), "b", "t"), io.Discard)
-	if err != nil {
-		return fmt.Errorf("ab: %w", err)
+	post := pre.postflight()
+	rep.Postflight = &post
+	var failures []string
+	for _, c := range post.Changed {
+		failures = append(failures, "postflight: "+c)
 	}
-	rules, combines, err := readOpsFile(copts.opsPath)
-	if err != nil {
-		return fmt.Errorf("ab: %w", err)
-	}
-	copts.combines = combines
-	stages, err := readStageBoundaries(copts.stagesPath)
-	if err != nil {
-		return fmt.Errorf("ab: %w", err)
-	}
-	// Measure each capture once and drop it: a large capture's journals
-	// take far more memory than its measured side.
-	sides := map[string]*CompareSide{}
+	var plan []cudaevidence.Planned
+	var runs []cudaevidence.Run
 	for _, r := range rep.Runs {
-		cap, err := readCapturePathLimits(r.Capture, copts.limits)
-		if err != nil {
-			return fmt.Errorf("ab: read capture %s: %w", r.Capture, err)
+		plan = append(plan, cudaevidence.Planned{Arm: r.Arm, Runs: 1})
+		if r.Outcome != "" {
+			runs = append(runs, cudaevidence.Run{Arm: r.Arm, Outcome: r.Outcome, Reason: r.Failure})
 		}
-		s, err := measureCompareSide(cap, rules, stages, copts)
-		if err != nil {
-			return fmt.Errorf("ab: %s: %w", r.Arm, err)
+	}
+	v := judge(plan, runs, failures)
+	diagnostic := diagnosticArms{}
+	for arm, k := range rep.NativeKnobs {
+		diagnostic.add(arm, diagnosticExports(k))
+	}
+	for _, r := range rep.Runs {
+		diagnostic.add(r.Arm, r.Diagnostic)
+	}
+	v.Judgment = diagnostic.unqualify(v.Judgment)
+	rep.Diagnostic, rep.DiagnosticArms = len(diagnostic) > 0, diagnostic
+	rep.Verdict = &v
+	if err := rep.save(stdout, opts.json); err != nil {
+		return err
+	}
+	if failed == nil && v.Verdict != cudaevidence.Complete {
+		failed = fmt.Errorf("ab: VERDICT %s", v.Verdict)
+	}
+	return failed
+}
+
+// measureAB measures each capture once and drops it: a large capture's
+// journals take far more memory than its measured side. A capture whose
+// checks fail is a failed run; one that cannot be read or measured, an
+// errored one.
+func measureAB(opts *abOptions, rep *abReport, revision string) (map[string]*CompareSide, error) {
+	copts, rules, stages, err := abCompareOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	sides := map[string]*CompareSide{}
+	var first error
+	for _, r := range rep.Runs {
+		if !r.captured {
+			continue
 		}
-		s.Capture = r.Capture
-		sides[r.Arm] = s
-		r.WindowNanos, r.BusyNanos, r.KernelNanos, r.IdleNanos = s.WindowNanos, s.BusyNanos, s.KernelNanos, s.IdleNanos
-		r.Clocks = s.Clocks
-		r.CUPTI = captureCUPTI(cap)
+		err := measureABRun(opts, r, revision, copts, rules, stages, sides)
+		r.Outcome = runOutcome(err)
+		if err != nil {
+			r.Failure = err.Error()
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	return sides, first
+}
+
+func measureABRun(opts *abOptions, r *abRun, revision string, copts compareOptions, rules opRules, stages stageBoundaries, sides map[string]*CompareSide) error {
+	cap, err := readCapturePathLimits(r.Capture, copts.limits)
+	if err != nil {
+		return fmt.Errorf("ab: read capture %s: %w", r.Capture, err)
+	}
+	r.Diagnostic = captureDiagnostic(cap)
+	if err := opts.checkCapture(cap, revision); err != nil {
+		return fmt.Errorf("ab: %s: %w", r.Arm, err)
+	}
+	s, err := measureCompareSide(cap, rules, stages, copts)
+	if err != nil {
+		return fmt.Errorf("ab: %s: %w", r.Arm, err)
+	}
+	s.Capture = r.Capture
+	sides[r.Arm] = s
+	r.WindowNanos, r.BusyNanos, r.KernelNanos, r.IdleNanos = s.WindowNanos, s.BusyNanos, s.KernelNanos, s.IdleNanos
+	r.Clocks = s.Clocks
+	r.CUPTI = captureCUPTI(cap)
+	return nil
+}
+
+// compareAB compares base with the target and the control. Each delta is
+// one run per arm, so its summary is UNMEASURED.
+func compareAB(opts *abOptions, rep *abReport, sides map[string]*CompareSide) error {
+	copts, rules, stages, err := abCompareOptions(opts)
+	if err != nil {
+		return err
 	}
 	arms := []string{armTarget}
 	if opts.control {
@@ -351,7 +552,8 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 			return fmt.Errorf("ab: compare base with %s: %w", arm, err)
 		}
 		d := &abDelta{Name: "base -> " + arm, Terms: c.Terms,
-			Text: filepath.Join(dir, "base-"+arm+".txt"), JSON: filepath.Join(dir, "base-"+arm+".json")}
+			Text: filepath.Join(rep.Dir, "base-"+arm+".txt"), JSON: filepath.Join(rep.Dir, "base-"+arm+".json")}
+		d.Window = cudaevidence.Median([]float64{float64(d.window())})
 		if err := writeComparison(c, d.Text, d.JSON); err != nil {
 			return fmt.Errorf("ab: %w", err)
 		}
@@ -361,29 +563,45 @@ func runAB(opts *abOptions, stdout, stderr io.Writer) error {
 			rep.Control = d
 		}
 	}
-	if rep.Control != nil {
-		if n := abs64(rep.Control.window()); n != 0 {
-			ratio := float64(abs64(rep.Target.window())) / float64(n)
-			rep.NoiseRatio = &ratio
-		}
-	}
-	rep.Warnings = abWarnings(rep.Runs, opts)
+	return nil
+}
 
+// abCompareOptions is compare's configuration for ab's -compare flags.
+func abCompareOptions(opts *abOptions) (compareOptions, opRules, stageBoundaries, error) {
+	copts, _, err := parseCompareArgs(append(slices.Clone(opts.compareArgs), "b", "t"), io.Discard)
+	if err != nil {
+		return copts, nil, nil, fmt.Errorf("ab: %w", err)
+	}
+	rules, combines, err := readOpsFile(copts.opsPath)
+	if err != nil {
+		return copts, nil, nil, fmt.Errorf("ab: %w", err)
+	}
+	copts.combines = combines
+	stages, err := readStageBoundaries(copts.stagesPath)
+	if err != nil {
+		return copts, nil, nil, fmt.Errorf("ab: %w", err)
+	}
+	return copts, rules, stages, nil
+}
+
+// save writes rep to ab.json and ab.txt in its directory, and one of them
+// to stdout.
+func (rep *abReport) save(stdout io.Writer, asJSON bool) error {
 	data, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ab.json"), append(data, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(rep.Dir, "ab.json"), append(data, '\n'), 0o644); err != nil {
 		return fmt.Errorf("ab: %w", err)
 	}
 	var text strings.Builder
 	if err := rep.write(&text); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ab.txt"), []byte(text.String()), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(rep.Dir, "ab.txt"), []byte(text.String()), 0o644); err != nil {
 		return fmt.Errorf("ab: %w", err)
 	}
-	if opts.json {
+	if asJSON {
 		_, err = stdout.Write(append(data, '\n'))
 		return err
 	}
@@ -615,6 +833,11 @@ func (rep *abReport) write(w io.Writer) error {
 	if len(rep.CaptureFlags) > 0 {
 		fmt.Fprintf(w, "capture flags: %s\n", strings.Join(rep.CaptureFlags, " "))
 	}
+	for _, arm := range []string{armBase, armTarget} {
+		if f := rep.ArmCaptureFlags[arm]; len(f) > 0 {
+			fmt.Fprintf(w, "%s capture flags: %s\n", arm, strings.Join(f, " "))
+		}
+	}
 	if len(rep.CompareFlags) > 0 {
 		fmt.Fprintf(w, "compare flags: %s\n", strings.Join(rep.CompareFlags, " "))
 	}
@@ -633,39 +856,43 @@ func (rep *abReport) write(w io.Writer) error {
 	}
 	fmt.Fprintln(w, "(gpu columns are start/stop range edges)")
 	fmt.Fprintln(w)
-	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "\tΔwindow ms\tΔbusy ms\tΔkernel ms\tΔidle ms\t\t")
-	for _, d := range []*abDelta{rep.Target, rep.Control} {
-		if d == nil {
-			continue
+	if rep.Target != nil {
+		fmt.Fprintf(w, "single-run differences; Δwindow %s, a delta needs %d runs per arm\n", rep.Target.Window.Format(""), cudaevidence.MinRuns)
+		tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+		fmt.Fprintln(tw, "\tΔwindow ms\tΔbusy ms\tΔkernel ms\tΔidle ms\t\t")
+		for _, d := range []*abDelta{rep.Target, rep.Control} {
+			if d == nil {
+				continue
+			}
+			note := ""
+			if d == rep.Control {
+				note = "noise floor"
+			}
+			fmt.Fprintf(tw, "%s\t%+.3f\t%+.3f\t%+.3f\t%+.3f\t%s\t\n", d.Name,
+				float64(d.window())/1e6, float64(d.term("busy"))/1e6, float64(d.term("kernel"))/1e6, float64(d.term("idle"))/1e6, note)
 		}
-		note := ""
-		if d == rep.Control {
-			note = "noise floor"
+		if err := tw.Flush(); err != nil {
+			return err
 		}
-		fmt.Fprintf(tw, "%s\t%+.3f\t%+.3f\t%+.3f\t%+.3f\t%s\t\n", d.Name,
-			float64(d.window())/1e6, float64(d.term("busy"))/1e6, float64(d.term("kernel"))/1e6, float64(d.term("idle"))/1e6, note)
-	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	switch {
-	case rep.Control == nil:
-		fmt.Fprintln(w, "no control: the delta has no noise floor to be read against (-control)")
-	case rep.NoiseRatio == nil:
-		fmt.Fprintln(w, "the control's window delta is zero, so the ratio is undefined")
-	case *rep.NoiseRatio <= 1:
-		fmt.Fprintf(w, "|Δwindow| is %.2fx the control's: within run-to-run noise\n", *rep.NoiseRatio)
-	default:
-		fmt.Fprintf(w, "|Δwindow| is %.1fx the control's\n", *rep.NoiseRatio)
+		if rep.Control == nil {
+			fmt.Fprintln(w, "no control: the difference has no noise floor to be read against (-control)")
+		}
 	}
 	for _, s := range rep.Warnings {
 		fmt.Fprintf(w, "warning: %s\n", s)
 	}
-	fmt.Fprintf(w, "\ncomparisons: %s", rep.Target.Text)
-	if rep.Control != nil {
-		fmt.Fprintf(w, ", %s", rep.Control.Text)
+	if rep.Target != nil {
+		fmt.Fprintf(w, "\ncomparisons: %s", rep.Target.Text)
+		if rep.Control != nil {
+			fmt.Fprintf(w, ", %s", rep.Control.Text)
+		}
+		fmt.Fprintln(w)
 	}
-	fmt.Fprintln(w)
+	if rep.Refused != "" {
+		fmt.Fprintf(w, "refused: %s\n", rep.Refused)
+	}
+	if rep.Verdict != nil {
+		rep.Verdict.write(w)
+	}
 	return nil
 }

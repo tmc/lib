@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -187,7 +188,7 @@ func captureIterationGate(w io.Writer, cap *cudacapture.Capture, opts iterations
 	}
 	r := res.Report
 	if !r.Gate.Pass {
-		fmt.Fprintf(w, "cudaprof: iteration gate FAIL: %s\n", strings.Join(r.Gate.Failures, "; "))
+		fmt.Fprintf(w, "cudaprof: iteration gate FAIL: %s\n", strings.Join(slices.Concat(r.Gate.Failures, r.Gate.Indeterminate), "; "))
 		return &exitCodeError{Code: 2, Err: errors.New("iteration gate failed")}
 	}
 	s := r.Steady
@@ -239,6 +240,24 @@ func projectionNotes(result captureResult) string {
 	if n := uncheckedModules(result.Modules); n > 0 {
 		fmt.Fprintf(&b, "  %d module load(s) arrived after the agent's table of seen modules was full and were kept without a duplicate check, so the module census may count one image more than once\n", n)
 	}
+	if j := result.ModuleJoin; j != nil && j.WithDigest < j.Kernels {
+		fmt.Fprintf(&b, "  %d of %d kernel record(s) carry the digest of the module image they ran from (%d name a module; %s)\n",
+			j.WithDigest, j.Kernels, j.WithModule, moduleJoinGaps(j))
+	}
+	if j := result.Args; j != nil {
+		fmt.Fprintf(&b, "  %s\n", argsNote(j))
+	}
+	if j := result.APICallbacks; j != nil {
+		fmt.Fprintf(&b, "  %s\n", apiCallbacksNote(j))
+	}
+	if a := result.APICalls; a != nil && a.Runtime+a.Driver > 0 {
+		split := "api_calls in the status holds the count for each cbid"
+		if a.Incomplete {
+			split = "the per-cbid counts in api_calls are incomplete; the totals stand"
+		}
+		fmt.Fprintf(&b, "  %d runtime and %d driver API call(s) that no activity record names were counted rather than recorded (api_record_mode %s); %s, and CUDAPROF_API_RECORDS=all keeps the records\n",
+			a.Runtime, a.Driver, a.Mode, split)
+	}
 	if !result.ChildrenFollowed {
 		if generations, records := unfollowedChildren(result.WorkerGenerations); generations > 0 {
 			fmt.Fprintf(&b, "  %d child generation(s) holding %d activity record(s) are not in these totals (--follow-children=false); their journals are attached and their dispositions are in worker_generations\n",
@@ -246,6 +265,27 @@ func projectionNotes(result captureResult) string {
 		}
 	}
 	return b.String()
+}
+
+// moduleJoinGaps names why kernel records in j lack a digest.
+func moduleJoinGaps(j *captureModuleJoin) string {
+	var parts []string
+	if n := j.Kernels - j.WithModule; n > 0 {
+		parts = append(parts, fmt.Sprintf("%d with no module", n))
+	}
+	if j.Unstored > 0 {
+		parts = append(parts, fmt.Sprintf("%d whose image was not stored", j.Unstored))
+	}
+	if j.Ambiguous > 0 {
+		parts = append(parts, fmt.Sprintf("%d whose module id names two images", j.Ambiguous))
+	}
+	if j.Unreadable > 0 {
+		parts = append(parts, fmt.Sprintf("%d whose image could not be read", j.Unreadable))
+	}
+	if r := j.Resolution; r != nil && r.Attempts > r.Resolved {
+		parts = append(parts, fmt.Sprintf("the agent failed to resolve %d of %d code handle(s); see module_join.resolution", r.Attempts-r.Resolved, r.Attempts))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // uncheckedModules counts the module records the agent wrote without a
@@ -1247,11 +1287,13 @@ Options:
                                 as %[8]s and is never successful
   --trace                       enable CUDA activity tracing (default true)
   --api-activity[=false]        collect runtime and driver API attribution (default true);
-                                it is ~87-92%% of the records a journal holds and a kernel
-                                timeline does not need it, so --api-activity=false is the one
-                                lever that cuts journal volume by an order of magnitude. It
-                                changes what is collected, not what is reported: sets
-                                CUDAPROF_API_ACTIVITY in the target
+                                false collects none: sets CUDAPROF_API_ACTIVITY in the target
+  --api-records <mode>          which API records to keep: referenced (the agent's default)
+                                keeps the launch, copy, memset and synchronization records
+                                that activity records name and counts every other call per
+                                cbid in api_calls; all keeps every record, ~87-92%% of a
+                                journal; off keeps none. Sets CUDAPROF_API_RECORDS in the
+                                target, which takes precedence over --api-activity
   --host-sample-hz <n>          sample native host thread states and CPU ticks at n Hz (1-1000);
                                 0 disables inherited host sampling. This records no stacks;
                                 correlate host stacks separately with perf
@@ -1280,6 +1322,44 @@ Options:
                                 and the kernels it launched, for cudaprof gemms (sets
                                 CUDAPROF_GEMMS). Off by default: the library formats a line
                                 per call
+  --dependencies                record driver callback receipts for stream, event and graph
+                                dependencies (sets CUDAPROF_DEPENDENCIES). Off by default
+  --graph-lifecycle             record graph and executable handle lifecycle callbacks (sets
+                                CUDAPROF_GRAPH_LIFECYCLE). Off by default
+  --args                        copy each kernel launch's argument bytes at its API entry, by
+                                kernelParams or extra, and join them to kernel records by
+                                correlation id (sets CUDAPROF_ARGS). Pointers are copied as
+                                values, never followed; sizes come from cuFuncGetParamInfo
+                                (CUDA 12.4+). Off by default; the status reports coverage in
+                                args and gpu.pprof labels each kernel sample args_hex
+  --args-queue <n>              the agent's argument queue, 1 to 65536 records of 4 KiB (sets
+                                CUDAPROF_ARGS_QUEUE; default 2048)
+  --args-launch-bytes <n>       argument bytes copied per launch, 1 to 32764 (sets
+                                CUDAPROF_ARGS_LAUNCH_BYTES; default 4096)
+  --args-total-bytes <n>        argument bytes copied per capture (sets
+                                CUDAPROF_ARGS_TOTAL_BYTES; default 64 MiB)
+  --buffer-pool <n>             CUPTI activity buffers the agent may hold at once, 1 to 128
+                                (sets CUDAPROF_BUFFER_POOL; default 32). Every agent budget is
+                                exported, at its flag's value or its default, never at a
+                                value inherited from the environment; the status lists every
+                                CUDAPROF_ knob the agent reads in native_knobs, and any
+                                budget or switch its capability record reports otherwise
+                                in native_knob_mismatch. An inherited agent switch that no
+                                flag here sets is refused unless it holds the agent's
+                                default (see native_knobs.go)
+  --api-callbacks <mode>        all records every runtime and driver API call through CUPTI's
+                                callback API, with its correlation id, cbid, name, thread,
+                                enter and exit times, and joins each to its API activity
+                                record (sets CUDAPROF_API_CALLBACKS); the status reports the
+                                calls in api_callbacks, cbids the activity API missed in
+                                callback_only. A diagnostic: every call takes a ring
+                                admission, the capture is labelled diagnostic, and a campaign
+                                arm using it is UNQUALIFIED at best. off (the default) enables
+                                no extra callback
+  --diag-timing                 record the agent's own journal writes, CUPTI flushes, buffer
+                                completions, admission waits and argument copies with their
+                                CLOCK_MONOTONIC times (sets CUDAPROF_DIAG_TIMING); read them
+                                with cudaprof diag. Off by default
   --follow-children[=false]     count the generations of processes the target spawned in this
                                 capture's totals and projection (default true). Injection is
                                 inherited across exec, so a child runs the agent and writes its

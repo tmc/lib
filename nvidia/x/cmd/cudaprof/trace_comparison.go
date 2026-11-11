@@ -142,7 +142,7 @@ func validateTraceCampaign(campaign *campaignReport, limits traceInputLimits) er
 	if len(campaign.Blocks) < 3 || len(campaign.Blocks) > 100 || campaign.ExpectedMarkers[0] < 2 || campaign.ExpectedMarkers[1] < 2 || campaign.SkipIterations < 0 {
 		return errors.New("trace campaign: invalid registered block/marker controls")
 	}
-	if campaign.Domain != "driver" && campaign.Domain != "runtime" {
+	if campaign.Domain != "driver" && campaign.Domain != "runtime" && campaign.Domain != "launch" {
 		return errors.New("trace campaign: invalid domain")
 	}
 	marker, err := regexp.Compile(campaign.Marker)

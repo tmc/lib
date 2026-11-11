@@ -138,7 +138,7 @@ func TestGapReportGraphTraceMode(t *testing.T) {
 }
 
 // TestCaptureModuleFileBytes pins that the agent's per-module limit follows
-// the capture file budget unless the caller set it.
+// the capture file budget, whatever the caller's environment says.
 func TestCaptureModuleFileBytes(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -148,7 +148,7 @@ func TestCaptureModuleFileBytes(t *testing.T) {
 	}{
 		{name: "default budget", want: strconv.FormatInt(captureFileBytes, 10)},
 		{name: "raised budget", fileBytes: 100 << 20, want: "104857600"},
-		{name: "caller keeps", fileBytes: 100 << 20, callEnv: []string{"CUDAPROF_MODULE_FILE_BYTES=1024"}, want: "1024"},
+		{name: "caller ignored", fileBytes: 100 << 20, callEnv: []string{"CUDAPROF_MODULE_FILE_BYTES=1024"}, want: "104857600"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

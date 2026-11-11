@@ -141,7 +141,7 @@ func runIterationsCommand(args []string, stdout io.Writer) error {
 		return err
 	}
 	if !r.Gate.Pass {
-		return &exitCodeError{Code: 2, Err: fmt.Errorf("iterations: gate failed: %s", r.Gate.Failures[0])}
+		return &exitCodeError{Code: 2, Err: fmt.Errorf("iterations: gate failed: %s", strings.Join(slices.Concat(r.Gate.Failures, r.Gate.Indeterminate), "; "))}
 	}
 	return nil
 }
@@ -207,6 +207,9 @@ func (res *iterationsResult) write(w io.Writer, kernels int) error {
 	} else {
 		for _, f := range r.Gate.Failures {
 			fmt.Fprintf(w, "gate     FAIL: %s\n", f)
+		}
+		for _, f := range r.Gate.Indeterminate {
+			fmt.Fprintf(w, "gate     INDETERMINATE: %s\n", f)
 		}
 	}
 	n := s.Iterations

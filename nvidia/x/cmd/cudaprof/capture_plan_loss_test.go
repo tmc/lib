@@ -88,6 +88,16 @@ func TestCapturePlanActivityLossUsesNativeKindInventory(t *testing.T) {
 		}, false, true},
 		{"aggregate mismatch", func(l *captureLoss) { l.Queue++ }, false, true},
 		{"unknown kind", func(l *captureLoss) { (*l.byKind)["other"] = captureKindLoss{} }, false, false},
+		{"window and api_calls kinds", func(l *captureLoss) {
+			one, zero := uint64(1), uint64(0)
+			(*l.byKind)["window"] = captureKindLoss{Offered: &one, Retained: &one, Dropped: &zero}
+			(*l.byKind)["api_calls"] = captureKindLoss{Offered: &one, Retained: &one, Dropped: &zero}
+			l.Offered, l.Retained = 102, 91
+		}, true, false},
+		{"api_calls left out of the aggregate", func(l *captureLoss) {
+			one, zero := uint64(1), uint64(0)
+			(*l.byKind)["api_calls"] = captureKindLoss{Offered: &one, Retained: &one, Dropped: &zero}
+		}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := decode()

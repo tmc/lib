@@ -1,0 +1,594 @@
+{
+ "arms": {
+  "base": {
+   "capability": {
+    "activity": true,
+    "admit_wait_nanos": 100000000,
+    "agent_revision": "61aa086c0",
+    "api_record_mode": "referenced",
+    "api_records": true,
+    "api_referenced_cbids": {
+     "driver": 158,
+     "runtime": 95
+    },
+    "arg_capture": "off",
+    "arg_launch_bytes": 4096,
+    "arg_total_bytes": 67108864,
+    "atfork_guard": true,
+    "buffer_bytes": 4194304,
+    "buffer_count": 32,
+    "capture_range": "none",
+    "clock_ticks_per_second": 100,
+    "clocks_unified": true,
+    "compile_cupti": 130001,
+    "crash_trace": "off",
+    "crash_trace_depth": 0,
+    "cupti_clock": "monotonic",
+    "dependencies": "off",
+    "dependency_coverage": "driver_partial",
+    "device_active_note": true,
+    "diag_clock": "monotonic",
+    "diag_events": 8192,
+    "diag_period_ms": 100,
+    "diag_slowest": 16,
+    "diag_tid": "gettid",
+    "diag_timing": "off",
+    "drain_batch": 256,
+    "driver_api": true,
+    "external_correlation": true,
+    "finalize": "exit",
+    "flush_interval_ms": 0,
+    "gemms": "off",
+    "graph_lifecycle": "off",
+    "graph_lifecycle_coverage": "driver_partial",
+    "graph_runtime_replay": false,
+    "graph_trace_mode": "node",
+    "graph_traces": false,
+    "host_sample": "off",
+    "host_sample_hz": 0,
+    "host_sample_root": "",
+    "host_sample_root_override": false,
+    "kernel_layout": "Kernel10",
+    "kernel_mode": "concurrent_kernel",
+    "kind": "capability",
+    "launch_slot_capacity": 8192,
+    "layout_check": "unavailable",
+    "library": "/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib/libcupti.so.13",
+    "memcpy_layout": "Memcpy6",
+    "memory_policy": {
+     "enabled_mask": 0,
+     "native_callback_results": [
+      -1,
+      -1,
+      -1,
+      -1
+     ],
+     "requested": false,
+     "residency_observed": false
+    },
+    "memsets": false,
+    "memsets_requested": false,
+    "modules": "collected",
+    "nvtx_markers": true,
+    "overheads": true,
+    "pc_sampling": "off",
+    "pc_sampling_period": 10,
+    "producer": {
+     "revision": "61aa086c017d9d8d492ad6c25ce803ec3d34c16d",
+     "time": "2026-10-31T10:08:53Z"
+    },
+    "queue_capacity": 2048,
+    "runtime_api": true,
+    "runtime_cupti": 130001,
+    "sigterm_finalize": true,
+    "synchronization": true,
+    "unified_memory": {
+     "architecture_policy": "unsupported_arm",
+     "counter_kinds": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "layout": "UnifiedMemoryCounter3",
+     "layout_check": "unprobed",
+     "native_configuration_results": [
+      -1,
+      -1,
+      -1,
+      -1
+     ],
+     "native_enable_result": -1,
+     "requested": false,
+     "residency_observed": false,
+     "state": "off"
+    },
+    "window_ms": 0
+   },
+   "file": "b1C1/capture-status.json",
+   "native_knob_mismatch": null,
+   "native_knobs": {
+    "CUDAPROF_API_ACTIVITY": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_API_RECORDS": {
+     "policy": "refuse",
+     "set": true,
+     "source": "flag",
+     "value": "referenced"
+    },
+    "CUDAPROF_ARGS": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_ARGS_LAUNCH_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "4096"
+    },
+    "CUDAPROF_ARGS_QUEUE": {
+     "set": true,
+     "source": "default",
+     "value": "2048"
+    },
+    "CUDAPROF_ARGS_TOTAL_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "67108864"
+    },
+    "CUDAPROF_BUFFER_POOL": {
+     "set": true,
+     "source": "default",
+     "value": "32"
+    },
+    "CUDAPROF_CAPTURE_RANGE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_CRASH_TRACE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_DEPENDENCIES": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_DIAG_TIMING": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_FINALIZE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_FLUSH_INTERVAL_MS": {
+     "set": true,
+     "source": "default",
+     "value": "0"
+    },
+    "CUDAPROF_GEMMS": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_GRAPH_LIFECYCLE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_GRAPH_TRACE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_HOST_SAMPLE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_HOST_SAMPLE_ROOT": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_MEMORY_POLICY": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_MEMSETS": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_MODULES": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "1"
+    },
+    "CUDAPROF_MODULE_FILE_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "1073741824"
+    },
+    "CUDAPROF_MODULE_TOTAL_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "134217728"
+    },
+    "CUDAPROF_PCSAMPLING": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_PCSAMPLING_HARDWARE_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "16777216"
+    },
+    "CUDAPROF_PCSAMPLING_PERIOD": {
+     "set": true,
+     "source": "default",
+     "value": "10"
+    },
+    "CUDAPROF_PCSAMPLING_SCRATCH_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "4194304"
+    },
+    "CUDAPROF_SESSION": {
+     "set": true,
+     "source": "launcher",
+     "value": "<session>"
+    },
+    "CUDAPROF_STREAM": {
+     "set": true,
+     "source": "launcher",
+     "value": ""
+    },
+    "CUDAPROF_STREAM_TIMEOUT_MS": {
+     "set": true,
+     "source": "default",
+     "value": "1000"
+    },
+    "CUDAPROF_TRANSPORT": {
+     "set": true,
+     "source": "launcher",
+     "value": "<transport>"
+    },
+    "CUDAPROF_UNIFIED_MEMORY": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_WINDOW_MS": {
+     "set": true,
+     "source": "default",
+     "value": "0"
+    }
+   }
+  },
+  "target": {
+   "capability": {
+    "activity": true,
+    "admit_wait_nanos": 100000000,
+    "agent_revision": "61aa086c0",
+    "api_record_mode": "referenced",
+    "api_records": true,
+    "api_referenced_cbids": {
+     "driver": 158,
+     "runtime": 95
+    },
+    "arg_capture": "collected",
+    "arg_launch_bytes": 4096,
+    "arg_queue": 2048,
+    "arg_total_bytes": 67108864,
+    "atfork_guard": true,
+    "buffer_bytes": 4194304,
+    "buffer_count": 32,
+    "capture_range": "none",
+    "clock_ticks_per_second": 100,
+    "clocks_unified": true,
+    "compile_cupti": 130001,
+    "crash_trace": "off",
+    "crash_trace_depth": 0,
+    "cupti_clock": "monotonic",
+    "dependencies": "off",
+    "dependency_coverage": "driver_partial",
+    "device_active_note": true,
+    "diag_clock": "monotonic",
+    "diag_events": 8192,
+    "diag_period_ms": 100,
+    "diag_slowest": 16,
+    "diag_tid": "gettid",
+    "diag_timing": "off",
+    "drain_batch": 256,
+    "driver_api": true,
+    "external_correlation": true,
+    "finalize": "exit",
+    "flush_interval_ms": 0,
+    "gemms": "off",
+    "graph_arg_capture": "collected",
+    "graph_lifecycle": "off",
+    "graph_lifecycle_coverage": "driver_partial",
+    "graph_nodes": 8192,
+    "graph_runtime_replay": false,
+    "graph_trace_mode": "node",
+    "graph_traces": false,
+    "host_sample": "off",
+    "host_sample_hz": 0,
+    "host_sample_root": "",
+    "host_sample_root_override": false,
+    "kernel_layout": "Kernel10",
+    "kernel_mode": "concurrent_kernel",
+    "kind": "capability",
+    "launch_slot_capacity": 8192,
+    "layout_check": "unavailable",
+    "library": "/usr/local/lib/python3.12/dist-packages/nvidia/cu13/lib/libcupti.so.13",
+    "memcpy_layout": "Memcpy6",
+    "memory_policy": {
+     "enabled_mask": 0,
+     "native_callback_results": [
+      -1,
+      -1,
+      -1,
+      -1
+     ],
+     "requested": false,
+     "residency_observed": false
+    },
+    "memsets": false,
+    "memsets_requested": false,
+    "modules": "collected",
+    "nvtx_markers": true,
+    "overheads": true,
+    "pc_sampling": "off",
+    "pc_sampling_period": 10,
+    "producer": {
+     "revision": "61aa086c017d9d8d492ad6c25ce803ec3d34c16d",
+     "time": "2026-10-31T10:08:53Z"
+    },
+    "queue_capacity": 2048,
+    "runtime_api": true,
+    "runtime_cupti": 130001,
+    "sigterm_finalize": true,
+    "synchronization": true,
+    "unified_memory": {
+     "architecture_policy": "unsupported_arm",
+     "counter_kinds": [
+      1,
+      2,
+      3,
+      4
+     ],
+     "layout": "UnifiedMemoryCounter3",
+     "layout_check": "unprobed",
+     "native_configuration_results": [
+      -1,
+      -1,
+      -1,
+      -1
+     ],
+     "native_enable_result": -1,
+     "requested": false,
+     "residency_observed": false,
+     "state": "off"
+    },
+    "window_ms": 0
+   },
+   "file": "b1G1/capture-status.json",
+   "native_knob_mismatch": null,
+   "native_knobs": {
+    "CUDAPROF_API_ACTIVITY": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_API_RECORDS": {
+     "policy": "refuse",
+     "set": true,
+     "source": "flag",
+     "value": "referenced"
+    },
+    "CUDAPROF_ARGS": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_ARGS_LAUNCH_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "4096"
+    },
+    "CUDAPROF_ARGS_QUEUE": {
+     "set": true,
+     "source": "default",
+     "value": "2048"
+    },
+    "CUDAPROF_ARGS_TOTAL_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "67108864"
+    },
+    "CUDAPROF_BUFFER_POOL": {
+     "set": true,
+     "source": "default",
+     "value": "32"
+    },
+    "CUDAPROF_CAPTURE_RANGE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_CRASH_TRACE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_DEPENDENCIES": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_DIAG_TIMING": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_FINALIZE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_FLUSH_INTERVAL_MS": {
+     "set": true,
+     "source": "default",
+     "value": "0"
+    },
+    "CUDAPROF_GEMMS": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_GRAPH_LIFECYCLE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_GRAPH_TRACE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_HOST_SAMPLE": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_HOST_SAMPLE_ROOT": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_MEMORY_POLICY": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_MEMSETS": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_MODULES": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "1"
+    },
+    "CUDAPROF_MODULE_FILE_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "1073741824"
+    },
+    "CUDAPROF_MODULE_TOTAL_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "134217728"
+    },
+    "CUDAPROF_PCSAMPLING": {
+     "policy": "refuse",
+     "set": false,
+     "source": "unset",
+     "value": ""
+    },
+    "CUDAPROF_PCSAMPLING_HARDWARE_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "16777216"
+    },
+    "CUDAPROF_PCSAMPLING_PERIOD": {
+     "set": true,
+     "source": "default",
+     "value": "10"
+    },
+    "CUDAPROF_PCSAMPLING_SCRATCH_BYTES": {
+     "set": true,
+     "source": "default",
+     "value": "4194304"
+    },
+    "CUDAPROF_SESSION": {
+     "set": true,
+     "source": "launcher",
+     "value": "<session>"
+    },
+    "CUDAPROF_STREAM": {
+     "set": true,
+     "source": "launcher",
+     "value": ""
+    },
+    "CUDAPROF_STREAM_TIMEOUT_MS": {
+     "set": true,
+     "source": "default",
+     "value": "1000"
+    },
+    "CUDAPROF_TRANSPORT": {
+     "set": true,
+     "source": "launcher",
+     "value": "<transport>"
+    },
+    "CUDAPROF_UNIFIED_MEMORY": {
+     "policy": "pin",
+     "set": true,
+     "source": "launcher",
+     "value": "0"
+    },
+    "CUDAPROF_WINDOW_MS": {
+     "set": true,
+     "source": "default",
+     "value": "0"
+    }
+   }
+  }
+ },
+ "source": "GB10 step 7 smoke, campaign block 1, 61aa086c0"
+}

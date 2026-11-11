@@ -230,6 +230,22 @@ whose backward hooks do not fire:
 
 	cudaprof compare -ops ops.txt -by module go.pprof torch.pprof
 
+NVTX calls are no-ops until `NVTX_INJECTION64_PATH` names a library that
+implements them. `capture`, `record` and `stream` set it to the agent,
+which hands NVTX to the libcupti it loaded, wherever the dynamic loader
+found it: the CUDA toolkit or a pip wheel's `nvidia/cu13/lib`. The
+variable is pinned like a native switch: an inherited value never reaches
+the target, and the receipt records it as `inherited`. The capture
+status, `native-knobs.json` (record) and the stream knob line carry
+`nvtx_injection`, `armed` with the path or `unavailable` with a reason
+(an agent that exports no `InitializeInjectionNvtx2`), and the launcher
+warns when it is unavailable. Once the capture has the agent's capability
+record, the agent's own comparison of the variable it started with
+against itself and its libcupti (`nvtx_injection` there: `armed`,
+`unset` or `other`) replaces the launcher's, and `source` says `agent`.
+A capture never reports NVTX ranges as collectable when they are not;
+`nvtx_markers` alone says only that marker activity was enabled.
+
 `-phase i` picks the capture-range phase when a capture has several.
 `-warmup-until` and `-warmup-ms` cut a prologue as gaps does. `-templates`
 keeps template arguments, so each instantiation is its own op.
@@ -400,7 +416,7 @@ without frame pointers, as on some x86_64 systems). A capture made without
 ## A/B
 
 ```sh
-gpu-lock -- cudaprof ab -o ab -control \
+gpu-lock -- cudaprof ab -o ab -control -manifest manifest.json \
 	-base 'env DATA=long-train ./train-main' -target 'env DATA=long-train ./train-new' \
 	-quiet 'wait_quiet.sh quiet.log 120' \
 	-compare '-warmup-until=rms_norm -ops ops.txt' \
@@ -419,10 +435,21 @@ beside them), and the summary in `ab.txt` and `ab.json`:
 	   target     61.443   58.801     58.801    2.642    253/253      -/-   55/55      6/6        1.1
 	  control     83.177   80.381     80.381    2.795    838/838      -/-   56/56      8/8        1.3
 
+	single-run differences; Δwindow UNMEASURED (n=1, need 6), a delta needs 6 runs per arm
 	                   Δwindow ms  Δbusy ms  Δkernel ms  Δidle ms
 	   base -> target     -19.653   -19.574     -19.574    -0.079
 	  base -> control      +2.080    +2.006      +2.006    +0.074  noise floor
-	|Δwindow| is 9.4x the control's
+	arm base: expected 1 got 1 (failed 0, errored 0, missing 0)
+	arm target: expected 1 got 1 (failed 0, errored 0, missing 0)
+	arm control: expected 1 got 1 (failed 0, errored 0, missing 0)
+	VERDICT COMPLETE
+
+Each arm is one run, so a delta is a single-run difference and its summary
+is UNMEASURED: no delta of an A/B is a result. For a measured effect, run a
+campaign of at least 6 blocks. ab applies the same harness rules as
+campaign, below: the manifest preflight, the inherited-switch refusal, the
+postflight and the verdict. A failed capture stops the A/B, and the arms
+after it are missing.
 
 The commands are split into words, with quotes, and run without a shell:
 capture reads the range edges from its target process's journal, so a
@@ -452,6 +479,106 @@ through `sh -c` before each capture and stops on a nonzero exit; a script
 that waits until `nvidia-smi --query-compute-apps` is empty is the usual
 check. For a verdict with a pre-registered noise gate over several blocks,
 use qualify.
+
+## Harness rules
+
+campaign and ab take `-manifest FILE`, JSON naming the source revision and
+the sha256 of every binary the run executes: the agent, this cudaprof and
+each command's executable. Relative paths are relative to the manifest:
+
+```json
+{"source_revision": "5c338c245...", "sha256": {"bin/cupti_agent.so": "82c3...", "bin/cudaprof": "580e...", "/usr/bin/python3.12": "..."}}
+```
+
+`cudaprof manifest -revision REV FILE...` writes one, with each file at
+its resolved absolute path.
+
+Before any GPU work, the preflight refuses the run when a binary is not in
+the manifest or hashes differently, when the agent's embedded revision
+(the exported `cudaprof_agent_revision` symbol, read from the file without
+loading it) is not the manifest's revision or an abbreviation of it, when
+`ldd -r` (Linux) reports an undefined symbol or missing library for any of
+them, or when an agent switch is inherited (see native_knobs.go: six are
+pinned by every launcher, the other twelve are refused unless a flag sets
+them or they hold the agent's default). The receipt holds the hashes, the
+linkage of each file and every knob's effective value, source and policy.
+Each binary is hashed again after every run and at postflight; a change
+fails the run. Each capture's capability record must name the same agent
+revision, and the agent must report every budget it was given and every
+switch as exported: a capture whose agent collected arguments while the
+launcher exported `CUDAPROF_ARGS=0` fails, naming the switch, however the
+value reached the target (an `env` prefix, a wrapper script, the program
+itself). Each switch's capability field is listed in native_knobs.go.
+
+Profiler configuration is an arm's own when it is the change being
+measured: `-base-capture-flags` and `-target-capture-flags` (campaign and
+ab; ab's control takes the base's) follow the shared capture flags after
+`--` in that arm's captures alone. For an args-off against args-on
+comparison:
+
+```sh
+cudaprof campaign ... -base 'python3 train.py' -target 'python3 train.py' \
+  -target-capture-flags '--args' -- --inject /path/to/agent.so
+```
+
+Each arm's native knob receipt is built from its own flags, and each
+profiled run records the flags it was captured with.
+
+A run ends with the expected and got run counts per arm and one verdict,
+also in the receipt with its rules:
+
+- COMPLETE: every planned run happened and passed every check.
+- INCOMPLETE: a run is missing or did not finish (exit status, timeout,
+  unreadable or unsuccessful capture, contaminated isolation, an iteration
+  gate the device timestamps cannot decide because they violate a stream's
+  submission order across one of its boundaries), and no check failed.
+- FAIL: a check failed on evidence: wrong output, the iteration or shape
+  gate, a changed artifact or binary, another agent revision, a budget the
+  agent did not run with or a switch it did not take as exported, or a
+  record of runs that contradicts the plan.
+- UNQUALIFIED: every run happened and passed every check that could be
+  evaluated, and a check the result needs could not be evaluated for this
+  workload. A check that cannot be evaluated is not a pass, so this is
+  never COMPLETE, and it is not a failure either. campaign's shape gate is
+  the case: it matches kernels by NVTX application metadata, so a workload
+  with none (a training loop with no markers) gives it nothing to match,
+  and one whose remaining kernels lack evidence identically in both arms
+  (no launch record, say) cannot be matched in full.
+
+FAIL outranks INCOMPLETE, which outranks UNQUALIFIED.
+
+An arm run in a diagnostic configuration, `--api-callbacks all`
+(`CUDAPROF_API_CALLBACKS=all`), is labelled: the receipt has
+`"diagnostic": true` and `diagnostic_arms` names the switch per arm, both as
+the arm's knobs export it and as its captures' agent reports it, and each
+such run lists it in `diagnostic`. Its effect and overheads are computed and
+reported like any other, and the verdict is UNQUALIFIED at best, so a
+diagnostic arm never qualifies as a normal one; a check that fails still
+makes it FAIL, and a missing run INCOMPLETE. To report the all-API
+diagnostic's overhead on a workload:
+
+```sh
+cudaprof campaign ... -base 'python3 train.py' -target 'python3 train.py' \
+  -target-capture-flags '--api-callbacks all' -- --inject /path/to/agent.so
+```
+
+A summary over runs (a campaign's device-window effect and each arm's
+profile overhead, an A/B's delta) from fewer than 6 values is UNMEASURED
+and carries no number.
+
+### Files each command writes
+
+A checker that scans an output directory can allowlist these by name.
+
+| command | directory | files |
+| --- | --- | --- |
+| `capture` | beside `-o` | the `-o` profile only; its status, journals and images are inside it |
+| `record` | `-dir` | `native-knobs.json`, the knob receipt (every knob the agent reads, with its value, source and policy), the only file cudaprof writes there; the rest is the agent's: `handshake.json`, `capture.journal`, `modules/` (with `-modules=on`) and a `process-PID-GEN/` directory of the same per followed generation |
+| `ab` | `-o` | `ARM.pprof` and `ARM.log` per arm (`base`, `target`, `control`), `quiet.log` (with `-quiet`), `base-target.txt`, `base-target.json`, `base-control.txt`, `base-control.json` (with `-control`), `ab.txt`, `ab.json` |
+| `campaign` | `-o` | `campaign.json`, and per run `block-NNN-POS-MODE.stdout` and `.stderr`, where POS is `C1`, `G1`, `G2` or `C2` and MODE is `ordinary` or `profiled`; a profiled run adds `.pprof` and `.collector.log` |
+
+campaign and ab parse their capture flags against a `preflight.pprof` path
+in the directory but write no such file.
 
 ## Kernels
 

@@ -317,15 +317,17 @@ func TestParseCaptureArgsCrashTrace(t *testing.T) {
 // caller's own environment alone, so a value exported by a wrapper script
 // survives, and --capture-range=none is how it is turned back off. Exporting an
 // empty value instead would reach the agent as a mode name it does not know.
+// The flush interval is a budget, exported at its default, off.
 func TestCaptureEnvironmentOmitsUnsetCollectionPolicy(t *testing.T) {
-	env := captureEnvironment(captureOptions{Env: []string{"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi"}}, "session", "dir")
+	env := captureEnvironment(captureOptions{Env: []string{"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi", "CUDAPROF_FLUSH_INTERVAL_MS=20"}}, "session", "dir")
 	if got := lookupEnv(env, "CUDAPROF_CAPTURE_RANGE"); got != "cudaProfilerApi" {
 		t.Errorf("CUDAPROF_CAPTURE_RANGE = %q, want the caller's value", got)
 	}
-	for _, key := range []string{"CUDAPROF_FINALIZE", "CUDAPROF_FLUSH_INTERVAL_MS"} {
-		if got := lookupEnv(env, key); got != "" {
-			t.Errorf("%s = %q, want unset", key, got)
-		}
+	if got := lookupEnv(env, "CUDAPROF_FINALIZE"); got != "" {
+		t.Errorf("CUDAPROF_FINALIZE = %q, want unset", got)
+	}
+	if got := lookupEnv(env, "CUDAPROF_FLUSH_INTERVAL_MS"); got != "0" {
+		t.Errorf("CUDAPROF_FLUSH_INTERVAL_MS = %q, want 0, not the caller's 20", got)
 	}
 	env = captureEnvironment(captureOptions{Env: []string{"CUDAPROF_CAPTURE_RANGE=cudaProfilerApi"}, CaptureRange: captureRangeNone}, "session", "dir")
 	if got := lookupEnv(env, "CUDAPROF_CAPTURE_RANGE"); got != captureRangeNone {
@@ -470,6 +472,38 @@ func TestCaptureEnvironmentExportsAPIActivity(t *testing.T) {
 				t.Errorf("CUDAPROF_API_ACTIVITY = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestCaptureEnvironmentExportsAPIRecords checks that --api-records reaches
+// the agent as CUDAPROF_API_RECORDS, that an untouched flag leaves the
+// caller's value alone, and that a mode the agent does not know is refused
+// here rather than run as the agent's default.
+func TestCaptureEnvironmentExportsAPIRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		env  []string
+		want string
+	}{
+		{"unset", nil, nil, ""},
+		{"inherits", nil, []string{"CUDAPROF_API_RECORDS=all"}, "all"},
+		{"all", []string{"--api-records=all"}, nil, "all"},
+		{"overrides", []string{"--api-records", "off"}, []string{"CUDAPROF_API_RECORDS=all"}, "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := parseCaptureArgs(append(tc.args, "--", "true"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Env = tc.env
+			if got := lookupEnv(captureEnvironment(o, "session", "dir"), "CUDAPROF_API_RECORDS"); got != tc.want {
+				t.Errorf("CUDAPROF_API_RECORDS = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if _, err := parseCaptureArgs([]string{"--api-records=most", "--", "true"}); err == nil {
+		t.Error("--api-records=most was accepted")
 	}
 }
 

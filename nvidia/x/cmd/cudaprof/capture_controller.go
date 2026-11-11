@@ -26,78 +26,84 @@ type captureHandshake struct {
 }
 
 type captureRecordPayload struct {
-	State               string            `json:"state"`
-	Trigger             string            `json:"trigger"`
-	Kind                string            `json:"kind"`
-	Subtype             string            `json:"subtype"`
-	ModuleID            uint32            `json:"module_id"`
-	ModuleSize          uint64            `json:"module_size"`
-	ModuleFile          string            `json:"module_file"`
-	ModuleStored        bool              `json:"module_stored"`
-	ModuleReason        string            `json:"module_reason"`
-	ModuleUnchecked     bool              `json:"module_unchecked"`
-	ModuleSHA256        string            `json:"module_sha256"`
-	PCFunction          string            `json:"pc_function"`
-	PCOffset            uint64            `json:"pc_offset"`
-	PCSamples           uint64            `json:"pc_samples"`
-	PCReasons           map[string]uint64 `json:"pc_reasons,omitempty"`
-	Name                string            `json:"name"`
-	Error               string            `json:"error"`
-	Message             string            `json:"message"`
-	Operation           string            `json:"operation"`
-	Valid               bool              `json:"valid"`
-	Start               uint64            `json:"start"`
-	End                 uint64            `json:"end"`
-	Bytes               uint64            `json:"bytes"`
-	Queued              uint64            `json:"queued"`
-	Submitted           uint64            `json:"submitted"`
-	CopyKind            uint8             `json:"copy_kind"`
-	Value               uint32            `json:"value"`
-	OverheadKind        uint32            `json:"overhead_kind"`
-	ObjectKind          uint32            `json:"object_kind"`
-	SyncType            uint32            `json:"sync_type"`
-	CudaEventID         uint32            `json:"cuda_event_id"`
-	Device              uint32            `json:"device"`
-	Context             uint32            `json:"context"`
-	Stream              uint32            `json:"stream"`
-	Correlation         uint32            `json:"correlation"`
-	RuntimeCorrelation  uint32            `json:"runtime_correlation"`
-	ExternalKind        uint32            `json:"external_kind"`
-	ExternalID          uint64            `json:"external_id"`
-	Domain              string            `json:"domain"`
-	LifecycleEvent      string            `json:"lifecycle_event"`
-	DependencyEvent     string            `json:"dependency_event"`
-	Site                string            `json:"site"`
-	Ordinal             uint64            `json:"ordinal"`
-	CallbackID          uint32            `json:"callback_id"`
-	ProcessID           uint32            `json:"process_id"`
-	ThreadID            uint32            `json:"thread_id"`
-	MarkerDomain        string            `json:"marker_domain"`
-	MarkerID            uint32            `json:"marker_id"`
-	MarkerFlags         uint32            `json:"marker_flags"`
-	ReturnValue         uint32            `json:"return_value"`
-	GridDim             [3]uint32         `json:"grid"`
-	GridDimRaw          *[3]uint32        `json:"grid_dim"`
-	GridX               uint32            `json:"grid_x"`
-	GridY               uint32            `json:"grid_y"`
-	GridZ               uint32            `json:"grid_z"`
-	BlockDim            [3]uint32         `json:"block"`
-	BlockDimRaw         *[3]uint32        `json:"block_dim"`
-	BlockX              uint32            `json:"block_x"`
-	BlockY              uint32            `json:"block_y"`
-	BlockZ              uint32            `json:"block_z"`
-	RegistersPerThread  uint32            `json:"registers_per_thread"`
-	Registers           uint32            `json:"registers"`
-	DynamicSharedMemory uint32            `json:"dynamic_shared_memory"`
-	Smem                uint32            `json:"smem"`
-	GraphID             uint32            `json:"graph_id"`
-	GraphNodeID         uint64            `json:"graph_node_id"`
-	Edge                string            `json:"edge"`
-	API                 string            `json:"api"`
-	Index               uint32            `json:"index"`
-	ToggleFailures      uint32            `json:"toggle_failures"`
-	FlushNanos          uint64            `json:"flush_nanos"`
-	Dropped             uint64            `json:"dropped"`
+	State                string            `json:"state"`
+	Trigger              string            `json:"trigger"`
+	Kind                 string            `json:"kind"`
+	Subtype              string            `json:"subtype"`
+	ModuleID             uint32            `json:"module_id"`
+	ModuleSize           uint64            `json:"module_size"`
+	ModuleFile           string            `json:"module_file"`
+	ModuleStored         bool              `json:"module_stored"`
+	ModuleReason         string            `json:"module_reason"`
+	ModuleUnchecked      bool              `json:"module_unchecked"`
+	ModuleSHA256         string            `json:"module_sha256"`
+	PCFunction           string            `json:"pc_function"`
+	PCOffset             uint64            `json:"pc_offset"`
+	PCSamples            uint64            `json:"pc_samples"`
+	PCReasons            map[string]uint64 `json:"pc_reasons,omitempty"`
+	Name                 string            `json:"name"`
+	Error                string            `json:"error"`
+	Message              string            `json:"message"`
+	Operation            string            `json:"operation"`
+	Valid                bool              `json:"valid"`
+	Start                uint64            `json:"start"`
+	End                  uint64            `json:"end"`
+	Bytes                uint64            `json:"bytes"`
+	Queued               uint64            `json:"queued"`
+	Submitted            uint64            `json:"submitted"`
+	CopyKind             uint8             `json:"copy_kind"`
+	Value                uint32            `json:"value"`
+	OverheadKind         uint32            `json:"overhead_kind"`
+	ObjectKind           uint32            `json:"object_kind"`
+	SyncType             uint32            `json:"sync_type"`
+	CudaEventID          uint32            `json:"cuda_event_id"`
+	Device               uint32            `json:"device"`
+	Context              uint32            `json:"context"`
+	Stream               uint32            `json:"stream"`
+	Correlation          uint32            `json:"correlation"`
+	RuntimeCorrelation   uint32            `json:"runtime_correlation"`
+	ExternalKind         uint32            `json:"external_kind"`
+	ExternalID           uint64            `json:"external_id"`
+	Domain               string            `json:"domain"`
+	LifecycleEvent       string            `json:"lifecycle_event"`
+	DependencyEvent      string            `json:"dependency_event"`
+	Site                 string            `json:"site"`
+	Ordinal              uint64            `json:"ordinal"`
+	CallbackID           uint32            `json:"callback_id"`
+	ProcessID            uint32            `json:"process_id"`
+	ThreadID             uint32            `json:"thread_id"`
+	MarkerDomain         string            `json:"marker_domain"`
+	MarkerID             uint32            `json:"marker_id"`
+	MarkerFlags          uint32            `json:"marker_flags"`
+	ReturnValue          uint32            `json:"return_value"`
+	GridDim              [3]uint32         `json:"grid"`
+	GridDimRaw           *[3]uint32        `json:"grid_dim"`
+	GridX                uint32            `json:"grid_x"`
+	GridY                uint32            `json:"grid_y"`
+	GridZ                uint32            `json:"grid_z"`
+	BlockDim             [3]uint32         `json:"block"`
+	BlockDimRaw          *[3]uint32        `json:"block_dim"`
+	BlockX               uint32            `json:"block_x"`
+	BlockY               uint32            `json:"block_y"`
+	BlockZ               uint32            `json:"block_z"`
+	RegistersPerThread   uint32            `json:"registers_per_thread"`
+	Registers            uint32            `json:"registers"`
+	DynamicSharedMemory  uint32            `json:"dynamic_shared_memory"`
+	Cluster              *[3]uint32        `json:"cluster"`
+	StaticSharedMemory   uint32            `json:"static_shared_memory"`
+	LocalMemoryPerThread uint32            `json:"local_memory_per_thread"`
+	LocalMemoryTotal     uint64            `json:"local_memory_total"`
+	LaunchType           uint32            `json:"launch_type"`
+	DeviceLaunched       *bool             `json:"device_launched"`
+	Smem                 uint32            `json:"smem"`
+	GraphID              uint32            `json:"graph_id"`
+	GraphNodeID          uint64            `json:"graph_node_id"`
+	Edge                 string            `json:"edge"`
+	API                  string            `json:"api"`
+	Index                uint32            `json:"index"`
+	ToggleFailures       uint32            `json:"toggle_failures"`
+	FlushNanos           uint64            `json:"flush_nanos"`
+	Dropped              uint64            `json:"dropped"`
 	// The finalized record carries the breakdown of what the producer lost.
 	// Dropped above is their sum, and a sum cannot be acted on: the mechanisms
 	// have different remedies and one of them is not a remedy the reader has.
@@ -112,19 +118,32 @@ type captureRecordPayload struct {
 	// The pcsampling summary record. The agent folds samples in fixed-size
 	// tables, so these say how much of the run the pcsample records above
 	// actually account for.
-	PCPeriod             uint32          `json:"pc_period"`
-	PCHardwareBytes      uint64          `json:"pc_hardware_bytes"`
-	PCDistinct           uint32          `json:"pc_distinct"`
-	PCWritten            uint32          `json:"pc_written"`
-	PCFolded             uint64          `json:"pc_folded"`
-	PCTotal              uint64          `json:"pc_total"`
-	PCDropped            uint64          `json:"pc_dropped"`
-	PCHardwareLost       uint64          `json:"pc_hw_dropped"`
-	PCUnkeyed            uint64          `json:"pc_unkeyed"`
-	PCOverflows          uint64          `json:"pc_overflows"`
-	HWTrace              *HWTraceSummary `json:"hw_trace"`
-	BackpressureMaxNanos uint64          `json:"backpressure_max_nanos"`
-	DrainWriteMaxNanos   uint64          `json:"drain_write_max_nanos"`
+	PCPeriod             uint32             `json:"pc_period"`
+	PCHardwareBytes      uint64             `json:"pc_hardware_bytes"`
+	PCDistinct           uint32             `json:"pc_distinct"`
+	PCWritten            uint32             `json:"pc_written"`
+	PCFolded             uint64             `json:"pc_folded"`
+	PCTotal              uint64             `json:"pc_total"`
+	PCDropped            uint64             `json:"pc_dropped"`
+	PCHardwareLost       uint64             `json:"pc_hw_dropped"`
+	PCUnkeyed            uint64             `json:"pc_unkeyed"`
+	PCOverflows          uint64             `json:"pc_overflows"`
+	HWTrace              *HWTraceSummary    `json:"hw_trace"`
+	BackpressureMaxNanos uint64             `json:"backpressure_max_nanos"`
+	DrainWriteMaxNanos   uint64             `json:"drain_write_max_nanos"`
+	LaunchSlots          captureLaunchSlots `json:"launch_slots"`
+	// ModuleResolution is absent from an agent that predates it and from
+	// one that ran without module capture.
+	ModuleResolution *captureModuleResolution `json:"module_resolution"`
+	// APICalls is absent from an agent that kept every API record.
+	APICalls *captureAPICalls `json:"api_calls"`
+	// APICallbacks is absent, or null, unless the agent recorded every
+	// API call through the callback API.
+	APICallbacks *captureAPICallbackTotals `json:"api_callbacks"`
+	// Args is absent, or null, unless the agent copied kernel arguments.
+	Args *captureArgsTotals `json:"args"`
+	// BufferPool is absent from an agent that predates its accounting.
+	BufferPool *captureBufferPool `json:"buffer_pool"`
 }
 
 // observeOptions carries the caller's explicit choices into journal
@@ -368,6 +387,10 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	var workerAPIs []captureAPI
 	var workerDuration, workerCopyBytes, workerExternal, workerHostSamples, workerDropped, workerRecords uint64
 	var workerModules []captureModule
+	var workerModuleJoin *captureModuleJoin
+	var workerAPICalls *captureAPICalls
+	var workerArgs *captureArgsJoin
+	var workerAPICallbacks *captureAPICallbacks
 	var workerPCSamples []capturePCSample
 	var workerPCSampling *capturePCSampling
 	var workerHWTrace *HWTraceSummary
@@ -430,6 +453,30 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						workerExternal += metrics.external
 						workerHostSamples += metrics.hostSamples
 						workerModules = append(workerModules, metrics.modules...)
+						if metrics.moduleJoin != nil {
+							if workerModuleJoin == nil {
+								workerModuleJoin = new(captureModuleJoin)
+							}
+							workerModuleJoin.add(metrics.moduleJoin)
+						}
+						if metrics.apiCalls != nil {
+							if workerAPICalls == nil {
+								workerAPICalls = new(captureAPICalls)
+							}
+							workerAPICalls.add(metrics.apiCalls)
+						}
+						if metrics.args != nil {
+							if workerArgs == nil {
+								workerArgs = new(captureArgsJoin)
+							}
+							workerArgs.add(metrics.args)
+						}
+						if metrics.apiCallbacks != nil {
+							if workerAPICallbacks == nil {
+								workerAPICallbacks = new(captureAPICallbacks)
+							}
+							workerAPICallbacks.add(metrics.apiCallbacks)
+						}
 						workerPCSamples = append(workerPCSamples, metrics.pcSamples...)
 						workerPCSampling = mergePCSampling(workerPCSampling, metrics.pcSampling)
 						workerHWTrace = mergeHWTrace(workerHWTrace, metrics.hwTrace)
@@ -554,6 +601,30 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		// loaded device code and launched none of it still loaded it, and the
 		// image is the evidence of what was there to launch.
 		result.Modules = append(result.Modules, workerModules...)
+		if workerModuleJoin != nil {
+			if result.ModuleJoin == nil {
+				result.ModuleJoin = new(captureModuleJoin)
+			}
+			result.ModuleJoin.add(workerModuleJoin)
+		}
+		if workerAPICalls != nil {
+			if result.APICalls == nil {
+				result.APICalls = new(captureAPICalls)
+			}
+			result.APICalls.add(workerAPICalls)
+		}
+		if workerArgs != nil {
+			if result.Args == nil {
+				result.Args = new(captureArgsJoin)
+			}
+			result.Args.add(workerArgs)
+		}
+		if workerAPICallbacks != nil {
+			if result.APICallbacks == nil {
+				result.APICallbacks = new(captureAPICallbacks)
+			}
+			result.APICallbacks.add(workerAPICallbacks)
+		}
 		rawPCSamples := len(result.PCSamples) + len(workerPCSamples)
 		result.PCSamples = foldPCSamples(append(result.PCSamples, workerPCSamples...))
 		result.PCSampling = mergePCSampling(result.PCSampling, workerPCSampling)
@@ -622,6 +693,10 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 				result.FinalizeTrigger = targetObservedState.finalizeTrigger
 			}
 			result.Capability = stampProducerScope(stampProducer(targetObservedState.capabilityData, opts.producerIdentity()), targetObservedState.agentRevision, workerProducers)
+			result.NativeKnobMismatch = checkNativeKnobs(result.NativeKnobs, targetObservedState.capabilityData)
+			result.DiagnosticKnobs = diagnosticKnobs(targetObservedState.capabilityData)
+			result.Diagnostic = len(result.DiagnosticKnobs) > 0
+			result.NVTX = checkNVTXInjection(result.NVTX, targetObservedState.capabilityData)
 			if err := checkAgentPair(opts.producerIdentity(), nil, targetObservedState.agentRevision); err != nil {
 				result.Outcome = captureOutcomeInjection
 				result.CaptureError = err.Error()
@@ -685,6 +760,10 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	result.ExternalRecords = selectedMetrics.external
 	result.HostSampleRecords = selectedMetrics.hostSamples
 	result.Modules = selectedMetrics.modules
+	result.ModuleJoin = selectedMetrics.moduleJoin
+	result.APICalls = selectedMetrics.apiCalls
+	result.Args = selectedMetrics.args
+	result.APICallbacks = selectedMetrics.apiCallbacks
 	result.PCSamples, result.PCSampling = selectedMetrics.pcSamples, selectedMetrics.pcSampling
 	result.HWTrace = selectedMetrics.hwTrace
 	result.RecordLoss = selectedMetrics.loss.orNil()
@@ -701,6 +780,10 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	// activity records above it may have come from several processes, each with
 	// its own agent. Say so when they are not the same producer.
 	result.Capability = stampProducerScope(result.Capability, selectedState.agentRevision, workerProducers)
+	result.NativeKnobMismatch = checkNativeKnobs(result.NativeKnobs, selectedState.capabilityData)
+	result.DiagnosticKnobs = diagnosticKnobs(selectedState.capabilityData)
+	result.Diagnostic = len(result.DiagnosticKnobs) > 0
+	result.NVTX = checkNVTXInjection(result.NVTX, selectedState.capabilityData)
 	result.PhaseReceipt = buildPhaseReceipt(result, selectedPhaseEdges)
 	if err := checkAgentPair(opts.producerIdentity(), nil, selectedState.agentRevision); err != nil {
 		result.Outcome = captureOutcomeInjection
@@ -722,9 +805,16 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 	if selectedState.failure != "" {
 		errStr := agentFailureMessage(selectedState.failure, selectedState.failureError)
 		result.CaptureError = errStr
-		if selectedState.failure == "cupti_unavailable" {
+		switch {
+		case selectedState.failure == "cupti_unavailable":
 			result.Outcome = captureOutcomeUnsupported
-		} else {
+		case selectedState.finalizedFailure && result.DroppedRecords > 0:
+			// The agent bootstrapped, collected and finalized; its only
+			// failure is records it counted as dropped. That is a loss,
+			// not a failure to inject.
+			result.Outcome = captureOutcomeLoss
+			result.CaptureError = fmt.Sprintf("%s: finalized; records dropped: %d%s", errStr, result.DroppedRecords, result.RecordLoss.offeredOf())
+		default:
 			result.Outcome = captureOutcomeInjection
 		}
 		return result
@@ -954,6 +1044,10 @@ type journalState struct {
 	finalizeTrigger string
 	failure         string
 	failureError    string
+	// finalizedFailure reports a failure the finalized record states and
+	// no failure record explains: the producer finished, and what it
+	// counts as failed is in the record's loss counts.
+	finalizedFailure bool
 }
 
 // ranNoCUDA reports whether the generation this state describes ran no CUDA
@@ -972,9 +1066,19 @@ type journalMetrics struct {
 	loss                                       captureLoss
 	phaseEdges                                 []capturePhaseEdge
 	modules                                    []captureModule
+	moduleJoin                                 *captureModuleJoin
 	pcSamples                                  []capturePCSample
 	pcSampling                                 *capturePCSampling
 	hwTrace                                    *HWTraceSummary
+	apiCallSets                                apiCallSets
+	apiCalls                                   *captureAPICalls
+	argSets                                    argSets
+	apiCallbackRecords                         apiCallbackRecords
+	apiCallbackTotals                          *captureAPICallbackTotals
+	apiCallbackDropped                         uint64
+	apiCallbacks                               *captureAPICallbacks
+	argTotals                                  *captureArgsTotals
+	args                                       *captureArgsJoin
 }
 
 // capturePCSample is one program counter the agent's sampler saw, folded over
@@ -1230,6 +1334,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 	workers := make(map[[2]uint64]*captureWorker)
 	var activity, validActivity, validGraphTrace, generation, targetRecordCount uint64
 	var terminal bool
+	var resolution *captureModuleResolution
 	for _, record := range recovered.Records {
 		state.records++
 		if record.Session != id || record.Generation == 0 {
@@ -1460,6 +1565,13 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				GraphID:             payload.GraphID,
 				GraphNodeID:         payload.GraphNodeID,
 				ModuleID:            payload.ModuleID,
+
+				Cluster:              payload.Cluster,
+				StaticSharedMemory:   payload.StaticSharedMemory,
+				LocalMemoryPerThread: payload.LocalMemoryPerThread,
+				LocalMemoryTotal:     payload.LocalMemoryTotal,
+				LaunchType:           payload.LaunchType,
+				DeviceLaunched:       payload.DeviceLaunched,
 			})
 			if !valid {
 				continue
@@ -1538,6 +1650,51 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 			// the journal by the gemms command, not summarized here.
 			if terminal || !state.bootstrap || !state.capability || (payload.Kind != "gemm" && payload.Kind != "gemm_launch") {
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order gemm record")
+			}
+		case wire.KindWindow:
+			// Cumulative counters written while the target ran. They let a
+			// reader see loss before the finalized record; once that record
+			// is here it holds the same totals, so this reader keeps only the
+			// ordering check.
+			if terminal || !state.bootstrap || !state.capability || payload.Kind != "window" {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order window record")
+			}
+		case wire.KindAPICalls:
+			// Per-cbid counts of the API calls whose records the agent did
+			// not keep. Cumulative, so only the newest set per domain is
+			// kept; the finalized record's totals say whether it is whole.
+			if terminal || !state.bootstrap || !state.capability {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("out-of-order api_calls record")
+			}
+			if err := metrics.apiCallSets.add(record.Payload); err != nil {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, err
+			}
+		case wire.KindArgs:
+			// Kernel argument bytes, copied at each launch's entry and
+			// written only when the target asked for them. They join kernel
+			// records by correlation id once the journal is read.
+			if terminal || !state.bootstrap || !state.capability {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("out-of-order args record")
+			}
+			if err := metrics.argSets.add(record.Payload); err != nil {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, err
+			}
+		case wire.KindAPICallback:
+			// One API call as the callback API saw it, written only under
+			// the all-API diagnostic. Joined to the activity API records
+			// once the journal is read.
+			if terminal || !state.bootstrap || !state.capability {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("out-of-order api_callback record")
+			}
+			if err := metrics.apiCallbackRecords.add(record.Payload); err != nil {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, err
+			}
+		case wire.KindDiag:
+			// The agent's timing of its own work, written only when the
+			// target asked for it. cudaprof diag reads it back; here it
+			// is only ordered.
+			if terminal || !state.bootstrap || !state.capability || payload.Kind != "diag" {
+				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("untyped or out-of-order diag record")
 			}
 		case wire.KindHost:
 			// Host run-state samples. They are not device work and never
@@ -1645,6 +1802,21 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				cp := *payload.HWTrace
 				metrics.hwTrace = &cp
 			}
+			if ls := payload.LaunchSlots; ls.Overwritten+ls.Unfilled > 0 {
+				metrics.loss.LaunchSlots = &ls
+			}
+			if bp := payload.BufferPool; bp != nil && bp.Exhausted > 0 {
+				metrics.loss.BufferPool = bp
+			}
+			resolution = payload.ModuleResolution
+			metrics.apiCalls = metrics.apiCallSets.result(payload.APICalls)
+			metrics.argTotals = payload.Args
+			metrics.apiCallbackTotals = payload.APICallbacks
+			if k := payload.ByKind; k != nil {
+				if d := (*k)["api_callback"].Dropped; d != nil {
+					metrics.apiCallbackDropped = *d
+				}
+			}
 			switch payload.State {
 			case "no_cuda_observed":
 				state.noCUDA = true
@@ -1656,7 +1828,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				}
 			case "producer_failure":
 				if state.failure == "" {
-					state.failure = payload.State
+					state.failure, state.finalizedFailure = payload.State, true
 				}
 			default:
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("unknown finalized state")
@@ -1691,6 +1863,26 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 		}
 	}
 	recovered.Stats.Records = activity
+	// Argument capture is on when the agent wrote an args record or said
+	// what it copied; only then is a kernel without arguments a gap.
+	if metrics.argSets.launches != nil || metrics.argTotals != nil {
+		join := joinKernelArgs(metrics.argSets, activities, metrics.argTotals)
+		metrics.args = &join
+	}
+	// All-API callbacks are on when the agent wrote a callback record or
+	// said what it recorded.
+	if metrics.apiCallbackRecords != nil || metrics.apiCallbackTotals != nil {
+		join := joinAPICallbacks(metrics.apiCallbackRecords, apis, metrics.apiCalls, metrics.apiCallbackTotals, metrics.apiCallbackDropped)
+		metrics.apiCallbacks = &join
+	}
+	// Module capture is on when the agent wrote a module or said how it
+	// resolved launches; only then is a missing digest a fact about the join
+	// rather than about a capture that never asked for modules.
+	if len(metrics.modules) > 0 || resolution != nil {
+		join := stampModuleDigests(filepath.Dir(path), metrics.modules, activities)
+		join.Resolution = resolution
+		metrics.moduleJoin = &join
+	}
 	workerList := make([]captureWorker, 0, len(workers))
 	for _, worker := range workers {
 		workerList = append(workerList, *worker)

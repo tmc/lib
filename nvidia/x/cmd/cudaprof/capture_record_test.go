@@ -1445,6 +1445,30 @@ func TestCaptureProfileCarriesExternalCorrelation(t *testing.T) {
 	}
 }
 
+// TestCaptureProfileKeepsExternalIDsExact pins the correlation contract's
+// integer rule at both edges a capture has. The producer writes an external ID
+// as a JSON number, and a decoder that goes through float64 -- a map[string]any,
+// a JavaScript reader -- rounds every ID above 2^53 to a neighbour. A rounded
+// ID is not an unknown one: it names a different framework scope, and the
+// kernel is attributed to it. So the journal is decoded into uint64 and the
+// profile carries the ID as a decimal string, never as a pprof numeric label,
+// which is int64 and would turn the top half of the range negative.
+//
+// 2^53+1 is the smallest ID a float64 cannot hold; 2^64-1 is the largest a
+// producer can push.
+func TestCaptureProfileKeepsExternalIDsExact(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	for _, id := range []string{"9007199254740993", "18446744073709551615"} {
+		t.Run(id, func(t *testing.T) {
+			activities := externalJournal(t, sessionHex, `{"kind":"external_correlation","external_kind":3,"external_id":`+id+`,"correlation":9}`)
+			labels, _ := externalLabels(t, activities, sessionHex)
+			if got := labels["attributed"]["cupti.external.id"]; got != id {
+				t.Errorf("cupti.external.id = %q, want %q exactly", got, id)
+			}
+		})
+	}
+}
+
 // TestCaptureProfileWithoutExternalIDsClaimsNothing is the negative control for
 // the test above: a capture whose target pushed no external IDs at all must
 // publish no external labels, rather than a namespace it invented or a match it
@@ -1892,6 +1916,207 @@ func TestObserveJournalGraphLifecycleRefusals(t *testing.T) {
 			appendRecords(t, path, sid, 1234, 1, records)
 			if _, _, _, _, _, _, err := observeJournal(path, hex.EncodeToString(sid[:]), 1234, 0); err == nil {
 				t.Fatal("accepted invalid lifecycle envelope")
+			}
+		})
+	}
+}
+
+// TestObserveJournalReadsWindowsAndSlotLoss feeds observeJournal a journal
+// holding window records between activity, as an agent run with
+// CUDAPROF_WINDOW_MS writes it, and a finalized record whose launch slots
+// wrapped. The windows must not fail the capture, which is what an unknown kind
+// does, and the slot loss must reach the capture's loss statement. A window
+// ahead of the capability record is refused like any other ring record.
+func TestObserveJournalReadsWindowsAndSlotLoss(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	raw, _ := hex.DecodeString(sessionHex)
+	var sid [16]byte
+	copy(sid[:], raw)
+	window := wire.Record{Kind: wire.KindWindow, Payload: []byte(`{"kind":"window","window":1,"final":false,"idle":false}`)}
+	records := []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
+		window,
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"k","valid":true,"start":100,"end":200,"device":0,"correlation":9}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1,"launch_slots":{"capacity":8192,"launches":9000,"hits":8192,"overwritten":808,"unfilled":0,"exit_misses":3}}`)},
+	}
+	path := filepath.Join(t.TempDir(), "capture.journal")
+	appendRecords(t, path, sid, 1234, 1, records)
+	_, _, metrics, activities, _, _, err := observeJournal(path, sessionHex, 1234, 0)
+	if err != nil {
+		t.Fatalf("observeJournal: %v", err)
+	}
+	if len(activities) != 1 {
+		t.Errorf("decoded %d activities, want 1", len(activities))
+	}
+	want := captureLaunchSlots{Capacity: 8192, Launches: 9000, Hits: 8192, Overwritten: 808, ExitMisses: 3}
+	if got := metrics.loss.LaunchSlots; got == nil || *got != want {
+		t.Errorf("loss.launch_slots = %+v, want %+v", got, want)
+	}
+
+	early := []wire.Record{records[0], window, records[1], records[3], records[4]}
+	path = filepath.Join(t.TempDir(), "capture.journal")
+	appendRecords(t, path, sid, 1234, 1, early)
+	if _, _, _, _, _, _, err := observeJournal(path, sessionHex, 1234, 0); err == nil {
+		t.Error("a window ahead of the capability record was accepted")
+	}
+}
+
+// TestCaptureProfileCarriesKernelGeometry takes two kernel records from journal
+// bytes to the published profile: one from an agent that reports the extended
+// launch geometry and one from an agent that does not. The first gets its
+// cluster, static shared memory, local memory and launch type as labels; the
+// second gets none of those labels, because a missing field is unknown, and a
+// label of 0 would claim a launch with no cluster and no static memory.
+func TestCaptureProfileCarriesKernelGeometry(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	raw, _ := hex.DecodeString(sessionHex)
+	var sid [16]byte
+	copy(sid[:], raw)
+	records := []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"clustered","valid":true,"start":100,"end":200,"device":0,"correlation":9,"grid":[8,1,1],"block":[128,1,1],"cluster":[2,1,1],"static_shared_memory":1024,"local_memory_per_thread":16,"local_memory_total":8589934592,"launch_type":2}`)},
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"older","valid":true,"start":300,"end":400,"device":0,"correlation":11,"grid":[1,1,1],"block":[32,1,1]}`)},
+		{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":2}`)},
+	}
+	path := filepath.Join(t.TempDir(), "capture.journal")
+	appendRecords(t, path, sid, 1234, 1, records)
+	_, _, _, activities, _, _, err := observeJournal(path, sessionHex, 1234, 0)
+	if err != nil {
+		t.Fatalf("observeJournal: %v", err)
+	}
+	if len(activities) == 2 && activities[0].LocalMemoryTotal != 8589934592 {
+		t.Errorf("local_memory_total = %d, want 8589934592", activities[0].LocalMemoryTotal)
+	}
+	out := filepath.Join(t.TempDir(), "capture.pprof")
+	result := captureResult{Session: sessionHex, TargetPID: 1234, Activities: activities, Outcome: captureOutcomeCollected, CaptureSuccess: true}
+	if err := writeCaptureStatus(out, result, captureArtifactBudget{}); err != nil {
+		t.Fatalf("writeCaptureStatus: %v", err)
+	}
+	c, _ := readWrittenCapture(t, out)
+	labels := map[string]map[string][]string{}
+	for _, s := range c.Profile.Sample {
+		if n := s.Label["name"]; len(n) == 1 {
+			labels[n[0]] = s.Label
+		}
+	}
+	want := map[string]string{"cluster": "2,1,1", "static_smem": "1024", "local_mem_per_thread": "16", "launch_type": "2"}
+	for k, v := range want {
+		if got := labels["clustered"][k]; len(got) != 1 || got[0] != v {
+			t.Errorf("clustered kernel label %s = %q, want %q", k, got, v)
+		}
+		if got, ok := labels["older"][k]; ok {
+			t.Errorf("kernel without extended geometry has label %s = %q", k, got)
+		}
+	}
+}
+
+// TestObserveJournalReadsAPICalls feeds observeJournal the per-cbid counts an
+// agent in referenced mode writes: a window set, then a final set split over
+// two parts, then the finalized totals. The counts are cumulative, so the
+// capture must report the final set alone; summing the sets would count the
+// window's calls twice. Final counts that disagree with the totals are
+// reported as incomplete, and a set ahead of the capability record is
+// refused like any other ring record.
+func TestObserveJournalReadsAPICalls(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	raw, _ := hex.DecodeString(sessionHex)
+	var sid [16]byte
+	copy(sid[:], raw)
+	calls := func(s string) wire.Record { return wire.Record{Kind: wire.KindAPICalls, Payload: []byte(s)} }
+	head := []wire.Record{
+		{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+		{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","api_records":true,"api_record_mode":"referenced"}`)},
+	}
+	body := []wire.Record{
+		calls(`{"kind":"api_calls","window":1,"final":false,"domain":"runtime","part":0,"calls":{"3":2},"last":true}`),
+		calls(`{"kind":"api_calls","window":1,"final":false,"domain":"driver","part":0,"calls":{},"last":true}`),
+		{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"k","valid":true,"start":100,"end":200,"device":0,"correlation":9}`)},
+		calls(`{"kind":"api_calls","window":2,"final":true,"domain":"runtime","part":0,"calls":{"3":5},"last":false}`),
+		calls(`{"kind":"api_calls","window":2,"final":true,"domain":"runtime","part":1,"calls":{"18":1},"last":true}`),
+		calls(`{"kind":"api_calls","window":2,"final":true,"domain":"driver","part":0,"calls":{"21":4},"last":true}`),
+	}
+	finalized := func(runtime, driver int) wire.Record {
+		return wire.Record{Kind: wire.KindFinalized, Payload: fmt.Appendf(nil, `{"state":"collected","activity":1,"api_calls":{"mode":"referenced","runtime":%d,"driver":%d}}`, runtime, driver)}
+	}
+	observe := func(records []wire.Record) (journalMetrics, error) {
+		path := filepath.Join(t.TempDir(), "capture.journal")
+		appendRecords(t, path, sid, 1234, 1, records)
+		_, _, metrics, _, _, _, err := observeJournal(path, sessionHex, 1234, 0)
+		return metrics, err
+	}
+
+	metrics, err := observe(slices.Concat(head, body, []wire.Record{finalized(6, 4)}))
+	if err != nil {
+		t.Fatalf("observeJournal: %v", err)
+	}
+	want := &captureAPICalls{Mode: "referenced", Runtime: 6, Driver: 4, RuntimeCalls: map[uint32]uint64{3: 5, 18: 1}, DriverCalls: map[uint32]uint64{21: 4}}
+	if !reflect.DeepEqual(metrics.apiCalls, want) {
+		t.Errorf("api_calls = %+v, want %+v", metrics.apiCalls, want)
+	}
+	result := captureResult{APICalls: metrics.apiCalls, ChildrenFollowed: true}
+	if note := projectionNotes(result); !strings.Contains(note, "6 runtime and 4 driver API call(s)") {
+		t.Errorf("projection notes %q do not report the counted calls", note)
+	}
+
+	metrics, err = observe(slices.Concat(head, body, []wire.Record{finalized(7, 4)}))
+	if err != nil {
+		t.Fatalf("observeJournal: %v", err)
+	}
+	if a := metrics.apiCalls; a == nil || !a.Incomplete || a.Runtime != 7 {
+		t.Errorf("final counts summing to 6 against a total of 7: api_calls = %+v, want incomplete with the total kept", a)
+	}
+
+	early := slices.Concat(head[:1], body[:1], head[1:], body[1:], []wire.Record{finalized(6, 4)})
+	if _, err := observe(early); err == nil {
+		t.Error("an api_calls record ahead of the capability record was accepted")
+	}
+}
+
+// TestObserveJournalReadsBufferPool reads the agent's buffer pool accounting.
+// A pool that was exhausted reaches the loss statement and names the setting
+// that enlarges it; one that never was adds nothing. The capability record's
+// buffer_bytes and buffer_count must not collide with the finalized record's
+// buffer_pool object, which would refuse the whole journal.
+func TestObserveJournalReadsBufferPool(t *testing.T) {
+	const sessionHex = "0123456789abcdef0123456789abcdef"
+	raw, _ := hex.DecodeString(sessionHex)
+	var sid [16]byte
+	copy(sid[:], raw)
+	for _, tt := range []struct {
+		name      string
+		exhausted uint64
+	}{
+		{"exhausted", 3},
+		{"never exhausted", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			records := []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","buffer_bytes":4194304,"buffer_count":4}`)},
+				{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"k","valid":true,"start":100,"end":200,"device":0,"correlation":9}`)},
+				{Kind: wire.KindFinalized, Payload: fmt.Appendf(nil, `{"state":"collected","activity":1,"dropped":40,"native_dropped":40,"buffer_pool":{"buffers":4,"buffer_bytes":4194304,"granted":9,"exhausted":%d,"high_water":4,"touched":4}}`, tt.exhausted)},
+			}
+			path := filepath.Join(t.TempDir(), "capture.journal")
+			appendRecords(t, path, sid, 1234, 1, records)
+			_, _, metrics, _, _, _, err := observeJournal(path, sessionHex, 1234, 0)
+			if err != nil {
+				t.Fatalf("observeJournal: %v", err)
+			}
+			got := metrics.loss.BufferPool
+			if tt.exhausted == 0 {
+				if got != nil {
+					t.Errorf("loss.buffer_pool = %+v for a pool never exhausted", got)
+				}
+				return
+			}
+			want := captureBufferPool{Buffers: 4, BufferBytes: 4 << 20, Granted: 9, Exhausted: 3, HighWater: 4, Touched: 4}
+			if got == nil || *got != want {
+				t.Fatalf("loss.buffer_pool = %+v, want %+v", got, want)
+			}
+			if s := metrics.loss.dominant(nil); !strings.Contains(s, "3 buffer request(s) found all 4 buffers of 4 MiB held") {
+				t.Errorf("loss statement %q does not name the exhausted pool", s)
 			}
 		})
 	}

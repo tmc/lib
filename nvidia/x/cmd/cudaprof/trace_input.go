@@ -47,7 +47,7 @@ func loadTraceSessionLimits(path, domain string, limits traceInputLimits) (*trac
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if domain != "driver" && domain != "runtime" {
+	if domain != "driver" && domain != "runtime" && domain != "launch" {
 		return nil, fmt.Errorf("trace: invalid API domain %q", domain)
 	}
 	f, err := os.Open(path)

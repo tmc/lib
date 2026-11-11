@@ -24,6 +24,16 @@ const usage = `Usage: cudaprof [pprof flags] capture.pprof
 To capture a GPU profile from a command:
   cudaprof capture [-o profile.pprof] [--max-records=N] -- command [args...]
 
+To stream live observations to a separate local sink:
+  cudaprof sink --socket PATH [--journal-dir DIR]
+  cudaprof stream --socket PATH --inject AGENT -- command [args...]
+
+To retain raw file journals without post-exit conversion:
+  cudaprof record --dir NEW_DIR --modules=off --inject AGENT -- command [args...]
+
+To read the agent's timing of its own work (--diag-timing), joined to workload steps:
+  cudaprof diag [-steps steps.txt] [-events=false] JOURNAL|DIR...
+
 To view 5-tier pipeline (Go -> CUDA C++ -> Tile IR -> PTX -> SASS):
   cudaprof view [-http=127.0.0.1:8088] [-html=report.html] [kernel] capture.pprof
 
@@ -112,6 +122,9 @@ To summarize qualified operation matching and existing alignment receipts:
 
 To collect an interleaved correctness-gated campaign inside one GPU lock:
   cudaprof campaign -h
+
+To write the manifest campaign and ab preflight their binaries against:
+  cudaprof manifest -revision REV file...
 
 To inspect available dependency evidence:
   cudaprof dependency capture.pprof
@@ -203,12 +216,17 @@ func commands() []command {
 		{name: "counter-gemv", run: func(args []string) error { return runCounterGEMVCommand(args[1:]) }},
 		{name: "overview", run: func(args []string) error { return runOverviewCommand(args[1:]) }},
 		{name: "comparison-summary", run: func(args []string) error { return runComparisonSummaryCommand(args[1:], os.Stdout) }},
-		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout) }},
+		{name: "manifest", usage: manifestUsage, run: func(args []string) error { return runManifestCommand(args[1:], os.Stdout) }},
+		{name: "campaign", run: func(args []string) error { return runCampaignCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "dependency", run: func(args []string) error { return runDependencyCommand(args[1:]) }},
 		{name: "probe", run: func(args []string) error { return runProbeCommand(args[1:]) }},
 		{name: "counter-receipt", run: func(args []string) error { return runCounterReceiptCommand(args[1:]) }},
 		{name: "capture", run: func(args []string) error { return runCaptureCommand(args[1:]) }},
 		{name: "verify-capture", usage: verifyCaptureUsage, run: func(args []string) error { return runVerifyCaptureCommand(args[1:], os.Stdout) }},
+		{name: "sink", run: func(args []string) error { return runSinkCommand(args[1:]) }},
+		{name: "stream", run: func(args []string) error { return runStreamCommand(args[1:]) }},
+		{name: "record", run: func(args []string) error { return runRecordCommand(args[1:]) }},
+		{name: "diag", usage: diagUsage, run: func(args []string) error { return runDiagCommand(args[1:], os.Stdout) }},
 		{name: "import-ncu", usage: importNCUUsage, run: func(args []string) error { return runImportNCUCommand(args[1:], os.Stdout) }},
 		{name: "health-capacity", usage: healthCapacityUsage, run: func(args []string) error { return runHealthCapacityCommand(args[1:], os.Stdout) }},
 		{name: "operator-summary", usage: operatorSummaryUsage, run: func(args []string) error { return runOperatorSummaryCommand(args[1:], os.Stdout) }},

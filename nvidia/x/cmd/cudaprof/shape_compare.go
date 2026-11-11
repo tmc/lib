@@ -30,12 +30,12 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("shape-compare", flag.ContinueOnError)
 	fs.SetOutput(stdout)
 	fs.Usage = func() {
-		fmt.Fprintln(stdout, "usage: cudaprof shape-compare [-domain driver|runtime] [-iteration-marker RE] base.pprof target.pprof")
+		fmt.Fprintln(stdout, "usage: cudaprof shape-compare [-domain driver|runtime|launch] [-iteration-marker RE] base.pprof target.pprof")
 		fs.PrintDefaults()
 	}
 	scope := fs.String("scope", "model", "model, component or geometry; component requires explicit request mappings")
 	requestPairs := fs.String("request-pairs", "", "JSON array declaring process/journal/request/role equivalence for v2/v3 metadata")
-	domain := fs.String("domain", "driver", "submission API domain: driver or runtime")
+	domain := fs.String("domain", "driver", "submission API domain: driver, runtime, or launch (each kernel's own launch record, runtime or driver; not with -scope component)")
 	pattern := fs.String("iteration-marker", "arg_reduce", "kernel marker for the separate stationarity gate")
 	maxRecords := fs.Int64("max-records", 0, "maximum journal records; 0 uses recorded bounds")
 	journalBytes := fs.Int64("journal-bytes", 0, "maximum decompressed journal bytes; 0 uses recorded bounds")
@@ -46,12 +46,12 @@ func runShapeCompare(args []string, stdout io.Writer) error {
 		return err
 	}
 	if fs.NArg() != 2 {
-		return fmt.Errorf("usage: cudaprof shape-compare [-domain driver|runtime] [-iteration-marker RE] base.pprof target.pprof")
+		return fmt.Errorf("usage: cudaprof shape-compare [-domain driver|runtime|launch] [-iteration-marker RE] base.pprof target.pprof")
 	}
 	if *scope != "model" && *scope != "component" && *scope != "geometry" {
 		return fmt.Errorf("shape-compare: invalid scope %q", *scope)
 	}
-	if *domain != "driver" && *domain != "runtime" {
+	if *domain != "driver" && *domain != "runtime" && (*domain != "launch" || *scope == "component") {
 		return fmt.Errorf("shape-compare: invalid API domain %q", *domain)
 	}
 	if *maxRecords < 0 || *journalBytes < 0 {

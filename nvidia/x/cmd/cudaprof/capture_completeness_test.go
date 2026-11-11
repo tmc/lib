@@ -479,3 +479,58 @@ func TestHWTraceFallbackMarksCapturePartial(t *testing.T) {
 		t.Fatalf("checkCaptureCompletion with --allow-incomplete failed: %v", err)
 	}
 }
+
+// TestCaptureOutcomeCountedLoss: a target whose agent bootstrapped,
+// collected and finalized, with a finalized record that reports dropped
+// records and no failure record, is records-dropped, not injection-failed.
+// The first case is the GB10 step 7 block 3 G1 capture: one api_calls
+// record of 294,931 dropped at finalization. A failure record keeps
+// injection-failed, as does a producer failure with nothing dropped.
+func TestCaptureOutcomeCountedLoss(t *testing.T) {
+	const smoke = `{"state":"producer_failure","trigger":"exit","activity":1,"dropped":1,"queue_dropped":1,"queue_capacity_dropped":1,"offered":294931,"retained":294930,` +
+		`"by_kind":{"api_calls":{"offered":2,"retained":1,"dropped":1}}}`
+	failure := wire.Record{Kind: wire.KindFailure, Payload: []byte(`{"state":"producer_failure","error":"flush thread creation failed"}`)}
+	tests := []struct {
+		name      string
+		failure   *wire.Record
+		finalized string
+		outcome   string
+		success   bool
+		dropped   uint64
+	}{
+		{"dropped at finalization", nil, smoke, captureOutcomeLoss, false, 1},
+		{"failure record and drops", &failure, smoke, captureOutcomeInjection, false, 1},
+		{"failure record", &failure, `{"state":"producer_failure","activity":1}`, captureOutcomeInjection, false, 0},
+		{"producer failure, nothing dropped", nil, `{"state":"producer_failure","activity":1}`, captureOutcomeInjection, false, 0},
+		{"collected", nil, `{"state":"collected","activity":1}`, captureOutcomeCollected, true, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var sid [16]byte
+			raw, _ := hex.DecodeString(completenessSessionID)
+			copy(sid[:], raw)
+			records := []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability"}`)},
+				{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","valid":true,"start":10,"end":20}`)},
+			}
+			if tt.failure != nil {
+				records = append(records, *tt.failure)
+			}
+			records = append(records, wire.Record{Kind: wire.KindFinalized, Payload: []byte(tt.finalized)})
+			writeHandshake(t, dir, completenessSessionID, 41, 2)
+			appendRecords(t, filepath.Join(dir, "capture.journal"), sid, 41, 2, records)
+			got := observeCompleteness(t, dir)
+			if got.Outcome != tt.outcome || got.CaptureSuccess != tt.success || got.DroppedRecords != tt.dropped {
+				t.Fatalf("outcome %q success %v dropped %d (error %q), want %q %v %d", got.Outcome, got.CaptureSuccess, got.DroppedRecords, got.CaptureError, tt.outcome, tt.success, tt.dropped)
+			}
+			if !got.BootstrapSeen || !got.CollectorFinalized || got.ActivityRecords != 1 {
+				t.Errorf("bootstrap %v finalized %v activity %d: the records stay", got.BootstrapSeen, got.CollectorFinalized, got.ActivityRecords)
+			}
+			if tt.outcome == captureOutcomeLoss && got.CaptureError != "producer_failure: finalized; records dropped: 1 of 294931 offered" {
+				t.Errorf("capture error %q", got.CaptureError)
+			}
+		})
+	}
+}

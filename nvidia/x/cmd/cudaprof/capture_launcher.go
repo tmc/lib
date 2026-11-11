@@ -40,6 +40,12 @@ const (
 	captureOutcomeUnsupported = "unsupported"
 	captureOutcomeInjection   = "injection-failed"
 	captureOutcomeTransport   = "transport-failed"
+	// captureOutcomeLoss reports a target whose agent bootstrapped,
+	// collected and finalized, and whose finalized record reports records
+	// it dropped and no other failure. The capture holds everything but
+	// the counted records; it is not successful, and it is not an
+	// injection failure, which is what such a run was once labelled.
+	captureOutcomeLoss = "records-dropped"
 	// captureOutcomeNotFinalized reports a target whose journal decoded
 	// completely and whose producer never wrote a finalized record. It is
 	// split out of transport-failed because the transport is exactly what did
@@ -118,6 +124,47 @@ type captureLoss struct {
 	// them a capacity drop is a count with no cause.
 	BackpressureMaxNanos uint64 `json:"backpressure_max_nanos,omitempty"`
 	DrainWriteMaxNanos   uint64 `json:"drain_write_max_nanos,omitempty"`
+	// LaunchSlots is present when kernel records lost the launch that names
+	// their module: the slot table wrapped before the record arrived, or no
+	// launch filled the slot. Those kernels carry no module_id, which is
+	// otherwise indistinguishable from a kernel whose module is unknown.
+	LaunchSlots *captureLaunchSlots `json:"launch_slots,omitempty"`
+	// BufferPool is present when CUPTI asked for an activity buffer and
+	// every buffer in the agent's pool was held. CUPTI drops records for as
+	// long as such a request goes unmet, and those drops are in Native; this
+	// says which mechanism they came from.
+	BufferPool *captureBufferPool `json:"buffer_pool,omitempty"`
+}
+
+// offeredOf returns " of N offered" when l counts the records offered,
+// and "" otherwise.
+func (l *captureLoss) offeredOf() string {
+	if l == nil || l.Offered == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" of %d offered", l.Offered)
+}
+
+// captureBufferPool is the agent's activity buffer pool accounting from the
+// finalized record. Touched x BufferBytes is the pool's resident cost.
+type captureBufferPool struct {
+	Buffers     uint64 `json:"buffers"`
+	BufferBytes uint64 `json:"buffer_bytes"`
+	Granted     uint64 `json:"granted"`
+	Exhausted   uint64 `json:"exhausted"`
+	HighWater   uint64 `json:"high_water"`
+	Touched     uint64 `json:"touched"`
+}
+
+// captureLaunchSlots is the agent's launch-slot accounting from the finalized
+// record.
+type captureLaunchSlots struct {
+	Capacity    uint64 `json:"capacity"`
+	Launches    uint64 `json:"launches"`
+	Hits        uint64 `json:"hits"`
+	Overwritten uint64 `json:"overwritten"`
+	Unfilled    uint64 `json:"unfilled"`
+	ExitMisses  uint64 `json:"exit_misses"`
 }
 
 // admitWaitNanos mirrors ADMIT_WAIT_NANOS in cupti_agent.c: how long admission
@@ -146,6 +193,16 @@ func (l captureLoss) writeLatencyNote() string {
 	return note + ")"
 }
 
+// poolNote says how often CUPTI found the agent's buffer pool exhausted,
+// which is the mechanism behind native drops that a larger pool removes.
+func (l captureLoss) poolNote() string {
+	p := l.BufferPool
+	if p == nil || p.Exhausted == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%d buffer request(s) found all %d buffers of %d MiB held; CUDAPROF_BUFFER_POOL raises the count)", p.Exhausted, p.Buffers, p.BufferBytes>>20)
+}
+
 // orNil drops an all-zero breakdown so a capture that lost nothing, and one
 // from a producer that reports no breakdown, publish no field rather than a
 // row of zeros that reads like a measurement.
@@ -169,7 +226,7 @@ func (l captureLoss) dominant(capability json.RawMessage) string {
 	case l.QueueCapacity >= l.Native && l.QueueCapacity >= l.Queue:
 		return fmt.Sprintf("%d lost to the agent's pending ring filling up: the producer outran the drain%s%s", l.QueueCapacity, l.writeLatencyNote(), volumeRemedy(capability))
 	case l.Native >= l.Queue:
-		return fmt.Sprintf("%d dropped by CUPTI before the agent saw them: the device outran the activity buffers%s", l.Native, volumeRemedy(capability))
+		return fmt.Sprintf("%d dropped by CUPTI before the agent saw them: the device outran the activity buffers%s%s", l.Native, l.poolNote(), volumeRemedy(capability))
 	default:
 		return fmt.Sprintf("%d refused by the agent queue (%d oversize, %d contention, %d capacity)", l.Queue, l.QueueOversize, l.QueueContention, l.QueueCapacity)
 	}
@@ -193,9 +250,16 @@ func (l captureLoss) dominant(capability json.RawMessage) string {
 // drop is made of". Total volume does not set that latency. Six measured runs
 // agree -- cutting volume eightfold left retention anywhere from 1% to 77%,
 // a spread wider than the difference between the configurations.
+//
+// An agent that reports api_record_mode "referenced" already kept only the
+// API records activity records name and counted the rest, so the order of
+// magnitude is spent; what is left is the referenced records themselves.
 func volumeRemedy(capability json.RawMessage) string {
 	if !apiRecordsEnabled(capability) {
 		return ", and this run already collected no API attribution, so the remaining levers are a shorter workload or fewer captured generations"
+	}
+	if apiRecordMode(capability) == "referenced" {
+		return ", and this run already kept only the API records that activity records name (the rest are counted per cbid), so --api-records=off, which drops those too, buys a smaller journal; that buys smaller inputs, not fewer drops, which on this path track journal write latency rather than record count"
 	}
 	return ", so re-run with --api-activity=false for a journal roughly an order of magnitude smaller (API attribution is ~87-92% of records and a kernel timeline does not need it); that buys smaller inputs, not fewer drops, which on this path track journal write latency rather than record count"
 }
@@ -214,6 +278,18 @@ func apiRecordsEnabled(capability json.RawMessage) bool {
 		return true
 	}
 	return *c.APIRecords
+}
+
+// apiRecordMode is the agent's api_record_mode, or "" for an agent that
+// predates it and kept every API record it collected.
+func apiRecordMode(capability json.RawMessage) string {
+	var c struct {
+		Mode string `json:"api_record_mode"`
+	}
+	if len(capability) == 0 || json.Unmarshal(capability, &c) != nil {
+		return ""
+	}
+	return c.Mode
 }
 
 // retainedFraction is the share of offered records that reached the journal.
@@ -261,6 +337,11 @@ type captureOptions struct {
 	apiActivitySet       bool
 	APIFirewall          *cuptiactivity.DriverAPIFirewall
 	UnfilteredDriverAPIs bool
+	// APIRecords, when set, is exported as CUDAPROF_API_RECORDS: "all"
+	// keeps every API record, "referenced" (the agent's default) keeps the
+	// ones activity records name and counts the rest per cbid, and "off"
+	// collects none. Empty leaves the target's environment alone.
+	APIRecords string
 	// HostSampleHz samples thread run states and CPU tick counters from the
 	// native agent. It does not collect host stack traces. hostSampleSet lets
 	// zero explicitly disable sampling inherited from the caller's environment.
@@ -291,8 +372,33 @@ type captureOptions struct {
 	GEMMs bool
 	// HWTrace enables CUPTI Hardware Event System (HES) kernel timestamps
 	// (--hw-trace, exported as CUDAPROF_HW_TRACE=1). Off by default.
-	HWTrace          bool
-	hwTraceSet       bool
+	HWTrace    bool
+	hwTraceSet bool
+	// Dependencies and GraphLifecycle turn on the agent's driver callback
+	// receipts for stream, event and graph dependencies and its graph
+	// handle lifecycle, exported as CUDAPROF_DEPENDENCIES and
+	// CUDAPROF_GRAPH_LIFECYCLE. Off by default; an inherited value is
+	// refused (see nativeKnobs).
+	Dependencies   bool
+	GraphLifecycle bool
+	// Args copies each kernel launch's argument bytes, exported as
+	// CUDAPROF_ARGS. Off by default: the copy is on the target's launch
+	// path, and the bytes are the target's data.
+	Args bool
+	// APICallbacks is exported as CUDAPROF_API_CALLBACKS: "all" records
+	// every runtime and driver call through the callback API, a diagnostic
+	// configuration; "" or "off" enables none.
+	APICallbacks string
+	// DiagTiming records the agent's own journal writes, CUPTI flushes,
+	// buffer completions, admission waits and argument copies with their
+	// CLOCK_MONOTONIC times, exported as CUDAPROF_DIAG_TIMING. Off by
+	// default: it is a diagnostic, and its records cost journal bytes.
+	DiagTiming bool
+	// Budgets holds the agent budgets a flag set (--args-queue,
+	// --args-launch-bytes, --args-total-bytes, --buffer-pool), by variable
+	// name. Every other budget is exported at its default; none is taken
+	// from the caller's environment. See nativeKnobs.
+	Budgets          map[string]string
 	RequireComplete  bool
 	IsolationReceipt string
 	ObserveIsolation bool
@@ -493,6 +599,27 @@ type captureResult struct {
 	// either absent here, meaning the target never loaded it, or present with
 	// Stored false, meaning the capture chose not to keep it.
 	Modules []captureModule `json:"modules,omitempty"`
+	// ModuleJoin says how many kernel records carry the digest of the image
+	// they ran from, out of all kernel records, and why the rest do not. It
+	// is present when the capture collected modules.
+	ModuleJoin *captureModuleJoin `json:"module_join,omitempty"`
+	// APICalls counts, per cbid, the runtime and driver API calls whose
+	// records the agent did not keep because no activity record names them.
+	// It is absent when the agent kept every API record or collected none.
+	APICalls *captureAPICalls `json:"api_calls,omitempty"`
+	// Args says how many kernel records carry the argument bytes they were
+	// launched with, out of all kernel records, by path and by every reason
+	// bytes are missing. It is present when the capture asked for arguments.
+	Args *captureArgsJoin `json:"args,omitempty"`
+	// APICallbacks puts the agent's callback records of every API call
+	// beside the activity API records. It is present when the capture
+	// asked for all-API callbacks (--api-callbacks all).
+	APICallbacks *captureAPICallbacks `json:"api_callbacks,omitempty"`
+	// Diagnostic says the agent was asked for a diagnostic configuration,
+	// whose overhead is not the default's, and DiagnosticKnobs names the
+	// switches; see nativeKnob.Diagnostic.
+	Diagnostic      bool     `json:"diagnostic,omitempty"`
+	DiagnosticKnobs []string `json:"diagnostic_knobs,omitempty"`
 	// PCSamples and PCSampling report the agent's program-counter sampler:
 	// one entry per distinct sampled PC and one summary of what the sampler
 	// itself saw. They are absent unless the capture asked for sampling.
@@ -527,8 +654,18 @@ type captureResult struct {
 	// WallClock places the capture's CLOCK_MONOTONIC timestamps, the range
 	// edges among them, in wall time. It is nil where the controller has no
 	// CLOCK_MONOTONIC.
-	WallClock    *captureWallClock    `json:"wall_clock,omitempty"`
-	Capability   json.RawMessage      `json:"capability,omitempty"`
+	WallClock  *captureWallClock `json:"wall_clock,omitempty"`
+	Capability json.RawMessage   `json:"capability,omitempty"`
+	// NativeKnobs is every CUDAPROF_ variable the agent reads, with the
+	// value the target was given and where it came from; see nativeKnobs.
+	// NativeKnobMismatch names each budget the agent's capability record
+	// reports at another value, and each switch it reports taken otherwise
+	// than the exported value asks (see checkNativeKnobs).
+	NativeKnobs        map[string]nativeKnobValue `json:"native_knobs,omitempty"`
+	NativeKnobMismatch []string                   `json:"native_knob_mismatch,omitempty"`
+	// NVTX says whether the target's NVTX ranges reach the agent; see
+	// nvtxInjection. It is absent when no agent was injected.
+	NVTX         *nvtxInjection       `json:"nvtx_injection,omitempty"`
 	SystemInfo   *cudadiag.SystemInfo `json:"system_info,omitempty"`
 	Target       *targetEnvironment   `json:"target_environment,omitempty"`
 	CaptureError string               `json:"capture_error,omitempty"`
@@ -731,6 +868,42 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.HWTrace, o.hwTraceSet = v, true
+		case "--dependencies", "-dependencies":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.Dependencies = v
+		case "--graph-lifecycle", "-graph-lifecycle":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.GraphLifecycle = v
+		case "--args", "-args":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.Args = v
+		case "--diag-timing", "-diag-timing":
+			v, err := captureBool(name, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			o.DiagTiming = v
+		case "--args-queue", "--args-launch-bytes", "--args-total-bytes", "--buffer-pool":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if o.Budgets == nil {
+				o.Budgets = map[string]string{}
+			}
+			if err := parseNativeBudget(o.Budgets, strings.TrimPrefix(name, "--"), v); err != nil {
+				return o, err
+			}
 		case "--pcsampling-period":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -860,6 +1033,26 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			}
 			i = next
 			o.Exclude = append(o.Exclude, v)
+		case "--api-callbacks", "-api-callbacks":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v != "all" && v != "off" {
+				return o, fmt.Errorf("invalid api callbacks mode %q (all or off)", v)
+			}
+			o.APICallbacks = v
+		case "--api-records":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v != "all" && v != "referenced" && v != "off" {
+				return o, fmt.Errorf("invalid api records mode %q", v)
+			}
+			o.APIRecords = v
 		case "--replay":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1179,6 +1372,13 @@ func stampTargetEnvironment(command []string, workDir string, env, stampFor []st
 }
 
 func captureEnvironment(o captureOptions, session, dir string) []string {
+	env, _ := captureLaunchEnvironment(o, session, dir)
+	return env
+}
+
+// captureLaunchEnvironment is the target's environment and, when an agent
+// is injected, what was done to get the target's NVTX ranges to it.
+func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, *nvtxInjection) {
 	env := append([]string(nil), o.Env...)
 	if env == nil {
 		env = os.Environ()
@@ -1186,9 +1386,8 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 	env = setCaptureEnv(env, "CUDAPROF_PROTOCOL", strconv.Itoa(captureProtocolVersion))
 	env = setCaptureEnv(env, "CUDAPROF_SESSION", session)
 	env = setCaptureEnv(env, "CUDAPROF_TRANSPORT", dir)
-	if lookupEnv(env, "CUDAPROF_SIGTERM_RECHAIN") == "" {
-		env = setCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN", "1")
-	}
+	// A nested file capture owns a new transport, even when its caller streams.
+	env = setCaptureEnv(env, "CUDAPROF_STREAM", "")
 	if o.Stacks {
 		env = setCaptureEnv(env, "CUDAPROF_STACK_DIR", filepath.Join(dir, "stacks"))
 		env = setCaptureEnv(env, "CUDAPROF_GO_STACKS", "1")
@@ -1220,27 +1419,13 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 	if o.GraphTrace != "" {
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_TRACE", string(o.GraphTrace))
 	}
-	// Module images are requested by this process because this process is the
-	// one that can decode the record kind they arrive under. An agent old
-	// enough to ignore the variable simply writes no modules, and the capture
-	// is what it would have been.
-	env = setCaptureEnv(env, "CUDAPROF_MODULES", "1")
-	// The agent keeps a module image only up to its own per-module limit,
-	// 16 MB by default, well under the file budget this process then applies
-	// to it: sys1's 40.8 MB and 34.9 MB modules were dropped although they
-	// fit. Unless the caller set the agent's limit, it is the file budget.
-	if lookupEnv(env, "CUDAPROF_MODULE_FILE_BYTES") == "" {
-		b := captureArtifactBudget{FileBytes: o.CaptureFileBytes}.effective()
-		env = setCaptureEnv(env, "CUDAPROF_MODULE_FILE_BYTES", strconv.FormatInt(b.FileBytes, 10))
-	}
+	env = pinNativeSwitches(env, captureSwitchPins(o))
+	env = pinNativeBudgets(env, captureBudgetFlags(o), captureBudgetDefaults(o))
 	// PC sampling is exported only when asked for, and asking for it is what
 	// makes the agent write the record kind this process has just learned to
 	// decode. An agent that predates the kind ignores the variable.
 	if o.PCSampling {
 		env = setCaptureEnv(env, "CUDAPROF_PCSAMPLING", "1")
-		if o.PCSamplingPeriod > 0 {
-			env = setCaptureEnv(env, "CUDAPROF_PCSAMPLING_PERIOD", strconv.Itoa(o.PCSamplingPeriod))
-		}
 	}
 	if o.hostSampleSet {
 		env = setCaptureEnv(env, "CUDAPROF_HOST_SAMPLE", strconv.Itoa(o.HostSampleHz))
@@ -1258,8 +1443,11 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 	} else if o.hwTraceSet {
 		env = setCaptureEnv(env, "CUDAPROF_HW_TRACE", "0")
 	}
-	if o.FlushInterval > 0 {
-		env = setCaptureEnv(env, "CUDAPROF_FLUSH_INTERVAL_MS", strconv.FormatInt(o.FlushInterval.Milliseconds(), 10))
+	if o.Dependencies {
+		env = setCaptureEnv(env, "CUDAPROF_DEPENDENCIES", "1")
+	}
+	if o.GraphLifecycle {
+		env = setCaptureEnv(env, "CUDAPROF_GRAPH_LIFECYCLE", "1")
 	}
 	// The agent reads this variable as "off only when it is exactly 0", so an
 	// explicit --api-activity exports 1 rather than relying on absence: the
@@ -1272,25 +1460,8 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 		}
 		env = setCaptureEnv(env, "CUDAPROF_API_ACTIVITY", value)
 	}
-	// Memsets are opt-in, and exported either way so an inherited value
-	// cannot decide.
-	memsets := "0"
-	if o.Memsets {
-		memsets = "1"
-	}
-	env = setCaptureEnv(env, "CUDAPROF_MEMSETS", memsets)
-	unifiedMemory := "0"
-	if o.UnifiedMemory {
-		unifiedMemory = "1"
-	}
-	env = setCaptureEnv(env, "CUDAPROF_UNIFIED_MEMORY", unifiedMemory)
-	memoryPolicy := "0"
-	if o.MemoryPolicy {
-		memoryPolicy = "1"
-	}
-	env = setCaptureEnv(env, "CUDAPROF_MEMORY_POLICY", memoryPolicy)
-	if o.Inject != "" && !hasCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN") {
-		env = setCaptureEnv(env, "CUDAPROF_SIGTERM_RECHAIN", "1")
+	if o.APIRecords != "" {
+		env = setCaptureEnv(env, "CUDAPROF_API_RECORDS", o.APIRecords)
 	}
 	if o.Inject != "" && o.InjectMode == injectModeCUDA {
 		// The driver dlopens this path from whatever directory the target
@@ -1311,8 +1482,82 @@ func captureEnvironment(o captureOptions, session, dir string) []string {
 		}
 		env = setCaptureEnv(env, key, o.Inject)
 	}
-	env = setNVTXInjection(env)
-	return env
+	if o.Inject == "" {
+		return env, nil
+	}
+	env, nvtx := armNVTXInjection(env, o.Inject)
+	return env, &nvtx
+}
+
+// captureSwitchPins is the value capture exports for each pinned switch.
+// Module images are requested by this process because this process is the
+// one that can decode the record kind they arrive under; an agent old enough
+// to ignore the variable simply writes no modules. Arguments, memsets,
+// unified memory and memory policy are opt-in and exported either way, so a
+// value the caller's environment carries cannot turn them on.
+func captureSwitchPins(o captureOptions) map[string]string {
+	return map[string]string{
+		"CUDAPROF_MODULES":         "1",
+		"CUDAPROF_SIGTERM_RECHAIN": "1",
+		"CUDAPROF_ARGS":            onOff(o.Args),
+		"CUDAPROF_DIAG_TIMING":     onOff(o.DiagTiming),
+		"CUDAPROF_API_CALLBACKS":   apiCallbacksMode(o.APICallbacks),
+		"CUDAPROF_MEMSETS":         onOff(o.Memsets),
+		"CUDAPROF_UNIFIED_MEMORY":  onOff(o.UnifiedMemory),
+		"CUDAPROF_MEMORY_POLICY":   onOff(o.MemoryPolicy),
+	}
+}
+
+// captureKnobSources says where each knob a capture flag set came from:
+// the budgets the flags gave and the switches a flag exported.
+func captureKnobSources(o captureOptions) map[string]string {
+	s := flagSources(captureBudgetFlags(o))
+	set := map[string]bool{
+		"CUDAPROF_CAPTURE_RANGE":   o.CaptureRange != "",
+		"CUDAPROF_FINALIZE":        o.Finalize != "",
+		"CUDAPROF_GRAPH_TRACE":     o.GraphTrace != "",
+		"CUDAPROF_PCSAMPLING":      o.PCSampling,
+		"CUDAPROF_HOST_SAMPLE":     o.hostSampleSet,
+		"CUDAPROF_CRASH_TRACE":     o.CrashTrace > 0,
+		"CUDAPROF_GEMMS":           o.GEMMs,
+		"CUDAPROF_HW_TRACE":        o.hwTraceSet,
+		"CUDAPROF_DEPENDENCIES":    o.Dependencies,
+		"CUDAPROF_GRAPH_LIFECYCLE": o.GraphLifecycle,
+		"CUDAPROF_API_ACTIVITY":    o.apiActivitySet,
+		"CUDAPROF_API_RECORDS":     o.APIRecords != "",
+	}
+	for k, ok := range set {
+		if ok {
+			s[k] = "flag"
+		}
+	}
+	return s
+}
+
+// captureBudgetFlags is every budget a capture flag set: the budget flags,
+// --flush-interval and --pcsampling-period.
+func captureBudgetFlags(o captureOptions) map[string]string {
+	flags := map[string]string{}
+	for k, v := range o.Budgets {
+		flags[k] = v
+	}
+	if o.FlushInterval > 0 {
+		flags["CUDAPROF_FLUSH_INTERVAL_MS"] = strconv.FormatInt(o.FlushInterval.Milliseconds(), 10)
+	}
+	if o.PCSampling && o.PCSamplingPeriod > 0 {
+		flags["CUDAPROF_PCSAMPLING_PERIOD"] = strconv.Itoa(o.PCSamplingPeriod)
+	}
+	return flags
+}
+
+// captureBudgetDefaults is where capture's defaults differ from the
+// agent's. The agent keeps a module image only up to its own per-module
+// limit, 16 MB by default, well under the file budget this process then
+// applies to it: sys1's 40.8 MB and 34.9 MB modules were dropped although
+// they fit. Capture's limit is the file budget.
+func captureBudgetDefaults(o captureOptions) map[string]string {
+	b := captureArtifactBudget{FileBytes: o.CaptureFileBytes}.effective()
+	return map[string]string{"CUDAPROF_MODULE_FILE_BYTES": strconv.FormatInt(b.FileBytes, 10)}
 }
 
 func hasCaptureEnv(env []string, name string) bool {
@@ -1324,76 +1569,21 @@ func hasCaptureEnv(env []string, name string) bool {
 	return false
 }
 
-// setNVTXInjection points NVTX_INJECTION64_PATH at a CUPTI library so that an
-// in-process NVTX provider in the target actually emits.
-//
-// LD_PRELOAD above gets CUPTI collecting, and the producer then reports
-// nvtx_markers:true -- but that bit only says cuptiActivityEnable(
-// CUPTI_ACTIVITY_KIND_MARKER) succeeded, which is a claim about the collector,
-// not about anything emitting. A Go target using nvidia/x/nvtx returns from
-// initInjection with enabled still false when this variable is unset
-// (nvtx/nvtx.go:259), and says nothing about it, so the capture collects zero
-// markers while reporting that markers are on. That combination cost a full
-// capture cycle on 2026-09-18 before the cause was found.
-//
-// An existing value is never overridden: the caller has then already chosen an
-// injection library, and NVIDIA's own tooling sets this variable too.
-//
-// Only a path that stats is exported. Handing the target a name the loader
-// cannot resolve reaches the same silent return through a different door, and
-// would read as a landed fix. Setting the variable is still only a
-// producer-side claim in exactly the way nvtx_markers is: the honest check is
-// that a capture collected markers, not that this function found a file.
-func setNVTXInjection(env []string) []string {
-	const key = "NVTX_INJECTION64_PATH"
-	if runtime.GOOS != "linux" {
-		return env
+// apiCallbacksMode is CUDAPROF_API_CALLBACKS for a flag's value: all, or
+// off when the flag was not given.
+func apiCallbacksMode(v string) string {
+	if v == "all" {
+		return v
 	}
-	if lookupEnv(env, key) != "" {
-		return env
-	}
-	if path := findCUPTILibrary(); path != "" {
-		env = setCaptureEnv(env, key, path)
-	}
-	return env
+	return "off"
 }
 
-// findCUPTILibrary returns a CUPTI library that exists on disk, or "".
-//
-// This repeats nvidia/cupti's toolkit search rather than calling it, because
-// that package resolves the path by dlopening the library into the calling
-// process, and the launcher must not load CUPTI to profile something else. It
-// also covers targets/<arch>-linux/lib for the running architecture, which the
-// generated resolver in nvidia/cupti/init.gen.go does not: on aarch64 hosts
-// libcupti lives in targets/sbsa-linux/lib, and that resolver finds it only
-// when ldconfig already has the soname.
-func findCUPTILibrary() string {
-	if p := os.Getenv("CUDAPROF_NVTX_INJECTION"); p != "" {
-		return p
+// onOff is a boolean knob's value in the agent's environment.
+func onOff(on bool) string {
+	if on {
+		return "1"
 	}
-	arch := "x86_64-linux"
-	if runtime.GOARCH == "arm64" {
-		arch = "sbsa-linux"
-	}
-	var roots []string
-	for _, dir := range []string{os.Getenv("CUDA_HOME"), os.Getenv("CUDA_PATH"), "/usr/local/cuda"} {
-		if dir != "" {
-			roots = append(roots, dir)
-		}
-	}
-	subs := []string{"extras/CUPTI/lib64", "extras/CUPTI/lib", filepath.Join("targets", arch, "lib")}
-	names := []string{"libcupti.so.13", "libcupti.so.12", "libcupti.so"}
-	for _, root := range roots {
-		for _, sub := range subs {
-			for _, name := range names {
-				p := filepath.Join(root, sub, name)
-				if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-					return p
-				}
-			}
-		}
-	}
-	return ""
+	return "0"
 }
 
 func setCaptureEnv(env []string, key, value string) []string {
@@ -1469,7 +1659,16 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		}
 	}
 	cmd := exec.Command(o.command[0], o.command[1:]...)
-	cmd.Dir, cmd.Env = o.Dir, captureEnvironment(o, session, dir)
+	cmd.Dir = o.Dir
+	cmd.Env, result.NVTX = captureLaunchEnvironment(o, session, dir)
+	base := o.Env
+	if base == nil {
+		base = os.Environ()
+	}
+	result.NativeKnobs = nativeKnobReceipt(base, cmd.Env, captureKnobSources(o))
+	if err := refuseInheritedSwitches(result.NativeKnobs); err != nil {
+		return result, err
+	}
 	result.Target = stampTargetEnvironment(o.command, o.Dir, cmd.Env, o.StampEnv)
 	if cmd.Err != nil {
 		result.Target.Executable = &executableIdentity{Path: o.command[0], Error: cmd.Err.Error()}
@@ -1495,6 +1694,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	if o.Inject != "" && o.Memsets {
 		fmt.Fprintf(log, "cudaprof: warning: %s\n", memsetsWarning)
+	}
+	if result.NVTX != nil && result.NVTX.State != nvtxArmed {
+		fmt.Fprintf(log, "cudaprof: warning: %s; the target's NVTX ranges are not collected\n", result.NVTX)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = o.Stdin, o.Stdout, o.Stderr
 	if cmd.Stdin == nil {

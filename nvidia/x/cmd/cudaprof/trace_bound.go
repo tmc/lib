@@ -68,7 +68,7 @@ func validatedTraceShape(s *traceSession, path string, limits traceInputLimits) 
 	if err := json.Unmarshal(data, &receipt); err != nil {
 		return receipt, sources, unknown, fmt.Errorf("trace shape receipt: %w", err)
 	}
-	if receipt.Version != 1 || (receipt.Domain != "driver" && receipt.Domain != "runtime") {
+	if receipt.Version != 1 || (receipt.Domain != "driver" && receipt.Domain != "runtime" && receipt.Domain != "launch") {
 		return receipt, sources, unknown, errors.New("trace shape receipt: unsupported schema or domain")
 	}
 	var records [2]timeline.Records

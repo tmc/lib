@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -156,7 +157,7 @@ func TestRunCaptureWarnsGoTarget(t *testing.T) {
 	}{
 		{"go target without flag", goCommand, "", nil, false, true},
 		{"go target with flag", goCommand, finalizeProfilerStop, nil, false, false},
-		{"go target with flag in environment", goCommand, "", []string{"CUDAPROF_FINALIZE=" + finalizeProfilerStop}, false, false},
+
 		{"go target with finalize exit", goCommand, finalizeExit, nil, false, true},
 		{"go target uninstrumented", goCommand, "", nil, true, false},
 		{"c target without flag", []string{cExe, "-c", "true"}, "", nil, false, false},
@@ -186,6 +187,33 @@ func TestRunCaptureWarnsGoTarget(t *testing.T) {
 				t.Errorf("warned = %v, want %v; log %q", warned, tt.warn, log.String())
 			}
 		})
+	}
+}
+
+// TestRunCaptureRefusesInheritedFinalize: capture once honoured an
+// inherited CUDAPROF_FINALIZE; it now refuses it before the target runs, and
+// --finalize sets it.
+func TestRunCaptureRefusesInheritedFinalize(t *testing.T) {
+	_, cExe := testExecutables(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	o := captureOptions{
+		command:      []string{cExe, "-c", "touch " + marker},
+		Env:          []string{"PATH=" + os.Getenv("PATH"), "CUDAPROF_FINALIZE=" + finalizeProfilerStop},
+		Stdout:       io.Discard,
+		Stderr:       io.Discard,
+		Log:          io.Discard,
+		DrainTimeout: time.Second,
+		NoInject:     true,
+	}
+	if _, err := runCapture(context.Background(), o); err == nil || !strings.Contains(err.Error(), "CUDAPROF_FINALIZE") {
+		t.Fatalf("err = %v, want a refusal naming CUDAPROF_FINALIZE", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the target ran")
+	}
+	o.Finalize = finalizeProfilerStop
+	if _, err := runCapture(context.Background(), o); err != nil {
+		t.Fatalf("--finalize with the same value inherited: %v", err)
 	}
 }
 

@@ -305,6 +305,8 @@ func TestVolumeRemedyFollowsTheCapability(t *testing.T) {
 		{"no capability block", "", "--api-activity=false", "already collected no API"},
 		{"capability without the field", `{"kind":"capability"}`, "--api-activity=false", "already collected no API"},
 		{"unparseable capability", `not json`, "--api-activity=false", "already collected no API"},
+		{"referenced api records", `{"kind":"capability","api_records":true,"api_record_mode":"referenced"}`, "--api-records=off", "order of magnitude"},
+		{"all api records", `{"kind":"capability","api_records":true,"api_record_mode":"all"}`, "--api-activity=false", "already kept only"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

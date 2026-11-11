@@ -17,11 +17,21 @@ each full capture separately from shape qualification. A failed stationarity
 gate stays failed even when shapes match. Kernel `arg_reduce` boundaries are
 inferred; application labels are explicitly observed.
 
-Matching requires one launch per complete identity on each side. Repeated
-identities are ambiguous, differing counts are unmatched, and missing fields
-remain unavailable. This conservative first version does not pair launches by
-occurrence or merge fused and split operations. Distributions summarize matched
-launch durations; they are not independent-run estimates of uncertainty.
+An identity seen once on each side matches one to one. An identity repeated
+within one range matches as a multiset (`multiset` in the group) when both
+sides launch it equally often with the same raw symbols equally often; repeats
+whose symbols differ are an `ambiguous repeated identity`. Differing counts are
+unmatched as a shape difference, and missing fields remain unavailable. The
+report counts unmatched kernels by reason (`unmatched_by_reason`) and sets
+`unevaluable` when every unmatched kernel lacks evidence and both sides leave
+the same such kernels. Launches are never paired by occurrence, and fused and
+split operations are not merged. Distributions summarize matched launch
+durations; they are not independent-run estimates of uncertainty.
+
+`-domain launch` links each kernel through the launch record it has, runtime
+or driver; a PyTorch capture needs it, since framework kernels have only a
+runtime record and cuBLAS kernels only a driver one (see `timeline.Correlations`).
+It is not available with `-scope component`.
 
 No real Gemma4 marker-instrumented Go/Python capture has been collected for this
 implementation. Existing captures without markers produce unmatched work;
