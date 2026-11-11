@@ -275,8 +275,8 @@ func TestCollectorBoundedBufferOnDrop(t *testing.T) {
 		t.Fatalf("len(samples) = %d, want exactly 2 (buffer must remain bounded)", len(samples))
 	}
 	m := c.Manifest()
-	if m.LostRecords != 3 {
-		t.Errorf("m.LostRecords = %d, want 3", m.LostRecords)
+	if m.DroppedSamples != 3 || m.LostRecords != 0 {
+		t.Errorf("m.DroppedSamples, m.LostRecords = %d, %d; want 3, 0", m.DroppedSamples, m.LostRecords)
 	}
 }
 
@@ -371,6 +371,9 @@ func TestCollectorBufferDropPropagatesWriterError(t *testing.T) {
 	err := c.Step(ctx)
 	if err == nil {
 		t.Fatalf("expected error from Step 2 during buffer-drop write failure, got nil")
+	}
+	if m := c.Manifest(); m.DroppedSamples != 1 || m.LostRecords != 1 {
+		t.Fatalf("dropped, lost = %d, %d; want 1, 1", m.DroppedSamples, m.LostRecords)
 	}
 }
 

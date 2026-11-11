@@ -371,11 +371,19 @@ type Manifest struct {
 	EndTimeMonotonic            int64                         `json:"end_time_monotonic"`
 	EndTimeUnix                 int64                         `json:"end_time_unix"`
 	Phases                      []PhaseMarker                 `json:"phases,omitempty"`
-	TotalSamples                uint64                        `json:"total_samples"`
-	MissedTicks                 uint64                        `json:"missed_ticks"`
-	LostRecords                 uint64                        `json:"lost_records"`
-	IsComplete                  bool                          `json:"is_complete"`
-	IncompleteReason            string                        `json:"incomplete_reason,omitempty"`
+	// TotalSamples counts collected samples, retained or dropped.
+	TotalSamples uint64 `json:"total_samples"`
+	MissedTicks  uint64 `json:"missed_ticks"`
+	// DroppedSamples counts the samples in TotalSamples that a full buffer
+	// did not retain under the drop policy. They were still written and
+	// passed to the sample hook, so they are not data loss and do not make
+	// a run incomplete.
+	DroppedSamples uint64 `json:"dropped_samples,omitempty"`
+	// LostRecords counts records that reached no sink: records the Writer
+	// dropped at its budget and samples whose write failed.
+	LostRecords      uint64 `json:"lost_records"`
+	IsComplete       bool   `json:"is_complete"`
+	IncompleteReason string `json:"incomplete_reason,omitempty"`
 }
 
 // AggregationDelta is the WindowSummary aggregation of a cumulative counter.

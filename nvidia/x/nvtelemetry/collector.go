@@ -27,7 +27,8 @@ type Collector struct {
 	runID           string
 	seq             uint64
 	missedTicks     uint64
-	lostSamples     uint64
+	droppedSamples  uint64 // delivered but not retained: buffer full under drop policy
+	lostSamples     uint64 // not delivered: the sample's write failed
 	samples         []Sample
 	phases          []PhaseMarker
 	currentPhase    string
@@ -557,17 +558,11 @@ func (c *Collector) collectSample(ctx context.Context) (*Sample, error) {
 	}
 	if c.config.MaxBufferedRecords > 0 && retained >= c.config.MaxBufferedRecords {
 		if c.config.BudgetPolicy == BudgetExceededDrop || c.config.DropOnFull {
-			c.lostSamples++
+			// Not retained, but still delivered to the writer and hook.
+			c.droppedSamples++
 			c.mu.Unlock()
-			if c.writer != nil {
-				if err := c.writer.WriteSample(&sample); err != nil {
-					c.mu.Lock()
-					if c.terminalErr == nil {
-						c.terminalErr = err
-					}
-					c.mu.Unlock()
-					return nil, err
-				}
+			if err := c.writeSample(&sample); err != nil {
+				return nil, err
 			}
 			return &sample, nil
 		}
@@ -579,18 +574,28 @@ func (c *Collector) collectSample(ctx context.Context) (*Sample, error) {
 	c.samples = append(c.samples, sample)
 	c.mu.Unlock()
 
-	if c.writer != nil {
-		if err := c.writer.WriteSample(&sample); err != nil {
-			c.mu.Lock()
-			if c.terminalErr == nil {
-				c.terminalErr = err
-			}
-			c.mu.Unlock()
-			return nil, err
-		}
+	if err := c.writeSample(&sample); err != nil {
+		return nil, err
 	}
-
 	return &sample, nil
+}
+
+// writeSample writes s to the stream, if any. A failed write loses the
+// sample and records the terminal error.
+func (c *Collector) writeSample(s *Sample) error {
+	if c.writer == nil {
+		return nil
+	}
+	err := c.writer.WriteSample(s)
+	if err != nil {
+		c.mu.Lock()
+		c.lostSamples++
+		if c.terminalErr == nil {
+			c.terminalErr = err
+		}
+		c.mu.Unlock()
+	}
+	return err
 }
 
 // counterEpochLocked returns the prefix of the counter epoch the collector
@@ -637,12 +642,11 @@ func (c *Collector) notifySample(sample Sample) {
 }
 
 func (c *Collector) buildManifestLocked() *Manifest {
-	var lost uint64
+	// The Writer counts records it dropped at its budget without error;
+	// the collector counts samples whose write failed. They are disjoint.
+	lost := c.lostSamples
 	if c.writer != nil {
-		lost = c.writer.LostRecords()
-	}
-	if c.lostSamples > lost {
-		lost = c.lostSamples
+		lost += c.writer.LostRecords()
 	}
 
 	phasesCopy := make([]PhaseMarker, len(c.phases))
@@ -700,8 +704,9 @@ func (c *Collector) buildManifestLocked() *Manifest {
 		EndTimeMonotonic:            c.endTime,
 		EndTimeUnix:                 c.endTimeU,
 		Phases:                      phasesCopy,
-		TotalSamples:                uint64(len(c.samples)),
+		TotalSamples:                uint64(len(c.samples)) + c.droppedSamples,
 		MissedTicks:                 c.missedTicks,
+		DroppedSamples:              c.droppedSamples,
 		LostRecords:                 lost,
 		IsComplete:                  isComplete,
 		IncompleteReason:            reason,

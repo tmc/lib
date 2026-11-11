@@ -347,8 +347,8 @@ func runRecord(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("collector run: %w", runErr)
 	}
 
-	fmt.Fprintf(stderr, "Recording finished: %d samples collected (missed: %d, lost: %d)\n",
-		manifest.TotalSamples, manifest.MissedTicks, manifest.LostRecords)
+	fmt.Fprintf(stderr, "Recording finished: %d samples collected (missed: %d, dropped from buffer: %d, lost: %d)\n",
+		manifest.TotalSamples, manifest.MissedTicks, manifest.DroppedSamples, manifest.LostRecords)
 	return nil
 }
 
