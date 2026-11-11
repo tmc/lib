@@ -17,6 +17,10 @@ type Spec struct {
 	GraphImpact   string   `json:"graph_impact"`
 	RestartReason string   `json:"restart_reason,omitempty"`
 	Secret        bool     `json:"secret,omitempty"`
+	// TestEnv lists the environment names, first one present winning,
+	// that llama-infer's native tests translate into this setting. No
+	// serving build reads them.
+	TestEnv []string `json:"-"`
 }
 
 // Specs returns the field registry. Callers may modify the returned slices.
@@ -25,12 +29,19 @@ func Specs() []Spec {
 	copy(specs, settingSpecs)
 	for i := range specs {
 		specs[i].Env = append([]string(nil), specs[i].Env...)
+		specs[i].TestEnv = append([]string(nil), specs[i].TestEnv...)
 	}
 	return specs
 }
 
 func live(key, resource, field, flag, typ string, value any, bounds, unit, boundary, graph string, env ...string) Spec {
 	return Spec{Key: key, Resource: resource, Field: field, Flag: flag, Env: env, Type: typ, Default: value, Range: bounds, Unit: unit, Mutability: boundary, GraphImpact: graph}
+}
+
+// testEnv returns s with the native tests' environment names for it.
+func (s Spec) testEnv(names ...string) Spec {
+	s.TestEnv = names
+	return s
 }
 
 func restart(key, resource, field, flag, typ string, value any, bounds, reason string, env ...string) Spec {
@@ -49,20 +60,20 @@ var settingSpecs = []Spec{
 	live("serve.cost_decode_base_ms", "scheduler", "DecodeBaseMS", "serve-decode-base-ms", "float64", float64(0), "0..500; positive when budget enabled", "ms", "live_next_step", "none"),
 	live("serve.cost_decode_row_ms", "scheduler", "DecodeRowMS", "serve-decode-row-ms", "float64", float64(0), "0..50", "ms/row", "live_next_step", "none"),
 	live("serve.cost_prompt_row_ms", "scheduler", "PromptRowMS", "serve-prompt-row-ms", "float64", float64(0), "0..50; positive when budget enabled", "ms/row", "live_next_step", "none"),
-	restart("serve.green_decode_sms", "scheduler", "GreenDecodeSMs", "serve-green-decode-sms", "string", "", "empty|off|1..256 SMs|percent such as 25%", "partitions the device's SMs into decode and prefill green contexts at startup"),
-	restart("serve.green_ignore_coscheduling", "scheduler", "GreenIgnoreCoscheduling", "serve-green-ignore-coscheduling", "bool", false, "false|true", "selects the green-context split flags at startup"),
+	restart("serve.green_decode_sms", "scheduler", "GreenDecodeSMs", "serve-green-decode-sms", "string", "", "empty|off|1..256 SMs|percent such as 25%", "partitions the device's SMs into decode and prefill green contexts at startup").testEnv("LLAMA_SERVE_GREEN_DECODE_SMS"),
+	restart("serve.green_ignore_coscheduling", "scheduler", "GreenIgnoreCoscheduling", "serve-green-ignore-coscheduling", "bool", false, "false|true", "selects the green-context split flags at startup").testEnv("LLAMA_SERVE_GREEN_IGNORE_COSCHEDULING"),
 	live("serve.admission_log", "scheduler", "AdmissionLog", "serve-admission-log", "bool", false, "false|true", "", "live_next_step", "none"),
-	live("serve.step_log_path", "tracing", "StepLogPath", "serve-step-log", "string", "", "path", "", "live_next_step", "none"),
+	live("serve.step_log_path", "tracing", "StepLogPath", "serve-step-log", "string", "", "path", "", "live_next_step", "none").testEnv("LLAMA_SERVE_STEP_LOG"),
 	live("serve.prompt_rows_per_step", "prefill", "PromptRowsPerStep", "serve-prompt-rows-per-step", "int", 512, "1..512; prompt rows within serveMixedRows total capacity", "rows", "live_next_step", "warm_before_activation"),
-	live("serve.prefill_rows", "prefill", "ChunkRows", "serve-prefill-rows", "int", 512, "64..4096", "rows", "live_next_step", "warm_before_activation"),
-	live("serve.burst_prefill_tokens", "prefill", "BurstPrefillTokens", "serve-burst-prefill-tokens", "int", 512, "512..4096", "tokens", "live_next_step", "warm_before_activation"),
-	live("serve.untiled_prefill_attn", "prefill", "UntiledAttention", "serve-untiled", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
-	live("serve.eager", "prefill", "Eager", "serve-eager", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
+	live("serve.prefill_rows", "prefill", "ChunkRows", "serve-prefill-rows", "int", 512, "64..4096", "rows", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_PREFILL_ROWS"),
+	live("serve.burst_prefill_tokens", "prefill", "BurstPrefillTokens", "serve-burst-prefill-tokens", "int", 512, "512..4096", "tokens", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_BURST_PREFILL_TOKENS"),
+	live("serve.untiled_prefill_attn", "prefill", "UntiledAttention", "serve-untiled", "bool", false, "false|true", "", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_UNTILED"),
+	live("serve.eager", "prefill", "Eager", "serve-eager", "bool", false, "false|true", "", "live_next_step", "warm_before_activation").testEnv("LLAMA_SERVE_EAGER"),
 	live("serve.pre_capture_graphs", "prefill", "PreCaptureGraphs", "serve-pre-capture-graphs", "bool", false, "false|true", "", "live_next_step", "warm_before_activation"),
 	live("serve.prefix_cache", "prefill", "PrefixCache", "serve-prefix-cache", "bool", false, "false|true", "", "live_next_step", "none"),
-	restart("serve.pageable_io", "prefill", "PageableIO", "serve-pageable-io", "bool", false, "false|true", "selects host staging allocations at startup"),
-	restart("serve.sync_detokenize", "prefill", "SyncDetokenize", "serve-sync-detokenize", "bool", false, "false|true", "selects the scheduler detokenizer worker for its lifetime"),
-	live("serve.host_timing", "tracing", "HostTiming", "serve-host-timing", "bool", false, "false|true", "", "live_next_step", "none"),
+	restart("serve.pageable_io", "prefill", "PageableIO", "serve-pageable-io", "bool", false, "false|true", "selects host staging allocations at startup").testEnv("LLAMA_SERVE_PAGEABLE_IO", "LLAMA_SERVE_PAGEABLE"),
+	restart("serve.sync_detokenize", "prefill", "SyncDetokenize", "serve-sync-detokenize", "bool", false, "false|true", "selects the scheduler detokenizer worker for its lifetime").testEnv("LLAMA_SERVE_SYNC_DETOKENIZE", "LLAMA_SERVE_SYNC_DETOK"),
+	live("serve.host_timing", "tracing", "HostTiming", "serve-host-timing", "bool", false, "false|true", "", "live_next_step", "none").testEnv("LLAMA_SERVE_HOST_TIMING"),
 	live("serve.max_active", "admission", "MaxActive", "serve-max-active", "int", 64, "1..64; logical cap within preallocated slots", "requests", "live_next_request", "none"),
 	live("serve.default_max_tokens", "admission", "DefaultMaxTokens", "gen-tokens", "int", 64, "1..model.max_seq_len", "tokens", "live_next_request", "none"),
 	restart("trace.mode", "tracing", "Mode", "trace-mode", "string", "", "empty|off|telemetry|step|host|kernel-timestamps|iket-kernel|iket-stage|iket-warps", "selects tracing kernel defines and startup outputs"),
@@ -76,13 +87,13 @@ var settingSpecs = []Spec{
 	live("trace.requests_max_steps_per_sec", "tracing", "RequestsMaxStepsPerSec", "trace-requests-steps-per-sec", "int", 20, "1..1000", "steps/s", "live_next_step", "none"),
 	restart("trace.request_phases_out", "tracing", "RequestPhasesOut", "trace-request-phases-out", "string", "", "path; empty off", "opens the phase-only request trace file and starts its exporter"),
 	restart("trace.request_phases_queue", "tracing", "RequestPhasesQueue", "trace-request-phases-queue", "int", 4096, "1..1048576", "sizes the phase-only request trace export queue"),
-	live("trace.iket_all_warps", "tracing", "IKETAllWarps", "iket-all-warps", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_options", "tracing", "IKETOptions", "iket-options", "string", "", "trace options", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_enabled", "tracing", "IKETEnabled", "serve-iket", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_substages", "tracing", "IKETSubStages", "serve-iket-substages", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_gemm_timestamps", "tracing", "IKETGEMMTimestamps", "serve-iket-gemm-timestamps", "bool", true, "false|true", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_otlp_out", "tracing", "IKETOTLPOut", "serve-iket-otlp-out", "string", "", "path", "", "live_next_step", "requires_compiled_tracing"),
-	live("trace.iket_perfetto_out", "tracing", "IKETPerfettoOut", "serve-iket-perfetto-out", "string", "", "path", "", "live_next_step", "requires_compiled_tracing"),
+	live("trace.iket_all_warps", "tracing", "IKETAllWarps", "iket-all-warps", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET_ALL_WARPS"),
+	live("trace.iket_options", "tracing", "IKETOptions", "iket-options", "string", "", "trace options", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET_OPTIONS"),
+	live("trace.iket_enabled", "tracing", "IKETEnabled", "serve-iket", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET"),
+	live("trace.iket_substages", "tracing", "IKETSubStages", "serve-iket-substages", "bool", false, "false|true", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET_SUBSTAGES"),
+	live("trace.iket_gemm_timestamps", "tracing", "IKETGEMMTimestamps", "serve-iket-gemm-timestamps", "bool", true, "false|true", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET_GEMM_TIMESTAMPS"),
+	live("trace.iket_otlp_out", "tracing", "IKETOTLPOut", "serve-iket-otlp-out", "string", "", "path", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_IKET_OTLP_OUT", "LLAMA_SERVE_OTLP_OUT"),
+	live("trace.iket_perfetto_out", "tracing", "IKETPerfettoOut", "serve-iket-perfetto-out", "string", "", "path", "", "live_next_step", "requires_compiled_tracing").testEnv("LLAMA_SERVE_PERFETTO_OUT", "LLAMA_SERVE_IKET_PERFETTO_OUT"),
 	live("trace.tail_keep_on_error", "tracing", "TailKeepOnError", "trace-tail-keep-on-error", "bool", true, "false|true", "", "live_next_step", "none"),
 	live("trace.tail_ttft_threshold_ms", "tracing", "TailTTFTThresholdMS", "trace-tail-ttft-threshold-ms", "float64", float64(0), "0..1e9", "ms", "live_next_step", "none"),
 	live("trace.tail_itl_threshold_ms", "tracing", "TailITLThresholdMS", "trace-tail-itl-threshold-ms", "float64", float64(0), "0..1e9", "ms", "live_next_step", "none"),
@@ -134,7 +145,7 @@ var settingSpecs = []Spec{
 	restart("cli.cudalayer", "compiler", "CUDALayer", "", "bool", false, "false|true", "selects CLI per-layer execution engine", "LLAMA_INFER_CUDALAYER"),
 	restart("compiler.modelir_check", "compiler", "ModelIRCheck", "", "bool", false, "false|true", "validates architecture during model load", "LLAMA_INFER_MODELIR"),
 	restart("compiler.serve_physical_lines", "compiler", "ServePhysicalLines", "", "bool", false, "false|true", "compiles serve.cu without #line so PC samples resolve to unambiguous lines", "LLAMA_INFER_SERVE_PHYSICAL_LINES"),
-	restart("serve.weight_dtype", "model", "WeightDType", "serve-weight-dtype", "string", "bf16", "bf16|fp8", "selects device weight storage and kernel bindings"),
+	restart("serve.weight_dtype", "model", "WeightDType", "serve-weight-dtype", "string", "bf16", "bf16|fp8", "selects device weight storage and kernel bindings").testEnv("LLAMA_SERVE_DTYPE", "LLAMA_SERVE_WEIGHTS"),
 	restart("trace.flight_dir", "compiler", "FlightDir", "flight-dir", "string", "", "path; empty disables", "binds the flight recorder and capture writer at startup"),
 	restart("trace.flight_ring_slots", "compiler", "FlightRingSlots", "flight-ring", "int", 4, "2..64", "sizes flight device buffers and bounded export queues at startup"),
 	restart("trace.flight_test_delay_step", "compiler", "FlightTestDelayStep", "flight-test-delay-step", "int64", int64(0), "0 disabled; 1..9223372036854775807", "selects the one-step spin-kernel positive control at startup"),
@@ -142,12 +153,12 @@ var settingSpecs = []Spec{
 	restart("trace.flight_reproducers", "compiler", "FlightReproducers", "flight-reproducers", "bool", false, "false|true", "keeps a standalone reproducer of each slow step under the flight directory"),
 	restart("trace.flight_reproducer_kv", "compiler", "FlightReproducerKV", "flight-reproducer-kv", "string", "prefill", "prefill|pages", "selects how reproducers keep the KV state at startup"),
 	{Key: "serve.tensor_parallel", Resource: "model", Field: "TensorParallel", Flag: "serve-tp", Default: 1, Type: "int", Range: "1|2", Unit: "ranks", Mutability: "restart_only", GraphImpact: "startup", RestartReason: "shards model weights across tensor-parallel ranks at startup"},
-	restart("trace.iket_ring_slots", "compiler", "IKETRingSlots", "serve-iket-ring", "int", 1, "1..16", "sizes device tracing ring allocation"),
-	restart("serve.pdl", "compiler", "PDL", "serve-pdl", "bool", false, "false|true", "compiles the serve kernels with programmatic dependent launch and selects their launch attributes"),
-	restart("serve.megakernel", "compiler", "Megakernel", "serve-megakernel", "bool", false, "false|true", "compiles and binds the persistent cooperative decode megakernel at startup"),
-	restart("serve.megakernel_head", "compiler", "MegakernelHead", "serve-megakernel-head", "bool", false, "false|true", "binds the megakernel's in-kernel LM head and greedy argmax at startup"),
-	restart("serve.cublaslt_autotune", "compiler", "CUBLASLtAutotune", "serve-autotune", "bool", true, "false|true", "runs algorithm search during matrix-plan construction"),
-	restart("serve.tune_cache_dir", "compiler", "TuneCacheDir", "serve-tune-cache-dir", "string", "", "path", "initializes matrix-plan cache"),
+	restart("trace.iket_ring_slots", "compiler", "IKETRingSlots", "serve-iket-ring", "int", 1, "1..16", "sizes device tracing ring allocation").testEnv("LLAMA_SERVE_IKET_RING"),
+	restart("serve.pdl", "compiler", "PDL", "serve-pdl", "bool", false, "false|true", "compiles the serve kernels with programmatic dependent launch and selects their launch attributes").testEnv("LLAMA_SERVE_PDL"),
+	restart("serve.megakernel", "compiler", "Megakernel", "serve-megakernel", "bool", false, "false|true", "compiles and binds the persistent cooperative decode megakernel at startup").testEnv("LLAMA_SERVE_MEGAKERNEL"),
+	restart("serve.megakernel_head", "compiler", "MegakernelHead", "serve-megakernel-head", "bool", false, "false|true", "binds the megakernel's in-kernel LM head and greedy argmax at startup").testEnv("LLAMA_SERVE_MEGAKERNEL_HEAD"),
+	restart("serve.cublaslt_autotune", "compiler", "CUBLASLtAutotune", "serve-autotune", "bool", true, "false|true", "runs algorithm search during matrix-plan construction").testEnv("LLAMA_SERVE_AUTOTUNE", "LLAMA_CUBLASLT_AUTOTUNE"),
+	restart("serve.tune_cache_dir", "compiler", "TuneCacheDir", "serve-tune-cache-dir", "string", "", "path", "initializes matrix-plan cache").testEnv("LLAMA_SERVE_TUNE_CACHE_DIR"),
 	restart("serve.continual_autotune", "compiler", "ContinualAutotune", "serve-continual-autotune", "bool", false, "false|true", "starts one background round of gated attention-split autotuning against the live step"),
 	restart("serve.continual_autotune_out", "compiler", "ContinualAutotuneOut", "serve-continual-autotune-out", "string", "", "path; empty disables", "appends the autotune round's candidate lineage spans as JSONL"),
 	restart("serve.step_plan", "compiler", "StepPlan", "serve-step-plan", "bool", false, "false|true", "lowers the generated step plan of the startup shape set and stamps its hash on step spans"),
