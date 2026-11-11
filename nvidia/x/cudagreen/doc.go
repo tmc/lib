@@ -32,6 +32,16 @@
 // [CheckGreenIsolation] verifies that every event stayed within its
 // partition's allowed [Mask] or SM list.
 //
+// That a green context was created, and reports its SM count, does not
+// show that work launched on it stays on those SMs: a CUDA graph kernel
+// node given a 32-SM green context has been seen to run on every SM of the
+// device (arXiv 2611.08720). [Partitions.Verify] checks from the device.
+// It launches [SMProbePTX], whose blocks spin long enough to be resident
+// together and record %smid, on a partition's stream, and
+// [CheckSMSpread] fails with [ErrPartitionEscaped] if they ran on more
+// SMs than the partition holds. [SMProbe] runs the same probe in any
+// context or graph.
+//
 // The native tests, gated on CUDA_GREEN_NATIVE=1 and an inherited GPU
 // lock, create the green contexts on device 0 and log the launch latency of
 // a small kernel beside a long one with and without them. The latencies are

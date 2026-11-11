@@ -27,3 +27,15 @@ func ExampleComputePlan() {
 	// fabric      SMs 144-151
 	// maintenance SMs 152-159
 }
+
+func ExampleCheckSMSpread() {
+	// Eight probe blocks on a 4-SM partition that held, then the same
+	// partition's work reported from six SMs.
+	_, err := cudagreen.CheckSMSpread([]uint32{8, 9, 10, 11, 8, 9, 10, 11}, 4)
+	fmt.Println(err)
+	_, err = cudagreen.CheckSMSpread([]uint32{8, 9, 10, 11, 0, 1, 10, 11}, 4)
+	fmt.Println(err)
+	// Output:
+	// <nil>
+	// cudagreen: work ran outside its partition: 8 blocks ran on 6 SMs, partition holds 4
+}
