@@ -29,7 +29,17 @@ type Correlation struct {
 }
 
 // Correlations joins device activities to retained calls in the selected API
-// domain ("driver" or "runtime"), within a single process-generation journal.
+// domain ("driver", "runtime" or "launch"), within a single process-generation
+// journal.
+//
+// "launch" joins each activity to the launch record it has, whichever domain
+// that is. A kernel's correlation ID is that of the call that launched it: a
+// framework kernel launched with cudaLaunchKernel has a runtime record, and a
+// library kernel launched with cuLaunchKernel, as cuBLAS launches them, has
+// only a driver one, so neither domain alone covers a PyTorch capture. Should
+// both domains hold an activity's ID, the runtime call, the one the
+// application made, is the link. Repeated IDs within the chosen domain remain
+// ambiguous. Transfers link as in the driver domain.
 // It returns one result per activity in input order. Repeated correlation IDs
 // are ambiguous; zero IDs and absent journal identity never match. A single
 // call may submit several activities, so callers must not sum its duration
@@ -49,13 +59,23 @@ func Correlations(records Records, domain string) []Correlation {
 	type key struct {
 		journal     string
 		correlation uint32
+		domain      string
 	}
 	calls := make(map[key][]int)
 	for i, c := range records.Calls {
-		if c.Journal != "" && c.Correlation != 0 && c.Domain == domain {
-			k := key{c.Journal, c.Correlation}
+		if c.Journal != "" && c.Correlation != 0 && (c.Domain == domain || domain == "launch" && (c.Domain == "driver" || c.Domain == "runtime")) {
+			k := key{c.Journal, c.Correlation, c.Domain}
 			calls[k] = append(calls[k], i)
 		}
+	}
+	lookup := func(journal string, correlation uint32, transfer bool) []int {
+		if domain != "launch" {
+			return calls[key{journal, correlation, domain}]
+		}
+		if ids := calls[key{journal, correlation, "runtime"}]; len(ids) != 0 && !transfer {
+			return ids
+		}
+		return calls[key{journal, correlation, "driver"}]
 	}
 	var index *rangeIndex
 	var parsed []rangeMetadata
@@ -65,7 +85,7 @@ func Correlations(records Records, domain string) []Correlation {
 	for i, a := range records.Activities {
 		m := Correlation{Activity: i, Call: -1, Range: -1, APIStatus: "missing", RangeStatus: "missing", MetadataStatus: "missing", Provenance: "unresolved"}
 		switch {
-		case domain != "driver" && domain != "runtime":
+		case domain != "driver" && domain != "runtime" && domain != "launch":
 			m.APIStatus, m.RangeStatus = "unsupported", "unsupported"
 		case a.Subtype == "memcpy" || a.Subtype == "memset":
 			// Retained transfer records do not distinguish runtime identity.
@@ -79,7 +99,7 @@ func Correlations(records Records, domain string) []Correlation {
 			if domain == "runtime" && (a.Subtype == "memcpy" || a.Subtype == "memset") {
 				correlation = a.RuntimeCorrelation
 			}
-			ids := calls[key{a.Journal, correlation}]
+			ids := lookup(a.Journal, correlation, a.Subtype == "memcpy" || a.Subtype == "memset")
 			if a.Journal == "" || correlation == 0 || len(ids) == 0 {
 				break
 			}
@@ -133,8 +153,12 @@ func Correlations(records Records, domain string) []Correlation {
 			if len(records.GraphLifecycle) != 0 {
 				m.LifecycleStatus = "missing"
 				var matches []int
+				callDomain := domain
+				if m.Call >= 0 {
+					callDomain = records.Calls[m.Call].Domain
+				}
 				for j, e := range records.GraphLifecycle {
-					if e.Journal == a.Journal && e.Domain == domain && e.Kind == "replay" && e.Correlation != 0 && e.Correlation == a.Correlation {
+					if e.Journal == a.Journal && e.Domain == callDomain && e.Kind == "replay" && e.Correlation != 0 && e.Correlation == a.Correlation {
 						matches = append(matches, j)
 					}
 				}

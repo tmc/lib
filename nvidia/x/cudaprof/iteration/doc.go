@@ -16,7 +16,12 @@
 // [Report.Gate] is a completeness check: the marker fired as often as
 // expected, and every steady iteration launched the same number of kernels.
 // A capture that fails it holds different work in different iterations, and
-// its per-iteration means describe no iteration that ran.
+// its per-iteration means describe no iteration that ran. With
+// [Options.Steps], kernels are counted by the step they were submitted in
+// rather than by device start. [Report.StreamOrder] checks the device
+// timestamps against each stream's submission order; an inversion across a
+// boundary the gate uses leaves the gate [Gate.Indeterminate], neither
+// passed nor failed.
 //
 // With [Options.MinGap] set, [Report.Gaps] lists the steady iterations'
 // device idle gaps and the host API calls begun in each. Host CPU samples

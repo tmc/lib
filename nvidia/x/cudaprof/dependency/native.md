@@ -1,6 +1,6 @@
 # Native dependency evidence
 
-`CUDAPROF_DEPENDENCIES=1` enables optional driver callback receipts. Each receipt
+`CUDAPROF_DEPENDENCIES=1` (`cudaprof capture --dependencies`; the launchers refuse an inherited value) enables optional driver callback receipts. Each receipt
 retains callback entry/exit, a process-local observation ordinal, API result,
 correlation/context, stream/event handles and timestamp domain. The producer
 reports `dependency_coverage=driver_partial`. Runtime-only submissions, default

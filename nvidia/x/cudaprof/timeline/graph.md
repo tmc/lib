@@ -13,7 +13,7 @@ not a separately retained runtime ID. Native node IDs remain uint64 throughout
 journal decoding. See NVIDIA's [activity API reference](https://docs.nvidia.com/cupti/api/group__CUPTI__ACTIVITY__API.html).
 
 `GraphLifecycle` consumes explicit native handle events. Collection is opt-in
-with `CUDAPROF_GRAPH_LIFECYCLE=1`; it enables driver and graph resource
+with `CUDAPROF_GRAPH_LIFECYCLE=1` (`cudaprof capture --graph-lifecycle`; the launchers refuse an inherited value); it enables driver and graph resource
 callbacks and records `graph_lifecycle=collected` with coverage
 `driver_partial`. Defaults and older journals have an empty
 `Records.GraphLifecycle`. A requested unavailable callback domain is recorded

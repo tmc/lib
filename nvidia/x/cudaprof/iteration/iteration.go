@@ -44,6 +44,16 @@ type Options struct {
 	// Host is host CPU samples on the capture's clock. When set, each
 	// listed gap is labeled with the host stacks sampled during it.
 	Host []HostSample
+
+	// Steps, when set, is the step each of records.Activities was
+	// submitted in, or -1 for none: the token of the NVTX step range
+	// enclosing its launch call, say. The launch gate then counts each
+	// step's kernels instead of each iteration's, so that no device
+	// timestamp can move a kernel between them. The first Skip steps are
+	// warm-up. It falls back to device starts (see [Report.Boundaries])
+	// unless there is one step per marker and every kernel in the steady
+	// window has one.
+	Steps []int
 }
 
 // A Report is a capture measured iteration by iteration.
@@ -71,6 +81,16 @@ type Report struct {
 	Gaps      []Gap       `json:"gaps,omitempty"`
 	GapStacks []GapStack  `json:"gap_stacks,omitempty"`
 	GapCalls  []CallTotal `json:"gap_calls,omitempty"`
+
+	// Boundaries is how the launch gate assigned kernels: [DeviceStart]
+	// or [NVTXStep]. StepFallback says why Options.Steps was not used.
+	Boundaries   string `json:"boundaries"`
+	StepFallback string `json:"step_fallback,omitempty"`
+
+	// StreamOrder checks the device timestamps against each stream's
+	// submission order. Its boundaries are the steady iterations' markers
+	// under DeviceStart, and the steady window's two edges under NVTXStep.
+	StreamOrder StreamOrder `json:"stream_order"`
 
 	Gate Gate `json:"gate"`
 }
@@ -209,10 +229,15 @@ type CallTotal struct {
 	CallStat
 }
 
-// A Gate is the completeness check of a report.
+// A Gate is the completeness check of a report. Failures are checks that
+// failed on the evidence. Indeterminate are checks the evidence cannot
+// decide: device timestamps that violate stream order across a boundary
+// the launch gate uses (see [StreamOrder]). Pass is true only when both
+// are empty.
 type Gate struct {
-	Pass     bool     `json:"pass"`
-	Failures []string `json:"failures,omitempty"`
+	Pass          bool     `json:"pass"`
+	Failures      []string `json:"failures,omitempty"`
+	Indeterminate []string `json:"indeterminate,omitempty"`
 }
 
 // Record classes, in the order an instant's owner is chosen.
@@ -309,7 +334,9 @@ func Analyze(records timeline.Records, opts Options) (*Report, error) {
 	}
 	r.Markers = len(marks)
 	r.gate(len(marks))
+	r.Boundaries = DeviceStart
 	if len(marks) < 2 {
+		r.StreamOrder = streamOrder(records, nil)
 		return r, nil
 	}
 
@@ -560,7 +587,7 @@ func Analyze(records timeline.Records, opts Options) (*Report, error) {
 		r.Calls = append(r.Calls, *t)
 	}
 	sortCalls(r.Calls)
-	r.gateLaunches()
+	r.gateLaunches(records, opts, marks)
 	return r, nil
 }
 
@@ -653,28 +680,116 @@ func (r *Report) gate(marks int) {
 	}
 }
 
-// gateLaunches checks that every steady iteration launched the same number
-// of kernels.
-func (r *Report) gateLaunches() {
-	counts := make(map[int][]int)
-	var order []int
-	for _, it := range r.Iterations {
-		if !it.Steady {
+// gateLaunches checks that every steady iteration, or every steady step
+// with Options.Steps, launched the same number of kernels, after checking
+// that the device timestamps can say which one each kernel belongs to.
+func (r *Report) gateLaunches(records timeline.Records, opts Options, marks []int64) {
+	nIter := len(marks) - 1
+	first := min(opts.Skip, nIter)
+	lo, hi := marks[first], marks[nIter]
+	steps := r.stepCounts(records, opts.Steps, len(marks), lo, hi)
+	var boundaries []int64
+	if steps != nil {
+		r.Boundaries = NVTXStep
+		boundaries = []int64{lo, hi}
+	} else {
+		boundaries = marks[first:]
+	}
+	r.StreamOrder = streamOrder(records, boundaries)
+
+	var failure string
+	if steps != nil {
+		failure = unequalCounts("step", steps)
+	} else {
+		var counts []indexCount
+		for _, it := range r.Iterations {
+			if it.Steady {
+				counts = append(counts, indexCount{it.Index, it.Launches})
+			}
+		}
+		failure = unequalCounts("iteration", counts)
+	}
+	if o := r.StreamOrder; o.Crossing > 0 {
+		what := "an iteration boundary"
+		if steps != nil {
+			what = "an edge of the steady window"
+		}
+		s := fmt.Sprintf("device timestamps violate stream order: %d kernels started before a kernel submitted ahead of them on the same stream (worst %d ns, %d streams), %d of them across %s (worst %d ns), so the launch gate cannot say which iteration they ran in", o.Inversions, o.WorstNanos, o.InvertedStreams, o.Crossing, what, o.WorstCrossingNanos)
+		if failure != "" {
+			s += "; not judged: " + failure
+		}
+		r.Gate.Pass = false
+		r.Gate.Indeterminate = append(r.Gate.Indeterminate, s)
+		return
+	}
+	if failure != "" {
+		r.fail("%s", failure)
+	}
+}
+
+// stepCounts returns the kernels of each steady step in step order, or
+// nil, with r.StepFallback saying why, when steps cannot be used: none was
+// given, a kernel starting in the steady window [lo, hi) has no step, or
+// the steps are not one per marker, and so are not the iterations.
+func (r *Report) stepCounts(records timeline.Records, steps []int, markers int, lo, hi int64) []indexCount {
+	if steps == nil {
+		return nil
+	}
+	if len(steps) != len(records.Activities) {
+		r.StepFallback = fmt.Sprintf("%d steps for %d records", len(steps), len(records.Activities))
+		return nil
+	}
+	count := make(map[int]int)
+	var missing int
+	for i, a := range records.Activities {
+		if recordClass(a.Subtype) != classKernel || a.End < a.Start {
 			continue
 		}
-		if _, ok := counts[it.Launches]; !ok {
-			order = append(order, it.Launches)
+		if steps[i] < 0 {
+			if a.Start >= lo && a.Start < hi {
+				missing++
+			}
+			continue
 		}
-		counts[it.Launches] = append(counts[it.Launches], it.Index)
+		count[steps[i]]++
+	}
+	if missing > 0 {
+		r.StepFallback = fmt.Sprintf("%d kernels in the steady window have no step", missing)
+		return nil
+	}
+	if len(count) != markers {
+		r.StepFallback = fmt.Sprintf("%d steps for %d markers", len(count), markers)
+		return nil
+	}
+	var out []indexCount
+	for s, n := range count {
+		out = append(out, indexCount{s, n})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].index < out[j].index })
+	return out[min(r.Skip, len(out)):]
+}
+
+type indexCount struct{ index, count int }
+
+// unequalCounts describes counts that differ, by unit ("iteration" or
+// "step"), or returns "" when they agree.
+func unequalCounts(unit string, counts []indexCount) string {
+	by := make(map[int][]int)
+	var order []int
+	for _, c := range counts {
+		if _, ok := by[c.count]; !ok {
+			order = append(order, c.count)
+		}
+		by[c.count] = append(by[c.count], c.index)
 	}
 	if len(order) <= 1 {
-		return
+		return ""
 	}
 	var parts []string
 	for _, n := range order {
-		parts = append(parts, fmt.Sprintf("%d in %s", n, formatIndexes(counts[n])))
+		parts = append(parts, fmt.Sprintf("%d in %s %s", n, unit, formatIndexes(by[n])))
 	}
-	r.fail("steady iterations launched different numbers of kernels: %s", strings.Join(parts, "; "))
+	return fmt.Sprintf("steady %ss launched different numbers of kernels: %s", unit, strings.Join(parts, "; "))
 }
 
 func (r *Report) fail(format string, args ...any) {
@@ -682,7 +797,7 @@ func (r *Report) fail(format string, args ...any) {
 	r.Gate.Failures = append(r.Gate.Failures, fmt.Sprintf(format, args...))
 }
 
-// formatIndexes formats iteration indexes, collapsing runs: "1-4,7".
+// formatIndexes formats indexes, collapsing runs: "1-4,7".
 func formatIndexes(ix []int) string {
 	var parts []string
 	for i := 0; i < len(ix); {
@@ -697,7 +812,7 @@ func formatIndexes(ix []int) string {
 		}
 		i = j + 1
 	}
-	return "iteration " + strings.Join(parts, ",")
+	return strings.Join(parts, ",")
 }
 
 // idleAt returns the device idle gap holding time t, clipped to [lo, hi),

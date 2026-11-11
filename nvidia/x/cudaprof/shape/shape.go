@@ -43,6 +43,8 @@ type Launch struct {
 	MetadataStatus string           `json:"metadata_status"`
 	Missing        []string         `json:"unavailable,omitempty"`
 	Reason         string           `json:"reason,omitempty"`
+	Grid           [3]int           `json:"grid"`
+	Block          [3]int           `json:"block"`
 }
 
 // Distribution summarizes retained launch durations, not independent run samples.
@@ -54,11 +56,20 @@ type Distribution struct {
 	Sum    int64 `json:"sum_ns"`
 }
 
-// Group contains uniquely matched work and its launch-duration distributions.
-// Repeated identities remain unmatched because their occurrence order alone
-// does not establish equivalence.
+// Group contains matched work and its launch-duration distributions.
+//
+// An identity seen once in each capture matches one to one, whatever the
+// two raw symbols. An identity repeated within one annotated range, as
+// when one library call launches the same kernel several times, matches
+// as a multiset: Multiset is set, and both captures must launch it equally
+// often and with the same raw symbols equally often. Launches are never
+// paired by occurrence order; a group compares duration distributions.
+// Repeats whose raw symbols differ between the captures stay unmatched as
+// an ambiguous repeated identity, since nothing then says which launches
+// correspond.
 type Group struct {
 	Identity        Identity     `json:"identity"`
+	Multiset        bool         `json:"multiset,omitempty"`
 	Base            []Launch     `json:"base"`
 	Target          []Launch     `json:"target"`
 	BaseDurations   Distribution `json:"base_durations"`
@@ -68,6 +79,17 @@ type Group struct {
 // Report is a shape qualification receipt, separate from capture completeness
 // and iteration stationarity. Pass requires nonempty matched work, no unsupported graph replay, and no
 // unmatched kernels. Even a pass does not establish causal speedup.
+//
+// An unmatched kernel is a shape difference, when its identity has no
+// equivalent or a different count in the other capture, or is unmatched
+// for want of evidence: required evidence unavailable, or an ambiguous
+// repeated identity. Unevaluable reports a comparison that failed only for
+// want of evidence, and identically in both captures: every unmatched
+// kernel is unmatched for want of evidence, both captures leave the same
+// such kernels (by reason, raw symbol, geometry, identity and missing
+// fields), and nothing else failed but the absence of matched work. Such a
+// comparison neither passes nor finds a difference. Unmatched counts each
+// capture's unmatched kernels by reason.
 type Report struct {
 	RequestPairs    []RequestPair     `json:"request_pairs,omitempty"`
 	WorkScope       string            `json:"work_scope"`
@@ -79,10 +101,28 @@ type Report struct {
 	Groups          []Group           `json:"matched"`
 	BaseUnmatched   []Launch          `json:"base_unmatched"`
 	TargetUnmatched []Launch          `json:"target_unmatched"`
+	Unmatched       map[string][2]int `json:"unmatched_by_reason,omitempty"`
+	Unevaluable     bool              `json:"unevaluable,omitempty"`
 }
 
+// Reasons a kernel stays unmatched. The first two are for want of
+// evidence; the last two are shape differences.
+const (
+	ReasonUnavailable = "required evidence unavailable"
+	ReasonAmbiguous   = "ambiguous repeated identity"
+	ReasonNoIdentity  = "no equivalent observed identity"
+	ReasonCounts      = "launch counts differ"
+)
+
+// Failures that can accompany an unevaluable comparison.
+const (
+	failureNoMatch   = "no matched identities"
+	failureUnmatched = "unmatched kernels remain"
+)
+
 // Compare joins two decoded captures by observed application and launch fields.
-// domain selects driver or runtime submission correlation. Missing metadata,
+// domain selects the submission correlation, driver, runtime or launch (see
+// timeline.Correlations). Missing metadata,
 // ambiguous correlation, invalid durations, and unread geometry never match.
 // The caller must retain independent completeness and stationarity receipts.
 func Compare(base, target timeline.Records, domain string) Report {
@@ -153,11 +193,11 @@ func CompareScoped(base, target timeline.Records, domain string, pairs []Request
 		reason := ""
 		switch {
 		case len(bs) == 0 || len(ts) == 0:
-			reason = "no equivalent observed identity"
+			reason = ReasonNoIdentity
 		case len(bs) != len(ts):
-			reason = "launch counts differ"
-		case len(bs) != 1:
-			reason = "ambiguous repeated identity"
+			reason = ReasonCounts
+		case len(bs) != 1 && !sameSymbols(bs, ts):
+			reason = ReasonAmbiguous
 		}
 		if reason != "" {
 			for _, l := range bs {
@@ -177,15 +217,15 @@ func CompareScoped(base, target timeline.Records, domain string, pairs []Request
 			workMismatch = true
 			r.Diagnostics = append(r.Diagnostics, "successful logical-forward counts differ for otherwise matched shape; prefill and delivery scheduling may differ")
 		}
-		r.Groups = append(r.Groups, Group{Identity: *bs[0].Identity, Base: bs, Target: ts, BaseDurations: distribution(bs), TargetDurations: distribution(ts)})
+		r.Groups = append(r.Groups, Group{Identity: *bs[0].Identity, Multiset: len(bs) != 1, Base: bs, Target: ts, BaseDurations: distribution(bs), TargetDurations: distribution(ts)})
 	}
 	sort.Slice(r.BaseUnmatched, func(i, j int) bool { return r.BaseUnmatched[i].Activity < r.BaseUnmatched[j].Activity })
 	sort.Slice(r.TargetUnmatched, func(i, j int) bool { return r.TargetUnmatched[i].Activity < r.TargetUnmatched[j].Activity })
 	if len(r.Groups) == 0 {
-		r.Failures = append(r.Failures, "no uniquely matched identities")
+		r.Failures = append(r.Failures, failureNoMatch)
 	}
 	if len(r.BaseUnmatched) != 0 || len(r.TargetUnmatched) != 0 {
-		r.Failures = append(r.Failures, "unmatched kernels remain")
+		r.Failures = append(r.Failures, failureUnmatched)
 	}
 	if base.UnpairedMarkers != 0 || target.UnpairedMarkers != 0 {
 		r.Failures = append(r.Failures, "unpaired NVTX marker halves")
@@ -200,7 +240,117 @@ func CompareScoped(base, target timeline.Records, domain string, pairs []Request
 		r.WorkScope = "mismatch: cumulative successful logical-forward counts differ; shapes alone do not establish equal work"
 	}
 	r.Pass = len(r.Failures) == 0 && !unsupportedGraphs(base) && !unsupportedGraphs(target) && len(r.Groups) > 0 && len(r.BaseUnmatched) == 0 && len(r.TargetUnmatched) == 0 && base.UnpairedMarkers == 0 && target.UnpairedMarkers == 0
+	r.Unmatched = unmatchedByReason(r.BaseUnmatched, r.TargetUnmatched)
+	r.Unevaluable = !r.Pass && unevaluable(r)
 	return r
+}
+
+// sameSymbols reports whether two captures launched each raw symbol
+// equally often.
+func sameSymbols(a, b []Launch) bool {
+	n := make(map[string]int)
+	for _, l := range a {
+		n[l.RawSymbol]++
+	}
+	for _, l := range b {
+		n[l.RawSymbol]--
+	}
+	for _, v := range n {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func unmatchedByReason(base, target []Launch) map[string][2]int {
+	if len(base)+len(target) == 0 {
+		return nil
+	}
+	m := make(map[string][2]int)
+	for i, side := range [][]Launch{base, target} {
+		for _, l := range side {
+			v := m[l.Reason]
+			v[i]++
+			m[l.Reason] = v
+		}
+	}
+	return m
+}
+
+// unevaluable reports whether r failed only for want of evidence, the same
+// in both captures; see Report. Equal sets are enough: a kernel unmatched as
+// a shape difference has an identity whose count differs between the
+// captures, so the sets cannot be equal while one remains.
+func unevaluable(r Report) bool {
+	for _, f := range r.Failures {
+		if f != failureNoMatch && f != failureUnmatched {
+			return false
+		}
+	}
+	if len(r.BaseUnmatched)+len(r.TargetUnmatched) == 0 {
+		return false
+	}
+	n := make(map[string]int)
+	for i, side := range [][]Launch{r.BaseUnmatched, r.TargetUnmatched} {
+		for _, l := range side {
+			k := unmatchedKey(l)
+			if i == 0 {
+				n[k]++
+			} else {
+				n[k]--
+			}
+		}
+	}
+	for _, v := range n {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// unmatchedKey is what an unmatched kernel is compared by across captures:
+// its reason, raw symbol, geometry, missing fields, link states and
+// identity where it has one. An ambiguous repeated identity is unmatched
+// because its raw symbols differ between the captures, so for it the
+// symbol is left out: the identity, and its count, agree.
+func unmatchedKey(l Launch) string {
+	missing := append([]string(nil), l.Missing...)
+	sort.Strings(missing)
+	if l.Reason == ReasonAmbiguous {
+		l.RawSymbol = ""
+	}
+	k := struct {
+		Reason   string    `json:"r"`
+		Symbol   string    `json:"s"`
+		Grid     [3]int    `json:"g"`
+		Block    [3]int    `json:"b"`
+		Missing  []string  `json:"m"`
+		Identity *Identity `json:"i"`
+		Links    [2]string `json:"l"`
+	}{l.Reason, l.RawSymbol, l.Grid, l.Block, missing, l.Identity, [2]string{l.APIStatus, l.MetadataStatus}}
+	data, _ := json.Marshal(k) // no unsupported JSON types
+	return string(data)
+}
+
+// Annotated returns the number of kernels in records whose submission
+// carries NVTX application metadata, the evidence Compare matches on. A
+// workload with none, in either capture, gives Compare nothing to match:
+// its failure then says the comparison does not apply to the workload,
+// not that two shapes differ.
+func Annotated(records timeline.Records, domain string) int {
+	n := 0
+	links := timeline.Correlations(records, domain)
+	for i, a := range records.Activities {
+		if a.Subtype != "" && a.Subtype != "kernel" {
+			continue
+		}
+		if links[i].MetadataStatus == "matched" && links[i].Metadata != nil {
+			n++
+		}
+	}
+	return n
 }
 
 func collect(records timeline.Records, domain string, mappings map[requestKey]int) (map[string][]Launch, []Launch, map[int]bool) {
@@ -213,7 +363,7 @@ func collect(records timeline.Records, domain string, mappings map[requestKey]in
 			continue
 		}
 		link := links[i]
-		l := Launch{Activity: i, Journal: a.Journal, RawSymbol: a.Name, Start: a.Start, Duration: a.End - a.Start, APIStatus: link.APIStatus, MetadataStatus: link.MetadataStatus, Metadata: link.Metadata}
+		l := Launch{Activity: i, Journal: a.Journal, RawSymbol: a.Name, Start: a.Start, Duration: a.End - a.Start, APIStatus: link.APIStatus, MetadataStatus: link.MetadataStatus, Metadata: link.Metadata, Grid: a.Grid, Block: a.Block}
 		m := link.Metadata
 		var process uint32
 		if link.Call >= 0 && link.Call < len(records.Calls) {
@@ -266,7 +416,7 @@ func collect(records timeline.Records, domain string, mappings map[requestKey]in
 			l.Missing = append(l.Missing, "valid duration")
 		}
 		if len(l.Missing) != 0 {
-			l.Reason = "required evidence unavailable"
+			l.Reason = ReasonUnavailable
 			unmatched = append(unmatched, l)
 			continue
 		}

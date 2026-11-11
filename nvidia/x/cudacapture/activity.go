@@ -41,6 +41,35 @@ type ActivityRecord struct {
 	// the build that ran.
 	ModuleID uint32 `json:"module_id,omitempty"`
 
+	// ModuleSHA256 is the hex sha256 of the stored image of module ModuleID,
+	// stamped by the reader after the capture, or empty when the image was
+	// not stored or the kernel has no module. ModuleID is a number the driver
+	// reuses from run to run; this names the exact code that ran.
+	ModuleSHA256 string `json:"module_sha256,omitempty"`
+
+	// Cluster and the fields after it are the rest of a kernel's launch
+	// geometry. Cluster is nil when the producer did not report them, which
+	// an older agent does not; then the other four are unknown, not zero.
+	// A reported cluster of 0,0,0 is a launch that set no cluster.
+	Cluster              *[3]uint32 `json:"cluster,omitempty"`
+	StaticSharedMemory   uint32     `json:"static_shared_memory,omitempty"`
+	LocalMemoryPerThread uint32     `json:"local_memory_per_thread,omitempty"`
+	LocalMemoryTotal     uint64     `json:"local_memory_total,omitempty"`
+	LaunchType           uint32     `json:"launch_type,omitempty"`
+
+	// DeviceLaunched reports that CUPTI marked the kernel as part of a
+	// graph launched from the device. It is nil when the producer did not
+	// say, as one built against CUDA 12 or running without argument capture
+	// does not.
+	DeviceLaunched *bool `json:"device_launched,omitempty"`
+
+	// Args is the parameter bytes the kernel was launched with, joined by
+	// correlation id after the capture, or nil when the capture did not
+	// collect arguments or holds none for this launch. A kernel a graph
+	// replay launched is joined instead to the snapshot of its graph node
+	// in effect at the replay; Args.Graph says which.
+	Args *KernelArgs `json:"args,omitempty"`
+
 	// Value is the byte a memset wrote, set only when Subtype is "memset".
 	// It carries omitempty like its neighbours, so a memset of zero -- the
 	// common case -- is indistinguishable from an absent value; the subtype
@@ -336,7 +365,12 @@ func (a ActivityRecord) MarshalJSON() ([]byte, error) {
 
 // AttachKernelLabels adds kernel launch geometry and register allocation labels
 // ('grid', 'block', 'registers', 'smem') to the provided label map, and
-// 'module_id' when the producer knew which module the kernel came from.
+// 'module_id' when the producer knew which module the kernel came from, and
+// 'module_sha256' when that module's image was stored and hashed.
+// When the producer reported the extended geometry it also adds 'cluster',
+// 'static_smem', 'local_mem_per_thread' and 'launch_type', and when it copied
+// the launch's arguments, 'args_path' and 'args_hex', or 'args_absent' with
+// the reason it has no bytes.
 // If labels is nil or rec is not a kernel, AttachKernelLabels does nothing.
 func AttachKernelLabels(labels map[string][]string, rec ActivityRecord) {
 	if labels == nil || rec.Subtype != "kernel" {
@@ -362,6 +396,24 @@ func AttachKernelLabels(labels map[string][]string, rec ActivityRecord) {
 	// records in none of them and says how many there were.
 	if rec.ModuleID != 0 {
 		labels["module_id"] = []string{strconv.FormatUint(uint64(rec.ModuleID), 10)}
+	}
+	if rec.ModuleSHA256 != "" {
+		labels["module_sha256"] = []string{rec.ModuleSHA256}
+	}
+	if c := rec.Cluster; c != nil {
+		labels["cluster"] = []string{fmt.Sprintf("%d,%d,%d", c[0], c[1], c[2])}
+		labels["static_smem"] = []string{strconv.FormatUint(uint64(rec.StaticSharedMemory), 10)}
+		labels["local_mem_per_thread"] = []string{strconv.FormatUint(uint64(rec.LocalMemoryPerThread), 10)}
+		labels["launch_type"] = []string{strconv.FormatUint(uint64(rec.LaunchType), 10)}
+	}
+	if a := rec.Args; a != nil {
+		labels["args_path"] = []string{a.Path}
+		if a.Hex != "" {
+			labels["args_hex"] = []string{a.Hex}
+		}
+		if a.Absent != "" {
+			labels["args_absent"] = []string{a.Absent}
+		}
 	}
 }
 

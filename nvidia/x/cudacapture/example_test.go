@@ -2,6 +2,7 @@ package cudacapture_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 
 	"github.com/google/pprof/profile"
@@ -125,4 +126,29 @@ func ExampleCorrelationTracker_ReadCaptureExternalStackTable() {
 
 	// Output:
 	// read: true losses: 0
+}
+
+func ExampleKernelArgs_Param() {
+	size4, size8 := uint64(4), uint64(8)
+	off0, off8 := uint64(0), uint64(8)
+	a := cudacapture.KernelArgs{
+		Path: "params",
+		Hex:  "0004000000000000" + "8967452301000000",
+		Params: []cudacapture.KernelParam{
+			{Index: 0, Offset: &off0, Size: &size4},
+			{Index: 1, Offset: &off8, Size: &size8},
+			{Index: 2, Absent: "param_info_error"},
+		},
+	}
+	m, _ := a.Param(0)
+	big, _ := a.Param(1)
+	fmt.Println("M:", binary.LittleEndian.Uint32(m))
+	fmt.Printf("big: %#x\n", binary.LittleEndian.Uint64(big))
+	_, err := a.Param(2)
+	fmt.Println(err)
+
+	// Output:
+	// M: 1024
+	// big: 0x123456789
+	// parameter 2: absent (param_info_error)
 }

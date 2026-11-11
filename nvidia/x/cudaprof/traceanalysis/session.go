@@ -120,7 +120,7 @@ func New(records timeline.Records, opts Options) (*Session, error) {
 	if opts.Domain == "" {
 		opts.Domain = "driver"
 	}
-	if opts.Domain != "driver" && opts.Domain != "runtime" {
+	if opts.Domain != "driver" && opts.Domain != "runtime" && opts.Domain != "launch" {
 		return nil, fmt.Errorf("trace analysis: invalid domain %q", opts.Domain)
 	}
 	counts := map[string]int{"activity": len(records.Activities), "call": len(records.Calls), "range": len(records.Ranges), "marker": len(records.Markers), "unified_memory": len(records.UnifiedMemory), "memory_policy": len(records.MemoryPolicies), "dependency": len(records.Dependencies), "graph": len(records.Graphs), "graph_lifecycle": len(records.GraphLifecycle), "gemm": len(records.GEMMs), "sync": len(records.Syncs), "overhead": len(records.Overheads)}

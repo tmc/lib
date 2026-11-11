@@ -50,6 +50,16 @@ func ExampleReport() {
 	// Output: observed CUPTI activity
 }
 
+func ExampleAnnotated() {
+	// A kernel with no NVTX application range around its launch.
+	r := timeline.Records{
+		Activities: []timeline.Activity{{Journal: "j", Name: "k", Start: 10, End: 20, Correlation: 1, Grid: [3]int{1, 1, 1}, Block: [3]int{32, 1, 1}}},
+		Calls:      []timeline.Call{{Journal: "j", Process: 1, Thread: 2, Domain: "driver", Correlation: 1, Start: 2, End: 3}},
+	}
+	fmt.Println(shape.Annotated(r, "driver"))
+	// Output: 0
+}
+
 func ExampleRequestPair() {
 	pair := shape.RequestPair{BaseJournal: "go", BaseProcess: 1, BaseID: "request-1", TargetJournal: "python", TargetProcess: 2, TargetID: "run-a", Role: "measured"}
 	fmt.Println(pair.BaseID, pair.TargetID, pair.Role)

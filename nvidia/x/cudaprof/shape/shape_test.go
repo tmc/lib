@@ -55,6 +55,30 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestAnnotated(t *testing.T) {
+	annotated := capture(0, "k", 2)
+	bare := capture(0, "k", 2)
+	bare.Ranges = nil
+	mixed := capture(0, "k", 2)
+	mixed.Activities = append(mixed.Activities, timeline.Activity{Journal: "capture", Name: "k", Start: 30, End: 40, Correlation: 9, Grid: [3]int{2, 1, 1}, Block: [3]int{32, 1, 1}})
+	copied := capture(0, "k", 2)
+	copied.Activities[0].Subtype = "memcpy"
+	for _, tt := range []struct {
+		name    string
+		records timeline.Records
+		want    int
+	}{
+		{"annotated", annotated, 1},
+		{"no ranges", bare, 0},
+		{"one of two", mixed, 1},
+		{"not a kernel", copied, 0},
+	} {
+		if got := Annotated(tt.records, "driver"); got != tt.want {
+			t.Errorf("%s: Annotated = %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
 func TestAmbiguousRepeatedIdentity(t *testing.T) {
 	base, target := capture(0, "a", 2), capture(0, "b", 2)
 	base.Activities = append(base.Activities, base.Activities[0])
