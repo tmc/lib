@@ -45,9 +45,8 @@ func findDefaultQwenModel() string {
 }
 
 func main() {
-	modelDirFlag := flag.String("model", "", "Path to Qwen model directory containing config.json & safetensors")
-	promptFlag := flag.String("prompt", "The capital of France is", "Input prompt text")
-	stepsFlag := flag.Int("steps", 5, "Number of tokens to generate")
+	modelDirFlag := flag.String("model", "", "Qwen checkpoint directory with config.json and safetensors (default: the first Qwen checkpoint found)")
+	promptFlag := flag.String("prompt", "The capital of France is", "prompt whose tokens are run through the layer kernels")
 	flag.Parse()
 
 	modelDir := *modelDirFlag
@@ -55,7 +54,7 @@ func main() {
 		modelDir = findDefaultQwenModel()
 	}
 
-	fmt.Println("=== Pure-Go E-Graph Qwen Inference Engine ===")
+	fmt.Println("=== Qwen e-graph fused decoder-layer kernels (not inference) ===")
 
 	// 1. Load Architecture Config
 	var cfg *QwenConfig
@@ -103,7 +102,7 @@ func main() {
 	}
 
 	name, _ := dev.Name()
-	fmt.Printf("[Execution Target] Initialized %s (100%% GPU-Resident)\n", name)
+	fmt.Printf("[Execution Target] Initialized %s\n", name)
 
 	// Run E-Graph Equality Saturation & JIT Compilation
 	engine, err := OptimizeAndCompileQwen(dev, cfg)
@@ -143,52 +142,22 @@ func main() {
 		promptTokens = []int32{151643, 84, 104, 101}
 	}
 
-	fmt.Printf("Prompt    : %q\n", *promptFlag)
-	fmt.Printf("Tokens    : %v\n", promptTokens)
-	fmt.Printf("Generating: %d tokens\n\n", *stepsFlag)
+	fmt.Printf("Prompt : %q\n", *promptFlag)
+	fmt.Printf("Tokens : %v\n\n", promptTokens)
 
-	// 7. Prefill Phase
+	// 7. Run the layer kernels once per prompt token. The index
+	// ForwardToken returns is an argmax over the hidden state, not a
+	// token, so it is discarded.
 	t0 := time.Now()
-	var nextTok int32
 	for pos, tokID := range promptTokens {
-		nextTok, err = runtime.ForwardToken(tokID, pos)
-		if err != nil {
+		if _, err := runtime.ForwardToken(tokID, pos); err != nil {
 			fmt.Printf("[Forward Error] pos %d: %v\n", pos, err)
 			return
 		}
 	}
-	prefillElapsed := time.Since(t0)
+	elapsed := time.Since(t0)
 
-	// 8. Decode Phase
-	fmt.Printf("Streaming : %s", *promptFlag)
-	t1 := time.Now()
-	var generatedTokens []int32
-	pos := len(promptTokens)
-
-	for s := 0; s < *stepsFlag; s++ {
-		generatedTokens = append(generatedTokens, nextTok)
-		if tokenizer != nil {
-			str, _ := tokenizer.Decode([]int32{nextTok})
-			fmt.Print(str)
-		} else {
-			fmt.Printf(" [token:%d]", nextTok)
-		}
-
-		nextTok, err = runtime.ForwardToken(nextTok, pos)
-		if err != nil {
-			fmt.Printf("\n[Decode Error] step %d: %v\n", s, err)
-			break
-		}
-		pos++
-	}
-	decodeElapsed := time.Since(t1)
-	fmt.Println()
-
-	// Performance Summary
-	fmt.Println("\n--- GPU Performance Metrics ---")
-	fmt.Printf("Prefill Time : %v (%d prompt tokens)\n", prefillElapsed, len(promptTokens))
-	fmt.Printf("Decode Time  : %v (%d generated tokens)\n", decodeElapsed, len(generatedTokens))
-	if decodeElapsed.Seconds() > 0 {
-		fmt.Printf("Throughput   : %.2f tokens/sec\n", float64(len(generatedTokens))/decodeElapsed.Seconds())
-	}
+	fmt.Println("--- GPU Timing ---")
+	fmt.Printf("Layer passes : %v (%d prompt tokens, %d layers each)\n", elapsed, len(promptTokens), cfg.NumHiddenLayers)
+	fmt.Println("No tokens are generated: there is no attention, final norm, LM head or logits.")
 }

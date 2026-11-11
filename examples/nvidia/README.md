@@ -35,6 +35,7 @@ The higher-level `x` packages have focused workflows too:
 | `x/cudatrace` and `x/perfetto` | `cuda-trace` |
 | `x/cudaattn`, `x/cudakv`, `x/cudasample`, and `x/egraph` | `llama-infer` |
 | `x/nvrtcx`, `x/safetensors`, and `cublas` | `laya-infer` |
+| `x/egraph` and `x/nvrtcx` | `qwen-egraph-infer` (fused layer kernels only; not inference) |
 
 `cuda-trace` writes inspectable `.pftrace` artifacts beneath `~/tmp`; open
 them with <https://ui.perfetto.dev>.

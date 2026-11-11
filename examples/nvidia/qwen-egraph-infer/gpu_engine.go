@@ -60,7 +60,8 @@ func NewGPUScratchpad(dev *cuda.Device, cfg *QwenConfig) (*GPUScratchpad, error)
 	}, nil
 }
 
-// QwenInferenceRuntime executes 100% GPU-resident decoding with E-Graph fused megakernels.
+// QwenInferenceRuntime runs the e-graph fused decoder-layer kernels on the
+// GPU. It has no attention, final norm or LM head, so it does not decode.
 type QwenInferenceRuntime struct {
 	dev     *cuda.Device
 	stream  *cuda.Stream
@@ -71,7 +72,7 @@ type QwenInferenceRuntime struct {
 	sp      *GPUScratchpad
 }
 
-// NewQwenInferenceRuntime initializes the GPU runtime for Qwen models.
+// NewQwenInferenceRuntime initializes the GPU runtime for Qwen layer kernels.
 func NewQwenInferenceRuntime(dev *cuda.Device, cfg *QwenConfig, engine *FusedQwenEngine, weights *GPUModelWeights) (*QwenInferenceRuntime, error) {
 	stream, err := dev.NewStream()
 	if err != nil {
@@ -99,14 +100,17 @@ func NewQwenInferenceRuntime(dev *cuda.Device, cfg *QwenConfig, engine *FusedQwe
 	}, nil
 }
 
-// ForwardToken runs a single decode token generation pass on the GPU.
+// ForwardToken runs the embedding lookup for tokenID and the fused layer
+// kernels of every layer at position pos. It returns the argmax index of
+// the final hidden state, which is below HiddenSize and is not a token:
+// there are no logits to take it over.
 func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, error) {
 	cfg := rt.cfg
 	headDim := cfg.HeadDim()
 	qDim := cfg.NumAttentionHeads * headDim
 	kvDim := cfg.NumKeyValueHeads * headDim
 
-	var nextTok int32
+	var argmax int32
 	err := rt.dev.WithContext(func() error {
 		// Copy input token ID (4 bytes) to GPU
 		if err := rt.sp.TokenIn.CopyFromHost([]int32{tokenID}); err != nil {
@@ -179,7 +183,7 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			}
 		}
 
-		// 3. Argmax Next-Token Sampling
+		// 3. Argmax, not wired to logits
 		//
 		// The argument should be the logits, VocabSize entries, but
 		// nothing computes them: there is no final norm (weights.Norm),
@@ -191,17 +195,17 @@ func (rt *QwenInferenceRuntime) ForwardToken(tokenID int32, pos int) (int32, err
 			return err
 		}
 
-		// Read sampled token back (4 bytes)
+		// Read the argmax index back (4 bytes)
 		out := make([]int32, 1)
 		if err := rt.sp.TokenOut.CopyToHost(out); err != nil {
 			return err
 		}
 
-		nextTok = out[0]
+		argmax = out[0]
 		return nil
 	})
 
-	return nextTok, err
+	return argmax, err
 }
 
 // ceilDiv returns the number of blocks of d threads that cover n

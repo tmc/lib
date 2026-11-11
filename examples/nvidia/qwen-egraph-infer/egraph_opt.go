@@ -301,7 +301,9 @@ extern "C" __global__ void QwenFusedDownAdd(
 }`
 }
 
-// generateArgmaxSampling generates the greedy argmax next-token selection kernel.
+// generateArgmaxSampling generates a greedy argmax kernel over a logits
+// vector. ForwardToken has no logits to give it, so it is not wired to
+// any and selects no token.
 func generateArgmaxSampling() string {
 	return `extern "C" __global__ void QwenArgmaxSampling(
     const float* __restrict__ logits,
@@ -321,8 +323,8 @@ func generateArgmaxSampling() string {
 }`
 }
 
-// generateQwenMegakernels dynamically generates the CUDA source code for the
-// Qwen inference engine driven directly by the extracted e-graph AST plan.
+// generateQwenMegakernels generates the CUDA source of the Qwen
+// decoder-layer kernels the extracted e-graph plan selects.
 func generateQwenMegakernels(plan *egraph.Expr, cfg *QwenConfig) (string, error) {
 	if plan == nil {
 		return "", fmt.Errorf("egraph: nil plan passed to generateQwenMegakernels")
@@ -356,7 +358,7 @@ func generateQwenMegakernels(plan *egraph.Expr, cfg *QwenConfig) (string, error)
 	sb.WriteString(generateDownAdd(fusedSwiGLU))
 	sb.WriteString("\n\n")
 
-	// 4. Argmax sampling
+	// 4. Argmax, which ForwardToken cannot wire to logits
 	sb.WriteString(generateArgmaxSampling())
 	sb.WriteString("\n")
 
