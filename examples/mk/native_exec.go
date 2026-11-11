@@ -2163,6 +2163,29 @@ func (s *NativeExecutionSession) Release() error {
 	return s.Close()
 }
 
+// pipelineCandidateGeometry returns the launch of cand's kernel over
+// interDim output columns, one thread each: cand.BlockThreads threads per
+// block, or 128 if it is zero, and no dynamic shared memory.
+func pipelineCandidateGeometry(cand CandidateRecord, interDim int) LaunchGeometry {
+	blockX := uint32(cand.BlockThreads)
+	if blockX == 0 {
+		blockX = 128
+	}
+	gridX := (uint32(interDim) + blockX - 1) / blockX
+	if gridX == 0 {
+		gridX = 1
+	}
+	return LaunchGeometry{
+		GridX:           gridX,
+		GridY:           1,
+		GridZ:           1,
+		BlockX:          blockX,
+		BlockY:          1,
+		BlockZ:          1,
+		LaunchesPerStep: 1,
+	}
+}
+
 // ExecuteAndTimePipelineCandidateNative compiles a CostedCandidateRecord's CUDA C++ source
 // via cudatest.CompileSource, loads the module via driver.ModuleLoadData, executes the
 // candidate kernel on the GPU against the provided input and mutable-state buffers,
@@ -2304,14 +2327,7 @@ func (s *NativeExecutionSession) ExecuteAndTimePipelineCandidateNative(
 			return err
 		}
 
-		blockX := uint32(cand.BlockThreads)
-		if blockX == 0 {
-			blockX = 128
-		}
-		gridX := (uint32(evalInter) + blockX - 1) / blockX
-		if gridX == 0 {
-			gridX = 1
-		}
+		geom := pipelineCandidateGeometry(cand.CandidateRecord, evalInter)
 
 		launchOnce := func() error {
 			xArg := dX
@@ -2335,9 +2351,9 @@ func (s *NativeExecutionSession) ExecuteAndTimePipelineCandidateNative(
 				unsafe.Pointer(&fArg),
 			}
 			return fn.LaunchKernel(
-				driver.Dim3{X: gridX, Y: 1, Z: 1},
-				driver.Dim3{X: blockX, Y: 1, Z: 1},
-				0,
+				driver.Dim3{X: geom.GridX, Y: geom.GridY, Z: geom.GridZ},
+				driver.Dim3{X: geom.BlockX, Y: geom.BlockY, Z: geom.BlockZ},
+				geom.DynamicSMEMBytes,
 				s.Stream,
 				params,
 			)

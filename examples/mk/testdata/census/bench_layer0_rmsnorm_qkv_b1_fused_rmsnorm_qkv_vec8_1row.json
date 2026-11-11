@@ -1,0 +1,10 @@
+{
+	"grid_x": 1,
+	"grid_y": 1,
+	"grid_z": 1,
+	"block_x": 256,
+	"block_y": 1,
+	"block_z": 1,
+	"dynamic_smem_bytes": 0,
+	"launches_per_step": 1
+}
