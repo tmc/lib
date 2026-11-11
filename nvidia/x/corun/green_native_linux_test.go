@@ -4,85 +4,13 @@ package corun_test
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"runtime"
-	"strconv"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/corun"
-	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudagreen"
-	"github.com/tmc/lib/nvidia/x/cudalayer"
-	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 )
-
-func envInt(t *testing.T, name string, def int) int {
-	t.Helper()
-	s := os.Getenv(name)
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		t.Fatalf("%s=%q: want a positive integer", name, s)
-	}
-	return n
-}
-
-// verifyStream runs cudagreen's SM probe on s, a stream of green context
-// g, and fails unless it stays on limit SMs. It restores the thread's
-// context.
-func verifyStream(t *testing.T, g driver.GreenCtx, s *cuda.Stream, total, limit int) cudagreen.SMSpread {
-	t.Helper()
-	ctx, err := driver.CtxFromGreenCtx(g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ctx.PushCurrent(); err != nil {
-		t.Fatal(err)
-	}
-	defer driver.CtxPopCurrent()
-	probe, err := cudagreen.NewSMProbe(ctx, 4*total)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer probe.Close()
-	if err := s.WithHandle(probe.Launch); err != nil {
-		t.Fatal(err)
-	}
-	smids, err := probe.Read()
-	if err != nil {
-		t.Fatal(err)
-	}
-	spread, err := cudagreen.CheckSMSpread(smids, limit)
-	if err != nil {
-		t.Fatalf("foreground stream: %v", err)
-	}
-	return spread
-}
-
-// A countingDecoder counts the decode steps that completed and when the
-// last one started, so a hung run can say where it stopped.
-type countingDecoder struct {
-	d       corun.Decoder
-	done    atomic.Int64
-	started atomic.Int64 // unix nanoseconds
-}
-
-func (c *countingDecoder) StepDecode(ctx context.Context, tok int32, pos int) (int32, error) {
-	c.started.Store(time.Now().UnixNano())
-	out, err := c.d.StepDecode(ctx, tok, pos)
-	if err == nil {
-		c.done.Add(1)
-	}
-	return out, err
-}
 
 // TestNativeCorun co-runs a Llama 3.2 1B decode step, with benchmark
 // weights, beside cudamega's background tile on a green context of about
@@ -124,9 +52,6 @@ func TestNativeCorun(t *testing.T) {
 	if os.Getenv("CORUN_NATIVE") != "1" {
 		t.Skip("set CORUN_NATIVE=1 to co-run on device 0")
 	}
-	if _, err := cudalock.Inherited(os.Getenv); err != nil {
-		t.Fatalf("native gate open without inherited gpu lock: %v", err)
-	}
 	modes := []string{"shared", "partitioned"}
 	switch m := os.Getenv("CORUN_FOREGROUND"); m {
 	case "", "both":
@@ -135,120 +60,13 @@ func TestNativeCorun(t *testing.T) {
 	default:
 		t.Fatalf("CORUN_FOREGROUND=%q: want shared, partitioned or both", m)
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-	if err := driver.Init(0); err != nil {
-		t.Fatal(err)
-	}
-	if err := nvrtc.Load(""); err != nil {
-		t.Fatal(err)
-	}
-	if err := cudagreen.Supported(); err != nil {
-		t.Fatal(err)
-	}
-	dev, err := driver.DeviceGet(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	major, minor, err := dev.ComputeCapability()
-	if err != nil {
-		t.Fatal(err)
-	}
-	arch := "sm_" + strconv.Itoa(major) + strconv.Itoa(minor)
-	total, g, err := cudagreen.DeviceGranularity(dev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if g.Min == 0 || g.Alignment == 0 {
-		if g, err = cudagreen.DefaultGranularity(arch); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if g, err = cudagreen.DeviceSplit(dev, g); err != nil {
-		t.Fatal(err)
-	}
-	frac := float64(envInt(t, "CORUN_BG_FRACTION_PCT", 17)) / 100
-	plan, err := cudagreen.ComputePlan(arch, total, g, []cudagreen.Spec{
-		{Role: cudagreen.RoleDecode, Fraction: 1 - frac},
-		{Role: cudagreen.RoleMaintenance, Fraction: frac},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fgPart, bgPart := -1, -1
-	for i, q := range plan.Partitions {
-		switch q.Spec.Role {
-		case cudagreen.RoleDecode:
-			fgPart = i
-		case cudagreen.RoleMaintenance:
-			bgPart = i
-		}
-	}
-	if fgPart < 0 || bgPart < 0 {
-		t.Fatalf("plan %+v lacks a decode or maintenance partition", plan.Partitions)
-	}
-	parts, err := cudagreen.Open(dev, plan)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer parts.Close()
-	l2, err := dev.Attribute(driver.DevAttrL2CacheSize)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("%s: %d SMs; foreground partition %d SMs, tile partition %d SMs, %d unassigned",
-		arch, total, plan.Partitions[fgPart].SMs, plan.Partitions[bgPart].SMs, plan.Unassigned)
-	for _, i := range []int{fgPart, bgPart} {
-		sms, err := corun.PartitionSMs(parts, i)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Logf("device: partition %d (%v) green context holds %d SMs", i, plan.Partitions[i].Spec.Role, sms)
-	}
-
+	r := openRig(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
-	cdev, err := cuda.NewDevice(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cdev.Close()
-	cfg := cudalayer.Llama32_1BConfig()
-	// The default 512 threads per CTA asks more registers than an SM
-	// holds (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES on sm_121); use the
-	// cudalayer native test's 256.
-	cfg.ThreadsPerCTA = 256
-	cfg.MaxSeqLen = 512
-	roof, err := cfg.Roofline(1, 1, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
 	iters := envInt(t, "CORUN_BG_ITERS", 1024)
 
 	for _, mode := range modes {
-		var opts []cudalayer.DecodeOption
-		if mode == "partitioned" {
-			sms, err := corun.PartitionSMs(parts, fgPart)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s, err := cdev.NewGreenStream(parts.GreenCtx(fgPart))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if os.Getenv("CORUN_PROBE_FOREGROUND") == "0" {
-				t.Logf("device: foreground stream not probed (CORUN_PROBE_FOREGROUND=0)")
-			} else {
-				spread := verifyStream(t, parts.GreenCtx(fgPart), s, total, sms)
-				t.Logf("device: foreground stream ran the SM probe's %d blocks on %d SMs, partition holds %d", spread.Blocks, len(spread.SMs), spread.Limit)
-			}
-			defer s.Close()
-			opts = append(opts, cudalayer.WithDecodeStream(s, sms))
-		}
-		runner, err := cudalayer.NewLlamaDecodeMegakernelGPUBenchmark(ctx, cdev, cfg, opts...)
-		if err != nil {
-			t.Fatalf("%s: %v", mode, err)
-		}
+		runner := r.runner(t, ctx, mode)
 		attain := map[string]float64{}
 		for _, arm := range []struct {
 			name  string
@@ -257,44 +75,14 @@ func TestNativeCorun(t *testing.T) {
 			{"short", iters},
 			{"long", envInt(t, "CORUN_BG_LONG_ITERS", 50*iters)},
 		} {
-			tile, err := cudamega.OpenGreenTile(ctx, dev, parts, bgPart, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
-			if err != nil {
-				runner.Close()
-				t.Fatalf("%s/%s: %v", mode, arm.name, err)
-			}
-			sp := tile.Spread()
-			t.Logf("device: tile stream ran the SM probe's %d blocks on %d SMs, partition holds %d", sp.Blocks, len(sp.SMs), sp.Limit)
-			dec := &countingDecoder{d: runner}
-			gpu := corun.GPU{
-				Name:       arch + "/" + mode + "/" + arm.name,
-				L2Bytes:    int64(l2),
-				Foreground: &corun.DecodeForeground{Decoder: dec, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
-				Background: tile.Background(1<<20, 200*time.Millisecond),
-				YieldBound: tile.BlockTime().Time,
-			}
+			name := r.arch + "/" + mode + "/" + arm.name
+			tile := r.tile(t, ctx, name, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
 			plan := corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}
 			if mode == "shared" {
 				plan.Patience, plan.Unit = 3, time.Microsecond
 			}
-			armCtx, armCancel := context.WithTimeout(ctx, time.Duration(envInt(t, "CORUN_ARM_TIMEOUT_MIN", 5))*time.Minute)
-			t.Logf("%s/%s: starting", mode, arm.name)
-			r, err := corun.Run(armCtx, plan, gpu)
-			armCancel()
-			if armCtx.Err() != nil && ctx.Err() == nil {
-				// A step outlived the arm's deadline: the device is most
-				// likely stuck, and freeing the tile would wait on it
-				// forever, so leave without cleaning up.
-				fmt.Fprintf(os.Stderr, "%s/%s: hung after %d completed steps, last step started %v ago: %v\n",
-					mode, arm.name, dec.done.Load(), time.Since(time.Unix(0, dec.started.Load())), err)
-				os.Exit(3)
-			}
-			tile.Close()
-			if err != nil {
-				runner.Close()
-				t.Fatalf("%s/%s: %v", mode, arm.name, err)
-			}
-			t.Logf("%s foreground, %s blocks of %d iters\n%v", mode, arm.name, arm.iters, r)
-			g := r.GPUs[0]
+			g := r.run(t, ctx, name, runner, tile, plan)
+			t.Logf("%s foreground, %s blocks of %d iters\n%v", mode, arm.name, arm.iters, g)
 			attain[arm.name] = g.Attainment.Value
 			if mode != "shared" {
 				continue
