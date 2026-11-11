@@ -36,3 +36,14 @@ extern "C" __global__ void step(unsigned long long* ready, unsigned* abort, unsi
 	fmt.Println(strings.Contains(src, "#define STEPDESC_ABORT_DEADLINE 7u"))
 	// Output: true
 }
+
+func ExampleCheckWaits() {
+	src := `extern "C" __global__ void consume(const unsigned* ready) {
+    while (*(const volatile unsigned*)ready == 0u) {}
+}`
+	fmt.Println(stepwait.CheckWaits(src))
+	fmt.Println(stepwait.CheckWaits(stepwait.Header()))
+	// Output:
+	// stepwait: unbounded wait: consume at line 2 polls with no clock, deadline or poll count
+	// <nil>
+}

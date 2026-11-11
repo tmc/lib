@@ -1,6 +1,7 @@
 package stepwait
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -8,238 +9,45 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// A spinLoop is a device loop that polls memory another thread, CTA or
-// the host writes.
-type spinLoop struct {
-	line    int
-	fn      string // the enclosing device function; a Go format verb stays in
-	bounded bool   // the loop reads a clock or counts its polls
-}
-
-var (
-	loopStart  = regexp.MustCompile(`\b(while|for)\s*\(`)
-	foreverFor = regexp.MustCompile(`^\([^;]*;\s*;[^;]*\)$`)
-	// poll matches a load that sees other agents' stores: a volatile
-	// pointer, a PTX ld with acquire, relaxed or volatile semantics, or
-	// an acquire-load helper.
-	poll        = regexp.MustCompile(`volatile\s+[\w\s]*\*|\bld(\.\w+)*\.(acquire|relaxed|volatile)\b|ld_acquire|load_acquire`)
-	volatileVar = regexp.MustCompile(`volatile\s+[\w\s]*\*\s*(?:const\s+|__restrict__\s+)*(\w+)\s*[=,)]`)
-	// bound matches what a bounded wait checks besides the word it
-	// waits for: a clock, a deadline or budget, or a poll count.
-	bound = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|spin|backstop`)
-	// qualifier matches what declares a device function, including the
-	// macros, such as EG_DEV, that expand to __device__.
-	qualifier = regexp.MustCompile(`__(?:device|global)__|\b[A-Z][A-Z0-9_]*_DEV\b`)
-	call      = regexp.MustCompile(`((?:%(?:\[\d+\])?)?\w+)\s*\(`)
-)
-
-// stripComments blanks C comments outside string literals, keeping
-// newlines, so that a comment can neither hide a loop nor bound one.
-func stripComments(s string) string {
-	b := []byte(s)
-	for i := 0; i < len(b); i++ {
-		switch {
-		case b[i] == '"':
-			for i++; i < len(b) && b[i] != '"' && b[i] != '\n'; i++ {
-				if b[i] == '\\' {
-					i++
-				}
-			}
-		case b[i] == '/' && i+1 < len(b) && b[i+1] == '/':
-			for ; i < len(b) && b[i] != '\n'; i++ {
-				b[i] = ' '
-			}
-		case b[i] == '/' && i+1 < len(b) && b[i+1] == '*':
-			for ; i < len(b) && !(b[i] == '*' && i+1 < len(b) && b[i+1] == '/'); i++ {
-				if b[i] != '\n' {
-					b[i] = ' '
-				}
-			}
-			if i+1 < len(b) {
-				b[i], b[i+1] = ' ', ' '
-				i++
-			}
-		}
-	}
-	return string(b)
-}
-
-// closing returns the index of the bracket closing the one at s[i], or -1.
-func closing(s string, i int) int {
-	open, shut := s[i], map[byte]byte{'(': ')', '{': '}'}[s[i]]
-	depth := 0
-	for j := i; j < len(s); j++ {
-		switch s[j] {
-		case open:
-			depth++
-		case shut:
-			if depth--; depth == 0 {
-				return j
-			}
-		}
-	}
-	return -1
-}
-
-// opening returns the index of the '{' matching the '}' at s[i], or -1.
-func opening(s string, i int) int {
-	depth := 0
-	for j := i; j >= 0; j-- {
-		switch s[j] {
-		case '}':
-			depth++
-		case '{':
-			if depth--; depth == 0 {
-				return j
-			}
-		}
-	}
-	return -1
-}
-
-// statement returns the block or single statement starting at s[i:].
-func statement(s string, i int) string {
-	j := i
-	for j < len(s) && strings.ContainsRune(" \t\r\n", rune(s[j])) {
-		j++
-	}
-	if j < len(s) && s[j] == '{' {
-		if k := closing(s, j); k >= 0 {
-			return s[j : k+1]
-		}
-		return s[j:]
-	}
-	if k := strings.IndexByte(s[j:], ';'); k >= 0 {
-		return s[j : j+k+1]
-	}
-	return s[j:]
-}
-
-// withoutLoops blanks the loops nested in a loop's text after its first
-// character, so that an outer loop is judged by its own polls and
-// bounds; the nested ones are judged on their own.
-func withoutLoops(text string) string {
-	b := []byte(text)
-	for _, m := range loopStart.FindAllStringIndex(text[1:], -1) {
-		start := m[0] + 1
-		if b[start] == ' ' {
-			continue // inside a loop already blanked
-		}
-		shut := closing(text, m[1])
-		if shut < 0 {
-			continue
-		}
-		end := shut + 1 + len(statement(text, shut+1))
-		for i := start; i < end && i < len(b); i++ {
-			if b[i] != '\n' {
-				b[i] = ' '
-			}
-		}
-	}
-	return string(b)
-}
-
-// spinLoops returns the polling loops in CUDA source src, whose first
-// line is line 1.
-func spinLoops(src string) []spinLoop {
-	src = stripComments(src)
-	var deref *regexp.Regexp
-	if m := volatileVar.FindAllStringSubmatch(src, -1); m != nil {
-		var names []string
-		for _, v := range m {
-			names = append(names, regexp.QuoteMeta(v[1]))
-		}
-		alt := strings.Join(names, "|")
-		deref = regexp.MustCompile(`\*\s*(?:` + alt + `)\b|\b(?:` + alt + `)\s*(?:\[|->)`)
-	}
-	var loops []spinLoop
-	for _, m := range loopStart.FindAllStringSubmatchIndex(src, -1) {
-		open := m[1] - 1
-		shut := closing(src, open)
-		if shut < 0 {
-			continue
-		}
-		cond := src[open : shut+1]
-		var text string
-		switch rest := strings.TrimLeft(src[shut+1:], " \t\r\n"); {
-		case src[m[2]:m[3]] == "for":
-			if !foreverFor.MatchString(cond) {
-				continue
-			}
-			text = statement(src, shut+1)
-		case strings.HasPrefix(rest, ";"):
-			// The tail of a do-while: the body is the block before it.
-			end := strings.LastIndexByte(src[:m[0]], '}')
-			start := opening(src, end)
-			if start < 0 || !regexp.MustCompile(`\bdo\s*$`).MatchString(src[:start]) {
-				continue
-			}
-			text = src[start:end+1] + cond
-		default:
-			text = cond + statement(src, shut+1)
-		}
-		text = withoutLoops(text)
-		if !poll.MatchString(text) && (deref == nil || !deref.MatchString(text)) {
-			continue
-		}
-		fn := ""
-		if q := qualifier.FindAllStringIndex(src[:m[0]], -1); q != nil {
-			for _, c := range call.FindAllStringSubmatch(src[q[len(q)-1][1]:m[0]], -1) {
-				if !strings.HasPrefix(c[1], "__") {
-					fn = c[1]
-					break
-				}
-			}
-		}
-		loops = append(loops, spinLoop{
-			line:    1 + strings.Count(src[:m[0]], "\n"),
-			fn:      fn,
-			bounded: bound.MatchString(text),
-		})
-	}
-	return loops
-}
-
-func TestSpinLoops(t *testing.T) {
+func TestWaits(t *testing.T) {
 	tests := []struct {
 		name string
 		src  string
-		want []spinLoop
+		want []Wait
 	}{
 		{"volatile do-while", `__device__ void w(const unsigned long long* p, unsigned long long want) {
     unsigned long long v;
     do { v = *(const volatile unsigned long long*)p; } while (v < want);
-}`, []spinLoop{{3, "w", false}}},
+}`, []Wait{{3, "w", false}}},
 		{"acquire while", `__device__ __forceinline__ void w(unsigned* p) {
     unsigned v = 0;
     while (v == 0) { asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p)); }
-}`, []spinLoop{{3, "w", false}}},
+}`, []Wait{{3, "w", false}}},
 		{"volatile variable", `extern "C" __global__ void k(unsigned* p) {
     volatile unsigned* vp = p;
     while (*vp == 0u) {}
-}`, []spinLoop{{3, "k", false}}},
+}`, []Wait{{3, "k", false}}},
 		{"forever for", `__device__ void w(unsigned* p) {
     for (;;) { if (ld_acquire(p) != 0u) break; }
-}`, []spinLoop{{2, "w", false}}},
+}`, []Wait{{2, "w", false}}},
 		{"globaltimer bound", `__device__ void w(volatile unsigned* p, unsigned long long t0) {
     while (*p == 0u) { if (now() - t0 > 5) break; asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0)); }
-}`, []spinLoop{{2, "w", true}}},
+}`, []Wait{{2, "w", true}}},
 		{"spin count bound", `__device__ void w(const unsigned* p) {
     for (unsigned spins = 0; ; ++spins) {}
     unsigned spins = 0;
     while (*(const volatile unsigned*)p == 0u && ++spins < 100u) {}
-}`, []spinLoop{{4, "w", true}}},
+}`, []Wait{{4, "w", true}}},
 		{"comment does not bound", `__device__ void w(const unsigned* p) {
     // waits until the deadline
     while (*(const volatile unsigned*)p == 0u) { /* no deadline here */ }
-}`, []spinLoop{{3, "w", false}}},
+}`, []Wait{{3, "w", false}}},
 		{"commented-out loop", `__device__ void w() {
     // while (*(volatile unsigned*)p == 0u) {}
 }`, nil},
@@ -260,7 +68,7 @@ func TestSpinLoops(t *testing.T) {
 }`, nil},
 	}
 	for _, tt := range tests {
-		got := spinLoops(tt.src)
+		got := Waits(tt.src)
 		if len(got) != len(tt.want) {
 			t.Errorf("%s: %+v, want %+v", tt.name, got, tt.want)
 			continue
@@ -360,13 +168,13 @@ func TestNoUnboundedWaits(t *testing.T) {
 	total := 0
 	for _, dir := range []string{"nvidia", "examples"} {
 		sources(t, root, dir, func(rel string, line int, src string) {
-			for _, l := range spinLoops(src) {
-				key := rel + ":" + l.fn
+			for _, w := range Waits(src) {
+				key := rel + ":" + w.Func
 				seen[key] = true
 				total++
-				if !l.bounded {
+				if !w.Bounded {
 					found[key]++
-					where[key] = append(where[key], fmt.Sprintf("%s:%d", rel, line+l.line-1))
+					where[key] = append(where[key], fmt.Sprintf("%s:%d", rel, line+w.Line-1))
 				}
 			}
 		})
@@ -427,5 +235,50 @@ func TestDiffWaits(t *testing.T) {
 		if strings.Join(got, ",") != strings.Join(tt.want, ",") {
 			t.Errorf("%s: diffWaits = %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestCheckWaits(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want string // "" if accepted
+	}{
+		{"header waits", Header(), ""},
+		{"bounded kernel", Header() + `
+extern "C" __global__ void step(unsigned long long* ready, unsigned* abort, unsigned long long budget_ns) {
+    if (eg_wait_ge(ready, 1ull, eg_now_ns() + budget_ns, abort, 0ull) != 0u) return;
+}`, ""},
+		{"no waits", `extern "C" __global__ void k(float* x) { x[threadIdx.x] = 0.f; }`, ""},
+		{"unbounded spin", `extern "C" __global__ void k(const unsigned* flag) {
+    while (*(const volatile unsigned*)flag == 0u) {}
+}`, "k at line 2 polls"},
+		{"two unbounded", `__device__ void a(const unsigned* p) {
+    do {} while (*(const volatile unsigned*)p == 0u);
+}
+__device__ void b(unsigned* p) {
+    for (;;) { if (ld_acquire(p)) break; }
+}`, "a at line 2, b at line 5 polls"},
+	}
+	for _, tt := range tests {
+		err := CheckWaits(tt.src)
+		switch {
+		case tt.want == "" && err != nil:
+			t.Errorf("%s: CheckWaits = %v, want nil", tt.name, err)
+		case tt.want != "" && (!errors.Is(err, ErrUnboundedWait) || !strings.Contains(err.Error(), tt.want)):
+			t.Errorf("%s: CheckWaits = %v, want ErrUnboundedWait containing %q", tt.name, err, tt.want)
+		}
+	}
+	// Header must hold the bounded waits CheckWaits accepts, or the
+	// header case above passes on an empty scan.
+	n := 0
+	for _, w := range Waits(Header()) {
+		if !w.Bounded {
+			t.Errorf("Header: unbounded wait %+v", w)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Error("Waits(Header()) found no waits")
 	}
 }

@@ -19,7 +19,9 @@
 // host's monotonic clock, and eg_grid_barrier keeps cudahostemu's check
 // that a barrier's staged buffers are read only after it.
 //
-// The package's tests also scan the kernels under nvidia and examples for
-// polling loops that read no clock and count no polls, and fail on any
-// that is not on a shrinking list of waits still to migrate.
+// [CheckWaits] scans CUDA source, such as a generated kernel's, for
+// polling loops that read no clock and count no polls, and refuses them.
+// The package's tests run the same scan over the kernels under nvidia and
+// examples, and fail on any such loop that is not on a shrinking list of
+// waits still to migrate.
 package stepwait
