@@ -66,3 +66,28 @@ them in the band:
 
 Observed, the first run after amendment 2: 25600 iters 288.354 µs and
 51200 iters 581.867 µs per block, a ratio of 2.02. The prediction holds.
+
+## Runs after amendment 2
+
+Run 7 (both foregrounds) and run 8 (partitioned) ran at 915d8cbab, which
+was later rebased onto main as a2bb0f762. That is before the SM-probe
+commit, b672c1d96.
+
+- Shared, short (1024): 48 of 48 together steps late, 16 segments cut, 0
+  ended with the tile resident, attainment 0.000. Tail p50 15.22 ms, p99
+  17.77 ms, against an alone p99 of 17.33 ms. Alone p50 12.29 ms, under
+  the 16.73 ms deadline. Every assertion holds.
+- Shared, long (51200): 48 of 48 late, 16 cut, 0 resident, attainment
+  0.000. Tail p50 14.28 ms against an alone p99 of 17.22 ms. Every
+  assertion holds.
+- Partitioned, run 7: attainment 0.986 for short and 0.986 for long.
+  Run 8: 0.976 and 0.974. All four are in the band. With run 5, the
+  partitioned arm has passed 3 of 3 since 51ab031d3.
+- Not predicted: in every partitioned arm the together p99 is 31 to 43%
+  above the alone p99, outside the A/A p99 floor (2 to 6%). Attainment
+  stays at 0.97 or above. The tile's interference shows in the tail.
+
+Run 9 is pending, at b672c1d96, the first tip that checks both partitions
+with cudagreen's SM probe. It tests b672c1d96 itself, before the
+block-time table moved to cudamega. GB10 went unreachable before run 9
+got the lock. A short rerun at the tip after the move follows run 9.

@@ -73,6 +73,10 @@ type Plan struct {
 	// in a row end the segment. This measures a foreground that cannot
 	// finish while the background holds SMs it needs, which would
 	// otherwise wait for the background's whole budget.
+	//
+	// Patience is instrumentation: it bounds a measurement arm so that a
+	// negative control ends and its misses are counted. It is not a
+	// serving policy for when to co-run or preempt.
 	Patience int
 	Unit     time.Duration // wall time of one unit of step time; needed with Patience
 }
