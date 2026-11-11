@@ -222,9 +222,9 @@ type shapeHistory struct {
 	HasObservations bool                        `json:"has_observations"`
 }
 
-// OnlineCostModel maintains per-shape online CUPTI telemetry observations and
-// combines analytical roofline latency estimates with Exponential Moving
-// Average (EMA) measured latency and stall-driven adjustments.
+// OnlineCostModel maintains per-shape online CUPTI telemetry observations.
+// Candidates with timing history are scored by their measured latency EMA.
+// Analytical estimates and stall-driven adjustments guide unmeasured candidates.
 type OnlineCostModel struct {
 	mu     sync.RWMutex
 	alpha  float64
@@ -353,12 +353,12 @@ func isMoreSevere(stallsA StallProfile, metricsA RangeMetrics, stallsB StallProf
 	return metricsA.DurationNS >= metricsB.DurationNS
 }
 
-// SelectBest evaluates candidates for shapeKey on twin by combining analytical
-// roofline cost with EMA measured latency and stall-based adjustments
-// (spillPenalty, longSBAdjustment, and mathPipeAdjustment). Invalid analytical
-// costs are excluded. Zero means unavailable: a candidate then needs actual
-// timing history. If no candidate has a finite positive score, SelectBest returns
-// an error instead of selecting an arbitrary candidate.
+// SelectBest evaluates candidates for shapeKey on twin using measured latency
+// EMA when timing history exists, otherwise analytical estimates and stall-based
+// adjustments. Telemetry still guides recommendations independently of timing.
+// Invalid analytical costs are excluded. Zero means unavailable: a candidate then
+// needs actual timing history. If no candidate has a finite positive score,
+// SelectBest returns an error instead of selecting an arbitrary candidate.
 func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candidates []ScheduleCandidate) (ScheduleCandidate, Recommendation, error) {
 	if len(candidates) == 0 {
 		return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: empty schedule candidates")
@@ -415,11 +415,10 @@ func (m *OnlineCostModel) scoreCandidate(cand ScheduleCandidate, twin HardwareTw
 		observed = sh.Candidates[cand.Name]
 	}
 	if observed != nil && observed.LatencyObservations > 0 {
-		if baseCost == 0 {
-			baseCost = observed.EMALatencyUS
-		} else {
-			baseCost = 0.8*observed.EMALatencyUS + 0.2*baseCost
-		}
+		// Elapsed time already includes the effects of the observed stalls and
+		// resource allocation. Repricing it with estimates or static penalties
+		// can rank a measured slower candidate ahead of a faster one.
+		return observed.EMALatencyUS
 	}
 	if baseCost <= 0 {
 		return math.Inf(1)
