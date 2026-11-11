@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaliveness"
 	"github.com/tmc/lib/nvidia/x/cudamega"
@@ -334,18 +332,7 @@ func ExamplePartitionedProgram_GINIKETDAG() {
 }
 
 func TestPartitionNativeLaunchGIN(t *testing.T) {
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 requires running under the GPU lock")
-	}
-	if err := driver.Load(""); err != nil {
-		t.Fatalf("load cuda driver: %v", err)
-	}
-	if err := nvrtc.Load(""); err != nil {
-		t.Fatalf("load nvrtc: %v", err)
-	}
+	requirePartitionNativeGate(t)
 
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
