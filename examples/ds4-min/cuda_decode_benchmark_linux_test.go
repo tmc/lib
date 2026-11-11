@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -68,6 +69,13 @@ func TestCUDADecodeBenchmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
+
+	// Arm A runs the scalar expert kernels, which read the raw expert tensors.
+	// When the resident set replaces them with aligned artifacts they have no
+	// device address and arm A cannot run; without it there is no A/B.
+	if tensors := cudaRawExpertsReleased(r); len(tensors) > 0 {
+		t.Skipf("arm A (scalar experts) needs raw expert weights, released for %d tensors (first %s); the A/B needs a runtime that keeps them", len(tensors), tensors[0])
+	}
 
 	stream := r.device.DefaultStream()
 
@@ -272,4 +280,40 @@ func TestCUDADecodeBenchmark(t *testing.T) {
 	printRow("ffn-pre", func(s stepMetrics) float64 { return s.ffnPrePhase })
 	printRow("shared-ffn", func(s stepMetrics) float64 { return s.sharedFFNPhase })
 	fmt.Println("==========================================================================================================")
+}
+
+// cudaRawExpertsReleased lists the expert tensors of r with no device address.
+func cudaRawExpertsReleased(r *cudaRuntime) []string {
+	var names []string
+	for i := range r.model.layers {
+		l := &r.model.layers[i]
+		for _, t := range []cudaModelTensor{l.expertGate, l.expertUp, l.expertDown} {
+			if t.device == 0 {
+				names = append(names, t.name)
+			}
+		}
+	}
+	return names
+}
+
+func TestCUDARawExpertsReleased(t *testing.T) {
+	model := new(cudaModel)
+	for i := range model.layers {
+		l := &model.layers[i]
+		for _, p := range []*cudaModelTensor{&l.expertGate, &l.expertUp, &l.expertDown} {
+			p.name = "expert"
+			p.device = 0x1000
+		}
+	}
+	r := &cudaRuntime{model: model}
+	if got := cudaRawExpertsReleased(r); len(got) != 0 {
+		t.Fatalf("all experts addressable: released = %q, want none", got)
+	}
+
+	model.layers[0].expertGate = cudaModelTensor{name: "blk.0.ffn_gate_exps.weight"}
+	model.layers[42].expertDown = cudaModelTensor{name: "blk.42.ffn_down_exps.weight"}
+	want := []string{"blk.0.ffn_gate_exps.weight", "blk.42.ffn_down_exps.weight"}
+	if got := cudaRawExpertsReleased(r); !slices.Equal(got, want) {
+		t.Fatalf("released = %q, want %q", got, want)
+	}
 }
