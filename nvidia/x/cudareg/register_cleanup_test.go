@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This shim tests the actual generated host control flow, not CUDA execution.
@@ -86,10 +88,9 @@ func TestRegisterFixtureCleanup(t *testing.T) {
 	if err := os.WriteFile(cpp, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, cxx, "-std=c++11", cpp, "-o", exe).CombinedOutput(); err != nil {
-		t.Fatalf("compile cleanup shim: %v\n%s", err, out)
+		t.Fatalf("compile cleanup shim: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	// Bound each exec by the test deadline, not a fixed timeout:
 	// on a loaded host the first exec of a fresh binary can take seconds.
