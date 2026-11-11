@@ -2,9 +2,8 @@
 
 package main
 
-// Qualification for LLAMA_INFER_FP8_KV=1. Both device tests need a CUDA
-// device and LIB_CUDA_HARDWARE_TEST=1 and have never been executed by their
-// author. A skip is not a pass.
+// Qualification for LLAMA_INFER_FP8_KV=1. The device tests need a CUDA
+// device and LIB_CUDA_HARDWARE_TEST=1. A skip is not a pass.
 
 import (
 	"context"
@@ -117,11 +116,17 @@ func TestFP8KVKernelMatchesHost(t *testing.T) {
 }
 
 // TestFP8KVEngineTracksDense compares an FP8 engine with a dense engine on
-// the single-stream path and on the batch path. E4M3 keeps three mantissa
-// bits, so the bound is loose: the relative L2 distance between the two
-// engines' final logits must stay under 0.1. Token agreement is reported, not
-// required. A real model's tolerance is unmeasured; this pins that the path
-// computes attention over what it stored rather than over garbage.
+// the single-stream path and on the batch path. The engines must agree on
+// every token. Their logits differ by E4M3 rounding, which no bound against
+// dense can pin: on this model the per-step relative L2 distance ranged from
+// 0.0007 to 0.36 on GB10, though every step matched the emulated rounding
+// (TestFP8KVEngineMatchesEmulation, which holds the precision bound). The
+// logit bound here is a sanity check, not a precision one: it catches a cache
+// that stores garbage.
+// fp8DenseSanity is TestFP8KVEngineTracksDense's bound on the relative L2
+// distance between FP8 and dense logits. It is not a precision bound.
+const fp8DenseSanity = 0.5
+
 func TestFP8KVEngineTracksDense(t *testing.T) {
 	requireCUDAHardware(t)
 	cfg := fp8TestConfig
@@ -160,8 +165,10 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 		}
 		rel := math.Sqrt(num / math.Max(den, 1e-30))
 		t.Logf("%s: relative L2 distance %.4f", what, rel)
-		if rel > 0.1 {
-			t.Fatalf("%s: relative L2 distance %.4f exceeds 0.1", what, rel)
+		// Sanity only; see the doc comment. Measured: 0.0727 single-stream,
+		// 0.1019 batch.
+		if rel > fp8DenseSanity {
+			t.Fatalf("%s: relative L2 distance %.4f exceeds the sanity bound %g", what, rel, fp8DenseSanity)
 		}
 	}
 	agreement := func(t *testing.T, what string, got, want []int32) {
@@ -176,6 +183,9 @@ func TestFP8KVEngineTracksDense(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d of %d tokens agree (fp8 %v, dense %v)", what, same, len(got), got, want)
+		if same != len(got) {
+			t.Errorf("%s: fp8 and dense disagree on %d of %d tokens", what, len(got)-same, len(got))
+		}
 	}
 
 	const prompt = "fp8 kv"
