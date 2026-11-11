@@ -13,8 +13,9 @@
 // required feature has none (the report is still written), and 2 when the
 // input is refused or the command line is wrong: a missing or unknown symbol,
 // an image with no code sections, a non-CUDA input, a CUDA image whose ELF
-// version is not 1, an input over its bound, or SASS that does not list the
-// symbol.
+// version is not 1 (a legacy header's toolkit version there, as CUDA 12
+// nvcc writes, is read), an input over its bound, or SASS that does not
+// list the symbol.
 //
 // [cudainspect.Report]: https://pkg.go.dev/github.com/tmc/lib/nvidia/x/cudainspect#Report
 package main

@@ -56,15 +56,19 @@ func TestScript(t *testing.T) {
 			return nil, os.WriteFile(s.Path(args[1]), data, 0o600)
 		})
 	cmds["mkelf"] = script.Command(
-		script.CmdUsage{Summary: "write a synthetic ELF64 image with one named section; cuda-v2 has e_version 2", Args: "cuda|cuda-v2|x86 section dst"},
+		script.CmdUsage{Summary: "write a synthetic ELF64 image with one named section; cuda-v129 is a legacy header with e_version 129, as CUDA 12.9 writes, and cuda-abi8-v129 an ABI 8 header with it", Args: "cuda|cuda-v129|cuda-abi8-v129|x86 section dst"},
 		func(s *script.State, args ...string) (script.WaitFunc, error) {
-			machines := map[string]elf.Machine{"cuda": elf.EM_CUDA, "cuda-v2": elf.EM_CUDA, "x86": elf.EM_X86_64}
+			machines := map[string]elf.Machine{"cuda": elf.EM_CUDA, "cuda-v129": elf.EM_CUDA, "cuda-abi8-v129": elf.EM_CUDA, "x86": elf.EM_X86_64}
 			if len(args) != 3 || machines[args[0]] == 0 {
 				return nil, script.ErrUsage
 			}
 			b := minimalELF(machines[args[0]], args[1])
-			if args[0] == "cuda-v2" {
-				binary.LittleEndian.PutUint32(b[20:], 2)
+			if strings.HasSuffix(args[0], "-v129") {
+				binary.LittleEndian.PutUint32(b[20:], 129)
+			}
+			if args[0] == "cuda-abi8-v129" {
+				b[elf.EI_OSABI], b[elf.EI_ABIVERSION] = 0x41, 8
+				binary.LittleEndian.PutUint32(b[48:], 121<<8)
 			}
 			return nil, os.WriteFile(s.Path(args[2]), b, 0o600)
 		})

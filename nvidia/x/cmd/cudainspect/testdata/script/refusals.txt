@@ -24,11 +24,16 @@ mkelf x86 .text.kernel x86.o
 ! stdout .
 stderr 'not a CUDA ELF image: machine "EM_X86_64"'
 
-# A CUDA image with an ELF version debug/elf cannot read is named as such.
-mkelf cuda-v2 .text.kernel v2.cubin
-! cudainspect report -symbol kernel $WORK/v2.cubin
+# A legacy header with the toolkit version in e_version, as CUDA 12.9
+# nvcc writes, is read. Any other CUDA image with an ELF version debug/elf
+# cannot read is named as such.
+mkelf cuda-v129 .text.kernel v129.cubin
+cudainspect report -symbol kernel -require target $WORK/v129.cubin
+stdout '"architecture": "sm_121"'
+mkelf cuda-abi8-v129 .text.kernel abi8.cubin
+! cudainspect report -symbol kernel $WORK/abi8.cubin
 ! stdout .
-stderr 'unsupported CUDA ELF version: EI_VERSION 1, e_version 2'
+stderr 'unsupported CUDA ELF version: EI_VERSION 1, e_version 129'
 
 # An image over the bound is refused while it is read, before it is parsed.
 ! cudainspect report -symbol addk -max-bytes 100 $WORK/k.cubin

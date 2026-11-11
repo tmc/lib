@@ -224,8 +224,10 @@ func (i *Inspector) Report(ctx context.Context, cubin []byte, req Request) (*Rep
 	return r, nil
 }
 
-// elfRefusal explains why debug/elf could not read image. An EM_CUDA header
-// with an ELF version other than 1 is refused with [ErrELFVersion]; anything
+// elfRefusal explains why [elfinspect.OpenCubin] could not read image. It
+// reads a legacy header (OS ABI 0x33, ABI 7) whose e_version holds the
+// toolkit version, as CUDA 12 nvcc writes; any other EM_CUDA header with an
+// ELF version other than 1 is refused with [ErrELFVersion], and anything
 // else is not a CUDA ELF image.
 func elfRefusal(image []byte, unknowns []string) error {
 	if len(image) >= 24 && string(image[:4]) == "\x7fELF" {
@@ -235,7 +237,7 @@ func elfRefusal(image []byte, unknowns []string) error {
 		}
 		ident, version := image[elf.EI_VERSION], order.Uint32(image[20:])
 		if elf.Machine(order.Uint16(image[18:])) == elf.EM_CUDA && (ident != 1 || version != 1) {
-			return fmt.Errorf("%w: EI_VERSION %d, e_version %d; only version 1 is supported", ErrELFVersion, ident, version)
+			return fmt.Errorf("%w: EI_VERSION %d, e_version %d; only version 1, or a legacy header, is supported", ErrELFVersion, ident, version)
 		}
 	}
 	reason := "invalid ELF image"

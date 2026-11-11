@@ -98,6 +98,30 @@ func elfVersion(ident byte, version uint32) []byte {
 	return b
 }
 
+// elfVersionABI8 is elfVersion with an ABI 8 header (OS ABI 0x41), which
+// keeps no toolkit version in e_version.
+func elfVersionABI8(ident byte, version uint32) []byte {
+	b := elfVersion(ident, version)
+	b[elf.EI_OSABI], b[elf.EI_ABIVERSION] = 0x41, 8
+	binary.LittleEndian.PutUint32(b[48:], 121<<8)
+	return b
+}
+
+// TestReportLegacyEVersion checks that a legacy header with the toolkit
+// version in e_version, as CUDA 12.9 nvcc writes, is read, not refused.
+func TestReportLegacyEVersion(t *testing.T) {
+	for _, v := range []uint32{126, 129} {
+		i, _ := NewInspector(".")
+		r, err := i.Report(context.Background(), elfVersion(1, v), Request{Symbol: "kernel", Required: []string{"target"}})
+		if err != nil {
+			t.Fatalf("e_version %d: %v", v, err)
+		}
+		if f := r.Feature("target"); !f.Known() || !strings.Contains(string(f.Value), `"sm_121"`) {
+			t.Errorf("e_version %d: target = %+v", v, f)
+		}
+	}
+}
+
 func TestReportRefusals(t *testing.T) {
 	cuda := metadataELF(true, 64, elf.EM_CUDA)
 	noCode := bytes.Replace(cuda, []byte(".text.kernel"), []byte(".data.kernel"), 1)
@@ -116,7 +140,7 @@ func TestReportRefusals(t *testing.T) {
 		{"truncated", cuda[:40], Request{Symbol: "kernel"}, ErrNotCUDA},
 		{"empty", nil, Request{Symbol: "kernel"}, ErrNotCUDA},
 		{"x86_elf", metadataELF(true, 64, elf.EM_X86_64), Request{Symbol: "kernel"}, ErrNotCUDA},
-		{"e_version_2", elfVersion(1, 2), Request{Symbol: "kernel"}, ErrELFVersion},
+		{"abi8_e_version_129", elfVersionABI8(1, 129), Request{Symbol: "kernel"}, ErrELFVersion},
 		{"ei_version_2", elfVersion(2, 2), Request{Symbol: "kernel"}, ErrELFVersion},
 		{"ei_version_2_e_version_1", elfVersion(2, 1), Request{Symbol: "kernel"}, ErrELFVersion},
 		{"input_limit", cuda, Request{Symbol: "kernel", MaxInputBytes: int64(len(cuda) - 1)}, ErrInputTooLarge},
@@ -143,8 +167,8 @@ func TestReportRefusalMessages(t *testing.T) {
 		image []byte
 		want  string
 	}{
-		{"e_version", elfVersion(1, 2), "unsupported CUDA ELF version: EI_VERSION 1, e_version 2; only version 1 is supported"},
-		{"ei_version", elfVersion(2, 1), "unsupported CUDA ELF version: EI_VERSION 2, e_version 1; only version 1 is supported"},
+		{"e_version", elfVersionABI8(1, 129), "unsupported CUDA ELF version: EI_VERSION 1, e_version 129; only version 1, or a legacy header, is supported"},
+		{"ei_version", elfVersion(2, 1), "unsupported CUDA ELF version: EI_VERSION 2, e_version 1; only version 1, or a legacy header, is supported"},
 		{"not_elf", []byte("not an ELF image"), "not a CUDA ELF image: ELF parse failed: invalid ELF image"},
 		{"truncated", metadataELF(true, 0, elf.EM_CUDA)[:40], "not a CUDA ELF image: ELF parse failed: "},
 		{"x86_elf", metadataELF(true, 0, elf.EM_X86_64), `not a CUDA ELF image: machine "EM_X86_64"`},

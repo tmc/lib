@@ -113,3 +113,18 @@ func ExampleInspector_InspectTileIR() {
 	fmt.Println(err != nil)
 	// Output: true
 }
+
+// TestTileExtractionLegacyHeader checks a container whose legacy CUDA
+// header carries the toolkit version in e_version, as CUDA 12.9 writes.
+func TestTileExtractionLegacyHeader(t *testing.T) {
+	golden, err := os.ReadFile("../tileir/testdata/bytecodegoldens/f32_array.golden.tileirbc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := tileContainer(golden, false)
+	binary.LittleEndian.PutUint32(image[20:], 129)
+	r, err := ExtractTileIR(image)
+	if err != nil || !bytes.Equal(r.Bytecode, golden) {
+		t.Fatalf("ExtractTileIR = %+v, %v", r, err)
+	}
+}

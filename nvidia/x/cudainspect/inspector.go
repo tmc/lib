@@ -15,6 +15,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 type ReportSchemaV1 struct {
@@ -92,7 +93,7 @@ func (i *Inspector) Inspect(cubin []byte, symbol string) (*ReportSchemaV1, error
 		} else if cubin[4] == 2 {
 			elfClass = "ELF64"
 		}
-		if f, err := elf.NewFile(bytes.NewReader(cubin)); err == nil {
+		if f, err := elfinspect.OpenCubin(bytes.NewReader(cubin)); err == nil {
 			elfValid = true
 			elfMachine, elfType, elfData = f.Machine.String(), f.Type.String(), f.Data.String()
 			for _, section := range f.Sections {

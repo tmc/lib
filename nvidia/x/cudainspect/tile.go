@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
 	"encoding/hex"
 	"fmt"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileirdisasm"
 )
@@ -64,7 +64,7 @@ func (i *Inspector) InspectTileIR(ctx context.Context, image []byte, toolPath st
 // Bytecode separately to tileirdisasm.Disassemble when tool execution is wanted.
 // This function executes no external tool and does not assume CUBINs embed IR.
 func ExtractTileIR(image []byte) (*TileArtifact, error) {
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return nil, fmt.Errorf("cudarecipe: Tile IR container: %w", err)
 	}
