@@ -15,6 +15,9 @@ func mockSessionAPI() sessionAPI {
 		size:   func(p *cupti.PmSamplingGetCounterDataSizeParams) error { p.CounterDataSize = 16; return nil },
 		image:  func(*cupti.PmSamplingCounterDataImageInitializeParams) error { return nil },
 		start:  func(*cupti.PmSamplingStartParams) error { return nil }, stop: func(*cupti.PmSamplingStopParams) error { return nil }, disable: func(*cupti.PmSamplingDisableParams) error { return nil },
+		decode:     func(*cupti.PmSamplingDecodeDataParams) error { return nil },
+		info:       func(*cupti.PmSamplingGetCounterDataInfoParams) error { return nil },
+		sampleInfo: func(*cupti.PmSamplingCounterDataGetSampleInfoParams) error { return nil },
 	}
 }
 func mockSessionConfig() Config {

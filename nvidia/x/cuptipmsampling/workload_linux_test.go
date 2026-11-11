@@ -7,17 +7,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
-	"unsafe"
 
-	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -85,13 +81,27 @@ func TestPhysicalWorkload(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	chip, err := cuptisass.DeviceChipName(0)
+	chip, err := cuptipmsampling.ChipName(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	availability, err := cuptipmsampling.CounterAvailability(0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const metric = "sm__cycles_elapsed.avg"
-	host, config := pmConfiguration(t, chip, metric)
-	sess, err := cuptipmsampling.NewSession(cuptipmsampling.Config{ConfigImage: config, MetricNames: []string{metric}, MaxSamples: 65536, SamplingInterval: 100000, TriggerMode: cuptipmsampling.TriggerModeTimeInterval, AppendMode: cuptipmsampling.AppendModeKeepOldest})
+	host, err := cuptipmsampling.NewHostConfig(chip, availability, []string{metric})
+	if host != nil {
+		t.Cleanup(func() {
+			if err := host.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := cuptipmsampling.NewSession(cuptipmsampling.Config{ConfigImage: host.ConfigImage(), MetricNames: []string{metric}, MaxSamples: 65536, SamplingInterval: 100000, TriggerMode: cuptipmsampling.TriggerModeTimeInterval, AppendMode: cuptipmsampling.AppendModeKeepOldest})
 	if sess != nil {
 		t.Cleanup(func() {
 			if err := sess.Close(); err != nil {
@@ -105,7 +115,7 @@ func TestPhysicalWorkload(t *testing.T) {
 	if err := sess.Start(); err != nil {
 		t.Fatal(err)
 	}
-	start, err := cupti.GetTimestamp()
+	start, err := cuptipmsampling.Timestamp()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +128,7 @@ func TestPhysicalWorkload(t *testing.T) {
 	if err := out.CopyToHost(values); err != nil {
 		t.Fatal(err)
 	}
-	end, err := cupti.GetTimestamp()
+	end, err := cuptipmsampling.Timestamp()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +164,11 @@ func TestPhysicalWorkload(t *testing.T) {
 			t.Fatalf("invalid interval %+v previous end=%d", span, previous)
 		}
 		previous = span.EndTimestamp
-		v := pmEvaluate(t, host, image, i, metric)
+		values, err := host.Evaluate(image, i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := values[0]
 		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 			t.Fatalf("invalid cycles %g", v)
 		}
@@ -167,91 +181,4 @@ func TestPhysicalWorkload(t *testing.T) {
 		t.Fatalf("no nonempty measurements overlap workload: intervals=%d cycles=%g", overlap, total)
 	}
 	t.Logf("chip=%s source_sha256=%x cubin_sha256=%x launches=20 samples=%d overlap=%d cycles=%g window=[%d,%d] overflow=false; device-wide intervals overlapping submission-through-copy window, NOT per-kernel attribution", chip, sha256.Sum256([]byte(source)), sha256.Sum256(cubin), decoded.Info.NumCompletedSamples, overlap, total, start, end)
-}
-
-// pmConfiguration deliberately uses a PM host. A range-profiler plan is not a
-// substitute: profilerType controls native scheduling and image evaluation.
-func pmConfiguration(t *testing.T, chip, metric string) (uintptr, []byte) {
-	t.Helper()
-	v, err := cuptipmsampling.CheckVersion()
-	if err != nil {
-		t.Fatal(err)
-	}
-	availability, err := cuptipmsampling.CounterAvailability(0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	chipBytes := append([]byte(chip), 0)
-	var pin runtime.Pinner
-	pin.Pin(&chipBytes[0])
-	pin.Pin(&availability[0])
-	t.Cleanup(pin.Unpin)
-	init := cupti.ProfilerHostInitializeParams{ProfilerType: cupti.ProfilerTypePmSampling, PChipName: uintptr(unsafe.Pointer(&chipBytes[0])), PCounterAvailabilityImage: uintptr(unsafe.Pointer(&availability[0]))}
-	init.StructSize = uint(unsafe.Offsetof(init.PHostObject) + unsafe.Sizeof(init.PHostObject))
-	switch v {
-	case 130200, 130202, 130301, 130400:
-		init.StructSize = uint(unsafe.Sizeof(init))
-	}
-	if err := cupti.ProfilerHostInitialize(&init); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		p := cupti.ProfilerHostDeinitializeParams{PHostObject: init.PHostObject}
-		p.StructSize = uint(unsafe.Sizeof(p))
-		if err := cupti.ProfilerHostDeinitialize(&p); err != nil {
-			t.Error(err)
-		}
-	})
-	name := append([]byte(metric), 0)
-	names := []uintptr{uintptr(unsafe.Pointer(&name[0]))}
-	pin.Pin(&name[0])
-	pin.Pin(&names[0])
-	add := cupti.ProfilerHostConfigAddMetricsParams{PHostObject: init.PHostObject, PpMetricNames: uintptr(unsafe.Pointer(&names[0])), NumMetrics: 1}
-	add.StructSize = uint(unsafe.Sizeof(add))
-	if err := cupti.ProfilerHostConfigAddMetrics(&add); err != nil {
-		t.Fatal(err)
-	}
-	size := cupti.ProfilerHostGetConfigImageSizeParams{PHostObject: init.PHostObject}
-	size.StructSize = uint(unsafe.Sizeof(size))
-	if err := cupti.ProfilerHostGetConfigImageSize(&size); err != nil {
-		t.Fatal(err)
-	}
-	if size.ConfigImageSize == 0 || size.ConfigImageSize > 16<<20 {
-		t.Fatalf("invalid config size %d", size.ConfigImageSize)
-	}
-	config := make([]byte, size.ConfigImageSize)
-	pin.Pin(&config[0])
-	get := cupti.ProfilerHostGetConfigImageParams{PHostObject: init.PHostObject, ConfigImageSize: uint(len(config)), PConfigImage: uintptr(unsafe.Pointer(&config[0]))}
-	get.StructSize = uint(unsafe.Sizeof(get))
-	if err := cupti.ProfilerHostGetConfigImage(&get); err != nil {
-		t.Fatal(err)
-	}
-	passes := cupti.ProfilerHostGetNumOfPassesParams{ConfigImageSize: uint(len(config)), PConfigImage: get.PConfigImage}
-	passes.StructSize = uint(unsafe.Sizeof(passes))
-	if err := cupti.ProfilerHostGetNumOfPasses(&passes); err != nil {
-		t.Fatal(err)
-	}
-	if passes.NumOfPasses != 1 {
-		t.Fatalf("PM requires one pass, got %d", passes.NumOfPasses)
-	}
-	return init.PHostObject, config
-}
-
-func pmEvaluate(t *testing.T, host uintptr, image []byte, index uint, metric string) float64 {
-	t.Helper()
-	name := append([]byte(metric), 0)
-	names := []uintptr{uintptr(unsafe.Pointer(&name[0]))}
-	value := math.NaN()
-	var pin runtime.Pinner
-	pin.Pin(&name[0])
-	pin.Pin(&names[0])
-	pin.Pin(&value)
-	pin.Pin(&image[0])
-	defer pin.Unpin()
-	p := cupti.ProfilerHostEvaluateToGpuValuesParams{PHostObject: host, PCounterDataImage: uintptr(unsafe.Pointer(&image[0])), CounterDataImageSize: uint(len(image)), RangeIndex: index, PpMetricNames: uintptr(unsafe.Pointer(&names[0])), NumMetrics: 1, PMetricValues: uintptr(unsafe.Pointer(&value))}
-	p.StructSize = uint(unsafe.Sizeof(p))
-	if err := cupti.ProfilerHostEvaluateToGpuValues(&p); err != nil {
-		t.Fatal(err)
-	}
-	return value
 }

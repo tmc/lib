@@ -21,6 +21,26 @@ type sessionAPI struct {
 	start      func(*cupti.PmSamplingStartParams) error
 	stop       func(*cupti.PmSamplingStopParams) error
 	disable    func(*cupti.PmSamplingDisableParams) error
+	decode     func(*cupti.PmSamplingDecodeDataParams) error
+	info       func(*cupti.PmSamplingGetCounterDataInfoParams) error
+	sampleInfo func(*cupti.PmSamplingCounterDataGetSampleInfoParams) error
+}
+
+func nativeSessionAPI() sessionAPI {
+	return sessionAPI{
+		version:    CheckVersion,
+		initialize: initProfiler,
+		enable:     cupti.PmSamplingEnable,
+		config:     cupti.PmSamplingSetConfig,
+		size:       cupti.PmSamplingGetCounterDataSize,
+		image:      cupti.PmSamplingCounterDataImageInitialize,
+		start:      cupti.PmSamplingStart,
+		stop:       cupti.PmSamplingStop,
+		disable:    cupti.PmSamplingDisable,
+		decode:     cupti.PmSamplingDecodeData,
+		info:       cupti.PmSamplingGetCounterDataInfo,
+		sampleInfo: cupti.PmSamplingCounterDataGetSampleInfo,
+	}
 }
 
 // Session manages a CUPTI PM sampling lifecycle on a CUDA device. Its zero value is not usable.
@@ -46,7 +66,7 @@ type Session struct {
 // cooperating range and SASS collectors on the device until Close succeeds. A
 // nonnil session returned with an error retains cleanup ownership; retry Close.
 func NewSession(cfg Config) (*Session, error) {
-	return newSession(cfg, sessionAPI{CheckVersion, initProfiler, cupti.PmSamplingEnable, cupti.PmSamplingSetConfig, cupti.PmSamplingGetCounterDataSize, cupti.PmSamplingCounterDataImageInitialize, cupti.PmSamplingStart, cupti.PmSamplingStop, cupti.PmSamplingDisable})
+	return newSession(cfg, nativeSessionAPI())
 }
 func newSession(cfg Config, api sessionAPI) (result *Session, err error) {
 	if cfg.SamplingInterval == 0 {
@@ -158,20 +178,11 @@ func newSession(cfg Config, api sessionAPI) (result *Session, err error) {
 	}
 
 	// 4. Allocate and initialize counter data image
-	counterData := make([]byte, sizeParams.CounterDataSize)
-	sess.counterData = counterData
-	sess.pin.Pin(&counterData[0])
-	var initParams cupti.PmSamplingCounterDataImageInitializeParams
-	initParams.StructSize = uint(unsafe.Offsetof(initParams.PCounterData) + unsafe.Sizeof(initParams.PCounterData))
-	initParams.PPmSamplingObject = handle
-	initParams.CounterDataSize = sizeParams.CounterDataSize
-	initParams.PCounterData = uintptr(unsafe.Pointer(&counterData[0]))
-
-	if err := api.image(&initParams); err != nil {
-		runtime.KeepAlive(counterData)
-		return nil, fmt.Errorf("cuptipmsampling: initialize counter data image: %w", err)
+	sess.counterData = make([]byte, sizeParams.CounterDataSize)
+	sess.pin.Pin(&sess.counterData[0])
+	if err := sess.initializeCounterDataLocked(); err != nil {
+		return nil, err
 	}
-
 	sess.initialized = true
 	return sess, nil
 }
@@ -237,7 +248,7 @@ func (s *Session) Decode() (DecodeResult, error) {
 	decodeParams.PCounterDataImage = uintptr(unsafe.Pointer(&s.counterData[0]))
 	decodeParams.CounterDataImageSize = uint(len(s.counterData))
 
-	if err := cupti.PmSamplingDecodeData(&decodeParams); err != nil {
+	if err := s.api.decode(&decodeParams); err != nil {
 		return DecodeResult{}, fmt.Errorf("cuptipmsampling: decode data: %w", err)
 	}
 
@@ -260,7 +271,7 @@ func (s *Session) dataInfoLocked() (CounterDataInfo, error) {
 	infoParams.PCounterDataImage = uintptr(unsafe.Pointer(&s.counterData[0]))
 	infoParams.CounterDataImageSize = uint(len(s.counterData))
 
-	if err := cupti.PmSamplingGetCounterDataInfo(&infoParams); err != nil {
+	if err := s.api.info(&infoParams); err != nil {
 		return CounterDataInfo{}, fmt.Errorf("cuptipmsampling: get counter data info: %w", err)
 	}
 
@@ -290,7 +301,10 @@ func (s *Session) SampleInfo(sampleIndex uint) (SampleInfo, error) {
 	if s.closed || s.closing || !s.initialized {
 		return SampleInfo{}, errors.New("cuptipmsampling: session is closed")
 	}
+	return s.sampleInfoLocked(sampleIndex)
+}
 
+func (s *Session) sampleInfoLocked(sampleIndex uint) (SampleInfo, error) {
 	var params cupti.PmSamplingCounterDataGetSampleInfoParams
 	params.StructSize = uint(unsafe.Offsetof(params.EndTimestamp) + unsafe.Sizeof(params.EndTimestamp))
 	params.PPmSamplingObject = s.handle
@@ -298,7 +312,7 @@ func (s *Session) SampleInfo(sampleIndex uint) (SampleInfo, error) {
 	params.CounterDataImageSize = uint(len(s.counterData))
 	params.SampleIndex = sampleIndex
 
-	if err := cupti.PmSamplingCounterDataGetSampleInfo(&params); err != nil {
+	if err := s.api.sampleInfo(&params); err != nil {
 		return SampleInfo{}, fmt.Errorf("cuptipmsampling: get sample info for index %d: %w", sampleIndex, err)
 	}
 
@@ -307,6 +321,50 @@ func (s *Session) SampleInfo(sampleIndex uint) (SampleInfo, error) {
 		StartTimestamp: params.StartTimestamp,
 		EndTimestamp:   params.EndTimestamp,
 	}, nil
+}
+
+// initializeCounterDataLocked prepares the counter data image to receive
+// decoded samples from index 0, discarding any it holds.
+func (s *Session) initializeCounterDataLocked() error {
+	var p cupti.PmSamplingCounterDataImageInitializeParams
+	p.StructSize = uint(unsafe.Offsetof(p.PCounterData) + unsafe.Sizeof(p.PCounterData))
+	p.PPmSamplingObject = s.handle
+	p.CounterDataSize = uint(len(s.counterData))
+	p.PCounterData = uintptr(unsafe.Pointer(&s.counterData[0]))
+	if err := s.api.image(&p); err != nil {
+		return fmt.Errorf("cuptipmsampling: initialize counter data image: %w", err)
+	}
+	return nil
+}
+
+// resetCounterData reinitializes a full counter data image so decoding can
+// continue into it.
+func (s *Session) resetCounterData() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.closing || !s.initialized {
+		return errors.New("cuptipmsampling: session is closed")
+	}
+	return s.initializeCounterDataLocked()
+}
+
+// sample reads the span of sample i and evaluates it with h, reading the
+// counter data image in place.
+func (s *Session) sample(i uint, h *HostConfig) (SampleInfo, []float64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.closing || !s.initialized {
+		return SampleInfo{}, nil, errors.New("cuptipmsampling: session is closed")
+	}
+	info, err := s.sampleInfoLocked(i)
+	if err != nil {
+		return SampleInfo{}, nil, err
+	}
+	values, err := h.Evaluate(s.counterData, i)
+	if err != nil {
+		return SampleInfo{}, nil, err
+	}
+	return info, values, nil
 }
 
 // CounterData returns a copy of the decoded counter data image.

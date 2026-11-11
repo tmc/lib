@@ -58,3 +58,23 @@ func CheckVersion() (uint32, error) {
 	}
 	return v, nil
 }
+
+// hostInitializeStructSize returns the prefix size of
+// [cupti.ProfilerHostInitializeParams] for v, or 0 if v is not admitted.
+//
+// cupti_profiler_host.h appends pSinglePassMetricSetName at CUDA 13.2: the
+// layouts for 130200, 130202, 130301, 130400 and 130500 end at that field, and
+// the earlier ones end at pHostObject. The measured table is in
+// x/cuptirange/layout.go; the header is shared by both profiler types.
+func hostInitializeStructSize(v uint32) uint {
+	l, ok := cuptiversion.AdmittedLayout(v, qualified...)
+	if !ok {
+		return 0
+	}
+	var p cupti.ProfilerHostInitializeParams
+	switch l {
+	case 130200, 130202, 130301, 130400, 130500:
+		return uint(unsafe.Offsetof(p.PSinglePassMetricSetName) + unsafe.Sizeof(p.PSinglePassMetricSetName))
+	}
+	return uint(unsafe.Offsetof(p.PHostObject) + unsafe.Sizeof(p.PHostObject))
+}

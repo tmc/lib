@@ -12,6 +12,16 @@
 // lifecycle of periodic hardware counter sampling, decoding hardware buffers into
 // counter data images, and querying per-sample timestamp bounds.
 //
+// NewHostConfig schedules metric names for a chip (see ChipName) into the
+// configuration image a Session needs, and evaluates decoded counter data into
+// metric values. It uses a PM sampling host object; a Range Profiler plan is
+// not a substitute. NewCollector combines the two: it samples at a fixed GPU
+// time interval, evaluates every completed sample into a Sample, and reuses its
+// counter data image, so a run is bounded only by retained Go memory and by
+// draining the hardware buffer (Drain) before it fills, which Stop reports as
+// ErrOverflow. Timestamp reads the clock of Sample timestamps, so host-side
+// events can be aligned with samples.
+//
 // Range, PM sampling, and SASS metric sessions share a process-local device
 // lease. This library policy avoids competing measurements and instrumentation;
 // it is not a claim that all native profiler pairs are incompatible. Activity

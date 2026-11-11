@@ -8,13 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cuptipmsampling"
 	"github.com/tmc/lib/nvidia/x/cuptipmsampling/dutycycle"
-	"github.com/tmc/lib/nvidia/x/cuptisass"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -82,11 +80,26 @@ func TestPhysicalDutyCycle(t *testing.T) {
 	}
 	t.Cleanup(func() { sink.Free() })
 
-	chip, err := cuptisass.DeviceChipName(0)
+	chip, err := cuptipmsampling.ChipName(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, config := pmConfiguration(t, chip, metric)
+	availability, err := cuptipmsampling.CounterAvailability(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := cuptipmsampling.NewHostConfig(chip, availability, []string{metric})
+	if host != nil {
+		t.Cleanup(func() {
+			if err := host.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := host.ConfigImage()
 	schedules, err := dutycycle.Schedules(dutyWindow, dutyPeriod, 1, 0.75, 0.5, 0.25, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -108,14 +121,14 @@ func TestPhysicalDutyCycle(t *testing.T) {
 		if err := sess.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t0, err := cupti.GetTimestamp()
+		t0, err := cuptipmsampling.Timestamp()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := run(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		t1, err := cupti.GetTimestamp()
+		t1, err := cuptipmsampling.Timestamp()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +149,11 @@ func TestPhysicalDutyCycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			samples = append(samples, dutycycle.Interval{Start: span.StartTimestamp, End: span.EndTimestamp, Value: pmEvaluate(t, host, image, i, metric)})
+			values, err := host.Evaluate(image, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			samples = append(samples, dutycycle.Interval{Start: span.StartTimestamp, End: span.EndTimestamp, Value: values[0]})
 		}
 		q := (t1 - t0) / 4
 		mean, n, err := dutycycle.Mean(samples, t0+q, t1-q)
