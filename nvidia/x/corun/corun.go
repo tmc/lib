@@ -79,6 +79,12 @@ type Plan struct {
 	// serving policy for when to co-run or preempt.
 	Patience int
 	Unit     time.Duration // wall time of one unit of step time; needed with Patience
+
+	// Stamp, if set, is read just before and just after every
+	// foreground step, in a clock of the caller's choosing, such as a
+	// profiler's, so that the steps in [GPUReport.Steps] can be lined up
+	// with other records.
+	Stamp func() int64
 }
 
 func (p Plan) norm() (Plan, error) {
@@ -155,6 +161,20 @@ func statsOf(x []float64) Stats {
 	return Stats{P50: quantile(s, 0.5), P99: quantile(s, 0.99), N: len(s)}
 }
 
+// A StepRecord is one foreground step of an A/B block.
+type StepRecord struct {
+	Block    int     // A/B block, from 0
+	Segment  int     // segment of the block, 0 to 3, in the order run
+	Index    int     // step of the segment, from 0
+	Together bool    // whether the background ran beside the segment
+	Time     float64 // the step's time
+	Late     bool    // see GPUReport.Late
+
+	// Start and End are [Plan.Stamp] before and after the step; zero
+	// without Stamp.
+	Start, End int64
+}
+
 // A GPUReport is one GPU's co-run, judged against its own alone steps.
 type GPUReport struct {
 	Name        string
@@ -192,6 +212,9 @@ type GPUReport struct {
 	// [pairedtiming.Judge]: alone is the baseline, together the
 	// candidate.
 	Verdict pairedtiming.Verdict
+
+	// Steps are the steps of the A/B blocks, in the order run.
+	Steps []StepRecord
 }
 
 func (r GPUReport) String() string {
@@ -294,6 +317,7 @@ type gpuRun struct {
 	co              Work        // background work beside the foreground
 	solo            []Work
 	verdict         pairedtiming.Verdict
+	steps           []StepRecord
 }
 
 // A segment is one arm call's steps.
@@ -303,6 +327,8 @@ type segment struct {
 	late     []bool    // per step, whether it was still running at the deadline
 	tail     []float64 // per late step, from the background leaving to the step's end
 	cut      bool      // whether Patience ended the segment
+	start    []int64   // per step, Plan.Stamp before it, if set
+	end      []int64   // per step, Plan.Stamp after it, if set
 }
 
 // An arm runs a segment of foreground steps, with the background beside
@@ -317,6 +343,7 @@ type arm struct {
 	deadline time.Duration // zero means none
 	patience int
 	unit     time.Duration // wall time of one unit of step time
+	stamp    func() int64  // nil means none
 }
 
 func (a *arm) Time(ctx context.Context) (float64, error) {
@@ -340,7 +367,13 @@ func (a *arm) Time(ctx context.Context) (float64, error) {
 			}
 			running = true
 		}
+		if a.stamp != nil {
+			seg.start = append(seg.start, a.stamp())
+		}
 		t, late, tail, err := a.step(ctx, running)
+		if a.stamp != nil {
+			seg.end = append(seg.end, a.stamp())
+		}
 		if late {
 			running = false
 			seg.tail = append(seg.tail, tail)
@@ -446,8 +479,8 @@ func runGPU(ctx context.Context, g GPU, p Plan) (*gpuRun, error) {
 		return nil, err
 	}
 	var segs []segment
-	alone := &arm{g: g, steps: p.Steps, segs: &segs}
-	together := &arm{g: g, steps: p.Steps, together: true, segs: &segs, co: &r.co, deadline: deadline, patience: p.Patience, unit: p.Unit}
+	alone := &arm{g: g, steps: p.Steps, segs: &segs, stamp: p.Stamp}
+	together := &arm{g: g, steps: p.Steps, together: true, segs: &segs, co: &r.co, deadline: deadline, patience: p.Patience, unit: p.Unit, stamp: p.Stamp}
 	pr, runErr := pairedtiming.Run(ctx, alone, together, pairedtiming.Plan{
 		Pairs: p.Blocks, AA: p.AA, Alpha: p.Alpha, Tick: p.Tick,
 	})
@@ -461,8 +494,22 @@ func runGPU(ctx context.Context, g GPU, p Plan) (*gpuRun, error) {
 	if len(segs) != 4*(len(pr.AB)+len(pr.AA)) {
 		return nil, fmt.Errorf("recorded %d segments for %d A/B and %d A/A blocks", len(segs), len(pr.AB), len(pr.AA))
 	}
+	ab := 0
 	for blk := range slices.Chunk(segs, 4) {
 		if blk[1].together {
+			for j, s := range blk {
+				for i, t := range s.steps {
+					rec := StepRecord{Block: ab, Segment: j, Index: i, Together: s.together, Time: t}
+					if i < len(s.late) {
+						rec.Late = s.late[i]
+					}
+					if i < len(s.start) {
+						rec.Start, rec.End = s.start[i], s.end[i]
+					}
+					r.steps = append(r.steps, rec)
+				}
+			}
+			ab++
 			r.alone = slices.Concat(r.alone, blk[0].steps, blk[3].steps)
 			r.together = slices.Concat(r.together, blk[1].steps, blk[2].steps)
 			r.late = slices.Concat(r.late, blk[1].late, blk[2].late)
@@ -495,6 +542,7 @@ func report(g GPU, r *gpuRun, alone []float64, p Plan) (GPUReport, error) {
 		Alone:       statsOf(alone),
 		Together:    statsOf(r.together),
 		Verdict:     r.verdict,
+		Steps:       r.steps,
 		Deadline:    r.deadline,
 		Cut:         r.cut,
 		Tail:        statsOf(r.tail),

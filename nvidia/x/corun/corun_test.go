@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -237,4 +238,63 @@ func TestTick(t *testing.T) {
 	if len(r.GPUs) != 1 || r.GPUs[0].Verdict.Outcome != pairedtiming.NoClaim {
 		t.Errorf("report %+v, want one gpu with NO_CLAIM", r)
 	}
+}
+
+// TestSteps checks that the report's step records are the A/B blocks'
+// steps in the order run: segments 1 and 2 of each block together, their
+// times the ones the alone and together stats summarize, and each step
+// between the stamps read around it: the stamp counts the foreground
+// steps run, so exactly one step lies between a record's stamps.
+func TestSteps(t *testing.T) {
+	f := newFake(3)
+	p := plan
+	p.Stamp = func() int64 { return int64(f.steps) }
+	r, err := corun.Run(context.Background(), p, f.gpu("g0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := r.GPUs[0]
+	if want := 4 * p.Blocks * p.Steps; len(g.Steps) != want {
+		t.Fatalf("%d step records, want %d", len(g.Steps), want)
+	}
+	var alone, together []float64
+	last := int64(0)
+	for i, s := range g.Steps {
+		pos := i % p.Steps
+		seg := i / p.Steps % 4
+		if s.Block != i/(4*p.Steps) || s.Segment != seg || s.Index != pos || s.Together != (seg == 1 || seg == 2) {
+			t.Fatalf("step %d: %+v, want block %d, segment %d, index %d, together %v", i, s, i/(4*p.Steps), seg, pos, seg == 1 || seg == 2)
+		}
+		if s.Start < last || s.End != s.Start+1 {
+			t.Fatalf("step %d: stamps %d, %d after %d, want one step between them", i, s.Start, s.End, last)
+		}
+		last = s.End
+		if s.Together {
+			together = append(together, s.Time)
+		} else {
+			alone = append(alone, s.Time)
+		}
+	}
+	if len(together) != g.Together.N || len(alone) != g.Alone.N {
+		t.Errorf("records hold %d alone and %d together steps, stats %d and %d", len(alone), len(together), g.Alone.N, g.Together.N)
+	}
+	if m := median(together); m != g.Together.P50 {
+		t.Errorf("together records' median %v, stats p50 %v", m, g.Together.P50)
+	}
+
+	r, err = corun.Run(context.Background(), plan, newFake(3).gpu("g0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range r.GPUs[0].Steps {
+		if s.Start != 0 || s.End != 0 {
+			t.Fatalf("without Stamp: step %+v has stamps", s)
+		}
+	}
+}
+
+// median returns the nearest-rank median, as corun's stats take it.
+func median(x []float64) float64 {
+	s := slices.Sorted(slices.Values(x))
+	return s[(len(s)+1)/2-1]
 }
