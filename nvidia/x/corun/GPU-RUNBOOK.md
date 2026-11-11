@@ -1,0 +1,151 @@
+# GPU runbook: GPU-OS blocks 4 and 5 (work/gpuos-corun)
+
+Host work is done; these steps need a device. Run every command under
+gpu-lock (which sets GPU_LOCK_HELD) and let it queue. The preregistration
+of step 3 is PREREG-corun.md, next to this file.
+
+Worktree: ~/tmp/lib-wt-llama-megakernel/wt-gpuos-corun (copy or check out
+branch work/gpuos-corun on the GPU host). All commands run from `nvidia/`
+with `GOWORK=off`.
+
+## 1. Background block time (block 5): the ~20 µs limit
+
+A background block cannot be preempted, so its length is how long a
+foreground CTA may wait for the SMs the role holds. The paper's limit
+(arXiv 2611.08720) is about 20 µs per block.
+
+    gpu-lock env GOWORK=off CUDAMEGA_NATIVE_TEST=1 \
+        go test -count=1 -run TestNativeBackgroundBlockTime -v ./x/cudamega
+
+Per host, sweep the block length and keep the largest Iters whose block is
+at most 20 µs:
+
+    for it in 64 256 1024 4096 16384; do
+        gpu-lock env GOWORK=off CUDAMEGA_NATIVE_TEST=1 CUDAMEGA_BG_ITERS=$it \
+            go test -count=1 -run TestNativeBackgroundBlockTime -v ./x/cudamega
+    done
+
+The test runs one 128-thread CTA per SM, takes the per-block time from
+budgets 512 minus 256 (launch cost cancels), median of 5, using
+cuda.EventTimer (device time, not wall clock).
+
+Pass: the logged `N iters T per block` with T <= 20 µs, and the control
+passes (doubling Iters scales the block time by 1.5 to 2.5; outside that
+range the mma.sync was compiled away or something else dominates the
+block). Fail: T > 20 µs at the chosen Iters, or the control fails. Record
+every measured point, Iters and 2x Iters, per host (GB10 sm_121, L4 sm_89,
+and any H100/B200 runs) in the blockTimes table of x/corun/blocktime.go,
+keyed by cudamega.BackgroundKernelDigest, target and SM count.
+cudamega.OpenGreenTile refuses a block length that is not in the table,
+and TestBackgroundBlockTimesMeasured fails on the host when the tile's
+source changes and no row matches the new digest. A block time is never
+extrapolated: to run a block length, measure it (CUDAMEGA_BG_ITERS=n/2
+measures n too).
+
+GB10 sm_121, 48 SMs, 2026-11-11: 64 1.305 µs, 128 2.015,
+256 3.466, 512 6.398, 1024 12.216, 2048 23.837, 4096 47.068, 8192 93.59,
+16384 186.612, 32768 372.619. The largest at most 20 µs is 1024.
+
+## 2. Background role inside the partitioned program (block 5)
+
+    gpu-lock env GOWORK=off CUDAMEGA_NATIVE_TEST=1 \
+        go test -count=1 -run 'TestPartitionNativeBackground|TestPartitionNativeLaunch$' -v ./x/cudamega
+
+Pass: both pass; TestPartitionNativeBackground logs `background ran N
+blocks` with 0 < N < 1<<20 (the role ran, then yielded when the last
+foreground CTA left, short of its budget), and the foreground matches the
+CPU reference. TestPartitionNativeLaunch (no background) must still pass,
+since the kernel source changed. Fail: an abort code, a timeout (the yield
+was never raised or never read), N = 0 or N = 1<<20.
+
+N = 0 is possible in principle if the background CTA is scheduled only
+after every foreground CTA has left; if it happens, rerun once and report
+both runs.
+
+## 3. Co-run on a device: shared vs partitioned foreground
+
+Run after step 1, with the Iters it chose for this host:
+
+    gpu-lock env GOWORK=off CORUN_NATIVE=1 CORUN_BG_ITERS=<from step 1> \
+        go test -count=1 -timeout 60m -run TestNativeCorun -v ./x/corun
+
+CORUN_FOREGROUND=shared or =partitioned runs one foreground arm;
+the default runs both.
+
+Setup: a cudagreen plan of two partitions, decode (1 - f of the SMs) and
+maintenance (f = CORUN_BG_FRACTION_PCT, default 17%), granule permitting.
+The test logs the SM counts and how many SMs the plan left unassigned
+(on GB10 the driver makes only 4 groups of 8 unless coscheduling is
+ignored, so expect 32 of 48 SMs planned). The tile, cudamega's background
+tile (one 128-thread CTA per SM), runs in the maintenance partition. The
+foreground is a Llama 3.2 1B decode step (cudalayer benchmark weights,
+always at position 64), in one of two ways:
+
+| arm | foreground runs on | grid |
+|---|---|---|
+| shared | the primary context, every SM, the tile's included | all SMs |
+| partitioned | a stream in the decode green context (cudalayer.WithDecodeStream) | the decode partition's SMs |
+
+Each arm runs corun.Run (Steps 50, Warmup 10, Blocks 8) twice: blocks of
+CORUN_BG_ITERS and blocks of CORUN_BG_LONG_ITERS (default 50x). Both must
+have a measured block time (step 1); the default long arm, 51200, is
+measured by CUDAMEGA_BG_ITERS=25600.
+
+The shared arm is the measured negative control. The decode megakernel's
+persistent grid barrier needs a CTA on every SM, and the tile holds its
+partition's SMs until it yields, so no shared step can finish beside it
+(runs 5 and 6: the first together step waited out the tile's whole
+budget and Run failed with ErrBudgetSpent). It runs with
+corun.Plan.Patience 3: each together step gets the deadline Budget x the
+warmup p99; a step still running at the deadline stops the tile and
+counts as a miss whatever its time, and three misses in a row end the
+segment. The report's deadline line gives the late steps, the segments
+cut, and the steps that ended with the tile resident; the tail line
+gives the time from the tile leaving to each late step's end.
+
+Pass:
+- every arm runs; the log has each GPUReport (p50, p99, attainment,
+  worth, each with its A/A value and floor);
+- shared, both arms (asserted): every together step late, every segment
+  cut, 0 steps ended with the tile resident, attainment 0; the tail p50
+  at most the alone p99 (steps are normal once the tile leaves); the
+  alone p50 under the deadline;
+- partitioned, long blocks: logged, not asserted. If the partition holds,
+  the tile cannot make the step wait for its SMs, so attainment should
+  stay near the short arm's; what is left is memory and L2 interference.
+  A collapse here means the partition did not hold (see below) or the
+  interference is the cost.
+
+Record per host and arm: SM counts, alone p50/p99, attainment, p50 and
+p99 change and worth, each with its A/A floor. Compare the partitioned
+arm's alone p50 with the shared arm's: the partitioned foreground has
+fewer SMs, and that cost belongs in the comparison.
+
+Fail: an error from Run (ErrBudgetSpent: a segment outlasted 1<<20
+blocks, raise the budget; corun.ErrUnmeasured: run step 1 for that block
+length), a background abort, a decode error (a partitioned grid that
+cannot be resident would hit the megakernel's bounded grid barrier), or
+any shared assertion.
+
+Caveats:
+- Neither partition is checked from the device yet: cudagreen's SM probe
+  (a3b476c91, work/gpuos-ceilings, queued for b13) is not on this branch.
+  TODO in x/cudamega/greentile_linux.go (GreenTile). Until b13
+  lands, a partitioned arm that looks like the shared one is the first
+  thing to suspect.
+- Steps and windows are timed with the host clock (the runner returns
+  once its token is on the host), so each step includes its launch and
+  copy-back; the A/A floor shows that noise. The runner's copies are
+  synchronous on the legacy stream; the green streams are non-blocking,
+  so they do not wait on them.
+
+## Already done on the host
+
+- cudahostemu: TestBackgroundRoleHostEmu (budget, yield before launch,
+  abort before launch, yield raised by the last of two foreground CTAs).
+- nvcc 13.5.37 in colima, image
+  nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2:
+  the partitioned kernel with a background role and the work-steal helpers
+  compile for sm_89, sm_90a, sm_100a and sm_121a, with HMMA in the SASS.
+  Script and log: ~/tmp/lib-wt-llama-megakernel/20261111-gpuos-bg/nvcc.sh,
+  nvcc.log.
