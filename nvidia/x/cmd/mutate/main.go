@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	mutate [-dir D] [-timeout T] [-json] mutations.json -- command [args...]
+//	mutate [-dir D] [-timeout T] [-json] [-build B] [-overlay] mutations.json -- command [args...]
 //
 // The mutations file is a JSON array. Each mutation replaces old with new in
 // one file, or applies a list of such edits in order:
@@ -27,8 +27,30 @@
 // when its output also matches that regular expression, so that a
 // mutation which merely breaks the build can be told apart from one a
 // specific test detects. The pattern is matched against the whole output;
-// reports carry only its last 20 lines. A command that exceeds -timeout is killed with its
-// process group and counts as caught.
+// reports carry only its last 20 lines. A command that exceeds -timeout is
+// killed with its process group and counts as caught. The names of the
+// tests that failed, from go test's "--- FAIL:" lines and its list of
+// tests running at a timeout, are reported with each mutation.
+//
+// Before the command, mutate runs a build step, and a mutation that fails
+// it is reported build-failed, not caught: it says nothing about the tests.
+// By default (-build=auto) the build step is used when the command is
+// go test, and is the same command run with -exec set to true, which
+// compiles every test binary and runs none. -build=off turns the step
+// off, and any other value is a command, split at spaces, run in -dir.
+// The unmutated tree must pass the build step too.
+//
+// A mutation with "must_pass": true is one the tests are required not to
+// catch, such as a change of hash function that must leave results alone.
+// It is reported passed when the command succeeds and broken when it fails.
+// It may not have a want pattern or a control.
+//
+// With -overlay, the command must be go: mutate leaves the tree alone and
+// passes each mutation to the go command, and to a go build step, as an
+// -overlay file. Mutations can then run while others use the tree. The
+// overlay reaches what the go command reads, Go sources and embedded files
+// among them, but not files a test opens when it runs, so a mutation of
+// such a file survives under -overlay whatever the tests check.
 //
 // A mutation may also name a control: environment assignments under which
 // the mutation must survive, such as {"control": ["CUDAHOSTEMU_FLAGS=-DEG_EMU_ZERO_SMEM"]}
@@ -39,13 +61,14 @@
 //
 // Files are restored after every mutation and on interrupt. If a file
 // changes during a run other than by mutate, it is left alone and the run
-// stops: something else is editing the tree. While a mutation is applied
-// the tree holds it, so nothing else should build or test from that tree
-// during a run.
+// stops: something else is editing the tree. Without -overlay, while a
+// mutation is applied the tree holds it, so nothing else should build or
+// test from that tree during a run.
 //
-// The exit status is 0 if every mutation was caught, 1 if any survived,
-// failed without matching its want pattern, or was uncontrolled, and 2 for
-// a setup error.
+// The exit status is 0 if every mutation was caught or, if it must pass,
+// passed; 1 if any survived, failed without matching its want pattern, was
+// uncontrolled, failed the build step, or must pass and broke; and 2 for a
+// setup error.
 package main
 
 import (
@@ -76,6 +99,10 @@ const (
 	TimedOut  = "timeout"   // killed at -timeout; counts as caught
 
 	Uncontrolled = "uncontrolled" // caught, but also failed under its control
+	BuildFailed  = "build-failed" // the build step failed; the command did not run
+
+	Passed = "passed" // a must-pass mutation, and the command passed
+	Broken = "broken" // a must-pass mutation, and the command failed
 )
 
 type edit struct {
@@ -92,6 +119,9 @@ type mutation struct {
 	Edits []edit `json:"edits,omitempty"`
 	Want  string `json:"want,omitempty"`
 
+	// MustPass marks a mutation the tests must not catch.
+	MustPass bool `json:"must_pass,omitempty"`
+
 	// Control is environment assignments, KEY=VALUE, under which the
 	// mutation must survive.
 	Control []string `json:"control,omitempty"`
@@ -107,6 +137,10 @@ type result struct {
 	Output   string  `json:"output,omitempty"`  // last lines of combined output
 	Control  string  `json:"control,omitempty"` // with a control: the control run's status
 
+	// FailedTests are the tests that failed, or were running when the
+	// command timed out, in the order go test reported them.
+	FailedTests []string `json:"failed_tests,omitempty"`
+
 	full string // all of the combined output, for matching want
 }
 
@@ -120,6 +154,9 @@ type report struct {
 	Unmatched int      `json:"unmatched"`
 
 	Uncontrolled int `json:"uncontrolled"`
+	BuildFailed  int `json:"build_failed"`
+	Passed       int `json:"passed"`
+	Broken       int `json:"broken"`
 }
 
 func main() {
@@ -136,6 +173,8 @@ func run(args []string, stdout, stderr io.Writer) (int, error) {
 	dir := fs.String("dir", ".", "directory the paths are relative to and the command runs in")
 	timeout := fs.Duration("timeout", 10*time.Minute, "limit for each run of the command")
 	asJSON := fs.Bool("json", false, "print JSON")
+	build := fs.String("build", "auto", "build step: auto, off, or a command")
+	overlay := fs.Bool("overlay", false, "pass mutations to the go command as -overlay files, leaving the tree alone")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: mutate [flags] mutations.json -- command [args...]")
 		fs.PrintDefaults()
@@ -160,6 +199,18 @@ func run(args []string, stdout, stderr io.Writer) (int, error) {
 		return 2, err
 	}
 	r := &runner{dir: absDir, argv: rest[2:], timeout: *timeout}
+	if r.build, err = buildStep(*build, r.argv); err != nil {
+		return 2, err
+	}
+	if *overlay {
+		if !isGo(r.argv) || r.build != nil && !isGo(r.build) {
+			return 2, errors.New("-overlay: the command and the build step must be go commands")
+		}
+		if r.tmp, err = os.MkdirTemp("", "mutate-overlay-"); err != nil {
+			return 2, err
+		}
+		defer os.RemoveAll(r.tmp)
+	}
 	rep, err := r.all(muts)
 	if rep != nil {
 		if *asJSON {
@@ -173,10 +224,46 @@ func run(args []string, stdout, stderr io.Writer) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if rep.Survived > 0 || rep.Unmatched > 0 || rep.Uncontrolled > 0 {
+	if rep.Survived > 0 || rep.Unmatched > 0 || rep.Uncontrolled > 0 || rep.BuildFailed > 0 || rep.Broken > 0 {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+// isGo reports whether argv runs a go subcommand.
+func isGo(argv []string) bool {
+	return len(argv) >= 2 && filepath.Base(argv[0]) == "go"
+}
+
+// buildStep returns the build step's command for the -build flag value
+// and the command, or nil for none.
+func buildStep(flag string, argv []string) ([]string, error) {
+	switch flag {
+	case "off":
+		return nil, nil
+	case "auto":
+		if !isGo(argv) || argv[1] != "test" {
+			return nil, nil
+		}
+		t, err := exec.LookPath("true")
+		if err != nil {
+			return nil, fmt.Errorf("-build=auto: %w", err)
+		}
+		return append([]string{argv[0], "test", "-exec=" + t}, argv[2:]...), nil
+	}
+	b := strings.Fields(flag)
+	if len(b) == 0 {
+		return nil, errors.New("-build: empty command")
+	}
+	return b, nil
+}
+
+// withOverlay returns argv with -overlay=path after the go subcommand.
+func withOverlay(argv []string, path string) []string {
+	if path == "" {
+		return argv
+	}
+	return append([]string{argv[0], argv[1], "-overlay=" + path}, argv[2:]...)
 }
 
 // load reads and checks the mutations file.
@@ -222,6 +309,9 @@ func load(path string) ([]*mutation, error) {
 				return nil, fmt.Errorf("mutation %s: control %q: want KEY=VALUE", m.Name, kv)
 			}
 		}
+		if m.MustPass && (m.Want != "" || len(m.Control) > 0) {
+			return nil, fmt.Errorf("mutation %s: must_pass with want or control", m.Name)
+		}
 		if m.Want != "" {
 			if m.want, err = regexp.Compile(m.Want); err != nil {
 				return nil, fmt.Errorf("mutation %s: want: %w", m.Name, err)
@@ -234,7 +324,9 @@ func load(path string) ([]*mutation, error) {
 type runner struct {
 	dir     string
 	argv    []string
+	build   []string // build step, or nil
 	timeout time.Duration
+	tmp     string // with -overlay, where overlay files go; else ""
 
 	mu      sync.Mutex
 	pending map[string]restore // files currently mutated
@@ -271,24 +363,32 @@ func (r *runner) all(muts []*mutation) (*report, error) {
 	}()
 
 	rep := &report{Command: r.argv, Dir: r.dir}
-	rep.Baseline = r.exec(ctx, "baseline", nil)
+	if r.build != nil {
+		if b := r.exec(ctx, "baseline (build)", r.build, "", nil); b.ExitCode != 0 {
+			rep.Baseline = b
+			return rep, fmt.Errorf("baseline build step failed (%s, exit %d)", b.Status, b.ExitCode)
+		}
+	}
+	rep.Baseline = r.exec(ctx, "baseline", r.argv, "", nil)
 	if rep.Baseline.ExitCode != 0 {
 		return rep, fmt.Errorf("baseline failed (%s, exit %d); mutations cannot be judged", rep.Baseline.Status, rep.Baseline.ExitCode)
 	}
-	for _, m := range muts {
+	for i, m := range muts {
 		files, err := r.apply(m)
 		if err != nil {
 			return rep, err
 		}
-		if err := r.write(files); err != nil {
+		ovl := ""
+		if r.tmp != "" {
+			ovl, err = r.writeOverlay(i, files)
+		} else {
+			err = r.write(files)
+		}
+		if err != nil {
 			r.restoreAll()
 			return rep, err
 		}
-		res := r.exec(ctx, m.Name, nil)
-		var ctl result
-		if len(m.Control) > 0 && res.ExitCode != 0 && (m.want == nil || res.Status == TimedOut || m.want.MatchString(res.full)) {
-			ctl = r.exec(ctx, m.Name+" (control)", m.Control)
-		}
+		res := r.judge(ctx, m, ovl, rep)
 		if err := r.restoreAll(); err != nil {
 			return rep, err
 		}
@@ -297,31 +397,84 @@ func (r *runner) all(muts []*mutation) (*report, error) {
 			return rep, errors.New("interrupted; files restored")
 		default:
 		}
-		switch {
-		case res.Status == TimedOut && (ctl.Name == "" || ctl.ExitCode == 0):
-			rep.Caught++
-		case res.ExitCode == 0:
-			res.Status = Survived
-			rep.Survived++
-		case ctl.Name != "" && ctl.ExitCode != 0:
-			res.Status, res.Control, res.Output = Uncontrolled, ctl.Status, ctl.Output
-			rep.Uncontrolled++
-		case m.want != nil && !m.want.MatchString(res.full):
-			res.Status = Unmatched
-			rep.Unmatched++
-		default:
-			res.Status = Caught
-			rep.Caught++
-		}
-		if ctl.Name != "" && res.Status != Uncontrolled {
-			res.Control = Survived
-		}
-		if res.Status == Caught {
-			res.Output = ""
-		}
 		rep.Mutations = append(rep.Mutations, res)
 	}
 	return rep, nil
+}
+
+// judge runs the build step and the command with m applied, through the
+// overlay file ovl if it is not empty, and counts the outcome in rep.
+func (r *runner) judge(ctx context.Context, m *mutation, ovl string, rep *report) result {
+	if r.build != nil {
+		if b := r.exec(ctx, m.Name, r.build, ovl, nil); b.ExitCode != 0 {
+			b.Status = BuildFailed
+			rep.BuildFailed++
+			return b
+		}
+	}
+	res := r.exec(ctx, m.Name, r.argv, ovl, nil)
+	if m.MustPass {
+		if res.ExitCode == 0 {
+			res.Status, res.Output = Passed, ""
+			rep.Passed++
+		} else {
+			res.Status = Broken
+			rep.Broken++
+		}
+		return res
+	}
+	var ctl result
+	if len(m.Control) > 0 && res.ExitCode != 0 && (m.want == nil || res.Status == TimedOut || m.want.MatchString(res.full)) {
+		ctl = r.exec(ctx, m.Name+" (control)", r.argv, ovl, m.Control)
+	}
+	switch {
+	case res.Status == TimedOut && (ctl.Name == "" || ctl.ExitCode == 0):
+		rep.Caught++
+	case res.ExitCode == 0:
+		res.Status = Survived
+		rep.Survived++
+	case ctl.Name != "" && ctl.ExitCode != 0:
+		res.Status, res.Control, res.Output = Uncontrolled, ctl.Status, ctl.Output
+		rep.Uncontrolled++
+	case m.want != nil && !m.want.MatchString(res.full):
+		res.Status = Unmatched
+		rep.Unmatched++
+	default:
+		res.Status = Caught
+		rep.Caught++
+	}
+	if ctl.Name != "" && res.Status != Uncontrolled {
+		res.Control = Survived
+	}
+	if res.Status == Caught {
+		res.Output = ""
+	}
+	return res
+}
+
+// writeOverlay writes the mutated files under r.tmp and an overlay file
+// naming them, for mutation number i, and returns the overlay file's path.
+func (r *runner) writeOverlay(i int, files map[string]restore) (string, error) {
+	dir := filepath.Join(r.tmp, fmt.Sprint(i))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	replace := map[string]string{}
+	n := 0
+	for path, f := range files {
+		p := filepath.Join(dir, fmt.Sprintf("%d-%s", n, filepath.Base(path)))
+		n++
+		if err := os.WriteFile(p, f.wrote, 0o644); err != nil {
+			return "", err
+		}
+		replace[path] = p
+	}
+	data, err := json.Marshal(struct{ Replace map[string]string }{replace})
+	if err != nil {
+		return "", err
+	}
+	ovl := filepath.Join(dir, "overlay.json")
+	return ovl, os.WriteFile(ovl, data, 0o644)
 }
 
 // apply computes the mutated contents of each file m edits, from the files
@@ -400,11 +553,13 @@ func (r *runner) restoreAll() error {
 	return errors.Join(errs...)
 }
 
-// exec runs the command once, with env added to the environment.
-func (r *runner) exec(ctx context.Context, name string, env []string) result {
+// exec runs argv once, with overlay file ovl if it is not empty and env
+// added to the environment.
+func (r *runner) exec(ctx context.Context, name string, argv []string, ovl string, env []string) result {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.argv[0], r.argv[1:]...)
+	argv = withOverlay(argv, ovl)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = r.dir
 	if len(env) > 0 {
 		cmd.Env = append(os.Environ(), env...)
@@ -415,7 +570,7 @@ func (r *runner) exec(ctx context.Context, name string, env []string) result {
 	setProcessGroup(cmd)
 	start := time.Now()
 	err := cmd.Run()
-	res := result{Name: name, Seconds: time.Since(start).Seconds(), Output: tail(out.String(), 20), full: out.String()}
+	res := result{Name: name, Seconds: time.Since(start).Seconds(), Output: tail(out.String(), 20), full: out.String(), FailedTests: failedTests(out.String())}
 	var ee *exec.ExitError
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
@@ -431,6 +586,39 @@ func (r *runner) exec(ctx context.Context, name string, env []string) result {
 	return res
 }
 
+var (
+	failLine   = regexp.MustCompile(`(?m)^(\s*)--- FAIL: (\S+)`)
+	runningAt  = regexp.MustCompile(`(?m)^\trunning tests:\n((?:\t\t.*\n?)+)`)
+	runningOne = regexp.MustCompile(`(?m)^\t\t(\S+)`)
+)
+
+// failedTests returns the tests go test output reports failing, then those
+// it lists as running when it timed out, without repeats. An indented
+// failure counts only as a subtest of a top-level one: anything else is
+// output the tests printed, such as a nested go test's.
+func failedTests(out string) []string {
+	var names []string
+	seen := map[string]bool{}
+	add := func(n string) {
+		if !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	for _, m := range failLine.FindAllStringSubmatch(out, -1) {
+		top, _, _ := strings.Cut(m[2], "/")
+		if m[1] == "" || top != m[2] && seen[top] {
+			add(m[2])
+		}
+	}
+	for _, m := range runningAt.FindAllStringSubmatch(out, -1) {
+		for _, t := range runningOne.FindAllStringSubmatch(m[1], -1) {
+			add(t[1])
+		}
+	}
+	return names
+}
+
 func tail(s string, n int) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	if len(lines) > n {
@@ -441,15 +629,18 @@ func tail(s string, n int) string {
 
 func printText(w io.Writer, rep *report) {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "mutation\tstatus\texit\tseconds")
-	fmt.Fprintf(tw, "(baseline)\t%s\t%d\t%.1f\n", rep.Baseline.Status, rep.Baseline.ExitCode, rep.Baseline.Seconds)
+	fmt.Fprintln(tw, "mutation\tstatus\texit\tseconds\tfailed tests")
+	fmt.Fprintf(tw, "(baseline)\t%s\t%d\t%.1f\t\n", rep.Baseline.Status, rep.Baseline.ExitCode, rep.Baseline.Seconds)
 	for _, m := range rep.Mutations {
-		fmt.Fprintf(tw, "%s\t%s\t%d\t%.1f\n", m.Name, m.Status, m.ExitCode, m.Seconds)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%.1f\t%s\n", m.Name, m.Status, m.ExitCode, m.Seconds, strings.Join(m.FailedTests, " "))
 	}
 	tw.Flush()
+	if rep.Baseline.ExitCode != 0 {
+		fmt.Fprintf(w, "\n--- baseline %s; last output:\n%s\n", rep.Baseline.Status, rep.Baseline.Output)
+	}
 	for _, m := range rep.Mutations {
 		switch m.Status {
-		case Caught, TimedOut:
+		case Caught, TimedOut, Passed:
 		case Uncontrolled:
 			fmt.Fprintf(w, "\n--- %s caught, but its control also failed (%s); last control output:\n%s\n", m.Name, m.Control, m.Output)
 		default:
@@ -459,6 +650,12 @@ func printText(w io.Writer, rep *report) {
 	fmt.Fprintf(w, "\n%d caught, %d survived, %d unmatched", rep.Caught, rep.Survived, rep.Unmatched)
 	if rep.Uncontrolled > 0 {
 		fmt.Fprintf(w, ", %d uncontrolled", rep.Uncontrolled)
+	}
+	if rep.BuildFailed > 0 {
+		fmt.Fprintf(w, ", %d build-failed", rep.BuildFailed)
+	}
+	if rep.Passed+rep.Broken > 0 {
+		fmt.Fprintf(w, ", %d must-pass passed, %d broken", rep.Passed, rep.Broken)
 	}
 	fmt.Fprintf(w, " of %d\n", len(rep.Mutations))
 }

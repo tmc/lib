@@ -1,0 +1,164 @@
+# Mutations of a Go package, judged by go test.
+[!exec:go] skip
+env GOPROXY=off
+
+# A mutation that breaks the build is build-failed, not caught, even
+# with no want pattern; one a test catches names the test.
+! exec mutate muts.json -- go test -count=1 .
+stdout '^\(baseline\) +ok +0 '
+stdout '^syntax +build-failed +1 '
+stdout '^wrong_value +caught +1 +[0-9.]+ +TestV$'
+stdout '^same_value +passed +0 '
+stdout '^off_by_two +broken +1 +[0-9.]+ +TestV$'
+stdout '^1 caught, 0 survived, 0 unmatched, 1 build-failed, 1 must-pass passed, 1 broken of 4$'
+stdout '--- syntax build-failed'
+stdout '--- off_by_two broken'
+! stdout '--- same_value'
+cmp a.go a.orig
+
+# JSON records the failed tests.
+! exec mutate -json muts.json -- go test -count=1 .
+stdout '"name": "wrong_value",\n\s+"status": "caught",[^}]*"failed_tests": \[\n\s+"TestV"\n\s+\]'
+stdout '"build_failed": 1'
+stdout '"passed": 1'
+stdout '"broken": 1'
+
+# A build failure alone, or a broken must-pass mutation alone, fails the run.
+! exec mutate caught.json -- go test -count=1 .
+stdout '^0 caught, 0 survived, 0 unmatched, 1 build-failed of 1$'
+! exec mutate broken.json -- go test -count=1 .
+stdout '^0 caught, 0 survived, 0 unmatched, 0 must-pass passed, 1 broken of 1$'
+
+# Without the build step, a broken build reads as a catch.
+exec mutate -build=off caught.json -- go test -count=1 .
+stdout '^syntax +caught +1 '
+
+# Tests running at a go test timeout are named.
+exec mutate slow.json -- go test -count=1 -timeout=2s .
+stdout '^slow +caught +1 +[0-9.]+ +TestV$'
+
+# With -overlay the tree is never written: TestTree, which reads a.go at
+# run time, sees the original, so only TestV fails. Without it, both do.
+! exec mutate -overlay muts.json -- go test -count=1 .
+stdout '^wrong_value +caught +1 +[0-9.]+ +TestV$'
+stdout '^syntax +build-failed +1 '
+stdout '^same_value +passed +0 '
+env TREECHECK=1
+exec mutate tree.json -- go test -count=1 .
+stdout '^wrong_value +caught +1 +[0-9.]+ +TestV TestTree$'
+exec mutate -overlay tree.json -- go test -count=1 .
+stdout '^wrong_value +caught +1 +[0-9.]+ +TestV$'
+env TREECHECK=
+cmp a.go a.orig
+
+# An overlay reaches embedded files, but not files a test opens.
+exec mutate -overlay embed.json -- go test -count=1 .
+stdout '^embedded +caught +1 +[0-9.]+ +TestEmbed$'
+! exec mutate -overlay opened.json -- go test -count=1 .
+stdout '^opened +survived +0 '
+exec mutate opened.json -- go test -count=1 .
+stdout '^opened +caught +1 +[0-9.]+ +TestOpened$'
+
+# Setup errors.
+! exec mutate -overlay caught.json -- sh -c true
+stderr '-overlay: the command and the build step must be go commands'
+! exec mutate badpass.json -- go test -count=1 .
+stderr 'mutation p: must_pass with want or control'
+cp broken.txt b.go
+! exec mutate caught.json -- go test -count=1 .
+stderr 'baseline build step failed \(failed, exit 1\)'
+stdout 'syntax error'
+rm b.go
+
+-- go.mod --
+module m
+
+go 1.24
+-- a.go --
+package m
+
+import _ "embed"
+
+//go:embed data.txt
+var Data string
+
+func V() int { return 1 + 0 }
+-- a.orig --
+package m
+
+import _ "embed"
+
+//go:embed data.txt
+var Data string
+
+func V() int { return 1 + 0 }
+-- data.txt --
+one
+-- opened.txt --
+one
+-- broken.txt --
+package m
+
+func {
+-- a_test.go --
+package m
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestV(t *testing.T) {
+	if V() == 7 {
+		time.Sleep(time.Minute)
+	}
+	if V() != 1 {
+		t.Fatal("V wrong")
+	}
+}
+
+func TestEmbed(t *testing.T) {
+	if Data != "one\n" {
+		t.Fatal("embedded data wrong")
+	}
+}
+
+func TestOpened(t *testing.T) {
+	b, _ := os.ReadFile("opened.txt")
+	if string(b) != "one\n" {
+		t.Fatal("opened file wrong")
+	}
+}
+
+func TestTree(t *testing.T) {
+	if os.Getenv("TREECHECK") == "" {
+		t.Skip("TREECHECK not set")
+	}
+	b, _ := os.ReadFile("a.go")
+	if !strings.Contains(string(b), "1 + 0") {
+		t.Fatal("a.go was written")
+	}
+}
+-- muts.json --
+[
+ {"name": "syntax", "file": "a.go", "old": "return 1 + 0", "new": "return 1 +"},
+ {"name": "wrong_value", "file": "a.go", "old": "return 1 + 0", "new": "return 2 + 0", "want": "TestV"},
+ {"name": "same_value", "file": "a.go", "old": "return 1 + 0", "new": "return 0 + 1", "must_pass": true},
+ {"name": "off_by_two", "file": "a.go", "old": "return 1 + 0", "new": "return 1 + 2", "must_pass": true}
+]
+-- caught.json --
+[{"name": "syntax", "file": "a.go", "old": "return 1 + 0", "new": "return 1 +"}]
+-- broken.json --
+[{"name": "off_by_two", "file": "a.go", "old": "return 1 + 0", "new": "return 1 + 2", "must_pass": true}]
+-- slow.json --
+[{"name": "slow", "file": "a.go", "old": "return 1 + 0", "new": "return 7 + 0"}]
+-- tree.json --
+[{"name": "wrong_value", "file": "a.go", "old": "return 1 + 0", "new": "return 2 + 0"}]
+-- embed.json --
+[{"name": "embedded", "file": "data.txt", "old": "one", "new": "two"}]
+-- opened.json --
+[{"name": "opened", "file": "opened.txt", "old": "one", "new": "two"}]
+-- badpass.json --
+[{"name": "p", "file": "a.go", "old": "return 1 + 0", "new": "return 0 + 1", "must_pass": true, "want": "TestV"}]
