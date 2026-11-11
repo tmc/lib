@@ -281,8 +281,9 @@ func toolkitRelease(line string) string {
 // shippedOptions returns the options that function fn, in file of the
 // package p, passes to nvrtcx for a target: each call of an nvrtcx option
 // constructor in fn's body, in source order, with its arguments
-// evaluated. The target option, nvrtcx.WithDeviceArch or nvrtcx.WithFlag
-// of fmt.Sprintf("...sm_%d%d", ...), becomes arch. nvrtcx.WithName must
+// evaluated. The target option, nvrtcx.WithDeviceArch,
+// nvrtcx.WithPhysicalArchTarget or nvrtcx.WithFlag of
+// fmt.Sprintf("...sm_%d%d", ...), becomes arch. nvrtcx.WithName must
 // name the program name; the headers and name expressions are the unit's
 // to give. A constructor it does not know is an error, so that an option
 // added to the shipped code fails the test rather than going unrecorded.
@@ -334,7 +335,7 @@ func shippedOptions(p *goPackage, file, fn, name string) func(arch string) ([]nv
 				} else {
 					bad()
 				}
-			case "WithDeviceArch":
+			case "WithDeviceArch", "WithPhysicalArchTarget":
 				opts = append(opts, nvrtcx.WithPhysicalArchTarget(arch))
 			case "WithArch":
 				// The device's compute capability, as a virtual

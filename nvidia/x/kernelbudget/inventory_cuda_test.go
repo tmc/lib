@@ -1204,7 +1204,7 @@ var cudaSitesE = map[string]site{
 	}},
 	"nvidia/x/cudaquant/quant.go":                {n: 1, units: []string{"cudaquant/rmsnorm-q8-1"}},
 	"nvidia/x/cudaquant/swiglu_quant.go":         {n: 1, skip: "not built by any non-test code path: FusedSwiGLUPerTokenCastSource is called only from cudaquant/swiglu_quant_test.go (grep); llama-infer uses the CPU SwiGLUPerTokenQuantCPU"},
-	"nvidia/x/cudareduce/distill_source.go":      {n: 1, gap: "cudareduce.CompileSparseTeacherArtifact compiles SparseTeacherSource against a trimmed cudablock header built by the unexported distillBlockHeader; needs an exported sparse-teacher header (or source with it inlined)"},
+	"nvidia/x/cudareduce/distill_source.go":      {n: 1, units: []string{"cudareduce/sparse-teacher"}},
 	"nvidia/x/cudareduce/header.go":              {n: 4, units: []string{"cudareduce/reducer"}},
 	"nvidia/x/cudaroofline/streamread/kernel.go": {n: 1, units: []string{"streamread/stream"}},
 	"nvidia/x/cudasample/sample.go":              {n: 1, units: []string{"cudasample/argmax"}},
