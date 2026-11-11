@@ -1,6 +1,7 @@
 package cudatest
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
@@ -30,6 +31,30 @@ func RequireNVRTC(t testing.TB) (major, minor int) {
 	}
 	t.Skipf("nvrtc cannot compile on this host: %v", err)
 	return 0, 0
+}
+
+// RequireNVRTCArch skips the test unless libnvrtc can compile machine code
+// for the target sm_<major><minor><suffix>, such as sm_121a for 12, 1 and
+// "a", and returns that target. Like RequireNVRTC it needs no GPU; unlike
+// it, it does not fall back to an older target, so a test that needs an
+// arch-specific instruction set runs only where the compiler has it.
+func RequireNVRTCArch(t testing.TB, major, minor int, suffix string) string {
+	t.Helper()
+	target := fmt.Sprintf("sm_%d%d%s", major, minor, suffix)
+	if _, err := CompileSourceTarget(probeKernel, target); err != nil {
+		t.Skipf("nvrtc cannot compile for %s on this host: %v", target, err)
+	}
+	return target
+}
+
+// CompileSourceTarget compiles src to machine code for target, such as
+// "sm_121a", and discards the result.
+func CompileSourceTarget(src, target string) (*nvrtcx.CompiledModule, error) {
+	return nvrtcx.Compile(src,
+		nvrtcx.WithName("gate.cu"),
+		nvrtcx.WithPhysicalArchTarget(target),
+		nvrtcx.WithNoCache(),
+	)
 }
 
 // CompileSource compiles src for the given architecture and discards the
