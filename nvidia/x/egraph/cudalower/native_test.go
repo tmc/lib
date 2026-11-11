@@ -1,7 +1,6 @@
 package cudalower
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
@@ -295,11 +293,10 @@ func TestHopperNativeQualification(t *testing.T) {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 
-	buildCtx, buildCancel := context.WithTimeout(t.Context(), 2*time.Minute)
-	defer buildCancel()
+	buildCtx := testdeadline.Context(t)
 	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+target, cuPath, "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 
 	runCtx := testdeadline.Context(t)

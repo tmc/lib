@@ -1,14 +1,14 @@
 package cudalower
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -102,10 +102,9 @@ func TestDecodeAttentionNative(t *testing.T) {
 		if err := os.WriteFile(cu, []byte(src+harness), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-		defer cancel()
+		ctx := testdeadline.Context(t)
 		if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
-			t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, err, out)
+			t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(ctx, err), out)
 		}
 		return bin
 	}
