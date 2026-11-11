@@ -217,16 +217,18 @@ func TestChanges(t *testing.T) {
 	rows := []Row{
 		{Entry: "a", Fact: "hidden", State: Equal},
 		{Entry: "a", Fact: "qk_norm", Want: true, State: Missing},
+		{Entry: "a", Fact: "sliding_layers", Want: []any{1.0}, Got: []any{}, State: Differs},
 	}
 	tests := []struct {
 		name   string
 		pinned string
 		want   []string
 	}{
-		{"unchanged", "# comment\n\na hidden equal\na qk_norm missing\n", nil},
-		{"changed", "a hidden equal\na qk_norm equal\n", []string{"a qk_norm: missing (want true, got null), pinned equal"}},
-		{"not pinned", "a hidden equal\n", []string{"a qk_norm: missing, not pinned"}},
-		{"stale", "a hidden equal\na qk_norm missing\nb hidden equal\n", []string{"b hidden: pinned equal, no such row"}},
+		{"unchanged", "# comment\n\na hidden equal\na qk_norm missing\na sliding_layers differs []\n", nil},
+		{"changed", "a hidden equal\na qk_norm equal\na sliding_layers differs []\n", []string{"a qk_norm: missing (want true, got null), pinned equal"}},
+		{"value changed", "a hidden equal\na qk_norm missing\na sliding_layers differs [0, 1]\n", []string{"a sliding_layers: differs with [], pinned differs with [0, 1]"}},
+		{"not pinned", "a hidden equal\na sliding_layers differs []\n", []string{"a qk_norm: missing, not pinned"}},
+		{"stale", "a hidden equal\na qk_norm missing\na sliding_layers differs []\nb hidden equal\n", []string{"b hidden: pinned equal, no such row"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -239,7 +241,7 @@ func TestChanges(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []string{"a hidden\n", "a hidden equal\na hidden differs\n"} {
+	for _, bad := range []string{"a hidden\n", "a hidden equal\na hidden equal\n", "a hidden differs\n", "a hidden equal 8\n"} {
 		if _, err := Changes([]byte(bad), rows); err == nil {
 			t.Errorf("Changes(%q) succeeded", bad)
 		}

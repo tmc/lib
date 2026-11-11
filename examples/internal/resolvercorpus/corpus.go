@@ -284,22 +284,27 @@ func canonical(v any) (any, error) {
 }
 
 // FormatStates formats rows as a states file: one "entry fact state" line
-// per row.
+// per row, followed for a Differs row by the reader's value as JSON.
 func FormatStates(rows []Row) []byte {
 	var b bytes.Buffer
 	for _, r := range rows {
-		fmt.Fprintf(&b, "%s %s %s\n", r.Entry, r.Fact, r.State)
+		fmt.Fprintf(&b, "%s %s %s", r.Entry, r.Fact, r.State)
+		if r.State == Differs {
+			fmt.Fprintf(&b, " %s", jsonString(r.Got))
+		}
+		b.WriteByte('\n')
 	}
 	return b.Bytes()
 }
 
 // Changes compares rows with the pinned states file and returns one line
-// per row whose state differs, per row the file does not pin, and per
-// pinned line no row matches. Blank lines and lines starting with # are
-// ignored.
+// per row whose state differs, or whose Differs value does, per row the
+// file does not pin, and per pinned line no row matches. Blank lines and
+// lines starting with # are ignored.
 func Changes(pinned []byte, rows []Row) ([]string, error) {
 	type key struct{ entry, fact string }
 	want := make(map[key]State)
+	value := make(map[key]string)
 	var order []key
 	sc := bufio.NewScanner(bytes.NewReader(pinned))
 	for n := 1; sc.Scan(); n++ {
@@ -307,15 +312,18 @@ func Changes(pinned []byte, rows []Row) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		f := strings.Fields(line)
-		if len(f) != 3 {
-			return nil, fmt.Errorf("resolvercorpus: states line %d: want \"entry fact state\"", n)
+		f := strings.SplitN(line, " ", 4)
+		if len(f) < 3 || (State(f[2]) == Differs) != (len(f) == 4) {
+			return nil, fmt.Errorf("resolvercorpus: states line %d: want \"entry fact state\", and the value after differs", n)
 		}
 		k := key{f[0], f[1]}
 		if _, ok := want[k]; ok {
 			return nil, fmt.Errorf("resolvercorpus: states line %d: %s %s pinned twice", n, f[0], f[1])
 		}
 		want[k] = State(f[2])
+		if len(f) == 4 {
+			value[k] = f[3]
+		}
 		order = append(order, k)
 	}
 	if err := sc.Err(); err != nil {
@@ -331,7 +339,9 @@ func Changes(pinned []byte, rows []Row) ([]string, error) {
 		case !ok:
 			out = append(out, fmt.Sprintf("%s %s: %s, not pinned", r.Entry, r.Fact, r.State))
 		case s != r.State:
-			out = append(out, fmt.Sprintf("%s %s: %s (want %v, got %v), pinned %s", r.Entry, r.Fact, r.State, jsonString(r.Want), jsonString(r.Got), s))
+			out = append(out, fmt.Sprintf("%s %s: %s (want %s, got %s), pinned %s", r.Entry, r.Fact, r.State, jsonString(r.Want), jsonString(r.Got), s))
+		case s == Differs && value[k] != jsonString(r.Got):
+			out = append(out, fmt.Sprintf("%s %s: differs with %s, pinned differs with %s", r.Entry, r.Fact, jsonString(r.Got), value[k]))
 		}
 	}
 	for _, k := range order {

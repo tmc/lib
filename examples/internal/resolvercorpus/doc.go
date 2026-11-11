@@ -13,9 +13,9 @@
 //
 // A [Reader] reads facts from a config. [Entry.Compare] reports each fact
 // as [Equal], [Differs] or [Missing], and [Changes] lists the rows whose
-// state differs from a pinned states file, so a table test fails when a
-// reader gains, loses or changes a fact. [Modelir] reads facts through
-// modelir's resolver.
+// state, or differing value, is not the one a pinned states file records,
+// so a table test fails when a reader gains, loses or changes a fact.
+// [Modelir] reads facts through modelir's resolver.
 //
 // Usage:
 //
