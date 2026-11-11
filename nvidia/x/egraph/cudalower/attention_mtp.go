@@ -535,7 +535,6 @@ func (a MTPPagedAttention) cudaWGMMA() string {
             for (int dp = 0; dp < DPT; ++dp) {
                 o[h][dp] *= corr;
             }
-            float p_row[16];
 #pragma unroll
             for (int nt = 0; nt < 8; ++nt) {
 #pragma unroll
@@ -543,25 +542,30 @@ func (a MTPPagedAttention) cudaWGMMA() string {
                     float& x = s[nt * 4 + 2 * h + e];
                     const float p = (x == NEG_INF) ? 0.0f : expf(x - base);
                     x = p;
-                    p_row[nt * 2 + e] = p;
                     l[h] += p;
                 }
             }
-            // Accumulate P * V across all 64 keys of the step using warp shuffles across the 4-lane group c=0..3.
+        }
+        // Accumulate P * V across all 64 keys of the step using warp shuffles
+        // across the 4-lane group c=0..3. Both row halves share each sv load:
+        // with the halves in separate passes, the compiler keeps all 64 * DPT
+        // loads of the first live for the second and spills them.
 #pragma unroll
-            for (int src_c = 0; src_c < 4; ++src_c) {
+        for (int src_c = 0; src_c < 4; ++src_c) {
 #pragma unroll
-                for (int nt = 0; nt < 8; ++nt) {
+            for (int nt = 0; nt < 8; ++nt) {
 #pragma unroll
-                    for (int e = 0; e < 2; ++e) {
-                        const float p_val = __shfl_sync(0xffffffffu, p_row[nt * 2 + e], g_lane * 4 + src_c);
-                        const int tk = nt * 8 + 2 * src_c + e;
+                for (int e = 0; e < 2; ++e) {
+                    const float p0 = __shfl_sync(0xffffffffu, s[nt * 4 + e], g_lane * 4 + src_c);
+                    const float p1 = __shfl_sync(0xffffffffu, s[nt * 4 + 2 + e], g_lane * 4 + src_c);
+                    const int tk = nt * 8 + 2 * src_c + e;
 #pragma unroll
-                        for (int dp = 0; dp < DPT; ++dp) {
-                            const int d = c + dp * 4;
-                            if (d < D) {
-                                o[h][dp] += p_val * sv[tk * D + d];
-                            }
+                    for (int dp = 0; dp < DPT; ++dp) {
+                        const int d = c + dp * 4;
+                        if (d < D) {
+                            const float v = sv[tk * D + d];
+                            o[0][dp] += p0 * v;
+                            o[1][dp] += p1 * v;
                         }
                     }
                 }

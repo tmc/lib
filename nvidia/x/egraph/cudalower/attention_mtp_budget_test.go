@@ -37,11 +37,6 @@ type mtpBudget struct {
 	arch      string
 	registers int
 	sharedMem int
-
-	// refused, if set, is the violation Check must report: the kernel
-	// does not meet its budget, and the test holds that refusal until
-	// the kernel is fixed.
-	refused string
 }
 
 // mtpBudgetConfigs are the MTPPagedAttention configurations that code in
@@ -63,15 +58,13 @@ var mtpBudgetConfigs = map[string]MTPPagedAttention{
 }
 
 // mtpBudgets are the recorded budgets, with CUDA 13.5. The WGMMA
-// kernels are sm_90a only, and they spill: at 255 registers ptxas puts a
-// 7824-byte stack frame and 8760 bytes of spill stores under them, the
-// same before the layout fix, so Check refuses them.
+// kernels are sm_90a only.
 var mtpBudgets = []mtpBudget{
 	{name: "flight_q1", arch: "sm_90a", registers: 40, sharedMem: 16},
 	{name: "flight_q1", arch: "sm_100a", registers: 48, sharedMem: 16},
 	{name: "flight_q1", arch: "sm_121a", registers: 48, sharedMem: 16},
-	{name: "flight_q4_wgmma", arch: "sm_90a", registers: 255, sharedMem: 32, refused: "8760 bytes spill stores, budget 0"},
-	{name: "flight_q16_wgmma", arch: "sm_90a", registers: 255, sharedMem: 128, refused: "8760 bytes spill stores, budget 0"},
+	{name: "flight_q4_wgmma", arch: "sm_90a", registers: 168, sharedMem: 32},
+	{name: "flight_q16_wgmma", arch: "sm_90a", registers: 168, sharedMem: 128},
 	{name: "layer_bf16_gate_q4", arch: "sm_90a", registers: 64, sharedMem: 32},
 	{name: "layer_bf16_gate_q4", arch: "sm_100a", registers: 64, sharedMem: 32},
 	{name: "layer_bf16_gate_q4", arch: "sm_121a", registers: 64, sharedMem: 32},
@@ -258,14 +251,8 @@ func TestMTPAttentionBudgets(t *testing.T) {
 				DynamicSharedMem: dyn,
 			}
 			tu.Budgets = map[string]cudacompilecheck.Budget{entry: budget}
-			_, err := cudacompilecheck.Check(tu, res)
-			switch {
-			case b.refused == "" && err != nil:
+			if _, err := cudacompilecheck.Check(tu, res); err != nil {
 				t.Fatal(err)
-			case b.refused != "" && (err == nil || !strings.Contains(err.Error(), b.refused)):
-				t.Fatalf("Check = %v, want the refusal %q", err, b.refused)
-			case b.refused != "":
-				t.Logf("refused: %v", err)
 			}
 
 			// Controls: the same kernel must be refused one register

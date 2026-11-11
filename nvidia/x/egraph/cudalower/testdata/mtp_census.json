@@ -63,16 +63,16 @@
 				"-std=c++20",
 				"-O3"
 			],
-			"source_sha256": "e82b1047532a6d6cf4755fefbca0b2de01ff668bb670a71b8b8974273dca1a67",
+			"source_sha256": "cbf64c8cdb1928dc46bae00bffcb7209228520c78250a106aa5bab5edea9393b",
 			"dynamic_shared_mem": 49152,
 			"ptxas": [
 				"ptxas info    : 0 bytes gmem",
 				"ptxas info    : Compiling entry function '_Z13mtp_flight_q4PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_90a'",
 				"ptxas info    : Function properties for _Z13mtp_flight_q4PKtPKhS2_PKiS4_PKmPKfS8_Pt",
-				"    7824 bytes stack frame, 8760 bytes spill stores, 8492 bytes spill loads",
-				"ptxas info    : Used 255 registers, used 1 barriers, 7824 bytes cumulative stack size, 32 bytes smem"
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 168 registers, used 1 barriers, 32 bytes smem"
 			],
-			"sass_sha256": "d7506ccfd9dbd8e2cdc7bb762aebe01d23904a48e91e6cf87dd157f3302ba0fa"
+			"sass_sha256": "0c4575706a4e366d88970236c0010853f85f904b92585d1a6715b6f49035d6c2"
 		},
 		{
 			"config": "flight_q16_wgmma",
@@ -81,16 +81,16 @@
 				"-std=c++20",
 				"-O3"
 			],
-			"source_sha256": "dcbf32074c151d65bfd991514950132bc54f7856f3bb171409f15cc65b676aaa",
+			"source_sha256": "15dc344412dfa08ee318bce8f1977b2ea837c02e21cc466ef7b9e91091493d17",
 			"dynamic_shared_mem": 49152,
 			"ptxas": [
 				"ptxas info    : 0 bytes gmem",
 				"ptxas info    : Compiling entry function '_Z14mtp_flight_q16PKtPKhS2_PKiS4_PKmPKfS8_Pt' for 'sm_90a'",
 				"ptxas info    : Function properties for _Z14mtp_flight_q16PKtPKhS2_PKiS4_PKmPKfS8_Pt",
-				"    7824 bytes stack frame, 8760 bytes spill stores, 8492 bytes spill loads",
-				"ptxas info    : Used 255 registers, used 1 barriers, 7824 bytes cumulative stack size, 128 bytes smem"
+				"    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads",
+				"ptxas info    : Used 168 registers, used 1 barriers, 128 bytes smem"
 			],
-			"sass_sha256": "1744afda2ce449be592f8a198fdc06a49dabe47d317c132e93163e9f95a889d0"
+			"sass_sha256": "c7d433e64ea135f4a66550fe3bcd1ebe15f3e971f32e877376cb291f2235f002"
 		},
 		{
 			"config": "layer_bf16_gate_q4",
