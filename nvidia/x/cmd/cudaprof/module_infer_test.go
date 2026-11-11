@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +36,14 @@ func TestCubinFunctions(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("cubinFunctions = %q, want compute among them", got)
+	}
+	// The header nvcc 12.9 writes (OS ABI 0x33, ABI 7, e_version 129),
+	// which debug/elf alone rejects, names the same functions.
+	legacy := kernelsCUBIN(t)
+	legacy[7], legacy[8] = 0x33, 7
+	binary.LittleEndian.PutUint32(legacy[20:], 129)
+	if l := cubinFunctions(legacy); !slices.Equal(l, got) {
+		t.Errorf("cubinFunctions(legacy header) = %q, want %q", l, got)
 	}
 	for _, in := range [][]byte{nil, []byte("CUBIN_MOCK")} {
 		if got := cubinFunctions(in); got != nil {

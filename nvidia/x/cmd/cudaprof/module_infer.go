@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // moduleInference counts what inferModules did with the kernel samples that
@@ -79,7 +80,7 @@ func cubinFunctions(cubin []byte) []string {
 	if len(cubin) == 0 {
 		return nil
 	}
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil
 	}

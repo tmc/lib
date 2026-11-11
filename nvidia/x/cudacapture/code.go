@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudalowering"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // Code represents decoded CUDA kernel instructions, source mappings, and sections.
@@ -145,7 +146,7 @@ func loadSources(c *Capture) (map[string]string, error) {
 // parseCode decodes one module. sources holds the CUDA files of its translation
 // unit keyed by base name; see [loadSources].
 func parseCode(cubin []byte, ptx, sass string, sources map[string]string) (*Code, error) {
-	e, err := elf.NewFile(bytes.NewReader(cubin))
+	e, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("cudacapture: read cubin: %w", err)
 	}
