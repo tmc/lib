@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
 )
 
 // mk is the model-agnostic megakernel example, package main of the
@@ -78,10 +80,33 @@ func mkInt(name string) int {
 }
 
 // mkServeAttentionSmem is the dynamic shared memory that
-// CheckpointServeStep.attentionSharedForThreads (serve_step.go:762-768)
-// requests for ServeAttention: 4*group*(maxSeq + headDim*threads/32) bytes.
+// serveAttentionShared (serve_step.go) gives ServeAttention:
+// 4*group*(maxSeq + headDim*threads/32) bytes.
 func mkServeAttentionSmem(group, headDim, maxSeq, threads int) int {
 	return 4 * group * (maxSeq + headDim*threads/32)
+}
+
+// mkServeAttentionStatic is ServeAttention's static shared memory:
+// red[32], qs[8*128] and sums[8] floats (serve_step.cu:145, 146, 198).
+// If ptxas reports more, the row below stops fitting and the test fails.
+const mkServeAttentionStatic = 4 * (32 + 8*128 + 8)
+
+// mkServeAttentionFit is the block fitAttention (serve_step.go) chooses
+// for ServeAttention on arch, as serveAttentionFit computes it: the most
+// threads, a multiple of 32 from serveAttentionMinThreads to
+// serveAttentionMaxThreads, at which static plus dynamic shared memory
+// fits arch's opt-in limit per block.
+func mkServeAttentionFit(arch string, group, headDim, maxSeq int) int {
+	_, optin, err := cudacompilecheck.SharedLimits(arch)
+	if err != nil {
+		panic(err)
+	}
+	for t := mkInt("serveAttentionMaxThreads"); t >= mkInt("serveAttentionMinThreads"); t -= 32 {
+		if mkServeAttentionStatic+mkServeAttentionSmem(group, headDim, maxSeq, t) <= optin {
+			return t
+		}
+	}
+	panic(fmt.Sprintf("ServeAttention with group %d, head dimension %d and %d positions fits no block on %s", group, headDim, maxSeq, arch))
 }
 
 // mkKernelsLaunch is where kernels.cu's kernels without a Go launcher are
@@ -100,17 +125,42 @@ func mkUnits() []unit {
 	const cta = 128
 
 	// ServeAttention's largest launch: NewCheckpointServeStep refuses a
-	// group above 8 or a head dimension above 128 (serve_step.go:317),
-	// ApplyStepPlan takes at most 256 threads (serve_step.go:1198), and mk
-	// serve's -max-seq-len defaults to defaultServeMaxSeqLen
-	// (serve.go:2591). NewCheckpointServeStep opts in to that size for
-	// 256 threads whatever the plan (serve_step.go:644-646). A longer
-	// -max-seq-len asks for more: the kernel stops fitting sm_90a and
-	// sm_100a's 227 KiB at about 6100 positions.
-	attnThreads := 256
-	attnSmem := mkServeAttentionSmem(8, 128, mkInt("defaultServeMaxSeqLen"), attnThreads)
+	// group above 8 or a head dimension above 128 (serve_step.go:323),
+	// and mk serve's -max-seq-len defaults to defaultServeMaxSeqLen
+	// (serve.go:2591). fitAttention opts in for the most threads that fit
+	// the device, and attentionThreads launches at most that many, so the
+	// launch differs by target: 256 threads on sm_90a and sm_100a, 224 on
+	// sm_121a. A longer -max-seq-len takes fewer threads; past 2779
+	// positions on sm_121a and 6875 on sm_90a and sm_100a no block fits
+	// and the step refuses to load.
+	serveStep := func(arch string) unit {
+		attnThreads := mkServeAttentionFit(arch, 8, 128, mkInt("defaultServeMaxSeqLen"))
+		attnSmem := mkServeAttentionSmem(8, 128, mkInt("defaultServeMaxSeqLen"), attnThreads)
+		return unit{
+			// NewCheckpointServeStep (serve_step.go:441), reached from mk
+			// serve (serve.go:870) and mk infer (infer.go:1405), compiles
+			// serve_step.cu with nvrtcx.WithDeviceArch and no options.
+			// BatchEngine.LoadCandidate (serve_step.go:1860) loads a
+			// caller's image of the same kernels; that one is the
+			// caller's.
+			name:       "mk/serve-step",
+			archs:      []string{arch},
+			flags:      std17,
+			source:     mkFile("serve_step.cu"),
+			exceptions: exceptionsOn([]string{sm100a, sm121a}, exception{frame: 64, why: mkServeAttentionLocal}, "ServeAttention"),
+			kernels: []kernel{
+				{entry: "ServeEmbed", block: 256, launcher: serve("launchGraphBody")},
+				{entry: "ServeRMSNorm", block: 256, launcher: serve("launchGraphBody")},
+				{entry: "ServeRoPEStore", block: 256, launcher: serve("launchGraphBody")},
+				{entry: "ServeAttention", block: attnThreads, smem: attnSmem, declared: attnSmem, launcher: serve("launchGraphBody")},
+				{entry: "ServeSwiGLU", block: 256, launcher: serve("launchGraphBody")},
+				{entry: "ServeL2Prefetch", block: 256, launcher: serve("launchGraphBody")},
+				{entry: "ServeArgmax", block: 1024, launcher: serve("launchGraphBody")},
+			},
+		}
+	}
 
-	return []unit{
+	units := []unit{
 		{
 			// mk compile -native (runCompileCmd, compile.go:1058) passes
 			// KernelsCUSource to CompileCUDASourceToPTXNative
@@ -149,34 +199,11 @@ func mkUnits() []unit {
 				{entry: "mk_proj_topk_epilogue_bf16", block: 128, launcher: native("LaunchProjTopKEpilogueBF16")},
 			},
 		},
-		{
-			// NewCheckpointServeStep (serve_step.go:435), reached from mk
-			// serve (serve.go:870) and mk infer (infer.go:1405), compiles
-			// serve_step.cu with nvrtcx.WithDeviceArch and no options.
-			// BatchEngine.LoadCandidate (serve_step.go:1806) loads a
-			// caller's image of the same kernels; that one is the
-			// caller's.
-			name:       "mk/serve-step",
-			archs:      allArchs,
-			flags:      std17,
-			source:     mkFile("serve_step.cu"),
-			exceptions: exceptionsOn([]string{sm100a, sm121a}, exception{frame: 64, why: mkServeAttentionLocal}, "ServeAttention"),
-			findings: map[string]string{
-				sm121a + " ServeAttention": "with a group of 8, head dimension 128 and 2048 positions, NewCheckpointServeStep's opt-in for 256 threads " +
-					"(serve_step.go:644-646) exceeds sm_121a's per-block limit, so it fails to load such a model on GB10; " +
-					"the default 128 threads would fit; recorded, not fixed",
-			},
-			kernels: []kernel{
-				{entry: "ServeEmbed", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeRMSNorm", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeRoPEStore", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeAttention", block: attnThreads, smem: attnSmem, declared: attnSmem, launcher: serve("launchGraphBody")},
-				{entry: "ServeSwiGLU", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeL2Prefetch", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeArgmax", block: 1024, launcher: serve("launchGraphBody")},
-			},
-		},
 	}
+	for _, arch := range allArchs {
+		units = append(units, serveStep(arch))
+	}
+	return units
 }
 
 // mkLocal is why a kernels.cu kernel has a stack frame: a float array
