@@ -186,5 +186,6 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [tileirdisasm](tileirdisasm/) | Package tileirdisasm disassembles binary CUDA Tile IR bytecode (.tilebc) and parses textual Tile IR into an SSA abstract syntax tree (AST). |
 | [tracecheck](tracecheck/) | Package tracecheck checks the claims a report makes about a trace against the exported span file the report cites. |
 | [trainstat](trainstat/) | Package trainstat writes training runs in the Go benchmark format, for comparison with the trainstat command or benchstat. |
+| [virtualclock](virtualclock/) | Package virtualclock provides a clock that advances only when it is read, for testing bounded waits without depending on how fast the host runs. |
 | [xidcatalog](xidcatalog/) | Package xidcatalog looks up NVIDIA XID descriptions and resolution buckets from the pinned NVIDIA XID Catalog. |
 | [xidlog](xidlog/) | Package xidlog reads supplied NVRM XID and GPU-to-PCI observations. |

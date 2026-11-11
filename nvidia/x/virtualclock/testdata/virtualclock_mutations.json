@@ -1,0 +1,8 @@
+[
+ {"name": "now_returns_old", "file": "virtualclock.go", "old": "func (c *Clock) Now() uint64 { return c.now.Add(c.step) }", "new": "func (c *Clock) Now() uint64 { return c.now.Add(c.step) - c.step }", "want": "FAIL: TestNow"},
+ {"name": "now_not_atomic", "file": "virtualclock.go", "old": "func (c *Clock) Now() uint64 { return c.now.Add(c.step) }", "new": "func (c *Clock) Now() uint64 { v := c.now.Load() + c.step; c.now.Store(v); return v }", "want": "FAIL: TestConcurrentReads"},
+ {"name": "elapsed_advances", "file": "virtualclock.go", "old": "func (c *Clock) Elapsed() time.Duration { return time.Duration(c.now.Load()) }", "new": "func (c *Clock) Elapsed() time.Duration { return time.Duration(c.now.Add(c.step)) }", "want": "FAIL: TestNow"},
+ {"name": "advance_goes_back", "file": "virtualclock.go", "old": "\tif d > 0 {\n\t\tc.now.Add(uint64(d))\n\t}", "new": "\tc.now.Add(uint64(d))", "want": "FAIL: TestAdvance"},
+ {"name": "zero_step_accepted", "file": "virtualclock.go", "old": "\tif step <= 0 {", "new": "\tif step < 0 {", "want": "FAIL: TestNewRejectsZeroStep"},
+ {"name": "wall_frozen", "file": "virtualclock.go", "old": "return func() uint64 { return uint64(time.Since(base)) }", "new": "return func() uint64 { return uint64(base.Sub(base)) }", "want": "FAIL: TestWall"}
+]
