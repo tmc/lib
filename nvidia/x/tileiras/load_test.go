@@ -52,6 +52,7 @@ func TestLoad(t *testing.T) {
 	}{
 		{name: "compat", jit: fakeJIT{ver: 13050, mod: 7, info: "compiled for sm_121"}, input: bc},
 		{name: "580 log", jit: fakeJIT{ver: 13000, err: driver.ErrInvalidImage, elog: "Failed to load TileIR compiler"}, input: bc, cannotJIT: true, wantErr: true, wantLog: "Failed to load TileIR compiler"},
+		{name: "580 format", jit: fakeJIT{ver: 13000, err: driver.ErrInvalidImage, elog: "error   : Binary format for key='0', ident='' is not recognized"}, input: bc, cannotJIT: true, wantErr: true, wantLog: "is not recognized"},
 		{name: "no compiler", jit: fakeJIT{ver: 13000, err: driver.ErrJitCompilerNotFound}, input: bc, cannotJIT: true, wantErr: true},
 		{name: "bad bytecode", jit: fakeJIT{ver: 13050, err: driver.ErrInvalidImage, elog: "invalid opcode at offset 9"}, input: bc, wantErr: true, wantLog: "invalid opcode at offset 9"},
 	}

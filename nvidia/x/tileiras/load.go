@@ -107,10 +107,16 @@ func load(d jitDriver, withContext func(func() error) error, bytecode []byte) (*
 }
 
 // cannotJIT reports whether err and the driver's error log say that the
-// driver has no Tile IR compiler, as the 580 driver's does, rather than
-// that it rejected the bytecode.
+// driver has no Tile IR compiler, rather than that it rejected the
+// bytecode. A driver of the 580 series says so in one of two ways: it
+// fails to load the compiler, or it does not recognize bytecode as a
+// module format at all (CUDA_ERROR_INVALID_IMAGE with a log ending
+// "Binary format for key=... is not recognized"; seen with 580.173.02).
 func cannotJIT(err error, errorLog string) bool {
-	return errors.Is(err, driver.ErrJitCompilerNotFound) || strings.Contains(errorLog, "Failed to load TileIR compiler")
+	if errors.Is(err, driver.ErrJitCompilerNotFound) || strings.Contains(errorLog, "Failed to load TileIR compiler") {
+		return true
+	}
+	return errors.Is(err, driver.ErrInvalidImage) && strings.Contains(errorLog, "Binary format") && strings.Contains(errorLog, "is not recognized")
 }
 
 func cString(b []byte) string {
