@@ -152,10 +152,14 @@ type recoveryTransport func(*http.Request) (*http.Response, error)
 
 func (f recoveryTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// TestServeRecoveryExportFailureSurvivesDrainedQueue waits for the drain
+// with Recover, which returns when the spool is empty, before it closes
+// the delivery. Close then has only an idle worker to stop. Its timeouts
+// are hang guards, not the time the drain must fit in.
 func TestServeRecoveryExportFailureSurvivesDrainedQueue(t *testing.T) {
 	cfg := nvtelemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "synthetic-test", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: nvtelemetry.DeliveryConfig{Endpoint: "http://synthetic.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
-	})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}}
+	})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Minute, RequestTimeout: time.Minute, ShutdownTimeout: time.Minute}}
 	d, err := nvtelemetry.NewDurableDelivery(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -165,12 +169,17 @@ func TestServeRecoveryExportFailureSurvivesDrainedQueue(t *testing.T) {
 	base := nvtelemetry.NewFakeSampler()
 	base.Enqueue([]nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 123, Evidence: nvtelemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
 	base.Enqueue([]nvtelemetry.Reading{{Name: nvtelemetry.MetricTotalEnergyMJ, Unit: nvtelemetry.UnitMillijoules, Value: 1, Evidence: nvtelemetry.EvidenceMeasured, Backend: "mock", DeviceUUID: "GPU-synthetic", TimestampUnix: time.Now().UnixNano()}})
-	s := &serveLifecycleSampler{base: base, durableMetrics: d, failure: l.fail}
+	s := &serveLifecycleSampler{base: base, handoffTimeout: time.Minute, durableMetrics: d, failure: l.fail}
 	if _, err := s.Sample(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Sample(t.Context()); err == nil {
 		t.Fatal("counter without epoch accepted")
+	}
+	drain, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if err := d.Recover(drain); err != nil {
+		t.Fatalf("drain: %v", err)
 	}
 	if err := d.Close(t.Context()); err != nil {
 		t.Fatal(err)

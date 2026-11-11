@@ -55,8 +55,12 @@ func independentStart(t *testing.T, cfg *ParsedConfig, fn func(*ParsedConfig) (n
 func independentCfg() *ParsedConfig {
 	return &ParsedConfig{Listen: "127.0.0.1:0", Interval: time.Minute, MaxAge: time.Second, Budget: 100, ShutdownTimeout: 30 * time.Millisecond, Mock: true, IsLoopback: true}
 }
+
+// TestIndependentReloadMaxAge reloads a healthy generation, so the drain
+// has no bound to test; its ShutdownTimeout is a hang guard.
 func TestIndependentReloadMaxAge(t *testing.T) {
 	cfg := independentCfg()
+	cfg.ShutdownTimeout = time.Minute
 	a, cancel, done := independentStart(t, cfg, nil)
 	defer func() { cancel(); a.Shutdown(context.Background()); <-done }()
 	next := *cfg

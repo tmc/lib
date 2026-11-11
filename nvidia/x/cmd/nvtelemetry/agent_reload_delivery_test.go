@@ -118,7 +118,11 @@ func TestReloadDeliveryQuiescence(t *testing.T) {
 		})
 		return fake, nil, nil
 	})
-	if err := a.ReloadConfig(cfg); err != nil {
+	// The replacement is healthy, so its drain has no bound to test:
+	// give it a hang guard, not the held transport's 30ms.
+	healthy := *cfg
+	healthy.ShutdownTimeout = time.Minute
+	if err := a.ReloadConfig(&healthy); err != nil {
 		t.Fatalf("subsequent reload: %v", err)
 	}
 	waitClosed(t, started)

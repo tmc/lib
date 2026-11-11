@@ -165,13 +165,16 @@ func TestServeCancelBeforeSourceAndProducerFailure(t *testing.T) {
 	}
 }
 
+// TestServeCancelDurableHandoff waits for each drain with Recover before
+// Close. Its handoff, request and shutdown timeouts are hang guards, not
+// the time the fsync handoff and drain must fit in.
 func TestServeCancelDurableHandoff(t *testing.T) {
 	for _, closed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "successful admission", true: "genuine closed admission"}[closed], func(t *testing.T) {
 			makeDelivery := func(logs bool) *nvtelemetry.DurableDelivery {
 				cfg := nvtelemetry.DurableDeliveryConfig{SpoolDir: filepath.Join(t.TempDir(), "spool"), Owner: "constructed-cancel", MaxSpoolBatches: 2, MaxSpoolBytes: 1 << 20, Delivery: nvtelemetry.DeliveryConfig{Endpoint: "http://constructed.invalid/v1/metrics", Client: &http.Client{Transport: recoveryTransport(func(*http.Request) (*http.Response, error) {
 					return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("{}"))}, nil
-				})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Second, RequestTimeout: time.Second, ShutdownTimeout: time.Second}}
+				})}, MaxQueuedBatches: 2, MaxQueuedBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxBatchDataPoints: 100, MaxResponseBytes: 4096, MaxAttempts: 1, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BatchTimeout: time.Minute, RequestTimeout: time.Minute, ShutdownTimeout: time.Minute}}
 				var d *nvtelemetry.DurableDelivery
 				var err error
 				if logs {
@@ -201,7 +204,7 @@ func TestServeCancelDurableHandoff(t *testing.T) {
 			s := &serveLifecycleSampler{base: serveCancelSampler{sample: func(context.Context) ([]nvtelemetry.Reading, error) {
 				cancel()
 				return []nvtelemetry.Reading{{Name: nvtelemetry.MetricPowerUsageMW, Unit: nvtelemetry.UnitMilliwatts, Value: 123, Evidence: nvtelemetry.EvidenceMeasured, Backend: "constructed", DeviceUUID: "GPU-constructed", TimestampUnix: 1}}, nil
-			}}, durableMetrics: metrics, durableLogs: logs, failure: l.fail}
+			}}, handoffTimeout: time.Minute, durableMetrics: metrics, durableLogs: logs, failure: l.fail}
 			_, err := s.Sample(ctx)
 			if closed {
 				if !errors.Is(err, nvtelemetry.ErrDeliveryClosed) || !errors.Is(l.result(), nvtelemetry.ErrDeliveryClosed) {
@@ -213,6 +216,12 @@ func TestServeCancelDurableHandoff(t *testing.T) {
 				t.Fatalf("successful handoff rejected: sample=%v retained=%v", err, l.result())
 			}
 			for _, d := range []*nvtelemetry.DurableDelivery{metrics, logs} {
+				drain, cancel := context.WithTimeout(t.Context(), time.Minute)
+				err := d.Recover(drain)
+				cancel()
+				if err != nil {
+					t.Fatalf("drain: %v", err)
+				}
 				if err := d.Close(t.Context()); err != nil {
 					t.Fatal(err)
 				}
