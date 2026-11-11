@@ -189,6 +189,11 @@ type LlamaDecodeOptions struct {
 	// Abort is the abort word at launch. A nonzero cause, as a host stop
 	// request would store, stops the grid at its first barrier.
 	Abort uint32
+
+	// Sample, if non-nil, holds one [SampleRow] per batch row, and stage 9
+	// draws each row's token by seeded Gumbel-max keyed by the row's
+	// decode position. Nil decodes greedily.
+	Sample []SampleRow
 }
 
 // An AbortError reports that the decode kernel stopped early, and the
@@ -415,6 +420,7 @@ extern "C" __global__ void cudamega_llama_decode(
     float* __restrict__ cta_best_val,
     int* __restrict__ cta_best_idx,
     int* __restrict__ tokens_out,
+    const cudamega_sample_row* __restrict__ sample_rows,
     unsigned long long* __restrict__ ready_slots,
     int num_rows,
     unsigned int epoch_arg,
@@ -827,7 +833,9 @@ extern "C" __global__ void cudamega_llama_decode(
     if (cudamega_grid_sync(ready_slots + (stage_slot++), epoch, norm_x_buf, (size_t)M * (size_t)HIDDEN * sizeof(float), abort_code, sync_budget_ns) != 0u) return;
     if (wprof != nullptr) iket_range_end(wprof, tok_fnorm, final_payload);
 
-    // Stage 9: LM head projection + cooperative greedy argmax across M rows.
+    // Stage 9: LM head projection + cooperative argmax across M rows of
+    // each row's score: the logit, or with sample_rows its seeded
+    // Gumbel-max score at the row's position.
     iket_range_token tok_lm = iket_sentinel_token(IKET_STAGE_LM_HEAD_ARGMAX);
     if (wprof != nullptr) tok_lm = iket_range_start(wprof, IKET_STAGE_LM_HEAD_ARGMAX, final_payload);
 
@@ -861,8 +869,12 @@ extern "C" __global__ void cudamega_llama_decode(
                     if (logits_out != nullptr) {
                         logits_out[(size_t)m * (size_t)VOCAB + v] = lv;
                     }
-                    if (lv > warp_best_val[m] || (lv == warp_best_val[m] && v < warp_best_idx[m])) {
-                        warp_best_val[m] = lv;
+                    float sv = lv;
+                    if (sample_rows != nullptr) {
+                        sv = cudamega_gumbel_score(lv, sample_rows + m, (unsigned int)pos[m], v);
+                    }
+                    if (sv > warp_best_val[m] || (sv == warp_best_val[m] && v < warp_best_idx[m])) {
+                        warp_best_val[m] = sv;
                         warp_best_idx[m] = v;
                     }
                 }
@@ -945,7 +957,7 @@ func LlamaDecodeSource(cfg LlamaDecodeConfig, opts LlamaDecodeOptions) (string, 
 	header := stepwait.Header() + fmt.Sprintf(
 		"#define CUDAMEGA_ENABLE_IKET %d\n#define CUDAMEGA_OMIT_GRID_SYNC %d\n#define CUDAMEGA_OMIT_RESIDUAL %d\n",
 		enableIKET, omitSync, omitResid,
-	)
+	) + GumbelHeader
 	body := fmt.Sprintf(
 		llamaDecodeKernelTemplate,
 		cfg.HiddenDim,
@@ -1297,6 +1309,9 @@ func TraceLlamaDecodeHostEmu(
 	if w == nil || len(w.Layers) != cfg.NumLayers {
 		return nil, nil, fmt.Errorf("cudamega: mismatched layer weights: %w", ErrInvalidConfig)
 	}
+	if err := validateSample(opts.Sample, cfg.BatchM); err != nil {
+		return nil, nil, err
+	}
 	src, err := LlamaDecodeSource(cfg, opts)
 	if err != nil {
 		return nil, nil, err
@@ -1383,19 +1398,26 @@ func TraceLlamaDecodeHostEmu(
 		return b
 	}
 
+	sampleArg := "nullptr"
+	var sampleBufs []cudahostemu.Buffer
+	if opts.Sample != nil {
+		sampleArg = "sample_rows"
+		sampleBufs = append(sampleBufs, cudahostemu.Buffer{Name: "sample_rows", CType: "cudamega_sample_row", Data: sampleRowsBytes(opts.Sample)})
+	}
+
 	launch := fmt.Sprintf(
 		`eg_emu_launch_cluster(dim3(%d), dim3(%d), 0, %d, cudamega_llama_decode, `+
 			`prof, all_attn_norm_w, all_wq, all_wk, all_wv, all_wo, all_ffn_norm_w, all_wgate, all_wup, all_wdown, `+
 			`final_norm_w, lm_head_w, x_buf, x_attn_buf, norm_x_buf, q_buf, k_raw_buf, attn_out_buf, hb_buf, `+
-			`k_cache, v_cache, slots, pos, logits_out, cta_best_val, cta_best_idx, tokens_out, ready_slots, %d, %du, `+
+			`k_cache, v_cache, slots, pos, logits_out, cta_best_val, cta_best_idx, tokens_out, %s, ready_slots, %d, %du, `+
 			`abort_code, %dull)`,
-		ctas, threads, ctas, m, epoch, budget.Nanoseconds(),
+		ctas, threads, ctas, sampleArg, m, epoch, budget.Nanoseconds(),
 	)
 
 	res, err := cudahostemu.Run(ctx, dir, cudahostemu.Program{
 		Source: src,
 		Launch: launch,
-		Buffers: []cudahostemu.Buffer{
+		Buffers: append([]cudahostemu.Buffer{
 			{Name: "prof", CType: "unsigned char", Data: profBuf},
 			{Name: "all_attn_norm_w", CType: "float", Data: f32Bytes(attnNorm)},
 			{Name: "all_wq", CType: "float", Data: f32Bytes(wq)},
@@ -1425,7 +1447,7 @@ func TraceLlamaDecodeHostEmu(
 			{Name: "tokens_out", CType: "int", Data: cudahostemu.Poison(m * 4)},
 			{Name: "ready_slots", CType: "unsigned long long", Data: u64Bytes(readySlots)},
 			{Name: "abort_code", CType: "unsigned", Data: binary.LittleEndian.AppendUint32(nil, opts.Abort)},
-		},
+		}, sampleBufs...),
 	})
 	if err != nil {
 		return nil, nil, err
