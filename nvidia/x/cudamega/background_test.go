@@ -3,6 +3,7 @@ package cudamega
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -273,4 +274,169 @@ func TestBackgroundKernelHostEmu(t *testing.T) {
 	if w[4] != 0 || w[7] != 0 {
 		t.Errorf("yield before launch: words %v, want no blocks run", w[4:])
 	}
+}
+
+func TestBackgroundTrafficNorm(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		tile BackgroundTile
+		ok   bool
+	}{
+		{"none", BackgroundTile{}, true},
+		{"none with footprint", BackgroundTile{Footprint: 4096}, false},
+		{"none with read bytes", BackgroundTile{ReadBytes: 2048}, false},
+		{"none with sleep", BackgroundTile{SleepNs: 1000}, false},
+		{"sleep", BackgroundTile{Traffic: TrafficSleep, SleepNs: 1000}, true},
+		{"sleep of zero", BackgroundTile{Traffic: TrafficSleep}, false},
+		{"sleep too long", BackgroundTile{Traffic: TrafficSleep, SleepNs: maxSleepNs + 1}, false},
+		{"sleep with iters", BackgroundTile{Traffic: TrafficSleep, SleepNs: 1000, Iters: 8}, false},
+		{"sleep with reads", BackgroundTile{Traffic: TrafficSleep, SleepNs: 1000, Footprint: 4096, ReadBytes: 2048}, false},
+		{"l2", BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 2048}, true},
+		{"l2 footprint equal to reads", BackgroundTile{Traffic: TrafficL2, Footprint: 2048, ReadBytes: 2048}, true},
+		{"l2 no reads", BackgroundTile{Traffic: TrafficL2, Footprint: 4096}, false},
+		{"l2 reads not a multiple of 2048", BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 1024}, false},
+		{"l2 reads too many", BackgroundTile{Traffic: TrafficL2, Footprint: 1 << 30, ReadBytes: maxReadBytes + 2048}, false},
+		{"l2 footprint under reads", BackgroundTile{Traffic: TrafficL2, Footprint: 2032, ReadBytes: 2048}, false},
+		{"l2 footprint not a multiple of 16", BackgroundTile{Traffic: TrafficL2, Footprint: 4100, ReadBytes: 2048}, false},
+		{"l2 footprint too large", BackgroundTile{Traffic: TrafficL2, Footprint: maxFootprint + 16, ReadBytes: 2048}, false},
+		{"l2 with sleep", BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 2048, SleepNs: 1}, false},
+		{"dram", BackgroundTile{Traffic: TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096}, true},
+		{"dram no footprint", BackgroundTile{Traffic: TrafficDRAM, ReadBytes: 4096}, false},
+		{"unknown traffic", BackgroundTile{Traffic: TrafficDRAM + 1}, false},
+	} {
+		got, err := tt.tile.norm()
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: norm(%+v) error %v, want ok %v", tt.name, tt.tile, err, tt.ok)
+		}
+		if err == nil && tt.tile.Traffic == TrafficSleep && got.Iters != 0 {
+			t.Errorf("%s: norm set iters %d, want a sleep tile to keep 0", tt.name, got.Iters)
+		}
+	}
+	if bt, err := (BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 2048}).norm(); err != nil || bt.Iters != 64 {
+		t.Errorf("l2 tile with iters 0 normalizes to %+v, %v; want iters 64", bt, err)
+	}
+	if _, err := (BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 2048}).normCompute(); err == nil {
+		t.Error("normCompute accepted an l2 tile: the partitioned role runs no traffic")
+	}
+
+	dram := BackgroundTile{Traffic: TrafficDRAM, Footprint: 48 * 4096, ReadBytes: 4096}
+	for _, tt := range []struct {
+		tile BackgroundTile
+		ctas int
+		ok   bool
+	}{
+		{dram, 48, true},
+		{dram, 24, true},
+		{dram, 47, false}, // footprint does not divide
+		{dram, 96, false}, // a slice of 2048 bytes is under ReadBytes
+		{dram, 0, false},
+		{BackgroundTile{Traffic: TrafficDRAM, Footprint: 2*2048 + 16, ReadBytes: 2048}, 2, false}, // 2056-byte slices
+		{BackgroundTile{Traffic: TrafficDRAM, Footprint: 3 * 2048, ReadBytes: 2048}, 2, true},     // a slice need not hold whole blocks
+		{BackgroundTile{Traffic: TrafficL2, Footprint: 4096, ReadBytes: 2048}, 47, true},
+	} {
+		if err := tt.tile.checkGrid(tt.ctas); (err == nil) != tt.ok {
+			t.Errorf("checkGrid(%+v, %d) error %v, want ok %v", tt.tile, tt.ctas, err, tt.ok)
+		}
+	}
+}
+
+// TestBackgroundTrafficKernelHostEmu runs [BackgroundTrafficKernelSource]
+// under cudahostemu, two CTAs of 128 threads reading 2048 bytes a block
+// from buffers whose 16-byte vector v holds four words of v+1, so that
+// the sum in the fourth word shows which vectors each CTA read. The
+// footprints are not multiples of the reads, so blocks wrap mid-read:
+//
+//   - l2, 2560 bytes, budget 3: both CTAs walk the one buffer from
+//     their own starts, wrapping;
+//   - dram, 6144 bytes, budget 3: each CTA walks and wraps its half;
+//   - l2 with the yield word, and then an abort cause, set before launch:
+//     no block runs and nothing is read;
+//   - sleep, budget 3: no mma.sync and no reads, and by the host's clock
+//     a launch sleeping 40 ms a block takes at least 120 ms, three times
+//     what one sleeping 1 ns a block takes under the emulator.
+func TestBackgroundTrafficKernelHostEmu(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skipf("host C++ compiler unavailable: %v", err)
+	}
+	const (
+		iters   = 8
+		readVec = 2048 / 16
+		sleepNs = 40_000_000
+	)
+	vectors := func(n int) []uint32 {
+		w := make([]uint32, 4*n)
+		for i := range w {
+			w[i] = uint32(i/4 + 1)
+		}
+		return w
+	}
+	launch := func(words int, traffic BackgroundTraffic, buf string, footprint int, iters, sleep uint32) string {
+		return fmt.Sprintf("eg_emu_launch(dim3(2), dim3(128), 0, %s, &words[%d], 3ull, %du, %du, (const uint4*)%s, %dull, 2048u, %du);\n",
+			BackgroundTrafficKernelEntry, 4*words, iters, uint32(traffic), buf, footprint, sleep)
+	}
+	timed := func(i int, sleep uint32) string {
+		return "{ auto t0 = std::chrono::steady_clock::now();\n" +
+			launch(4+i, TrafficSleep, "l2buf", 0, 0, sleep) +
+			fmt.Sprintf("elapsed[%d] = (unsigned long long)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); }\n", i)
+	}
+	src := launch(0, TrafficL2, "l2buf", 2560, iters, 0) +
+		launch(1, TrafficDRAM, "drambuf", 6144, iters, 0) +
+		launch(2, TrafficL2, "l2buf", 2560, iters, 0) +
+		launch(3, TrafficL2, "l2buf", 2560, iters, 0) +
+		timed(0, 1) + timed(1, sleepNs)
+	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+		Source: BackgroundTrafficKernelSource(),
+		Launch: src,
+		Buffers: []cudahostemu.Buffer{
+			{Name: "words", CType: "unsigned int", Data: u32le(0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 42, 0, 0, 0, 0, 0, 0, 0, 0, 0)},
+			{Name: "l2buf", CType: "unsigned int", Data: u32le(vectors(2560 / 16)...)},
+			{Name: "drambuf", CType: "unsigned int", Data: u32le(vectors(6144 / 16)...)},
+			{Name: "elapsed", CType: "unsigned long long", Data: u64le(0, 0)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// read returns the sum of the words CTA c of 2 reads in 3 blocks of a
+	// buffer of span vectors, from base on, starting at cursor.
+	read := func(base, span, cursor int) uint32 {
+		var sum uint32
+		for range 3 {
+			for k := range readVec {
+				sum += 4 * uint32(base+(cursor+k)%span+1)
+			}
+			cursor = (cursor + readVec) % span
+		}
+		return sum
+	}
+	const acc = 2 * 16 * iters * 3 // thread 0's accumulator in each CTA
+	w := leU32(res["words"])
+	for _, tt := range []struct {
+		name           string
+		progress, sum  uint32
+		words          []uint32
+		wantAbortCause uint32
+	}{
+		{"l2", 6, acc + read(0, 160, 0) + read(0, 160, readVec), w[0:4], 0},
+		{"dram", 6, acc + read(0, 192, 0) + read(192, 192, 0), w[4:8], 0},
+		{"yield before launch", 0, 0, w[8:12], 0},
+		{"abort before launch", 0, 0, w[12:16], 42},
+		{"sleep 1 ns", 6, 0, w[16:20], 0},
+		{"sleep", 6, 0, w[20:24], 0},
+	} {
+		if tt.words[0] != tt.progress || tt.words[3] != tt.sum || tt.words[2] != tt.wantAbortCause {
+			t.Errorf("%s: words %v, want progress %d, abort %d and sum %d", tt.name, tt.words, tt.progress, tt.wantAbortCause, tt.sum)
+		}
+	}
+	if e := leU64(res["elapsed"]); e[1] < 3*sleepNs {
+		t.Errorf("sleep: 3 blocks of %d ns took %d ns, 3 blocks of 1 ns %d ns", sleepNs, e[1], e[0])
+	}
+}
+
+func leU64(b []byte) []uint64 {
+	v := make([]uint64, len(b)/8)
+	for i := range v {
+		v[i] = binary.LittleEndian.Uint64(b[8*i:])
+	}
+	return v
 }

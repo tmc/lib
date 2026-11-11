@@ -18,10 +18,21 @@ import (
 // block (arXiv 2611.08720); the device timing that sets Iters for a GPU is
 // not done here.
 //
-// The zero value is usable: Iters 0 means 64 and Budget 0 means 1<<16.
+// Traffic selects a variant of the tile, run by
+// [BackgroundTrafficKernelSource], whose blocks also read memory or only
+// sleep; Footprint, ReadBytes and SleepNs parameterize it and must be zero
+// for the others' kinds. Only a [GreenTile] runs a variant.
+//
+// The zero value is usable: Iters 0 means 64, except for [TrafficSleep],
+// whose blocks run no mma.sync, and Budget 0 means 1<<16.
 type BackgroundTile struct {
 	Iters  uint32 // mma.sync per warp per block, at most 1<<20
 	Budget uint64 // blocks per CTA, at most 1<<20
+
+	Traffic   BackgroundTraffic
+	Footprint int64  // TrafficL2, TrafficDRAM: bytes of the read buffer, a multiple of 16
+	ReadBytes uint32 // TrafficL2, TrafficDRAM: bytes per CTA per block, a multiple of 2048
+	SleepNs   uint32 // TrafficSleep: nanoseconds per block
 }
 
 // BackgroundPadWords is the length of a [BackgroundTile]'s pad in 32-bit
@@ -30,7 +41,7 @@ type BackgroundTile struct {
 const BackgroundPadWords = 6 * 32
 
 func (t BackgroundTile) norm() (BackgroundTile, error) {
-	if t.Iters == 0 {
+	if t.Iters == 0 && t.Traffic != TrafficSleep {
 		t.Iters = 64
 	}
 	if t.Budget == 0 {
@@ -39,7 +50,7 @@ func (t BackgroundTile) norm() (BackgroundTile, error) {
 	if t.Iters > 1<<20 || t.Budget > 1<<20 {
 		return t, fmt.Errorf("cudamega: background tile iters %d and budget %d must be at most %d", t.Iters, t.Budget, 1<<20)
 	}
-	return t, nil
+	return t, t.normTraffic()
 }
 
 // BlockFLOPs returns the floating-point operations in one block of a CTA

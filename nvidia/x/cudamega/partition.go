@@ -303,7 +303,7 @@ func (p *PartitionedProgram) validate() error {
 	if err != nil {
 		return err
 	}
-	_, err = p.Background.norm()
+	_, err = p.Background.normCompute()
 	return err
 }
 
@@ -662,7 +662,7 @@ func (p *PartitionedProgram) KernelSource() (source string, entry string, err er
 	fmt.Fprintf(&b, "constexpr unsigned int TRAIN_STEPS = %du;\n", p.TrainSteps)
 	fmt.Fprintf(&b, "constexpr unsigned int SERVE_TOKENS = %du;\n", p.ServeTokens)
 	fmt.Fprintf(&b, "constexpr unsigned int SIM_FRAMES = %du;\n", p.SimFrames)
-	bg, err := p.Background.norm()
+	bg, err := p.Background.normCompute()
 	if err != nil {
 		return "", "", err
 	}

@@ -58,7 +58,10 @@
 // own. [TileBackground] runs that kernel through a [TileDevice] as a
 // github.com/tmc/lib/nvidia/x/corun.Background, and on linux
 // OpenGreenTile loads it in a cudagreen partition, refusing a block
-// length that [LookupBlockTime] has no device measurement of.
+// that [LookupBlockTime] has no device measurement of.
+// [BackgroundTrafficKernelSource] runs variants of the tile, chosen by
+// [BackgroundTile.Traffic], whose blocks also read from L2 or DRAM or only
+// sleep, so that a co-run can separate the foreground's slowdown by cause.
 //
 // For PTX 9.5 (CUDA 13.5+) on sm_100+ and sm_120+ targets,
 // [EmitLocalityDomainID], [EmitLocalityDomainSupplementalSM], and

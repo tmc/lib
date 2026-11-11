@@ -185,22 +185,40 @@ func TestDeviceWiring(t *testing.T) {
 
 func TestLookupBlockTime(t *testing.T) {
 	const kernel = "b52f746ba40055d5"
-	b, err := cudamega.LookupBlockTime(kernel, "sm_121", 48, 1024)
+	key := cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024}
+	b, err := cudamega.LookupBlockTime(key)
 	if err != nil || b.Time != 12216*time.Nanosecond {
-		t.Errorf("LookupBlockTime(sm_121, 48, 1024) = %+v, %v; want the GB10 sweep's 12.216µs", b, err)
+		t.Errorf("LookupBlockTime(%v) = %+v, %v; want the GB10 sweep's 12.216µs", key, b, err)
 	}
+	if got := (cudamega.BackgroundTile{Iters: 1024}).BlockKey("sm_121", 48); got != key {
+		t.Errorf("BlockKey of the compute-only tile = %+v, want %+v", got, key)
+	}
+	traffic := cudamega.BackgroundTrafficKernelDigest()
 	for _, tt := range []struct {
-		kernel, arch string
-		sms          int
-		iters        uint32
+		name string
+		key  cudamega.BlockKey
 	}{
-		{kernel, "sm_121", 48, 40000}, // between measured points: never extrapolated
-		{kernel, "sm_121", 24, 1024},
-		{kernel, "sm_100", 48, 1024},
-		{"0000000000000000", "sm_121", 48, 1024},
+		{"between measured points", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 40000}},
+		{"other SM count", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 24, Iters: 1024}},
+		{"other arch", cudamega.BlockKey{Kernel: kernel, Arch: "sm_100", SMs: 48, Iters: 1024}},
+		{"other kernel", cudamega.BlockKey{Kernel: "0000000000000000", Arch: "sm_121", SMs: 48, Iters: 1024}},
+		{"traffic on the compute kernel", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}},
+		{"sleep", cudamega.BackgroundTile{Traffic: cudamega.TrafficSleep, SleepNs: 10000}.BlockKey("sm_121", 48)},
+		{"l2", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}.BlockKey("sm_121", 48)},
+		{"dram", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096}.BlockKey("sm_121", 48)},
 	} {
-		if _, err := cudamega.LookupBlockTime(tt.kernel, tt.arch, tt.sms, tt.iters); !errors.Is(err, cudamega.ErrUnmeasured) {
-			t.Errorf("LookupBlockTime(%s, %s, %d, %d): %v, want ErrUnmeasured", tt.kernel, tt.arch, tt.sms, tt.iters, err)
+		if _, err := cudamega.LookupBlockTime(tt.key); !errors.Is(err, cudamega.ErrUnmeasured) {
+			t.Errorf("%s: LookupBlockTime(%v): %v, want ErrUnmeasured", tt.name, tt.key, err)
+		}
+	}
+	for _, tile := range []cudamega.BackgroundTile{
+		{Traffic: cudamega.TrafficSleep, SleepNs: 10000},
+		{Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096},
+		{Traffic: cudamega.TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096},
+	} {
+		k := tile.BlockKey("sm_121", 48)
+		if k.Kernel != traffic || k.Traffic != tile.Traffic || k.Footprint != tile.Footprint || k.ReadBytes != tile.ReadBytes || k.SleepNs != tile.SleepNs {
+			t.Errorf("BlockKey of %+v = %+v: want the traffic kernel %s and the tile's parameters", tile, k, traffic)
 		}
 	}
 }
