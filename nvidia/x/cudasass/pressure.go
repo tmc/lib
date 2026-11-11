@@ -25,7 +25,13 @@ type RegisterPressure struct {
 //
 //	/*0000*/ LDC R1, c[0x0][0x37c] ; // |   1   |        |        |         |
 //
-// Column order is GPR, PRED, UGPR, UPRED. A blank cell represents zero.
+// nvdisasm prints a header row naming the columns before each function's
+// instructions, and leaves out a column for a register class the function
+// does not use: an sm_121a kernel with no predicates is counted under
+// "GPR | UGPR | UPRED". The header decides which count each cell is. A
+// listing with no header is read in the order GPR, PRED, UGPR, UPRED. A
+// blank cell represents zero, and a column name this package does not know
+// is an error.
 //
 // ParseLifeRangeCount keys kernels by the names Parse reads. It returns an
 // error for a ".text." label or a ".section" directive Parse refuses as
@@ -36,6 +42,7 @@ func ParseLifeRangeCount(r io.Reader) (map[string]map[uint64]RegisterPressure, e
 	res := make(map[string]map[uint64]RegisterPressure)
 
 	var curKernel string
+	columns := lifeRangeColumns
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
@@ -60,6 +67,11 @@ func ParseLifeRangeCount(r io.Reader) (map[string]map[uint64]RegisterPressure, e
 		// Look for instruction offset /*hhhh*/ or /* 0xhhhh */
 		closeIdx := findAddressCommentEnd(trimmed)
 		if closeIdx == -1 {
+			if names, ok, err := lifeRangeHeader(line); err != nil {
+				return nil, err
+			} else if ok {
+				columns = names
+			}
 			continue
 		}
 		addrStr := strings.TrimSpace(trimmed[2:closeIdx])
@@ -79,30 +91,16 @@ func ParseLifeRangeCount(r io.Reader) (map[string]map[uint64]RegisterPressure, e
 			continue
 		}
 
-		// Split columns: | GPR | PRED | UGPR | UPRED |
-		cols := strings.Split(comment, "|")
-		// cols[0] is empty (before first |).
-		// col 1: GPR, col 2: PRED, col 3: UGPR, col 4: UPRED.
 		var press RegisterPressure
-		if len(cols) > 1 {
-			if press.GPR, err = parseCountCell(cols[1]); err != nil {
+		for i, cell := range strings.Split(comment, "|")[1:] {
+			if i >= len(columns) {
+				break
+			}
+			n, err := parseCountCell(cell)
+			if err != nil {
 				return nil, fmt.Errorf("cudasass: address 0x%04x: %w", addr, err)
 			}
-		}
-		if len(cols) > 2 {
-			if press.Pred, err = parseCountCell(cols[2]); err != nil {
-				return nil, fmt.Errorf("cudasass: address 0x%04x: %w", addr, err)
-			}
-		}
-		if len(cols) > 3 {
-			if press.UGPR, err = parseCountCell(cols[3]); err != nil {
-				return nil, fmt.Errorf("cudasass: address 0x%04x: %w", addr, err)
-			}
-		}
-		if len(cols) > 4 {
-			if press.UPred, err = parseCountCell(cols[4]); err != nil {
-				return nil, fmt.Errorf("cudasass: address 0x%04x: %w", addr, err)
-			}
+			*press.field(columns[i]) = n
 		}
 
 		kernelKey := curKernel
@@ -119,6 +117,50 @@ func ParseLifeRangeCount(r io.Reader) (map[string]map[uint64]RegisterPressure, e
 		return nil, fmt.Errorf("cudasass: scan life range: %w", err)
 	}
 	return res, nil
+}
+
+// lifeRangeColumns is the column order of a listing with no header row.
+var lifeRangeColumns = []string{"GPR", "PRED", "UGPR", "UPRED"}
+
+// field returns the count a life-range column name holds.
+func (p *RegisterPressure) field(name string) *int {
+	switch name {
+	case "GPR":
+		return &p.GPR
+	case "PRED":
+		return &p.Pred
+	case "UGPR":
+		return &p.UGPR
+	}
+	return &p.UPred
+}
+
+// lifeRangeHeader reads a header row such as "// | GPR | UGPR | UPRED |"
+// and returns its column names. It reports false for any other line, and
+// an error for a header naming a column this package does not know.
+func lifeRangeHeader(line string) ([]string, bool, error) {
+	i := strings.Index(line, "//")
+	if i < 0 || strings.TrimSpace(line[:i]) != "" {
+		return nil, false, nil
+	}
+	comment := strings.TrimSpace(line[i+2:])
+	if !strings.HasPrefix(comment, "|") || !strings.HasSuffix(comment, "|") {
+		return nil, false, nil
+	}
+	cells := strings.Split(strings.Trim(comment, "|"), "|")
+	if strings.TrimSpace(cells[0]) != "GPR" {
+		return nil, false, nil
+	}
+	var names []string
+	for _, c := range cells {
+		switch name := strings.TrimSpace(c); name {
+		case "GPR", "PRED", "UGPR", "UPRED":
+			names = append(names, name)
+		default:
+			return nil, false, fmt.Errorf("cudasass: life range column %q is not a register class this package counts", name)
+		}
+	}
+	return names, true, nil
 }
 
 func parseCountCell(s string) (int, error) {

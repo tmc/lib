@@ -456,3 +456,26 @@ func BenchmarkJoinPressure(b *testing.B) {
 		}
 	}
 }
+
+func TestLifeRangeCountReadsHeader(t *testing.T) {
+	const listing = `	.section	.text.k,"ax",@progbits
+.text.k:
+                                        // +-------+--------+--------+
+                                        // | GPR   | UGPR   | UPRED  |
+                                        // |   #   |   #    |   #    |
+                                        // +-------+--------+--------+
+        /*0000*/ LDCU.64 UR14, c[0x0][0x358] ; // |   1   |   2    |    1   |
+`
+	counts, err := ParseLifeRangeCount(strings.NewReader(listing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := RegisterPressure{GPR: 1, UGPR: 2, UPred: 1}
+	if got := counts["k"][0]; got != want {
+		t.Errorf("pressure = %+v, want %+v: the header has no PRED column", got, want)
+	}
+	bad := strings.Replace(listing, "UPRED ", "TMEM  ", 1)
+	if _, err := ParseLifeRangeCount(strings.NewReader(bad)); err == nil {
+		t.Error("a header naming an unknown column parsed without error")
+	}
+}
