@@ -41,8 +41,8 @@ maxreg	1	static	flag	cost	cubin .nv.info (EIATTR_MAXREG_COUNT)	Registers>=MaxReg
 missing-module-code	1	integrity	flag	read-first	capture module census; kernel times	-	NOT_PLANTABLE: capture integrity; a host mutation of the capture, not a kernel cause
 mma-remark	1	static	flag	cost	compiler remarks	-	NOT_PLANTABLE: needs tileiras compiler remarks, which a CUDA C build does not emit
 occupancy	1	static	flag	cost	cubin .nv.info; PTX tcgen05.alloc; launch geometry; device table	Occupancy<1.0[R] occupancy.go:84; 128 threads/block default[U] occupancy.go:22	occupancy-limit
-op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:243; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:248	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
-op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:269; delta>=0.10 ms/step[U] advise_base.go:277	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
+op-base	1	base	bound	cost	base capture; target capture (decode-step op table)	delta>=0.008 ms/step[U] advise_base.go:244; gemm skip rel<0.025 and delta<0.05 ms[U] advise_base.go:249	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
+op-prefill-base	1	base	bound	cost	base capture; target capture (prefill op table)	token grids within 2x[U] advise_base.go:271; delta>=0.10 ms/step[U] advise_base.go:282	NOT_PLANTABLE: upper bound against a base capture; scored by G3 pairs
 opaque-duty	1	integrity	flag	read-first	activity timeline (graph replay envelopes)	deviceIdleCriticalPct=50[R] duty.go:366	NOT_PLANTABLE: capture-mode control (graph replay), section 3.3.3
 ptx-arch	1	static	flag	read-first	PTX	module target below instruction minimum `!architectureCompatible(target, req)`[R] analyze.go:335	NOT_PLANTABLE: module cannot run on the target; integrity check
 ptx-mad-wide	1	static	flag	context	PTX (no SASS for kernel)	target>=sm_90[H] analyze.go:365; 2 rows per kernel[U] analyze.go:424	UNPLANTED: static PTX pattern read only without SASS
