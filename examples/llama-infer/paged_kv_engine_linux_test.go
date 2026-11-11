@@ -10,7 +10,7 @@ package main
 // the single-stream path and on the batch path that serving and prefill use.
 //
 // It needs a CUDA device and LIB_CUDA_HARDWARE_TEST=1, like the other hardware
-// tests here, and has never been executed by its author. A skip is not a pass.
+// tests here. A skip is not a pass.
 
 import (
 	"context"
@@ -39,6 +39,15 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 	}
 	t.Setenv("LLAMA_INFER_CUDA_GRAPH", "")
 	t.Setenv("LLAMA_INFER_PAGED_KV", "")
+
+	// The test once named its precision "fp32", which the engine refuses,
+	// so it failed before reaching the paged cache. Keep the refusal live.
+	bad := cfg
+	bad.Precision = "fp32"
+	if _, err := GetOrCompileEngine(bad); err == nil {
+		t.Fatal(`GetOrCompileEngine accepted Precision "fp32"; want the weight dtype refused`)
+	}
+
 	dense, err := GetOrCompileEngine(cfg)
 	if err != nil {
 		t.Fatalf("dense engine: %v", err)
