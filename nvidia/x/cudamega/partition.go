@@ -9,7 +9,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
@@ -736,25 +735,10 @@ __device__ __forceinline__ unsigned int role_for_sm(unsigned int sm_idx) {
     return ROLE_TRAIN;
 }
 
-// A grid smaller than TOTAL_CTAS gives the background role its last CTA.
-__device__ __forceinline__ unsigned int background_ctas(unsigned int grid_size) {
-    if (grid_size == TOTAL_CTAS) return BACKGROUND_SMS * BLOCKS_PER_SM;
-    return BACKGROUND_SMS != 0u ? 1u : 0u;
-}
-
-__device__ __forceinline__ unsigned int role_for_cta(unsigned int cta, unsigned int grid_size) {
-    if (grid_size == TOTAL_CTAS) {
-        return role_for_sm(cta / BLOCKS_PER_SM);
-    }
-    if (BACKGROUND_SMS != 0u && cta == grid_size - 1u) return ROLE_BACKGROUND;
-    if (grid_size >= 12u) {
-        if (cta < 2u) return ROLE_SERVE;
-        if (cta == 2u) return ROLE_SIM;
-        return ROLE_TRAIN;
-    }
-    if (cta == 0u) return ROLE_SERVE;
-    if (cta == 1u) return ROLE_SIM;
-    return ROLE_TRAIN;
+// The grid is always TOTAL_CTAS, BLOCKS_PER_SM consecutive CTAs per
+// role SM.
+__device__ __forceinline__ unsigned int role_for_cta(unsigned int cta) {
+    return role_for_sm(cta / BLOCKS_PER_SM);
 }
 
 __device__ __forceinline__ bool wait_phase_slot(
@@ -937,7 +921,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
     }
     __syncthreads();
 
-    const unsigned int role = role_for_cta(blockIdx.x, gridDim.x);
+    const unsigned int role = role_for_cta(blockIdx.x);
     // A foreground CTA never pauses: its ack says so from the start.
     unsigned int* const yield_ack = yield_acks != nullptr ? yield_acks + blockIdx.x : nullptr;
     if (yield_ack != nullptr && role != ROLE_BACKGROUND && threadIdx.x == 0u) {
@@ -1256,7 +1240,7 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
         }
     }
     if (BACKGROUND_SMS != 0u && role != ROLE_BACKGROUND) {
-        cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), leave_word);
+        cudamega_foreground_exit(foreground_done, TOTAL_CTAS - BACKGROUND_SMS * BLOCKS_PER_SM, leave_word);
     }
     (void)s_smid;
 }
@@ -1268,6 +1252,10 @@ extern "C" __global__ void cudamega_partitioned_tri_worker(
 // ("sm_90", "sm_90a", "sm_100a", or "sm_121a") via nvrtcx, launches ONE persistent
 // kernel on dev and stream, and returns the resulting [PartitionedRunReceipt].
 // It is [StartPartitionedProgram] followed by [PartitionedLaunch.Wait].
+//
+// The kernel runs as one cooperative grid of prog.Split.TotalCTAs() CTAs,
+// BlocksPerSM consecutive CTAs per role SM. If dev cannot hold them all at
+// once, the launch returns an error wrapping [ErrNotResident].
 func LaunchPartitionedProgram(
 	ctx context.Context,
 	dev *cuda.Device,
@@ -1384,6 +1372,9 @@ func StartPartitionedProgram(
 	kernel, err := mod.Function(entry)
 	if err != nil {
 		return nil, fmt.Errorf("cudamega: resolve kernel %q: %w", entry, err)
+	}
+	if err := checkResident(dev, kernel, prog.Split); err != nil {
+		return nil, err
 	}
 
 	nWeights := len(initWeights)
@@ -1515,19 +1506,7 @@ func StartPartitionedProgram(
 		return nil, err
 	}
 
-	// Clamp physical launch grid to guarantee 100% co-residency across all SMs.
-	gridCTAs := prog.Split.TotalCTAs()
-	if gridCTAs > 16 {
-		gridCTAs = 12
-	}
-	if gridCTAs < 3 {
-		gridCTAs = 3
-	}
-	if prog.Split.BackgroundSMs != 0 && gridCTAs < 4 {
-		gridCTAs = 4
-	}
-
-	yield, err := NewYield(dev, dCounters.Ptr()+8*4, int(gridCTAs))
+	yield, err := NewYield(dev, dCounters.Ptr()+8*4, int(prog.Split.TotalCTAs()))
 	if err != nil {
 		return nil, err
 	}
@@ -1571,16 +1550,7 @@ func StartPartitionedProgram(
 		unsafe.Pointer(&uPrompt),
 	}
 
-	err = stream.WithHandle(func(rawStream driver.Stream) error {
-		return kernel.Launch(
-			[3]uint32{gridCTAs, 1, 1},
-			[3]uint32{prog.Split.ThreadsPerCTA, 1, 1},
-			0,
-			rawStream,
-			args,
-		)
-	})
-	if err != nil {
+	if err := launchResident(stream, kernel, prog.Split, args); err != nil {
 		return nil, fmt.Errorf("cudamega: launch persistent partitioned kernel: %w", err)
 	}
 	return &PartitionedLaunch{

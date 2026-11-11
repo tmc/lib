@@ -2,6 +2,7 @@ package cudamega
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -216,4 +217,57 @@ func TestNativePartitionedYield(t *testing.T) {
 	for _, b := range bad {
 		t.Error(b)
 	}
+}
+
+// TestNativePartitionNotResident checks that a partitioned launch refuses,
+// with [ErrNotResident], a split whose CTAs the device cannot hold at once:
+// 8 CTAs of 1024 threads on every SM.
+func TestNativePartitionNotResident(t *testing.T) {
+	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
+		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
+	}
+	if os.Getenv("GPU_LOCK_HELD") == "" {
+		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
+	}
+	if err := driver.Load(""); err != nil {
+		t.Fatalf("load cuda driver: %v", err)
+	}
+	if err := nvrtc.Load(""); err != nil {
+		t.Fatalf("load nvrtc: %v", err)
+	}
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	stream, err := dev.NewStreamWithFlags(driver.StreamNonBlocking)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	sms, err := dev.MultiprocessorCount()
+	if err != nil {
+		t.Fatal(err)
+	}
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := RoleSplit{TrainSMs: uint32(sms) - 3, ServeSMs: 1, SimSMs: 1, BackgroundSMs: 1, BlocksPerSM: 8, ThreadsPerCTA: 1024}
+	prog, err := DefaultPartitionedProgram(split, 4, 4, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	l, err := StartPartitionedProgram(ctx, dev, stream, fmt.Sprintf("sm_%d%d", major, minor), prog,
+		make([]float32, 64), []int32{1, 2, 3}, []int32{1})
+	if err == nil {
+		r, werr := l.Wait(ctx)
+		t.Fatalf("launch of %d CTAs of 1024 threads on %d SMs started; Wait: %+v, %v", split.TotalCTAs(), sms, r, werr)
+	}
+	if !errors.Is(err, ErrNotResident) {
+		t.Fatalf("launch of %d CTAs of 1024 threads on %d SMs: %v, want ErrNotResident", split.TotalCTAs(), sms, err)
+	}
+	t.Log(err)
 }

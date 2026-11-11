@@ -1180,6 +1180,10 @@ func (l *ginLaunch) run(
 	nData := len(dataTokens)
 	nPrompt := len(promptTokens)
 
+	if err := checkResident(dev, kernel, prog.Split); err != nil {
+		return nil, nil, err
+	}
+
 	var frees []func() error
 	defer func() {
 		for i := len(frees) - 1; i >= 0; i-- {
@@ -1328,12 +1332,6 @@ func (l *ginLaunch) run(
 	}
 
 	gridCTAs := prog.Split.TotalCTAs()
-	if gridCTAs > 16 {
-		gridCTAs = 12
-	}
-	if gridCTAs < 3 {
-		gridCTAs = 3
-	}
 
 	pW32 := dWeights.Ptr()
 	pM := dM.Ptr()
@@ -1375,16 +1373,7 @@ func (l *ginLaunch) run(
 		unsafe.Pointer(&pProfBuf),
 	}, tailArgs...)
 
-	err = stream.WithHandle(func(rawStream driver.Stream) error {
-		return kernel.Launch(
-			[3]uint32{gridCTAs, 1, 1},
-			[3]uint32{prog.Split.ThreadsPerCTA, 1, 1},
-			0,
-			rawStream,
-			args,
-		)
-	})
-	if err != nil {
+	if err := launchResident(stream, kernel, prog.Split, args); err != nil {
 		return nil, nil, fmt.Errorf("cudamega: launch GIN persistent partitioned kernel: %w", err)
 	}
 	if err := stream.Synchronize(ctx); err != nil {

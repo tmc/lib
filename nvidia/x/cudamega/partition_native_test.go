@@ -286,8 +286,8 @@ func runPartitionNativeLaunchIKET(t *testing.T) {
 
 // TestPartitionNativeBackground runs the partitioned program with a
 // background role. The foreground must match the CPU reference, and the
-// background must have run and then yielded short of its budget: the
-// grid is clamped to 12 CTAs, which gives the role one CTA.
+// background must have run and then yielded short of its budget on each
+// of its four CTAs.
 func TestPartitionNativeBackground(t *testing.T) {
 	requirePartitionNativeGate(t)
 

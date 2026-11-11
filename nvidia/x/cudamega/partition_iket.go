@@ -695,12 +695,6 @@ func LaunchPartitionedProgramIKET(
 	}
 
 	gridCTAs := prog.Split.TotalCTAs()
-	if gridCTAs > 16 {
-		gridCTAs = 12
-	}
-	if gridCTAs < 3 {
-		gridCTAs = 3
-	}
 
 	iketGrid := [3]int{int(gridCTAs), 1, 1}
 	iketBlock := [3]int{int(prog.Split.ThreadsPerCTA), 1, 1}
@@ -733,6 +727,9 @@ func LaunchPartitionedProgramIKET(
 	kernel, err := mod.Function(entry)
 	if err != nil {
 		return nil, fmt.Errorf("cudamega: resolve traced kernel %q: %w", entry, err)
+	}
+	if err := checkResident(dev, kernel, prog.Split); err != nil {
+		return nil, err
 	}
 
 	nWeights := len(initWeights)
@@ -923,16 +920,7 @@ func LaunchPartitionedProgramIKET(
 		unsafe.Pointer(&pProfBuf),
 	}
 
-	err = stream.WithHandle(func(rawStream driver.Stream) error {
-		return kernel.Launch(
-			[3]uint32{gridCTAs, 1, 1},
-			[3]uint32{prog.Split.ThreadsPerCTA, 1, 1},
-			0,
-			rawStream,
-			args,
-		)
-	})
-	if err != nil {
+	if err := launchResident(stream, kernel, prog.Split, args); err != nil {
 		return nil, fmt.Errorf("cudamega: launch traced persistent partitioned kernel: %w", err)
 	}
 	if err := stream.Synchronize(ctx); err != nil {

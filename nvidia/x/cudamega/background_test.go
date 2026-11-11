@@ -208,7 +208,7 @@ func TestBackgroundRoleReadsOnce(t *testing.T) {
 		"if (sm_mod < SERVE_SMS + SIM_SMS + BACKGROUND_SMS) return ROLE_BACKGROUND;",
 		"} else if (role == ROLE_BACKGROUND) {\n        float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n        cudamega_background_role(cudamega_bg_pad, background_blocks, yield_word, leave_word, abort_code, yield_ack,",
 		"constexpr unsigned long long BG_MAX_PAUSE_NS = 1000000000ull;",
-		"cudamega_foreground_exit(foreground_done, gridDim.x - background_ctas(gridDim.x), leave_word);",
+		"cudamega_foreground_exit(foreground_done, TOTAL_CTAS - BACKGROUND_SMS * BLOCKS_PER_SM, leave_word);",
 		"atomicAdd(background_sum, (unsigned int)acc[0]);",
 	} {
 		if !strings.Contains(src, want) {
