@@ -162,11 +162,17 @@ func eval1(op DAGOp, a, b, imm uint32) uint32 {
 	case DAGShr:
 		return a >> imm
 	case DAGPrmt:
+		// The default mode of prmt.b32: bits 0-2 of nibble j of imm select
+		// byte j from b:a, and bit 3 fills it with that byte's sign bit.
 		x := uint64(b)<<32 | uint64(a)
 		var r uint32
 		for j := range 4 {
-			s := imm >> (4 * j) & 7
-			r |= uint32(x>>(8*s)&0xff) << (8 * j)
+			s := imm >> (4 * j) & 0xf
+			v := uint32(x>>(8*(s&7))) & 0xff
+			if s&8 != 0 {
+				v = -(v >> 7) & 0xff
+			}
+			r |= v << (8 * j)
 		}
 		return r
 	case DAGFMul:

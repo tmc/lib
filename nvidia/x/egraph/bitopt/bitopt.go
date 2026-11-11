@@ -52,7 +52,7 @@ const (
 	Shl              // A << N
 	Shr              // A >> N
 	Funnel           // __funnelshift_l(A, B, N): the high word of B:A << N; a rotation when A == B
-	Perm             // __byte_perm(A, B, Sel): bytes of B:A
+	Perm             // __byte_perm(A, B, Sel): bytes of B:A, as prmt.b32 selects them
 )
 
 // A Move is one instruction on input words A and B.
@@ -60,7 +60,7 @@ type Move struct {
 	Op   Op
 	A, B int
 	N    int    // shift amount
-	Sel  uint32 // byte selector for Perm
+	Sel  uint32 // byte selector for Perm; see [Move.byteSource]
 }
 
 // Cost returns the instructions the move takes: 0 for Ident, else 1.
@@ -93,14 +93,26 @@ func (m Move) src(b int) int {
 		}
 		return 32*m.A + b - m.N + 32
 	case Perm:
-		s := int(m.Sel>>(4*(b/8))) & 7
-		w := m.A
-		if s >= 4 {
-			w = m.B
+		w, x, sign := m.byteSource(b / 8)
+		if sign {
+			return 32*w + x + 7
 		}
-		return 32*w + 8*(s%4) + b%8
+		return 32*w + x + b%8
 	}
 	panic("bitopt: bad op")
+}
+
+// byteSource returns the input word and the first bit in it that byte j
+// of a Perm reads, and whether the byte is filled with that byte's sign
+// bit. As in the default mode of PTX prmt.b32, bits 0-2 of nibble j of Sel
+// select a byte of B:A and bit 3 selects sign replication.
+func (m Move) byteSource(j int) (w, x int, sign bool) {
+	s := int(m.Sel>>(4*j)) & 0xf
+	w = m.A
+	if s&4 != 0 {
+		w = m.B
+	}
+	return w, 8 * (s & 3), s&8 != 0
 }
 
 // eval returns the move's value for input words q.
@@ -116,11 +128,14 @@ func (m Move) eval(q []uint32) uint32 {
 	case Funnel:
 		return uint32((uint64(b)<<32 | uint64(a)) << m.N >> 32)
 	case Perm:
-		x := uint64(b)<<32 | uint64(a)
 		var r uint32
-		for j := 0; j < 4; j++ {
-			s := m.Sel >> (4 * j) & 7
-			r |= uint32(x>>(8*s)&0xff) << (8 * j)
+		for j := range 4 {
+			w, x, sign := m.byteSource(j)
+			v := q[w] >> x & 0xff
+			if sign {
+				v = -(v >> 7) & 0xff
+			}
+			r |= v << (8 * j)
 		}
 		return r
 	}
