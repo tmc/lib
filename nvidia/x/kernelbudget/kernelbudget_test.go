@@ -160,7 +160,7 @@ var skipKinds = []string{
 
 // units returns the inventory.
 func units() []unit {
-	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units())
+	return slices.Concat(llamaInferUnits(), cudalowerUnits(), cfg6Units(), egraphUnits(), cudaUnits(), otherUnits(), ds4Units(), mkUnits())
 }
 
 // sites returns the kernel sites, by path under root.
@@ -192,7 +192,7 @@ func kernelFile(name string) bool {
 
 // gapKernels is the count of __global__ in gap sites. It changes only on
 // purpose: covering a gap lowers it, and a new gap is a visible edit here.
-const gapKernels = 257
+const gapKernels = 227
 
 var globalRE = regexp.MustCompile(`\b__global__\b`)
 
