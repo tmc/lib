@@ -45,7 +45,6 @@ func (r SaturationStopReason) String() string {
 	return fmt.Sprintf("SaturationStopReason(%d)", r)
 }
 
-
 var (
 	// ErrInvalidSaturationInput reports a nil budget or pass callback.
 	ErrInvalidSaturationInput = errors.New("egraphcore: invalid saturation input")
