@@ -35,20 +35,34 @@ func envInt(t *testing.T, name string, def int) int {
 
 // TestNativeCorun co-runs a Llama 3.2 1B decode step, with benchmark
 // weights, beside cudamega's background tile on a green context of about
-// CORUN_BG_FRACTION_PCT percent (default 17) of the SMs, twice: with
-// blocks of CORUN_BG_ITERS iterations (default 64), sized from
-// cudamega's TestNativeBackgroundBlockTime to stay under 20 µs, and with
-// blocks of CORUN_BG_LONG_ITERS (default 50 times as many), which as
-// the paper's control must collapse attainment below 0.5.
+// CORUN_BG_FRACTION_PCT percent (default 17) of the SMs. The foreground
+// runs in two ways, chosen by CORUN_FOREGROUND (shared, partitioned or,
+// by default, both):
 //
-// The decode runner runs in the primary context on every SM, the tile's
-// SMs included: this measures sharing, not a partitioned foreground.
+//   - shared: in the primary context on every SM, the tile's included;
+//   - partitioned: on a stream in a second green context, the rest of
+//     the plan's SMs, with its persistent grid sized to them.
+//
+// Each way runs two arms: blocks of CORUN_BG_ITERS iterations (default
+// 64), sized from cudamega's TestNativeBackgroundBlockTime to stay under
+// 20 µs, and blocks of CORUN_BG_LONG_ITERS (default 50 times as many).
+// With a shared foreground the long arm is the paper's control and must
+// collapse attainment below 0.5; with a partitioned one it is logged, since
+// the tile holds none of the foreground's SMs.
 func TestNativeCorun(t *testing.T) {
 	if os.Getenv("CORUN_NATIVE") != "1" {
 		t.Skip("set CORUN_NATIVE=1 to co-run on device 0")
 	}
 	if _, err := cudalock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("native gate open without inherited gpu lock: %v", err)
+	}
+	modes := []string{"shared", "partitioned"}
+	switch m := os.Getenv("CORUN_FOREGROUND"); m {
+	case "", "both":
+	case "shared", "partitioned":
+		modes = []string{m}
+	default:
+		t.Fatalf("CORUN_FOREGROUND=%q: want shared, partitioned or both", m)
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -83,9 +97,24 @@ func TestNativeCorun(t *testing.T) {
 		t.Fatal(err)
 	}
 	frac := float64(envInt(t, "CORUN_BG_FRACTION_PCT", 17)) / 100
-	plan, err := cudagreen.ComputePlan(arch, total, g, []cudagreen.Spec{{Role: cudagreen.RoleMaintenance, Fraction: frac}})
+	plan, err := cudagreen.ComputePlan(arch, total, g, []cudagreen.Spec{
+		{Role: cudagreen.RoleDecode, Fraction: 1 - frac},
+		{Role: cudagreen.RoleMaintenance, Fraction: frac},
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	fgPart, bgPart := -1, -1
+	for i, q := range plan.Partitions {
+		switch q.Spec.Role {
+		case cudagreen.RoleDecode:
+			fgPart = i
+		case cudagreen.RoleMaintenance:
+			bgPart = i
+		}
+	}
+	if fgPart < 0 || bgPart < 0 {
+		t.Fatalf("plan %+v lacks a decode or maintenance partition", plan.Partitions)
 	}
 	parts, err := cudagreen.Open(dev, plan)
 	if err != nil {
@@ -96,8 +125,10 @@ func TestNativeCorun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("%s: %d SMs; foreground partition %d SMs, tile partition %d SMs, %d unassigned",
+		arch, total, plan.Partitions[fgPart].SMs, plan.Partitions[bgPart].SMs, plan.Unassigned)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Minute)
 	defer cancel()
 	cdev, err := cuda.NewDevice(0)
 	if err != nil {
@@ -105,44 +136,58 @@ func TestNativeCorun(t *testing.T) {
 	}
 	defer cdev.Close()
 	cfg := cudalayer.Llama32_1BConfig()
-	runner, err := cudalayer.NewLlamaDecodeMegakernelGPUBenchmark(ctx, cdev, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer runner.Close()
 	roof, err := cfg.Roofline(1, 1, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	iters := envInt(t, "CORUN_BG_ITERS", 64)
-	attain := map[string]float64{}
-	for _, arm := range []struct {
-		name  string
-		iters int
-	}{
-		{"short", iters},
-		{"long", envInt(t, "CORUN_BG_LONG_ITERS", 50*iters)},
-	} {
-		tile, err := corun.OpenTile(dev, parts, 0, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
+
+	for _, mode := range modes {
+		var opts []cudalayer.DecodeOption
+		if mode == "partitioned" {
+			s, sms, err := corun.GreenStream(cdev, parts, fgPart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			opts = append(opts, cudalayer.WithDecodeStream(s, sms))
+		}
+		runner, err := cudalayer.NewLlamaDecodeMegakernelGPUBenchmark(ctx, cdev, cfg, opts...)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("%s: %v", mode, err)
 		}
-		gpu := corun.GPU{
-			Name:       arch + "/" + arm.name,
-			L2Bytes:    int64(l2),
-			Foreground: &corun.DecodeForeground{Decoder: runner, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
-			Background: tile.Background(1<<20, 200*time.Millisecond),
+		attain := map[string]float64{}
+		for _, arm := range []struct {
+			name  string
+			iters int
+		}{
+			{"short", iters},
+			{"long", envInt(t, "CORUN_BG_LONG_ITERS", 50*iters)},
+		} {
+			tile, err := corun.OpenTile(dev, parts, bgPart, cudamega.BackgroundTile{Iters: uint32(arm.iters)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gpu := corun.GPU{
+				Name:       arch + "/" + mode + "/" + arm.name,
+				L2Bytes:    int64(l2),
+				Foreground: &corun.DecodeForeground{Decoder: runner, Weights: roof.TotalWeightBytes, Token: 1, Pos: 64},
+				Background: tile.Background(1<<20, 200*time.Millisecond),
+			}
+			r, err := corun.Run(ctx, corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}, gpu)
+			tile.Close()
+			if err != nil {
+				runner.Close()
+				t.Fatalf("%s/%s: %v", mode, arm.name, err)
+			}
+			t.Logf("%s foreground, %s blocks of %d iters\n%v", mode, arm.name, arm.iters, r)
+			attain[arm.name] = r.GPUs[0].Attainment.Value
 		}
-		r, err := corun.Run(ctx, corun.Plan{Steps: 50, Warmup: 10, Blocks: 8}, gpu)
-		tile.Close()
-		if err != nil {
-			t.Fatalf("%s: %v", arm.name, err)
+		if err := runner.Close(); err != nil {
+			t.Errorf("%s: close runner: %v", mode, err)
 		}
-		t.Logf("%s: %d SMs of %d for the tile, %d iters per block\n%v", arm.name, plan.Partitions[0].SMs, total, arm.iters, r)
-		attain[arm.name] = r.GPUs[0].Attainment.Value
-	}
-	if attain["long"] >= 0.5 {
-		t.Errorf("long blocks: attainment %.3f, want under 0.5: the control did not collapse it", attain["long"])
+		if mode == "shared" && attain["long"] >= 0.5 {
+			t.Errorf("shared foreground, long blocks: attainment %.3f, want under 0.5: the control did not collapse it", attain["long"])
+		}
 	}
 }
