@@ -81,6 +81,9 @@ func (r *Runner) Lost() string { return r.lost }
 // Run runs p and returns its receipt. It never returns an error: every
 // failure is a receipt.
 func (r *Runner) Run(ctx context.Context, p Phase) Result {
+	ctx, cancel := context.WithDeadline(ctx, r.deadline)
+	defer cancel()
+
 	res := Result{Name: p.Name, Status: NotRun, ExitCode: -1, Log: p.Log}
 	switch {
 	case p.GPU && r.lost != "":
