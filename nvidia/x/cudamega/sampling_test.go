@@ -347,12 +347,17 @@ func judgeArms(t *testing.T, arms []drawArm, draws [][]int32, tieTol float32) {
 			}
 			got := cudamega.GumbelScore(d.logits[tok], d.rows[i], d.pos[i], int(tok))
 			best := cudamega.GumbelScore(d.logits[want], d.rows[i], d.pos[i], int(want))
+			gap := fmt.Sprintf("device token %d, host %d: score gap %g, logit gap %g",
+				tok, want, best-got, d.logits[want]-d.logits[tok])
 			if best-got <= tieTol*max(1, abs32(best)) {
+				if ties < 3 {
+					t.Logf("%s: draw %d at a near tie: %s", d.name, i, gap)
+				}
 				ties++
 				continue
 			}
 			if mismatch < 3 {
-				t.Errorf("%s: draw %d: device token %d (score %g), host %d (score %g)", d.name, i, tok, got, want, best)
+				t.Errorf("%s: draw %d: %s", d.name, i, gap)
 			}
 			mismatch++
 		}
