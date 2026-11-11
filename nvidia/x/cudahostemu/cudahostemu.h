@@ -748,6 +748,14 @@ template <typename T> T atomicCAS(T* p, T cmp, T v) {
     if (old == cmp) *p = v;
     return old;
 }
+template <typename T> T atomicOr(T* p, T v) {
+    std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
+    return std::atomic_ref<T>(*p).fetch_or(v, std::memory_order_acq_rel);
+}
+template <typename T> T atomicAnd(T* p, T v) {
+    std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
+    return std::atomic_ref<T>(*p).fetch_and(v, std::memory_order_acq_rel);
+}
 inline void __nanosleep(unsigned) { std::this_thread::yield(); }
 
 // --- epoch-tagged ready counters -------------------------------------------
