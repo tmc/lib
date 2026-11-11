@@ -175,7 +175,9 @@ func inferArchFromName(gpuName, raw string) string {
 	case strings.Contains(combined, "A100") || strings.Contains(combined, "A800") || strings.Contains(combined, "SM_80"):
 		return "sm_80"
 	default:
-		return "sm_90a"
+		// An unrecognized GPU has no architecture here; naming one would
+		// give it that architecture's bandwidth and peak.
+		return ""
 	}
 }
 
@@ -260,7 +262,8 @@ func applyArchDefaults(snap *HardwareSnapshot) {
 		if snap.PeakFP8TFLOPS == 0 {
 			snap.PeakFP8TFLOPS = 733
 		}
-	default:
+	case "sm_80":
+		// Ampere has no FP8 tensor cores, so PeakFP8TFLOPS stays zero.
 		if snap.GPUName == "" {
 			snap.GPUName = "NVIDIA A100 SXM"
 		}
@@ -270,10 +273,10 @@ func applyArchDefaults(snap *HardwareSnapshot) {
 		if snap.MemBandwidthGBs == 0 {
 			snap.MemBandwidthGBs = 2039
 		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 624
-		}
 	}
+	// Any other architecture, or none, gets no defaults: its bandwidth and
+	// peak stay zero, which CalibrateRoofline refuses, rather than another
+	// part's.
 }
 
 // SyntheticHardwareSnapshot constructs a HardwareSnapshot directly from CLI/test parameters.

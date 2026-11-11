@@ -1411,6 +1411,9 @@ func (p *HardwareRooflineParams) Normalize() error {
 	if p.TFLOPS <= 0 {
 		p.TFLOPS = snap.PeakFP8TFLOPS
 	}
+	if p.TFLOPS <= 0 {
+		return fmt.Errorf("hardware roofline params: no FP8 peak for %s", p.Arch)
+	}
 	if p.BatchSize <= 0 {
 		p.BatchSize = 1
 	}
