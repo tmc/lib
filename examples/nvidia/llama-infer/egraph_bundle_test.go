@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 )
 
@@ -351,6 +353,96 @@ func TestLlamaBundleWeightSpecShapes(t *testing.T) {
 				}
 				if n != len(s.Data) {
 					t.Errorf("%s: shape %v %s is %d bytes, data is %d", s.Name, s.Shape, s.DType, n, len(s.Data))
+				}
+			}
+		})
+	}
+}
+
+// TestLlamaBundleProjectionOrientation exports q_proj and o_proj with
+// num_attention_heads*head_dim != hidden_size, reads them back through
+// LoadVerifiedLlamaBundle's headers, and checks every element (r, c)
+// against the [out, in] weight it came from. A transposed header indexes
+// a different element.
+func TestLlamaBundleProjectionOrientation(t *testing.T) {
+	// fill gives element (r, c) of an [out, in] matrix a value that is
+	// exact in bfloat16 and differs from (r', c') when r%8 != r'%8 or
+	// c%16 != c'%16.
+	fill := func(out, in int) []float32 {
+		w := make([]float32, out*in)
+		for r := range out {
+			for c := range in {
+				w[r*in+c] = float32(int(1)<<(r%8)) * (1 + float32(c%16)/16)
+			}
+		}
+		return w
+	}
+	tests := []struct {
+		name    string
+		headDim int
+	}{
+		{"qdim below hidden", 64},
+		{"qdim above hidden", 192},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := ModelConfig{ModelType: "llama", HiddenSize: 512, IntermediateSize: 512, NumHiddenLayers: 2,
+				NumAttentionHeads: 4, NumKeyValueHeads: 1, ExplicitHeadDim: tt.headDim, VocabSize: 256,
+				RmsNormEps: 1e-5, RopeTheta: 10000, MaxSeqLen: 64}
+			hidden, qDim := cfg.HiddenSize, cfg.NumAttentionHeads*cfg.HeadDim()
+			w := GenerateDeterministicWeights(&cfg)
+			for i := range w.Layers {
+				w.Layers[i].WQ = fill(qDim, hidden)
+				w.Layers[i].WO = fill(hidden, qDim)
+			}
+			path := filepath.Join(t.TempDir(), "orient.egbundle")
+			if _, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
+				Model: &cfg, Weights: w, LayerL: 0, LayerNext: 1, Buckets: []int{1},
+				Arch: "sm_121a", DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "orientation",
+			}, path); err != nil {
+				t.Fatalf("BuildAndExportLlamaBundle: %v", err)
+			}
+			man, _, err := LoadVerifiedLlamaBundle(path)
+			if err != nil {
+				t.Fatalf("LoadVerifiedLlamaBundle: %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for l := range w.Layers {
+				for _, p := range []struct {
+					name    string
+					src     []float32
+					out, in int
+				}{
+					{"q_proj", w.Layers[l].WQ, qDim, hidden},
+					{"o_proj", w.Layers[l].WO, hidden, qDim},
+				} {
+					name := fmt.Sprintf("model.layers.%d.self_attn.%s.weight", l, p.name)
+					h, ok := man.Weights[name]
+					if !ok {
+						t.Fatalf("%s: not in bundle", name)
+					}
+					if h.DType != "BF16" || len(h.Shape) != 2 || h.ByteLength != uint64(2*p.out*p.in) {
+						t.Fatalf("%s: header %s %v %d bytes, want BF16 2-D %d bytes", name, h.DType, h.Shape, h.ByteLength, 2*p.out*p.in)
+					}
+					raw := data[h.PageOffset : h.PageOffset+h.ByteLength]
+					bad := 0
+					for r := range h.Shape[0] {
+						for c := range h.Shape[1] {
+							got := cudadtype.BF16frombits(binary.LittleEndian.Uint16(raw[2*(r*h.Shape[1]+c):]))
+							if r >= p.out || c >= p.in || got != p.src[r*p.in+c] {
+								if bad == 0 {
+									t.Errorf("%s: header shape %v: element (%d, %d) = %v, want [out %d, in %d] element", name, h.Shape, r, c, got, p.out, p.in)
+								}
+								bad++
+							}
+						}
+					}
+					if bad > 0 {
+						t.Errorf("%s: %d of %d elements differ", name, bad, p.out*p.in)
+					}
 				}
 			}
 		})
