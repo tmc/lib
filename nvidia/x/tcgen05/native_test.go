@@ -538,7 +538,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	}
 	buildCtx, buildCancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer buildCancel()
-	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin)
+	buildCmd := exec.CommandContext(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-o", harnessBin})...)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
 	}
@@ -1214,7 +1214,7 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 
 	buildCtx, buildCancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer buildCancel()
-	if out, err := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-lcuda", "-o", harnessBin).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-lcuda", "-o", harnessBin})...).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc Wave 12/13 harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, err, out)
 	}
 
@@ -1285,6 +1285,48 @@ func inspectCubinWithNVDisasm(t *testing.T, cubinPath, target string) {
 		t.Fatalf("nvdisasm %s produced empty SASS output", cubinPath)
 	}
 	t.Logf("nvdisasm %s (%s): %d bytes of SASS verified", filepath.Base(cubinPath), target, len(sass))
+}
+
+// nvccArchFlags returns the nvcc flags that build host code and device
+// code for arch. For an architecture-specific target such as sm_100a,
+// -arch=sm_100a also embeds PTX for the generic compute_100, where
+// __CUDA_ARCH__ is still 1000 but the sm_100a-only instructions (tcgen05)
+// do not assemble, so code is generated for compute_100a alone.
+func nvccArchFlags(arch string) []string {
+	if v, ok := strings.CutPrefix(arch, "sm_"); ok && (strings.HasSuffix(v, "a") || strings.HasSuffix(v, "f")) {
+		return []string{"-gencode", "arch=compute_" + v + ",code=sm_" + v}
+	}
+	return []string{"-arch=" + arch}
+}
+
+// TestTCGen05DeviceHarnessBuilds builds the device qualification harness
+// for sm_100a and sm_103a, which needs nvcc but no GPU.
+func TestTCGen05DeviceHarnessBuilds(t *testing.T) {
+	nvcc, err := cudatool.LookTool("nvcc", "")
+	if err != nil {
+		t.Skipf("nvcc unavailable: %v", err)
+	}
+	sv4x := TCGen05ScaleVec4XGEMM{Name: "tcgen05_scale_vec_4x_sm103a", M: 128, N: 128, K: 128}
+	sv4xSrc, err := sv4x.CUDAFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cu := filepath.Join(dir, "harness.cu")
+	if err := os.WriteFile(cu, []byte(buildTCGen05DeviceHarness(t, sv4xSrc)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"sm_100a", "sm_103a"} {
+		t.Run(arch, func(t *testing.T) {
+			if !nvccSupportsTarget(t, nvcc, arch) {
+				t.Skipf("nvcc does not support %s", arch)
+			}
+			args := slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(arch), []string{cu, "-o", filepath.Join(dir, arch)})
+			if out, err := exec.CommandContext(t.Context(), nvcc, args...).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc %s: %v\n%.4000s", strings.Join(args, " "), err, out)
+			}
+		})
+	}
 }
 
 func detectDeviceArchFlag(t *testing.T, nvcc string) string {
