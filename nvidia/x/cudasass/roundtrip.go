@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // This file implements step 4 of lane 34: the feasibility gate for re-encoding.
@@ -736,7 +737,7 @@ type CubinImage struct {
 func OpenCubin(b []byte) (*CubinImage, error) {
 	data := make([]byte, len(b))
 	copy(data, b)
-	f, err := elf.NewFile(bytes.NewReader(data))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("parsing cubin: %w", err)
 	}

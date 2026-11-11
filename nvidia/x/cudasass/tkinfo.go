@@ -9,6 +9,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // Toolchain names a compiler that produced part of a CUDA ELF image, read from
@@ -53,22 +55,22 @@ const (
 // exists to detect. An image with no stamp yields no elements and no error:
 // not every ELF is a cubin, and not every cubin is stamped.
 //
-// It reads r with [debug/elf] alone: no CUDA driver is loaded and no external
-// tool is run. Both paths where the note has been observed are covered, a bare
+// It reads r with [debug/elf] alone, through [elfinspect.OpenCubin]: no CUDA
+// driver is loaded and no external tool is run. Both paths where the note has been observed are covered, a bare
 // cubin and a host object or executable that carries .note.nv.tkinfo sections
 // of its own. Cubins reachable only inside a compressed .nv_fatbin payload are
 // not decompressed and so are not reported.
 //
-// [debug/elf] accepts only e_version EV_CURRENT, which every cubin from CUDA
-// 13.0 on satisfies. A CUDA 12 cubin carries its own toolkit version there
-// instead, as documented on [checkCUBIN], and is reported by name rather than
-// left to [debug/elf] to reject as a mismatched version.
+// A CUDA 12 cubin carries its toolkit version in e_version, as documented on
+// [checkCUBIN], where [debug/elf] accepts only EV_CURRENT; the image is opened
+// with [elfinspect.OpenCubin], which reads it. Any other image with an
+// e_version but EV_CURRENT is reported by that field.
 func ReadToolchains(r io.ReaderAt) ([]Toolchain, error) {
-	if err := checkEVersion(r); err != nil {
-		return nil, err
-	}
-	f, err := elf.NewFile(r)
+	f, err := elfinspect.OpenCubin(r)
 	if err != nil {
+		if verr := checkEVersion(r); verr != nil {
+			return nil, verr
+		}
 		return nil, fmt.Errorf("cudasass: read elf: %w", err)
 	}
 	defer f.Close()
@@ -116,6 +118,7 @@ func ReadToolchains(r io.ReaderAt) ([]Toolchain, error) {
 // checkEVersion reports a little-endian ELF whose e_version is not EV_CURRENT,
 // which [elf.NewFile] rejects with a message naming neither the file nor the
 // toolkit that wrote it. Anything else is left for [elf.NewFile] to diagnose.
+// It is consulted only for an image [elfinspect.OpenCubin] could not open.
 func checkEVersion(r io.ReaderAt) error {
 	var hdr [24]byte
 	if _, err := r.ReadAt(hdr[:], 0); err != nil {
@@ -125,7 +128,7 @@ func checkEVersion(r io.ReaderAt) error {
 		return nil
 	}
 	if v := binary.LittleEndian.Uint32(hdr[20:24]); v != uint32(elf.EV_CURRENT) {
-		return fmt.Errorf("cudasass: read elf: e_version is %d, not EV_CURRENT; CUDA 12 nvcc writes its toolkit version there and debug/elf cannot read the image", v)
+		return fmt.Errorf("cudasass: read elf: e_version is %d, not EV_CURRENT, in a header that is not the legacy CUDA one (OS ABI 0x33, ABI 7) that carries a toolkit version there", v)
 	}
 	return nil
 }

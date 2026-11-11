@@ -2,10 +2,12 @@ package cudasass_test
 
 import (
 	"bytes"
+	"debug/elf"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -268,21 +270,35 @@ func TestReadToolchainsNotELF(t *testing.T) {
 	}
 }
 
-// TestReadToolchainsCUDA12 checks the diagnostic for a cubin whose e_version
-// is the producing toolkit version, which CUDA 12 nvcc writes and [debug/elf]
-// rejects. The fixture is the real image with that one header field edited; no
-// CUDA 12 cubin was available on this host to use directly.
+// TestReadToolchainsCUDA12 checks a cubin whose e_version is the producing
+// toolkit version, which CUDA 12 nvcc writes in its legacy header (OS ABI
+// 0x33, ABI 7) and [debug/elf] rejects. Such a header is read; the same
+// field in an ABI 8 header is reported by name. The images are the real
+// fixture with header fields edited; no CUDA 12 cubin is checked in.
 func TestReadToolchainsCUDA12(t *testing.T) {
 	b := readHexFixture(t, tkinfoFixture)
 	if b == nil {
 		t.Fatalf("missing %s", tkinfoFixture)
 	}
-	binary.LittleEndian.PutUint32(b[20:24], 126)
-	_, err := cudasass.ReadToolchains(bytes.NewReader(b))
-	if err == nil {
-		t.Fatal("ReadToolchains accepted an image debug/elf cannot read")
+	want, err := cudasass.ReadToolchains(bytes.NewReader(b))
+	if err != nil || len(want) == 0 {
+		t.Fatalf("unedited fixture: %v, %v", want, err)
 	}
-	for _, want := range []string{"e_version is 126", "CUDA 12"} {
+
+	legacy := bytes.Clone(b)
+	legacy[elf.EI_OSABI], legacy[elf.EI_ABIVERSION] = 0x33, 7
+	binary.LittleEndian.PutUint32(legacy[20:24], 126)
+	got, err := cudasass.ReadToolchains(bytes.NewReader(legacy))
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("legacy header, e_version 126: %v, %v; want %v", got, err, want)
+	}
+
+	binary.LittleEndian.PutUint32(b[20:24], 126)
+	_, err = cudasass.ReadToolchains(bytes.NewReader(b))
+	if err == nil {
+		t.Fatal("ReadToolchains accepted an ABI 8 header with e_version 126")
+	}
+	for _, want := range []string{"e_version is 126", "legacy CUDA"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error is %v, want it to mention %q", err, want)
 		}

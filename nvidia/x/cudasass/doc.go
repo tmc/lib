@@ -138,7 +138,7 @@
 //
 // e_version separates CUDA 12 from 13 and no more. The exact compiler is
 // stamped in the .note.nv.tkinfo ELF note ptxas writes into every cubin, which
-// [ReadToolchains] reads with [debug/elf] alone, loading no CUDA driver and
+// [ReadToolchains] reads with [elfinspect.OpenCubin], loading no CUDA driver and
 // running no external tool:
 //
 //	stamps, err := cudasass.ReadToolchains(bytes.NewReader(cubin))

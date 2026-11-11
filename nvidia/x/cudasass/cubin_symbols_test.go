@@ -273,3 +273,22 @@ func TestCubinSymbolsFileExtents(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenCubinLegacyHeader checks that OpenCubin reads a cubin whose
+// legacy header carries the toolkit version in e_version, as CUDA 12.9
+// nvcc writes, and digests the image as given.
+func TestOpenCubinLegacyHeader(t *testing.T) {
+	b := symbolImage(0x11, 2, 7)
+	b[elf.EI_OSABI], b[elf.EI_ABIVERSION] = 0x33, 7
+	binary.LittleEndian.PutUint32(b[20:], 129)
+	im, err := OpenCubin(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := im.Symbols("raw"); err != nil || len(rows) != 1 || rows[0].Value != 7 {
+		t.Errorf("Symbols = %v, %v", rows, err)
+	}
+	if im.SHA256() != sha256.Sum256(b) {
+		t.Error("digest is not of the image as given")
+	}
+}
