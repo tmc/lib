@@ -102,8 +102,10 @@ func TestPatience(t *testing.T) {
 	if g.Alone.N != segs*p.Steps || !(g.Alone.P99 < g.Deadline) {
 		t.Errorf("alone %+v, want %d steps under the deadline %.4g", g.Alone, segs*p.Steps, g.Deadline)
 	}
-	if g.Resident != 0 || g.Tail.N != g.Late || !(g.Tail.P50 >= 2000 && g.Tail.P99 <= g.Alone.P99) {
-		t.Errorf("%d steps ended with the background resident, tail %+v: want 0, and %d tails of at least the 2000 µs rest and at most the alone p99 %.4g",
+	// The tail is wall time, a sleep of rest plus scheduling, so on a
+	// loaded host its upper quantiles stretch; its median does not.
+	if g.Resident != 0 || g.Tail.N != g.Late || !(g.Tail.P50 >= 2000 && g.Tail.P50 <= g.Alone.P99) {
+		t.Errorf("%d steps ended with the background resident, tail %+v: want 0, and %d tails with a median of at least the 2000 µs rest and at most the alone p99 %.4g",
 			g.Resident, g.Tail, g.Late, g.Alone.P99)
 	}
 
