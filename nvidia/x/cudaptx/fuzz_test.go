@@ -202,7 +202,7 @@ func TestPTXMutantControls(t *testing.T) {
 func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 	seeded := cudatest.SortedPaths(cudatest.ReadSeeds(t, ptxSeeds...))
 	excluded := map[string]string{}
-	for _, f := range []string{"gen.sh", "README", "lexer.cu", "minimal.cu", "vector.cu"} {
+	for _, f := range []string{"gen.sh", "README", "lexer.cu", "minimal.cu", "vector.cu", "yield.cu"} {
 		excluded[filepath.Join("testdata", f)] = "the generator and CUDA sources of the .ptx fixtures, not PTX"
 	}
 	excluded[filepath.Join("testdata", "ptx95-examples.txt")] = "generated opcode oracle with section anchors, not a PTX module"

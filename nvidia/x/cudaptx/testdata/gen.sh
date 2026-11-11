@@ -25,5 +25,6 @@ cd "$BUILD"
 "$NVCC" -lineinfo -rdc=true -ptx -arch=sm_90 lexer.cu -o "$SRC/lexer.sm90.ptx"
 "$NVCC" -lineinfo -rdc=true -ptx -arch=sm_121a lexer.cu -o "$SRC/lexer.sm121a.ptx"
 "$NVCC" -lineinfo -ptx -arch=sm_90 vector.cu -o "$SRC/vector.sm90.ptx"
+"$NVCC" -O3 -ptx -arch=sm_121a yield.cu -o "$SRC/yield.sm121a.ptx"
 
 "$NVCC" --version | tail -2
