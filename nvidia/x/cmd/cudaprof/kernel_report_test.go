@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/cuptirange"
 	"github.com/tmc/lib/nvidia/x/cuptisass"
@@ -469,5 +472,117 @@ func TestKernelReportDiff(t *testing.T) {
 	}
 	if decodedDiff.CriticalPathDeltaNs != -12000 {
 		t.Fatalf("decodedDiff.CriticalPathDeltaNs = %d, want -12000", decodedDiff.CriticalPathDeltaNs)
+	}
+}
+
+// minimalKernelInput is the smallest input BuildKernelReport accepts: a
+// duration and one nonzero counter.
+func minimalKernelInput(name string) KernelReportInput {
+	return KernelReportInput{
+		KernelName: name,
+		DeviceName: "NVIDIA L4",
+		Arch:       "sm_89",
+		DurationNs: 10000,
+		Counters:   map[string]float64{"dram__bytes.sum": 1e6},
+	}
+}
+
+func TestKernelReportSourceAttributionDomains(t *testing.T) {
+	// Generated line 16 of this PTX is an instruction at foo.cu:99, and 16
+	// is also the SASS PC 0x10. The two numbers are in different domains.
+	ptx := strings.Repeat("// pad\n", 13) + ".file 1 \"foo.cu\"\n.loc 1 99 0\nadd.s32 %r1, %r2, %r3;\nmul.lo.s32 %r4, %r1, %r1;\n"
+	samples := func(pcs ...uint64) []cuptipcsampling.SASSMetric {
+		var out []cuptipcsampling.SASSMetric
+		for _, pc := range pcs {
+			out = append(out, cuptipcsampling.SASSMetric{PC: pc, TotalSamples: 10})
+		}
+		return out
+	}
+	tests := []struct {
+		name             string
+		pcs              []uint64
+		sourceLines      map[int]SourceLineRef
+		disasm           *cudasass.Function
+		wantAttributed   uint64
+		wantUnattributed uint64
+		wantSource       map[uint64]string // PC -> "file:line", "" when unattributed
+	}{
+		{
+			name:             "ptx line is not a pc",
+			pcs:              []uint64{0x10},
+			wantUnattributed: 10,
+			wantSource:       map[uint64]string{0x10: ""},
+		},
+		{
+			name: "ptx joined through disassembly",
+			pcs:  []uint64{0x20},
+			disasm: &cudasass.Function{Instructions: []cudasass.Instruction{
+				{Address: 0x20, Opcode: "IADD3", PTXLine: 17},
+			}},
+			wantAttributed: 10,
+			wantSource:     map[uint64]string{0x20: "foo.cu:99"},
+		},
+		{
+			name:             "unmapped pc is unattributed",
+			pcs:              []uint64{0x40, 0x50},
+			sourceLines:      map[int]SourceLineRef{0x50: {File: "bar.cu", Line: 7}},
+			wantAttributed:   10,
+			wantUnattributed: 10,
+			wantSource:       map[uint64]string{0x40: "", 0x50: "bar.cu:7"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			in.PCSamples = samples(tt.pcs...)
+			in.PTXSource = ptx
+			in.SourceLines = tt.sourceLines
+			in.Disassembly = tt.disasm
+			rep, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sa := rep.SourceAttribution
+			if sa.AttributedPCSamples != tt.wantAttributed || sa.UnattributedPCSamples != tt.wantUnattributed {
+				t.Errorf("attributed, unattributed = %d, %d; want %d, %d", sa.AttributedPCSamples, sa.UnattributedPCSamples, tt.wantAttributed, tt.wantUnattributed)
+			}
+			if sa.AttributedPCSamples+sa.UnattributedPCSamples != sa.TotalPCSamples {
+				t.Errorf("attributed %d + unattributed %d != total %d", sa.AttributedPCSamples, sa.UnattributedPCSamples, sa.TotalPCSamples)
+			}
+			wantPct := float64(tt.wantUnattributed) / float64(sa.TotalPCSamples) * 100
+			if math.Abs(sa.UnattributedSamplePct-wantPct) > 1e-9 {
+				t.Errorf("UnattributedSamplePct = %v, want %v", sa.UnattributedSamplePct, wantPct)
+			}
+			got := make(map[uint64]string)
+			for _, h := range sa.Hotspots {
+				src := ""
+				if h.File != "" || h.Line != 0 {
+					src = fmt.Sprintf("%s:%d", h.File, h.Line)
+				}
+				got[h.InstOffset] = src
+			}
+			if !maps.Equal(got, tt.wantSource) {
+				t.Errorf("hotspot sources = %v, want %v", got, tt.wantSource)
+			}
+			var text bytes.Buffer
+			if err := rep.WriteText(&text); err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantUnattributed > 0 && !strings.Contains(text.String(), "(unattributed)") {
+				t.Errorf("text report does not mark the unattributed row:\n%s", text.String())
+			}
+		})
+	}
+}
+
+func TestParseLineDirectivesLocDoesNotAdvance(t *testing.T) {
+	ptx := ".file 1 \"a.cu\"\n.loc 1 5 0\nadd.s32 %r1, %r2, %r3;\nmul.lo.s32 %r4, %r1, %r1;\n#line 20 \"b.cu\"\nld.global.u32 %r5, [%rd1];\nst.global.u32 [%rd1], %r5;\n"
+	got := ParseLineDirectives(ptx)
+	want := map[int]string{3: "a.cu:5", 4: "a.cu:5", 6: "b.cu:20", 7: "b.cu:21"}
+	for line, w := range want {
+		ref := got[line]
+		if s := fmt.Sprintf("%s:%d", ref.File, ref.Line); s != w {
+			t.Errorf("PTX line %d = %s, want %s", line, s, w)
+		}
 	}
 }

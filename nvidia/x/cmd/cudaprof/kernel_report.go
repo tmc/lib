@@ -57,9 +57,8 @@ var KernelReportMetricNames = []string{
 	"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct",
 }
 
-// SourceLineRef maps an instruction offset or generated line to a source
-// location (for example from a #line directive in PTX or CUDA source) and
-// optional PTX/SASS text.
+// SourceLineRef is a source location (for example from a #line or .loc
+// directive) with optional PTX line and instruction mnemonic.
 type SourceLineRef struct {
 	File     string `json:"file"`
 	Line     int    `json:"line"`
@@ -85,6 +84,10 @@ type OccupancyLaunchConfig struct {
 
 // KernelReportInput supplies the raw or pre-evaluated telemetry for a single
 // CUDA kernel execution to BuildKernelReport.
+//
+// SourceLines maps a SASS PC offset to its source location. The line
+// directives in PTXSource are keyed by PTX line, not PC, so they attribute
+// a PC only through the PTX line Disassembly records for it.
 type KernelReportInput struct {
 	KernelName       string                             `json:"kernel_name"`
 	DeviceName       string                             `json:"device_name"`
@@ -203,9 +206,13 @@ type SourceHotspotLine struct {
 }
 
 // SourceAttributionSection is Section 5 of KernelProfileReport.
+// A PC no line table maps is unattributed: its hotspot row has an empty
+// File and zero Line, and its samples count in UnattributedPCSamples.
 type SourceAttributionSection struct {
 	TotalPCSamples            uint64              `json:"total_pc_samples"`
 	AttributedPCSamples       uint64              `json:"attributed_pc_samples"`
+	UnattributedPCSamples     uint64              `json:"unattributed_pc_samples"`
+	UnattributedSamplePct     float64             `json:"unattributed_sample_pct"`
 	TotalSASSInstructions     int                 `json:"total_sass_instructions"`
 	TotalExecutedInstructions uint64              `json:"total_executed_instructions"`
 	Hotspots                  []SourceHotspotLine `json:"hotspots"`
@@ -491,15 +498,11 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 	stallSection := buildWarpStallSection(in.PCSamples, instExec)
 
 	// Section 5: Source / PTX / SASS Line Attribution.
-	sourceLines := cloneSourceLines(in.SourceLines)
+	var ptxLines map[int]SourceLineRef
 	if in.PTXSource != "" {
-		for k, v := range ParseLineDirectives(in.PTXSource) {
-			if _, exists := sourceLines[k]; !exists {
-				sourceLines[k] = v
-			}
-		}
+		ptxLines = ParseLineDirectives(in.PTXSource)
 	}
-	srcSection := buildSourceAttributionSection(in.KernelName, in.PCSamples, in.SASSRecords, in.Disassembly, sourceLines)
+	srcSection := buildSourceAttributionSection(in.PCSamples, in.SASSRecords, in.Disassembly, in.SourceLines, ptxLines)
 
 	// Section 6: Beyond ncu — In-Kernel IKET Stages.
 	iketSection, err := buildIKETStageSection(in.IKETTrace, in.IKETDAG, in.IKETStageWork, model)
@@ -854,11 +857,14 @@ func buildWarpStallSection(samples []cuptipcsampling.SASSMetric, executedInst fl
 
 // ParseLineDirectives parses #line directives and .loc directives in CUDA C++
 // or PTX text into a 1-based generated line -> SourceLineRef table.
+// A #line directive numbers the lines after it consecutively; a .loc
+// directive gives every instruction up to the next directive its line.
 func ParseLineDirectives(src string) map[int]SourceLineRef {
 	out := make(map[int]SourceLineRef)
 	files := make(map[int]string)
 	curFile := ""
 	curLine := 0
+	fromLoc := false
 
 	lines := strings.Split(src, "\n")
 	for idx, raw := range lines {
@@ -870,6 +876,7 @@ func ParseLineDirectives(src string) map[int]SourceLineRef {
 				if n, err := strconv.Atoi(fields[1]); err == nil && n > 0 {
 					curLine = n
 					curFile = strings.Trim(fields[2], "\"")
+					fromLoc = false
 					continue
 				}
 			}
@@ -893,6 +900,7 @@ func ParseLineDirectives(src string) map[int]SourceLineRef {
 						curFile = f
 					}
 					curLine = lineNo
+					fromLoc = true
 				}
 			}
 			continue
@@ -908,26 +916,24 @@ func ParseLineDirectives(src string) map[int]SourceLineRef {
 				PTXLine:  genLine,
 				Mnemonic: mnemonic,
 			}
-			curLine++
+			if !fromLoc {
+				curLine++
+			}
 		}
 	}
 	return out
 }
 
-func cloneSourceLines(in map[int]SourceLineRef) map[int]SourceLineRef {
-	out := make(map[int]SourceLineRef, len(in))
-	for k, v := range in {
-		out[k] = v
-	}
-	return out
-}
-
+// buildSourceAttributionSection attributes PC samples and SASS records to
+// source lines. sourceLines is keyed by SASS PC offset and ptxLines by PTX
+// line; a PC reaches ptxLines only through the PTX line disasm records for
+// it. A PC that resolves to no file and line is unattributed.
 func buildSourceAttributionSection(
-	kernelName string,
 	samples []cuptipcsampling.SASSMetric,
 	sassRecords []cuptisass.Record,
 	disasm *cudasass.Function,
 	sourceLines map[int]SourceLineRef,
+	ptxLines map[int]SourceLineRef,
 ) SourceAttributionSection {
 	type lineAgg struct {
 		file            string
@@ -950,38 +956,43 @@ func buildSourceAttributionSection(
 		off  uint64
 	}
 
-	resolveOffset := func(offset uint64) SourceLineRef {
-		if ref, ok := sourceLines[int(offset)]; ok {
-			return ref
+	attributed := func(ref SourceLineRef) bool { return ref.File != "" && ref.Line > 0 }
+	resolveOffset := func(offset uint64) (SourceLineRef, bool) {
+		if ref, ok := sourceLines[int(offset)]; ok && attributed(ref) {
+			return ref, true
 		}
-		if disasm != nil {
-			for _, inst := range disasm.Instructions {
-				if inst.Address == offset {
-					file := inst.SourceFile
-					if file == "" {
-						file = kernelName + ".cu"
-					}
-					return SourceLineRef{
-						File:     file,
-						Line:     inst.SourceLine,
-						PTXLine:  inst.PTXLine,
-						Mnemonic: inst.Opcode,
-					}
+		if disasm == nil {
+			return SourceLineRef{}, false
+		}
+		for _, inst := range disasm.Instructions {
+			if inst.Address != offset {
+				continue
+			}
+			ref := SourceLineRef{
+				File:     inst.SourceFile,
+				Line:     inst.SourceLine,
+				PTXLine:  inst.PTXLine,
+				Mnemonic: inst.Opcode,
+			}
+			if !attributed(ref) && inst.PTXLine > 0 {
+				if p, ok := ptxLines[inst.PTXLine]; ok {
+					ref.File, ref.Line = p.File, p.Line
 				}
 			}
+			if !attributed(ref) {
+				return SourceLineRef{PTXLine: ref.PTXLine, Mnemonic: ref.Mnemonic}, false
+			}
+			return ref, true
 		}
-		return SourceLineRef{
-			File: kernelName + ".cu",
-			Line: int(offset/16) + 1,
-		}
+		return SourceLineRef{}, false
 	}
 
 	aggs := make(map[lineKey]*lineAgg)
-	getAgg := func(offset uint64) *lineAgg {
-		ref := resolveOffset(offset)
+	getAgg := func(offset uint64) (*lineAgg, bool) {
+		ref, mapped := resolveOffset(offset)
 		key := lineKey{file: ref.File, line: ref.Line}
-		if ref.Line == 0 {
-			key.off = offset
+		if !mapped {
+			key = lineKey{off: offset}
 		}
 		a, ok := aggs[key]
 		if !ok {
@@ -1005,18 +1016,22 @@ func buildSourceAttributionSection(
 		if a.ptxLine == 0 && ref.PTXLine > 0 {
 			a.ptxLine = ref.PTXLine
 		}
-		return a
+		return a, mapped
 	}
 
-	var totalPCSamples uint64
-	var attributedPCSamples uint64
+	var totalPCSamples, attributedPCSamples, unattributedPCSamples uint64
 	for _, sm := range samples {
 		count := sampleTotalFor(sm)
 		if count == 0 {
 			continue
 		}
 		totalPCSamples += count
-		a := getAgg(sm.PC)
+		a, ok := getAgg(sm.PC)
+		if ok {
+			attributedPCSamples += count
+		} else {
+			unattributedPCSamples += count
+		}
 		a.pcSamples += count
 		a.sassInstOffsets[sm.PC] = struct{}{}
 		for _, st := range sm.Stalls {
@@ -1032,7 +1047,6 @@ func buildSourceAttributionSection(
 				a.stallCounts[norm] += st.Samples
 			}
 		}
-		attributedPCSamples += count
 	}
 
 	totalSASSInst := 0
@@ -1041,7 +1055,7 @@ func buildSourceAttributionSection(
 		totalSASSInst++
 		execInst, activeThreads, predOff, sectors := unpackSASSRecordValues(rec.Values)
 		totalExecInst += execInst
-		a := getAgg(uint64(rec.PCOffset))
+		a, _ := getAgg(uint64(rec.PCOffset))
 		a.sassInstOffsets[uint64(rec.PCOffset)] = struct{}{}
 		a.execInst += execInst
 		a.activeThreads += activeThreads
@@ -1099,9 +1113,15 @@ func buildSourceAttributionSection(
 		}
 	}
 
+	unattributedPct := 0.0
+	if totalPCSamples > 0 {
+		unattributedPct = float64(unattributedPCSamples) / float64(totalPCSamples) * 100.0
+	}
 	return SourceAttributionSection{
 		TotalPCSamples:            totalPCSamples,
 		AttributedPCSamples:       attributedPCSamples,
+		UnattributedPCSamples:     unattributedPCSamples,
+		UnattributedSamplePct:     unattributedPct,
 		TotalSASSInstructions:     totalSASSInst,
 		TotalExecutedInstructions: totalExecInst,
 		Hotspots:                  hotspots,
@@ -1389,14 +1409,19 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintln(tw)
 
 	fmt.Fprintf(tw, "== 5. Source / PTX / SASS Line Attribution ==\n")
-	fmt.Fprintf(tw, "Attributed Samples:\t%d / %d (SASS instructions=%d, executed=%d)\n",
+	fmt.Fprintf(tw, "Attributed Samples:\t%d / %d (unattributed=%d, %.2f%%; SASS instructions=%d, executed=%d)\n",
 		r.SourceAttribution.AttributedPCSamples, r.SourceAttribution.TotalPCSamples,
+		r.SourceAttribution.UnattributedPCSamples, r.SourceAttribution.UnattributedSamplePct,
 		r.SourceAttribution.TotalSASSInstructions, r.SourceAttribution.TotalExecutedInstructions)
 	if len(r.SourceAttribution.Hotspots) > 0 {
 		fmt.Fprintf(tw, "SOURCE\tPTX\tPC\tSAMPLES\t%%SAMPLES\tSASS_INST\tEXEC_INST\tDOMINANT_STALL\n")
 		for _, h := range r.SourceAttribution.Hotspots {
-			fmt.Fprintf(tw, "%s:%d\t%d\t0x%x\t%d\t%.2f%%\t%d\t%d\t%s\n",
-				h.File, h.Line, h.PTXLine, h.InstOffset, h.PCSamples, h.SamplePct,
+			src := "(unattributed)"
+			if h.File != "" && h.Line > 0 {
+				src = fmt.Sprintf("%s:%d", h.File, h.Line)
+			}
+			fmt.Fprintf(tw, "%s\t%d\t0x%x\t%d\t%.2f%%\t%d\t%d\t%s\n",
+				src, h.PTXLine, h.InstOffset, h.PCSamples, h.SamplePct,
 				h.SASSInstCount, h.ExecutedInstructions, h.DominantStall)
 		}
 	}
