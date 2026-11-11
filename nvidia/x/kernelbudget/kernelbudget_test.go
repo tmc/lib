@@ -122,7 +122,10 @@ func mergeExceptions(ms ...map[string]exception) map[string]exception {
 
 // A kernel is one entry function of a unit and how the tree launches it.
 type kernel struct {
-	entry string // name as ptxas reports it: the extern "C" name, or mangled
+	// entry is the name as ptxas reports it: the extern "C" name, or the
+	// mangled one. It matches by entryKey, so nvcc's and NVRTC's manglings
+	// of a 64-bit integer parameter name the same row.
+	entry string
 
 	// block is the threads per block the launcher uses, or the largest
 	// it uses; zero means the launcher takes it from its caller.
@@ -455,7 +458,7 @@ func TestKernelBudgets(t *testing.T) {
 
 // checkUnit checks unit u on arch against its record, and returns the
 // refusals the unit's exceptions and findings expect.
-func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string {
+func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string {
 	t.Helper()
 	src, err := u.source()
 	if err != nil {
@@ -489,12 +492,30 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 		t.Fatal("Check parsed no report")
 	}
 
+	// Kernel rows, exceptions, findings and the census's dynamic shared
+	// memory are keyed by entryKey, so a row matches the function whichever
+	// compiler mangled its name.
 	rows := make(map[string]kernel)
 	for _, k := range u.kernels {
-		if _, ok := rows[k.entry]; ok {
+		key := entryKey(k.entry)
+		if _, ok := rows[key]; ok {
 			t.Errorf("kernel %s listed twice", k.entry)
 		}
-		rows[k.entry] = k
+		rows[key] = k
+	}
+	exceptions := make(map[string]exception)
+	for key, e := range u.exceptions {
+		a, fn, _ := strings.Cut(key, " ")
+		exceptions[a+" "+entryKey(fn)] = e
+	}
+	findings := make(map[string]string)
+	for key, why := range u.findings {
+		a, fn, _ := strings.Cut(key, " ")
+		findings[a+" "+entryKey(fn)] = why
+	}
+	smem := make(map[string]int)
+	for fn, n := range r.Smem {
+		smem[entryKey(fn)] = n
 	}
 	// problems are the refusals of each function, which an exception
 	// or a finding may expect.
@@ -507,24 +528,28 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 	compiled := make(map[string]bool)
 	frames := make(map[string]*ptxasinfo.Function)
 	for _, f := range rep.PTXAS.Functions() {
-		frames[f.Name] = f
+		key := entryKey(f.Name)
+		if g := frames[key]; g != nil {
+			t.Errorf("%s and %s: two functions with one name key %s", g.Name, f.Name, key)
+		}
+		frames[key] = f
 		b := cudacompilecheck.BudgetOf(f)
-		e := u.exceptions[arch+" "+f.Name]
+		e := exceptions[arch+" "+key]
 		b.StackFrame, b.SpillStores, b.SpillLoads = e.frame, e.stores, e.loads
 		tu.Budgets[f.Name] = b
 		if !f.Entry {
 			continue
 		}
-		compiled[f.Name] = true
-		k, ok := rows[f.Name]
+		compiled[key] = true
+		k, ok := rows[key]
 		if !ok {
 			t.Errorf("%s: entry function with no kernel row", f.Name)
 			continue
 		}
 		b.DynamicSharedMem = k.smem
 		tu.Budgets[f.Name] = b
-		if r.Smem[f.Name] != k.smem {
-			t.Errorf("%s: launcher requests %d bytes dynamic smem, census %d; %s", f.Name, k.smem, r.Smem[f.Name], rerecord)
+		if smem[key] != k.smem {
+			t.Errorf("%s: launcher requests %d bytes dynamic smem, census %d; %s", f.Name, k.smem, smem[key], rerecord)
 		}
 		if k.launcher == "" {
 			t.Errorf("%s: no launcher", f.Name)
@@ -546,7 +571,7 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 			continue
 		}
 		e := u.exceptions[key]
-		f := frames[fn]
+		f := frames[entryKey(fn)]
 		switch {
 		case f == nil:
 			t.Errorf("exception %q: no function %s; remove the entry", key, fn)
@@ -560,9 +585,9 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 				u.name, arch, fn, e.frame, e.stores, e.loads, e.why))
 		}
 	}
-	for _, e := range sortedKeys(rows) {
-		if !compiled[e] {
-			t.Errorf("%s: kernel row names no compiled entry function", e)
+	for _, key := range sortedKeys(rows) {
+		if !compiled[key] {
+			t.Errorf("%s: kernel row names no compiled entry function", rows[key].entry)
 		}
 	}
 
@@ -579,7 +604,7 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 	}
 	for _, fn := range sortedKeys(problems) {
 		for _, e := range problems[fn] {
-			why, ok := u.findings[arch+" "+fn]
+			why, ok := findings[arch+" "+entryKey(fn)]
 			if !ok || stackOrSpillRE.MatchString(e) {
 				t.Error(e)
 				continue
@@ -587,9 +612,13 @@ func checkUnit(t *testing.T, h *header, r *record, u unit, arch string) []string
 			refused = append(refused, fmt.Sprintf("%s/%s: %s (%s)", u.name, arch, e, why))
 		}
 	}
+	byKey := make(map[string][]string)
+	for fn, ps := range problems {
+		byKey[entryKey(fn)] = append(byKey[entryKey(fn)], ps...)
+	}
 	for _, key := range sortedKeys(u.findings) {
 		a, fn, _ := strings.Cut(key, " ")
-		if a == arch && !slices.ContainsFunc(problems[fn], func(e string) bool { return !stackOrSpillRE.MatchString(e) }) {
+		if a == arch && !slices.ContainsFunc(byKey[entryKey(fn)], func(e string) bool { return !stackOrSpillRE.MatchString(e) }) {
 			t.Errorf("finding %q: %s is no longer refused for it; remove the entry", key, fn)
 		}
 	}
