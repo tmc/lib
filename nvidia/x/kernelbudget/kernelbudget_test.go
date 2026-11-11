@@ -545,6 +545,7 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 		t.Fatalf("source: %v", err)
 	}
 	externShared := externSharedRE.MatchString(all)
+	bounds := launchBounds(all)
 	tu.Budgets = make(map[string]cudacompilecheck.Budget)
 	compiled := make(map[string]bool)
 	frames := make(map[string]*ptxasinfo.Function)
@@ -583,6 +584,9 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 		}
 		if err := fitsBlock(f.Registers, k.block); err != nil {
 			refuse(f.Name, "%v", err)
+		}
+		if n, ok := bounds[baseName(f.Name)]; ok && k.block > n {
+			refuse(f.Name, "block of %d threads, above its __launch_bounds__(%d)", k.block, n)
 		}
 	}
 	var refused []string
