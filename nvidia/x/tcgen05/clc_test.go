@@ -96,6 +96,21 @@ func TestCLCPersistentTileGEMMEmulation(t *testing.T) {
 				Out:        cudadtype.F32,
 			},
 		},
+		{
+			name: "e4m3_f32_16tiles",
+			m:    64,
+			g: CLCPersistentTileGEMM{
+				Name:       "clc_e4m3_f32",
+				N:          64,
+				K:          64,
+				BM:         16,
+				BN:         16,
+				BK:         32,
+				ActiveCTAs: 4,
+				Weight:     WeightE4M3,
+				Out:        cudadtype.F32,
+			},
+		},
 	}
 
 	for _, tt := range tests {
