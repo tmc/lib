@@ -25,8 +25,16 @@
 // step reads, and Run refuses, with [ErrL2Resident], a foreground whose
 // weights are not at least [Plan.L2Multiple] times the GPU's L2.
 //
-// All times are in one caller-chosen unit; the package never converts
-// units, and never reads a clock itself.
+// [Run] takes all times in one caller-chosen unit; it never converts units
+// and never reads a clock itself.
+//
+// For a device run, [DecodeForeground] runs a [Decoder], such as
+// cudalayer's decode megakernel runner, one token per step at a fixed
+// position, and [TileBackground] runs cudamega's background tile through a
+// [TileDevice]; both time with the host clock in microseconds. On linux,
+// [OpenTile] loads the tile in one partition of a cudagreen.Partitions and
+// returns a [GreenTile], a TileDevice whose yield is a stream memory write.
+// The tile does not yet check from the device that its partition held.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia.
