@@ -1,7 +1,6 @@
 package frontend
 
 import (
-	"errors"
 	"fmt"
 	"math"
 
@@ -98,6 +97,7 @@ func (p Interleave) Source(i int) int {
 // "rope_sin_q", "rope_cos_k" and "rope_sin_k" from [RoPETables]. For a
 // layer with routed experts, the mlp stage splits around an "experts" hole.
 // Every branch follows the facts; nothing depends on a model's name.
+// ImportLayer refuses a record with a fact it would drop; see layerCaps.
 func ImportLayer(m *modelfacts.Model, i, tokens int) (Layer, error) {
 	if err := m.Validate(); err != nil {
 		return Layer{}, fmt.Errorf("import layer: %w", err)
@@ -108,10 +108,10 @@ func ImportLayer(m *modelfacts.Model, i, tokens int) (Layer, error) {
 	if tokens <= 0 {
 		return Layer{}, fmt.Errorf("import layer: %d tokens", tokens)
 	}
-	f := &m.Layers[i]
-	if f.Attention.OutputGate {
-		return Layer{}, errors.New("import layer: attention output gate is not lowered")
+	if err := layerCaps.Check(m); err != nil {
+		return Layer{}, err
 	}
+	f := &m.Layers[i]
 	b := &layerBuilder{facts: f, hidden: m.Hidden, tokens: tokens, out: Layer{WeightMap: make(map[string][]int)}}
 	steps := []func() error{b.attnNorm, b.query, b.key, b.value, b.attention, b.attnOut}
 	if f.MLP.Experts != nil {
@@ -124,6 +124,88 @@ func ImportLayer(m *modelfacts.Model, i, tokens int) (Layer, error) {
 		}
 	}
 	return b.out, nil
+}
+
+// layerCaps records what [ImportLayer] does with each fact. The holes
+// carry the attention and experts facts to the kernels that fill them,
+// and [RoPETables], not the stages, reads the RoPE frequencies.
+var layerCaps = &modelfacts.Caps{
+	Name: "import layer",
+	Fields: map[string]modelfacts.Cap{
+		"hidden": modelfacts.Lower(),
+		"vocab":  modelfacts.Ignore("a layer has no embedding or output head"),
+		// The stages declare BF16 weights, and the attention hole does
+		// not say how its cache is stored.
+		"weights":  modelfacts.Only("bf16"),
+		"kv_cache": modelfacts.Only("bf16"),
+
+		"layers.heads":    modelfacts.Lower(),
+		"layers.kv_heads": modelfacts.Lower(),
+		"layers.head_dim": modelfacts.Lower(),
+
+		"layers.attn_norm.weight":      modelfacts.Lower(),
+		"layers.attn_norm.eps":         modelfacts.Lower(),
+		"layers.attn_norm.offset":      modelfacts.Lower(),
+		"layers.post_attn_norm":        modelfacts.Lower(),
+		"layers.post_attn_norm.weight": modelfacts.Lower(),
+		"layers.post_attn_norm.eps":    modelfacts.Lower(),
+		"layers.post_attn_norm.offset": modelfacts.Lower(),
+		"layers.mlp_norm.weight":       modelfacts.Lower(),
+		"layers.mlp_norm.eps":          modelfacts.Lower(),
+		"layers.mlp_norm.offset":       modelfacts.Lower(),
+		"layers.post_mlp_norm":         modelfacts.Lower(),
+		"layers.post_mlp_norm.weight":  modelfacts.Lower(),
+		"layers.post_mlp_norm.eps":     modelfacts.Lower(),
+		"layers.post_mlp_norm.offset":  modelfacts.Lower(),
+		"layers.qk_norm":               modelfacts.Lower(),
+		"layers.qk_norm.q.weight":      modelfacts.Lower(),
+		"layers.qk_norm.q.eps":         modelfacts.Lower(),
+		"layers.qk_norm.q.offset":      modelfacts.Lower(),
+		"layers.qk_norm.k.weight":      modelfacts.Lower(),
+		"layers.qk_norm.k.eps":         modelfacts.Lower(),
+		"layers.qk_norm.k.offset":      modelfacts.Lower(),
+
+		"layers.q.weight": modelfacts.Lower(),
+		"layers.q.bias":   modelfacts.Lower(),
+		"layers.k.weight": modelfacts.Lower(),
+		"layers.k.bias":   modelfacts.Lower(),
+		"layers.v.weight": modelfacts.Lower(),
+		"layers.v.bias":   modelfacts.Lower(),
+		"layers.o.weight": modelfacts.Lower(),
+		"layers.o.bias":   modelfacts.Lower(),
+
+		"layers.rope.theta":       modelfacts.Ignore("RoPETables reads it; the stages take the tables as inputs"),
+		"layers.rope.rotary_dim":  modelfacts.Lower(),
+		"layers.rope.interleaved": modelfacts.Lower(),
+		"layers.rope.scaling":     modelfacts.Ignore("RoPETables reads it; the stages take the tables as inputs"),
+
+		"layers.attention.scale":          modelfacts.Lower(),
+		"layers.attention.sliding_window": modelfacts.Lower(),
+		// No stage computes the gate, and the hole's output is the
+		// attention core alone.
+		"layers.attention.output_gate": modelfacts.Only(false),
+		"layers.attention.softcap":     modelfacts.Lower(),
+		"layers.attention.sinks":       modelfacts.Lower(),
+
+		"layers.residual":                   modelfacts.Lower(),
+		"layers.mlp.activation":             modelfacts.Lower(),
+		"layers.mlp.intermediate":           modelfacts.Lower(),
+		"layers.mlp.gate.weight":            modelfacts.Lower(),
+		"layers.mlp.gate.bias":              modelfacts.Lower(),
+		"layers.mlp.up.weight":              modelfacts.Lower(),
+		"layers.mlp.up.bias":                modelfacts.Lower(),
+		"layers.mlp.down.weight":            modelfacts.Lower(),
+		"layers.mlp.down.bias":              modelfacts.Lower(),
+		"layers.mlp.experts":                modelfacts.Lower(),
+		"layers.mlp.experts.count":          modelfacts.Lower(),
+		"layers.mlp.experts.top_k":          modelfacts.Lower(),
+		"layers.mlp.experts.intermediate":   modelfacts.Lower(),
+		"layers.mlp.experts.router":         modelfacts.Lower(),
+		"layers.mlp.experts.score":          modelfacts.Lower(),
+		"layers.mlp.experts.selection_bias": modelfacts.Lower(),
+		"layers.mlp.experts.normalize":      modelfacts.Lower(),
+		"layers.mlp.experts.scale":          modelfacts.Lower(),
+	},
 }
 
 type layerBuilder struct {
@@ -296,6 +378,9 @@ func (b *layerBuilder) attention() error {
 		Shape:     []int{b.tokens, f.Heads * f.HeadDim},
 		Attention: &AttentionHole{Heads: f.Heads, KVHeads: f.KVHeads, HeadDim: f.HeadDim, Attention: f.Attention},
 	})
+	if f.Attention.Sinks != "" {
+		b.out.WeightMap[f.Attention.Sinks] = []int{f.Heads}
+	}
 	b.out.Unlowered = append(b.out.Unlowered, "attention")
 	return nil
 }

@@ -117,7 +117,7 @@ func TestImportLayerRejects(t *testing.T) {
 		t.Error("ImportLayer accepted 0 tokens")
 	}
 	m.Layers[0].Attention.OutputGate = true
-	if _, err := ImportLayer(m, 0, 1); err == nil || !strings.Contains(err.Error(), "output gate") {
+	if _, err := ImportLayer(m, 0, 1); err == nil || !strings.Contains(err.Error(), "layers.attention.output_gate") {
 		t.Errorf("ImportLayer with an output gate = %v, want a refusal", err)
 	}
 	m = readFacts(t, "llama-mlp-256")
