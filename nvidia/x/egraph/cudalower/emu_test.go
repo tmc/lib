@@ -1198,28 +1198,22 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
     mine[6] = sfa;
     mine[7] = sfb;
     w->sync(0xffffffffu, eg_emu_lane);
-    auto A = [&](int row, int k) {
-        const int lane = (row % 8) * 4 + (k % 32) / 8;
-        const int reg = (row / 8) + 2 * (k / 32);
-        const float code = eg_emu_e2m1((w->regs[lane][reg] >> (4 * (k % 8))) & 0xfu);
-        const int slane = (row % 8) * 4 + (row / 8);
-        const float sf = eg_emu_e4m3((w->regs[slane][6] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
-    auto B = [&](int k, int col) {
-        const int lane = col * 4 + (k % 32) / 8;
-        const float code = eg_emu_e2m1((w->regs[lane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
-        const int slane = col * 4;
-        const float sf = eg_emu_e4m3((w->regs[slane][7] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
     const int g = eg_emu_lane / 4, t = eg_emu_lane % 4;
     float out[4];
     for (int i = 0; i < 4; ++i) {
         const int row = g + 8 * (i / 2), col = 2 * t + (i & 1);
-        float acc = d[i];
-        for (int k = 0; k < 64; ++k) acc += A(row, k) * B(k, col);
-        out[i] = acc;
+        float av[64], bv[64], sav[4], sbv[4];
+        for (int k = 0; k < 64; ++k) {
+            const int alane = (row % 8) * 4 + (k % 32) / 8, areg = (row / 8) + 2 * (k / 32);
+            av[k] = eg_emu_e2m1((w->regs[alane][areg] >> (4 * (k % 8))) & 0xfu);
+            const int blane = col * 4 + (k % 32) / 8;
+            bv[k] = eg_emu_e2m1((w->regs[blane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
+        }
+        for (int blk = 0; blk < 4; ++blk) {
+            sav[blk] = eg_emu_e4m3((w->regs[(row % 8) * 4 + (row / 8)][6] >> (8 * blk)) & 0xffu);
+            sbv[blk] = eg_emu_e4m3((w->regs[col * 4][7] >> (8 * blk)) & 0xffu);
+        }
+        out[i] = eg_emu_nvfp4_accumulate(d[i], av, bv, sav, sbv);
     }
     w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];
@@ -1234,28 +1228,22 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
     mine[6] = sfa;
     mine[7] = sfb;
     w->sync(0xffffffffu, eg_emu_lane);
-    auto A = [&](int row, int k) {
-        const int lane = (row % 8) * 4 + (k % 32) / 8;
-        const int reg = (row / 8) + 2 * (k / 32);
-        const float code = eg_emu_e2m1((w->regs[slot][lane][reg] >> (4 * (k % 8))) & 0xfu);
-        const int slane = (row % 8) * 4 + (row / 8);
-        const float sf = eg_emu_e4m3((w->regs[slot][slane][6] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
-    auto B = [&](int k, int col) {
-        const int lane = col * 4 + (k % 32) / 8;
-        const float code = eg_emu_e2m1((w->regs[slot][lane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
-        const int slane = col * 4;
-        const float sf = eg_emu_e4m3((w->regs[slot][slane][7] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
     const int g = eg_emu_lane / 4, t = eg_emu_lane % 4;
     float out[4];
     for (int i = 0; i < 4; ++i) {
         const int row = g + 8 * (i / 2), col = 2 * t + (i & 1);
-        float acc = d[i];
-        for (int k = 0; k < 64; ++k) acc += A(row, k) * B(k, col);
-        out[i] = acc;
+        float av[64], bv[64], sav[4], sbv[4];
+        for (int k = 0; k < 64; ++k) {
+            const int alane = (row % 8) * 4 + (k % 32) / 8, areg = (row / 8) + 2 * (k / 32);
+            av[k] = eg_emu_e2m1((w->regs[slot][alane][areg] >> (4 * (k % 8))) & 0xfu);
+            const int blane = col * 4 + (k % 32) / 8;
+            bv[k] = eg_emu_e2m1((w->regs[slot][blane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
+        }
+        for (int blk = 0; blk < 4; ++blk) {
+            sav[blk] = eg_emu_e4m3((w->regs[slot][(row % 8) * 4 + (row / 8)][6] >> (8 * blk)) & 0xffu);
+            sbv[blk] = eg_emu_e4m3((w->regs[slot][col * 4][7] >> (8 * blk)) & 0xffu);
+        }
+        out[i] = eg_emu_nvfp4_accumulate(d[i], av, bv, sav, sbv);
     }
     if (!w->fiber_mode || w->active_mask != 0xffffffffu) w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];

@@ -56,6 +56,7 @@
 #include <atomic>
 #include <barrier>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -1575,6 +1576,33 @@ inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_
     for (int i = 0; i < 4; ++i) d[i] = out[i];
 }
 
+// eg_emu_nvfp4_accumulate is one output element of the NVFP4 MMA below as
+// sm_121a computes it, the same model as mxfp4.NVFP4MMAAccumulate
+// (raw39-rz-c+4): c plus the 64 products a[k]*b[k]*sfa[k/16]*sfb[k/16].
+// Each product is anchored at its unnormalised exponent
+// ilogb(a)+ilogb(b)+ilogb(sfa)+ilogb(sfb) and c at ilogb(c)+4; bits more
+// than 39 places below the largest anchor are dropped toward zero, the
+// rest is summed exactly in double, and the sum is truncated to float.
+inline float eg_emu_nvfp4_accumulate(float c, const float a[64], const float b[64], const float sfa[4], const float sfb[4]) {
+    int anchor = INT_MIN;
+    if (c != 0.0f) anchor = std::ilogb((double)c) + 4;
+    double prod[64];
+    for (int k = 0; k < 64; ++k) {
+        const double sa = sfa[k / 16], sb = sfb[k / 16];
+        prod[k] = (double)a[k] * (double)b[k] * sa * sb;  // exact
+        if (prod[k] == 0.0) continue;
+        const int e = std::ilogb((double)a[k]) + std::ilogb((double)b[k]) + std::ilogb(sa) + std::ilogb(sb);
+        if (e > anchor) anchor = e;
+    }
+    if (anchor == INT_MIN) return c;
+    const double unit = std::ldexp(1.0, anchor - 39);
+    double s = std::trunc((double)c / unit) * unit;
+    for (int k = 0; k < 64; ++k) s += std::trunc(prod[k] / unit) * unit;  // exact: under 2^(anchor+11)
+    float f = (float)s;
+    if (std::fabs((double)f) > std::fabs(s)) f = std::nextafterf(f, 0.0f);
+    return f;
+}
+
 // mma.sync.aligned.m16n8k64.row.col.kind::mxf4nvf4.block_scale.scale_vec::4X.f32.e2m1.e2m1.f32.ue4m3
 // (sm_100a / sm_120a / sm_121a Blackwell block-scaled NVFP4 MMA):
 // g = lane/4, t = lane%4; each 32-bit register holds 8 E2M1 nibbles (k ascending from low nibble):
@@ -1583,7 +1611,8 @@ inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_
 //   b0: col g,   k = 8t..8t+7;      b1: col g,   k = 8t+32..8t+39.
 // sfa on lane (row%8)*4 + (row/8) holds the 4 E4M3 block-16 scales for A[row, 16*blk..16*blk+15]
 // in byte blk (0..3); sfb on lane col*4 holds the 4 E4M3 block-16 scales for B[col, 16*blk..16*blk+15]
-// in byte blk (0..3). Accumulates into d[0..3] in place.
+// in byte blk (0..3). Accumulates into d[0..3] in place, each element by
+// eg_emu_nvfp4_accumulate.
 inline void eg_emu_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
     eg_emu_warp* w = eg_emu_cur_warp;
     uint32_t* mine = w->regs[eg_emu_lane];
@@ -1593,28 +1622,22 @@ inline void eg_emu_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32
     mine[6] = sfa;
     mine[7] = sfb;
     w->sync(0xffffffffu, eg_emu_lane);
-    auto A = [&](int row, int k) {
-        const int lane = (row % 8) * 4 + (k % 32) / 8;
-        const int reg = (row / 8) + 2 * (k / 32);
-        const float code = eg_emu_e2m1((w->regs[lane][reg] >> (4 * (k % 8))) & 0xfu);
-        const int slane = (row % 8) * 4 + (row / 8);
-        const float sf = eg_emu_e4m3((w->regs[slane][6] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
-    auto B = [&](int k, int col) {
-        const int lane = col * 4 + (k % 32) / 8;
-        const float code = eg_emu_e2m1((w->regs[lane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
-        const int slane = col * 4;
-        const float sf = eg_emu_e4m3((w->regs[slane][7] >> (8 * (k / 16))) & 0xffu);
-        return code * sf;
-    };
     const int g = eg_emu_lane / 4, t = eg_emu_lane % 4;
     float out[4];
     for (int i = 0; i < 4; ++i) {
         const int row = g + 8 * (i / 2), col = 2 * t + (i & 1);
-        float acc = d[i];
-        for (int k = 0; k < 64; ++k) acc += A(row, k) * B(k, col);
-        out[i] = acc;
+        float av[64], bv[64], sav[4], sbv[4];
+        for (int k = 0; k < 64; ++k) {
+            const int alane = (row % 8) * 4 + (k % 32) / 8, areg = (row / 8) + 2 * (k / 32);
+            av[k] = eg_emu_e2m1((w->regs[alane][areg] >> (4 * (k % 8))) & 0xfu);
+            const int blane = col * 4 + (k % 32) / 8;
+            bv[k] = eg_emu_e2m1((w->regs[blane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
+        }
+        for (int blk = 0; blk < 4; ++blk) {
+            sav[blk] = eg_emu_e4m3((w->regs[(row % 8) * 4 + (row / 8)][6] >> (8 * blk)) & 0xffu);
+            sbv[blk] = eg_emu_e4m3((w->regs[col * 4][7] >> (8 * blk)) & 0xffu);
+        }
+        out[i] = eg_emu_nvfp4_accumulate(d[i], av, bv, sav, sbv);
     }
     w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];

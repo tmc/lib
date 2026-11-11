@@ -71,7 +71,14 @@ func accRound4Probes() []accProbe {
 	p.Terms = []accTerm{{0, 4, 4}, {16, -0.5, 0.5}}
 	ps = append(ps, p)
 
-	r := rand.New(rand.NewPCG(4, 121))
+	return append(ps, accRandomProbes(rand.New(rand.NewPCG(4, 121)), 64)...)
+}
+
+// accRandomProbes returns n probes drawn from r with operands as NVFP4
+// data has them: every E2M1 code, normal UE4M3 scales from 2^-6 to 448,
+// and, in every other probe, a random c.
+func accRandomProbes(r *rand.Rand, n int) []accProbe {
+	var ps []accProbe
 	e2m1 := func() float32 { return cudadtype.E2M1frombits(uint8(r.IntN(16))) }
 	scale := func() float32 {
 		for {
@@ -81,7 +88,7 @@ func accRound4Probes() []accProbe {
 			}
 		}
 	}
-	for i := range 64 {
+	for i := range n {
 		p := accProbe{Name: fmt.Sprintf("rand-%02d", i)}
 		for blk := range 4 {
 			p.SFA[blk], p.SFB[blk] = scale(), scale()

@@ -7,18 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
 // TestAccProbeHostEmu runs the probe kernels under cudahostemu, whose MMA
-// model adds the products to c in k order in FP32, so probe_mma must give
-// the seq-f32-rn predictions and probe_tree the treeModel ones, bit for
-// bit. It checks the probes' operand encoding and fragment layout without
-// a GPU; the device run then differs only in the instruction itself.
+// model (eg_emu_nvfp4_accumulate) is a C++ port of NVFP4MMAAccumulate.
+// probe_mma must agree with NVFP4MMAAccumulate and probe_tree with
+// treeModel bit for bit, on every recorded probe round and on random
+// probes. That checks the port, the probes' operand encoding and the
+// fragment layout without a GPU.
 func TestAccProbeHostEmu(t *testing.T) {
-	probes := accProbes()
+	var probes []accProbe
+	for _, r := range accRecordedRounds() {
+		probes = append(probes, r.probes...)
+	}
+	probes = append(probes, accRandomProbes(rand.New(rand.NewPCG(5, 64)), 256)...)
 	n := len(probes)
 	in := newAccProbeInputs(t, probes)
 	f32 := func(v []float32) []byte {
@@ -50,21 +56,19 @@ func TestAccProbeHostEmu(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preds := accPredictions()
+	model := accDeclared(t)
 	f := func(b []byte, i int) float32 { return math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:])) }
-	measured := map[string]float32{}
 	for i, p := range probes {
-		measured[p.Name] = f(out["d"], i*128)
+		if got, want := f(out["d"], i*128), model(&p); math.Float32bits(got) != math.Float32bits(want) {
+			t.Errorf("%s: emulated MMA = %v, NVFP4MMAAccumulate = %v", p.Name, got, want)
+		}
 		for e := 1; e < 128; e++ {
 			if v := f(out["d"], i*128+e); v != p.C {
 				t.Errorf("%s: output %d = %v, want c = %v", p.Name, e, v, p.C)
 			}
 		}
-		if got := f(out["tree"], i); math.Float32bits(got) != math.Float32bits(preds[i].Tree) {
-			t.Errorf("%s: tree = %v, want %v", p.Name, got, preds[i].Tree)
+		if got, want := f(out["tree"], i), treeModel(p.C, p); math.Float32bits(got) != math.Float32bits(want) {
+			t.Errorf("%s: tree = %v, want %v", p.Name, got, want)
 		}
-	}
-	if got := accMatch(measured, preds); len(got) != 1 || got[0] != "seq-f32-rn" {
-		t.Errorf("emulated MMA matches %v, want [seq-f32-rn]", got)
 	}
 }
