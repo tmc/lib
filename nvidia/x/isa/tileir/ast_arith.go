@@ -22,7 +22,20 @@ func arithOps() []astOp {
 		{name: "minf", check: checkElementwise},
 		{name: "maxi", check: checkElementwise},
 		{name: "mini", check: checkElementwise},
+		// Ops.td:5645: remf is C's fmod. Ops.td:4410: remi takes a
+		// signedness and is undefined for a zero divisor.
+		{name: "remf", check: checkElementwise},
+		{name: "remi", check: checkElementwise},
+		// Ops.td:2217: the IEEE rounding modes; this codec writes the one
+		// no element type emulates.
+		{name: "fma", check: checkFMA, attrs: nearestEven("fma")},
 	}
+}
+
+// checkFMA checks fma: three tiles of the base floating-point result
+// type.
+func checkFMA(name string, result Type, operands, returns []Type) error {
+	return checkFloats(3)(name, result, operands, returns)
 }
 
 // numericResult returns result as a tile of numbers.

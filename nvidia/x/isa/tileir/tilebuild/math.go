@@ -28,6 +28,48 @@ func (b *Builder) RsqrtOf(x string, ty tileir.Type) string {
 	return res
 }
 
+// MathF emits the elementwise function opCode of the tile x of type ty,
+// whose element type is f16, bf16, f32 or f64: "exp2", "log", "log2",
+// "sin", "cos", "tan", "sinh", "cosh", "floor" or "ceil", which take no
+// attributes, "sqrt", rounding to nearest even, or "tanh", with full
+// rounding.
+func (b *Builder) MathF(opCode, x string, ty tileir.Type) string {
+	attr := ""
+	switch opCode {
+	case "sqrt":
+		attr = "{rounding_mode = nearest_even}"
+	case "tanh":
+		attr = "{rounding_mode = full}"
+	}
+	res := b.Name(opCode)
+	b.Emit([]string{res}, opCode, []string{x}, attr, ty)
+	return res
+}
+
+// PowF emits cuda_tile.fpowf: x raised to the power y, both of type ty.
+func (b *Builder) PowF(x, y string, ty tileir.Type) string {
+	res := b.Name("fpowf")
+	b.Emit([]string{res}, "fpowf", []string{x, y}, "", ty)
+	return res
+}
+
+// PowI emits cuda_tile.fpowi: x, of type ty, raised to the power n, a
+// tile of the same shape of i8, i16 or i32 read as signed. It needs
+// Tile IR 13.4.
+func (b *Builder) PowI(x, n string, ty tileir.Type) string {
+	res := b.Name("fpowi")
+	b.Emit([]string{res}, "fpowi", []string{x, n}, "", ty)
+	return res
+}
+
+// Atan2 emits cuda_tile.atan2: the arc tangent of y/x in the quadrant
+// of the point (x, y), as math.Atan2(y, x). It needs Tile IR 13.2.
+func (b *Builder) Atan2(y, x string, ty tileir.Type) string {
+	res := b.Name("atan2")
+	b.Emit([]string{res}, "atan2", []string{y, x}, "", ty)
+	return res
+}
+
 // Sigmoid emits 1/(1+exp(-x)).
 func (b *Builder) Sigmoid(x string, shape []int64) string {
 	ty := tileir.NewTile(shape, tileir.Float32)

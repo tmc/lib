@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/isa/tileir"
+	"github.com/tmc/lib/nvidia/x/isa/tileir/refmath"
 )
 
 // arithSteps returns the elementwise arithmetic operations on
@@ -26,7 +29,55 @@ func arithSteps() []stepOp {
 		{name: "mini", step: minMaxI},
 		{name: "negi", step: negi},
 		{name: "absi", step: absi},
+		{name: "remf", step: floatBinary(math.Mod)},
+		{name: "remi", step: remi},
+		{name: "fma", step: fma},
 	}
+}
+
+// fma interprets fma rounding to nearest even: the exact product and
+// sum, rounded once to the element type. A device does that for f16 and
+// bf16 too, where it computes the other operations in f32 and rounds
+// again.
+func fma(c *call) ([]*tileValue, error) {
+	v := newValue(c.rt)
+	k := c.rt.ElementType.Kind()
+	for i := range v.f {
+		x, y, z := c.args[0].f[i], c.args[1].f[i], c.args[2].f[i]
+		if k == tileir.KindFloat64 {
+			v.f[i] = math.FMA(x, y, z)
+			continue
+		}
+		v.f[i] = round(k, refmath.FMA(x, y, z))
+	}
+	return []*tileValue{v}, nil
+}
+
+// remi interprets remi: the remainder of the division truncated toward
+// zero, which has the sign of the dividend. It refuses a zero divisor,
+// which Tile IR leaves undefined, and the most negative value over -1,
+// whose quotient overflows.
+func remi(c *call) ([]*tileValue, error) {
+	v, err := typedResult(c)
+	if err != nil {
+		return nil, err
+	}
+	width := intBits(c.rt.ElementType.Kind())
+	signed := isSigned(c)
+	for i := range v.i {
+		a, b := c.args[0].i[i], c.args[1].i[i]
+		switch {
+		case b == 0:
+			return nil, fmt.Errorf("remi of %d by zero is undefined", a)
+		case !signed:
+			v.i[i] = wrap(int64(unsigned(a, width)%unsigned(b, width)), width)
+		case b == -1 && a == wrap(1<<(width-1), width):
+			return nil, fmt.Errorf("remi of %d by -1 overflows and is undefined", a)
+		default:
+			v.i[i] = a % b
+		}
+	}
+	return []*tileValue{v}, nil
 }
 
 // floatBinary returns the step that applies f to the elements of two

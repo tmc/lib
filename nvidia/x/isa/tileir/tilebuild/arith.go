@@ -113,3 +113,87 @@ func (b *Builder) AbsI(x string, ty tileir.Type) string {
 	b.Emit([]string{res}, "absi", []string{x}, "", ty)
 	return res
 }
+
+// FMA emits cuda_tile.fma: x*y+z rounded once, to nearest even.
+func (b *Builder) FMA(x, y, z string, ty tileir.Type) string {
+	res := b.Name("fma")
+	b.Emit([]string{res}, "fma", []string{x, y, z}, "{rounding_mode = nearest_even}", ty)
+	return res
+}
+
+// RemF emits cuda_tile.remf: the floating-point remainder of lhs/rhs
+// truncated toward zero, as math.Mod. It has the sign of lhs.
+func (b *Builder) RemF(lhs, rhs string, ty tileir.Type) string {
+	res := b.Name("remf")
+	b.Emit([]string{res}, "remf", []string{lhs, rhs}, "", ty)
+	return res
+}
+
+// RemI emits cuda_tile.remi: the remainder of lhs/rhs truncated toward
+// zero, reading its operands as signed or unsigned. It has the sign of
+// lhs. A zero divisor is undefined.
+func (b *Builder) RemI(lhs, rhs string, signed bool, ty tileir.Type) string {
+	res := b.Name("remi")
+	b.Emit([]string{res}, "remi", []string{lhs, rhs}, fmt.Sprintf("{signedness = %s}", signedness(signed)), ty)
+	return res
+}
+
+// FloorDivI emits cuda_tile.divi rounding toward negative infinity.
+// An unsigned quotient is not negative, and Tile IR refuses that
+// rounding for one: it is emitted rounding toward zero. Division by
+// zero, and of the most negative signed value by -1, is undefined.
+func (b *Builder) FloorDivI(lhs, rhs string, signed bool, ty tileir.Type) string {
+	if !signed {
+		return b.DivI(lhs, rhs, false, ty)
+	}
+	res := b.Name("divi")
+	b.Emit([]string{res}, "divi", []string{lhs, rhs}, "{signedness = signed, rounding = negative_inf}", ty)
+	return res
+}
+
+// CeilDivI emits cuda_tile.divi rounding toward positive infinity.
+// Division by zero, and of the most negative signed value by -1, is
+// undefined.
+func (b *Builder) CeilDivI(lhs, rhs string, signed bool, ty tileir.Type) string {
+	res := b.Name("divi")
+	attr := fmt.Sprintf("{signedness = %s, rounding = positive_inf}", signedness(signed))
+	b.Emit([]string{res}, "divi", []string{lhs, rhs}, attr, ty)
+	return res
+}
+
+// ModF emits the floating-point remainder of lhs/rhs rounded toward
+// negative infinity, which has the sign of rhs, as Python's % does:
+// remf, plus rhs where the signs of the remainder and of rhs differ,
+// and a zero remainder with the sign of rhs. ty is a tile of f16, bf16,
+// f32 or f64. This is the sequence cuTile Python emits for mod.
+func (b *Builder) ModF(lhs, rhs string, ty *tileir.TileType) string {
+	elem, shape := ty.ElementType, ty.Shape
+	rem := b.RemF(lhs, rhs, ty)
+	zero := b.Const("zero", elem, 0, shape)
+	negZero := b.Const("negzero", elem, 1<<(8*elemBytes(elem)-1), shape)
+	remNeg := b.CmpF("less_than", rem, zero, shape)
+	rhsNeg := b.CmpF("less_than", rhs, zero, shape)
+	differ := b.BitI("xori", remNeg, rhsNeg, tileir.NewTile(shape, tileir.Int1))
+	res := b.Select(differ, b.BinaryF("addf", rem, rhs, ty), rem, ty)
+	signedZero := b.Select(rhsNeg, negZero, zero, ty)
+	return b.Select(b.CmpF("equal", rem, zero, shape), signedZero, res, ty)
+}
+
+// ModI emits the integer remainder of lhs/rhs rounded toward negative
+// infinity, which has the sign of rhs, as Python's % does: remi, plus
+// rhs where the remainder is not zero and its sign differs from that of
+// rhs. An unsigned remainder is remi. A zero divisor is undefined. This
+// is the sequence cuTile Python emits for mod.
+func (b *Builder) ModI(lhs, rhs string, signed bool, ty *tileir.TileType) string {
+	rem := b.RemI(lhs, rhs, signed, ty)
+	if !signed {
+		return rem
+	}
+	shape := ty.Shape
+	zero := b.Const("zero", ty.ElementType, 0, shape)
+	remNeg := b.CmpI("less_than", rem, zero, true, shape)
+	rhsNeg := b.CmpI("less_than", rhs, zero, true, shape)
+	cond := tileir.NewTile(shape, tileir.Int1)
+	fix := b.BitI("andi", b.BitI("xori", remNeg, rhsNeg, cond), b.CmpI("not_equal", rem, zero, true, shape), cond)
+	return b.Select(fix, b.WrapI("addi", rem, rhs, ty), rem, ty)
+}
