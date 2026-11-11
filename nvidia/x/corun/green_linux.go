@@ -92,13 +92,20 @@ func OpenTile(dev driver.Device, p *cudagreen.Partitions, i int, tile cudamega.B
 	return t, nil
 }
 
-// do runs f with t's context current on a locked OS thread.
-func (t *GreenTile) do(f func() error) error {
+// do runs f with t's context current on a locked OS thread, and then
+// restores the thread's previous context: a caller locked to its thread,
+// as a CUDA test is, must not find the partition's context left current.
+func (t *GreenTile) do(f func() error) (err error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	if err := t.ctx.SetCurrent(); err != nil {
+	if err := t.ctx.PushCurrent(); err != nil {
 		return err
 	}
+	defer func() {
+		if _, perr := driver.CtxPopCurrent(); perr != nil && err == nil {
+			err = perr
+		}
+	}()
 	return f()
 }
 
