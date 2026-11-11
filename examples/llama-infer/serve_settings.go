@@ -1,5 +1,3 @@
-//go:build !tpu
-
 package main
 
 import (
@@ -8,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"math"
-	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,8 +119,12 @@ func newRuntimeSettings(cfg Config) (*servesettings.Manager, error) {
 		set("serve.max_active", slots)
 	}
 	// Metal retains its existing gather window; Linux's default is zero.
-	if _, ok := values["serve.batch_wait_ms"]; !ok && servingBatchWait != 0 {
-		set("serve.batch_wait_ms", float64(servingBatchWait)/float64(time.Millisecond))
+	wait, err := servingBatchWindow()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := values["serve.batch_wait_ms"]; !ok && wait != 0 {
+		set("serve.batch_wait_ms", float64(wait)/float64(time.Millisecond))
 	}
 	token, _ := values["server.admin_token"].(string)
 	manager, err := servesettings.New(servesettings.Options{Bootstrap: values, BootstrapSources: sources, AdminToken: token, Transition: hostSettingsTransitionForCapacity(slots)})
@@ -178,39 +179,6 @@ func validateSamplingSettings(next *servesettings.Snapshot) error {
 		return errors.New("sampling defaults require a stochastic serving backend; this backend uses argmax")
 	}
 	return nil
-}
-
-func (s *TelemetryServer) startSettingsSource() {
-	if s.settings == nil || s.settings.Snapshot().Server.SettingsFile == "" {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.settingsCancel = cancel
-	s.settingsDone = make(chan struct{})
-	go func() {
-		defer close(s.settingsDone)
-		s.settings.Run(ctx, servesettings.FileSource{Path: s.settings.Snapshot().Server.SettingsFile, Interval: time.Second})
-	}()
-}
-
-func (s *TelemetryServer) handleSettings(w http.ResponseWriter, r *http.Request) {
-	if s.settings == nil {
-		http.Error(w, "settings unavailable", http.StatusForbidden)
-		return
-	}
-	s.settings.ServeHTTP(w, r)
-}
-
-// requestMaxTokens pins request defaults at admission; later updates affect
-// only requests admitted after this one.
-func (s *TelemetryServer) requestMaxTokens(requested int) int {
-	if requested > 0 {
-		return requested
-	}
-	if s.settings != nil {
-		return s.settings.Snapshot().Admission.DefaultMaxTokens
-	}
-	return 64
 }
 
 // registerServingSettingsFlags uses the registry for names, types and defaults.

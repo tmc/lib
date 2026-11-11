@@ -13,6 +13,9 @@ import (
 // decode waves.
 const servingBatchWait = 10 * time.Millisecond
 
+// servingBatchWindow returns servingBatchWait.
+func servingBatchWindow() (time.Duration, error) { return servingBatchWait, nil }
+
 func newPlatformServingBackend(engine *ModelEngine, cfg Config, capacity int) (servingBackend, error) {
 	if cfg.FlightRecorder.Dir != "" || cfg.Settings != nil && cfg.Settings.Snapshot().Compiler.FlightDir != "" {
 		return nil, errors.New("flight recording requires the CUDA bfloat16 serving backend")

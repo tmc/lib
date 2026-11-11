@@ -1,5 +1,3 @@
-//go:build !tpu
-
 package main
 
 // Phase-only request tracing.
@@ -37,7 +35,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -418,19 +415,4 @@ func phaseOf(trace any) *phaseTrace {
 		return t.phase
 	}
 	return nil
-}
-
-// handleTraceMetrics serves the request tracing counts, with the
-// phase-only tracer's under "phases".
-func (s *TelemetryServer) handleTraceMetrics(w http.ResponseWriter, r *http.Request) {
-	var m struct {
-		requestTraceMetrics
-		Phases *phaseTraceMetrics `json:"phases"`
-	}
-	if s.tracer != nil {
-		m.requestTraceMetrics = s.tracer.metrics()
-	}
-	m.Phases = s.phases.metrics()
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(m)
 }

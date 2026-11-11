@@ -1,5 +1,3 @@
-//go:build !tpu
-
 package main
 
 import "github.com/tmc/lib/examples/internal/servesettings"

@@ -376,7 +376,7 @@ func (skv *SequenceKVCache) Free() {}
 
 func runPlatform(ctx context.Context, cfg Config) (err error) {
 	if cfg.ServeMode || cfg.HTTPAddr != "" || cfg.PeerAddr != "" {
-		return errors.New("tpu: serving and mesh modes are unsupported")
+		return errTPUServing
 	}
 	var tok *hftokenizer.Tokenizer
 	if cfg.ModelPath != "" {
