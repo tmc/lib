@@ -264,10 +264,12 @@ func TestAutonomousFlightNativeClosedGateControl(t *testing.T) {
 		t.Fatal("expected PersistedToCache=true")
 	}
 
-	// Second call: warm-start reload from VerifiedPGOCache.
-	t0 := time.Now()
+	// Second call: warm-start reload from VerifiedPGOCache. It must reuse
+	// the cached result: no ptxas run, no new kernel compiled or loaded,
+	// and the published version kept.
+	ptxas := cfg.PTXASCompiler.(*autonomousTestPTXASCompiler)
+	coldPTXAS, coldLoads := ptxas.calls(), loader.nextID
 	res2, err := RunAutonomousFlightPipeline(ctx, g, root, "llama_decode", cudalower.BF16, cfg, AutonomousEvalRequest{})
-	reloadDur := time.Since(t0)
 	if err != nil {
 		t.Fatalf("RunAutonomousFlightPipeline warm start: %v", err)
 	}
@@ -277,8 +279,11 @@ func TestAutonomousFlightNativeClosedGateControl(t *testing.T) {
 	if !bytes.Equal(res2.CachedCubin, winningCubin) {
 		t.Fatal("warm-start CachedCubin mismatch")
 	}
-	if reloadDur >= 50*time.Millisecond {
-		t.Fatalf("warm-start reload took %v, want < 50ms", reloadDur)
+	if n := ptxas.calls() - coldPTXAS; n != 0 || len(res2.PTXASRefinements) != 0 {
+		t.Errorf("warm start ran ptxas %d times (%d refinements), want 0: it repeated the cold-start search", n, len(res2.PTXASRefinements))
+	}
+	if n := loader.nextID - coldLoads; n != 0 || res2.PushResult != nil || res2.SelectedState.Version != res1.SelectedState.Version {
+		t.Errorf("warm start loaded %d kernels, push %+v, version %d, want 0, none and %d: it republished the cached kernel", n, res2.PushResult, res2.SelectedState.Version, res1.SelectedState.Version)
 	}
 
 	// Verify 4-layer native CUDA harness generation.

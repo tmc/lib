@@ -33,6 +33,15 @@ type autonomousTestPTXASCompiler struct {
 	callsByPlan map[string]int
 }
 
+// calls returns how many times CompilePTXAS has run.
+func (c *autonomousTestPTXASCompiler) calls() int {
+	n := 0
+	for _, v := range c.callsByPlan {
+		n += v
+	}
+	return n
+}
+
 func (c *autonomousTestPTXASCompiler) CompilePTXAS(_ context.Context, cudaSource, arch string) (ptxasinfo.Report, error) {
 	if c.callsByPlan == nil {
 		c.callsByPlan = make(map[string]int)
