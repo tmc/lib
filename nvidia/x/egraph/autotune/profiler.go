@@ -75,7 +75,8 @@ type Recommendation struct {
 
 // DiagnoseBottleneck classifies the dominant runtime bottleneck for a kernel
 // running on twin given PC-sampling stalls and range metrics, returning a
-// concrete schedule [Recommendation].
+// concrete schedule [Recommendation]. It cannot establish weight sparsity and
+// never enables 2:4 sparsity; callers must separately establish eligibility.
 func DiagnoseBottleneck(twin HardwareTwin, stalls StallProfile, metrics RangeMetrics) Recommendation {
 	if metrics.LocalSpillLoadBytes > 0 || metrics.LocalSpillStoreBytes > 0 || metrics.RegisterCount > 255 {
 		return Recommendation{
@@ -136,11 +137,10 @@ func DiagnoseBottleneck(twin HardwareTwin, stalls StallProfile, metrics RangeMet
 			Bottleneck:        BottleneckMathPipeBound,
 			SuggestedStages:   3,
 			SuggestedCTAGroup: ctaGroup,
-			EnableSparse2to4:  true,
 			ProducerMaxRegs:   48,
 			ConsumerMaxRegs:   208,
 			Rationale: fmt.Sprintf(
-				"math pipe throttle dominates (%.1f%%); enable 2:4 structured sparsity and cta_group::%d",
+				"math pipe throttle dominates (%.1f%%); consider cta_group::%d; 2:4 sparsity requires separate weight eligibility",
 				mathRatio*100.0, ctaGroup,
 			),
 		}

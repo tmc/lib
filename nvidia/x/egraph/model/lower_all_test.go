@@ -412,3 +412,26 @@ func ExampleCompileProductionModel() {
 	// Output:
 	// sm_107f 9.4 ptx94_quad_fma_e2m1p4x4 576 true true
 }
+
+// Telemetry describes hardware behavior, not a contract allowing weight pruning.
+func TestMathTelemetryDoesNotAuthorizeSparseWeights(t *testing.T) {
+	cfg := ArchConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 4,
+		NumAttentionHeads: 8, NumKeyValueHeads: 2, HeadDim: 64, RMSNormEps: 1e-5,
+		WeightDType: cudadtype.E2M1, KVDType: cudadtype.E4M3}
+	stalls := autotune.StallProfile{TotalSamples: 100, StallMathPipeThrottle: 80, StallNotSelected: 20}
+	for _, allow := range []bool{false, true} {
+		t.Run(fmt.Sprintf("explicit_sparse_%v", allow), func(t *testing.T) {
+			plan, err := CompileProductionModel(cfg, ProductionCompileOptions{
+				Target: "sm_100a", BatchM: 16, SeqLen: 2048, TPRanks: 8,
+				Stalls: &stalls, AllowSparse2to4: allow,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Contains(plan.SpecializedKernels["gemm"], "tcgen05.mma.sp.")
+			if got != allow {
+				t.Errorf("sparse GEMM = %v, explicit permission = %v", got, allow)
+			}
+		})
+	}
+}

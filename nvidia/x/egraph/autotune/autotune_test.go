@@ -301,7 +301,7 @@ func TestDiagnoseBottleneck(t *testing.T) {
 			wantBottleneck:   autotune.BottleneckMathPipeBound,
 			wantStages:       3,
 			wantCTAGroup:     2,
-			wantSparse2to4:   true,
+			wantSparse2to4:   false,
 			wantProducerRegs: 48,
 			wantConsumerRegs: 208,
 		},
