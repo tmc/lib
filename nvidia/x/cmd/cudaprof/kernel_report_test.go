@@ -629,3 +629,30 @@ func TestKernelReportIKETWithoutDAG(t *testing.T) {
 		t.Errorf("CriticalPathDeltaNs, CriticalPathSpeedupX = %d, %v; want 0, 0 when one side has no critical path", diff.CriticalPathDeltaNs, diff.CriticalPathSpeedupX)
 	}
 }
+
+func TestKernelReportSectorEfficiency(t *testing.T) {
+	const ld = "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld"
+	tests := []struct {
+		name     string
+		counters map[string]float64
+		want     float64
+	}{
+		{"pct", map[string]float64{ld + ".pct": 75}, 75},
+		{"ratio is bytes per sector", map[string]float64{ld + ".ratio": 16}, 50},
+		{"pct wins", map[string]float64{ld + ".pct": 25, ld + ".ratio": 32}, 25},
+		{"absent", map[string]float64{}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := minimalKernelInput("K")
+			maps.Copy(in.Counters, tt.counters)
+			rep, err := BuildKernelReport(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := rep.MemoryWorkload.GlobalLoadEfficiencyPct; got != tt.want {
+				t.Errorf("GlobalLoadEfficiencyPct = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

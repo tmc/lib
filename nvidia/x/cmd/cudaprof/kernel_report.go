@@ -378,14 +378,8 @@ func BuildKernelReport(in KernelReportInput) (*KernelProfileReport, error) {
 			l1Bytes += float64(sectors) * 32.0
 		}
 	}
-	loadEff := firstPositive(counters,
-		"smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.pct",
-		"smsp__sass_average_data_bytes_per_sector_mem_global_op_ld.ratio",
-	)
-	storeEff := firstPositive(counters,
-		"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.pct",
-		"smsp__sass_average_data_bytes_per_sector_mem_global_op_st.ratio",
-	)
+	loadEff := sectorEfficiencyPct(counters, "smsp__sass_average_data_bytes_per_sector_mem_global_op_ld")
+	storeEff := sectorEfficiencyPct(counters, "smsp__sass_average_data_bytes_per_sector_mem_global_op_st")
 	memSection := MemoryWorkloadSection{
 		HBMReadBytes:             readBytes,
 		HBMWriteBytes:            writeBytes,
@@ -594,6 +588,16 @@ func firstPositive(m map[string]float64, keys ...string) float64 {
 		}
 	}
 	return 0
+}
+
+// sectorEfficiencyPct returns the percent of each 32-byte sector a global
+// op uses: the metric's .pct counter, or its .ratio counter, which counts
+// bytes used per sector (0-32), as a percent.
+func sectorEfficiencyPct(counters map[string]float64, metric string) float64 {
+	if v := firstPositive(counters, metric+".pct"); v > 0 {
+		return v
+	}
+	return firstPositive(counters, metric+".ratio") / 32 * 100
 }
 
 func resolveRooflineModel(deviceName, arch string, residency cudaroofline.Residency, precision cudaroofline.Precision) (*cudaroofline.Model, float64, error) {
