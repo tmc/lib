@@ -317,6 +317,17 @@ func (eng *ModelEngine) mainKV() (*cudakv.Cache, error) {
 	return eng.kvCache, nil
 }
 
+// mainSequence returns the single-stream cache as a sequence: the dense
+// cache, the paged block table or the fp8 cache, whichever the engine was
+// compiled with.
+func (eng *ModelEngine) mainSequence() (*SequenceKVCache, error) {
+	kv, err := eng.mainKV()
+	if err != nil {
+		return nil, err
+	}
+	return &SequenceKVCache{Cache: kv, paged: eng.pagedMain, fp8: eng.fp8Main}, nil
+}
+
 // sequenceKV returns skv's dense cache, or the single-stream cache if skv
 // has none.
 func (eng *ModelEngine) sequenceKV(skv *SequenceKVCache) (*cudakv.Cache, error) {

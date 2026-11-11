@@ -73,11 +73,10 @@ func gpuBatchedPrefillPassKVMeasured(eng *ModelEngine, skv *SequenceKVCache, tok
 	}
 	cache := skv
 	if cache == nil {
-		kv, err := eng.mainKV()
-		if err != nil {
+		var err error
+		if cache, err = eng.mainSequence(); err != nil {
 			return 0, 0, err
 		}
-		cache = &SequenceKVCache{Cache: kv, paged: eng.pagedMain}
 	}
 	if !cache.usable() {
 		return 0, 0, errors.New("cuda prefill: nil cache")
