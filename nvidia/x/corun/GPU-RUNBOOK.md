@@ -142,6 +142,36 @@ Caveats:
   synchronous on the legacy stream; the green streams are non-blocking,
   so they do not wait on them.
 
+## 4. Attributing the partitioned p99 tail
+
+The preregistration is amendment 4 of PREREG-corun.md. First, measure
+the variant tiles' block times, since OpenGreenTile refuses unmeasured
+ones. Each run logs a `row:` line to add to x/cudamega/blocktime.go:
+
+    for v in "sleep 0 0 0 12000" "l2 512 4194304 16384 0" \
+             "dram 512 1610612736 16384 0" "dram 512 1610612736 65536 0"; do
+        set -- $v
+        gpu-lock env GOWORK=off CUDAMEGA_NATIVE_TEST=1 CUDAMEGA_BG_TRAFFIC=$1 \
+            CUDAMEGA_BG_ITERS=$2 CUDAMEGA_BG_FOOTPRINT=$3 CUDAMEGA_BG_READ_BYTES=$4 \
+            CUDAMEGA_BG_SLEEP_NS=$5 \
+            go test -count=1 -run TestNativeBackgroundTrafficBlockTime -v ./x/cudamega
+    done
+
+Then, with the rows committed:
+
+    mkdir -p <out>
+    gpu-lock env GOWORK=off CORUN_NATIVE=1 CORUN_TAIL_OUT=<out> \
+        go test -count=1 -timeout 60m -run TestNativeCorunTail -v ./x/corun
+
+The default arms are compute, compute+pm, long+pm, sleep+pm, l2+pm,
+dram1+pm, dram4+pm and compute (CORUN_TAIL_ARMS). Each arm logs its
+report, the tile's bandwidth, excess by step index, and per-step PM
+metric medians for alone steps, together steps at most the alone p99,
+and together steps over it. <out> gets one JSON file per arm. The run
+takes about 8 minutes. If a PM metric is unavailable on the device,
+NewCollector fails at the first +pm arm; set CORUN_TAIL_PM_METRICS to the
+ones that work and say so in the report.
+
 ## Already done on the host
 
 - cudahostemu: TestBackgroundRoleHostEmu (budget, yield before launch,

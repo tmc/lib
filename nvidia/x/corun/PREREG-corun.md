@@ -123,3 +123,65 @@ completed. A hang at 0 completed steps points at the first launch on the
 partition; a hang after many steps points at a race. If neither run set
 hangs, run 9 stays unexplained and is reported as one hang in 4 partitioned
 runs since 51ab031d3.
+
+## Amendment 4, 2026-11-11: attributing the partitioned p99 tail
+
+Written before any run of the tail arms. In runs 7 and 8, the partitioned
+together p99 was 31 to 43% above the alone p99, outside the A/A p99 floor
+of 2 to 6%. The p50 did not move, and attainment stayed at 0.97 or above.
+TestNativeCorunTail runs the partitioned decode beside six tiles. Each
+differs from `compute` (1024 iters, 12.2 µs, the tile of runs 7 and 8) in
+one demand:
+
+| arm | tile |
+|---|---|
+| compute | 1024 iters, no memory traffic beyond a 768-byte pad and three atomics per block |
+| long | 51200 iters: 50 times fewer block boundaries |
+| sleep | no mma: each block sleeps 12 µs by %globaltimer. It is resident, with no tensor work and no traffic. |
+| l2 | 512 iters, plus 16 KiB per CTA per block from a 4 MiB buffer that all CTAs re-read (L2-resident) |
+| dram1 | 512 iters, plus 16 KiB per CTA per block streamed from a 1.5 GiB buffer (DRAM) |
+| dram4 | as dram1 with 64 KiB per block |
+
+Every arm except the first and last also samples PM counters every 0.5
+ms: sm__cycles_elapsed.avg as the clock, lts__t_sector_hit_rate.pct, and
+lts__t_sectors_srcunit_tex_lookup_miss.sum. GB10 has no dram__ unit, so L2
+misses stand in for DRAM traffic. The first and last arms are compute
+without PM sampling, and they bound PM's cost: compute+pm should have an
+alone p50 within the A/A p50 floor of the two compute arms.
+
+The measure is excess: the share of together steps over the arm's alone
+p99, overall and by step index in the segment. Alone steps give about
+0.01 by definition.
+
+Before any of this runs, the variant block times must be measured with
+cudamega's TestNativeBackgroundTrafficBlockTime and recorded in
+blocktime.go, because OpenGreenTile refuses unmeasured tiles. Each
+variant's block time is reported and is not tuned to match compute's.
+
+Mechanisms and predictions:
+
+- M1, DRAM bandwidth contention. Excess grows from dram1 to dram4, and
+  the dram4 p50 rises too. compute and sleep, which read nothing, show
+  none of it. Refuted for the observed tail if compute's excess matches
+  that of runs 7 and 8 (p99 +30% or more).
+- M2, L2 eviction. In l2, dram1 and dram4, the L2 hit rate of together
+  steps is lower than that of alone steps, and lowest in the slow
+  together steps. compute and sleep show no hit-rate change. This tail is
+  refuted for compute if its hit rates match.
+- M3, scheduling at block boundaries. compute's excess is well above
+  long's, since long has 50 times fewer boundaries. Runs 7 and 8 already
+  showed equal tails (+31% and +31%, +43% and +38%), so I predict M3 is
+  refuted.
+- M4, starting the segment (the tile's launch and memset). Together
+  excess concentrates at index 0 and 1: at least half the excess steps
+  fall there.
+- M5, clock or power transients from tensor work. Slow together steps
+  show a lower SM clock than normal together steps, and sleep shows no
+  more excess than alone.
+- M6, residency alone: any kernel resident in the other green context.
+  sleep shows the same excess as compute.
+
+My prior, before running: M4 or M5. The tile we ran does almost no
+memory traffic, and short and long blocks gave the same tail, which
+already argues against M1, M2 and M3 for the tail observed so far. A
+result that fits none of M1 to M6 is reported as unexplained, not fitted.
