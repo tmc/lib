@@ -1,0 +1,8 @@
+{
+  "scope": "SYNTHETIC_CPU_DATA_ACTUAL_OLD_MODEL_SERIALIZATION_NOT_GPU_MEASUREMENT",
+  "base_HEAD": "898170daaeb05bc3320946c5900161d17507a929",
+  "fixture_sha256": "e3cdb6a28e91398b29347edf02707522291ee543ca10c8088c402ad485ecc28a",
+  "probe_sha256": "40731204eb17e7ca170332f303d22c61cb1975cf7dc51447407d510885b90358",
+  "old_profiler_sha256": "75739ae66b578f6fe7e37b166029b0cadcd1d400c534ea04a4eff729e3974b6f",
+  "operation": "Stage2timings10/20us supplied; sameNameaStage3telemetry overwritesCandidate; cache retainsEMA10 andLatencyCount1; no schedule binding"
+}

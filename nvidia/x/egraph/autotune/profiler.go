@@ -1,10 +1,12 @@
 package autotune
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
 	"sync"
+	"unicode/utf8"
 )
 
 // StallProfile models aggregated CUPTI PC-sampling warp-stall reasons
@@ -183,7 +185,8 @@ func DiagnoseBottleneck(twin HardwareTwin, stalls StallProfile, metrics RangeMet
 }
 
 // ScheduleCandidate describes a candidate e-graph kernel schedule evaluated by
-// [OnlineCostModel].
+// [OnlineCostModel]. Every field except AnalyticalCostUS participates in the
+// schedule binding. An analytical estimate update is not a new schedule.
 type ScheduleCandidate struct {
 	Name             string  `json:"name"`
 	Target           string  `json:"target"`
@@ -204,6 +207,7 @@ type ScheduleCandidate struct {
 
 type candidateRecord struct {
 	Candidate           ScheduleCandidate `json:"candidate"`
+	ScheduleBinding     string            `json:"schedule_binding"`
 	Observations        int               `json:"observations"`
 	LatencyObservations int               `json:"latency_observations"`
 	EMALatencyUS        float64           `json:"ema_latency_us"`
@@ -261,8 +265,11 @@ func (m *OnlineCostModel) ensureInitLocked() {
 // RecordObservation records a runtime CUPTI stall profile and range metrics
 // observation for cand executing problem shape shapeKey. DurationNS == 0 records
 // telemetry only: it never initializes or updates measured latency. Analytical
-// cost must be finite and nonnegative; zero means no estimate. Invalid input
-// returns an error without changing the model.
+// cost must be finite and nonnegative; zero means no estimate. Within a shape,
+// reusing a name with a different schedule descriptor returns an error: use a
+// distinct name instead. Estimate-only updates are allowed. Invalid input or
+// conflicting reuse returns an error without changing the model. The binding
+// does not authenticate source, device, workload or observation provenance.
 func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandidate, stalls StallProfile, metrics RangeMetrics) error {
 	if err := validateAnalyticalCost(cand.AnalyticalCostUS); err != nil {
 		return fmt.Errorf("record observation: %w", err)
@@ -273,10 +280,24 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 	if err := validateStallCounts(stalls); err != nil {
 		return fmt.Errorf("record observation: %w", err)
 	}
+	binding, err := scheduleBinding(shapeKey, cand)
+	if err != nil {
+		return fmt.Errorf("record observation: %w", err)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	sh := m.shapes[shapeKey]
+	if sh != nil {
+		if rec, exists := sh.Candidates[cand.Name]; exists {
+			if rec == nil || rec.ScheduleBinding != binding || scheduleDescriptor(rec.Candidate) != scheduleDescriptor(cand) {
+				return fmt.Errorf("record observation: schedule name %q conflicts with recorded descriptor", cand.Name)
+			}
+			if rec.Observations == int(^uint(0)>>1) {
+				return fmt.Errorf("record observation: observation count overflows")
+			}
+		}
+	}
 	m.ensureInitLocked()
-
 	sh, ok := m.shapes[shapeKey]
 	if !ok {
 		sh = &shapeHistory{
@@ -296,19 +317,17 @@ func (m *OnlineCostModel) RecordObservation(shapeKey string, cand ScheduleCandid
 	}
 
 	rec, exists := sh.Candidates[cand.Name]
-	if exists && rec.Observations == int(^uint(0)>>1) {
-		return fmt.Errorf("record observation: observation count overflows")
-	}
 	if !exists {
 		rec = &candidateRecord{
-			Candidate:      cand,
-			Observations:   1,
-			LastStalls:     stalls,
-			LastMetrics:    metrics,
-			EMALongSBRate:  longSB,
-			EMAMathRate:    mathRate,
-			EMAMIORate:     mioRate,
-			EMABarrierRate: barRate,
+			Candidate:       cand,
+			ScheduleBinding: binding,
+			Observations:    1,
+			LastStalls:      stalls,
+			LastMetrics:     metrics,
+			EMALongSBRate:   longSB,
+			EMAMathRate:     mathRate,
+			EMAMIORate:      mioRate,
+			EMABarrierRate:  barRate,
 		}
 		sh.Candidates[cand.Name] = rec
 	} else {
@@ -358,7 +377,9 @@ func isMoreSevere(stallsA StallProfile, metricsA RangeMetrics, stallsB StallProf
 // adjustments. Telemetry still guides recommendations independently of timing.
 // Invalid analytical costs are excluded. Zero means unavailable: a candidate then
 // needs actual timing history. If no candidate has a finite positive score,
-// SelectBest returns an error instead of selecting an arbitrary candidate.
+// SelectBest returns an error instead of selecting an arbitrary candidate. A
+// reused name with a conflicting descriptor also returns an error; no earlier
+// timing or candidate-specific telemetry is assigned to the changed schedule.
 func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candidates []ScheduleCandidate) (ScheduleCandidate, Recommendation, error) {
 	if len(candidates) == 0 {
 		return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: empty schedule candidates")
@@ -372,6 +393,27 @@ func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candida
 		sh = m.shapes[shapeKey]
 	}
 
+	// Validate identity before scoring, including duplicate names in this roster.
+	// Invalid analytical costs remain excluded as before.
+	seen := make(map[string]ScheduleCandidate)
+	for _, cand := range candidates {
+		if validateAnalyticalCost(cand.AnalyticalCostUS) != nil {
+			continue
+		}
+		binding, err := scheduleBinding(shapeKey, cand)
+		if err != nil {
+			return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: %w", err)
+		}
+		if previous, ok := seen[cand.Name]; ok && previous != scheduleDescriptor(cand) {
+			return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: conflicting descriptors for schedule name %q", cand.Name)
+		}
+		seen[cand.Name] = scheduleDescriptor(cand)
+		if sh != nil {
+			if rec, ok := sh.Candidates[cand.Name]; ok && (rec == nil || rec.ScheduleBinding != binding || scheduleDescriptor(rec.Candidate) != scheduleDescriptor(cand)) {
+				return ScheduleCandidate{}, Recommendation{}, fmt.Errorf("select best: schedule name %q conflicts with recorded descriptor", cand.Name)
+			}
+		}
+	}
 	var rec Recommendation
 	if sh != nil && sh.HasObservations {
 		rec = DiagnoseBottleneck(twin, sh.WorstStalls, sh.WorstMetrics)
@@ -383,7 +425,7 @@ func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candida
 	bestScore := math.Inf(1)
 
 	for i, cand := range candidates {
-		score := m.scoreCandidate(cand, twin, sh, rec)
+		score := m.scoreCandidate(shapeKey, cand, twin, sh, rec)
 		if score > 0 && !math.IsNaN(score) && score < bestScore {
 			bestScore = score
 			bestIdx = i
@@ -405,7 +447,7 @@ func (m *OnlineCostModel) SelectBest(shapeKey string, twin HardwareTwin, candida
 	return chosen, rec, nil
 }
 
-func (m *OnlineCostModel) scoreCandidate(cand ScheduleCandidate, twin HardwareTwin, sh *shapeHistory, shapeRec Recommendation) float64 {
+func (m *OnlineCostModel) scoreCandidate(shapeKey string, cand ScheduleCandidate, twin HardwareTwin, sh *shapeHistory, shapeRec Recommendation) float64 {
 	baseCost := cand.AnalyticalCostUS
 	if validateAnalyticalCost(baseCost) != nil {
 		return math.Inf(1)
@@ -413,6 +455,12 @@ func (m *OnlineCostModel) scoreCandidate(cand ScheduleCandidate, twin HardwareTw
 	var observed *candidateRecord
 	if sh != nil {
 		observed = sh.Candidates[cand.Name]
+	}
+	if observed != nil {
+		binding, err := scheduleBinding(shapeKey, cand)
+		if err != nil || observed.ScheduleBinding != binding || scheduleDescriptor(observed.Candidate) != scheduleDescriptor(cand) {
+			return math.Inf(1)
+		}
 	}
 	if observed != nil && observed.LatencyObservations > 0 {
 		// Elapsed time already includes the effects of the observed stalls and
@@ -503,9 +551,17 @@ func (m *OnlineCostModel) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON restores profile telemetry atomically after validation. Legacy
-// records without latency_observations retain counters but discard their EMA:
-// old EMA values may mix estimates and timings, even with a positive last duration.
+// records without a current schedule_binding are rejected, including telemetry-
+// only records: an old name may have described multiple schedules. Never create a
+// binding by hashing only an old record's final Candidate. Keep the original cache
+// bytes and collect fresh observations into a new model instead. A binding joins
+// shape/name/descriptor data; it does not authenticate source, hardware, workload
+// or measurement provenance. Records with a binding but no latency_observations
+// retain counters and discard their EMA as before.
 func (m *OnlineCostModel) UnmarshalJSON(data []byte) error {
+	if !utf8.Valid(data) {
+		return fmt.Errorf("unmarshal online cost model: UTF-8 JSON required")
+	}
 	var payload serializedCostModel
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return fmt.Errorf("unmarshal online cost model: %w", err)
@@ -538,6 +594,13 @@ func (m *OnlineCostModel) UnmarshalJSON(data []byte) error {
 		for key, rec := range sh.Candidates {
 			if rec == nil || rec.Candidate.Name != key || rec.Observations <= 0 || rec.LatencyObservations < 0 || rec.LatencyObservations > rec.Observations {
 				return fmt.Errorf("unmarshal online cost model: invalid candidate record %q", key)
+			}
+			if rec.ScheduleBinding == "" {
+				return fmt.Errorf("unmarshal online cost model: missing schedule binding for %q; collect fresh observations", key)
+			}
+			binding, err := scheduleBinding(name, rec.Candidate)
+			if err != nil || rec.ScheduleBinding != binding {
+				return fmt.Errorf("unmarshal online cost model: schedule binding differs for %q", key)
 			}
 			// A missing last timing is itself a telemetry-only observation. Even
 			// when earlier timings exist, not every observation can then be timed.
@@ -593,6 +656,26 @@ func (r *candidateRecord) UnmarshalJSON(data []byte) error {
 	}
 	*r = candidateRecord(value)
 	return nil
+}
+
+func scheduleDescriptor(c ScheduleCandidate) ScheduleCandidate {
+	c.AnalyticalCostUS = 0
+	return c
+}
+
+func scheduleBinding(shapeKey string, c ScheduleCandidate) (string, error) {
+	if !utf8.ValidString(shapeKey) || !utf8.ValidString(c.Name) || !utf8.ValidString(c.Target) {
+		return "", fmt.Errorf("schedule binding: UTF-8 shape, name and target required")
+	}
+	data, err := json.Marshal(struct {
+		Version  int               `json:"version"`
+		Shape    string            `json:"shape"`
+		Schedule ScheduleCandidate `json:"schedule"`
+	}{1, shapeKey, scheduleDescriptor(c)})
+	if err != nil {
+		return "", fmt.Errorf("schedule binding: %w", err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }

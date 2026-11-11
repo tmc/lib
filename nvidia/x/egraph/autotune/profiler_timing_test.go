@@ -42,7 +42,7 @@ func TestMeasuredTimingPrecedence(t *testing.T) {
 				t.Fatalf("synthetic timed selection = %q, want %q: %v", best.Name, tt.want, err)
 			}
 			sh := m.shapes["shape"]
-			if got := m.scoreCandidate(a, HardwareTwin{}, sh, rec); got != float64(tt.aUS) {
+			if got := m.scoreCandidate("shape", a, HardwareTwin{}, sh, rec); got != float64(tt.aUS) {
 				t.Fatalf("timed score = %g, want measured EMA %d", got, tt.aUS)
 			}
 			if tt.metrics.LocalSpillLoadBytes > 0 && rec.Bottleneck != BottleneckRegisterSpill {
