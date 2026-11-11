@@ -1,7 +1,5 @@
 package cudalower
 
-import "strings"
-
 // CType returns the C storage type name used in emitted kernel signatures.
 func (d DType) CType() string { return d.cType() }
 
@@ -82,24 +80,3 @@ func (l Launch) PTXASSharedBytes() int { return l.ptxasShared }
 
 // SetPTXASSharedBytes sets the static shared-memory byte count recorded from ptxas.
 func (l *Launch) SetPTXASSharedBytes(n int) { l.ptxasShared = n }
-
-// DeduplicateCUDAHelpers strips already-emitted shared WGMMA / FP4 device
-// helper blocks from s, recording newly seen helper blocks in seen.
-func DeduplicateCUDAHelpers(s string, seen map[string]bool) string {
-	for _, key := range []struct {
-		name  string
-		block string
-	}{
-		{"nvfp4WGMMA", nvfp4WGMMAHelpers},
-		{"wgmmaSwizzle", wgmmaSwizzleHelpers},
-		{"blackwellFP4", blackwellFP4Helpers},
-	} {
-		if strings.Contains(s, key.block) {
-			if seen[key.name] {
-				s = strings.Replace(s, key.block, "", 1)
-			}
-			seen[key.name] = true
-		}
-	}
-	return s
-}

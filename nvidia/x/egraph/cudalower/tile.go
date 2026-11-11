@@ -112,7 +112,9 @@ type TileGEMM struct {
 	Stages int // 2 to 4; 0 means 3
 }
 
-const blackwellFP4Helpers = `// eg_e2m1x2_to_f16x2 widens the two E2M1 nibbles in the low byte of b to F16x2
+const blackwellFP4Helpers = `#ifndef EG_BLACKWELL_FP4_HELPERS
+#define EG_BLACKWELL_FP4_HELPERS
+// eg_e2m1x2_to_f16x2 widens the two E2M1 nibbles in the low byte of b to F16x2
 // (cvt.rn.f16x2.e2m1x2 on sm_100a / sm_103a / sm_110a / sm_120a / sm_121a and sm_100f..sm_121f).
 EG_DEV uint32_t eg_e2m1x2_to_f16x2(uint32_t b) {
 #if defined(EG_HOST_EMU)
@@ -165,6 +167,7 @@ EG_DEV void eg_dequant_nvfp4(uint32_t q, uint32_t s_e4m3, uint32_t out[2]) {
     out[1] = eg_pack_bf16x2(eg_bf16_to_f32(h[1]) * sf, eg_bf16_hi_to_f32(h[1]) * sf);
 }
 
+#endif // EG_BLACKWELL_FP4_HELPERS
 `
 
 func (g TileGEMM) norm() (TileGEMM, error) {

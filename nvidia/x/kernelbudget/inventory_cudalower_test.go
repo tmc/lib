@@ -261,16 +261,16 @@ func srcEmit(launcher string, src func() (string, error), declared, block map[st
 // layerEmit returns an emit of the plan model.CompileLayer lowers for cfg
 // at batchM rows on device: the layer term, lowered and scheduled for the
 // device (cudalower SelectSchedules, then the model's Hopper and Blackwell
-// tile choices). CompiledLayer.CUDASource, which is Plan.Source, defines
-// the WGMMA and FP4 helpers once per tile GEMM and nvcc refuses it, so the
-// unit is the plan's kernels with the helpers deduplicated.
+// tile choices), through Plan.Source. CompiledLayer.CUDASource is that
+// text, followed at small batches by the layer's megakernel, which no
+// unit covers yet.
 func layerEmit(cfg model.ArchConfig, batchM int, device string) func() (emitted, error) {
 	return func() (emitted, error) {
 		l, err := model.CompileLayer(cfg, batchM, 2048, device)
 		if err != nil {
 			return emitted{}, err
 		}
-		src, err := kernelsSource(l.Plan, true)
+		src, err := l.Plan.Source()
 		if err != nil {
 			return emitted{}, err
 		}
@@ -281,25 +281,6 @@ func layerEmit(cfg model.ArchConfig, batchM int, device string) func() (emitted,
 			}
 		}
 		return emitted{src: src, declared: declared, launcher: "nvidia/x/egraph/model/layer_compile.go CompileLayer"}, nil
-	}
-}
-
-// layerTileEmit returns an emit of the first warp-specialized tile GEMM of
-// the plan model.CompileLayer lowers for cfg at batchM rows on device,
-// through TileGEMM.Source.
-func layerTileEmit(cfg model.ArchConfig, batchM int, device string) func() (emitted, error) {
-	return func() (emitted, error) {
-		l, err := model.CompileLayer(cfg, batchM, 2048, device)
-		if err != nil {
-			return emitted{}, err
-		}
-		for _, k := range l.Plan.Kernels {
-			if t := k.Tile; t != nil && t.WarpSpecialized {
-				src, err := t.Source()
-				return emitted{src: src, declared: map[string]int{t.Name: t.SharedBytes()}, launcher: "nvidia/x/egraph/model/layer_compile.go CompileLayer"}, err
-			}
-		}
-		return emitted{}, fmt.Errorf("%s: no warp-specialized tile", l.Plan.Name)
 	}
 }
 
@@ -360,13 +341,10 @@ func llamaIKETSource(pdl bool) func() (string, error) {
 
 // kernelsSource returns Prelude and each kernel of p with its launcher,
 // as Plan.Source does without the run function (which a split-K
-// SkinnyMMA plan does not have), and with dedup the kernels' shared
-// WGMMA and FP4 helpers emitted once (DeduplicateCUDAHelpers, as
-// model.RunCompiledDenseLayer assembles a layer).
-func kernelsSource(p *cudalower.Plan, dedup bool) (string, error) {
+// SkinnyMMA plan does not have).
+func kernelsSource(p *cudalower.Plan) (string, error) {
 	var b strings.Builder
 	b.WriteString(cudalower.Prelude)
-	seen := make(map[string]bool)
 	for _, k := range p.Kernels {
 		var e interface {
 			CUDA() (string, error)
@@ -399,9 +377,6 @@ func kernelsSource(p *cudalower.Plan, dedup bool) (string, error) {
 		src, err := e.CUDA()
 		if err != nil {
 			return "", err
-		}
-		if dedup {
-			src = cudalower.DeduplicateCUDAHelpers(src, seen)
 		}
 		l, err := e.Launcher()
 		if err != nil {
@@ -498,7 +473,7 @@ func cudalowerUnits() []unit {
 				return emitted{}, err
 			}
 			p.UseSkinnyMMA(48)
-			src, err := kernelsSource(p, false)
+			src, err := kernelsSource(p)
 			return emitted{src: src, declared: declaredOf(p), launcher: bind}, err
 		},
 			"_Z33llama_pfn_post_llama_pfn_post_outiPKfS0_Pt",
@@ -639,11 +614,29 @@ func cudalowerUnits() []unit {
 			"sm_90a _Z13attn_attn_outPKhS0_S0_PKiiS2_PKfS4_PfPh": {frame: 24, why: "WGMMA PagedAttention; known, not fixed in this lane"},
 		}),
 		// At 128 rows on an H200 every dense GEMM is a warp-specialized
-		// WGMMA tile, whose mbarrier helpers DeduplicateCUDAHelpers does
-		// not cover, so the unit is the first of them alone.
-		emitUnit("cudalower/llama8b-wstile-h200-m128", []string{sm90a}, cxx20, layerTileEmit(llama8B, 128, "NVIDIA H200"),
+		// WGMMA tile.
+		except(emitUnit("cudalower/llama8b-layer-h200-m128", []string{sm90a}, cxx20, layerEmit(llama8B, 128, "NVIDIA H200"),
+			"_Z20layer_layer_out_wideiPKfPKtPt",
+			"_Z23layer_layer_out_clusteriPKfPKtPt",
+			"_Z15layer_layer_outiPKfPKtPt",
+			"_Z14layer_layer_t1iPKtS0_PKfPf",
+			"_Z19layer_layer_t2_wideiPKfPt",
+			"_Z22layer_layer_t2_clusteriPKfPt",
+			"_Z14layer_layer_t2iPKfPt",
+			"_Z14layer_layer_t3iPKtS0_Pf",
+			"_Z19layer_layer_t4_wideiPKfPKtPt",
+			"_Z22layer_layer_t4_clusteriPKfPKtPt",
+			"_Z14layer_layer_t4iPKfPKtPt",
+			"_Z14layer_layer_t5iPKtS0_S0_Pf",
+			"_Z14layer_layer_t6PKtPKhS2_PKiiS4_PKfS6_PtPh",
 			"_Z14layer_layer_t7iPKtS0_Pt",
-		),
+			"_Z19layer_layer_t8_wideiPKtS0_Pt",
+			"_Z22layer_layer_t8_clusteriPKtS0_Pt",
+			"_Z14layer_layer_t8iPKtS0_Pt",
+		), map[string]exception{
+			"sm_90a _Z14layer_layer_t6PKtPKhS2_PKiiS4_PKfS6_PtPh": {frame: 24, why: "PagedAttention; known, not fixed in this lane"},
+			"sm_90a _Z19layer_layer_t2_wideiPKfPt":                {frame: 8, stores: 8, loads: 8, why: "wide row kernel; known, not fixed in this lane"},
+		}),
 	}
 }
 
@@ -681,6 +674,6 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/tile.go":                 {n: 2, units: []string{"cudalower/llama1b-prefill-post", "cudalower/qwen3moe-layer-h200-m8"}},
 	"nvidia/x/egraph/cudalower/topk.go":                 {n: 2, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 	"nvidia/x/egraph/cudalower/umma.go":                 {n: 2, units: []string{"cudalower/llama1b-post-m1-sm100a"}},
-	"nvidia/x/egraph/cudalower/warpspec.go":             {n: 1, units: []string{"cudalower/llama8b-wstile-h200-m128"}},
+	"nvidia/x/egraph/cudalower/warpspec.go":             {n: 1, units: []string{"cudalower/llama8b-layer-h200-m128"}},
 	"nvidia/x/egraph/cudalower/wgmma.go":                {n: 1, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 }

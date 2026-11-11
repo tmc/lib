@@ -979,6 +979,35 @@ func shapeOf(e *egraph.Expr) ([]int, error) {
 	return shapeOfModel(e)
 }
 
+// tileRunArgs returns args, the tensors a run function passes to g's
+// launcher, with each tensor whose element type is not the parameter's
+// reinterpreted as the parameter's type: a WGMMA tile with Repacked NVFP4
+// weights reads the U8 weight tensor as 32-bit words.
+func tileRunArgs(g TileGEMM, args []string, dtypes map[string]DType) ([]string, error) {
+	g, err := g.norm()
+	if err != nil {
+		return nil, err
+	}
+	params := g.params()[1:]
+	if len(params) != len(args) {
+		return nil, fmt.Errorf("tile gemm %s: %d args for %d parameters", g.Name, len(args), len(params))
+	}
+	out := slices.Clone(args)
+	for i, decl := range params {
+		dt, ok := dtypes[args[i]]
+		if !ok {
+			continue
+		}
+		f := strings.Fields(decl)
+		typ := strings.Join(slices.DeleteFunc(f[:len(f)-1], func(s string) bool { return s == "__restrict__" }), " ")
+		elem := strings.TrimSuffix(strings.TrimPrefix(typ, "const "), "*")
+		if elem != dt.cType() {
+			out[i] = fmt.Sprintf("reinterpret_cast<%s>(%s)", typ, args[i])
+		}
+	}
+	return out, nil
+}
+
 // Source returns one load_inline translation unit with every kernel of the
 // plan and a host function
 //
@@ -1054,8 +1083,10 @@ func (p *Plan) Source() (string, error) {
 			}
 		}
 	}
+	dtypes := make(map[string]DType)
 	var params []string
 	for _, t := range p.Inputs {
+		dtypes[t.Name] = t.DType
 		qual := "const "
 		if mutatedInputs[t.Name] {
 			qual = ""
@@ -1063,6 +1094,7 @@ func (p *Plan) Source() (string, error) {
 		params = append(params, qual+t.DType.cType()+"* "+t.Name)
 	}
 	for _, t := range append(slices.Clone(p.Temps), p.Output) {
+		dtypes[t.Name] = t.DType
 		params = append(params, t.DType.cType()+"* "+t.Name)
 	}
 	fmt.Fprintf(&b, "\ninline void %s_run(%s, cudaStream_t stream) {\n", p.Name, strings.Join(params, ", "))
@@ -1071,10 +1103,14 @@ func (p *Plan) Source() (string, error) {
 		case k.GEMM != nil:
 			fmt.Fprintf(&b, "    %s_launch(%d, %s, stream);\n", k.GEMM.Name, k.M, strings.Join(k.Args, ", "))
 		case k.Tile != nil:
+			args, err := tileRunArgs(*k.Tile, k.Args, dtypes)
+			if err != nil {
+				return "", fmt.Errorf("plan %s: %w", p.Name, err)
+			}
 			if k.Tile.Grouped {
-				fmt.Fprintf(&b, "    %s_launch(%d, %d, %d, %s, stream);\n", k.Tile.Name, k.M, k.MaxRows, k.Experts, strings.Join(k.Args, ", "))
+				fmt.Fprintf(&b, "    %s_launch(%d, %d, %d, %s, stream);\n", k.Tile.Name, k.M, k.MaxRows, k.Experts, strings.Join(args, ", "))
 			} else {
-				fmt.Fprintf(&b, "    %s_launch(%d, %s, stream);\n", k.Tile.Name, k.M, strings.Join(k.Args, ", "))
+				fmt.Fprintf(&b, "    %s_launch(%d, %s, stream);\n", k.Tile.Name, k.M, strings.Join(args, ", "))
 			}
 		case k.MMA != nil:
 			fmt.Fprintf(&b, "    %s_launch(%d, %s, stream);\n", k.MMA.Name, k.M, strings.Join(k.Args, ", "))

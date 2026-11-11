@@ -461,6 +461,8 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
+#ifndef EG_WGMMA_SWIZZLE_HELPERS
+#define EG_WGMMA_SWIZZLE_HELPERS
 // eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
 // descriptor (layout mode 1, bits [63:62] = 1, LBO = 16) for the matrix at p
 // with stride byte offset sbo.
@@ -477,6 +479,9 @@ EG_DEV uint32_t eg_swizzle_128b(uint32_t offset) {
     return offset ^ (((offset >> 7) & 7u) << 4);
 }
 
+#endif // EG_WGMMA_SWIZZLE_HELPERS
+#ifndef EG_WARPSPEC_HELPERS
+#define EG_WARPSPEC_HELPERS
 #if !defined(EG_HOST_EMU)
 EG_DEV uint32_t eg_smem_u32(const void* p) { return (uint32_t)__cvta_generic_to_shared(p); }
 #endif
@@ -562,6 +567,7 @@ template <int R> EG_DEV void eg_setmaxnreg_inc() {
 #endif
 }
 
+#endif // EG_WARPSPEC_HELPERS
 EG_DEV void moe8_e4m3_ws_wgmma(float* d, uint64_t da, uint64_t db) {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_e4m3(d, da, db, 256);

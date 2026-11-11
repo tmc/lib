@@ -7,7 +7,9 @@ import (
 
 // warpSpecHelpers are the mbarrier, bulk-copy and register-budget helpers of
 // a warp-specialized kernel.
-const warpSpecHelpers = `#if !defined(EG_HOST_EMU)
+const warpSpecHelpers = `#ifndef EG_WARPSPEC_HELPERS
+#define EG_WARPSPEC_HELPERS
+#if !defined(EG_HOST_EMU)
 EG_DEV uint32_t eg_smem_u32(const void* p) { return (uint32_t)__cvta_generic_to_shared(p); }
 #endif
 
@@ -92,6 +94,7 @@ template <int R> EG_DEV void eg_setmaxnreg_inc() {
 #endif
 }
 
+#endif // EG_WARPSPEC_HELPERS
 `
 
 // cudaWarpSpecialized emits the warp-specialized form of g (normalized,

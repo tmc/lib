@@ -671,7 +671,6 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 	t.Helper()
 	var src strings.Builder
 	src.WriteString(cudalower.Prelude)
-	seenHelpers := make(map[string]bool)
 	var launches []string
 	wsZero := make(map[string]int)
 	for _, k := range p.Kernels {
@@ -680,7 +679,7 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 			if err != nil {
 				t.Fatal(err)
 			}
-			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(s)
 			grid, block, _ := k.GEMM.Grid()
 			launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d), dim3(%d), 0, %s<%d>, %s)",
 				grid[0], grid[1], block[0], k.GEMM.Name, k.M, strings.Join(k.Args, ", ")))
@@ -691,7 +690,7 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 			if err != nil {
 				t.Fatal(err)
 			}
-			src.WriteString(cudalower.DeduplicateCUDAHelpers(s, seenHelpers))
+			src.WriteString(s)
 			if k.Tile.Grouped {
 				grid, block := k.Tile.Grid(k.MaxRows, k.Experts)
 				launches = append(launches, fmt.Sprintf("eg_emu_launch(dim3(%d, %d, %d), dim3(%d), %d, %s, %d, %s)",

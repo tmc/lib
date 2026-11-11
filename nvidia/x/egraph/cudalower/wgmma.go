@@ -9,7 +9,9 @@ import (
 // WGMMA NVFP4 kernel for Repacked (dequant9 / scale2 / mul.rn.bf16x2).
 // Both eg_dequant_1w and eg_dequant_2w are generated directly from verified
 // bitopt programs ([bitopt.NVFP4Program1Word] and [bitopt.NVFP4Program2Word]).
-var nvfp4WGMMAHelpers = `#if defined(EG_HOST_EMU)
+var nvfp4WGMMAHelpers = `#ifndef EG_NVFP4_WGMMA_HELPERS
+#define EG_NVFP4_WGMMA_HELPERS
+#if defined(EG_HOST_EMU)
 EG_DEV uint32_t __funnelshift_l(uint32_t lo, uint32_t hi, uint32_t shift) {
     return (uint32_t)((((uint64_t)hi << 32) | (uint64_t)lo) << (shift & 31u) >> 32);
 }
@@ -55,9 +57,12 @@ EG_DEV uint32_t eg_wgmma_decode_nibble(uint32_t q, int j) {
     return ((x << 6) & 0x01C001C0u) | ((x << 12) & 0x80008000u);
 }
 
+#endif // EG_NVFP4_WGMMA_HELPERS
 `
 
-const wgmmaSwizzleHelpers = `// eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
+const wgmmaSwizzleHelpers = `#ifndef EG_WGMMA_SWIZZLE_HELPERS
+#define EG_WGMMA_SWIZZLE_HELPERS
+// eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
 // descriptor (layout mode 1, bits [63:62] = 1, LBO = 16) for the matrix at p
 // with stride byte offset sbo.
 EG_DEV uint64_t eg_wgmma_desc_128b(const void* p, uint32_t sbo) {
@@ -73,6 +78,7 @@ EG_DEV uint32_t eg_swizzle_128b(uint32_t offset) {
     return offset ^ (((offset >> 7) & 7u) << 4);
 }
 
+#endif // EG_WGMMA_SWIZZLE_HELPERS
 `
 
 // cudaWGMMA emits the WGMMA form of g (normalized, g.WGMMA set).

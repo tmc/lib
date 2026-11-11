@@ -461,6 +461,8 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
+#ifndef EG_NVFP4_WGMMA_HELPERS
+#define EG_NVFP4_WGMMA_HELPERS
 #if defined(EG_HOST_EMU)
 EG_DEV uint32_t __funnelshift_l(uint32_t lo, uint32_t hi, uint32_t shift) {
     return (uint32_t)((((uint64_t)hi << 32) | (uint64_t)lo) << (shift & 31u) >> 32);
@@ -537,6 +539,9 @@ EG_DEV uint32_t eg_wgmma_decode_nibble(uint32_t q, int j) {
     return ((x << 6) & 0x01C001C0u) | ((x << 12) & 0x80008000u);
 }
 
+#endif // EG_NVFP4_WGMMA_HELPERS
+#ifndef EG_WGMMA_SWIZZLE_HELPERS
+#define EG_WGMMA_SWIZZLE_HELPERS
 // eg_wgmma_desc_128b returns a 128B-swizzled wgmma shared-memory matrix
 // descriptor (layout mode 1, bits [63:62] = 1, LBO = 16) for the matrix at p
 // with stride byte offset sbo.
@@ -553,6 +558,7 @@ EG_DEV uint32_t eg_swizzle_128b(uint32_t offset) {
     return offset ^ (((offset >> 7) & 7u) << 4);
 }
 
+#endif // EG_WGMMA_SWIZZLE_HELPERS
 EG_DEV void moe8_w13_nvfp4_moe8_w13_nvfp4_out_wgmma(float* d, uint64_t da, uint64_t db) {
 #if defined(EG_HOST_EMU)
     eg_emu_wgmma_bf16(d, da, db, 128);
