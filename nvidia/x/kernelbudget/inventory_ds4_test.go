@@ -10,6 +10,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -297,8 +298,10 @@ func ds4MathKernels() []kernel {
 	// past the ceiling fails. The rows record the ceiling.
 	tile := c("cudaScoreTileShared")
 	// The batched tile is DS4_SCORE_TILE_HEADS query rows and 32 key rows,
-	// all of DS4_SCORE_TILE_STRIDE floats (cuda_compressed.cu:1273-1276).
-	const tileBatch = (16 + 32) * 513 * 4
+	// all of DS4_SCORE_TILE_STRIDE floats (cuda_compressed.cu:1273-1276);
+	// 32 is the kernel's own literal (g_base, sh_add). sh_add is static.
+	d := ds4Define("cuda_compressed.cu")
+	tileBatch := (d("DS4_SCORE_TILE_HEADS") + 32) * d("DS4_SCORE_TILE_STRIDE") * 4
 	// ds4_attention_mixed_fused's launcher requests 4 bytes per score with
 	// no attribute raised, so the driver refuses a launch above 48 KiB. It
 	// runs only when the tile kernels are absent, which loadMathKernels
@@ -344,9 +347,9 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_attention_mixed_prepare_batch", block: 64, launcher: cmp("cudaFoundation.mixedAttentionPrepareBatch")},
 		{entry: "ds4_attention_mixed_prepare_kv_batch", block: 64, launcher: cmp("cudaFoundation.mixedAttentionPrepareKVBatch")},
 		{entry: "ds4_head_rms_rope_batch", block: 256, launcher: cmp("cudaFoundation.headRMSRoPEBatch")},
-		// The launcher requests 99072 bytes (cuda_compressed_linux.go:386)
-		// and loadMathKernels raises the ceiling to that.
-		{entry: "ds4_attention_mixed_scores_tile_batch", block: 512, smem: 99072, declared: tileBatch, launcher: cmp("cudaFoundation.mixedAttentionTileScoresBatch")},
+		// The launcher requests cudaScoreTileBatchShared, and
+		// loadMathKernels raises the ceiling to that.
+		{entry: "ds4_attention_mixed_scores_tile_batch", block: 512, smem: c("cudaScoreTileBatchShared"), declared: tileBatch, launcher: cmp("cudaFoundation.mixedAttentionTileScoresBatch")},
 		{entry: "ds4_attention_mixed_finalize_batch", block: 512, smem: tile, declared: tile, launcher: cmp("cudaFoundation.mixedAttentionFinalizeBatch")},
 		{entry: "ds4_attention_mixed_commit_raw", block: 64, launcher: cmp("cudaFoundation.mixedAttentionCommitRaw")},
 
@@ -493,11 +496,6 @@ func ds4MathExceptions() map[string]exception {
 
 func ds4Units() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; WithDeviceArch adds only the target
-	tileBatchWhy := "the launcher requests 99072 bytes (cuda_compressed_linux.go:386), 576 more than the 48 rows of DS4_SCORE_TILE_STRIDE floats the kernel lays out (cuda_compressed.cu:1273-1276); known, not fixed in this lane"
-	tileBatchFindings := make(map[string]string)
-	for _, arch := range ds4PlainArchs {
-		tileBatchFindings[arch+" ds4_attention_mixed_scores_tile_batch"] = tileBatchWhy
-	}
 	return []unit{
 		{
 			// loadMathKernels, cuda_runtime_linux.go:1442: nvrtcx.Compile
@@ -518,7 +516,6 @@ func ds4Units() []unit {
 			},
 			kernels:    concatKernels(ds4ProbeKernels(), ds4ExpertKernels(), ds4MathKernels()),
 			exceptions: ds4MathExceptions(),
-			findings:   tileBatchFindings,
 		},
 		{
 			// loadQ80Quantizer, cuda_q80_linux.go:288-293, compiles
@@ -575,6 +572,28 @@ func concatKernels(ks ...[]kernel) []kernel {
 		all = append(all, k...)
 	}
 	return all
+}
+
+// ds4Define returns a function that gives the value of an integer
+// #define in ds4's file name, "#define NAME 513u", panicking as
+// goPackage.int does if there is none.
+func ds4Define(name string) func(string) int {
+	return func(macro string) int {
+		data, err := os.ReadFile(filepath.Join(root, ds4, name))
+		if err != nil {
+			panic(err)
+		}
+		re := regexp.MustCompile(`(?m)^#define\s+` + regexp.QuoteMeta(macro) + `\s+(\d+)u?\s*$`)
+		m := re.FindSubmatch(data)
+		if m == nil {
+			panic(fmt.Sprintf("no integer #define %s in %s/%s", macro, ds4, name))
+		}
+		n, err := strconv.Atoi(string(m[1]))
+		if err != nil {
+			panic(err)
+		}
+		return n
+	}
 }
 
 // ds4Dead is the skip reason for a ds4-min source whose only compiler,

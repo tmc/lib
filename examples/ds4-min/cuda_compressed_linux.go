@@ -23,6 +23,12 @@ type cudaCompressedState struct {
 // track both strides in cuda_compressed.cu.
 const cudaScoreTileShared = 16*513*4 + 16*512*2
 
+// cudaScoreTileBatchShared is the dynamic shared memory
+// ds4_attention_mixed_scores_tile_batch asks for: DS4_SCORE_TILE_HEADS query
+// rows and the batch tile's 32 key rows, all of DS4_SCORE_TILE_STRIDE floats.
+// It must track that stride in cuda_compressed.cu.
+const cudaScoreTileBatchShared = (16 + 32) * 513 * 4
+
 // cudaSelectBlock is the thread count of one ds4_indexer_select block. It
 // also sets the tile width of that kernel's fallback threshold-and-sort path,
 // which is correct for any tile: the threshold never exceeds the 512th largest
@@ -383,7 +389,7 @@ func (r *cudaFoundation) mixedAttentionTileScoresBatch(raw, comp cudamem.Slice[f
 		if err := cudalaunch.Kernel(r.mixedAttentionTileScoresBatchFn).
 			Grid(tileGridX, 4, uint32(numTokens)).
 			Block(512, 1, 1).
-			SharedMem(99072).
+			SharedMem(cudaScoreTileBatchShared).
 			On(r.stream()).
 			Launch(raw, comp, allowed, scores, out, tokenNComp, uint32(basePosition), uint32(rawCap), uint32(maxComp), uint32(scoreStride), uint32(numTokens)); err != nil {
 			return fmt.Errorf("cuda: launch mixed attention tile scores batch: %w", err)
