@@ -11,7 +11,8 @@ import (
 // the oldest version written, so every version encodes its bodies alike.
 func TestASTVersionsShareSubset(t *testing.T) {
 	oldest := astVersions[0]
-	for name := range astBodyOps {
+	for _, o := range astBodyOps() {
+		name := o.name
 		spec, ok := astOpSpec("cuda_tile." + name)
 		if !ok {
 			t.Errorf("%s: not in opspec", name)

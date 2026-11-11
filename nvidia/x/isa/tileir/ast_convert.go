@@ -44,14 +44,17 @@ func bitWidth(k TypeKind) int {
 	return 0
 }
 
-// conversionOp reports whether name is one of the operations that change
-// the element type of a tile and keep its shape.
-func conversionOp(name string) bool {
-	switch name {
-	case "ftof", "ftoi", "itof", "exti", "trunci", "bitcast":
-		return true
+// convertOps returns the operations that change the element type of a
+// tile and keep its shape.
+func convertOps() []astOp {
+	return []astOp{
+		{name: "ftof", check: checkConversion, attrs: checkFtofAttrs},
+		{name: "ftoi", check: checkConversion, attrs: checkFtoiAttrs},
+		{name: "itof", check: checkConversion, attrs: checkItofAttrs},
+		{name: "exti", check: checkConversion},
+		{name: "trunci", check: checkConversion},
+		{name: "bitcast", check: checkConversion},
 	}
-	return false
 }
 
 // checkConversion checks the operand and result types of a conversion
@@ -60,7 +63,7 @@ func conversionOp(name string) bool {
 // the floating-point type (2952-2955), bitcast keeps the width
 // (1804-1815). Of the floating-point types only the base ones are
 // admitted.
-func checkConversion(name string, result Type, operands []Type) error {
+func checkConversion(name string, result Type, operands, returns []Type) error {
 	to, ok := result.(*TileType)
 	if !ok || to == nil || len(operands) != 1 {
 		return astUnsupported("%s needs one tile operand", name)
@@ -99,51 +102,26 @@ func checkConversion(name string, result Type, operands []Type) error {
 	return nil
 }
 
-// checkAttributes checks the attribute values of the operations whose
-// vendor verifier admits only some of them. astModule decodes every body
-// it encodes, so the decoder's call is the single check for both
-// directions.
-func checkAttributes(name, attributes string) error {
-	attrs, err := astAttributes(attributes)
-	if err != nil {
-		return err
+// Nearest even is valid for every pair (Ops.td:2198-2240).
+func checkFtofAttrs(attrs map[string]string, text string) error {
+	if text != "{rounding_mode = nearest_even}" {
+		return astUnsupported("ftof requires rounding_mode = nearest_even")
 	}
-	switch name {
-	case "ftof":
-		// Nearest even is valid for every pair (Ops.td:2198-2240).
-		if attributes != "{rounding_mode = nearest_even}" {
-			return astUnsupported("ftof requires rounding_mode = nearest_even")
-		}
-	case "exp":
-		if attributes != "{rounding_mode = full}" {
-			return astUnsupported("exp requires rounding_mode = full")
-		}
-	case "itof":
-		// CudaTile.cpp:2390-2401.
-		if attrs["rounding_mode"] != "nearest_even" {
-			return astUnsupported("itof requires rounding_mode = nearest_even")
-		}
-	case "ftoi":
-		// CudaTile.cpp:2921-2927.
-		if attrs["rounding_mode"] != "nearest_int_to_zero" {
-			return astUnsupported("ftoi requires rounding_mode = nearest_int_to_zero")
-		}
-	case "divi":
-		// CudaTile.cpp:2154-2168.
-		switch attrs["rounding"] {
-		case "zero", "positive_inf":
-		case "negative_inf":
-			if attrs["signedness"] == "unsigned" {
-				return astUnsupported("divi rounding = negative_inf is not allowed with unsigned")
-			}
-		default:
-			return astUnsupported("divi requires rounding = zero, negative_inf or positive_inf")
-		}
-	case "negi":
-		// CudaTile.cpp:5281-5287.
-		if attrs["overflow"] == "no_unsigned_wrap" {
-			return astUnsupported("negi does not support overflow = no_unsigned_wrap")
-		}
+	return nil
+}
+
+// CudaTile.cpp:2390-2401.
+func checkItofAttrs(attrs map[string]string, text string) error {
+	if attrs["rounding_mode"] != "nearest_even" {
+		return astUnsupported("itof requires rounding_mode = nearest_even")
+	}
+	return nil
+}
+
+// CudaTile.cpp:2921-2927.
+func checkFtoiAttrs(attrs map[string]string, text string) error {
+	if attrs["rounding_mode"] != "nearest_int_to_zero" {
+		return astUnsupported("ftoi requires rounding_mode = nearest_int_to_zero")
 	}
 	return nil
 }

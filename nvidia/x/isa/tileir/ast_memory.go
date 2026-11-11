@@ -6,6 +6,47 @@ import (
 	"strings"
 )
 
+// memoryOps returns the token, pointer, load and store operations.
+func memoryOps() []astOp {
+	return []astOp{
+		{name: "make_token", check: checkToken, region: outsideRegion},
+		{name: "join_tokens", check: checkToken, region: outsideRegion},
+		{name: "offset", check: checkOffset},
+		{name: "load_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
+		{name: "store_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
+	}
+}
+
+func checkToken(name string, result Type, operands, returns []Type) error {
+	if !astTokenType(result) || (name == "join_tokens" && len(operands) == 0) {
+		return astUnsupported("invalid token operation")
+	}
+	for _, t := range operands {
+		if !astTokenType(t) {
+			return astUnsupported("non-token join operand")
+		}
+	}
+	return nil
+}
+
+func checkOffset(name string, result Type, operands, returns []Type) error {
+	from, to, err := vectorTypes(result, operands)
+	if err != nil {
+		return err
+	}
+	if len(operands) != 2 || !typeEqual(from, to) {
+		return astUnsupported("pointer offset source/result mismatch")
+	}
+	if err := checkMemoryPointer(to); err != nil {
+		return err
+	}
+	offset, ok := operands[1].(*TileType)
+	if !ok || offset == nil || offset.ElementType.Kind() != KindInt64 || !sameASTShape(offset, to) {
+		return astUnsupported("pointer offset needs same-shape i64 indices")
+	}
+	return nil
+}
+
 func memoryOp(name string) bool {
 	return name == "cuda_tile.load_ptr_tko" || name == "cuda_tile.store_ptr_tko"
 }
@@ -211,7 +252,7 @@ func encodeMemoryAttrs(body []byte, op *Operation, attrs map[string]string, valu
 	return appendVarInt(body, uint64(index)), nil
 }
 
-func checkMemoryOperands(name string, result Type, operands []Type) error {
+func checkMemoryOperands(name string, result Type, operands, returns []Type) error {
 	if _, err := memoryFlags("cuda_tile."+name, operands); err != nil {
 		return err
 	}

@@ -2,9 +2,9 @@ package tileir
 
 import (
 	"fmt"
-	"math"
-	"strconv"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Region wire layout, from cuda-tile v13.5.0 (25732e3308):
@@ -24,33 +24,53 @@ import (
 //     BytecodeReader.cpp:1567). The operation's own results are numbered
 //     after the whole operation, regions included (BytecodeWriter.cpp:1139-1142).
 
-// astRegionOps are the region operations the AST encoder writes. Every
-// other operation with regions is refused with ErrRegions.
-var astRegionOps = map[string]bool{"cuda_tile.for": true, "cuda_tile.reduce": true}
+// An astRegionOp describes one operation with a region that the AST
+// encoder writes. Its region is a single block that ends in the
+// terminator term.
+type astRegionOp struct {
+	name string // with the dialect prefix
+	term string // with the dialect prefix
+	pure bool   // the block must be free of memory effects
 
-// astRegionBodyOp reports whether the operation named name (without the
-// dialect prefix) may appear inside a region: the straight-line subset
-// without return or new tokens, and with loads and stores only if memory
-// is set. Reduce bodies must be free of memory effects
-// (CudaTile.cpp:6007-6024), so memory is set only outside every reduce. A
-// loop body continues the function's memory token chain through a
-// loop-carried token (see checkMemoryChain).
-func astRegionBodyOp(name string, memory bool) bool {
-	switch name {
-	case "return", "make_token", "join_tokens":
-		return false
-	case "load_ptr_tko", "store_ptr_tko":
-		return memory
-	}
-	return astBodyOps[name]
+	// encode checks the operand and result types and appends the
+	// attributes to body. It returns the block's argument types and the
+	// types term must carry.
+	encode func(e *astEncoder, body []byte, spec opSpec, attrs map[string]string, operands, results []Type) (out []byte, args, carried []Type, err error)
+
+	// decode reads the attributes and then the operands, setting
+	// op.Attributes and op.Operands. It returns what encode does.
+	decode func(d *astDecoder, op *Operation, spec opSpec, results []Type) (args, carried []Type, err error)
 }
 
-// Attribute tags of self-contained attributes, such as the elements of
-// reduce's identities array (include/cuda_tile/Dialect/CudaTile/IR/BytecodeAttrOpcodes.td:43-44).
-const (
-	attrTagInteger = 1
-	attrTagFloat   = 2
-)
+// astRegionOps returns the region operations the AST encoder writes.
+// Every other operation with regions is refused with ErrRegions. Each
+// category of operation lists its own in its own file.
+func astRegionOps() []astRegionOp {
+	return slices.Concat(
+		controlRegionOps(),
+		reduceRegionOps(),
+	)
+}
+
+// astRegionIndex is astRegionOps by name, built on first use; see
+// astBodyIndex.
+var astRegionIndex struct {
+	once sync.Once
+	ops  map[string]astRegionOp
+}
+
+// lookupRegionOp returns the astRegionOp of the operation named name, with
+// the dialect prefix.
+func lookupRegionOp(name string) (astRegionOp, bool) {
+	astRegionIndex.once.Do(func() {
+		astRegionIndex.ops = make(map[string]astRegionOp)
+		for _, r := range astRegionOps() {
+			astRegionIndex.ops[r.name] = r
+		}
+	})
+	r, ok := astRegionIndex.ops[name]
+	return r, ok
+}
 
 // carriedType reports an error unless t may be a loop-carried or reduced
 // value: a tile of numbers.
@@ -62,83 +82,9 @@ func carriedType(t Type) error {
 	return nil
 }
 
-// forTypes checks the operand and result types of cuda_tile.for and
-// returns its block argument types and the types continue must carry.
-// The bounds and step are scalar integer tiles of one type
-// (Ops.td:2048-2136), the block takes the induction variable of that type
-// first (CudaTile.cpp:3206-3216), and the init values, iteration values and
-// results agree.
-func forTypes(operands, results []Type) (args, carried []Type, err error) {
-	if len(operands) != 3+len(results) {
-		return nil, nil, astUnsupported("cuda_tile.for has %d operands, want %d", len(operands), 3+len(results))
-	}
-	bound, ok := operands[0].(*TileType)
-	if !ok || bound == nil || len(bound.Shape) != 0 || !bound.ElementType.IsInt() {
-		return nil, nil, astUnsupported("cuda_tile.for bounds must be scalar integer tiles")
-	}
-	if !typeEqual(operands[1], bound) || !typeEqual(operands[2], bound) {
-		return nil, nil, astUnsupported("cuda_tile.for bounds and step differ in type")
-	}
-	for i, t := range results {
-		// Loop-carried values may be any type but a view (Ops.td:2132-2135,
-		// CudaTile.cpp:3115-3150); a token
-		// carries the memory chain through the body.
-		if !astTokenType(t) {
-			if err := carriedType(t); err != nil {
-				return nil, nil, err
-			}
-		}
-		if !typeEqual(operands[3+i], t) {
-			return nil, nil, astUnsupported("cuda_tile.for init value %d has type %s, result has %s", i, operands[3+i], t)
-		}
-	}
-	return append([]Type{bound}, results...), results, nil
-}
-
-// reduceTypes checks the operand and result types of cuda_tile.reduce
-// along dim and returns its block argument types, the types yield must
-// carry and the element type of each operand. Operands share one shape,
-// each result drops dim (ReduceOp::inferReturnTypes, CudaTile.cpp:6118-6137),
-// and the block takes a pair of rank-0 tiles per operand
-// (verifyAggregateOpRegions, CudaTile.cpp:5921-6025).
-func reduceTypes(operands, results []Type, dim uint64) (args, carried, elems []Type, err error) {
-	if len(operands) == 0 || len(results) != len(operands) {
-		return nil, nil, nil, astUnsupported("cuda_tile.reduce has %d operands and %d results", len(operands), len(results))
-	}
-	var shape []int64
-	for i, t := range operands {
-		if err := carriedType(t); err != nil {
-			return nil, nil, nil, err
-		}
-		tile := t.(*TileType)
-		if i == 0 {
-			shape = tile.Shape
-			if dim >= uint64(len(shape)) {
-				return nil, nil, nil, astUnsupported("cuda_tile.reduce dim %d out of range for rank %d", dim, len(shape))
-			}
-		} else if !sameASTShape(tile, operands[0].(*TileType)) {
-			return nil, nil, nil, astUnsupported("cuda_tile.reduce operands differ in shape")
-		}
-		var reduced []int64
-		for d, n := range shape {
-			if uint64(d) != dim {
-				reduced = append(reduced, n)
-			}
-		}
-		if !typeEqual(results[i], NewTile(reduced, tile.ElementType)) {
-			return nil, nil, nil, astUnsupported("cuda_tile.reduce result %d has type %s", i, results[i])
-		}
-		scalar := NewTile(nil, tile.ElementType)
-		args = append(args, scalar, scalar)
-		carried = append(carried, scalar)
-		elems = append(elems, tile.ElementType)
-	}
-	return args, carried, elems, nil
-}
-
-// regionOp appends the encoding of a cuda_tile.for or cuda_tile.reduce
-// operation and defines its results.
-func (e *astEncoder) regionOp(body []byte, op *Operation, spec opSpec) ([]byte, error) {
+// regionOp appends the encoding of op, an operation with a region, and
+// defines its results.
+func (e *astEncoder) regionOp(body []byte, op *Operation, spec opSpec, r astRegionOp) ([]byte, error) {
 	if !versionAtLeast(e.version, spec.Since) {
 		return nil, astUnsupported("%s requires bytecode version %s, writing %s", op.OpCode, spec.Since, e.version)
 	}
@@ -167,27 +113,13 @@ func (e *astEncoder) regionOp(body []byte, op *Operation, spec opSpec) ([]byte, 
 		operands = append(operands, e.valueTypes[index])
 	}
 	body = appendVarInt(body, uint64(spec.Opcode))
-	// Both operations have variadic results, so a count precedes the
+	// Every region operation has variadic results, so a count precedes the
 	// result types (BytecodeGen.cpp:649-661, generateSimpleResultSerialization).
 	body = appendVarInt(body, uint64(len(results)))
 	for _, t := range results {
 		body = appendVarInt(body, uint64(registerType(&e.bm.Types, t)))
 	}
-	var args, carried []Type
-	var term string
-	switch op.OpCode {
-	case "cuda_tile.for":
-		args, carried, err = forTypes(operands, results)
-		if err != nil {
-			return nil, err
-		}
-		// The flags varint holds unsignedCmp, the only attribute.
-		body, err = encodeASTAttrs(body, spec, attrs, nil, e.bm, e.version)
-		term = "cuda_tile.continue"
-	case "cuda_tile.reduce":
-		body, args, carried, err = e.reduceAttrs(body, attrs, operands, results)
-		term = "cuda_tile.yield"
-	}
+	body, args, carried, err := r.encode(e, body, spec, attrs, operands, results)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +129,7 @@ func (e *astEncoder) regionOp(body []byte, op *Operation, spec opSpec) ([]byte, 
 		return nil, err
 	}
 	body = appendVarInt(body, uint64(len(op.Regions)))
-	if body, err = e.region(body, op, args, term, carried); err != nil {
+	if body, err = e.region(body, op, r, args, carried); err != nil {
 		return nil, err
 	}
 	if err := e.results(op.Results, results); err != nil {
@@ -206,149 +138,15 @@ func (e *astEncoder) regionOp(body []byte, op *Operation, spec opSpec) ([]byte, 
 	return body, nil
 }
 
-// reduceAttrs appends reduce's dim, an I32Attr written as a varint, and
-// identities, an ArrayAttr written as a count and one self-contained
-// attribute per element (BytecodeWriter.cpp:1234-1296, 1403-1418).
-func (e *astEncoder) reduceAttrs(body []byte, attrs map[string]string, operands, results []Type) ([]byte, []Type, []Type, error) {
-	for name := range attrs {
-		if name != "dim" && name != "identities" {
-			return nil, nil, nil, astUnsupported("unknown attribute %q", name)
-		}
-	}
-	dimText, ok := attrs["dim"]
-	if !ok {
-		return nil, nil, nil, astUnsupported("missing attribute dim")
-	}
-	dim, err := strconv.ParseUint(dimText, 10, 31)
-	if err != nil {
-		return nil, nil, nil, astUnsupported("invalid dim %q", dimText)
-	}
-	args, carried, elems, err := reduceTypes(operands, results, dim)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	text, ok := attrs["identities"]
-	if !ok || !strings.HasPrefix(text, "[") || !strings.HasSuffix(text, "]") {
-		return nil, nil, nil, astUnsupported("missing or malformed attribute identities")
-	}
-	var parts []string
-	if inner := strings.TrimSpace(text[1 : len(text)-1]); inner != "" {
-		parts = SplitOperands(inner)
-	}
-	if len(parts) != len(elems) {
-		return nil, nil, nil, astUnsupported("identities has %d values, want %d", len(parts), len(elems))
-	}
-	body = appendVarInt(body, dim)
-	body = appendVarInt(body, uint64(len(parts)))
-	for i, part := range parts {
-		body, err = e.identity(body, strings.TrimSpace(part), elems[i])
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	return body, args, carried, nil
-}
-
-// identity appends one identity "value : type" as a self-contained
-// attribute: a FloatAttr is its tag, its type index and its bits as an
-// APInt, a zigzag varint up to 64 bits (BytecodeWriter.cpp:219-240,
-// 1245-1255, 104-106); an IntegerAttr is its tag, its type index and its
-// zero-extended value as a varint (BytecodeWriter.cpp:1234-1244).
-func (e *astEncoder) identity(body []byte, text string, elem Type) ([]byte, error) {
-	value, typText, ok := strings.Cut(text, ":")
-	value, typText = strings.TrimSpace(value), strings.TrimSpace(typText)
-	t, err := ParseType(typText)
-	if !ok || err != nil || !typeEqual(t, elem) {
-		return nil, astUnsupported("identity %q must have type %s", text, elem)
-	}
-	bits, err := identityBits(value, elem.Kind())
-	if err != nil {
-		return nil, err
-	}
-	switch k := elem.Kind(); {
-	case k == KindFloat32 || k == KindFloat64:
-		body = appendVarInt(body, attrTagFloat)
-		body = appendVarInt(body, uint64(registerType(&e.bm.Types, elem)))
-		return appendVarInt(body, bits<<1^uint64(int64(bits)>>63)), nil
-	default:
-		body = appendVarInt(body, attrTagInteger)
-		body = appendVarInt(body, uint64(registerType(&e.bm.Types, elem)))
-		return appendVarInt(body, bits), nil
-	}
-}
-
-// identityBits returns the bits of an identity value of kind k: a decimal
-// or hexadecimal number, or for floats "0x" followed by the bits.
-func identityBits(value string, k TypeKind) (uint64, error) {
-	switch k {
-	case KindFloat32, KindFloat64:
-		width := 32
-		if k == KindFloat64 {
-			width = 64
-		}
-		if strings.HasPrefix(value, "0x") {
-			bits, err := strconv.ParseUint(value[2:], 16, width)
-			if err != nil {
-				return 0, astUnsupported("identity %q: %v", value, err)
-			}
-			return bits, nil
-		}
-		f, err := strconv.ParseFloat(value, width)
-		if err != nil {
-			return 0, astUnsupported("identity %q: %v", value, err)
-		}
-		if k == KindFloat32 {
-			return uint64(math.Float32bits(float32(f))), nil
-		}
-		return math.Float64bits(f), nil
-	case KindInt32, KindInt64:
-		width := 32
-		if k == KindInt64 {
-			width = 64
-		}
-		v, err := strconv.ParseInt(value, 0, width)
-		if err != nil {
-			return 0, astUnsupported("identity %q: %v", value, err)
-		}
-		if width == 32 {
-			return uint64(uint32(v)), nil
-		}
-		return uint64(v), nil
-	}
-	return 0, astUnsupported("identity element type %v", k)
-}
-
-// formatIdentity prints identity bits of type elem as identityBits reads
-// them back.
-func formatIdentity(bits uint64, elem Type) string {
-	switch elem.Kind() {
-	case KindFloat32:
-		f := math.Float32frombits(uint32(bits))
-		if f != f {
-			return fmt.Sprintf("0x%08X : %s", bits, elem)
-		}
-		return strconv.FormatFloat(float64(f), 'e', -1, 32) + " : " + elem.String()
-	case KindFloat64:
-		f := math.Float64frombits(bits)
-		if math.IsNaN(f) {
-			return fmt.Sprintf("0x%016X : %s", bits, elem)
-		}
-		return strconv.FormatFloat(f, 'e', -1, 64) + " : " + elem.String()
-	case KindInt32:
-		return strconv.FormatInt(int64(int32(bits)), 10) + " : " + elem.String()
-	}
-	return strconv.FormatInt(int64(bits), 10) + " : " + elem.String()
-}
-
 // region appends op's single region: one block whose arguments have the
-// types args and whose last operation is term carrying values of the
+// types args and whose last operation is r.term carrying values of the
 // types carried. Values defined in the block go out of scope at its end.
-func (e *astEncoder) region(body []byte, op *Operation, args []Type, term string, carried []Type) ([]byte, error) {
-	r := op.Regions[0]
-	if r == nil || len(r.Blocks) != 1 || r.Blocks[0] == nil {
+func (e *astEncoder) region(body []byte, op *Operation, r astRegionOp, args, carried []Type) ([]byte, error) {
+	region, term := op.Regions[0], r.term
+	if region == nil || len(region.Blocks) != 1 || region.Blocks[0] == nil {
 		return nil, astUnsupported("%s region must have one block", op.OpCode)
 	}
-	blk := r.Blocks[0]
+	blk := region.Blocks[0]
 	if len(blk.Args) != len(args) {
 		return nil, astUnsupported("%s block has %d arguments, want %d", op.OpCode, len(blk.Args), len(args))
 	}
@@ -357,7 +155,7 @@ func (e *astEncoder) region(body []byte, op *Operation, args []Type, term string
 	}
 	mark, scopeMark := len(e.valueTypes), len(e.scope)
 	e.depth++
-	if op.OpCode == "cuda_tile.reduce" {
+	if r.pure {
 		e.reduces++
 	}
 	body = appendVarInt(body, 1)
@@ -418,7 +216,7 @@ func (e *astEncoder) region(body []byte, op *Operation, args []Type, term string
 	}
 	e.scope, e.valueTypes = e.scope[:scopeMark], e.valueTypes[:mark]
 	e.depth--
-	if op.OpCode == "cuda_tile.reduce" {
+	if r.pure {
 		e.reduces--
 	}
 	return body, nil
@@ -436,10 +234,10 @@ func checkCarried(term string, got, want []Type) error {
 	return nil
 }
 
-// regionOp decodes a cuda_tile.for or cuda_tile.reduce operation whose
-// opcode has been read.
-func (d *astDecoder) regionOp(name string) (*Operation, error) {
+// regionOp decodes an operation with a region whose opcode has been read.
+func (d *astDecoder) regionOp(ro astRegionOp) (*Operation, error) {
 	c := &d.c
+	name := ro.name
 	spec := opSpecs[name]
 	if !versionAtLeast(d.version, spec.Since) {
 		return nil, astUnsupported("%s in a version %s body", name, d.version)
@@ -453,95 +251,9 @@ func (d *astDecoder) regionOp(name string) (*Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	var args, carried []Type
-	var term string
-	switch name {
-	case "cuda_tile.for":
-		flags, err := c.uint()
-		if err != nil || flags>>len(spec.Flags) != 0 {
-			return nil, fmt.Errorf("tileir: invalid operation flags")
-		}
-		if flags != 0 {
-			op.Attributes = "{unsignedCmp}"
-		}
-		count, err := c.uint()
-		if err != nil {
-			return nil, err
-		}
-		var operands []Type
-		if op.Operands, operands, err = d.operands(count); err != nil {
-			return nil, err
-		}
-		if args, carried, err = forTypes(operands, results); err != nil {
-			return nil, err
-		}
-		term = "cuda_tile.continue"
-	case "cuda_tile.reduce":
-		dim, err := c.uint()
-		if err != nil || dim > math.MaxInt32 {
-			return nil, fmt.Errorf("tileir: invalid reduce dim")
-		}
-		type identity struct {
-			tag, typ, bits uint64
-		}
-		count, err := c.uint()
-		if err != nil || count > uint64(len(c.data)-c.off) {
-			return nil, fmt.Errorf("tileir: invalid identities count")
-		}
-		var ids []identity
-		for range count {
-			var id identity
-			for _, p := range []*uint64{&id.tag, &id.typ, &id.bits} {
-				if *p, err = c.uint(); err != nil {
-					return nil, err
-				}
-			}
-			ids = append(ids, id)
-		}
-		count, err = c.uint()
-		if err != nil {
-			return nil, err
-		}
-		var operands, elems []Type
-		if op.Operands, operands, err = d.operands(count); err != nil {
-			return nil, err
-		}
-		if args, carried, elems, err = reduceTypes(operands, results, dim); err != nil {
-			return nil, err
-		}
-		if len(ids) != len(elems) {
-			return nil, fmt.Errorf("tileir: reduce has %d identities, want %d", len(ids), len(elems))
-		}
-		var texts []string
-		for i, id := range ids {
-			elem := elems[i]
-			isFloat := elem.Kind() == KindFloat32 || elem.Kind() == KindFloat64
-			want := uint64(attrTagInteger)
-			if isFloat {
-				want = attrTagFloat
-			}
-			if id.tag != want || id.typ >= uint64(len(d.types)) || !typeEqual(d.types[id.typ], elem) {
-				return nil, fmt.Errorf("tileir: reduce identity %d does not have type %s", i, elem)
-			}
-			bits := id.bits
-			if isFloat {
-				bits = bits>>1 ^ -(bits & 1)
-			}
-			width := 64
-			switch elem.Kind() {
-			case KindFloat32, KindInt32:
-				width = 32
-			case KindFloat64, KindInt64:
-			default:
-				return nil, astUnsupported("identity element type %s", elem)
-			}
-			if width < 64 && bits>>width != 0 {
-				return nil, fmt.Errorf("tileir: reduce identity %d does not fit %s", i, elem)
-			}
-			texts = append(texts, formatIdentity(bits, elem))
-		}
-		op.Attributes = fmt.Sprintf("{dim = %d, identities = [%s]}", dim, strings.Join(texts, ", "))
-		term = "cuda_tile.yield"
+	args, carried, err := ro.decode(d, op, spec, results)
+	if err != nil {
+		return nil, err
 	}
 	nr, err := c.uint()
 	if err != nil {
@@ -550,7 +262,7 @@ func (d *astDecoder) regionOp(name string) (*Operation, error) {
 	if nr != uint64(spec.NumRegions) {
 		return nil, fmt.Errorf("tileir: %s expected %d regions, got %d", name, spec.NumRegions, nr)
 	}
-	r, err := d.region(name, args, term, carried)
+	r, err := d.region(ro, args, carried)
 	if err != nil {
 		return nil, err
 	}
@@ -559,9 +271,10 @@ func (d *astDecoder) regionOp(name string) (*Operation, error) {
 	return op, nil
 }
 
-// region decodes a single-block region of the operation name.
-func (d *astDecoder) region(name string, args []Type, term string, carried []Type) (*Region, error) {
+// region decodes the single-block region of the operation ro.
+func (d *astDecoder) region(ro astRegionOp, args, carried []Type) (*Region, error) {
 	c := &d.c
+	name, term := ro.name, ro.term
 	blocks, err := c.uint()
 	if err != nil {
 		return nil, err
@@ -578,7 +291,7 @@ func (d *astDecoder) region(name string, args []Type, term string, carried []Typ
 	}
 	mark := len(d.values)
 	d.depth++
-	if name == "cuda_tile.reduce" {
+	if ro.pure {
 		d.reduces++
 	}
 	blk := &RegionBlock{}
@@ -643,7 +356,7 @@ func (d *astDecoder) region(name string, args []Type, term string, carried []Typ
 	}
 	d.values, d.names = d.values[:mark], d.names[:mark]
 	d.depth--
-	if name == "cuda_tile.reduce" {
+	if ro.pure {
 		d.reduces--
 	}
 	return &Region{Blocks: []*RegionBlock{blk}}, nil

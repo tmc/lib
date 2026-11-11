@@ -1,32 +1,132 @@
 package tileir
 
 import (
-	"bytes"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-// astBodyOps is the straight-line subset whose complete wire representation
-// is supported here. Scalar pointer memory frames use the separately pinned
-// spec in ast_memory.go. The region operations are in astRegionOps
-// (region_bytecode.go). An opcode being in opSpecs is not an encoding
-// promise.
-var astBodyOps = map[string]bool{
-	"constant": true, "make_token": true, "join_tokens": true, "return": true,
-	"absf": true, "absi": true, "negf": true, "negi": true,
-	"addf": true, "subf": true, "mulf": true, "divf": true,
-	"addi": true, "subi": true, "muli": true, "divi": true,
-	"maxf": true, "minf": true, "maxi": true, "mini": true,
-	"andi": true, "ori": true, "xori": true,
-	"cmpf": true, "cmpi": true, "select": true, "mmaf": true,
-	"load_ptr_tko": true, "store_ptr_tko": true,
-	"get_tile_block_id": true, "iota": true, "reshape": true,
-	"broadcast": true, "exti": true, "offset": true, "ftof": true, "exp": true, "rsqrt": true,
-	"trunci": true, "itof": true, "ftoi": true, "bitcast": true,
+// An astOp describes one region-free operation the AST encoder writes.
+// The wire form of an operation comes from opSpecs; an astOp holds what the
+// generated table does not say. An opcode being in opSpecs is not an
+// encoding promise.
+type astOp struct {
+	name string // without the dialect prefix
+
+	// check reports an error unless the operand and result types are ones
+	// the operation accepts. result is the result type, a FunctionType
+	// tuple if there are several (see astResultTypes), and returns holds
+	// the result types of the enclosing function.
+	check func(name string, result Type, operands, returns []Type) error
+
+	// attrs, if not nil, reports an error for attribute values that the
+	// vendor verifier refuses. text is the printed dictionary that attrs
+	// was parsed from.
+	attrs func(attrs map[string]string, text string) error
+
+	// region says where the operation may appear.
+	region regionUse
+}
+
+// A regionUse says whether an operation may appear inside a region.
+type regionUse int
+
+const (
+	inRegion      regionUse = iota // anywhere
+	outsideReduce                  // not in a reduce region, whose body has no memory effects
+	outsideRegion                  // in a function body only
+)
+
+// regionBody reports whether the operation may appear inside a region,
+// one outside every reduce region if memory is set. Reduce bodies must be
+// free of memory effects (CudaTile.cpp:6007-6024). A loop body continues
+// the function's memory token chain through a loop-carried token (see
+// checkMemoryChain).
+func (o astOp) regionBody(memory bool) bool {
+	switch o.region {
+	case outsideRegion:
+		return false
+	case outsideReduce:
+		return memory
+	}
+	return true
+}
+
+// astBodyOps returns the straight-line subset whose complete wire
+// representation is supported here. Each category of operation lists its
+// own in its own file; an operation is added there, not here. Scalar
+// pointer memory frames use the separately pinned spec in ast_memory.go.
+// The region operations are in astRegionOps (region_bytecode.go).
+func astBodyOps() []astOp {
+	return slices.Concat(
+		constantOps(),
+		memoryOps(),
+		arithOps(),
+		bitwiseOps(),
+		mathOps(),
+		convertOps(),
+		compareOps(),
+		shapeOps(),
+		matmulOps(),
+		controlOps(),
+	)
+}
+
+// astBodyIndex is astBodyOps by name. It is built on first use rather
+// than by an initializer, which would be an initialization cycle as soon
+// as a check reached the encoder.
+var astBodyIndex struct {
+	once sync.Once
+	ops  map[string]astOp
+}
+
+// lookupBodyOp returns the astOp of the operation named name, without the
+// dialect prefix.
+func lookupBodyOp(name string) (astOp, bool) {
+	astBodyIndex.once.Do(func() {
+		astBodyIndex.ops = make(map[string]astOp)
+		for _, o := range astBodyOps() {
+			astBodyIndex.ops[o.name] = o
+		}
+	})
+	o, ok := astBodyIndex.ops[name]
+	return o, ok
+}
+
+// EncodableOps returns the names of the operations that
+// [Module.EncodeBytecode] writes, such as "cuda_tile.addf", in sorted
+// order. It includes the operations with regions and the terminators of
+// their blocks. Encoding still refuses an operation in the list whose
+// types or attributes are outside what the encoder supports.
+func EncodableOps() []string {
+	var names []string
+	for _, o := range astBodyOps() {
+		names = append(names, "cuda_tile."+o.name)
+	}
+	for _, r := range astRegionOps() {
+		names = append(names, r.name, r.term)
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// checkAttributes checks the attribute values of the operations whose
+// vendor verifier admits only some of them. astModule decodes every body
+// it encodes, so the decoder's call is the single check for both
+// directions.
+func checkAttributes(o astOp, attributes string) error {
+	attrs, err := astAttributes(attributes)
+	if err != nil {
+		return err
+	}
+	if o.attrs == nil {
+		return nil
+	}
+	return o.attrs(attrs, attributes)
 }
 
 // Values and ordering come from NVIDIA/cuda-tile AttrDefs.td at 7e8e2e68.
@@ -300,15 +400,16 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	}
 	name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
 	if spec, ok := opSpecs[op.OpCode]; ok && spec.NumRegions > 0 {
-		if astRegionOps[op.OpCode] {
-			return e.regionOp(body, op, spec)
+		if r, ok := lookupRegionOp(op.OpCode); ok {
+			return e.regionOp(body, op, spec, r)
 		}
 		return nil, fmt.Errorf("%w: %w: %s has %d regions", ErrUnsupportedASTEncoding, ErrRegions, op.OpCode, spec.NumRegions)
 	}
-	if !astBodyOps[name] || op.OpCode != "cuda_tile."+name {
+	ao, ok := lookupBodyOp(name)
+	if !ok || op.OpCode != "cuda_tile."+name {
 		return nil, astUnsupported("operation %q", op.OpCode)
 	}
-	if e.depth > 0 && !astRegionBodyOp(name, e.reduces == 0) {
+	if e.depth > 0 && !ao.regionBody(e.reduces == 0) {
 		return nil, astUnsupported("%s inside a region", op.OpCode)
 	}
 	spec, ok := astOpSpec(op.OpCode)
@@ -361,7 +462,7 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkASTOperands(name, result, operandTypes, e.returns); err != nil {
+	if err := ao.check(name, result, operandTypes, e.returns); err != nil {
 		return nil, err
 	}
 	if err := e.results(op.Results, results); err != nil {
@@ -394,131 +495,6 @@ func (e *astEncoder) results(names []string, types []Type) error {
 			return astUnsupported("duplicate or unnamed result %s", res)
 		}
 		e.define(res, types[j])
-	}
-	return nil
-}
-
-func checkASTOperands(name string, result Type, operands, returns []Type) error {
-	if handled, err := checkVectorOperands(name, result, operands); handled {
-		return err
-	}
-	if name == "load_ptr_tko" || name == "store_ptr_tko" {
-		return checkMemoryOperands(name, result, operands)
-	}
-	if conversionOp(name) {
-		return checkConversion(name, result, operands)
-	}
-	if name == "return" {
-		if len(operands) != len(returns) {
-			return astUnsupported("return arity differs from function signature")
-		}
-		for i := range returns {
-			if !typeEqual(operands[i], returns[i]) {
-				return astUnsupported("return type mismatch")
-			}
-		}
-		return nil
-	}
-	if name == "make_token" || name == "join_tokens" {
-		if !astTokenType(result) || (name == "join_tokens" && len(operands) == 0) {
-			return astUnsupported("invalid token operation")
-		}
-		for _, t := range operands {
-			if !astTokenType(t) {
-				return astUnsupported("non-token join operand")
-			}
-		}
-		return nil
-	}
-	tile, ok := result.(*TileType)
-	if !ok {
-		return astUnsupported("numeric operation needs tile result")
-	}
-	if !tile.ElementType.IsNumber() {
-		return astUnsupported("numeric operation has pointer element type")
-	}
-	if name == "constant" {
-		return nil
-	}
-	// Ops.td:1844-1880 at NVIDIA/cuda-tile 7e8e2e68 permits full exp
-	// for the base floating-point types, emulating f16 and bf16 in f32.
-	// Approximate exp is deliberately outside this codec.
-	if name == "exp" && (len(operands) != 1 || !baseFloat(tile.ElementType.Kind())) {
-		return astUnsupported("exp requires one f16, bf16, f32 or f64 tile operand")
-	}
-	// The pinned Ops.td RsqrtOp schema (5522-5546) has one same-type base
-	// floating-point operand, one result, optional flush_to_zero and no
-	// regions (opcode 0x5D). Only the f32 form has been compared with
-	// vendor output.
-	if name == "rsqrt" && (len(operands) != 1 || !baseFloat(tile.ElementType.Kind())) {
-		return astUnsupported("rsqrt requires one f16, bf16, f32 or f64 tile operand")
-	}
-
-	if name == "mmaf" {
-		if len(operands) != 3 || !typeEqual(result, operands[2]) || len(tile.Shape) != 2 {
-			return astUnsupported("mmaf accumulator type or arity")
-		}
-		a, aok := operands[0].(*TileType)
-		b, bok := operands[1].(*TileType)
-		if !aok || !bok || len(a.Shape) != 2 || len(b.Shape) != 2 ||
-			a.Shape[1] != b.Shape[0] || a.Shape[0] != tile.Shape[0] || b.Shape[1] != tile.Shape[1] ||
-			!typeEqual(a.ElementType, b.ElementType) {
-			return astUnsupported("mmaf tile shape or element type")
-		}
-		// NVIDIA Ops.td:1489-1534 requires equal input element types and
-		// enumerates the accumulator/result types for each input type.
-		input, output := a.ElementType.Kind(), tile.ElementType.Kind()
-		supported := false
-		switch input {
-		case KindFloat8E4M3, KindFloat8E5M2, KindFloat16:
-			supported = output == KindFloat16 || output == KindFloat32
-		case KindBFloat16, KindTFloat32, KindFloat32:
-			supported = output == KindFloat32
-		case KindFloat64:
-			supported = output == KindFloat64
-		}
-		if !supported {
-			return astUnsupported("mmaf input/accumulator element type combination")
-		}
-		return nil
-	}
-	start := 0
-	if name == "select" {
-		mask, ok := operands[0].(*TileType)
-		if !ok || mask.ElementType.Kind() != KindInt1 || !sameASTShape(mask, tile) {
-			return astUnsupported("select predicate type")
-		}
-		start = 1
-	}
-	for _, operand := range operands[start:] {
-		want := result
-		if name == "cmpf" || name == "cmpi" {
-			want = operands[0]
-			source, ok := want.(*TileType)
-			if !ok || tile.ElementType.Kind() != KindInt1 || !sameASTShape(source, tile) {
-				return astUnsupported("comparison result type")
-			}
-		}
-		if !typeEqual(operand, want) {
-			return astUnsupported("operand/result type mismatch in %s", name)
-		}
-	}
-	if strings.HasSuffix(name, "f") {
-		source := tile
-		if name == "cmpf" {
-			source, _ = operands[0].(*TileType)
-		}
-		if !source.ElementType.IsFloat() {
-			return astUnsupported("floating operation has integer type")
-		}
-	} else if strings.HasSuffix(name, "i") {
-		source := tile
-		if name == "cmpi" {
-			source, _ = operands[0].(*TileType)
-		}
-		if !source.ElementType.IsInt() {
-			return astUnsupported("integer operation has floating type")
-		}
 	}
 	return nil
 }
@@ -592,21 +568,11 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 			return nil, astUnsupported("missing attribute %s", a.Name)
 		}
 		if a.Name == "value" {
-			data, err := encodeASTConstant(result, value)
+			var err error
+			body, err = encodeConstantAttr(body, bm, result, value)
 			if err != nil {
 				return nil, err
 			}
-			index := len(bm.Constants)
-			for i, old := range bm.Constants {
-				if bytes.Equal(old, data) {
-					index = i
-					break
-				}
-			}
-			if index == len(bm.Constants) {
-				bm.Constants = append(bm.Constants, data)
-			}
-			body = appendVarInt(body, uint64(index))
 			continue
 		}
 		if strings.HasPrefix(value, "\"") || strings.HasSuffix(value, "\"") {
@@ -632,96 +598,6 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 		body = appendVarInt(body, uint64(index))
 	}
 	return body, nil
-}
-
-func constantWidth(kind TypeKind) int {
-	switch kind {
-	case KindInt1, KindInt8, KindFloat8E4M3, KindFloat8E5M2, KindFloat8E8M0:
-		return 1
-	case KindInt16, KindFloat16, KindBFloat16:
-		return 2
-	case KindTFloat32:
-		return 3
-	case KindInt32, KindFloat32:
-		return 4
-	case KindInt64, KindFloat64:
-		return 8
-	}
-	return 0
-}
-
-func encodeASTConstant(typ Type, value string) ([]byte, error) {
-	tile, ok := typ.(*TileType)
-	if !ok {
-		return nil, astUnsupported("constant result is not a tile")
-	}
-	n, err := astElements(tile)
-	if err != nil {
-		return nil, err
-	}
-	width := constantWidth(tile.ElementType.Kind())
-	if width == 0 {
-		return nil, astUnsupported("constant element type %s", tile.ElementType)
-	}
-	var data []byte
-	if strings.HasPrefix(value, `dense<"0x`) && strings.HasSuffix(value, `">`) {
-		data, err = hex.DecodeString(value[len(`dense<"0x`) : len(value)-2])
-		if err != nil {
-			return nil, astUnsupported("invalid dense hexadecimal payload")
-		}
-	} else {
-		parts := []string{value}
-		if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
-			parts = SplitOperands(value[1 : len(value)-1])
-			if len(parts) != n {
-				return nil, astUnsupported("constant list length differs from tile extent")
-			}
-		}
-		for _, part := range parts {
-			var bits uint64
-			switch tile.ElementType.Kind() {
-			case KindFloat32:
-				f, e := strconv.ParseFloat(part, 32)
-				err = e
-				bits = uint64(math.Float32bits(float32(f)))
-			case KindFloat64:
-				f, e := strconv.ParseFloat(part, 64)
-				err = e
-				bits = math.Float64bits(f)
-			case KindInt32, KindInt64:
-				v, e := strconv.ParseInt(part, 0, width*8)
-				err = e
-				bits = uint64(v)
-			default:
-				return nil, astUnsupported("use dense hexadecimal bits for %s constants", tile.ElementType)
-			}
-			if err != nil {
-				return nil, astUnsupported("constant %q: %v", part, err)
-			}
-			var raw [8]byte
-			binary.LittleEndian.PutUint64(raw[:], bits)
-			data = append(data, raw[:width]...)
-		}
-	}
-	if err := checkConstantBytes(tile, n, width, data); err != nil {
-		return nil, err
-	}
-	return append(appendVarInt(nil, uint64(len(data))), data...), nil
-}
-
-func checkConstantBytes(tile *TileType, n, width int, data []byte) error {
-	if tile.ElementType.Kind() == KindInt1 {
-		packed := n / 8
-		if n%8 != 0 {
-			packed++
-		}
-		if len(data) != packed && !(len(data) == 1 && (data[0] == 0 || data[0] == 0xff)) {
-			return astUnsupported("invalid packed i1 constant length")
-		}
-	} else if len(data) != width && (n > int(^uint(0)>>1)/width || len(data) != n*width) {
-		return astUnsupported("constant bytes do not match tile extent")
-	}
-	return nil
 }
 
 type astCursor struct {
@@ -940,13 +816,14 @@ func (d *astDecoder) op() (*Operation, error) {
 	}
 	name, known := OpcodeNames[uint32(code)]
 	short := strings.TrimPrefix(name, "cuda_tile.")
-	if code <= math.MaxUint32 && known && astRegionOps[name] {
-		return d.regionOp(name)
+	if r, ok := lookupRegionOp(name); code <= math.MaxUint32 && known && ok {
+		return d.regionOp(r)
 	}
-	if code > math.MaxUint32 || !known || !astBodyOps[short] {
+	ao, ok := lookupBodyOp(short)
+	if code > math.MaxUint32 || !known || !ok {
 		return nil, astUnsupported("body opcode 0x%x at offset %d", code, c.off)
 	}
-	if d.depth > 0 && !astRegionBodyOp(short, d.reduces == 0) {
+	if d.depth > 0 && !ao.regionBody(d.reduces == 0) {
 		return nil, astUnsupported("%s inside a region", name)
 	}
 	spec, _ := astOpSpec(name)
@@ -996,27 +873,11 @@ func (d *astDecoder) op() (*Operation, error) {
 			return nil, err
 		}
 		if a.Name == "value" {
-			if index >= uint64(len(d.constants)) {
-				return nil, fmt.Errorf("tileir: invalid constant pool index")
-			}
-			pool := d.constants[index]
-			length, n := binary.Uvarint(pool)
-			tile, ok := result.(*TileType)
-			if !ok || n <= 0 || length != uint64(len(pool)-n) {
-				return nil, fmt.Errorf("tileir: malformed dense constant")
-			}
-			count, err := astElements(tile)
+			text, err := d.constantAttr(index, result)
 			if err != nil {
 				return nil, err
 			}
-			width := constantWidth(tile.ElementType.Kind())
-			if width == 0 {
-				return nil, astUnsupported("constant type %s", tile.ElementType)
-			}
-			if err := checkConstantBytes(tile, count, width, pool[n:]); err != nil {
-				return nil, err
-			}
-			attrs = append(attrs, `value = dense<"0x`+hex.EncodeToString(pool[n:])+`">`)
+			attrs = append(attrs, text)
 		} else {
 			choices := astEnums[a.Name]
 			if index >= uint64(len(choices)) {
@@ -1031,7 +892,7 @@ func (d *astDecoder) op() (*Operation, error) {
 	if len(attrs) != 0 {
 		op.Attributes = "{" + strings.Join(attrs, ", ") + "}"
 	}
-	if err := checkAttributes(short, op.Attributes); err != nil {
+	if err := checkAttributes(ao, op.Attributes); err != nil {
 		return nil, err
 	}
 	count := uint64(len(spec.Operands))
@@ -1049,7 +910,7 @@ func (d *astDecoder) op() (*Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkASTOperands(short, result, operands, d.returns); err != nil {
+	if err := ao.check(short, result, operands, d.returns); err != nil {
 		return nil, err
 	}
 	if memoryOp(name) {
