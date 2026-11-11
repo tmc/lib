@@ -46,6 +46,26 @@ var (
 	}
 )
 
+// entryProtocolSyncs is the synchronization the all-worker entry protocol
+// emits, in order, before any task runs: a fence after the stale-completion
+// check, one before the last arrival releases the grid, and one after the
+// release is observed. The protocol is a grid-wide barrier, so it orders at
+// device scope whatever scopes the tasks declare, and no task accounts for
+// it. Like the tables above, this is the test's own copy.
+var entryProtocolSyncs = []string{"fence.sc.gpu", "fence.sc.gpu", "fence.sc.gpu"}
+
+// entryProtocolCount returns how many of the entry protocol's
+// synchronization instructions are of kind k.
+func entryProtocolCount(k string) int {
+	n := 0
+	for _, e := range entryProtocolSyncs {
+		if e == k {
+			n++
+		}
+	}
+	return n
+}
+
 // goldenPTX is the committed PTX for one fixture and target.
 func goldenPTX(name string, target cudamega.Target) string {
 	return filepath.Join("testdata", "golden", name+"."+string(target)+".ptx")
@@ -288,11 +308,12 @@ func checkEmittedFences(t *testing.T, f programFixture, target cudamega.Target) 
 	// list accounts for. An extra one is as much a defect as a missing one:
 	// it means the artifact does something the progress argument does not
 	// describe.
-	// One release per task and one acquire per edge. The acquire is counted
-	// per edge rather than per dependent task because each edge carries its
-	// own scope and so its own fence; a task with two dependencies at
-	// different scopes cannot be covered by one of them.
-	wantSyncs := 0
+	// One release per task and one acquire per edge, after the entry
+	// protocol's own. The acquire is counted per edge rather than per
+	// dependent task because each edge carries its own scope and so its own
+	// fence; a task with two dependencies at different scopes cannot be
+	// covered by one of them.
+	wantSyncs := len(entryProtocolSyncs)
 	for _, task := range tasks {
 		wantSyncs += 1 + len(task.Deps)
 	}
@@ -303,14 +324,35 @@ func checkEmittedFences(t *testing.T, f programFixture, target cudamega.Target) 
 		}
 	}
 	if gotSyncs != wantSyncs {
-		t.Fatalf("worker has %d synchronization instructions, the %d tasks account for %d", gotSyncs, len(tasks), wantSyncs)
+		t.Fatalf("worker has %d synchronization instructions, the entry protocol and the %d tasks account for %d", gotSyncs, len(tasks), wantSyncs)
 	}
 
 	if !positional {
 		return
 	}
+	// The entry protocol's instructions come first, before any publication
+	// or poll, so the first task's window starts after them.
+	entryEnd, seen := 0, 0
+	for i, ins := range body {
+		if seen == len(entryProtocolSyncs) {
+			break
+		}
+		if _, ok := pubAt[i]; ok {
+			t.Fatalf("a completion is published before the entry protocol's synchronization %d of %d", seen+1, len(entryProtocolSyncs))
+		}
+		if _, ok := pollAt[i]; ok {
+			t.Fatalf("a completion is polled before the entry protocol's synchronization %d of %d", seen+1, len(entryProtocolSyncs))
+		}
+		if k := syncKind(ins); k != "" {
+			if k != entryProtocolSyncs[seen] {
+				t.Fatalf("entry protocol synchronization %d is %q, want %q", seen+1, k, entryProtocolSyncs[seen])
+			}
+			seen++
+			entryEnd = i + 1
+		}
+	}
 	for i, task := range tasks {
-		lo := 0
+		lo := entryEnd
 		if i > 0 {
 			lo = pubs[i-1] + 1
 		}
@@ -515,8 +557,14 @@ func TestArtifactDoesNotCarryAnotherDomainsInstruction(t *testing.T) {
 					used[acquireInstruction[edgeScope(tasks, i, d)]] = true
 				}
 			}
+			for _, k := range entryProtocolSyncs {
+				if present[k] == 0 {
+					t.Fatalf("the entry protocol's %s is missing", k)
+				}
+				present[k]--
+			}
 			for k, n := range present {
-				if !used[k] {
+				if n > 0 && !used[k] {
 					t.Fatalf("worker emits %s %d times, but no task in this graph declares that domain", k, n)
 				}
 			}
@@ -561,7 +609,7 @@ func sassFunction(t *testing.T, sass, name string) []string {
 // This is a survival and exclusivity check, not a positional one, and the
 // distinction is load-bearing. SASS text order is layout order, not execution
 // order: in cta-1cta.sass ptxas peeled the try_wait loop and placed the
-// spinning copy after the function's fall-through path, at 0x1660, so the
+// spinning copy after the function's fall-through path, at 0x2650, so the
 // second SYNCS.PHASECHK appears textually after the last publication while
 // executing before it. Asserting position here would assert something about
 // the listing rather than about the program. Position is asserted on the PTX,
@@ -569,8 +617,8 @@ func sassFunction(t *testing.T, sass, name string) []string {
 // [TestEmittedFenceAppearsInArtifact].
 //
 // The SASS golden is also evidence about one of two copies. The CUDA 13.4
-// cubin these fixtures compile to carries .text.dag_worker (0x2f00 bytes) and
-// a second, compressed .nv.capmerc.text.dag_worker (0x107c bytes) with its
+// cubin cta-1cta compiles to carries .text.dag_worker (0x2780 bytes) and a
+// second, compressed .nv.capmerc.text.dag_worker (0x199c bytes) with its
 // own .nv.merc.rela.text.dag_worker relocations; cuobjdump -sass reads the
 // former. Which copy the driver executes is not established here, so this
 // test proves that ptxas emitted the instruction into .text and nothing
@@ -595,13 +643,14 @@ func TestArtifactSurvivesToSASS(t *testing.T) {
 					want[sassInstruction[acquireInstruction[edgeScope(tasks, i, d)]]]++
 				}
 			}
-			for _, ins := range sassInstruction {
+			for k, ins := range sassInstruction {
 				got := strings.Count(body, ins)
+				entry := entryProtocolCount(k)
 				switch n := want[ins]; {
-				case n == 0 && got != 0:
-					t.Fatalf("worker contains %s %d times, but no task in this graph declares that domain", ins, got)
-				case got < n:
-					t.Fatalf("worker contains %s %d times, the tasks require at least %d", ins, got, n)
+				case n == 0 && got != entry:
+					t.Fatalf("worker contains %s %d times, but no task in this graph declares that domain and the entry protocol accounts for %d", ins, got, entry)
+				case got < n+entry:
+					t.Fatalf("worker contains %s %d times, the entry protocol and the tasks require at least %d", ins, got, n+entry)
 				}
 			}
 			// The publications survive too, as a global reduction or atomic
@@ -626,7 +675,7 @@ var casRE = regexp.MustCompile(`atom\.[\w.]*cas\.b32\s+%\w+,\s*\[%\w+\],\s*0,\s*
 // reached the hardware and a bound that was folded away on the way there.
 // Changing DefaultSpinLimit or an abort code must fail this test until the
 // goldens are regenerated -- that failure is the point.
-var wantAbortCodes = []string{"2", "3", "4"} // bad launch, bad extent, spin exhausted
+var wantAbortCodes = []string{"2", "3", "4", "5", "6"} // bad launch, bad extent, spin exhausted, over-published completion, stale state at entry
 
 const wantSpinBound = 16777216 // DefaultSpinLimit as the fixtures were generated
 

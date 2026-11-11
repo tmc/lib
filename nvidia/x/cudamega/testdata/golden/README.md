@@ -24,8 +24,9 @@ that are.
 
 - host: `gpu-host` (192.0.2.1), NVIDIA GB10, compute capability 12.1,
   driver 580.173.02
-- toolchain: `/usr/local/cuda-13.4/bin/nvcc`, release 13.4, V13.4.59;
-  `cuobjdump` from the same toolkit
+- toolchain: `/usr/local/cuda-13.4/bin/nvcc`, release 13.4, V13.4.59
+  (build cuda_13.4.r13.4/compiler.38657139_0); `/usr/local/cuda-13.4/bin/cuobjdump`,
+  V13.4.49 (build cuda_13.4.r13.4/compiler.38536908_0)
 - PTX targets: `sm_80`, `sm_90`, `sm_121a`. `sm_80` is the floor the emitted
   primitives require: it is where `mbarrier` arrives, and
   `mbarrier.try_wait.parity.acquire.cta` was compiled for all three to
@@ -38,16 +39,11 @@ that are.
 - SASS: `sm_121a` only. SASS is the encoding of one machine, and the only
   machine under authorization here is that one. `sm_80` and `sm_90` SASS would
   be a disassembly of a target nothing in this repository can run.
-- date: 2026-09-22
+- date: 2026-11-11
 
-The committed `.ptx` and `.sass` predate the current `.cu`. They were built
-on 2026-09-22 from the sources of 0ddde7430. The `.cu` were regenerated in
-de5e5cb66 and now also carry the launch-width check, the declared-maximum
-extent check, the all-worker entry protocol, and the bad- and
-stale-completion aborts (codes 5 and 6). Until the artifacts are rebuilt
-from these exact sources, `artifact_test.go` reads source that is no longer
-in the tree, and `TestAbortCodesReachTheArtifact` checks codes 2 through 4
-only.
+The artifacts before 2026-11-11 were built from the sources of 0ddde7430 and
+stood unrebuilt after de5e5cb66 regenerated the `.cu`, which added the
+all-worker entry protocol and abort codes 5 and 6.
 
 Commands, per fixture and per PTX target:
 
