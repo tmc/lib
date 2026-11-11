@@ -57,7 +57,7 @@ func TestSASSInstFormatting(t *testing.T) {
 		{
 			name: "OpSHFL",
 			inst: Inst{Op: OpSHFL, Dst: "R8", Src0: "R6", Src1: "R6", Imm: 10},
-			want: "SHF.L.U32 R8, R6, 0xa, R6",
+			want: "SHF.L.U32.HI R8, R6, 0xa, R6",
 		},
 		{
 			name: "OpSHFR",

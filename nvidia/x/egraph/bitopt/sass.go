@@ -22,7 +22,7 @@ const (
 	OpAddImm               // IADD3 Rd, Rs, imm, RZ
 	OpPRMT                 // PRMT Rd, Rs0, sel, Rs1
 	OpLOP3                 // LOP3.LUT Rd, Rs0, Rs1, Rs2, imm8, !PT
-	OpSHFL                 // SHF.L.U32 Rd, Rs0, imm, Rs1
+	OpSHFL                 // SHF.L.U32.HI Rd, Rs0, imm, Rs1: the high word of Rs1:Rs0 << imm
 	OpSHFR                 // SHF.R.U32.HI Rd, Rs0, imm, Rs1
 )
 
@@ -75,7 +75,7 @@ func (in Inst) SASS() (string, error) {
 		if src1 == "" {
 			src1 = "RZ"
 		}
-		return fmt.Sprintf("SHF.L.U32 %s, %s, %#x, %s", in.Dst, in.Src0, in.Imm, src1), nil
+		return fmt.Sprintf("SHF.L.U32.HI %s, %s, %#x, %s", in.Dst, in.Src0, in.Imm, src1), nil
 	case OpSHFR:
 		src1 := in.Src1
 		if src1 == "" {
@@ -445,9 +445,18 @@ func findCounterexample(a, b *Program) (string, bool) {
 
 // VerifySASSEquiv proves that a and b are equivalent both semantically under
 // spec via [Equivalent] and symbolically at the SASS level via [ProveSASSEquiv].
+// It also runs each program's SASS listing on the unit vectors and on
+// pseudo-random inputs and checks that the listing computes what the
+// program does, so that a lowering defect shared by a and b, which the
+// symbolic comparison cannot see, is still reported.
 func VerifySASSEquiv(a, b *Program, spec Spec) error {
 	if !Equivalent(a, b, spec) {
 		return fmt.Errorf("bitopt: programs are not semantically equivalent for spec")
+	}
+	for _, p := range []*Program{a, b} {
+		if err := checkLowering(p); err != nil {
+			return err
+		}
 	}
 	res, err := ProveSASSEquiv(a, b)
 	if err != nil {
