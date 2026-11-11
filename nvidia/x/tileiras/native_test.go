@@ -18,6 +18,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudair"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudalock"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileiras"
 )
@@ -256,7 +257,7 @@ func TestNativeAdmissionHeldLeaseAndSingleProbe(t *testing.T) {
 }
 
 func nativeCUBIN(data []byte) error {
-	file, err := elf.NewFile(bytes.NewReader(data))
+	file, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("invalid ELF CUBIN: %w", err)
 	}

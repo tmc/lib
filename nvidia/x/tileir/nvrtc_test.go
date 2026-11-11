@@ -3,7 +3,6 @@ package tileir_test
 import (
 	"bytes"
 	"context"
-	"debug/elf"
 	"errors"
 	"fmt"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 	"github.com/tmc/lib/nvidia/x/tileir"
 	"github.com/tmc/lib/nvidia/x/tileiras"
@@ -174,7 +174,7 @@ func TestNVRTCCompileTileIR(t *testing.T) {
 	}
 
 	// Validate CUBIN ELF image structure.
-	ef, err := elf.NewFile(bytes.NewReader(cubin))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		t.Fatalf("parse CUBIN ELF image: %v", err)
 	}

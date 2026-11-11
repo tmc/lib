@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -36,9 +38,11 @@ func TestRetainedModuleDisasm(t *testing.T) {
 		missing  bool
 		primary  bool
 		complete bool
+		legacy   bool // cubins with the toolkit version in e_version, as CUDA 12.9 writes
 	}{
 		{name: "module listings", listing: true},
 		{name: "module cubins"},
+		{name: "module cubins with legacy headers", legacy: true},
 		{name: "missing artifact", missing: true},
 		{name: "partial primary", listing: true, primary: true},
 		{name: "complete primary and module", listing: true, primary: true, complete: true},
@@ -62,9 +66,15 @@ func TestRetainedModuleDisasm(t *testing.T) {
 			loc := &profile.Location{ID: 1, Line: []profile.Line{{Function: fn}}}
 			p := &profile.Profile{SampleType: []*profile.ValueType{{Type: "gpu_time", Unit: "nanoseconds"}}, Function: []*profile.Function{fn}, Location: []*profile.Location{loc}, Sample: []*profile.Sample{{Location: []*profile.Location{loc}, Value: []int64{73}}}}
 			c := &cudacapture.Capture{Profile: p, Files: map[string][]byte{}, CodeUnavailable: map[string]string{"source": "not retained"}}
+			img := cubin
+			if tt.legacy {
+				img = bytes.Clone(cubin)
+				img[elf.EI_OSABI], img[elf.EI_ABIVERSION] = 0x33, 7
+				binary.LittleEndian.PutUint32(img[20:], 129)
+			}
 			for _, name := range []string{"first", "second"} {
 				roles := cudacapture.CodeFiles{CUBIN: name + ".cubin", PTX: name + ".ptx"}
-				c.Files[roles.CUBIN] = cubin
+				c.Files[roles.CUBIN] = img
 				c.Files[roles.PTX] = ptx
 				if tt.listing {
 					roles.SASS = name + ".sass"

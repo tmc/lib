@@ -1,6 +1,9 @@
 package cudalineinfo
 
 import (
+	"bytes"
+	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"strings"
@@ -65,6 +68,15 @@ func TestNewResolverAcceptsCheckedInCUBIN(t *testing.T) {
 	}
 	if got := r.text["intmix"]; got == 0 {
 		t.Fatalf("checked-in CUBIN has no .text.intmix offset: %v", r.text)
+	}
+	// The same cubin with a legacy CUDA header (OS ABI 0x33, ABI 7) and the
+	// toolkit version in e_version, as CUDA 12.9 nvcc writes.
+	legacy := bytes.Clone(cubin)
+	legacy[elf.EI_OSABI], legacy[elf.EI_ABIVERSION] = 0x33, 7
+	binary.LittleEndian.PutUint32(legacy[20:], 129)
+	lr, err := NewResolver(loadFixture(t, "fused_gate", ""), legacy)
+	if err != nil || lr.text["intmix"] != r.text["intmix"] {
+		t.Fatalf("legacy header: NewResolver = %v, %v", lr, err)
 	}
 }
 

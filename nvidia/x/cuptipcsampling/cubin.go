@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // CubinIdentity records CUPTI's code identifier and the digest of the exact
@@ -42,7 +43,7 @@ func identifyCubin(cubin []byte, maxBytes int, version func() (uint32, error), q
 	}
 	data := bytes.Clone(cubin)
 	digest := sha256.Sum256(data)
-	f, err := elf.NewFile(bytes.NewReader(data))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
 		return CubinIdentity{}, fmt.Errorf("cuptipcsampling: read cubin: %w", err)
 	}

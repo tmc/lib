@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/cuptisass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -140,7 +140,7 @@ func TestPhysicalWorkload(t *testing.T) {
 	if err := cuptisass.VerifyCensus(records, parsed, "sass_work"); err != nil {
 		t.Fatal(err)
 	}
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		t.Fatal(err)
 	}

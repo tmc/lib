@@ -229,4 +229,14 @@ func TestTileDisasmBytecodeExtraction(t *testing.T) {
 	if len(extracted) < 8 || string(extracted[1:7]) != "TileIR" {
 		t.Errorf("extracted bytecode magic invalid: %x", extracted)
 	}
+
+	// The same image as a cubin with a legacy CUDA header (OS ABI 0x33,
+	// ABI 7) and the toolkit version in e_version, as CUDA 12.9 writes.
+	legacy := bytes.Clone(elfBytes)
+	legacy[7], legacy[8] = 0x33, 7
+	binary.LittleEndian.PutUint16(legacy[18:], 190) // EM_CUDA
+	binary.LittleEndian.PutUint32(legacy[20:], 129)
+	if extracted, err := tileirdisasm.ExtractFromELF(legacy); err != nil || !bytes.Equal(extracted, expectedPayload) {
+		t.Errorf("legacy header: ExtractFromELF = %x, %v; want %x", extracted, err, expectedPayload)
+	}
 }

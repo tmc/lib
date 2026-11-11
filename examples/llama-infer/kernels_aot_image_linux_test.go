@@ -13,6 +13,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaprecompiled"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvfatbinx"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -104,7 +105,7 @@ func imageCubin(t *testing.T, image []byte, arch string) []byte {
 // constant bank 0 (.nv.constant0.*).
 func kernelText(t *testing.T, cubin []byte) map[string][]byte {
 	t.Helper()
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		t.Fatal(err)
 	}

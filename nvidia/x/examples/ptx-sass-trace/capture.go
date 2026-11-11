@@ -25,6 +25,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof"
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -589,7 +590,7 @@ func logLines(ctx context.Context, category, text string) {
 }
 
 func discoverKernels(cubin []byte) ([]string, error) {
-	ef, err := elf.NewFile(bytes.NewReader(cubin))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("read cubin elf: %w", err)
 	}

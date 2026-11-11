@@ -11,6 +11,7 @@ import (
 	"github.com/google/pprof/driver"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudasass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // loadRetainedImages indexes code kept without the complete source/PTX/SASS
@@ -75,7 +76,7 @@ func (t *objectTool) loadRetainedImages() error {
 // retainedCUBINImage uses ELF file offsets, not device PCs. No profile samples,
 // instruction costs, or source associations are manufactured here.
 func retainedCUBINImage(path string, data []byte, dis *cudasass.Disassembly) (*objectImage, error) {
-	e, err := elf.NewFile(bytes.NewReader(data))
+	e, err := elfinspect.OpenCubin(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("read cubin: %w", err)
 	}

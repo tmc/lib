@@ -3,7 +3,6 @@ package cudalineinfo
 import (
 	"bufio"
 	"bytes"
-	"debug/elf"
 	"fmt"
 	"io"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaptx"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/cuptisass"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // A Resolver maps the program counters CUPTI reports for a unit back to the
@@ -44,7 +44,7 @@ func NewResolver(a *Attribution, cubin []byte) (*Resolver, error) {
 	if len(cubin) == 0 {
 		return r, nil
 	}
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("cudalineinfo: parse cubin: %w", err)
 	}

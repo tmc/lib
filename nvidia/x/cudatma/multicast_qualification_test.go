@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"io"
 	"math"
 	"path/filepath"
@@ -19,6 +17,10 @@ import (
 	"strings"
 	"testing"
 	"unsafe"
+
+	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/cudalaunch"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // These bytes identify the fixture implementation in the executing test
@@ -756,7 +758,7 @@ func qualificationCubin(data []byte) error {
 	if len(data) < 64 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
 		return fmt.Errorf("prebuilt native CUDA ELF required; PTX/JIT input refused")
 	}
-	image, e := elf.NewFile(bytes.NewReader(data))
+	image, e := elfinspect.OpenCubin(bytes.NewReader(data))
 	if e != nil {
 		return e
 	}

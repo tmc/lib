@@ -92,3 +92,23 @@ func TestIdentifyCubinNativeFailure(t *testing.T) {
 		})
 	}
 }
+
+// TestIdentifyCubinLegacyHeader checks a cubin whose legacy header carries
+// the toolkit version in e_version, as CUDA 12.9 nvcc writes. It is read,
+// and CUPTI is handed the bytes unchanged, so its CRC is of the real image.
+func TestIdentifyCubinLegacyHeader(t *testing.T) {
+	data := testCubin()
+	data[elf.EI_OSABI], data[elf.EI_ABIVERSION] = 0x33, 7
+	binary.LittleEndian.PutUint32(data[20:], 129)
+	got, err := identifyCubin(data, len(data), func() (uint32, error) { return 130400, nil }, func(p *cupti.GetCubinCrcParams) error {
+		native := unsafe.Slice((*byte)(nativePointer(p.Cubin)), int(p.CubinSize))
+		if v := binary.LittleEndian.Uint32(native[20:]); v != 129 {
+			t.Errorf("CUPTI was handed e_version %d, want the image's 129", v)
+		}
+		p.CubinCrc = 5
+		return nil
+	})
+	if err != nil || got.CRC != 5 || got.SHA256 != sha256.Sum256(data) {
+		t.Fatalf("identifyCubin = %+v, %v", got, err)
+	}
+}

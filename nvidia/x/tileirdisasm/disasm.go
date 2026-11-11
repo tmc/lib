@@ -3,7 +3,6 @@ package tileirdisasm
 import (
 	"bytes"
 	"context"
-	"debug/elf"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
@@ -117,7 +117,7 @@ func DisassembleFile(ctx context.Context, path string, opts ...Option) (*Module,
 
 // ExtractFromELF searches an ELF image (such as a CUBIN) for embedded Tile IR bytecode.
 func ExtractFromELF(elfBytes []byte) ([]byte, error) {
-	ef, err := elf.NewFile(bytes.NewReader(elfBytes))
+	ef, err := elfinspect.OpenCubin(bytes.NewReader(elfBytes))
 	if err != nil {
 		return nil, fmt.Errorf("tileirdisasm: parsing ELF: %w", err)
 	}
