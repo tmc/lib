@@ -220,7 +220,7 @@ type record struct {
 	PTXAS []string `json:"ptxas,omitempty"`
 
 	// Smem is the dynamic shared memory each entry's launcher requests.
-	Smem map[string]int `json:"dynamic_smem,omitempty"`
+	Smem map[string]int `json:"dynamic_shared_mem,omitempty"`
 
 	SASS string `json:"sass_sha256,omitempty"` // of nvdisasm -c output
 
