@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 	"unsafe"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -198,12 +199,11 @@ func TestNVRTCCompileTileIR(t *testing.T) {
 			}
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
+		ctx := testdeadline.Context(t)
 		if disMod, err := tileirdisasm.Disassemble(ctx, tileBytecode); err == nil {
 			t.Logf("tileirdisasm disassembled %d functions from CUBIN", len(disMod.Functions))
 		} else if !errors.Is(err, tileirdisasm.ErrNotFound) && !strings.Contains(err.Error(), "executable not found") {
-			t.Logf("tileirdisasm notice: %v", err)
+			t.Logf("tileirdisasm notice: %v", testdeadline.Err(ctx, err))
 		}
 	} else {
 		t.Logf("CUBIN ELF structure validated (%d sections, executed=%v)", len(ef.Sections), executed)
