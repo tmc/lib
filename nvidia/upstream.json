@@ -9292,7 +9292,7 @@
           },
           {
             "path": "nvidia/dcgm/field_policy_v3.provenance.json",
-            "sha256": "4755f566a15c213595d43144b4eb6051195e0d5574cc3964da5944aa89d209c3",
+            "sha256": "5de3e380c6488b755a8b7c8d7daabd4ba1312b439bc27278593eecf494447e61",
             "generation_recipe": "field-policy-v3"
           },
           {
@@ -9351,7 +9351,7 @@
           },
           {
             "path": "nvidia/dcgm/policy_legacy.provenance.json",
-            "sha256": "3270c6f271be2b6056eac66a95ada682fff913427898f0338a27e820a0a99af9"
+            "sha256": "4871319e52d2af5f2ee324b498db2d56b37896dd4d6647fbf107bd09b4cf6a0f"
           },
           {
             "path": "nvidia/dcgm/provenance.gen.go",
@@ -9458,7 +9458,7 @@
               "url": "https://github.com/tmc/libgen.git",
               "commit": "329ce92911cc661660ca59c7deef3c410f53f499",
               "tree": "6b54cbcb64f83eb8b9f924ba9fa05d1240115d6c",
-              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical."
+              "note": "libgen 329ce929 (main, 2026-11-08) ports parked 5104be3e without vendoring NVIDIA's proprietary datacenter-gpu-manager-4-dev 1:4.7.0-2 headers: gen-dcgm fetches the pinned .deb into os.UserCacheDir()/libgen/gen-dcgm/4.7.0-2 (or -cache DIR; -headers DIR also accepted) and checks it and every extracted file against cmd/gen-dcgm/headers-4.7.0-2/SHA256SUMS.txt. Extraction needs zstd. Reproduced 2026-11-08: both .gen.go outputs byte for byte against 5104be3e; field_policy_v3.provenance.json records SHA256SUMS.txt in place of the vendored README.md, otherwise identical. Restamped 2026-11-11: policy_legacy.provenance.json and field_policy_v3.provenance.json gain generator, cwd and argv (lib 88aaf0286), which libgen 34b0e690 (branch work/dcgm-provenance-argv, not yet on main) emits; regenerating both recipes at 34b0e690 reproduces every dcgm output byte for byte. The commits recorded here predate it and omit those three fields."
             }
           }
         }
@@ -9502,7 +9502,7 @@
           "commit": "f2c7c990afdf7bce62d3d0d65b5eb4d26c7798cb",
           "tree": "3148825b203e00ee071055f933b8510ebc2b67a3",
           "url": "https://github.com/tmc/libgen.git",
-          "note": "Regenerated 2026-11-08 at libgen main cef9e790, which includes gen-dcgm's versioned policy callbacks (0cfcdcfa). The .gen.go outputs and policy_legacy.provenance.json match lib bda917cc1 byte for byte; provenance.json differs only in recording the nvgen recipe's -headers argument. Restamped 2026-11-08 at libgen f2c7c990, whose nvgen recipe passes -target x86_64-unknown-linux-gnu; the outputs are unchanged and provenance.json now records that argument."
+          "note": "Regenerated 2026-11-08 at libgen main cef9e790, which includes gen-dcgm's versioned policy callbacks (0cfcdcfa). The .gen.go outputs and policy_legacy.provenance.json match lib bda917cc1 byte for byte; provenance.json differs only in recording the nvgen recipe's -headers argument. Restamped 2026-11-08 at libgen f2c7c990, whose nvgen recipe passes -target x86_64-unknown-linux-gnu; the outputs are unchanged and provenance.json now records that argument. Restamped 2026-11-11: policy_legacy.provenance.json and field_policy_v3.provenance.json gain generator, cwd and argv (lib 88aaf0286), which libgen 34b0e690 (branch work/dcgm-provenance-argv, not yet on main) emits; regenerating both recipes at 34b0e690 reproduces every dcgm output byte for byte. The commits recorded here predate it and omit those three fields."
         },
         "lib": {
           "commit": "c30b2935e8073f0b02cd5f10edf751d5c7ea7eca",
