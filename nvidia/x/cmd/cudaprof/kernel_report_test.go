@@ -586,3 +586,46 @@ func TestParseLineDirectivesLocDoesNotAdvance(t *testing.T) {
 		}
 	}
 }
+
+func TestKernelReportIKETWithoutDAG(t *testing.T) {
+	// Stages sort by name, so gqa_attention (1000 ns) comes first; the
+	// largest stage is qkv_gemv (12000 ns).
+	in := sampleMegakernelInput("NoDAG", 50000, 1000, 1.0e7, 28.5)
+	in.IKETDAG = nil
+	rep, err := BuildKernelReport(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := rep.IKETStages
+	if st.HasCriticalPath || st.CriticalPathDurationNs != 0 {
+		t.Errorf("HasCriticalPath, CriticalPathDurationNs = %v, %d; want false, 0 without a DAG", st.HasCriticalPath, st.CriticalPathDurationNs)
+	}
+	if st.BottleneckStageName != "qkv_gemv" {
+		t.Errorf("BottleneckStageName = %q, want qkv_gemv, the largest stage", st.BottleneckStageName)
+	}
+	for _, s := range st.Stages {
+		if s.OnCriticalPath || s.CriticalPathSharePct != 0 {
+			t.Errorf("stage %s: OnCriticalPath, CriticalPathSharePct = %v, %v; want false, 0 without a DAG", s.Name, s.OnCriticalPath, s.CriticalPathSharePct)
+		}
+	}
+	var text bytes.Buffer
+	if err := rep.WriteText(&text); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text.String(), "unavailable (no stage DAG") {
+		t.Errorf("text report does not say the critical path is unavailable:\n%s", text.String())
+	}
+
+	// A diff against a report with a critical path has no critical-path delta.
+	baseRep, err := BuildKernelReport(sampleMegakernelInput("WithDAG", 50000, 22000, 1.0e7, 28.5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff, err := DiffKernelReports(baseRep, rep, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff.CriticalPathDeltaNs != 0 || diff.CriticalPathSpeedupX != 0 {
+		t.Errorf("CriticalPathDeltaNs, CriticalPathSpeedupX = %d, %v; want 0, 0 when one side has no critical path", diff.CriticalPathDeltaNs, diff.CriticalPathSpeedupX)
+	}
+}

@@ -235,8 +235,14 @@ type IKETStageEntry struct {
 }
 
 // IKETStageSection is Section 6 of KernelProfileReport (Beyond ncu).
+//
+// The critical path comes from a stage DAG. Without one HasCriticalPath is
+// false, CriticalPathDurationNs and every stage's critical-path fields are
+// zero, and BottleneckStageName is the stage with the largest total
+// duration.
 type IKETStageSection struct {
 	TotalStageDurationNs   uint64           `json:"total_stage_duration_ns"`
+	HasCriticalPath        bool             `json:"has_critical_path"`
 	CriticalPathDurationNs uint64           `json:"critical_path_duration_ns"`
 	BottleneckStageName    string           `json:"bottleneck_stage_name,omitempty"`
 	Stages                 []IKETStageEntry `json:"stages"`
@@ -1179,11 +1185,13 @@ func buildIKETStageSection(
 		for _, n := range cpReport.Nodes {
 			cpNodes[n.Region] = n
 		}
-	} else {
-		critMakespanNs = totalStageDurNs
 	}
 
-	var maxCritDur uint64
+	// Without a DAG naming the bottleneck, it is the critical-path stage
+	// with the largest mean, or, with no critical path, the stage with the
+	// largest total.
+	var maxDur uint64
+	var maxName string
 	stages := make([]IKETStageEntry, 0, len(summaries))
 	for _, s := range summaries {
 		count := s.Ranges
@@ -1198,7 +1206,7 @@ func buildIKETStageSection(
 		if totalStageDurNs > 0 {
 			sharePct = (float64(s.TotalDurNs) / float64(totalStageDurNs)) * 100.0
 		}
-		onCrit := true
+		onCrit := false
 		var slackNs uint64
 		if node, ok := cpNodes[s.Name]; ok {
 			onCrit = node.OnCriticalPath
@@ -1211,11 +1219,12 @@ func buildIKETStageSection(
 		if onCrit && critMakespanNs > 0 {
 			critSharePct = (float64(meanNs) / float64(critMakespanNs)) * 100.0
 		}
-		if onCrit && meanNs >= maxCritDur {
-			maxCritDur = meanNs
-			if bottleneckName == "" {
-				bottleneckName = s.Name
-			}
+		dur, candidate := s.TotalDurNs, true
+		if cpReport != nil {
+			dur, candidate = meanNs, onCrit
+		}
+		if candidate && (maxName == "" || dur > maxDur) {
+			maxDur, maxName = dur, s.Name
 		}
 
 		entry := IKETStageEntry{
@@ -1241,8 +1250,12 @@ func buildIKETStageSection(
 		stages = append(stages, entry)
 	}
 
+	if bottleneckName == "" {
+		bottleneckName = maxName
+	}
 	return IKETStageSection{
 		TotalStageDurationNs:   totalStageDurNs,
+		HasCriticalPath:        cpReport != nil,
 		CriticalPathDurationNs: critMakespanNs,
 		BottleneckStageName:    bottleneckName,
 		Stages:                 stages,
@@ -1333,9 +1346,13 @@ func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCan
 		})
 	}
 
+	var critDelta int64
 	critSpeedup := 0.0
-	if cand.IKETStages.CriticalPathDurationNs > 0 {
-		critSpeedup = float64(base.IKETStages.CriticalPathDurationNs) / float64(cand.IKETStages.CriticalPathDurationNs)
+	if base.IKETStages.HasCriticalPath && cand.IKETStages.HasCriticalPath {
+		critDelta = int64(cand.IKETStages.CriticalPathDurationNs) - int64(base.IKETStages.CriticalPathDurationNs)
+		if cand.IKETStages.CriticalPathDurationNs > 0 {
+			critSpeedup = float64(base.IKETStages.CriticalPathDurationNs) / float64(cand.IKETStages.CriticalPathDurationNs)
+		}
 	}
 
 	return &KernelCandidateDiff{
@@ -1347,7 +1364,7 @@ func DiffKernelReports(base, cand *KernelProfileReport, _ *iket.DAG) (*KernelCan
 		SpeedupX:                base.SoL.DurationNs / cand.SoL.DurationNs,
 		BaseClassification:      base.SoL.Classification,
 		CandidateClassification: cand.SoL.Classification,
-		CriticalPathDeltaNs:     int64(cand.IKETStages.CriticalPathDurationNs) - int64(base.IKETStages.CriticalPathDurationNs),
+		CriticalPathDeltaNs:     critDelta,
 		CriticalPathSpeedupX:    critSpeedup,
 		SectionDeltas:           sectionDeltas,
 		StageDeltas:             stageDeltas,
@@ -1428,8 +1445,13 @@ func (r *KernelProfileReport) WriteText(w io.Writer) error {
 	fmt.Fprintln(tw)
 
 	fmt.Fprintf(tw, "== 6. Beyond ncu: In-Kernel IKET Stages ==\n")
-	fmt.Fprintf(tw, "Critical Path:\t%d ns (total stage sum=%d ns, bottleneck=%s)\n",
-		r.IKETStages.CriticalPathDurationNs, r.IKETStages.TotalStageDurationNs, r.IKETStages.BottleneckStageName)
+	if r.IKETStages.HasCriticalPath {
+		fmt.Fprintf(tw, "Critical Path:\t%d ns (total stage sum=%d ns, bottleneck=%s)\n",
+			r.IKETStages.CriticalPathDurationNs, r.IKETStages.TotalStageDurationNs, r.IKETStages.BottleneckStageName)
+	} else if len(r.IKETStages.Stages) > 0 {
+		fmt.Fprintf(tw, "Critical Path:\tunavailable (no stage DAG; total stage sum=%d ns, largest stage=%s)\n",
+			r.IKETStages.TotalStageDurationNs, r.IKETStages.BottleneckStageName)
+	}
 	if len(r.IKETStages.Stages) > 0 {
 		fmt.Fprintf(tw, "STAGE\tMEAN_NS\tSHARE%%\tCRIT_SHARE%%\tSLACK_NS\tCRIT_PATH\tBOUND\n")
 		for _, s := range r.IKETStages.Stages {
