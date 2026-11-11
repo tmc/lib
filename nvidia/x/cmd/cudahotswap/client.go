@@ -51,6 +51,7 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	file := f.String("source", "", "CUDA source file")
 	entry := f.String("entry", "replay", "kernel entry")
 	watch := f.String("watch", "", "local CUDA file to watch")
+	stage := f.Bool("stage", false, "push or revert a stage library instead of kernel")
 	since := f.Uint64("since", 0, "report cursor")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -85,8 +86,14 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 		if err != nil {
 			return "", err
 		}
-		q.Source = cudahotswap.Source{Code: string(b), Filename: path, Entry: *entry}
-		res, err := client.Call(ctx, "push", q)
+		endpoint := "push"
+		if *stage {
+			endpoint = "push_stage"
+			q.StageCode = string(b)
+		} else {
+			q.Source = cudahotswap.Source{Code: string(b), Filename: path, Entry: *entry}
+		}
+		res, err := client.Call(ctx, endpoint, q)
 		if err != nil {
 			return "", err
 		}
@@ -134,7 +141,11 @@ func runClient(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if command != "list" && command != "revert" && command != "status" {
 		return errors.New("unsupported client command")
 	}
-	res, err := client.Call(ctx, command, q)
+	endpoint := command
+	if *stage && command == "revert" {
+		endpoint = "revert_stage"
+	}
+	res, err := client.Call(ctx, endpoint, q)
 	if err != nil {
 		return err
 	}

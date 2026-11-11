@@ -79,3 +79,42 @@ func TestLocalWatchUsesChangedBytes(t *testing.T) {
 		t.Fatal(sources)
 	}
 }
+
+func TestClientStageCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stage.c")
+	if err := os.WriteFile(path, []byte("int stage(void){return 0;}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"push", "revert"} {
+		t.Run(command, func(t *testing.T) {
+			called := false
+			expectedEndpoint := "/v1/" + command + "_stage"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+				if r.URL.Path != expectedEndpoint {
+					t.Errorf("url path = %s, want %s", r.URL.Path, expectedEndpoint)
+				}
+				var q httpapi.Request
+				if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+					t.Error(err)
+				}
+				if command == "push" && q.StageCode != "int stage(void){return 0;}" {
+					t.Errorf("stage code = %q", q.StageCode)
+				}
+				json.NewEncoder(w).Encode(httpapi.Response{State: &cudahotswap.State{Name: "glue", Kind: "stage", Generation: 5}})
+			}))
+			defer server.Close()
+			var out, stderr bytes.Buffer
+			args := []string{command, "-stage", "-addr", "tcp:" + strings.TrimPrefix(server.URL, "http://"), "-name", "glue", "-label", "agent"}
+			if command == "push" {
+				args = append(args, "-source", path)
+			}
+			if err := runClient(context.Background(), args, &out, &stderr); err != nil {
+				t.Fatal(err)
+			}
+			if !called || !strings.Contains(out.String(), `"Generation":5`) {
+				t.Fatalf("called = %v, output = %s", called, out.String())
+			}
+		})
+	}
+}
