@@ -23,6 +23,7 @@ func TestString(t *testing.T) {
 		{I32, "i32", 32, "int32_t"},
 		{I64, "i64", 64, "int64_t"},
 		{F16, "f16", 16, "uint16_t"},
+		{F64, "f64", 64, "double"},
 	}
 	if len(tests) != int(numDTypes)-1 {
 		t.Fatalf("table covers %d DTypes, want %d", len(tests), numDTypes-1)

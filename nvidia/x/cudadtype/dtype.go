@@ -16,6 +16,7 @@ const (
 	I32
 	I64
 	F16 // IEEE binary16, round to nearest even
+	F64 // IEEE binary64
 
 	numDTypes
 )
@@ -29,6 +30,7 @@ var names = [numDTypes]string{
 	I32:  "i32",
 	I64:  "i64",
 	F16:  "f16",
+	F64:  "f64",
 }
 
 func (d DType) String() string {
@@ -52,7 +54,7 @@ func Parse(s string) (DType, error) {
 // or 0 if d is not a DType.
 func (d DType) Bits() int {
 	switch d {
-	case I64:
+	case F64, I64:
 		return 64
 	case F32, I32:
 		return 32
@@ -73,6 +75,8 @@ func (d DType) CType() string {
 	switch d {
 	case F32:
 		return "float"
+	case F64:
+		return "double"
 	case BF16, F16:
 		return "uint16_t"
 	case E4M3, E2M1, U8:
