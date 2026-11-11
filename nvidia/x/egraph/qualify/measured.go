@@ -26,6 +26,7 @@ type MeasuredPair struct {
 // result has no Selected or Observed value, rather than synthetic zero latency
 // or a default ratio of one. Observed.Candidate is the paired estimator's derived
 // latency, not an independently measured candidate median or a confidence bound.
+// Selected and Observed are set only when Status is "EXACT_MEASURED_COMPARISON".
 type MeasuredSelection struct {
 	Status, Reason, CandidateState string
 	Selected                       *Variant
@@ -35,6 +36,11 @@ type MeasuredSelection struct {
 // SelectMeasured filters by exact context/admission, then applies the existing
 // SelectByPairedTiming screen with intercept zero and DefaultMinGain. It leaves
 // analytical extraction and RankVariants unchanged.
+//
+// A nil error does not imply a measured result: missing or rejected inputs return
+// Status "NOT_EVALUATED" with a nil error. Callers must require Status
+// "EXACT_MEASURED_COMPARISON" before exporting a measured result or dereferencing
+// Selected or Observed.
 //
 // verify is mandatory trusted caller policy, not a proof supplied by this API.
 // It must authenticate the complete source/recipe/input/runtime identity, root
