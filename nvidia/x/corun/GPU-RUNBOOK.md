@@ -128,6 +128,23 @@ length), a background abort, a decode error (a partitioned grid that
 cannot be resident would hit the megakernel's bounded grid barrier), or
 any shared assertion.
 
+Hangs: run 9's partitioned arm never finished a step, and the test then
+blocked in cuMemFree inside GreenTile.Close until the 60-minute test
+timeout. Each arm now has its own deadline, CORUN_ARM_TIMEOUT_MIN
+(default 5). When it expires the test logs the steps it completed and
+exits with status 3 without closing anything, since Close can block on a
+context that will not drain. That deadline runs inside the process it
+guards, so on a device also wrap the binary in a parent kill that does
+not depend on the driver:
+
+    gpu-lock timeout -s KILL 13m ./corun.test -test.run TestNativeCorun ...
+
+13 minutes is two arms of 5 minutes, plus setup, plus a minute. Use
+`timeout -s KILL 65m` for TestNativeCorunTail. Exit status 3 means an
+arm hung; 137 means the parent killed it. Either way, record the step
+count and the CORUN_PROBE_FOREGROUND setting (0 skips the foreground
+stream's SM probe).
+
 Caveats:
 - Both partitions are checked from the device with cudagreen's SM probe,
   once per open, before any step: cudamega.OpenGreenTile runs
