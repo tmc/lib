@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/parity"
 )
 
 // TestServePDLSetMembers checks that servePDLSet picks exactly the bound
@@ -99,14 +99,7 @@ func TestServePDLParity(t *testing.T) {
 		t.Cleanup(func() { servePDLKernels = all })
 		t.Logf("programmatic launch only for %v", subset)
 	}
-	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref serveReference
-	if err := json.Unmarshal(data, &ref); err != nil {
-		t.Fatal(err)
-	}
+	ref := readServeReference(t)
 	cfg := Llama3_2_1BConfig(path)
 	cfg.Precision = "bf16"
 	cfg.MaxSeqLen = 2048
@@ -190,7 +183,7 @@ type serveStepResult struct {
 
 // serveRunPrompts prefills each reference prompt into its own slot, then
 // decodes all of them together for decodeSteps greedy steps.
-func serveRunPrompts(t *testing.T, s *serveStep, ref serveReference, decodeSteps int) []serveStepResult {
+func serveRunPrompts(t *testing.T, s *serveStep, ref *parity.HFGreedy, decodeSteps int) []serveStepResult {
 	t.Helper()
 	// Both steps read the same scaled logits; bfloat16 steps ignore it.
 	if err := s.setScaleLogits(true); err != nil {

@@ -25,14 +25,7 @@ func TestServeManagedSettingsParity(t *testing.T) {
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
-	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref serveReference
-	if err := json.Unmarshal(data, &ref); err != nil {
-		t.Fatal(err)
-	}
+	ref := readServeReference(t)
 	// Include long prompts so the baseline contains mixed/chunked prefill.
 	indexes := []int{0, 1, 4, 5}
 	for _, i := range indexes {

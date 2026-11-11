@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,43 +21,24 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/parity"
 )
 
-// serveReference is testdata/serve_parity_llama32_1b.json: greedy
-// continuations of fixed prompts from transformers, in bfloat16 and float32.
-type serveReference struct {
-	NewTokens int `json:"new_tokens"`
-	Prompts   []struct {
-		IDs      []int32 `json:"ids"`
-		BFloat16 []int32 `json:"bfloat16"`
-		Float32  []int32 `json:"float32"`
-		// Float32Margin is, at each generated position, the float32
-		// reference's top logit less its second.
-		Float32Margin []float32 `json:"float32_margin"`
-		// Float32PrefillTop and Float32DecodeTop are the float32
-		// reference's largest logits at the prompt's last position and,
-		// fed the float32 run's first token, at the position after.
-		Float32PrefillTop serveTopLogits `json:"float32_prefill_top"`
-		Float32DecodeTop  serveTopLogits `json:"float32_decode_top"`
-	} `json:"prompts"`
-	WikiText2 serveWikiText2 `json:"wikitext2"`
-}
-
-// serveWikiText2 holds a fixed 2,048-token prefix of the WikiText-2 raw test
-// split and the reference perplexities from transformers and vLLM fp8.
-type serveWikiText2 struct {
-	Dataset     string  `json:"dataset"`
-	VLLMVersion string  `json:"vllm_version"`
-	Float32PPL  float64 `json:"float32_ppl"`
-	BFloat16PPL float64 `json:"bfloat16_ppl"`
-	VLLMFP8PPL  float64 `json:"vllm_fp8_ppl"`
-	IDs         []int32 `json:"ids"`
-}
-
-// serveTopLogits is a reference's largest logits, largest first.
-type serveTopLogits struct {
-	IDs    []int32   `json:"ids"`
-	Logits []float32 `json:"logits"`
+// readServeReference reads testdata/serve_parity_llama32_1b.json: greedy
+// continuations of fixed prompts from transformers, in bfloat16 and
+// float32, and a WikiText-2 prefix with reference perplexities.
+func readServeReference(t *testing.T) *parity.HFGreedy {
+	t.Helper()
+	f, err := os.Open("testdata/serve_parity_llama32_1b.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	ref, err := parity.ReadHFGreedy(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ref
 }
 
 func commonPrefix(a, b []int32) int {
@@ -67,31 +49,16 @@ func commonPrefix(a, b []int32) int {
 	return n
 }
 
-// TestServeGreedyParity generates the reference prompts on the bfloat16
-// serving backend, all at once and then one at a time, and compares the
-// tokens with transformers' float32 run. Precision alone moves a greedy
-// choice between near-tied logits: transformers' own bfloat16 run leaves the
-// float32 one where its top two logits differ by 0.054 and 0.009. So a run
-// may diverge from the reference only where the reference's margin is below
-// serveTieMargin; elsewhere a divergence is a defect.
-const serveTieMargin = 0.1
-
-func TestServeGreedyParity(t *testing.T) {
+// serveParityGenerator starts a bfloat16 (or, with LLAMA_SERVE_DTYPE=fp8,
+// fp8) serving backend for the reference prompts and returns the reference
+// and a function generating prompt i's greedy continuation.
+func serveParityGenerator(t *testing.T) (*parity.HFGreedy, func(i int) ([]int32, error)) {
+	t.Helper()
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
-	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref serveReference
-	if err := json.Unmarshal(data, &ref); err != nil {
-		t.Fatal(err)
-	}
-	if len(ref.Prompts) == 0 || ref.NewTokens == 0 {
-		t.Fatal("empty reference")
-	}
+	ref := readServeReference(t)
 	cfg := Llama3_2_1BConfig(path)
 	cfg.Precision = "bf16"
 	if strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8") {
@@ -106,14 +73,13 @@ func TestServeGreedyParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer backend.Close()
+	t.Cleanup(func() { backend.Close() })
 	sched, err := continuousbatch.New(backend, continuousbatch.Config{MaxActive: len(ref.Prompts), MaxQueue: len(ref.Prompts), TokenBuffer: ref.NewTokens + 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sched.Close()
-
-	generate := func(i int) ([]int32, error) {
+	t.Cleanup(func() { sched.Close() })
+	return ref, func(i int) ([]int32, error) {
 		p := ref.Prompts[i]
 		resp, err := sched.Submit(context.Background(), continuousbatch.Request{ID: fmt.Sprint("p", i), PromptTokenIDs: p.IDs, MaxTokens: ref.NewTokens, MinTokens: ref.NewTokens})
 		if err != nil {
@@ -125,22 +91,46 @@ func TestServeGreedyParity(t *testing.T) {
 		}
 		return ids, <-resp.Done
 	}
-	batched := make([][]int32, len(ref.Prompts))
-	errs := make([]error, len(ref.Prompts))
+}
+
+// serveGenerateAll generates every reference prompt at once, as a batch.
+func serveGenerateAll(n int, generate func(int) ([]int32, error)) ([][]int32, error) {
+	out := make([][]int32, n)
+	errs := make([]error, n)
 	var wg sync.WaitGroup
-	for i := range ref.Prompts {
+	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			batched[i], errs[i] = generate(i)
+			out[i], errs[i] = generate(i)
 		}()
 	}
 	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			return nil, fmt.Errorf("prompt %d: %w", i, err)
+		}
+	}
+	return out, nil
+}
+
+// TestServeGreedyParity generates the reference prompts on the bfloat16
+// serving backend, all at once and then one at a time, and compares the
+// tokens with transformers' float32 run. Precision alone moves a greedy
+// choice between near-tied logits: transformers' own bfloat16 run leaves the
+// float32 one where its top two logits differ by 0.054 and 0.009. So a run
+// may diverge from the reference only where the reference's margin is below
+// serveTieMargin; elsewhere a divergence is a defect.
+const serveTieMargin = 0.1
+
+func TestServeGreedyParity(t *testing.T) {
+	ref, generate := serveParityGenerator(t)
+	batched, err := serveGenerateAll(len(ref.Prompts), generate)
+	if err != nil {
+		t.Fatal(err)
+	}
 	serial := make([][]int32, len(ref.Prompts))
 	for i := range ref.Prompts {
-		if errs[i] != nil {
-			t.Fatalf("prompt %d batched: %v", i, errs[i])
-		}
 		if serial[i], err = generate(i); err != nil {
 			t.Fatalf("prompt %d serial: %v", i, err)
 		}
@@ -164,6 +154,72 @@ func TestServeGreedyParity(t *testing.T) {
 	}
 }
 
+// TestServeParityFloor measures the token-parity A/A floor of the batched
+// serving backend: it generates every reference prompt at once
+// $LLAMA_PARITY_FLOOR_RUNS times, compares the runs in disjoint pairs, and
+// then judges one serial pass and each run's first divergence from the
+// float32 reference against it. With $LLAMA_PARITY_FLOOR_OUT set it writes
+// the floor there as JSON.
+func TestServeParityFloor(t *testing.T) {
+	runs, _ := strconv.Atoi(os.Getenv("LLAMA_PARITY_FLOOR_RUNS"))
+	if runs < 2 {
+		t.Skip("LLAMA_PARITY_FLOOR_RUNS is not at least 2")
+	}
+	ref, generate := serveParityGenerator(t)
+	var all [][][]int32
+	floor, err := parity.MeasureFloor(func() ([][]int32, error) {
+		r, err := serveGenerateAll(len(ref.Prompts), generate)
+		all = append(all, r)
+		return r, err
+	}, runs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(floor)
+	if out := os.Getenv("LLAMA_PARITY_FLOOR_OUT"); out != "" {
+		data, err := json.MarshalIndent(floor, "", "\t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out, append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	serial := make([][]int32, len(ref.Prompts))
+	for i := range ref.Prompts {
+		if serial[i], err = generate(i); err != nil {
+			t.Fatalf("prompt %d serial: %v", i, err)
+		}
+	}
+	exact, err := parity.Exact(all[0], serial, floor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("batched against serial:", exact)
+	if exact.Verdict == parity.Fail {
+		t.Errorf("serial generation differs from batched beyond the floor: %v", exact)
+	}
+	verdicts := map[parity.Verdict]int{}
+	for _, run := range all {
+		for i := range ref.Prompts {
+			p := &ref.Prompts[i]
+			got := make(parity.Stream, len(run[i]))
+			for j, tok := range run[i] {
+				got[j] = parity.Step{Token: tok}
+			}
+			d, err := parity.FirstDivergence(p.Float32Stream(), got, serveTieMargin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			verdicts[d.Verdict]++
+			if d.Verdict == parity.Fail {
+				t.Errorf("prompt %d: %v", i, d)
+			}
+		}
+	}
+	t.Logf("first divergence from float32 over %d runs of %d prompts: %v", len(all), len(ref.Prompts), verdicts)
+}
+
 // serveLogitTolerance bounds the difference between the bfloat16 serving
 // step's logits and transformers' float32 ones at the reference's largest
 // logits. Computing in bfloat16 leaves differences of up to 0.106 on the L4
@@ -184,14 +240,7 @@ func TestServeLogits(t *testing.T) {
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
-	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref serveReference
-	if err := json.Unmarshal(data, &ref); err != nil {
-		t.Fatal(err)
-	}
+	ref := readServeReference(t)
 	cfg := Llama3_2_1BConfig(path)
 	cfg.Precision = "bf16"
 	if strings.EqualFold(os.Getenv("LLAMA_SERVE_DTYPE"), "fp8") {
@@ -241,7 +290,7 @@ func TestServeLogits(t *testing.T) {
 		for _, c := range []struct {
 			name string
 			rows []serveRow
-			top  serveTopLogits
+			top  parity.TopLogits
 		}{
 			{"prefill", rows, p.Float32PrefillTop},
 			{"decode", []serveRow{{token: p.Float32[0], pos: len(p.IDs)}}, p.Float32DecodeTop},
@@ -281,15 +330,8 @@ func TestServeFP8Perplexity(t *testing.T) {
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
 	}
-	data, err := os.ReadFile("testdata/serve_parity_llama32_1b.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ref serveReference
-	if err := json.Unmarshal(data, &ref); err != nil {
-		t.Fatal(err)
-	}
-	wt := ref.WikiText2
+	ref := readServeReference(t)
+	wt := ref.Corpus
 	if len(wt.IDs) < 256 || wt.VLLMFP8PPL <= 0 {
 		t.Fatal("missing wikitext2 oracle in reference")
 	}

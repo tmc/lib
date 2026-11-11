@@ -3,13 +3,13 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"math"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/parity"
 )
 
 // forwardDigest runs Forward over tokens from position 0 on synthetic
@@ -65,19 +65,13 @@ func TestQwen3HFLogits(t *testing.T) {
 	if dir == "" {
 		t.Skip("LLAMA_INFER_QWEN3_DIR is not set")
 	}
-	data, err := os.ReadFile("testdata/qwen3_0.6b_hf_logits.json")
+	f, err := os.Open("testdata/qwen3_0.6b_hf_logits.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var golden struct {
-		Tokens []int32
-		Steps  []struct {
-			Pos    int
-			Argmax int32
-			Logits map[string]float32
-		}
-	}
-	if err := json.Unmarshal(data, &golden); err != nil {
+	defer f.Close()
+	golden, err := parity.ReadHFLogits(f)
+	if err != nil {
 		t.Fatal(err)
 	}
 	w, cfg, err := LoadModel(dir)
@@ -95,11 +89,7 @@ func TestQwen3HFLogits(t *testing.T) {
 		if got := sampleArgmax(logits); got != step.Argmax {
 			t.Errorf("position %d: argmax %d, want %d", step.Pos, got, step.Argmax)
 		}
-		for id, want := range step.Logits {
-			i, err := strconv.Atoi(id)
-			if err != nil {
-				t.Fatal(err)
-			}
+		for i, want := range step.Logits {
 			d := math.Abs(float64(logits[i] - want))
 			worst = max(worst, d)
 			if d > tol*(1+math.Abs(float64(want))) {
