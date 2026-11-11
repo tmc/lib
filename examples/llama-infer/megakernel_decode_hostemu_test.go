@@ -255,8 +255,9 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 		m, head := tc.m, tc.head
 		t.Run(fmt.Sprintf("m=%d/head=%d", m, head), func(t *testing.T) {
 			t.Parallel()
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			defer cancel()
+			// The m=16 emulations take minutes on a loaded host; bound them by
+			// the test's deadline, not a fixed timeout.
+			ctx := testDeadlineContext(t)
 			const h = 64
 			out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 				Source: "#include <cmath>\n#include <cstring>\n" + serveMegakernelSource,
@@ -270,6 +271,9 @@ func TestServeMegakernelHostEmuRowsMatchSingleRows(t *testing.T) {
 					{Name: "margin", CType: "float", Data: make([]byte, m*4)},
 				},
 			})
+			if ctx.Err() != nil {
+				t.Fatalf("m=%d head=%d: host emulation timed out before the go test deadline: %v", m, head, err)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
