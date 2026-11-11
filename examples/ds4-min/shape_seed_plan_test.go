@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tmc/lib/examples/ds4-min/dsv4shape"
 	"github.com/tmc/lib/gguf"
@@ -332,11 +330,10 @@ func proSeedGenerator(t *testing.T) string {
 
 func proSeedRun(t *testing.T, generator string, args ...string) []byte {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	ctx := testDeadlineContext(t)
 	out, err := exec.CommandContext(ctx, generator, args...).Output()
 	if err != nil {
-		t.Fatalf("independent C %v: %v", args, err)
+		t.Fatalf("independent C %v: %v", args, testDeadlineErr(ctx, err))
 	}
 	return out
 }

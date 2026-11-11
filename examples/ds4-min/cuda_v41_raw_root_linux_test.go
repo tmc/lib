@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -12,7 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 var v41RawRootChild = flag.String("v41-raw-root-child", "", "internal registered-cleanup child evidence path")
@@ -77,14 +75,13 @@ func TestCUDAV41RawRegisteredCleanupChild(t *testing.T) {
 func TestCUDAV41RawRegisteredCleanupRetainsRoot(t *testing.T) {
 	capture := newV41RawWorkspaceCapture(t)
 	path := filepath.Join(capture.root, "registered-root.json")
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	ctx := testDeadlineContext(t)
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestCUDAV41RawRegisteredCleanupChild$", "-test.count=1", "-test.v", "-v41-raw-root-child="+path)
 	stdout, err := cmd.CombinedOutput()
 	capture.saveBytes(t, "child-output", stdout)
 	var exit *exec.ExitError
 	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(string(stdout), "retaining CUDA inputs/module/context until process exit: attention test drain: planted registered raw drain failure") {
-		t.Fatal("registered cleanup did not report intended failure", err, string(stdout))
+		t.Fatal("registered cleanup did not report intended failure", testDeadlineErr(ctx, err), string(stdout))
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
