@@ -93,6 +93,7 @@ type record struct {
 		PromptLen    int      `json:"prompt_len"`
 		FirstChunk   bool     `json:"first_chunk"`
 		QueuedWaitUs *float64 `json:"queued_wait_us"`
+		PrefixMatch  *int     `json:"prefix_matched_tokens"`
 	} `json:"prompt_parts"`
 	EmittedTokens []struct {
 		ReqID string `json:"req_id"`
@@ -129,7 +130,7 @@ func Read(r io.Reader) (*Profile, error) {
 	buckets := make(map[int]int) // by log2 of the bucket's Lo
 	seen := make(map[uint64]bool)
 	var lastEmit map[string]bool
-	waits, firsts := 0, 0
+	waits, firsts, prefixes := 0, 0, 0
 	for line := 1; sc.Scan(); line++ {
 		if len(sc.Bytes()) == 0 {
 			continue
@@ -172,6 +173,9 @@ func Read(r io.Reader) (*Profile, error) {
 			if pt.QueuedWaitUs != nil {
 				waits++
 				arrival -= int64(*pt.QueuedWaitUs * 1e3)
+			}
+			if pt.PrefixMatch != nil {
+				prefixes++
 			}
 			if _, dup := byID[pt.ReqID]; dup {
 				return nil, fmt.Errorf("line %d: request %s has two first prompt chunks", line, pt.ReqID)
@@ -225,7 +229,11 @@ func Read(r io.Reader) (*Profile, error) {
 	slices.SortFunc(p.DecodeContexts, func(a, b ContextBucket) int { return a.Lo - b.Lo })
 
 	owe := func(input, reason string) { p.Owed = append(p.Owed, Owed{input, reason}) }
-	owe("prefix_hit_rate", "the step log does not record prefix-cache matched tokens")
+	if prefixes == 0 {
+		owe("prefix_hit_rate", "the step log does not record prefix-cache matched tokens")
+	} else {
+		owe("prefix_hit_rate", "the step log records prefix_matched_tokens, which loadprofile does not read yet")
+	}
 	owe("contention", "the step log does not record other work on the GPU")
 	owe("run_identity", "the step log does not record the commit, model or device; take them from the run's own record")
 	switch {
@@ -233,6 +241,8 @@ func Read(r io.Reader) (*Profile, error) {
 		owe("arrivals", "no request's first prompt chunk is in the log")
 	case waits == 0:
 		owe("queue_wait", "no first prompt chunk records queued_wait_us, so arrivals are admission times")
+	case waits < firsts:
+		owe("queue_wait", fmt.Sprintf("%d of %d first prompt chunks do not record queued_wait_us, so their arrivals are admission times", firsts-waits, firsts))
 	}
 	if firsts > 0 && complete == 0 {
 		owe("output_tokens", "no request whose prompt is in the log completed within it")

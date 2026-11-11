@@ -3,6 +3,7 @@ package loadprofile
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,11 +59,14 @@ func TestReadOwed(t *testing.T) {
 	const base = "prefix_hit_rate contention run_identity"
 	tests := []struct {
 		name, log, want string
+		reason          string // in some owed reason, if set
 	}{
-		{"no arrivals", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"decode_rows":1,"decode_req_ids":["x"]}`, base + " arrivals decode_context"},
-		{"no waits", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true}]}`, base + " queue_wait"},
-		{"none complete", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":0}],"emitted_tokens":[{"req_id":"a"}]}`, base + " output_tokens"},
-		{"zero wait recorded", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":0}]}`, base},
+		{"no arrivals", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"decode_rows":1,"decode_req_ids":["x"]}`, base + " arrivals decode_context", ""},
+		{"no waits", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true}]}`, base + " queue_wait", "no first prompt chunk"},
+		{"some waits", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":3},{"req_id":"b","prompt_len":4,"first_chunk":true},{"req_id":"c","prompt_len":4,"first_chunk":true}]}`, base + " queue_wait", "2 of 3 first prompt chunks"},
+		{"none complete", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":0}],"emitted_tokens":[{"req_id":"a"}]}`, base + " output_tokens", ""},
+		{"zero wait recorded", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":0}]}`, base, "does not record prefix-cache"},
+		{"prefix recorded", `{"step_id":1,"wall_start_unix_ns":1,"wall_end_unix_ns":2,"prompt_parts":[{"req_id":"a","prompt_len":4,"first_chunk":true,"queued_wait_us":0,"prefix_matched_tokens":0}]}`, base, "records prefix_matched_tokens"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,6 +76,9 @@ func TestReadOwed(t *testing.T) {
 			}
 			if got := owedInputs(p); got != tt.want {
 				t.Errorf("Owed = %q, want %q", got, tt.want)
+			}
+			if tt.reason != "" && !slices.ContainsFunc(p.Owed, func(o Owed) bool { return strings.Contains(o.Reason, tt.reason) }) {
+				t.Errorf("Owed = %+v, want a reason containing %q", p.Owed, tt.reason)
 			}
 		})
 	}

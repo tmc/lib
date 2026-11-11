@@ -22,7 +22,10 @@
 // guessed: the prefix-cache hit rate, contention from other work on the
 // GPU, and the run's identity (commit, model, device), which the run must
 // record next to the log. So are inputs the particular log lacks, such as
-// output lengths when no request completed within it.
+// output lengths when no request completed within it, or queue waits for
+// first chunks that do not record one. A recorded zero wait is a wait of
+// zero, not a missing one. Logs that record prefix_matched_tokens still
+// owe the hit rate until a recorded log has been read and checked.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
