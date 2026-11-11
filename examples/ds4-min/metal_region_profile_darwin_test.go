@@ -255,13 +255,6 @@ func TestMetalRegionInventory(t *testing.T) {
 	}
 }
 
-// TestMetalRegionProfile ranks the attention opening against the closing
-// and FFN, and refuses to report the ranking unless the instrumented run
-// reproduces the uninstrumented run's logits bit for bit.
-//
-// Identity is the gate because the instrument is meant to be inert: it
-// reads two properties of a command buffer that has already completed. A
-// bit that moves means it is not, and no ranking from it is worth having.
 // TestMetalRegionPrefixRegistration checks the registered prefix hash
 // against the retained token file, so a wrong constant is caught here
 // rather than by a refusal after a model slot has been taken.
@@ -361,6 +354,14 @@ func checkMetalRegionPrefix(tokens []int) (string, error) {
 	return got, nil
 }
 
+// TestMetalRegionProfile records the GPU time of each command buffer the
+// Metal backend submits (get-row-f16, layer, rms, output-head and
+// matvec-q80 regions), and refuses to write the receipt unless the
+// instrumented run reproduces the uninstrumented run's logits bit for bit.
+//
+// Identity is the gate because the instrument is meant to be inert: it
+// reads two properties of a command buffer that has already completed. A
+// bit that moves means it is not, and no timing from it is worth having.
 func TestMetalRegionProfile(t *testing.T) {
 	if os.Getenv("DS4_METAL_REGION_PROFILE") == "" {
 		t.Skip("DS4_METAL_REGION_PROFILE is not set")
