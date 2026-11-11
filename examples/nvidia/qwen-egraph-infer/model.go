@@ -84,7 +84,84 @@ func lmHead(sw *safetensors.Sharded, tie bool) (data []float32, tied bool, err e
 	return nil, true, nil
 }
 
+// A tensorSpec names a checkpoint tensor LoadGPUModel uploads and the
+// number of elements it must hold.
+type tensorSpec struct {
+	name string
+	n    int
+}
+
+// modelTensors returns the tensors LoadGPUModel uploads for cfg, in
+// upload order. The LM head is not among them; lmHead selects it.
+//
+// Every tensor is required, for every architecture: none is optional.
+// ForwardToken passes each one, except o_proj and model.norm, to a kernel
+// that reads all n elements and has no path for an absent buffer. o_proj
+// and model.norm are read by no kernel, but every Qwen2, Qwen3 and Llama
+// checkpoint has them.
+//
+// The tensors that are optional by architecture are not here because no
+// kernel takes them: Qwen2's self_attn.{q,k,v}_proj.bias, Qwen3's
+// self_attn.{q,k}_norm.weight, and Llama's biases under attention_bias
+// and mlp_bias. The fused QKV kernel computes x·W with no bias term and
+// the RoPE kernel normalizes neither q nor k, so LoadGPUModel neither
+// reads nor checks them, and the kernels compute those layers without
+// them.
+func modelTensors(cfg *QwenConfig) []tensorSpec {
+	headDim := cfg.HeadDim()
+	qDim := cfg.NumAttentionHeads * headDim
+	kvDim := cfg.NumKeyValueHeads * headDim
+	h, ff := cfg.HiddenSize, cfg.IntermediateSize
+
+	specs := []tensorSpec{
+		{embedName, cfg.VocabSize * h},
+		{"model.norm.weight", h},
+	}
+	for i := 0; i < cfg.NumHiddenLayers; i++ {
+		p := fmt.Sprintf("model.layers.%d.", i)
+		specs = append(specs,
+			tensorSpec{p + "input_layernorm.weight", h},
+			tensorSpec{p + "post_attention_layernorm.weight", h},
+			tensorSpec{p + "self_attn.q_proj.weight", h * qDim},
+			tensorSpec{p + "self_attn.k_proj.weight", h * kvDim},
+			tensorSpec{p + "self_attn.v_proj.weight", h * kvDim},
+			tensorSpec{p + "self_attn.o_proj.weight", qDim * h},
+			tensorSpec{p + "mlp.gate_proj.weight", h * ff},
+			tensorSpec{p + "mlp.up_proj.weight", h * ff},
+			tensorSpec{p + "mlp.down_proj.weight", ff * h},
+		)
+	}
+	return specs
+}
+
+// checkTensors reports the first tensor of specs that sw does not have,
+// holds in a dtype decodeTensorToFloat32 does not decode, or holds with
+// a different number of elements.
+func checkTensors(sw *safetensors.Sharded, specs []tensorSpec) error {
+	for _, s := range specs {
+		info, ok := sw.Info(s.name)
+		if !ok {
+			return fmt.Errorf("missing tensor %s", s.name)
+		}
+		switch info.Dtype {
+		case safetensors.F32, safetensors.F16, safetensors.BF16:
+		default:
+			return fmt.Errorf("tensor %s has dtype %s, want F32, F16 or BF16", s.name, info.Dtype)
+		}
+		n := 1
+		for _, d := range info.Shape {
+			n *= d
+		}
+		if n != s.n {
+			return fmt.Errorf("tensor %s has %d elements, want %d", s.name, n, s.n)
+		}
+	}
+	return nil
+}
+
 // LoadGPUModel loads safetensors files from modelDir and transfers tensors to dev.
+// It allocates no device memory unless the checkpoint has every tensor
+// modelTensors lists, and it never invents a value for one it lacks.
 func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModelWeights, error) {
 	sw, err := safetensors.OpenSharded(modelDir)
 	if err != nil {
@@ -96,63 +173,82 @@ func LoadGPUModel(dev *cuda.Device, modelDir string, cfg *QwenConfig) (*GPUModel
 	if err != nil {
 		return nil, fmt.Errorf("load lm_head: %w", err)
 	}
+	specs := modelTensors(cfg)
+	if err := checkTensors(sw, specs); err != nil {
+		return nil, fmt.Errorf("load model: %w", err)
+	}
+	want := make(map[string]bool, len(specs)) // checked by checkTensors
+	for _, s := range specs {
+		want[s.name] = true
+	}
 
-	upload := func(data []float32) cudamem.Slice[float32] {
+	upload := func(data []float32) (cudamem.Slice[float32], error) {
 		s, err := cudamem.Alloc[float32](dev, len(data))
 		if err != nil {
+			return cudamem.Slice[float32]{}, err
+		}
+		if err := s.CopyFromHost(data); err != nil {
+			s.Free()
+			return cudamem.Slice[float32]{}, err
+		}
+		return s, nil
+	}
+	var loadErr error
+	getTensor := func(name string) cudamem.Slice[float32] {
+		if loadErr != nil {
 			return cudamem.Slice[float32]{}
 		}
-		_ = s.CopyFromHost(data)
+		if !want[name] {
+			loadErr = fmt.Errorf("tensor %s is not in modelTensors", name)
+			return cudamem.Slice[float32]{}
+		}
+		t, err := sw.Tensor(name)
+		if err != nil {
+			loadErr = err
+			return cudamem.Slice[float32]{}
+		}
+		s, err := upload(decodeTensorToFloat32(t.Data, string(t.Dtype)))
+		if err != nil {
+			loadErr = fmt.Errorf("upload %s: %w", name, err)
+		}
 		return s
 	}
-	getTensor := func(name string, defaultSize int) cudamem.Slice[float32] {
-		var data []float32
-		t, err := sw.Tensor(name)
-		if err == nil && len(t.Data) > 0 {
-			data = decodeTensorToFloat32(t.Data, string(t.Dtype))
-		} else {
-			data = make([]float32, defaultSize)
-			for i := range data {
-				data[i] = 0.01
-			}
-		}
-		return upload(data)
-	}
-
-	headDim := cfg.HeadDim()
-	qDim := cfg.NumAttentionHeads * headDim
-	kvDim := cfg.NumKeyValueHeads * headDim
 
 	fmt.Printf("[Model Loader] Streaming %d layers into GPU VRAM...\n", cfg.NumHiddenLayers)
 	mw := &GPUModelWeights{
-		EmbedTokens: getTensor(embedName, cfg.VocabSize*cfg.HiddenSize),
-		Norm:        getTensor("model.norm.weight", cfg.HiddenSize),
+		EmbedTokens: getTensor(embedName),
+		Norm:        getTensor("model.norm.weight"),
 		Layers:      make([]GPULayerWeights, cfg.NumHiddenLayers),
 	}
 	if tied {
 		mw.LMHead, mw.tied = mw.EmbedTokens, true
-	} else {
-		mw.LMHead = upload(lmHeadData)
+	} else if loadErr == nil {
+		if mw.LMHead, err = upload(lmHeadData); err != nil {
+			loadErr = fmt.Errorf("upload %s: %w", lmHeadName, err)
+		}
 	}
 
-	for i := 0; i < cfg.NumHiddenLayers; i++ {
+	for i := 0; i < cfg.NumHiddenLayers && loadErr == nil; i++ {
 		if (i+1)%16 == 0 || i == cfg.NumHiddenLayers-1 {
 			fmt.Printf("  Transferred layer %d/%d to GPU\n", i+1, cfg.NumHiddenLayers)
 		}
 		prefix := fmt.Sprintf("model.layers.%d.", i)
 		mw.Layers[i] = GPULayerWeights{
-			InputNorm: getTensor(prefix+"input_layernorm.weight", cfg.HiddenSize),
-			PostNorm:  getTensor(prefix+"post_attention_layernorm.weight", cfg.HiddenSize),
-			WQ:        getTensor(prefix+"self_attn.q_proj.weight", cfg.HiddenSize*qDim),
-			WK:        getTensor(prefix+"self_attn.k_proj.weight", cfg.HiddenSize*kvDim),
-			WV:        getTensor(prefix+"self_attn.v_proj.weight", cfg.HiddenSize*kvDim),
-			WO:        getTensor(prefix+"self_attn.o_proj.weight", qDim*cfg.HiddenSize),
-			WGate:     getTensor(prefix+"mlp.gate_proj.weight", cfg.HiddenSize*cfg.IntermediateSize),
-			WUp:       getTensor(prefix+"mlp.up_proj.weight", cfg.HiddenSize*cfg.IntermediateSize),
-			WDown:     getTensor(prefix+"mlp.down_proj.weight", cfg.IntermediateSize*cfg.HiddenSize),
+			InputNorm: getTensor(prefix + "input_layernorm.weight"),
+			PostNorm:  getTensor(prefix + "post_attention_layernorm.weight"),
+			WQ:        getTensor(prefix + "self_attn.q_proj.weight"),
+			WK:        getTensor(prefix + "self_attn.k_proj.weight"),
+			WV:        getTensor(prefix + "self_attn.v_proj.weight"),
+			WO:        getTensor(prefix + "self_attn.o_proj.weight"),
+			WGate:     getTensor(prefix + "mlp.gate_proj.weight"),
+			WUp:       getTensor(prefix + "mlp.up_proj.weight"),
+			WDown:     getTensor(prefix + "mlp.down_proj.weight"),
 		}
 	}
-
+	if loadErr != nil {
+		mw.Free()
+		return nil, fmt.Errorf("load model: %w", loadErr)
+	}
 	return mw, nil
 }
 
