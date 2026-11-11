@@ -365,6 +365,7 @@ func TestSettingsRegistryFields(t *testing.T) {
 	snapshot := reflect.TypeOf(servesettings.Snapshot{})
 	registered := make(map[string]bool)
 	keys, flags, env := make(map[string]bool), make(map[string]bool), make(map[string]bool)
+	testEnv := make(map[string]string)
 	for _, spec := range servesettings.Specs() {
 		if keys[spec.Key] {
 			t.Errorf("duplicate settings key %s", spec.Key)
@@ -384,6 +385,18 @@ func TestSettingsRegistryFields(t *testing.T) {
 				t.Errorf("duplicate settings env %s", name)
 			}
 			env[name] = true
+		}
+		for _, name := range spec.TestEnv {
+			if !testEnvName.MatchString(name) {
+				t.Errorf("setting %s: test environment name %s is not LLAMA_SERVE_*", spec.Key, name)
+			}
+			if testEnv[name] != "" {
+				t.Errorf("test environment name %s selects both %s and %s", name, testEnv[name], spec.Key)
+			}
+			testEnv[name] = spec.Key
+			if _, err := parseTestSetting(spec.Type, ""); err != nil && strings.Contains(err.Error(), "no test environment form") {
+				t.Errorf("setting %s: type %s cannot be set from the test environment", spec.Key, spec.Type)
+			}
 		}
 		resource, ok := snapshot.FieldByName(strings.ToUpper(spec.Resource[:1]) + spec.Resource[1:])
 		if !ok {

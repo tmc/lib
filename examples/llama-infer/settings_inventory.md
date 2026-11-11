@@ -2,6 +2,10 @@
 
 All `llama-infer` serving settings, CLI flags, and bootstrap environment inputs are registered in `examples/internal/servesettings`. Every `LLAMA_SERVE_*` runtime environment variable read has been removed from production code and replaced with a typed setting and CLI flag. Serving bootstrap reads process environment through `servesettings.BootstrapEnvironment`, which consults only aliases declared by `Specs`; serving files do not inject an opaque environment lookup function.
 
+## Native-Test Environment
+
+The native tests still accept the historical `LLAMA_SERVE_*` controls, such as `LLAMA_SERVE_EAGER=1`. Each is declared on its setting in the registry as `Spec.TestEnv`, and the test fixture (`testSettingsValues`) loops over `Specs()` to translate them, so adding a setting's test control is one registry edit. The first name that is set and not empty wins, and a value that does not parse as the setting's type fails the test. `TestNativeTestEnvRouted` fails if a test file names a `LLAMA_SERVE_*` variable that is neither a `TestEnv` name nor read directly by a test, since setting it would change nothing. No serving build reads these names.
+
 ## Live Re-Warm and Step-Lock Behavior
 
 Non-graph live transitions (`live_next_step` with `graph_impact = none`, or `live_next_request`) validate and stage host resources (including step-log and trace output files) before acquiring `serveBackend.stepMu`, then swap the active snapshot pointer at the step boundary without capturing any CUDA graphs.
