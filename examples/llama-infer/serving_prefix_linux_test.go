@@ -36,7 +36,7 @@ func TestPagedPrefixServingReuse(t *testing.T) {
 		MaxSeqLen:  64,
 		Eps:        1e-5,
 		RopeTheta:  10000.0,
-		Precision:  "fp32",
+		Precision:  "f32",
 		TestMode:   true,
 	}
 	t.Setenv("LLAMA_INFER_CUDA_GRAPH", "")
@@ -183,7 +183,7 @@ func TestPagedPrefixServingReuse(t *testing.T) {
 // engine needs one.
 func TestPagedPrefixRefusesDenseEngine(t *testing.T) {
 	requireCUDAHardware(t)
-	cfg := Config{Name: "PagedPrefixDenseRefusal", Dim: 64, HiddenDim: 128, NumLayers: 1, NumHeads: 1, NumKVHeads: 1, HeadDim: 64, VocabSize: 64, MaxSeqLen: 16, Eps: 1e-5, RopeTheta: 10000.0, Precision: "fp32", TestMode: true}
+	cfg := Config{Name: "PagedPrefixDenseRefusal", Dim: 64, HiddenDim: 128, NumLayers: 1, NumHeads: 1, NumKVHeads: 1, HeadDim: 64, VocabSize: 64, MaxSeqLen: 16, Eps: 1e-5, RopeTheta: 10000.0, Precision: "f32", TestMode: true}
 	t.Setenv("LLAMA_INFER_CUDA_GRAPH", "")
 	t.Setenv("LLAMA_INFER_PAGED_KV", "")
 	eng, err := GetOrCompileEngine(cfg)

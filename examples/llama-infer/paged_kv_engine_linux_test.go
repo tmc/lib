@@ -34,7 +34,7 @@ func TestPagedKVEngineMatchesDense(t *testing.T) {
 		MaxSeqLen:  64,
 		Eps:        1e-5,
 		RopeTheta:  10000.0,
-		Precision:  "fp32",
+		Precision:  "f32",
 		TestMode:   true,
 	}
 	t.Setenv("LLAMA_INFER_CUDA_GRAPH", "")
