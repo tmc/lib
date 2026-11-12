@@ -242,6 +242,12 @@ type Activity struct {
 	// the record does not carry it. Read only by compare.
 	SharedMemory *uint32
 
+	// Registers is the registers a kernel allocates per thread and
+	// StaticSharedMemory its static shared memory in bytes, as the kernel
+	// record states them, or nil when the record does not carry the key.
+	Registers          *uint32
+	StaticSharedMemory *uint32
+
 	// Set only for a memcpy, and read only by compare.
 	Bytes    uint64
 	CopyKind uint8
@@ -424,6 +430,8 @@ type recordPayload struct {
 	BlockY             uint32  `json:"block_y"`
 	BlockZ             uint32  `json:"block_z"`
 	SharedMemory       *uint32 `json:"dynamic_shared_memory"`
+	Registers          *uint32 `json:"registers_per_thread"`
+	StaticSharedMemory *uint32 `json:"static_shared_bytes"`
 	State              string  `json:"state"`
 	Domain             string  `json:"domain"`
 	Valid              bool    `json:"valid"`
@@ -865,6 +873,8 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 				Grid:               [3]int{int(payload.GridX), int(payload.GridY), int(payload.GridZ)},
 				Block:              [3]int{int(payload.BlockX), int(payload.BlockY), int(payload.BlockZ)},
 				SharedMemory:       payload.SharedMemory,
+				Registers:          payload.Registers,
+				StaticSharedMemory: payload.StaticSharedMemory,
 				Bytes:              payload.Bytes,
 				CopyKind:           payload.CopyKind,
 				Module:             payload.ModuleID,

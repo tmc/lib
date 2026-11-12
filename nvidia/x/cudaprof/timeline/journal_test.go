@@ -266,3 +266,33 @@ func TestDecodeCountsUntimedKernels(t *testing.T) {
 		t.Errorf("UntimedKernels = %d, want 3: the memcpy is not a kernel", records.UntimedKernels)
 	}
 }
+
+func TestDecodeKernelResources(t *testing.T) {
+	b := journaltest.New()
+	b.Append(wire.KindActivity, map[string]any{"kind": "activity", "subtype": "kernel", "valid": true, "start": 100, "end": 200, "correlation": 1,
+		"registers_per_thread": 40, "static_shared_bytes": 64, "dynamic_shared_memory": 8192})
+	b.Append(wire.KindActivity, map[string]any{"kind": "activity", "subtype": "kernel", "valid": true, "start": 300, "end": 400, "correlation": 2,
+		"registers_per_thread": 16, "static_shared_bytes": 0})
+	b.Kernel(500, 600, 3) // carries none of the keys
+	records, err := Decode(map[string][]byte{"capture.journal": b.Finalize()}, MaxRecords, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records.Activities) != 3 {
+		t.Fatalf("activities = %d, want 3", len(records.Activities))
+	}
+	value := func(p *uint32) int64 {
+		if p == nil {
+			return -1
+		}
+		return int64(*p)
+	}
+	// Registers, static and dynamic shared memory; -1 is a key the record
+	// does not carry, which is not the same as a zero it does.
+	want := [][3]int64{{40, 64, 8192}, {16, 0, -1}, {-1, -1, -1}}
+	for i, a := range records.Activities {
+		if got := [3]int64{value(a.Registers), value(a.StaticSharedMemory), value(a.SharedMemory)}; got != want[i] {
+			t.Errorf("activity %d: registers, static, dynamic = %v, want %v", i, got, want[i])
+		}
+	}
+}
