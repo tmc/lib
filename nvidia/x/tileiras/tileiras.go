@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
@@ -325,6 +326,9 @@ func Assemble(ctx context.Context, input []byte, opts ...Option) (*Result, error
 	args = append(args, inputPath)
 
 	cmd := exec.CommandContext(ctx, tileirasBin, args...)
+	// Stop waiting for a child that holds the output open soon after a
+	// killed tileiras exits.
+	cmd.WaitDelay = time.Second
 	var outputBuf bytes.Buffer
 	cmd.Stdout = &outputBuf
 	cmd.Stderr = &outputBuf
