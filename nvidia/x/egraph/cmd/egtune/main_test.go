@@ -40,7 +40,7 @@ func TestEGTuneBucketsColdAndWarmPGOCache(t *testing.T) {
 	var coldOut, coldErr bytes.Buffer
 	code := run([]string{
 		"-arch", "sm_121a",
-		"-device", "GB10",
+		"-device", "NVIDIA GB10",
 		"-sms", "48",
 		"-buckets", "1,2,4,8",
 		"-cross-layer",
@@ -97,7 +97,7 @@ func TestEGTuneBucketsColdAndWarmPGOCache(t *testing.T) {
 	var warmOut, warmErr bytes.Buffer
 	code = run([]string{
 		"-arch", "sm_121a",
-		"-device", "GB10",
+		"-device", "NVIDIA GB10",
 		"-sms", "48",
 		"-buckets", "1,2,4,8",
 		"-cross-layer",
@@ -183,5 +183,15 @@ func TestEGTuneErrors(t *testing.T) {
 		if code := run(args, &out, &errBuf); code == 0 {
 			t.Errorf("args %v succeeded, want non-zero exit code", args)
 		}
+	}
+}
+
+// TestEGTuneDefaultDevice checks that the -device default names a device
+// cudaroofline has a ceiling for, so a run without -device can be priced.
+func TestEGTuneDefaultDevice(t *testing.T) {
+	t.Setenv("EGTUNE_FORCE_STATIC_PTXAS", "1")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-buckets", "1", "-json"}, &out, &errOut); code != 0 {
+		t.Fatalf("run without -device: exit %d: %s", code, errOut.String())
 	}
 }

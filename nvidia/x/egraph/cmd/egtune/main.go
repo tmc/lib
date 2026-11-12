@@ -6,7 +6,7 @@
 //
 // Usage:
 //
-//	egtune [-arch sm_121a] [-device GB10] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]
+//	egtune [-arch sm_121a] [-device "NVIDIA GB10"] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]
 package main
 
 import (
@@ -42,7 +42,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	arch := fs.String("arch", "sm_121a", "target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
-	device := fs.String("device", "GB10", "target GPU device name")
+	device := fs.String("device", "NVIDIA GB10", "target GPU product name, as nvidia-smi reports it")
 	sms := fs.Int("sms", 48, "streaming multiprocessor count")
 	driverVer := fs.String("driver", "580.173.02", "CUDA driver version for PGO cache key")
 	cudaVer := fs.String("cuda", "13.4", "CUDA toolkit version for PGO cache key")
@@ -60,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	jsonOut := fs.Bool("json", false, "print JSON array of TuneJobResult")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egtune [-arch sm_121a] [-device GB10] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]\n")
+		fmt.Fprintf(stderr, "usage: egtune [-arch sm_121a] [-device \"NVIDIA GB10\"] [-sms 48] [-buckets 1,2,4,8] [-cross-layer] [-ptxas-loop] [-pgo-cache-dir dir] [-subprocess] [-json]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
