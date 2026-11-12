@@ -34,6 +34,11 @@ type astOp struct {
 	// number of operands in each group of the operation's opSpec.
 	groups func(result Type, operands []Type) ([]int, error)
 
+	// typed, if not nil, reports an error for attribute values that do
+	// not fit the result and operand types: check sees the types alone
+	// and attrs the values alone.
+	typed func(attrs map[string]string, result Type, operands []Type) error
+
 	// region says where the operation may appear.
 	region regionUse
 }
@@ -538,6 +543,11 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	if err := ao.check(name, result, operandTypes, e.returns); err != nil {
 		return nil, err
 	}
+	if ao.typed != nil {
+		if err := ao.typed(attrs, result, operandTypes); err != nil {
+			return nil, err
+		}
+	}
 	if err := e.results(op.Results, results); err != nil {
 		return nil, err
 	}
@@ -767,6 +777,13 @@ func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]st
 			if err != nil {
 				return nil, astUnsupported("invalid quoted attribute %s", a.Name)
 			}
+		}
+		if astIntAttrs[a.Name] {
+			var err error
+			if body, err = encodeIntAttr(body, a.Name, value); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		choices, known := astEnums[a.Name]
 		if !known {
@@ -1149,6 +1166,14 @@ func (d *astDecoder) op() (*Operation, error) {
 			}
 			continue
 		}
+		if astIntAttrs[a.Name] {
+			text, err := d.intAttr(a.Name)
+			if err != nil {
+				return nil, err
+			}
+			attrs = append(attrs, a.Name+" = "+text)
+			continue
+		}
 		index, err := c.uint()
 		if err != nil {
 			return nil, err
@@ -1198,6 +1223,15 @@ func (d *astDecoder) op() (*Operation, error) {
 	}
 	if err := ao.check(short, result, operands, d.returns); err != nil {
 		return nil, err
+	}
+	if ao.typed != nil {
+		values, err := astAttributes(op.Attributes)
+		if err != nil {
+			return nil, err
+		}
+		if err := ao.typed(values, result, operands); err != nil {
+			return nil, err
+		}
 	}
 	if ao.groups != nil {
 		expected, err := operandGroups(ao, spec, result, operands)
