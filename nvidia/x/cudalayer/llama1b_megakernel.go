@@ -588,6 +588,10 @@ __device__ __forceinline__ unsigned int mega_grid_sync(
             abort[3] = (unsigned int)(slot >> 32) == epoch ? (unsigned int)slot : 0u;
         }
     }
+    // Orders the *s_epoch store before every thread's read in the next
+    // call. A variant that kept *s_epoch in thread 0 alone and dropped
+    // this barrier ran 2%% slower on GB10: NVRTC then scheduled the QKV
+    // weight loop with one load in flight instead of two.
     __syncthreads();
     return c;
 }
