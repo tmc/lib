@@ -168,10 +168,16 @@ func TestDiagReadsTheAgent(t *testing.T) {
 	if len(r.Journals) != 1 || !r.Journals[0].Complete {
 		t.Fatalf("journals %+v, want one complete", r.Journals)
 	}
-	var completions, copies uint64
+	// A span that crosses the boundary between the two steps is joined to
+	// both. Where the boundary falls among the completions is up to the
+	// scheduler, so the journal says how many cross it.
+	var completions, crossing, copies uint64
 	for _, s := range r.Journals[0].Spans {
 		if s.Kind == "buffer_complete" {
 			completions++
+			if s.StartNS < mid && mid < s.EndNS {
+				crossing++
+			}
 		}
 	}
 	for _, c := range r.Journals[0].ArgsCopy {
@@ -181,8 +187,8 @@ func TestDiagReadsTheAgent(t *testing.T) {
 	for _, s := range r.Steps {
 		joined += s.Kinds["buffer_complete"].Spans
 	}
-	if completions != uint64(h.Buffers) || joined != completions || copies != 8 {
-		t.Errorf("%d buffer completions, %d joined to steps, %d copies; harness delivered %d buffers and 8 launches", completions, joined, copies, h.Buffers)
+	if completions != uint64(h.Buffers) || joined != completions+crossing || copies != 8 {
+		t.Errorf("%d buffer completions, %d of them across the step boundary, %d joined to steps, %d copies; harness delivered %d buffers and 8 launches", completions, crossing, joined, copies, h.Buffers)
 	}
 	var totals struct {
 		Kinds map[string]struct{ Noted, Emitted uint64 } `json:"kinds"`
