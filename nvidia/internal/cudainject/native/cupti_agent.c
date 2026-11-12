@@ -5964,6 +5964,10 @@ static int pcsampling_thread_started;
 static _Atomic int pcsampling_stop;
 static _Atomic uint64_t pcsampling_folded;
 static _Atomic uint64_t pcsampling_total;
+/* pcsampling_non_user is what CUPTI counted and attributed to no user kernel.
+   It is kept apart from pcsampling_total, which stays the user total, so that
+   a capture whose every sample was non-user is not written as an idle one. */
+static _Atomic uint64_t pcsampling_non_user;
 static _Atomic uint64_t pcsampling_hw_dropped;
 static _Atomic uint64_t pcsampling_unkeyed;
 static _Atomic uint64_t pcsampling_overflows;
@@ -6127,6 +6131,7 @@ static void pcsampling_collect(CUpti_PCSamplingData *d) {
 		? d->totalSamples - d->nonUsrKernelsTotalSamples
 		: d->totalSamples;
 	atomic_fetch_add(&pcsampling_total, user_total);
+	atomic_fetch_add(&pcsampling_non_user, d->totalSamples - user_total);
 	atomic_fetch_add(&pcsampling_hw_dropped, d->droppedSamples);
 	if (d->hardwareBufferFull) {
 		atomic_fetch_add(&pcsampling_overflows, 1);
@@ -6631,15 +6636,16 @@ static void flush_pcsampling(void) {
 
 	uint64_t folded = atomic_load(&pcsampling_folded);
 	uint64_t total = atomic_load(&pcsampling_total);
+	uint64_t non_user = atomic_load(&pcsampling_non_user);
 	uint64_t hw_dropped = atomic_load(&pcsampling_hw_dropped);
 	uint64_t unkeyed = atomic_load(&pcsampling_unkeyed);
 	uint64_t overflows = atomic_load(&pcsampling_overflows);
 	uint64_t dropped = total > folded ? total - folded : 0;
 	char payload[MAX_PAYLOAD];
 	int n = snprintf(payload, sizeof(payload),
-		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_dropped\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 "}",
+		"{\"kind\":\"pcsampling\",\"pc_period\":%" PRIu32 ",\"pc_hardware_bytes\":%" PRIu64 ",\"pc_distinct\":%u,\"pc_written\":%u,\"pc_folded\":%" PRIu64 ",\"pc_total\":%" PRIu64 ",\"pc_non_user\":%" PRIu64 ",\"pc_dropped\":%" PRIu64 ",\"pc_hw_dropped\":%" PRIu64 ",\"pc_unkeyed\":%" PRIu64 ",\"pc_overflows\":%" PRIu64 "}",
 		pcsampling_period, pcsampling_hardware_used, emitted, written,
-		folded, total, dropped, hw_dropped, unkeyed, overflows);
+		folded, total, non_user, dropped, hw_dropped, unkeyed, overflows);
 	if (n > 0 && (size_t)n < sizeof(payload)) (void)queue_pending(KIND_PCSAMPLE, now_ns(), payload, (size_t)n);
 }
 

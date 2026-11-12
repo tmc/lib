@@ -258,6 +258,7 @@ type pcSampleRecord struct {
 	Written  uint              `json:"pc_written"`
 	Folded   uint64            `json:"pc_folded"`
 	Total    uint64            `json:"pc_total"`
+	NonUser  uint64            `json:"pc_non_user"`
 	Dropped  uint64            `json:"pc_dropped"`
 	Unkeyed  uint64            `json:"pc_unkeyed"`
 }
@@ -4356,6 +4357,26 @@ func TestPCSamplingDeferredContextAndZeroReasonControls(t *testing.T) {
 			}
 		})
 	}
+
+	// CUPTI counts samples it attributes to no user kernel. They are not
+	// user samples and not lost ones: the totals record says how many
+	// there were, and pc_total stays the user total.
+	t.Run("non-user samples are counted apart", func(t *testing.T) {
+		for _, tt := range []struct {
+			env  string
+			want uint64
+		}{{"", 0}, {"CUDAPROF_TEST_PCSAMPLING_NON_USER=5", 5}} {
+			_, status, captures := runBuilt(t, bin, append(append([]string{}, env...), tt.env), "pcsampling", "0", "4", "0")
+			c := only(t, captures)
+			if !status.Exited() || status.ExitStatus() != 0 || len(c.pcSamples) != 2 {
+				t.Fatalf("%q: status=%v pcSamples=%+v", tt.env, status, c.pcSamples)
+			}
+			summary := c.pcSamples[1]
+			if summary.Kind != "pcsampling" || summary.NonUser != tt.want || summary.Total != 7 || summary.Folded != 7 || summary.Dropped != 0 {
+				t.Errorf("%q: summary=%+v, want pc_non_user %d beside a user total of 7 and nothing dropped", tt.env, summary, tt.want)
+			}
+		}
+	})
 
 	t.Run("flush exceeds ring capacity without drop", func(t *testing.T) {
 		largeEnv := append(append([]string{}, env...), "CUDAPROF_TEST_PCSAMPLING_DISTINCT_PCS=2500")

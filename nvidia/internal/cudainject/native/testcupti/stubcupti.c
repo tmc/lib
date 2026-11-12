@@ -1180,6 +1180,13 @@ static void pcsampling_stub_write_sample(CUpti_PCSamplingData *d) {
 	size_t batch = remaining > d->collectNumPcs ? d->collectNumPcs : remaining;
 	d->totalNumPcs = batch;
 	d->totalSamples = batch * 7;
+	/* CUDAPROF_TEST_PCSAMPLING_NON_USER adds that many samples CUPTI counted
+	   and attributed to no user kernel to each filled buffer. */
+	const char *non_user_env = getenv("CUDAPROF_TEST_PCSAMPLING_NON_USER");
+	if (non_user_env != NULL && *non_user_env != '\0') {
+		d->nonUsrKernelsTotalSamples = strtoull(non_user_env, NULL, 10);
+		d->totalSamples += d->nonUsrKernelsTotalSamples;
+	}
 	d->droppedSamples = 0;
 	d->remainingNumPcs = remaining - batch;
 	size_t modulo = 0;
