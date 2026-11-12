@@ -119,7 +119,8 @@ func EncodableOps() []string {
 		names = append(names, "cuda_tile."+o.name)
 	}
 	for _, r := range astRegionOps() {
-		names = append(names, r.name, r.term)
+		names = append(names, r.name)
+		names = append(names, r.terms()...)
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
@@ -440,9 +441,10 @@ type astEncoder struct {
 	scope      []string // names in values, in definition order
 	tokenUses  map[string]int
 	returns    []Type
-	depth      int    // number of enclosing regions
-	subprogram uint64 // debug attribute of the function, or 0 if it has no location
-	reduces    int    // number of enclosing reduce regions
+	depth      int        // number of enclosing regions
+	subprogram uint64     // debug attribute of the function, or 0 if it has no location
+	reduces    int        // number of enclosing reduce regions
+	frames     []astFrame // the enclosing operations with regions, outermost first
 }
 
 func (e *astEncoder) define(name string, t Type) {
@@ -953,8 +955,9 @@ type astDecoder struct {
 	names     []string
 	next      int
 	tokenUses map[uint64]int
-	depth     int // number of enclosing regions
-	reduces   int // number of enclosing reduce regions
+	depth     int        // number of enclosing regions
+	reduces   int        // number of enclosing reduce regions
+	frames    []astFrame // the enclosing operations with regions, outermost first
 }
 
 // name returns a fresh printed value name.

@@ -7,8 +7,10 @@ import (
 )
 
 // A Region is the body of an operation such as cuda_tile.for or
-// cuda_tile.reduce. Every region operation in cuda-tile v13.5.0 has
-// single-block regions (Ops.td, "let regions": SizedRegion<1>).
+// cuda_tile.reduce, or a branch of a cuda_tile.if. Every region operation
+// in cuda-tile v13.5.0 has single-block regions (Ops.td, "let regions":
+// SizedRegion<1>), but for the else branch of an if, which may have no
+// block (MaxSizedRegion<1>).
 type Region struct {
 	Blocks []*RegionBlock
 }
@@ -156,6 +158,14 @@ func checkRegions(op *Operation, spec opSpec, v BytecodeVersion) error {
 		return fmt.Errorf("%s has %d regions, want %d", op.OpCode, len(op.Regions), spec.NumRegions)
 	}
 	for i, r := range op.Regions {
+		if r != nil && len(r.Blocks) == 0 && i == 1 && op.OpCode == "cuda_tile.if" {
+			// An if with no results may leave out its else branch
+			// (Ops.td:2686, MaxSizedRegion<1>).
+			if len(op.Results) != 0 {
+				return fmt.Errorf("%s has results and no else branch", op.OpCode)
+			}
+			continue
+		}
 		if r == nil || len(r.Blocks) != 1 {
 			n := 0
 			if r != nil {
@@ -199,7 +209,11 @@ func checkRegions(op *Operation, spec opSpec, v BytecodeVersion) error {
 // (ForOp::verifyRegions, CudaTile.cpp:3206-3225). reduce: one result and
 // one yield operand per operand, and two block arguments per operand,
 // [op_0_lhs, op_0_rhs, op_1_lhs, ...] (Ops.td:4345-4350;
-// verifyAggregateOpRegions, CudaTile.cpp:5921-6025).
+// verifyAggregateOpRegions, CudaTile.cpp:5921-6025). loop: one block
+// argument per init value (verifyLoopIterValues, CudaTile.cpp:5051). if:
+// the condition alone, and blocks without arguments (Ops.td:2632-2690).
+// What a terminator other than the operation's own carries depends on the
+// operations around it, which the encoder checks.
 func checkRegionArity(op *Operation) error {
 	blk := op.Regions[0].Blocks[0]
 	term := blk.Operations[len(blk.Operations)-1]
@@ -212,6 +226,31 @@ func checkRegionArity(op *Operation) error {
 	case "cuda_tile.reduce":
 		carried = len(op.Operands)
 		args, want = 2*carried, "cuda_tile.yield"
+	case "cuda_tile.loop":
+		if len(blk.Args) != len(op.Operands) {
+			return fmt.Errorf("%s block has %d arguments, want %d", op.OpCode, len(blk.Args), len(op.Operands))
+		}
+		if term.OpCode == "cuda_tile.yield" {
+			return fmt.Errorf("%s region ends in %s", op.OpCode, term.OpCode)
+		}
+		return nil
+	case "cuda_tile.if":
+		if len(op.Operands) != 1 {
+			return fmt.Errorf("%s has %d operands, want 1", op.OpCode, len(op.Operands))
+		}
+		for i, r := range op.Regions {
+			if len(r.Blocks) == 0 {
+				continue
+			}
+			blk := r.Blocks[0]
+			if len(blk.Args) != 0 {
+				return fmt.Errorf("%s block has %d arguments, want 0", op.OpCode, len(blk.Args))
+			}
+			if term := blk.Operations[len(blk.Operations)-1]; term.OpCode == "cuda_tile.yield" && len(term.Operands) != len(op.Results) {
+				return fmt.Errorf("%s in %s region %d has %d operands, want %d", term.OpCode, op.OpCode, i, len(term.Operands), len(op.Results))
+			}
+		}
+		return nil
 	default:
 		return nil
 	}

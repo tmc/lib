@@ -277,11 +277,15 @@ func matchingMemoryType(t Type, pointer *TileType, kind TypeKind) bool {
 // Memory entries admit a single complete token chain. Optional wire groups
 // are represented faithfully by the frame helpers, but an executable AST
 // here requires every memory access to consume the preceding token. A
-// cuda_tile.for whose body touches memory carries the chain: the current
-// token is one of its init values, the body continues from the matching
-// block argument and passes its last token to continue, and the loop's
-// matching result becomes the current token. Only the final token, which
-// a store produces, may be unused at the void kernel return.
+// cuda_tile.for or cuda_tile.loop whose body touches memory carries the
+// chain: the current token is one of its init values, the body continues
+// from the matching block argument and passes its last token to continue
+// or break, and the loop's matching result becomes the current token. A
+// cuda_tile.if whose branch touches memory yields the branch's last token,
+// both branches at one position, and the matching result becomes the
+// current token. The last operation of the body that touches memory is a
+// store, or an operation whose regions hold one, and only the token it
+// makes may be unused at the void kernel return.
 func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (string, error) {
 	hasMemory := hasMemoryOps(ops)
 	for _, input := range inputs {
@@ -297,7 +301,7 @@ func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (str
 	if !entry || len(returns) != 0 {
 		return "", astUnsupported("memory route requires void kernel entry")
 	}
-	var c memoryChain
+	c := memoryChain{top: true}
 	if err := c.block(ops); err != nil {
 		return "", err
 	}
@@ -307,10 +311,11 @@ func checkMemoryChain(ops []*Operation, inputs, returns []Type, entry bool) (str
 	return c.current, nil
 }
 
-// memoryChain follows the memory token chain through a function body.
+// memoryChain follows the memory token chain through a block.
 type memoryChain struct {
 	current   string // the token the next memory access must consume
 	lastStore bool   // whether the last memory access was a store
+	top       bool   // the block is the function body
 }
 
 func (c *memoryChain) block(ops []*Operation) error {
@@ -328,13 +333,21 @@ func (c *memoryChain) block(ops []*Operation) error {
 				return astUnsupported("broken memory predecessor token")
 			}
 			c.current = op.Results[len(op.Results)-1]
-			c.lastStore = op.OpCode == "cuda_tile.store_ptr_tko" || op.OpCode == "cuda_tile.store_view_tko"
+			c.lastStore = memoryStore(op.OpCode)
 		case "cuda_tile.for":
-			if err := c.loop(op); err != nil {
+			if err := c.loop(op, op.Operands[3:], 1); err != nil {
+				return err
+			}
+		case "cuda_tile.loop":
+			if err := c.loop(op, op.Operands, 0); err != nil {
+				return err
+			}
+		case "cuda_tile.if":
+			if err := c.branch(op); err != nil {
 				return err
 			}
 		case "cuda_tile.return":
-			if len(op.Operands) != 0 || !c.lastStore {
+			if len(op.Operands) != 0 || c.top && !c.lastStore {
 				return astUnsupported("memory entry must end in store and void return")
 			}
 		}
@@ -342,27 +355,102 @@ func (c *memoryChain) block(ops []*Operation) error {
 	return nil
 }
 
-// loop follows the chain through a cuda_tile.for, whose operands are the
-// bounds, the step and then the init values, and whose block arguments
-// are the induction variable and then the iteration values. A token
-// defined in the body has exactly one consumer there (astEncoder.region),
-// so a body that touches memory must carry the current token and continue
-// the last one it makes.
-func (c *memoryChain) loop(op *Operation) error {
+// memoryStore reports whether the operation named name is a store.
+func memoryStore(name string) bool {
+	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko"
+}
+
+// loop follows the chain through a cuda_tile.for or cuda_tile.loop with
+// the init values init, whose block arguments are the iteration values
+// after skip others. A token defined in the body has exactly one consumer
+// there (astEncoder.region), so a body that touches memory must carry the
+// current token and continue the last one it makes.
+func (c *memoryChain) loop(op *Operation, init []string, skip int) error {
 	i := -1
 	if c.current != "" {
-		i = slices.Index(op.Operands[3:], c.current)
+		i = slices.Index(init, c.current)
 	}
-	if i < 0 {
+	if i < 0 || i >= len(op.Results) {
 		return nil
 	}
 	blk := op.Regions[0].Blocks[0]
-	c.current = blk.Args[1+i].Name
-	if err := c.block(blk.Operations); err != nil {
+	body := memoryChain{current: blk.Args[skip+i].Name}
+	if err := body.block(blk.Operations); err != nil {
 		return err
 	}
 	c.current = op.Results[i]
+	if hasMemoryOps(blk.Operations) {
+		c.lastStore = hasStore(blk.Operations)
+	}
 	return nil
+}
+
+// branch follows the chain through a cuda_tile.if. Each branch starts
+// from the current token. A branch that yields hands its last token to
+// the result at the same position, which becomes the current token, and
+// the branches must agree on the position; one that leaves for a loop or
+// returns ends its path.
+func (c *memoryChain) branch(op *Operation) error {
+	at, yields := -1, 0
+	memory := false
+	for _, r := range op.Regions {
+		if r == nil || len(r.Blocks) == 0 {
+			// No else branch: it yields nothing, the token included.
+			if yields++; at >= 0 {
+				return astUnsupported("branches of %s yield different memory tokens", op.OpCode)
+			}
+			continue
+		}
+		blk := r.Blocks[0]
+		arm := memoryChain{current: c.current}
+		if err := arm.block(blk.Operations); err != nil {
+			return err
+		}
+		memory = memory || hasMemoryOps(blk.Operations)
+		term := blk.Operations[len(blk.Operations)-1]
+		if term.OpCode != "cuda_tile.yield" {
+			continue
+		}
+		i := -1
+		if arm.current != "" {
+			i = slices.Index(term.Operands, arm.current)
+		}
+		if yields++; yields > 1 && i != at {
+			return astUnsupported("branches of %s yield different memory tokens", op.OpCode)
+		}
+		at = i
+	}
+	if at >= 0 && at < len(op.Results) {
+		c.current = op.Results[at]
+	}
+	if memory {
+		c.lastStore = hasStore([]*Operation{op})
+	}
+	return nil
+}
+
+// hasStore reports whether ops, or the regions of any of them, contain a
+// store.
+func hasStore(ops []*Operation) bool {
+	for _, op := range ops {
+		if op == nil {
+			continue
+		}
+		if memoryStore(op.OpCode) {
+			return true
+		}
+		for _, r := range op.Regions {
+			if r == nil {
+				continue
+			}
+			for _, b := range r.Blocks {
+				if b != nil && hasStore(b.Operations) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // hasMemoryOps reports whether ops, or the regions of any of them, contain

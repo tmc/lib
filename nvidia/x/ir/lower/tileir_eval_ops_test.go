@@ -33,7 +33,7 @@ func TestInterpretsEncodableOps(t *testing.T) {
 		}
 	}
 	for _, r := range regionOps() {
-		add(r.name, r.run != nil)
+		add(r.name, r.run != nil || r.flow != nil)
 		if got, ok := lookupRegion(r.name); !ok || got.name != r.name {
 			t.Errorf("lookupRegion(%q) = %q, %v", r.name, got.name, ok)
 		}

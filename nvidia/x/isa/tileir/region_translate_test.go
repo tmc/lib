@@ -3,8 +3,6 @@ package tileir
 import (
 	"bytes"
 	"encoding/hex"
-	"errors"
-	"strings"
 	"testing"
 )
 
@@ -13,6 +11,9 @@ import (
 // wrote from cuda-tile's own tests, as hex. The sources are:
 //
 //	for: test/Dialect/CudaTile/ops.mlir:95-104 and 121-126, in one entry
+//	for and if: test/Dialect/CudaTile/ops.mlir:95-126, all four loops,
+//	        one with a nested if that has no else branch and ends in
+//	        continue
 //	reduce: test/Dialect/CudaTile/ops.mlir:1216-1243, as entries whose
 //	        operand is a constant (entries take only rank-0 tiles)
 //	for_op: test/Bytecode/operationsTest.mlir:40-49
@@ -28,6 +29,7 @@ var translatedRegions = []struct {
 			"0000851704cbcbcb03cbcbcb000000000300000004000000100000030d010081" +
 			"0f04cbcb01cbcbcb000000006f70735f666f7200",
 	},
+	{"for and if 13.5", translatedForIf},
 	{
 		"reduce 13.4",
 		"7f54696c654952000d040000825008cb02000002002010020058010300010201" +
@@ -165,17 +167,6 @@ func mustHex(t *testing.T, s string) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-// TestTranslatedIfUnsupported records a known gap: cuda_tile.if (opcode
-// 0x32) nested in a for, as in test/Dialect/CudaTile/ops.mlir:107-118, is
-// refused with ErrUnsupportedASTEncoding rather than decoded wrongly.
-func TestTranslatedIfUnsupported(t *testing.T) {
-	data := mustHex(t, translatedForIf)
-	_, _, err := decodeFullAST(data)
-	if !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "0x32") {
-		t.Fatalf("decode: %v, want ErrUnsupportedASTEncoding for opcode 0x32", err)
-	}
 }
 
 // translatedForIf is cuda-tile-translate's 13.5 bytecode for ops.mlir:95-126,

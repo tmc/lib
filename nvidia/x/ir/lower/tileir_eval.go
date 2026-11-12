@@ -273,9 +273,16 @@ func (in *interp) run(ops []*tileir.Operation, block [3]int) error {
 			args[i] = v
 		}
 		types := resultTypes(op)
-		results, err := in.apply(op, args, types, env, block)
+		results, out, err := in.apply(op, args, types, env, block)
 		if err != nil {
 			return fmt.Errorf("op %d %s: %w", idx, op.OpCode, err)
+		}
+		if out != nil {
+			// Only a return leaves every operation around it.
+			if out.term != "cuda_tile.return" {
+				return fmt.Errorf("op %d %s: %s outside a loop", idx, op.OpCode, out.term)
+			}
+			return nil
 		}
 		if strings.TrimPrefix(op.OpCode, "cuda_tile.") == "return" {
 			return nil

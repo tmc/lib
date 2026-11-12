@@ -31,11 +31,22 @@ func TestASTOpsRegistered(t *testing.T) {
 			t.Errorf("%s: listed twice", r.name)
 		}
 		seen[r.name] = true
-		if spec, ok := opSpecs[r.name]; !ok || spec.NumRegions != 1 {
-			t.Errorf("%s: not a one-region operation of the operation table", r.name)
+		regions := 1
+		if r.kind == regionIf {
+			regions = 2
 		}
-		if _, ok := opSpecs[r.term]; !ok || seen[r.term] && !terminatorOf(r.term) {
-			t.Errorf("%s: terminator %q is not in the operation table or is an encoded operation", r.name, r.term)
+		if spec, ok := opSpecs[r.name]; !ok || spec.NumRegions != regions {
+			t.Errorf("%s: not an operation of the operation table with %d regions", r.name, regions)
+		}
+		if !slices.Contains(r.terms(), r.term) {
+			t.Errorf("%s: its terminator %q is not among %v", r.name, r.term, r.terms())
+		}
+		for _, term := range r.terms() {
+			// A return also ends a function body, where it is an
+			// encoded operation.
+			if _, ok := opSpecs[term]; !ok || !terminatorOps[term] || seen[term] && term != "cuda_tile.return" {
+				t.Errorf("%s: terminator %q is not a terminator of the operation table or is an encoded operation", r.name, term)
+			}
 		}
 		if r.encode == nil || r.decode == nil {
 			t.Errorf("%s: missing encode or decode", r.name)
@@ -53,15 +64,4 @@ func TestASTOpsRegistered(t *testing.T) {
 			t.Errorf("EncodableOps lacks %s", name)
 		}
 	}
-}
-
-// terminatorOf reports whether name is the terminator of a region
-// operation.
-func terminatorOf(name string) bool {
-	for _, r := range astRegionOps() {
-		if r.term == name {
-			return true
-		}
-	}
-	return false
 }

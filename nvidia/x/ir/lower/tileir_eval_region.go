@@ -55,24 +55,53 @@ func stripOp(op *tileir.Operation) (*tileir.Operation, error) {
 	return c, nil
 }
 
+// An exit is how a block ended: the terminator that ended it and the
+// values the terminator carries.
+type exit struct {
+	term string // with the dialect prefix
+	vals []*tileValue
+}
+
 // apply computes the results of op, running its regions if it has any.
-func (in *interp) apply(op *tileir.Operation, args []*tileValue, types []tileir.Type, env map[string]*tileValue, block [3]int) ([]*tileValue, error) {
+// If a block of op ended in a terminator that leaves op for an operation
+// around it, a continue or a break inside an if, or a return, apply
+// returns that exit and no results: the block that holds op ends there
+// too.
+func (in *interp) apply(op *tileir.Operation, args []*tileValue, types []tileir.Type, env map[string]*tileValue, block [3]int) ([]*tileValue, *exit, error) {
 	if len(op.Regions) == 0 {
-		return in.step(op, args, types, block)
+		results, err := in.step(op, args, types, block)
+		return results, nil, err
+	}
+	r, ok := lookupRegion(op.OpCode)
+	if !ok {
+		return nil, nil, fmt.Errorf("no interpretation for %s", op.OpCode)
+	}
+	if r.flow != nil {
+		return r.flow(in, op, args, types, env, block)
 	}
 	if len(op.Regions) != 1 || op.Regions[0] == nil || len(op.Regions[0].Blocks) != 1 {
-		return nil, fmt.Errorf("%s needs one single-block region", op.OpCode)
+		return nil, nil, fmt.Errorf("%s needs one single-block region", op.OpCode)
 	}
-	body := op.Regions[0].Blocks[0]
-	if r, ok := lookupRegion(op.OpCode); ok {
-		return r.run(in, op, args, types, body, env, block)
-	}
-	return nil, fmt.Errorf("no interpretation for %s", op.OpCode)
+	results, err := r.run(in, op, args, types, op.Regions[0].Blocks[0], env, block)
+	return results, nil, err
 }
 
 // runBlock executes blk in a scope that sees env, with its arguments bound to
-// args, and returns the operands of its terminator.
+// args, and returns the operands of the yield or continue that ends it.
 func (in *interp) runBlock(blk *tileir.RegionBlock, env map[string]*tileValue, args []*tileValue, block [3]int) ([]*tileValue, error) {
+	out, err := in.exitBlock(blk, env, args, block)
+	if err != nil {
+		return nil, err
+	}
+	if out.term != "cuda_tile.yield" && out.term != "cuda_tile.continue" {
+		return nil, fmt.Errorf("block ends in %s", out.term)
+	}
+	return out.vals, nil
+}
+
+// exitBlock executes blk as runBlock does and returns how it ended: at
+// its terminator, or at an operation inside it that leaves it.
+func (in *interp) exitBlock(blk *tileir.RegionBlock, env map[string]*tileValue, args []*tileValue, block [3]int) (*exit, error) {
 	if len(blk.Args) != len(args) {
 		return nil, fmt.Errorf("block has %d arguments, given %d", len(blk.Args), len(args))
 	}
@@ -89,15 +118,18 @@ func (in *interp) runBlock(blk *tileir.RegionBlock, env map[string]*tileValue, a
 			}
 			operands[i] = v
 		}
-		if terminator(op.OpCode) {
+		if terminator(op.OpCode) || op.OpCode == "cuda_tile.return" {
 			if idx != len(blk.Operations)-1 {
 				return nil, fmt.Errorf("block op %d: %s before the end of the block", idx, op.OpCode)
 			}
-			return operands, nil
+			return &exit{op.OpCode, operands}, nil
 		}
-		results, err := in.apply(op, operands, resultTypes(op), scope, block)
+		results, out, err := in.apply(op, operands, resultTypes(op), scope, block)
 		if err != nil {
 			return nil, fmt.Errorf("block op %d %s: %w", idx, op.OpCode, err)
+		}
+		if out != nil {
+			return out, nil
 		}
 		if len(results) != len(op.Results) {
 			return nil, fmt.Errorf("block op %d %s: %d results, want %d", idx, op.OpCode, len(results), len(op.Results))
@@ -109,11 +141,14 @@ func (in *interp) runBlock(blk *tileir.RegionBlock, env map[string]*tileValue, a
 	return nil, errors.New("block has no terminator")
 }
 
-// A regionOp is the interpretation of one operation with a single-block
-// region.
+// A regionOp is the interpretation of one operation with regions: run,
+// for an operation with a single-block region that nothing leaves early,
+// or flow, for one whose blocks may end in a terminator that leaves it.
+// See [interp.apply] for the exit that flow returns.
 type regionOp struct {
 	name string // with the dialect prefix
 	run  func(in *interp, op *tileir.Operation, args []*tileValue, types []tileir.Type, body *tileir.RegionBlock, env map[string]*tileValue, block [3]int) ([]*tileValue, error)
+	flow func(in *interp, op *tileir.Operation, args []*tileValue, types []tileir.Type, env map[string]*tileValue, block [3]int) ([]*tileValue, *exit, error)
 }
 
 // regionOps returns the operations with regions the interpreter runs.
@@ -144,8 +179,8 @@ func lookupRegion(name string) (regionOp, bool) {
 	return r, ok
 }
 
-// terminator reports whether opcode ends a region block, handing its
-// operands back to the operation that owns the region.
+// terminator reports whether opcode ends a region block and nothing
+// else: a return, which also ends a function body, is an operation.
 func terminator(opcode string) bool {
-	return opcode == "cuda_tile.yield" || opcode == "cuda_tile.continue"
+	return opcode == "cuda_tile.yield" || opcode == "cuda_tile.continue" || opcode == "cuda_tile.break"
 }

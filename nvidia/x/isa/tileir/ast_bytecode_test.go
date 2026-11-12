@@ -218,7 +218,7 @@ func TestASTBytecodeOpaqueUnsupportedBody(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bm.Functions[0].BodyBytes = []byte{0x41} // Region opcode; never a guessed one-result op.
+	bm.Functions[0].BodyBytes = []byte{0x5e} // scan, a region opcode not decoded; never a guessed one-result op.
 	data, err := tileir.EncodeBytecode(bm)
 	if err != nil {
 		t.Fatal(err)
