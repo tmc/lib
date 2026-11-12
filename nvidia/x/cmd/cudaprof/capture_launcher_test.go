@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 )
 
@@ -143,25 +144,44 @@ func TestRunCaptureSeparatesTargetExitAndSignal(t *testing.T) {
 	}
 }
 
+// TestRunCaptureCancellationKillsOwnedProcess cancels a capture whose target
+// is running. The target says when it is: a cancel sent after a fixed delay
+// lands before the target has started on a loaded host, and that is another
+// case, the one TestCapturePrecancelled covers.
 func TestRunCaptureCancellationKillsOwnedProcess(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(testdeadline.Context(t))
 	defer cancel()
+	ready := filepath.Join(t.TempDir(), "ready")
 	resultCh := make(chan struct {
 		r   captureResult
 		err error
 	}, 1)
 	go func() {
-		r, err := runCapture(ctx, captureOptions{command: []string{os.Args[0], "-test.run=TestCaptureHelper"}, Env: []string{"CUDAPROF_HELPER_MODE=sleep"}, DrainTimeout: 100 * time.Millisecond, NoInject: true})
+		r, err := runCapture(ctx, captureOptions{command: []string{os.Args[0], "-test.run=TestCaptureHelper"}, Env: []string{"CUDAPROF_HELPER_MODE=sleep", "CUDAPROF_HELPER_READY=" + ready}, DrainTimeout: 100 * time.Millisecond, NoInject: true})
 		resultCh <- struct {
 			r   captureResult
 			err error
 		}{r, err}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case got := <-resultCh:
+			t.Fatalf("capture ended before its target was running: result=%+v err=%v", got.r, got.err)
+		case <-time.After(time.Millisecond):
+		}
+	}
 	cancel()
 	got := <-resultCh
-	if !got.r.Cancelled || got.err == nil {
+	if !got.r.Cancelled || got.err == nil || got.r.TargetPID == 0 {
 		t.Fatalf("result=%+v err=%v", got.r, got.err)
+	}
+	// The helper sleeps far longer than the test may run, so a capture
+	// that returned without ending it is caught here.
+	if childProcessAlive(got.r.TargetPID) {
+		t.Fatalf("target pid %d outlived the cancelled capture", got.r.TargetPID)
 	}
 }
 
@@ -184,7 +204,12 @@ func TestCaptureHelper(t *testing.T) {
 	}
 	switch os.Getenv("CUDAPROF_HELPER_MODE") {
 	case "sleep":
-		time.Sleep(10 * time.Second)
+		if ready := os.Getenv("CUDAPROF_HELPER_READY"); ready != "" {
+			if err := os.WriteFile(ready, nil, 0600); err != nil {
+				os.Exit(3)
+			}
+		}
+		time.Sleep(time.Hour)
 	case "signal":
 		signalCaptureTestProcess()
 	case "exit":
