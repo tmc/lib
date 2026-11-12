@@ -221,6 +221,10 @@ func TestRecordBeamCodeBytes(t *testing.T) {
 	if len(got) != 2 || got[0].CodeBytes != 0x800 || got[1].CodeBytes != 0x100 {
 		t.Errorf("recorded %d and %d code bytes, want 2048 and 256", got[0].CodeBytes, got[1].CodeBytes)
 	}
+	// The most registers of any kernel in each image, as cuobjdump lists them.
+	if got[0].Registers != 22 || got[1].Registers != 8 {
+		t.Errorf("recorded %d and %d registers, want 22 and 8", got[0].Registers, got[1].Registers)
+	}
 	if got[0].Name != "moe" || got[1].Name != "plain" || beam[0].CodeBytes != 0 || beam[1].CodeBytes != 0 {
 		t.Errorf("RecordBeamCodeBytes reordered or changed its argument")
 	}

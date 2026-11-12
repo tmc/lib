@@ -26,6 +26,8 @@ import (
 //
 // CodeBytes is the code size of the candidate's compiled source as
 // [RecordBeamCodeBytes] measured it, or zero when it was not measured.
+// Registers is the most registers per thread of any kernel in the same
+// compiled image, or zero.
 type StructuralBeamCandidate struct {
 	Name          string                  `json:"name"`
 	Expr          *egraph.Expr            `json:"-"`
@@ -36,6 +38,7 @@ type StructuralBeamCandidate struct {
 	StepProposals []CandidateStepProposal `json:"step_proposals,omitempty"`
 	CostConfig    cudalower.CostConfig    `json:"-"`
 	CodeBytes     int                     `json:"code_bytes,omitempty"`
+	Registers     int                     `json:"registers,omitempty"`
 
 	// Staging runs a region of Plan as a pipeline of segments on disjoint
 	// SM pools ([cudalower.Staging]). The zero value is the unstaged plan.
@@ -1170,7 +1173,9 @@ func stepToHopperVariant(k cudalower.PlanKernel) (cudalower.Variant, bool) {
 // steps or persistent megakernel stages violate gate (register spills, WGMMA
 // serialization C7519, MaxRegisters, or MinCTAsPerSM occupancy), and, when
 // gate.MaxCodeBytes is set, any candidate whose CodeBytes exceeds it or was
-// not recorded.
+// not recorded. A megakernel candidate with a load hint is pruned unless its
+// Registers is recorded and within the launch's limit, and one whose
+// implementation choices do not assemble for arch is pruned.
 func FilterStructuralBeamByPTXAS(beam []StructuralBeamCandidate, reports map[string]ptxasinfo.Report, arch string, gate StaticGate) (kept []StructuralBeamCandidate, rejected []RejectedBeamCandidate) {
 	for _, cand := range beam {
 		variants := cand.Variants()
@@ -1185,6 +1190,13 @@ func FilterStructuralBeamByPTXAS(beam []StructuralBeamCandidate, reports map[str
 			rejected = append(rejected, RejectedBeamCandidate{
 				Candidate: cand,
 				Reasons:   []string{reason},
+			})
+			continue
+		}
+		if reasons := gate.resourceRefusals(cand, arch); len(reasons) > 0 {
+			rejected = append(rejected, RejectedBeamCandidate{
+				Candidate: cand,
+				Reasons:   reasons,
 			})
 			continue
 		}

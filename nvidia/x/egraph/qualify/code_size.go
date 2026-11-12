@@ -63,6 +63,30 @@ func CubinCodeSize(cubin []byte) (CodeSize, error) {
 	return cs, nil
 }
 
+// CubinRegisters returns the most registers per thread that any kernel of
+// a cubin image uses (EIATTR_REGCOUNT in .nv.info). A cubin none of whose
+// kernels records a count is an error, so that zero never stands for a
+// count that was not found.
+func CubinRegisters(cubin []byte) (int, error) {
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
+	if err != nil {
+		return 0, fmt.Errorf("cubin registers: %w", err)
+	}
+	defer f.Close()
+	kernels, err := elfinspect.Kernels(f)
+	if err != nil {
+		return 0, fmt.Errorf("cubin registers: %w", err)
+	}
+	regs := 0
+	for _, k := range kernels {
+		regs = max(regs, k.Registers)
+	}
+	if regs == 0 {
+		return 0, fmt.Errorf("cubin registers: no kernel records a register count")
+	}
+	return regs, nil
+}
+
 // A CubinCompiler compiles CUDA C++ source for arch and returns the cubin
 // image.
 type CubinCompiler interface {
@@ -109,8 +133,9 @@ func (c NVCCPTXASCompiler) CompileCubin(ctx context.Context, cudaSource, arch st
 // RecordBeamCodeBytes returns a copy of beam in which each candidate's
 // CodeBytes is the [CubinCodeSize] of its source ([StructuralBeamCandidate.Source])
 // compiled by c for arch: for a megakernel candidate the one kernel, for a
-// multi-launch plan the total over its kernels. A candidate that does not
-// compile, or whose cubin has no code, is an error naming it.
+// multi-launch plan the total over its kernels. Registers is the
+// [CubinRegisters] of the same image. A candidate that does not compile,
+// or whose cubin has no code or no register count, is an error naming it.
 func RecordBeamCodeBytes(ctx context.Context, beam []StructuralBeamCandidate, c CubinCompiler, arch string) ([]StructuralBeamCandidate, error) {
 	if c == nil {
 		return nil, fmt.Errorf("record beam code bytes: nil compiler")
@@ -129,7 +154,12 @@ func RecordBeamCodeBytes(ctx context.Context, beam []StructuralBeamCandidate, c 
 		if err != nil {
 			return nil, fmt.Errorf("record beam code bytes: %s: %w", out[i].Handle(), err)
 		}
+		regs, err := CubinRegisters(cubin)
+		if err != nil {
+			return nil, fmt.Errorf("record beam code bytes: %s: %w", out[i].Handle(), err)
+		}
 		out[i].CodeBytes = size.Bytes
+		out[i].Registers = regs
 	}
 	return out, nil
 }
@@ -147,4 +177,41 @@ func (g StaticGate) codeBytesRefusal(n int) string {
 		return fmt.Sprintf("code bytes %d > max %d", n, g.MaxCodeBytes)
 	}
 	return ""
+}
+
+// resourceRefusals returns why the megakernel of c, compiled for arch,
+// may not make the implementation choices it records, or nil. It applies
+// only to a megakernel that makes a choice whose cost is not known until
+// it is compiled ([cudalower.Megakernel.NeedsResourceCheck]) or that does
+// not assemble for every target ([cudalower.Megakernel.ImplArchRefusals]).
+//
+// The register limit is the least of the compiler's ceiling, g.MaxRegisters
+// when set, and the registers that leave room in an SM's register file for
+// g.MinCTAsPerSM blocks (at least one) of the megakernel's threads. A
+// candidate with no recorded count does not pass.
+func (g StaticGate) resourceRefusals(c StructuralBeamCandidate, arch string) []string {
+	m := c.Megakernel
+	if m == nil {
+		return nil
+	}
+	var reasons []string
+	for _, r := range m.ImplArchRefusals(arch) {
+		reasons = append(reasons, r.String())
+	}
+	if !m.NeedsResourceCheck() {
+		return reasons
+	}
+	_, block := m.Grid()
+	threads := max(block[0], 1)
+	limit := min(HopperMaxRegistersPerTh, HopperSMRegisters/(threads*max(g.MinCTAsPerSM, 1)))
+	if g.MaxRegisters > 0 {
+		limit = min(limit, g.MaxRegisters)
+	}
+	switch {
+	case c.Registers <= 0:
+		reasons = append(reasons, fmt.Sprintf("registers not recorded for a megakernel with load hints, limit %d", limit))
+	case c.Registers > limit:
+		reasons = append(reasons, fmt.Sprintf("registers %d > limit %d with load hints (%d threads a block)", c.Registers, limit, threads))
+	}
+	return reasons
 }

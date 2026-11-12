@@ -93,6 +93,18 @@ var implChanges = []struct {
 		m.Stages[1].Impl.Preload = []cudalower.Preload{{Tensor: "weights", Place: cudalower.LoadL2}}
 	}},
 	{"sentinel", func(m *cudalower.Megakernel) { m.Stages[0].Impl.Handoff = cudalower.HandoffSentinel }},
+	{"hint", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Hints = []cudalower.LoadHint{{Tensor: "w2", Policy: cudalower.L2PolicyEvictFirst, Spelling: cudalower.SpellCSNC}}
+	}},
+	{"hint_tensor", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Hints = []cudalower.LoadHint{{Tensor: "inter", Policy: cudalower.L2PolicyEvictFirst, Spelling: cudalower.SpellCSNC}}
+	}},
+	{"hint_policy", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Hints = []cudalower.LoadHint{{Tensor: "w2", Policy: cudalower.L2PolicyEvictLast, Spelling: cudalower.SpellCSNC}}
+	}},
+	{"hint_spelling", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Hints = []cudalower.LoadHint{{Tensor: "w2", Policy: cudalower.L2PolicyEvictFirst, Spelling: cudalower.SpellPolicyNC}}
+	}},
 	{"warm_code", func(m *cudalower.Megakernel) { m.Impl.WarmCodeBlocks = 2 }},
 	{"expert_prefetch", func(m *cudalower.Megakernel) { m.Impl.ExpertPrefetch = 2 }},
 }
@@ -133,11 +145,14 @@ func TestPlanSignatureImpl(t *testing.T) {
 
 	// implChanges must cover every field of both records, or a field the
 	// signature misses goes unnoticed.
-	if n := reflect.TypeFor[cudalower.StageImpl]().NumField(); n != 4 {
+	if n := reflect.TypeFor[cudalower.StageImpl]().NumField(); n != 5 {
 		t.Errorf("StageImpl has %d fields; add the new ones to implChanges", n)
 	}
 	if n := reflect.TypeFor[cudalower.Preload]().NumField(); n != 2 {
 		t.Errorf("Preload has %d fields; add the new ones to implChanges", n)
+	}
+	if n := reflect.TypeFor[cudalower.LoadHint]().NumField(); n != 3 {
+		t.Errorf("LoadHint has %d fields; add the new ones to implChanges", n)
 	}
 	if n := reflect.TypeFor[cudalower.MegaImpl]().NumField(); n != 2 {
 		t.Errorf("MegaImpl has %d fields; add the new ones to implChanges", n)
