@@ -67,12 +67,21 @@
 //     minimum partition and alignment of 8. With default flags it makes 4
 //     groups of 8 whatever granule from 2 to 8 is asked, leaving 16 SMs
 //     out; group k holds SMs 2k, 2k+1, 2k+8, 2k+9, 2k+16, 2k+17, 2k+24 and
-//     2k+25. With IgnoreCoscheduling it makes 48/granule groups; of 2,
-//     group i holds SMs 2i and 2i+1.
+//     2k+25. Granules of 16 and 24 use all 48 SMs. With IgnoreCoscheduling
+//     it makes 48/granule groups. It has no cuDevSmResourceSplit.
 //   - Driver 13050 (libcuda 620.70.06, CUDA 13.5's forward-compatible
 //     driver, loaded from /usr/local/cuda-13.5/compat) reports a minimum
-//     and alignment of 2 and makes 24 groups of 2, group i holding SMs 2i
-//     and 2i+1, with or without IgnoreCoscheduling.
+//     and alignment of 2 and makes 48/granule groups with or without
+//     IgnoreCoscheduling. cuDevSmResourceSplit accepts explicit sizes
+//     such as 8+40 and 2+2+4+8+32 and refuses 1+47.
+//
+// Under 13050, and under 13000 with IgnoreCoscheduling, a granule of 2
+// gives group i the SMs 2i and 2i+1, and a granule of 2n interleaves the
+// pairs: group i holds pairs i, i+24/n, i+48/n and so on (granule 8:
+// group 0 holds SMs 0 1 12 13 24 25 36 37). A CUDA graph replayed from a
+// partition of non-adjacent groups stays on the partition's SMs, whether
+// captured on its stream or built from kernel nodes launched from the
+// primary context.
 //
 // [Open] gives each partition a contiguous run of groups. [OpenGroups]
 // opens partitions from any disjoint sets of groups, which the driver

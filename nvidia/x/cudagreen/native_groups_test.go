@@ -8,7 +8,7 @@ import (
 )
 
 // TestNativeOpenGroups opens one green context per instruction-cache
-// class of device 0, as testdata/icache.json records the classes, from
+// class of device 0, as deviceClasses reads the classes, from
 // the split groups ClassGroups finds in each, and checks from the device
 // that each context runs on exactly its class's SMs: first each alone,
 // then again with all four probes launched before any is read. The
@@ -22,22 +22,15 @@ func TestNativeOpenGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rec *icacheDevice
-	for _, d := range readICache(t) {
-		if d.Device == name && d.SMs == total {
-			rec = &d
-		}
-	}
-	if rec == nil {
-		t.Skipf("testdata/icache.json has no record for %s with %d SMs", name, total)
-	}
+	classes, src := deviceClasses(t, name, total)
+	t.Logf("classes from %s: %v", src, classes)
 	g := Granularity{Min: 2, Alignment: 2, IgnoreCoscheduling: true}
 	groupSMs, err := GroupSMs(dev, g)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("%s: %d groups of %d SMs: %v", name, len(groupSMs), g.Granule(), groupSMs)
-	sets, err := ClassGroups(groupSMs, rec.Groups)
+	sets, err := ClassGroups(groupSMs, classes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +39,8 @@ func TestNativeOpenGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	want := make([][]uint32, len(rec.Groups))
-	for c, sms := range rec.Groups {
+	want := make([][]uint32, len(classes))
+	for c, sms := range classes {
 		for _, sm := range sms {
 			want[c] = append(want[c], uint32(sm))
 		}
