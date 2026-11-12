@@ -196,6 +196,10 @@ func TestCheckUnitNameMangling(t *testing.T) {
 	if slices.Equal(nvrtc.PTXAS, r.PTXAS) {
 		t.Fatal("rewriting the mangling changed no ptxas line")
 	}
+	nvrtc.Extern = make(map[string]bool)
+	for k, v := range r.Extern {
+		nvrtc.Extern[strings.ReplaceAll(k, "PmPKmm", "PyPKyy")] = v
+	}
 	// missing names a kernel the unit does not compile.
 	missing := u
 	missing.kernels = slices.Clone(u.kernels)

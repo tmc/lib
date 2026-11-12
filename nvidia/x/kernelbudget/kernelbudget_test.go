@@ -145,7 +145,10 @@ type kernel struct {
 	smem     int
 	declared int
 
-	launcher string // where the launch is: path and function
+	// launcher is where the launch is: path and function. For an entry
+	// that nothing launches it is "none: " and why; such an entry has no
+	// request, and whether it uses dynamic shared memory goes unchecked.
+	launcher string
 }
 
 // A site is a file in the repository that declares kernels. Exactly one
@@ -364,6 +367,12 @@ type record struct {
 	// Smem is the dynamic shared memory each entry's launcher requests.
 	Smem map[string]int `json:"dynamic_shared_mem,omitempty"`
 
+	// Extern says, for every entry function of the PTX that ptxas
+	// assembled, whether the entry uses dynamic shared memory: whether
+	// it, or a function it calls, refers to an .extern .shared array
+	// (see ptxDynamicShared).
+	Extern map[string]bool `json:"extern_shared,omitempty"`
+
 	SASS string `json:"sass_sha256,omitempty"` // of nvdisasm -c output
 
 	// Error is the compiler's refusal, if it refused the unit.
@@ -550,7 +559,6 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	if err != nil {
 		t.Fatalf("source: %v", err)
 	}
-	externShared := externSharedRE.MatchString(all)
 	bounds := launchBounds(all)
 	tu.Budgets = make(map[string]cudacompilecheck.Budget)
 	compiled := make(map[string]bool)
@@ -585,8 +593,16 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 		if k.smem != k.declared {
 			refuse(f.Name, "launcher (%s) requests %d bytes dynamic smem, kernel declares %d", k.launcher, k.smem, k.declared)
 		}
-		if k.declared != 0 && !externShared {
-			refuse(f.Name, "declares %d bytes dynamic smem, source declares no extern __shared__", k.declared)
+		uses, ok := r.Extern[f.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s: census records no PTX entry for it; %s", f.Name, rerecord)
+		case strings.HasPrefix(k.launcher, "none:"):
+			// Nothing launches it, so nothing requests.
+		case uses && (k.smem == 0 || k.declared == 0):
+			refuse(f.Name, "uses dynamic shared memory (its PTX refers to an .extern .shared array), launcher (%s) requests %d bytes, kernel declares %d", k.launcher, k.smem, k.declared)
+		case !uses && (k.smem != 0 || k.declared != 0):
+			refuse(f.Name, "uses no dynamic shared memory (its PTX refers to no .extern .shared array), launcher (%s) requests %d bytes, kernel declares %d", k.launcher, k.smem, k.declared)
 		}
 		if err := fitsBlock(f.Registers, k.block); err != nil {
 			refuse(f.Name, "%v", err)
@@ -657,7 +673,6 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 }
 
 var (
-	externSharedRE = regexp.MustCompile(`extern\s+(?:__shared__|"C"\s+__shared__)|__shared__[^;]*\[\s*\]`)
 	stackOrSpillRE = regexp.MustCompile(`bytes (stack frame|spill stores|spill loads), budget 0$`)
 )
 
@@ -804,7 +819,10 @@ type compiled struct {
 	cubin   []byte // an NVRTC unit's, for nvdisasm -g
 }
 
-// compileUnit compiles u for arch with tc, or with NVRTC if u says so.
+// compileUnit compiles u for arch with tc, or with NVRTC if u says so. For
+// an nvcc unit it then has nvcc generate the PTX alone, the same text the
+// cubin's compile assembles, to record which entries use dynamic shared
+// memory.
 func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	if u.nvrtc != nil {
 		return compileNVRTC(u, arch)
@@ -833,6 +851,14 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	}
 	c.SASS = sha256Hex(res.SASS)
 	c.sass = res.SASS
+	ptx, err := nvccPTX(context.Background(), src, arch, u.flags)
+	if err != nil {
+		c.Error = refusal(err)
+		return c
+	}
+	if c.Extern, err = ptxDynamicShared(ptx); err != nil {
+		c.Error = err.Error()
+	}
 	return c
 }
 

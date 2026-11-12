@@ -8,7 +8,8 @@
 // read from that code, the launch call or literal, rather than from an
 // emitter or a generated launcher. testdata/census.jsonl records what nvcc,
 // ptxas and nvdisasm from the pinned CUDA 13.5 image report for each unit
-// and target.
+// and target, and which entry functions of its PTX refer to an .extern
+// .shared array, directly or through a function they call.
 // A unit the tree compiles with NVRTC is compiled as the tree compiles it,
 // through nvrtcx.Compile with the image's libnvrtc and the options the shipped
 // code passes, read from that code; ptxas -v then assembles its PTX, and
@@ -23,8 +24,10 @@
 // spill or use a stack frame unless the inventory records the exception and
 // why, every entry function needs an inventory row, and each launcher's
 // request must equal the dynamic shared memory the kernel declares and fit
-// the target. TestKernelSites scans the whole repository and fails by file
-// when a kernel is declared that no unit covers, no reason skips and no gap
+// the target. An entry function that uses dynamic shared memory must have
+// a non-zero request, and one that does not must have none.
+// TestKernelSites scans the whole repository and fails by file when a
+// kernel is declared that no unit covers, no reason skips and no gap
 // lists. A skip names its kind: not a kernel, test-only, not built by any
 // non-test code path, user-supplied or host-only. A gap is a shipped kernel
 // with no unit yet; the count of them in each area is fixed in the test,

@@ -115,7 +115,8 @@ func (u *unit) text(src string) (string, error) {
 // compileNVRTC compiles NVRTC unit u for arch as the tree does, with the
 // NVRTC that nvrtc.Load finds (census_gen.sh sets NVRTC_LIB_PATH to the
 // image's), then assembles its PTX with the toolkit's ptxas -v for the
-// report and disassembles the cubin. It refuses an NVRTC whose release is
+// report and disassembles the cubin, and records which entries of the
+// PTX use dynamic shared memory. It refuses an NVRTC whose release is
 // not the toolkit's, options other than flagsOn derives, and a cubin
 // whose SASS differs from the one NVRTC itself produced. For a virtual
 // target, compute_XY, NVRTC produces PTX only, and ptxas assembles it for
@@ -229,6 +230,9 @@ func compileNVRTC(u unit, arch string) compiled {
 		if !bytes.Equal(sass, nvrtcSASS) {
 			return fail("ptxas's SASS (sha256 %s) differs from NVRTC's cubin (sha256 %s)", sha256Hex(sass), sha256Hex(nvrtcSASS))
 		}
+	}
+	if c.Extern, err = ptxDynamicShared(ptx); err != nil {
+		return fail("%v", err)
 	}
 	c.toolkit = toolkit
 	c.SASS = sha256Hex(sass)
