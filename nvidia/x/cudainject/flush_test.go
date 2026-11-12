@@ -44,6 +44,7 @@ static pthread_mutex_t flush_mu=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t flush_cond=PTHREAD_COND_INITIALIZER;
 static _Atomic int shutdown_started,journal_ready,producer_failed,calls;
 static int cuptiActivityFlushAll(int flags) { (void)flags;atomic_fetch_add(&calls,1);return 0; }
+static int flush_all(unsigned flag) { return cuptiActivityFlushAll((int)flag); }
 static void pause_ms(long ms) {struct timespec d={ms/1000,(ms%1000)*1000000L};nanosleep(&d,0);}
 `
 	adapter += text[start:end]
