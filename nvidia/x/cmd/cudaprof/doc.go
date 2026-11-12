@@ -5,7 +5,8 @@
 // census of cuBLASLt calls, the verdict of an ABBA timing campaign, and a
 // Perfetto trace.
 //
-// Capture requires Linux and the CUPTI agent built by go generate. Every
+// Capture requires Linux and the CUPTI agent, built by go generate or, where
+// there is no Go toolchain, by cudaprof agent. Every
 // other command reads a capture file and requires neither a GPU nor CUDA.
 //
 // Run "cudaprof help" for the commands, and see README.md for the workflow.

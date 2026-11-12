@@ -16,8 +16,9 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
 | `gaps`, `compare`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
-To find which command reports a figure, see
-[Time by kernel](#time-by-kernel).
+Where the capture runs there may be no Go toolchain and no checkout; see
+[Building the agent without Go](#building-the-agent-without-go). To find
+which command reports a figure, see [Time by kernel](#time-by-kernel).
 
 `probe` additionally needs native CUDA/CUPTI for its controlled workload. Run
 `probe` and `campaign` inside an existing shared GPU lock.
@@ -40,6 +41,47 @@ The agent is found beside the cudaprof binary or in GOBIN; otherwise pass
 the target's own when it fails, 128 when a signal killed it, and 2 when the
 target succeeded but the capture is incomplete. An existing `-o` file is
 kept and the capture refused unless it holds no activity records.
+
+### Building the agent without Go
+
+The cudaprof binary carries the agent's C sources. On a machine with a C11
+compiler and a CUDA toolkit with CUPTI, and neither Go nor git:
+
+```sh
+cudaprof agent -build -cuda-home /usr/local/cuda -o agent    # compiles agent/cupti_agent.so
+cudaprof capture --inject agent/cupti_agent.so -o run.pprof -- ./app
+```
+
+Without `-build`, `cudaprof agent -o agent` only writes the sources and
+`agent/build.sh` and prints the compiler command, so the build can run
+later or elsewhere:
+
+```sh
+CUDA_HOME=/usr/local/cuda sh agent/build.sh
+```
+
+`build.sh` is POSIX sh and also needs `sha256sum` or `shasum`. It reads
+`CC`, `CUDA_HOME`, `TARGET` (`x86_64-linux` or `sbsa-linux`, this machine's
+by default) and, for a CUPTI installed outside the toolkit, `CUPTI_INCLUDE`
+with `CUPTI_LIB`. Both paths refuse, before running the compiler, when the
+compiler or `cupti.h` is missing. Neither sets a runtime search path:
+`libcupti.so` must be on the loader path when the capture runs, for example
+`LD_LIBRARY_PATH=$CUDA_HOME/targets/sbsa-linux/lib`.
+
+An agent built this way is stamped `sources-` and a SHA-256 of the
+sources it was compiled from, where `build_agent.sh` stamps a git commit.
+`cudaprof agent -revision` prints the stamp of the sources a cudaprof
+carries, and capture accepts a `sources-` agent only with that stamp: the
+agent and the cudaprof then hold the same agent sources, whatever commit
+each was built at. `build.sh` computes the stamp from the files beside it,
+so an agent built from edited sources is refused. `ab` and `campaign`
+check the agent against a manifest's git revision and do not accept a
+`sources-` agent.
+
+Established on an NVIDIA GB10 (arm64) with the CUDA 13.5 toolkit and gcc:
+both paths built the agent and a capture with it recorded the stamp. On
+x86_64 the command is the same with `targets/x86_64-linux`; that build has
+not been run.
 
 ### Capturing part of a run
 

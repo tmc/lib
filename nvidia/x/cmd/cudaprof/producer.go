@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/cudainject"
 )
 
 // The capability record states what the producer can do. Until this file it did
@@ -266,10 +268,17 @@ func revisionsMatch(a, b string) bool {
 }
 
 // checkAgentPair reports an error when cudaprof and cupti_agent.so carry
-// revisions that disagree. When cudaprof itself has no VCS revision (for
+// revisions that disagree. A revision computed from the agent's sources, as
+// cudaprof agent stamps, is held to the sources this cudaprof carries
+// instead; see checkSourceAgentPair.
+//
+// When cudaprof itself has no VCS revision (for
 // example, go test or a build with -buildvcs=false), nothing is refused unless
 // the agent binary and the journal capability record name different revisions.
 func checkAgentPair(p producerIdentity, agent *executableIdentity, journalAgentRev string) error {
+	if agent != nil && cudainject.IsSourceRevision(agent.AgentRevision) || cudainject.IsSourceRevision(journalAgentRev) {
+		return checkSourceAgentPair(agent, journalAgentRev)
+	}
 	if p.Revision != "" {
 		if agent != nil && agent.AgentRevisionStamped {
 			if agent.AgentRevision == "" {

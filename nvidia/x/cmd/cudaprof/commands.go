@@ -24,6 +24,10 @@ const usage = `Usage: cudaprof [pprof flags] capture.pprof
 To capture a GPU profile from a command:
   cudaprof capture [-o profile.pprof] [--max-records=N] -- command [args...]
 
+To write the capture agent's sources and build script, or build it, needing only a C compiler and the CUDA toolkit:
+  cudaprof agent [-cuda-home DIR] -o NEW_DIR
+  cudaprof agent -build [-cc CC] [-cuda-home DIR] -o NEW_DIR
+
 To stream live observations to a separate local sink:
   cudaprof sink --socket PATH [--journal-dir DIR]
   cudaprof stream --socket PATH --inject AGENT -- command [args...]
@@ -222,6 +226,7 @@ func commands() []command {
 		{name: "dependency", run: func(args []string) error { return runDependencyCommand(args[1:]) }},
 		{name: "probe", run: func(args []string) error { return runProbeCommand(args[1:]) }},
 		{name: "counter-receipt", run: func(args []string) error { return runCounterReceiptCommand(args[1:]) }},
+		{name: "agent", run: func(args []string) error { return runAgentCommand(args[1:], os.Stdout) }},
 		{name: "capture", run: func(args []string) error { return runCaptureCommand(args[1:]) }},
 		{name: "verify-capture", usage: verifyCaptureUsage, run: func(args []string) error { return runVerifyCaptureCommand(args[1:], os.Stdout) }},
 		{name: "sink", run: func(args []string) error { return runSinkCommand(args[1:]) }},

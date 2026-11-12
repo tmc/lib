@@ -615,6 +615,12 @@ go generate ./x/cmd/cudaprof
 cudaprof capture -o cap.pprof -- ./target
 ```
 
+Where there is no Go toolchain, no git, or no checkout, `cudaprof agent`
+writes these sources from the cudaprof binary with a `build.sh` that needs
+only a C compiler and the toolkit, and `cudaprof agent -build` compiles
+them. That agent's revision is `sources-` and a hash of its sources rather
+than a commit; see the cudaprof README.
+
 The recipe itself, to build elsewhere or by hand:
 
 ```sh

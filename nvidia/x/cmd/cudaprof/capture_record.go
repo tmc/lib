@@ -1192,7 +1192,8 @@ Options:
                                 requires --capture-plan, preserves replay isolation
   --inject <path>               path to CUPTI agent shared library (or set CUDAPROF_INJECT);
                                 the default is cupti_agent.so beside this command or in
-                                GOBIN, built by go generate ./x/cmd/cudaprof
+                                GOBIN, built by go generate ./x/cmd/cudaprof or, with
+                                no Go toolchain, by cudaprof agent -build
   --inject-mode <mode>          how the agent is loaded: preload (default) sets LD_PRELOAD,
                                 so every process the target starts loads it; cuda-injection
                                 sets CUDA_INJECTION64_PATH, so the driver loads it during
