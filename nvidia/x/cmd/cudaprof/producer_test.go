@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // TestStampProducerNamesTheBinaryThatReadTheRecord covers the stamp itself.
@@ -230,8 +232,9 @@ func buildStampedAgentLibrary(t *testing.T, rev string) string {
 		t.Fatal(err)
 	}
 	lib := filepath.Join(dir, "cupti_agent.so")
-	if out, err := exec.Command(cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
-		t.Fatalf("cc: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	lib, err = filepath.EvalSymlinks(lib)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaevidence"
 )
@@ -279,8 +280,9 @@ func TestReadAgentRevision(t *testing.T) {
 			args = append(args, "-undefined", "dynamic_lookup")
 		}
 		args = append(args, filepath.Join(src, "cupti_agent.c"), filepath.Join(src, "testcupti", "stubcupti.c"), "-o", out, "-lpthread")
-		if b, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-			t.Fatalf("build agent: %v\n%s", err, b)
+		ctx := testdeadline.Context(t)
+		if b, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+			t.Fatalf("build agent: %v\n%s", testdeadline.Err(ctx, err), b)
 		}
 		got, err := readAgentRevision(out)
 		if err != nil || got != rev {
@@ -336,8 +338,9 @@ func TestLddUndefined(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib := filepath.Join(dir, "libu.so")
-	if b, err := exec.Command(cc, "-shared", "-fPIC", src, "-o", lib).CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, b)
+	ctx := testdeadline.Context(t)
+	if b, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", src, "-o", lib).CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", testdeadline.Err(ctx, err), b)
 	}
 	undefined, static, err := lddUndefined(lib, os.Environ())
 	if err != nil || static || len(undefined) != 1 || !strings.Contains(undefined[0], "cudaprof_no_such_symbol") {

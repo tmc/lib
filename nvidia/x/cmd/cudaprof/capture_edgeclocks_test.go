@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 var (
@@ -42,12 +44,13 @@ func stubAgentTarget(t *testing.T) string {
 		}
 		src := filepath.Join("..", "..", "..", "internal", "cudainject", "native")
 		stubAgentPath = filepath.Join(dir, "cupti-agent-control")
-		out, err := exec.Command(cc, "-std=c11", "-rdynamic", "-I", filepath.Join(src, "testcupti"),
+		ctx := testdeadline.Context(t)
+		out, err := testdeadline.Command(ctx, cc, "-std=c11", "-rdynamic", "-I", filepath.Join(src, "testcupti"),
 			"-DCUDAPROF_TEST_HARNESS=1",
 			filepath.Join(src, "cupti_agent.c"), filepath.Join(src, "testcupti", "stubcupti.c"), filepath.Join(src, "cupti_agent_control.c"),
 			"-o", stubAgentPath, "-lpthread").CombinedOutput()
 		if err != nil {
-			stubAgentErr = errors.New(string(out))
+			stubAgentErr = fmt.Errorf("%w\n%s", testdeadline.Err(ctx, err), out)
 		}
 	})
 	if stubAgentErr != nil {

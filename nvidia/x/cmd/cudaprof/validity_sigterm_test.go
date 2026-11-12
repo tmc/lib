@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudadiag"
 	"github.com/tmc/lib/nvidia/x/cudaprof/advise"
@@ -513,7 +513,8 @@ func runNativeGPUSIGTERMTest(t *testing.T) {
 	if cc == "" {
 		cc = "gcc"
 	}
-	buildAgent := exec.Command(cc, "-shared", "-fPIC", "-O2",
+	ctx := testdeadline.Context(t)
+	buildAgent := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-O2",
 		"-I", cuptiInc,
 		"-I", filepath.Join(cudaRoot, "include"),
 		agentSrc,
@@ -523,7 +524,7 @@ func runNativeGPUSIGTERMTest(t *testing.T) {
 		"-o", agentSo,
 	)
 	if out, err := buildAgent.CombinedOutput(); err != nil {
-		t.Fatalf("build native libcupti_agent.so: %v\n%s", err, string(out))
+		t.Fatalf("build native libcupti_agent.so: %v\n%s", testdeadline.Err(ctx, err), string(out))
 	}
 
 	cuSrc := filepath.Join(tmpDir, "sigterm_target.cu")
@@ -628,8 +629,8 @@ int main(int argc, char **argv) {
 		t.Fatalf("write %s: %v", cuSrc, err)
 	}
 	targetBin := filepath.Join(tmpDir, "sigterm_target")
-	if out, err := exec.Command(nvcc, "-arch=native", "-O2", cuSrc, "-o", targetBin).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile sigterm_target: %v\n%s", err, string(out))
+	if out, err := testdeadline.Command(ctx, nvcc, "-arch=native", "-O2", cuSrc, "-o", targetBin).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc compile sigterm_target: %v\n%s", testdeadline.Err(ctx, err), string(out))
 	}
 
 	var stdout1 bytes.Buffer

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // buildHelper builds a Go program in a fresh git repository and returns the
@@ -62,8 +64,9 @@ func buildEmptyLibrary(t *testing.T) string {
 		t.Fatal(err)
 	}
 	lib := filepath.Join(dir, "agent.so")
-	if out, err := exec.Command(cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
-		t.Fatalf("cc: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-o", lib, src).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	lib, err = filepath.EvalSymlinks(lib)
 	if err != nil {

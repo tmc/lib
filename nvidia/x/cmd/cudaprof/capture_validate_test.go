@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -66,16 +66,17 @@ func buildSpinTools(t *testing.T) spinTools {
 	tools := spinTools{dir: dir, spin: filepath.Join(dir, "spin"), agent: filepath.Join(dir, "cupti_agent.so")}
 	// -arch=native compiles for the device nvcc finds, so a host without one
 	// fails here rather than later.
-	if out, err := exec.Command(nvcc, "-O2", "-arch=native", "-o", tools.spin, filepath.Join("testdata", "spin.cu")).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc spin.cu: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, "-O2", "-arch=native", "-o", tools.spin, filepath.Join("testdata", "spin.cu")).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc spin.cu: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
-	build := exec.Command("sh", filepath.Join("..", "..", "..", "internal", "cudainject", "native", "build_agent.sh"), dir)
+	build := testdeadline.Command(ctx, "sh", filepath.Join("..", "..", "..", "internal", "cudainject", "native", "build_agent.sh"), dir)
 	build.Env = append(os.Environ(), "CUDA_HOME="+filepath.Dir(filepath.Dir(nvcc)))
 	if out, err := build.CombinedOutput(); err != nil {
 		if bytes.Contains(out, []byte("cupti_agent needs CUPTI 12.8 or newer")) {
 			t.Skipf("toolkit %s: cupti_agent needs CUPTI 12.8 or newer", filepath.Dir(filepath.Dir(nvcc)))
 		}
-		t.Fatalf("build agent: %v\n%s", err, out)
+		t.Fatalf("build agent: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return tools
 }

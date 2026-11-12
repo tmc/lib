@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // fakeAgent builds a shared library at dir/name from C source src, the
@@ -28,8 +30,9 @@ func fakeAgent(t *testing.T, dir, name, src string) string {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, name)
-	if b, err := exec.Command(cc, "-shared", "-fPIC", c, "-o", out).CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v: %s", name, err, b)
+	ctx := testdeadline.Context(t)
+	if b, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", c, "-o", out).CombinedOutput(); err != nil {
+		t.Fatalf("build %s: %v: %s", name, testdeadline.Err(ctx, err), b)
 	}
 	return out
 }
