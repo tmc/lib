@@ -79,6 +79,134 @@
 // by [CheckHazards] and [RunWithTMEM] allocate at least 65536 bytes, so
 // they detect only writes past that.
 //
+// # Modeled constructs
+//
+// The table lists what the emulator does with each CUDA construct. Modeled
+// means the result is the one a device gives, for the cases the named tests
+// cover. Approximated means the emulator runs something close and the note
+// below says how it differs. Not modeled means the kernel compiles and runs
+// with the host's behavior, which may differ from a device's without any
+// report. Rejected means the compile or the run fails. A row with no test
+// is marked untested: it describes the code, and nothing checks it.
+//
+//	construct                                      status        tested by
+//	thread = host thread, blocks in sequence       modeled       TestWarpCollectives, TestBlockOrder
+//	blocks of a grid at once (Schedule.Concurrent) modeled       TestConcurrentGridBarrier, TestDynamicSharedPerBlock
+//	thread-block clusters                          modeled       TestCluster
+//	__syncthreads                                  modeled       TestDynamicSharedTwoSizes, TestPartialWarpsAndEarlyExit
+//	named barriers (bar.sync id, count)            modeled       TestNamedBarriers
+//	barrier that cannot complete                   rejected      TestNamedBarriers, TestMBarrierErrors
+//	data race between barriers                     not modeled   untested
+//	shared-memory race report (CheckHazards)       approximated  TestHazardSharedRace
+//	schedule perturbation (Schedule.Points)        approximated  TestSchedulePointsReplay
+//	timing                                         not modeled   untested
+//	__shfl_sync, _up_, _down_, _xor_               modeled       TestWarpCollectives, TestSubWarpMaskShuffles
+//	__ballot_sync, __any_sync, __all_sync          modeled       TestSubWarpMaskShuffles
+//	__syncwarp                                     modeled       TestSubWarpMaskShuffles
+//	lane outside its mask, conflicting masks       rejected      untested
+//	__popc                                         modeled       TestHostLanguage
+//	__clz, __ffs, __brev, __activemask, __match_*  rejected      TestUndeclaredIntrinsics
+//	__shfl, __ballot, __any, __all (no _sync)      rejected      TestUndeclaredIntrinsics
+//	atomicAdd, Min, Max, Exch, CAS, Or, And        modeled       TestAtomicReadModifyWrite, TestAtomicOrAnd
+//	atomic ordering weaker than sequential         not modeled   TestAtomicsSequentiallyConsistent
+//	atomicSub, atomicXor, atomicInc, atomicDec     rejected      TestUndeclaredIntrinsics
+//	__threadfence, __threadfence_block             approximated  untested
+//	__threadfence_system                           rejected      TestUndeclaredIntrinsics
+//	unsynchronized access, volatile                not modeled   untested
+//	static __shared__                              approximated  TestSharedMemoryStartsPoisoned, TestDynamicSharedWithStatic
+//	static __shared__ with blocks at once          rejected      TestConcurrentRefusesStaticShared
+//	CUDAHOSTEMU_SHARED (per-block, keyed)          modeled       TestCluster
+//	extern __shared__ (dynamic), aliasing          modeled       TestDynamicSharedTwoSizes, TestDynamicSharedAliases
+//	write past dynamic shared memory               rejected      TestDynamicSharedLaunchSize
+//	other out-of-bounds access                     not modeled   untested
+//	unwritten shared and cudaMalloc memory         approximated  TestSharedMemoryStartsPoisoned, TestRuntime
+//	uninitialized locals                           not modeled   untested
+//	device shared-memory size limits               not modeled   untested
+//	device functions, templates, recursion         modeled       TestHostLanguage
+//	unsigned wraparound                            modeled       TestHostLanguage
+//	signed overflow, wide shifts, division by 0    not modeled   untested
+//	float to integer conversion out of range       not modeled   untested
+//	__fmul_rn, __fadd_rn, __fsqrt_rn, fmaf         modeled       TestHostLanguage
+//	__fsub_rn, __fdiv_rn, __frcp_rn                modeled       untested
+//	__float2int_rn                                 modeled       TestHostLanguage
+//	FMA contraction of a*b+c, fast math            not modeled   untested
+//	expf, sinf and other math functions            approximated  untested
+//	__nv_bfloat16 and its conversions              modeled       TestHostLanguage, TestMMABF16
+//	__half, half2 and their conversions            rejected      TestUndeclaredIntrinsics
+//	E4M3 and F16 values in matrix instructions     modeled       TestE4M3MatchesMoe8ops
+//	cp.async                                       modeled       TestCpAsyncLandsAtWait
+//	ldmatrix, mma.sync                             modeled       TestMMABF16
+//	wgmma                                          modeled       TestWGMMAAsync, TestWGMMAMissingWait
+//	mbarrier, cp.async.bulk, 2D TMA                modeled       TestMBarrierRing, TestTensorMap2D
+//	cudaMalloc, cudaMemcpy, streams                approximated  TestRuntime
+//	launch configuration                           approximated  TestRuntime, TestRunErrors
+//
+// Scheduling. Each CUDA thread is a host thread, so the threads of a block
+// interleave as the host schedules them, and __syncthreads is a real
+// barrier that every live thread of the block must reach. Blocks run one
+// after another unless a [Schedule] or a cluster runs them together. A
+// kernel with a data race between barriers therefore has one here too, but
+// nothing explores interleavings: a racy kernel usually produces the same
+// answer on every run, and the answer may be the one the author expected.
+// [Schedule.Points] perturbs threads only at __syncthreads, spin waits and
+// atomics (not atomicOr or atomicAnd). [CheckHazards] reports a read of a
+// shared-memory byte that a thread of another warp wrote in the same
+// barrier interval, for shared arrays it can instrument.
+//
+// Warps. The collectives exchange values through a per-warp buffer between
+// two barrier phases and honor the mask, including disjoint sub-warp masks.
+// Shuffle operands are at most 8 bytes. A shuffle from a lane outside the
+// mask returns that lane's stale value; a device leaves it undefined.
+//
+// Atomics. Every atomic function takes one process-wide lock, so all
+// atomic operations of a launch, on any address and in any block, happen in
+// one total order: they are sequentially consistent, and more, since no two
+// overlap at all. A device promises only that each operation is an
+// indivisible read-modify-write. The emulator therefore cannot show a bug
+// that needs a weaker ordering, such as two threads that each store a flag
+// and then read the other's and both read the old value, and it cannot show
+// a bug in code that mixes atomics with plain reads and writes of the same
+// word, which run unlocked with the host's memory model and whatever the
+// host compiler does to them at -O1. __threadfence and __threadfence_block
+// are a host sequentially consistent fence, and the emulated threads are
+// host threads on the host's memory model, so a write is never held back
+// the way a device may hold it: a kernel that omits the fence between
+// writing data and publishing a flag for it passes here.
+//
+// What an emulator run can expose: a lost update, a protocol that deadlocks
+// or releases a barrier or wait early, a read of memory never written, a
+// read of a copy or accumulator before its wait. What it cannot: any bug
+// that needs release/acquire or weaker ordering to appear, a missing or
+// misplaced fence, and a race on plain memory except by chance. A kernel
+// that passes here is not thereby free of ordering or race bugs on a
+// device; a green run is not an ordering proof.
+//
+// Shared memory. Static __shared__ arrays are function-local statics in one
+// linker section that is refilled with 0xff before each block (each
+// cluster) runs. They are one object per program, not per block, so a
+// launch that runs blocks at once refuses a program that has any; use
+// CUDAHOSTEMU_SHARED or dynamic shared memory there. Nothing limits shared
+// memory to what a device offers. Shared memory, cudaMalloc memory and a
+// cp.async destination hold 0xff bytes until written, where a device holds
+// arbitrary bytes; an uninitialized local holds whatever the host's stack
+// does.
+//
+// Arithmetic. Kernel code is C++20 compiled by the host compiler at -O1
+// with no fast-math flag, so device functions, templates and recursion are
+// the host's, and so is everything C++ leaves undefined: signed overflow,
+// shifts by the width or more, integer division by zero and float
+// conversions that overflow the integer give the host's result, not the
+// device's. The host compiler decides whether a*b+c becomes a fused
+// multiply-add, and nvcc decides separately, so results can differ in the
+// last bit; the __f*_rn functions are never fused. Math functions are the
+// host C library's and are not bit-identical to the device's. There is no
+// __half type: the header converts F16 and E4M3 bit patterns only inside
+// the matrix instructions.
+//
+// The runtime calls complete synchronously on host memory. A launch is
+// checked for 1 to 1024 threads per block and a nonzero grid, and for
+// nothing else a device checks.
+//
 // Timing is estimated separately, without running kernel source:
 // [SimulateTimeline] schedules a [TimelineProgram], each warp's TMA,
 // mbarrier, MMA and tensor-memory instructions, against a fixed latency

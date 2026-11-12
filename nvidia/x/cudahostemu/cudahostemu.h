@@ -757,6 +757,17 @@ template <class T> inline void __stcs(T* p, T v) { *p = v; }
 template <class T> inline void __stwt(T* p, T v) { *p = v; }
 inline int __popc(unsigned v) { return __builtin_popcount(v); }
 
+// Every atomic takes eg_emu_atomic_mu, one lock for the whole process, so
+// the atomics of a launch happen in a single total order: sequentially
+// consistent, with no two overlapping. __threadfence above is a host
+// seq_cst fence. A device promises less (each atomic is an indivisible
+// read-modify-write; a fence orders one thread's own writes). The emulation
+// therefore shows lost updates, wrong barrier and wait protocols and reads
+// of memory never written, but cannot show a bug that needs a store to
+// become visible late (store buffering, a missing __threadfence between a
+// data write and the flag that publishes it) or one in code that mixes
+// atomics with plain accesses to the same word. A green run is not an
+// ordering proof.
 inline std::mutex eg_emu_atomic_mu;
 template <typename T> T atomicAdd(T* p, T v) {
     eg_emu_sched_point();
