@@ -47,7 +47,7 @@ func (s *Service) SetCheck(name string, config CheckConfig, label string) (State
 	if f := config.Fixture; f != nil {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if f.service != s || f.state.Name != name || f.replay == nil {
+		if f.service != s || f.state.Name != name || f.module != nil || f.replay == nil {
 			return State{}, errors.New("set check: fixture belongs to another service or kernel, or is closed")
 		}
 		r := f.replay

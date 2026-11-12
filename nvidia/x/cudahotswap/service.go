@@ -59,6 +59,7 @@ type Service struct {
 	checking    map[string]*pushCheck
 	watch       watchState
 	stages      stageRegistry
+	modules     moduleRegistry
 }
 
 type requestLease struct{ handle *cudalock.Handle }
@@ -674,7 +675,7 @@ func (s *Service) Close(ctx context.Context) error {
 		s.table.mu.RLock()
 		empty := len(s.table.entries) == 0
 		s.table.mu.RUnlock()
-		if empty {
+		if empty && s.modules.empty() {
 			return nil
 		}
 		lease, err := s.acquire(ctx, "close")
@@ -683,7 +684,7 @@ func (s *Service) Close(ctx context.Context) error {
 		}
 		s.closing = s.retainCleanup(lease)
 		s.closing.adopt(s.graphs)
-		s.closing.collect = s.table.close
+		s.closing.collect = func() error { return errors.Join(s.table.close(), s.modules.close()) }
 	}
 	err := s.closing.Close()
 	s.observeError(err)

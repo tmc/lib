@@ -14,6 +14,13 @@
 // retained code. SetWatchPaths and Watch push source and tracked header
 // changes through the same checks. Subscribe receives bounded report events.
 //
+// RegisterModule registers one compile unit of several source files and
+// several kernel entries as a Module, whose generation is one loaded image.
+// Module.Begin acquires one generation for a whole step, a Handle bound once
+// resolves to that generation's entry, and Module.Push publishes every entry
+// of a checked candidate together or leaves the previous generation serving.
+// ModuleCheck runs per-entry replay and a whole-step check before publication.
+//
 // Use Launch and Wait, or Pin and Release, to keep module ownership through
 // actual completion. RegisterGraph and LaunchGraph retain and patch graph
 // generations. Raw functions used outside these paths bypass lifetime guards.

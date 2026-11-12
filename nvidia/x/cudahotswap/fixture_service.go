@@ -62,6 +62,8 @@ type Fixture struct {
 	geometry  *LaunchGeometry
 	parent    *requestCleanup
 	stageSpec *StageSpec
+	module    *Module // nonnil for a fixture of one module entry
+	entry     int
 }
 
 // State identifies the baseline and settings observed at recording.
