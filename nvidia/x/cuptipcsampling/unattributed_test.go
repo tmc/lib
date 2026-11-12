@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
+	"github.com/tmc/lib/nvidia/driver"
 )
 
 // A testBatch is one answer to a read: one PC record of five samples if pc
@@ -222,10 +222,14 @@ func TestSessionInvalidBatchNotCounted(t *testing.T) {
 // claims the device, and that Close reports one loaded during a session.
 func TestStartRefusesProfiledModule(t *testing.T) {
 	const profiledCtx, cleanCtx, lateCtx = 0x7101, 0x7102, 0x7103
-	cuptiowner.NoteModuleProfiled(profiledCtx)
+	counts := map[driver.Context]uint64{profiledCtx: 2}
+	old := modulesProfiled
+	modulesProfiled = func(ctx driver.Context) uint64 { return counts[ctx] }
+	t.Cleanup(func() { modulesProfiled = old })
+
 	s, err := startSession(profiledCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
-	if s != nil || !errors.Is(err, ErrModuleProfiled) {
-		t.Fatalf("startSession on a profiled context = %v, %v; want ErrModuleProfiled", s, err)
+	if s != nil || !errors.Is(err, ErrModuleProfiled) || !strings.Contains(err.Error(), ": 2 in the sampled context") {
+		t.Fatalf("startSession on a profiled context = %v, %v; want ErrModuleProfiled naming 2 modules", s, err)
 	}
 	// The refusal held nothing: another context starts and closes cleanly.
 	s, err = startSession(cleanCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
@@ -240,7 +244,7 @@ func TestStartRefusesProfiledModule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cuptiowner.NoteModuleProfiled(lateCtx)
+	counts[lateCtx] = 1
 	if err := s.Close(); !errors.Is(err, ErrModuleProfiled) || errors.Is(err, ErrNoUserPCs) {
 		t.Fatalf("Close after a module was profiled mid-session = %v, want ErrModuleProfiled alone", err)
 	}

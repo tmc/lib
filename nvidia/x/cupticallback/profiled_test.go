@@ -5,7 +5,6 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
 )
 
 // TestDispatchNotesModuleProfiled checks that a module-profiled callback is
@@ -19,11 +18,17 @@ func TestDispatchNotesModuleProfiled(t *testing.T) {
 	dispatch(noHandler, cupti.CbDomainResource, uint32(cupti.CbidResourceModuleLoaded), p)
 	dispatch(noHandler, cupti.CbDomainDriverApi, uint32(cupti.CbidResourceModuleProfiled), p)
 	dispatch(noHandler, cupti.CbDomainResource, uint32(cupti.CbidResourceModuleProfiled), nil)
-	if n := cuptiowner.ModulesProfiled(ctx); n != 0 {
+	if n := ModulesProfiled(ctx); n != 0 {
 		t.Fatalf("ModulesProfiled = %d after callbacks that are not module-profiled", n)
 	}
 	dispatch(noHandler, cupti.CbDomainResource, uint32(cupti.CbidResourceModuleProfiled), p)
-	if n := cuptiowner.ModulesProfiled(ctx); n != 1 {
-		t.Fatalf("ModulesProfiled = %d after one module-profiled callback, want 1", n)
+	dispatch(noHandler, cupti.CbDomainResource, uint32(cupti.CbidResourceModuleProfiled), p)
+	other := cupti.ResourceData{Context: ctx + 1}
+	dispatch(noHandler, cupti.CbDomainResource, uint32(cupti.CbidResourceModuleProfiled), unsafe.Pointer(&other))
+	if n, o := ModulesProfiled(ctx), ModulesProfiled(ctx+1); n != 2 || o != 1 {
+		t.Fatalf("ModulesProfiled = %d and %d after two callbacks for one context and one for another, want 2 and 1", n, o)
+	}
+	if n := ModulesProfiled(ctx + 2); n != 0 {
+		t.Fatalf("ModulesProfiled of an unnoted context = %d", n)
 	}
 }

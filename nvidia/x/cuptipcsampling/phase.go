@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cupticallback"
 )
 
 // PhaseLimits specifies explicit bounds for bounded phase capture.
@@ -101,6 +102,10 @@ var ErrNoUserPCs = errors.New("cuptipcsampling: samples were taken but no PC was
 // CUPTI directly is caught only afterwards, by [ErrNoUserPCs], and only if
 // no module of the context was attributed.
 var ErrModuleProfiled = errors.New("cuptipcsampling: module loaded with the CUPTI module-profiled callback enabled")
+
+// modulesProfiled reports the module-profiled callbacks delivered for a
+// context; tests replace it.
+var modulesProfiled = cupticallback.ModulesProfiled
 
 // moduleProfiled returns an error wrapping [ErrModuleProfiled] for n
 // modules, and nil for none.

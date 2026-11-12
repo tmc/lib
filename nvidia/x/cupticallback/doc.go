@@ -18,7 +18,8 @@
 // before enabling the domain, or enable only the callbacks it needs with
 // [Subscription.EnableCallback]; [cupti.CbidResourceModuleLoaded] alone
 // still delivers each module and leaves sampling attributed. The package
-// records each module-profiled callback it delivers, and
+// counts the module-profiled callbacks it delivers; [ModulesProfiled]
+// reports the count for a context, and
 // [github.com/tmc/lib/nvidia/x/cuptipcsampling] refuses to sample a context
 // that has one.
 //

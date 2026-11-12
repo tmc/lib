@@ -11,7 +11,6 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/nvidia/cupti"
-	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
 )
 
 const (
@@ -99,7 +98,7 @@ func dispatch(token uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata un
 	// Noted before anything can drop the event: PC sampling refuses a
 	// context whose modules loaded with this callback enabled.
 	if domain == cupti.CbDomainResource && cbid == uint32(cupti.CbidResourceModuleProfiled) && cbdata != nil {
-		cuptiowner.NoteModuleProfiled(uintptr((*cupti.ResourceData)(cbdata).Context))
+		noteModuleProfiled((*cupti.ResourceData)(cbdata).Context)
 	}
 	h := lookupHandler(token)
 	if h == nil {

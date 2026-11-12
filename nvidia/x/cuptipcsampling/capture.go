@@ -9,7 +9,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
-	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
 )
 
 // Config specifies PC sampling policy. There are no implicit memory limits:
@@ -226,7 +225,7 @@ func startSession(ctx driver.Context, c Config, api samplingControlAPI, inventor
 	if !qualifiedSamplingVersion(version) {
 		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling version %d", version)
 	}
-	if err := moduleProfiled(cuptiowner.ModulesProfiled(uintptr(ctx))); err != nil {
+	if err := moduleProfiled(modulesProfiled(ctx)); err != nil {
 		return nil, err
 	}
 	// Claim the collector before changing native state, so a start rejected for
