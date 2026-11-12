@@ -49,11 +49,8 @@ func Start(config Config) (*Session, error) {
 	if config.MaxRecords <= 0 {
 		return nil, errors.New("cuptiactivity: record limit must be positive")
 	}
-	fw := config.Firewall
-	if fw == nil && !config.UnfilteredDriverAPIs {
-		fw = DefaultDriverAPIFirewall()
-	}
-	if err := fw.Validate(); err != nil {
+	fw, err := sessionFirewall(config)
+	if err != nil {
 		return nil, err
 	}
 	pool, err := newBufferPool(config.BufferBytes, config.MaxBuffers)

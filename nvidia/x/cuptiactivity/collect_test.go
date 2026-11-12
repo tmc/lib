@@ -169,3 +169,47 @@ func TestCollectionDriverAPIFirewall(t *testing.T) {
 		t.Fatalf("checkBlindFirewall() = %v", err)
 	}
 }
+
+// TestSessionFirewallNeedsDriverRecords checks that a session collecting
+// only device records gets no driver API firewall, so Close does not report
+// it blind, while one collecting driver API records keeps the firewall and
+// is still reported blind when every driver API is dropped.
+func TestSessionFirewallNeedsDriverRecords(t *testing.T) {
+	dropAll := &DriverAPIFirewall{Rules: []FirewallRule{{Op: FirewallExclude}}}
+	kernel := []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel}
+	withDriver := []cupti.ActivityKind{cupti.ActivityKindConcurrentKernel, cupti.ActivityKindDriver}
+	tests := []struct {
+		name      string
+		config    Config
+		dropped   uint64 // driver API records the firewall dropped
+		wantFW    bool
+		wantBlind bool
+	}{
+		{"kernel only, default", Config{Kinds: kernel}, 0, false, false},
+		{"kernel only, explicit", Config{Kinds: kernel, Firewall: dropAll}, 0, false, false},
+		// Requested driver API records that never arrived beside device
+		// work still read as blind: CheckBlind's original case.
+		{"driver, none arrived", Config{Kinds: withDriver}, 0, true, true},
+		{"driver, drop all", Config{Kinds: withDriver, Firewall: dropAll}, 5, true, true},
+		{"driver, unfiltered", Config{Kinds: withDriver, UnfilteredDriverAPIs: true}, 0, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fw, err := sessionFirewall(tt.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (fw != nil) != tt.wantFW {
+				t.Fatalf("sessionFirewall = %v, want firewall %v", fw, tt.wantFW)
+			}
+			c := collection{firewall: fw, deviceWorkRecords: 10, totalDriverAPIs: tt.dropped, droppedDriverAPIs: tt.dropped}
+			err = c.checkBlindFirewall()
+			if blind := errors.Is(err, ErrBlindAPIFirewall); blind != tt.wantBlind {
+				t.Fatalf("checkBlindFirewall() = %v, want blind %v", err, tt.wantBlind)
+			}
+		})
+	}
+	if _, err := sessionFirewall(Config{Kinds: kernel, Firewall: &DriverAPIFirewall{Rules: []FirewallRule{{Op: "bogus"}}}}); err == nil {
+		t.Error("sessionFirewall accepted an invalid firewall on a kernel-only session")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/cupti"
@@ -119,6 +120,25 @@ func (s FirewallStats) CheckBlind(deviceWork uint64) error {
 		return ErrBlindAPIFirewall
 	}
 	return nil
+}
+
+// sessionFirewall returns the firewall a session with config applies to
+// its driver API records: config.Firewall, or the default one unless
+// config.UnfilteredDriverAPIs is set. A session that collects no driver API
+// records has nothing to filter, so it gets none, and Close cannot report
+// it blind for device work it was never asked to attribute.
+func sessionFirewall(config Config) (*DriverAPIFirewall, error) {
+	fw := config.Firewall
+	if fw == nil && !config.UnfilteredDriverAPIs {
+		fw = DefaultDriverAPIFirewall()
+	}
+	if err := fw.Validate(); err != nil {
+		return nil, err
+	}
+	if !slices.Contains(config.Kinds, cupti.ActivityKindDriver) {
+		return nil, nil
+	}
+	return fw, nil
 }
 
 // DefaultDriverAPIFirewall returns the default driver API firewall that excludes
