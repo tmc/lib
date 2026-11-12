@@ -645,11 +645,12 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", nil, fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
 	}
-	if err := m.implErr(); err != nil {
+	if err := m.implErr(true); err != nil {
 		return "", nil, err
 	}
 	var b strings.Builder
 	b.WriteString(ReadyPrelude)
+	b.WriteString(m.hintPrelude())
 	seenHelpers := make(map[string]bool)
 	var spans []StageLineSpan
 	if lineInfo {
@@ -663,6 +664,9 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 		}
 		pre, fnBody, err := stageDeviceParts(st, seenHelpers)
 		if err != nil {
+			return "", nil, err
+		}
+		if fnBody, err = m.hintBody(i, fnBody); err != nil {
 			return "", nil, err
 		}
 		b.WriteString("\n")
@@ -781,7 +785,7 @@ func (m Megakernel) Launcher() (string, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
 	}
-	if err := m.implErr(); err != nil {
+	if err := m.implErr(true); err != nil {
 		return "", err
 	}
 	params := m.params()
@@ -982,7 +986,7 @@ func instrumentStageFnBody(st MegaStage, fnBody string) (string, error) {
 }
 
 func (m Megakernel) tracedCudaSource(lineInfo bool) (string, []StageLineSpan, error) {
-	if err := m.implErr(); err != nil {
+	if err := m.implErr(false); err != nil {
 		return "", nil, err
 	}
 	reg, err := m.IKETNames()
@@ -1148,6 +1152,9 @@ func (m Megakernel) TracedLineInfoCUDA() (string, []StageLineSpan, error) {
 func (m Megakernel) TracedLauncher() (string, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
+	}
+	if err := m.implErr(false); err != nil {
+		return "", err
 	}
 	untraced, err := m.Launcher()
 	if err != nil {

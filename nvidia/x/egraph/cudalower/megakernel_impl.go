@@ -8,24 +8,33 @@ import (
 // A StageImpl selects among implementations of one [MegaStage] that produce
 // the same bytes. The zero value is the stage as emitted without one.
 //
-// No emitter implements a choice yet: a megakernel with a non-zero record
-// is refused by every source method, so that no caller takes the plain
+// The plain source ([Megakernel.CUDA], [Megakernel.Source] and their line
+// info forms) implements Hints. No emitter implements another choice, and
+// the other emitters implement none: a megakernel that makes a choice its
+// emitter does not implement is refused, so that no caller takes the plain
 // source for a variant.
 type StageImpl struct {
-	Rolled  bool      // loops that carry no register state between iterations are not unrolled
-	DryPass bool      // the body runs once before the stage's wait, storing and signaling nothing
-	Preload []Preload // loads issued before the stage's wait
-	Handoff Handoff   // how the stage publishes its outputs
+	Rolled  bool       // loops that carry no register state between iterations are not unrolled
+	DryPass bool       // the body runs once before the stage's wait, storing and signaling nothing
+	Preload []Preload  // loads issued before the stage's wait
+	Handoff Handoff    // how the stage publishes its outputs
+	Hints   []LoadHint // L2 eviction priorities on the stage's own loads
 }
 
 // IsZero reports whether s selects the plain emission.
 func (s StageImpl) IsZero() bool {
-	return !s.Rolled && !s.DryPass && len(s.Preload) == 0 && s.Handoff == HandoffCounter
+	return !s.Rolled && !s.DryPass && len(s.Preload) == 0 && s.Handoff == HandoffCounter && len(s.Hints) == 0
 }
 
-// choices returns the name of each choice s makes.
-func (s StageImpl) choices() []string {
+// choices returns the name of each choice s makes, leaving out those the
+// plain emitter implements, the load hints, if plain is true.
+func (s StageImpl) choices(plain bool) []string {
 	var c []string
+	if !plain {
+		for _, h := range s.Hints {
+			c = append(c, h.String())
+		}
+	}
 	if s.Rolled {
 		c = append(c, "Rolled")
 	}
@@ -127,14 +136,15 @@ func (i MegaImpl) choices() []string {
 	return c
 }
 
-// implErr returns an error naming the first implementation choice of m,
-// since the emitters implement none.
-func (m Megakernel) implErr() error {
+// implErr returns an error naming the first implementation choice of m
+// that its emitter does not implement. The plain emitter implements load
+// hints; the others implement nothing.
+func (m Megakernel) implErr(plain bool) error {
 	if c := m.Impl.choices(); len(c) > 0 {
 		return fmt.Errorf("megakernel %s: %s is not implemented", m.Name, c[0])
 	}
 	for i, st := range m.Stages {
-		if c := st.Impl.choices(); len(c) > 0 {
+		if c := st.Impl.choices(plain); len(c) > 0 {
 			return fmt.Errorf("megakernel %s: stage %d: %s is not implemented", m.Name, i, c[0])
 		}
 	}
@@ -173,6 +183,13 @@ func (r ImplRefusal) String() string {
 //     stage waits for decides.
 //   - HandoffSentinel needs each output to declare a value its producer
 //     never stores. Outputs cannot declare one, so it is refused.
+//   - A hint needs a tensor no stage may write during the launch, and a
+//     load of it the emitter can rewrite: evict-first a stream load,
+//     evict-last a load that is not a stream. A spelling that moves the
+//     load off its coherence path also needs the tensor to be an input,
+//     which the kernel declares read-only. A legal hint is still subject
+//     to [Megakernel.ImplArchRefusals] and to the register check of
+//     [Megakernel.NeedsResourceCheck].
 //   - WarmCodeBlocks is at most the launch's blocks, and ExpertPrefetch
 //     needs a top-k routing stage to learn the experts from.
 func (m Megakernel) ImplRefusals() []ImplRefusal {
@@ -198,6 +215,13 @@ func (m Megakernel) ImplRefusals() []ImplRefusal {
 		}
 		if st.Impl.Handoff != HandoffCounter {
 			add(i, st.Impl.Handoff.String(), m.handoffRefusal(i, st.Impl.Handoff))
+		}
+		for j, h := range st.Impl.Hints {
+			reason := m.hintRefusal(i, h)
+			if reason == "" && slices.ContainsFunc(st.Impl.Hints[:j], func(q LoadHint) bool { return q.Tensor == h.Tensor }) {
+				reason = fmt.Sprintf("%s is hinted twice", h.Tensor)
+			}
+			add(i, h.String(), reason)
 		}
 	}
 	if n := m.Impl.WarmCodeBlocks; n != 0 {
@@ -318,6 +342,7 @@ type ImplAxes struct {
 	DryPass        bool        // set DryPass on each stage
 	Preload        []LoadPlace // add a preload of each tensor each stage reads, to each place
 	Handoff        []Handoff   // set each handoff on each stage
+	Hints          []LoadHint  // add each hint, whose Tensor is ignored, for each tensor each stage reads
 	WarmCodeBlocks []int       // set each block count
 	ExpertPrefetch []int       // set each expert count
 }
@@ -326,8 +351,12 @@ type ImplAxes struct {
 // from it in one implementation choice named by axes, and a refusal for
 // every such choice that is not legal: each choice tried is in exactly one
 // of the two results, except a value m already has, which is no change.
-// A stage that records no tensors it reads is refused its preloads as a
-// whole. The variants share m's name, tensors and kernels.
+// A stage that records no tensors it reads is refused its preloads and
+// hints as a whole. The variants share m's name, tensors and kernels.
+//
+// A variant with a load hint is legal only as far as the megakernel
+// records: it needs the resource check of [Megakernel.NeedsResourceCheck]
+// before it is launched.
 //
 // If m's own record is not legal, ImplVariants returns no variants and the
 // refusals of [Megakernel.ImplRefusals].
@@ -357,6 +386,9 @@ func (m Megakernel) ImplVariants(axes ImplAxes) ([]Megakernel, []ImplRefusal) {
 		if len(axes.Preload) > 0 && len(st.Reads) == 0 {
 			try(i, "Preload", "the stage records no tensors it reads", nil)
 		}
+		if len(axes.Hints) > 0 && len(st.Reads) == 0 {
+			try(i, "Hint", "the stage records no tensors it reads", nil)
+		}
 		for j, name := range st.Reads {
 			if slices.Contains(st.Reads[:j], name) ||
 				slices.ContainsFunc(st.Impl.Preload, func(p Preload) bool { return p.Tensor == name }) {
@@ -366,6 +398,18 @@ func (m Megakernel) ImplVariants(axes ImplAxes) ([]Megakernel, []ImplRefusal) {
 				p := Preload{name, place}
 				try(i, p.String(), m.preloadRefusal(i, p), func(v *Megakernel) {
 					v.Stages[i].Impl.Preload = append(slices.Clone(st.Impl.Preload), p)
+				})
+			}
+		}
+		for j, name := range st.Reads {
+			if slices.Contains(st.Reads[:j], name) ||
+				slices.ContainsFunc(st.Impl.Hints, func(h LoadHint) bool { return h.Tensor == name }) {
+				continue
+			}
+			for _, h := range axes.Hints {
+				h.Tensor = name
+				try(i, h.String(), m.hintRefusal(i, h), func(v *Megakernel) {
+					v.Stages[i].Impl.Hints = append(slices.Clone(st.Impl.Hints), h)
 				})
 			}
 		}

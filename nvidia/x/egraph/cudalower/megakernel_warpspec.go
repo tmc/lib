@@ -146,7 +146,7 @@ func BuildWarpSpecializedMegakernel(m *Megakernel, cfg WarpSpecializedConfig) (*
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	if err := m.implErr(); err != nil {
+	if err := m.implErr(false); err != nil {
 		return nil, fmt.Errorf("warpspec %w", err)
 	}
 

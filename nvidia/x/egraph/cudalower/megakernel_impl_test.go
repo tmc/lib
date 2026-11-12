@@ -380,7 +380,7 @@ func TestImplVariants(t *testing.T) {
 	for i, v := range variants {
 		c := v.Impl.choices()
 		for j, st := range v.Stages {
-			for _, s := range st.Impl.choices() {
+			for _, s := range st.Impl.choices(false) {
 				c = append(c, fmt.Sprintf("stage %d: %s", j, s))
 			}
 		}
@@ -437,7 +437,7 @@ func TestImplVariants(t *testing.T) {
 	}
 
 	// The variants are copies: the megakernel records nothing still.
-	if c := m.Stages[1].Impl.choices(); len(c) != 0 || !m.Impl.IsZero() {
+	if c := m.Stages[1].Impl.choices(false); len(c) != 0 || !m.Impl.IsZero() {
 		t.Errorf("ImplVariants changed its receiver: %v %+v", c, m.Impl)
 	}
 
@@ -446,7 +446,7 @@ func TestImplVariants(t *testing.T) {
 	base := variants[1]
 	next, _ := base.ImplVariants(ImplAxes{Preload: []LoadPlace{LoadL2}})
 	if len(next) != 2 || len(next[1].Stages[1].Impl.Preload) != 2 || len(base.Stages[1].Impl.Preload) != 1 {
-		t.Errorf("varying %v gave %d variants, want it and one with a second preload", base.Stages[1].Impl.choices(), len(next))
+		t.Errorf("varying %v gave %d variants, want it and one with a second preload", base.Stages[1].Impl.choices(false), len(next))
 	}
 
 	// A megakernel whose own record is not legal has no variants.
