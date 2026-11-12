@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
@@ -61,45 +62,28 @@ type RooflineTrajectoryReport struct {
 var errUnknownRooflineArch = errors.New("no ceiling for architecture")
 
 // ResolveHardwareRooflineSpec returns the roofline specification for the
-// requested GPU architecture ("sm_121a", "sm_100a", "sm_90a", "sm_130a").
-// Any other architecture, or none, is an error: another part's ceiling
-// would make every SOL percentage wrong by the ratio of the two.
+// requested GPU architecture: sm_90a reads cudaroofline's H200 entry,
+// sm_121a its GB10 entry, and sm_100a the bandwidth cudadevicetable lists
+// for its products, with no compute or L2 ceiling. Any other architecture,
+// or none, is an error: another part's ceiling would make every SOL
+// percentage wrong by the ratio of the two.
 func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
-	norm := strings.ToLower(strings.TrimSpace(arch))
-	var spec HardwareRooflineSpec
-	switch norm {
-	case "sm_100a", "sm_100":
-		spec = HardwareRooflineSpec{
-			Arch:                 "sm_100a",
-			DeviceName:           "NVIDIA GB200 B200",
-			PeakHBMBandwidthGBps: 8000.0,
-			PeakL2BandwidthGBps:  16000.0,
-			PeakFP32GFLOPS:       75000.0,
-		}
+	var (
+		spec HardwareRooflineSpec
+		err  error
+	)
+	switch strings.ToLower(strings.TrimSpace(arch)) {
 	case "sm_90a", "sm_90":
-		spec = HardwareRooflineSpec{
-			Arch:                 "sm_90a",
-			DeviceName:           "NVIDIA H200 SXM",
-			PeakHBMBandwidthGBps: 4800.0,
-			PeakL2BandwidthGBps:  12000.0,
-			PeakFP32GFLOPS:       67000.0,
-		}
-	case "sm_130a", "sm_130":
-		spec = HardwareRooflineSpec{
-			Arch:                 "sm_130a",
-			DeviceName:           "NVIDIA Vera Rubin VR200",
-			PeakHBMBandwidthGBps: 22000.0,
-			PeakL2BandwidthGBps:  45000.0,
-			PeakFP32GFLOPS:       120000.0,
-		}
+		spec, err = deviceRooflineSpec("sm_90a", "NVIDIA H200")
+	case "sm_100a", "sm_100":
+		spec, err = datasheetRooflineSpec("sm_100a", 10, 0)
 	case "sm_121a", "sm_121":
-		var err error
 		spec, err = deviceRooflineSpec("sm_121a", "NVIDIA GB10")
-		if err != nil {
-			return HardwareRooflineSpec{}, err
-		}
 	default:
-		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q (have sm_90a, sm_100a, sm_121a, sm_130a)", errUnknownRooflineArch, arch)
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q (have sm_90a, sm_100a, sm_121a)", errUnknownRooflineArch, arch)
+	}
+	if err != nil {
+		return HardwareRooflineSpec{}, err
 	}
 	if spec.PeakHBMBandwidthGBps > 0 && spec.PeakFP32GFLOPS > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
@@ -123,6 +107,27 @@ func deviceRooflineSpec(arch, device string) (HardwareRooflineSpec, error) {
 		PeakFP32GFLOPS:       c.PeakTFLOPS * 1000,
 		MemoryProvenance:     string(c.MemoryProvenance),
 		ComputeProvenance:    string(c.ComputeProvenance),
+	}, nil
+}
+
+// datasheetRooflineSpec reads arch's memory bandwidth from cudadevicetable,
+// which lists it for compute capability major.minor when that capability's
+// products agree. cudadevicetable holds no compute or L2 ceiling, so those
+// are zero.
+func datasheetRooflineSpec(arch string, major, minor int) (HardwareRooflineSpec, error) {
+	p, err := cudadevicetable.LookupDevice("", major, minor)
+	if err != nil {
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w", err)
+	}
+	var names []string
+	for _, q := range cudadevicetable.TargetProfiles(p.Target) {
+		names = append(names, q.Product)
+	}
+	return HardwareRooflineSpec{
+		Arch:                 arch,
+		DeviceName:           "NVIDIA " + strings.Join(names, " or "),
+		PeakHBMBandwidthGBps: float64(p.MemoryGBps.Value),
+		MemoryProvenance:     string(p.MemoryGBps.Source),
 	}, nil
 }
 

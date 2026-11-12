@@ -13,46 +13,19 @@ import (
 func TestRooflineResolveHardwareSpec(t *testing.T) {
 	tests := []struct {
 		arch       string
-		wantArch   string
 		wantDevice string
 		wantHBM    float64
-		wantL2     float64
-		wantFP32   float64
+		wantFP32   float64 // 0 for unknown, and then no ridge point
+		wantMemSrc string
 	}{
-		{
-			// cudaroofline's GB10 entry: measured 239.6 GB/s, the FP32
-			// datasheet 40 TFLOPS, and no L2 figure.
-			arch:       "sm_121a",
-			wantArch:   "sm_121a",
-			wantDevice: "NVIDIA GB10",
-			wantHBM:    239.6,
-			wantL2:     0,
-			wantFP32:   40000.0,
-		},
-		{
-			arch:       "sm_100a",
-			wantArch:   "sm_100a",
-			wantDevice: "NVIDIA GB200 B200",
-			wantHBM:    8000.0,
-			wantL2:     16000.0,
-			wantFP32:   75000.0,
-		},
-		{
-			arch:       "sm_90a",
-			wantArch:   "sm_90a",
-			wantDevice: "NVIDIA H200 SXM",
-			wantHBM:    4800.0,
-			wantL2:     12000.0,
-			wantFP32:   67000.0,
-		},
-		{
-			arch:       "sm_130a",
-			wantArch:   "sm_130a",
-			wantDevice: "NVIDIA Vera Rubin VR200",
-			wantHBM:    22000.0,
-			wantL2:     45000.0,
-			wantFP32:   120000.0,
-		},
+		// cudaroofline's GB10 entry: measured 239.6 GB/s, the FP32
+		// datasheet 40 TFLOPS, and no L2 figure.
+		{"sm_121a", "NVIDIA GB10", 239.6, 40000, "measured"},
+		// cudaroofline's H200 entry: the measured copy bandwidth, not the
+		// 4800 GB/s datasheet figure.
+		{"sm_90a", "NVIDIA H200", 2740.48, 67000, "measured"},
+		// cudadevicetable's B200 and GB200 bandwidth; no compute ceiling.
+		{"sm_100a", "NVIDIA B200 or GB200", 8000, 0, "unverified"},
 	}
 
 	for _, tc := range tests {
@@ -61,23 +34,20 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Arch != tc.wantArch {
-				t.Fatalf("Arch = %q, want %q", got.Arch, tc.wantArch)
+			if got.Arch != tc.arch || got.DeviceName != tc.wantDevice {
+				t.Fatalf("Arch, DeviceName = %q, %q; want %q, %q", got.Arch, got.DeviceName, tc.arch, tc.wantDevice)
 			}
-			if got.DeviceName != tc.wantDevice {
-				t.Fatalf("DeviceName = %q, want %q", got.DeviceName, tc.wantDevice)
+			if got.PeakHBMBandwidthGBps != tc.wantHBM || got.MemoryProvenance != tc.wantMemSrc {
+				t.Fatalf("PeakHBMBandwidthGBps = %v (%s), want %v (%s)", got.PeakHBMBandwidthGBps, got.MemoryProvenance, tc.wantHBM, tc.wantMemSrc)
 			}
-			if got.PeakHBMBandwidthGBps != tc.wantHBM {
-				t.Fatalf("PeakHBMBandwidthGBps = %.1f, want %.1f", got.PeakHBMBandwidthGBps, tc.wantHBM)
-			}
-			if got.PeakL2BandwidthGBps != tc.wantL2 {
-				t.Fatalf("PeakL2BandwidthGBps = %.1f, want %.1f", got.PeakL2BandwidthGBps, tc.wantL2)
+			if got.PeakL2BandwidthGBps != 0 {
+				t.Fatalf("PeakL2BandwidthGBps = %v, want 0: no table holds an L2 ceiling", got.PeakL2BandwidthGBps)
 			}
 			if got.PeakFP32GFLOPS != tc.wantFP32 {
-				t.Fatalf("PeakFP32GFLOPS = %.1f, want %.1f", got.PeakFP32GFLOPS, tc.wantFP32)
+				t.Fatalf("PeakFP32GFLOPS = %v, want %v", got.PeakFP32GFLOPS, tc.wantFP32)
 			}
-			if got.RidgePointFLOPPerByte <= 0 {
-				t.Fatalf("RidgePointFLOPPerByte = %.2f, want > 0", got.RidgePointFLOPPerByte)
+			if (got.RidgePointFLOPPerByte > 0) != (tc.wantFP32 > 0) {
+				t.Fatalf("RidgePointFLOPPerByte = %v with FP32 %v", got.RidgePointFLOPPerByte, tc.wantFP32)
 			}
 		})
 	}
@@ -86,7 +56,7 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 // TestRooflineResolveHardwareSpecRefusesUnknown checks that an architecture
 // with no ceiling is refused instead of being given GB10's.
 func TestRooflineResolveHardwareSpecRefusesUnknown(t *testing.T) {
-	for _, arch := range []string{"", "sm_89", "sm_103a", "sm_120a", "gb10"} {
+	for _, arch := range []string{"", "sm_89", "sm_103a", "sm_120a", "sm_130a", "gb10"} {
 		t.Run(arch, func(t *testing.T) {
 			got, err := ResolveHardwareRooflineSpec(arch)
 			if err == nil {
