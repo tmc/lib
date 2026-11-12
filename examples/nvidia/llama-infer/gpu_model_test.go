@@ -1010,7 +1010,7 @@ func forwardKernelDispatchFailures(src string) ([]string, error) {
 	if !slices.Equal(launched, wantLaunched) {
 		bad = append(bad, fmt.Sprintf("launcher arguments = %q, want %q", launched, wantLaunched))
 	}
-	wantEmitCalls := []string{"gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, uint32(attnShared)"}
+	wantEmitCalls := []string{"gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, attnShared"}
 	if !slices.Equal(emitCalls, wantEmitCalls) {
 		bad = append(bad, fmt.Sprintf("enqueueGPUForwardPass emitForwardStep calls = %q, want %q", emitCalls, wantEmitCalls))
 	}
@@ -1073,7 +1073,7 @@ func TestForwardKernelDispatch(t *testing.T) {
 		{"F4 swiglu launch uses f32 field directly", "launcher(fusedSwiGLU)", "launcher(gm.fusedSwiGLUFn)"},
 		{"F5 qkv guard checks f32 field", "*fuseEGraphFlag && fusedQKV != 0", "*fuseEGraphFlag && gm.fusedQKVFn != 0"},
 		{"F6 swiglu guard checks f32 field", "*fuseEGraphFlag && fusedSwiGLU != 0", "*fuseEGraphFlag && gm.fusedSwiGLUFn != 0"},
-		{"F7 eager passes TokenOut instead of TokenIn", "sp.TokenIn, pos, uint32(attnShared)", "sp.TokenOut, pos, uint32(attnShared)"},
+		{"F7 eager passes TokenOut instead of TokenIn", "sp.TokenIn, pos, attnShared", "sp.TokenOut, pos, attnShared"},
 	} {
 		if !strings.Contains(src, m.old) {
 			t.Fatalf("must-fail control %s: %q not in gpu_model.go", m.name, m.old)

@@ -670,3 +670,58 @@ func TestCudaGraphFlagRefusals(t *testing.T) {
 		t.Errorf("run with -cuda-graph -draft=3: got %v, want -cuda-graph cannot be combined with -draft", err)
 	}
 }
+
+// TestAttnSharedBytes checks that a decoder whose e-graph runs generated
+// attention asks for no CausalFlashAttentionDecode shared memory, which at
+// Llama 3.2's 131072-token context is 524800 bytes, more than any device
+// grants a block.
+func TestAttnSharedBytes(t *testing.T) {
+	const seqLen = 131072
+	for _, tt := range []struct {
+		name string
+		gm   *GPUModules
+		want uint32
+	}{
+		{"no modules", nil, 4 * (seqLen + attnThreads)},
+		{"no e-graph", &GPUModules{}, 4 * (seqLen + attnThreads)},
+		{"e-graph, llama-infer attention", &GPUModules{eg: &egraphDecoder{plans: &egraphPlans{}}}, 4 * (seqLen + attnThreads)},
+		{"e-graph, generated attention", &GPUModules{eg: &egraphDecoder{plans: &egraphPlans{attn: true}}}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := attnSharedBytes(tt.gm, seqLen)
+			if err != nil || got != tt.want {
+				t.Errorf("attnSharedBytes(%d) = %d, %v; want %d", seqLen, got, err, tt.want)
+			}
+		})
+	}
+	if _, err := attnSharedBytes(nil, 0); err == nil {
+		t.Error("attnSharedBytes(0) succeeded")
+	}
+}
+
+// TestDecodeGraphAttnSharedRefusal checks that a decode graph whose
+// llama-infer attention needs more shared memory than the device grants
+// is refused before any graph is built, with an error naming the size,
+// the KV cache length and the remedy.
+func TestDecodeGraphAttnSharedRefusal(t *testing.T) {
+	gpuW, cfg, sp, kvs, gm := fakeStepFixture(t, 2, weightF32)
+	layerKV := func(i int) (cudakv.LayerCache, error) { return kvs[i], nil }
+	cfg.MaxSeqLen = 131072
+	h := newFakeGraphHarness()
+	h.prepareErr = errors.New("fake: requested dynamic shared memory exceeds device maximum")
+	dg, err := h.build(gpuW, cfg, layerKV, sp, gm, 100, 101)
+	if dg != nil || !errors.Is(err, h.prepareErr) {
+		t.Fatalf("build: dg=%v err=%v, want nil and %v", dg, err, h.prepareErr)
+	}
+	if want := []uint32{4 * (131072 + attnThreads)}; !slices.Equal(h.preparedSmem, want) {
+		t.Errorf("prepared shared memory = %v, want %v", h.preparedSmem, want)
+	}
+	for _, s := range []string{"524800 bytes", "131072-token kv cache", "-egraph", "-max-context"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("error %q does not mention %q", err, s)
+		}
+	}
+	if slices.Contains(h.events, "newGraph") {
+		t.Errorf("events = %v, want no graph built", h.events)
+	}
+}

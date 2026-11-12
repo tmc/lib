@@ -359,6 +359,22 @@ var fusedKernelsQualified = false
 // cudaattn.DecodeSharedMemoryBytes.
 const attnThreads = 128
 
+// attnSharedBytes returns the dynamic shared memory CausalFlashAttentionDecode
+// needs for seqLen tokens, or 0 if gm's e-graph runs generated attention in
+// its place. The kernel holds every score in shared memory, so at a long
+// context it needs more than any device has; a decoder that never launches
+// it must not be refused for that.
+func attnSharedBytes(gm *GPUModules, seqLen int) (uint32, error) {
+	if gm != nil && gm.eg != nil && gm.eg.plans != nil && gm.eg.plans.attn {
+		return 0, nil
+	}
+	n, err := cudaattn.DecodeSharedMemoryBytes(seqLen, attnThreads)
+	if err != nil {
+		return 0, fmt.Errorf("attention shared memory for %d tokens: %w", seqLen, err)
+	}
+	return uint32(n), nil
+}
+
 // GPUForwardPass executes the complete transformer forward pass 100% on device GPU memory.
 func GPUForwardPass(
 	gpuW *GPUModelWeights,
@@ -452,10 +468,9 @@ func enqueueGPUForwardPass(
 	if err := checkPos(pos, cfg.MaxSeqLen); err != nil {
 		return 0, err
 	}
-	seqLen := pos + 1
-	attnShared, err := cudaattn.DecodeSharedMemoryBytes(seqLen, attnThreads)
+	attnShared, err := attnSharedBytes(gm, pos+1)
 	if err != nil {
-		return 0, fmt.Errorf("attention shared memory for %d tokens: %w", seqLen, err)
+		return 0, err
 	}
 
 	// Copy input token ID (4 bytes) to device
@@ -473,15 +488,17 @@ func enqueueGPUForwardPass(
 	// The attention kernel's dynamic shared memory grows with the position.
 	// Check it against the device limit and raise the kernel attribute once per
 	// step; an oversized request fails here instead of at launch.
-	attnPrep := cudalaunch.Kernel(attnFn).SharedMem(uint32(attnShared))
-	if stream != nil {
-		attnPrep = attnPrep.On(stream)
-	}
-	if err := attnPrep.PrepareSharedMem(sp.X.Device()); err != nil {
-		return 0, fmt.Errorf("attention launch at position %d: %w", pos, err)
+	if attnShared > 0 {
+		attnPrep := cudalaunch.Kernel(attnFn).SharedMem(attnShared)
+		if stream != nil {
+			attnPrep = attnPrep.On(stream)
+		}
+		if err := attnPrep.PrepareSharedMem(sp.X.Device()); err != nil {
+			return 0, fmt.Errorf("attention launch at position %d: %w", pos, err)
+		}
 	}
 
-	if err := emitForwardStep(gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, uint32(attnShared), func(l *cudalaunch.Launcher, args ...any) error {
+	if err := emitForwardStep(gpuW, cfg, kv.Layer, sp, gm, attnFn, sampleFn, sp.TokenIn, pos, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
 		if stream != nil {
 			l = l.On(stream)
 		}

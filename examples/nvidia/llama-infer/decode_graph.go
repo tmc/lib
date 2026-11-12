@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
-	"github.com/tmc/lib/nvidia/x/cudaattn"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudakv"
@@ -126,12 +125,14 @@ func newDecodeGraphWith(
 	if cfg.MaxSeqLen <= 0 {
 		return nil, fmt.Errorf("maxSeqLen %d must be > 0", cfg.MaxSeqLen)
 	}
-	attnShared, err := cudaattn.DecodeSharedMemoryBytes(cfg.MaxSeqLen, attnThreads)
+	attnShared, err := attnSharedBytes(gm, cfg.MaxSeqLen)
 	if err != nil {
-		return nil, fmt.Errorf("attention shared memory for %d tokens: %w", cfg.MaxSeqLen, err)
+		return nil, err
 	}
-	if err := prepareAttn(uint32(attnShared)); err != nil {
-		return nil, fmt.Errorf("prepare attention shared memory (%d bytes): %w", attnShared, err)
+	if attnShared > 0 {
+		if err := prepareAttn(attnShared); err != nil {
+			return nil, fmt.Errorf("prepare attention shared memory (%d bytes for a %d-token kv cache; llama-infer attention holds every score in shared memory, so use -egraph or a smaller -max-context): %w", attnShared, cfg.MaxSeqLen, err)
+		}
 	}
 	g, err := newGraph()
 	if err != nil {
@@ -160,7 +161,7 @@ func newDecodeGraphWith(
 	if gm != nil && gm.eg != nil && len(gm.eg.megas) > 0 {
 		gm.eg.deviceEpoch = true
 	}
-	if err = emitForwardStep(gpuW, cfg, layerKV, sp, gm, attnFn, sampleFn, sp.TokenOut, 0, uint32(attnShared), func(l *cudalaunch.Launcher, args ...any) error {
+	if err = emitForwardStep(gpuW, cfg, layerKV, sp, gm, attnFn, sampleFn, sp.TokenOut, 0, attnShared, func(l *cudalaunch.Launcher, args ...any) error {
 		desc, derr := l.Describe()
 		if derr != nil {
 			return derr
