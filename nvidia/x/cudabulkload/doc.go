@@ -28,7 +28,10 @@
 // proves that the device holds what the operating system returns for the
 // file, not that the storage medium is sound.
 //
-// [Memory] is the CUDA [Device], built on package cudamem.
+// [Memory] is the CUDA [Device], built on package cudamem. [BoundRanges]
+// turns a [ckptbind.Receipt] into ranges and [NewRecord] joins the receipt
+// with the load's result, so a checkpoint is bound, loaded and recorded
+// once.
 //
 // Usage:
 //
