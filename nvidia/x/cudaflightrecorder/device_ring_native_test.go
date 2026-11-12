@@ -16,6 +16,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/cuptiversion"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
@@ -145,9 +146,14 @@ func setupPMHostConfig(t *testing.T, deviceIndex uint32, metric string) (uintptr
 		PChipName:                 uintptr(unsafe.Pointer(&chipBytes[0])),
 		PCounterAvailabilityImage: uintptr(unsafe.Pointer(&availability[0])),
 	}
+	// cupti_profiler_host.h appends pSinglePassMetricSetName at CUDA 13.2;
+	// see the table in x/cuptirange/layout.go.
+	layout, ok := cuptiversion.Admitted(v, cuptiversion.PMSampling)
+	if !ok {
+		t.Fatalf("CUPTI %d is not admitted for PM sampling", v)
+	}
 	init.StructSize = uint(unsafe.Offsetof(init.PHostObject) + unsafe.Sizeof(init.PHostObject))
-	switch v {
-	case 130200, 130202, 130301, 130400:
+	if layout >= 130202 {
 		init.StructSize = uint(unsafe.Sizeof(init))
 	}
 	if err := cupti.ProfilerHostInitialize(&init); err != nil {
