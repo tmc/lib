@@ -403,6 +403,7 @@ func TestAutotuneNativeQualification(t *testing.T) {
 			tr.Candidate.Name, tr.Observation.MedianUS, tr.Observation.Metrics.RegisterCount,
 			tr.Stalls.TotalSamples, tr.Stalls.WaitMBarrier, tr.Stalls.LongScoreboard,
 			tr.Stalls.MIOThrottle, tr.Stalls.MathThrottle, tr.Err)
+		t.Logf("%-18s sampling %+v", tr.Candidate.Name, tr.Observation.Sampling)
 		if tr.Stalls.TotalSamples > 0 {
 			sampled = true
 		}
@@ -430,6 +431,16 @@ func TestAutotuneNativeQualification(t *testing.T) {
 	if !sampled {
 		t.Errorf("no candidate produced a non-empty PC-sampling histogram")
 	}
+	// The weights are learned from stall histograms, so a timed trial
+	// without one is a failure and is named.
+	for _, tr := range trials {
+		if tr.StallErr != nil {
+			t.Errorf("timed without stall samples: %v", tr.StallErr)
+		}
+	}
+	if got := res.Unsampled(); len(got) > 0 {
+		t.Errorf("unsampled trials: %v", got)
+	}
 	v, err := builder.Build(t.Context(), res.Winner)
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +454,7 @@ func TestAutotuneNativeQualification(t *testing.T) {
 		t.Fatalf("winner %s output: %v", res.Winner.Name, err)
 	}
 	t.Logf("winner %s output max abs error %.3g vs float64 reference (arch %s)", res.Winner.Name, worst, target)
+
 }
 
 type agreeFunc func(ctx context.Context, serving, cand autotune.Variant) error

@@ -55,8 +55,8 @@
 // TestAutotuneNativeQualification tunes a tiled SGEMM on the GPU (written
 // for sm_121a). It checks that the chosen candidate matches a host
 // reference, that a register-capped candidate is rejected for spilling, and
-// that PC sampling returns samples. It does not assert a speedup. It also
-// compiles [KnobPreamble] output with NVRTC for sm_121a and sm_90a.
+// that every timed trial has stall samples. It does not assert a speedup.
+// It also compiles [KnobPreamble] output with NVRTC for sm_121a and sm_90a.
 //
 // Not included: the spec's gate of at least 5% lower median latency than
 // the analytical model on a 4-layer Llama block within 8 trials. This

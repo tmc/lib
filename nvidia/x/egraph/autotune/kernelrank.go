@@ -52,6 +52,7 @@ type CaptureRecord struct {
 	SamplesUS []float64         `json:"samples_us,omitempty"`
 	Stalls    StallHistogram    `json:"stalls"`
 	Metrics   RangeMetrics      `json:"metrics"`
+	Sampling  SamplingCounts    `json:"sampling"`
 	Error     string            `json:"error,omitempty"` // why the candidate was disqualified
 }
 
@@ -85,7 +86,7 @@ func (d *Daemon) Decision(spec DecisionSpec) (kernelrank.Decision, []byte, error
 	records := make([]CaptureRecord, 0, len(names))
 	for _, name := range names {
 		m := d.measured[name]
-		r := CaptureRecord{Candidate: m.variant.Candidate, SamplesUS: m.samples, Stalls: m.stalls, Metrics: m.obs.Metrics}
+		r := CaptureRecord{Candidate: m.variant.Candidate, SamplesUS: m.samples, Stalls: m.stalls, Metrics: m.obs.Metrics, Sampling: m.obs.Sampling}
 		if m.err != nil {
 			r.Error = m.err.Error()
 		}

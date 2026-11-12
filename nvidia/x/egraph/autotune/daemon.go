@@ -64,6 +64,20 @@ type ProfileObservation struct {
 	SamplesUS []float64
 
 	Metrics RangeMetrics // register count and local-memory spill bytes
+
+	// Sampling reports what PC sampling returned for the run, when the
+	// collector counts it.
+	Sampling SamplingCounts
+}
+
+// SamplingCounts describes the PC samples behind a [StallHistogram].
+// Total, NonUser and Dropped are the sampler's own totals. Records is
+// the number of PC records it returned, of which Entry named the
+// sampled function, Unnamed had no function name and Other named a
+// different function. Only Entry records reach the histogram.
+type SamplingCounts struct {
+	Total, NonUser, Dropped        uint64
+	Records, Entry, Unnamed, Other int
 }
 
 // A Builder emits and compiles a variant for a schedule candidate.
@@ -149,7 +163,25 @@ type Trial struct {
 	Observation ProfileObservation
 	Stalls      StallHistogram
 	Err         error // nonnil if the candidate was disqualified
+	StallErr    error // wraps ErrNoStallSamples: timed, but the weights learned nothing from it
 	FeedbackErr error // model feedback failed; does not disqualify a valid measured winner
+}
+
+// ErrNoStallSamples reports a trial whose stall histogram is empty. The
+// candidate's time stands, but [ScheduleWeights.Refine] was not given the
+// histogram: an empty one would pass for a candidate that never stalls.
+var ErrNoStallSamples = errors.New("autotune: no stall samples")
+
+// Unsampled returns the names of the step's trials that were timed and
+// have no stall samples, in trial order.
+func (r StepResult) Unsampled() []string {
+	var names []string
+	for _, t := range r.Trials {
+		if t.StallErr != nil {
+			names = append(names, t.Candidate.Name)
+		}
+	}
+	return names
 }
 
 // A StepResult reports one [Daemon.Step].
@@ -569,6 +601,12 @@ func (d *Daemon) trialWith(ctx context.Context, col LiveCollector, c ScheduleCan
 	}
 	if err := d.model.RecordObservation(d.cfg.ShapeKey, c, h.StallProfile(), metrics); err != nil {
 		t.FeedbackErr = fmt.Errorf("record feedback %s: %w", c.Name, err)
+	}
+	if h.TotalSamples == 0 {
+		n := obs.Sampling
+		t.StallErr = fmt.Errorf("%s: %w: sampler counted %d samples, %d of them non-user, in %d PC records",
+			c.Name, ErrNoStallSamples, n.Total, n.NonUser, n.Records)
+		return t
 	}
 	d.weights = d.weights.Refine(d.cfg.Twin, c, h)
 	return t

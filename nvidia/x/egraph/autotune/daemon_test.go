@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -756,4 +757,83 @@ func TestDaemonTokenAgreeBlocksSwapBeforeServingExposure(t *testing.T) {
 	if !res2.Swapped || res2.TokenRejectReason != "" || res2.Serving.Name != "s4" || strings.Join(swap.swaps, ",") != "s4" {
 		t.Fatalf("step 2: swapped=%v reject=%q serving=%s swaps=%v, want s4 swapped", res2.Swapped, res2.TokenRejectReason, res2.Serving.Name, swap.swaps)
 	}
+}
+
+// TestDaemonNamesUnsampledTrials checks that a trial timed without stall
+// samples is reported, with what the sampler counted, and leaves the
+// weights as they were, while a sampled trial refines them.
+func TestDaemonNamesUnsampledTrials(t *testing.T) {
+	cands, dev := tmaCandidates()
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	delete(dev.stalls, "s2_swz")
+	dev.stalls["s3"] = autotune.StallHistogram{}
+	col := countingCollector{dev, map[string]autotune.SamplingCounts{"s3": {Total: 900, NonUser: 880, Records: 3}}}
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: len(cands), Builder: knobBuilder{twin}}, col)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Step(context.Background(), cands)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"s2_swz", "s3"}
+	got := res.Unsampled()
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("Unsampled() = %v, want %v", got, want)
+	}
+	for _, tr := range res.Trials {
+		unsampled := slices.Contains(want, tr.Candidate.Name)
+		if errors.Is(tr.StallErr, autotune.ErrNoStallSamples) != unsampled {
+			t.Errorf("%s: StallErr = %v, want an error = %v", tr.Candidate.Name, tr.StallErr, unsampled)
+		}
+		if tr.Err != nil {
+			t.Errorf("%s: disqualified: %v", tr.Candidate.Name, tr.Err)
+		}
+		if tr.Candidate.Name == "s3" && !strings.Contains(tr.StallErr.Error(), "900 samples, 880 of them non-user, in 3 PC records") {
+			t.Errorf("s3: StallErr %q does not carry the sampler's counts", tr.StallErr)
+		}
+	}
+	// The capture keeps the sampler's counts beside the histogram.
+	if _, capture, err := d.Decision(syntheticSpec(twin)); err != nil {
+		t.Error(err)
+	} else if !strings.Contains(string(capture), `"sampling":{"Total":900,"NonUser":880,`) {
+		t.Errorf("capture does not hold s3's sampler counts: %s", capture)
+	}
+
+	// One sampled trial refines the weights; an unsampled one does not.
+	for _, tt := range []struct {
+		name    string
+		stalls  autotune.StallHistogram
+		refined bool
+	}{
+		{"sampled", mbarrier(0.9), true},
+		{"unsampled", autotune.StallHistogram{WaitMBarrier: 900}, false},
+	} {
+		one := &synthetic{us: map[string]float64{"s2": 30}, stalls: map[string]autotune.StallHistogram{"s2": tt.stalls}}
+		d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 1, Builder: knobBuilder{twin}}, one)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := d.Step(context.Background(), cands[:1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Weights != (autotune.ScheduleWeights{}); got != tt.refined {
+			t.Errorf("%s: weights %+v, refined = %v, want %v", tt.name, res.Weights, got, tt.refined)
+		}
+	}
+}
+
+// countingCollector adds sampler counts to a synthetic device's
+// observations.
+type countingCollector struct {
+	*synthetic
+	counts map[string]autotune.SamplingCounts
+}
+
+func (c countingCollector) SampleKernel(ctx context.Context, v autotune.Variant, iters int) (autotune.ProfileObservation, autotune.StallHistogram, error) {
+	obs, h, err := c.synthetic.SampleKernel(ctx, v, iters)
+	obs.Sampling = c.counts[v.Candidate.Name]
+	return obs, h, err
 }

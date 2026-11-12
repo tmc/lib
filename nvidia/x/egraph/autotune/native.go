@@ -98,10 +98,21 @@ func (b NVRTCBuilder) Build(ctx context.Context, c ScheduleCandidate) (Variant, 
 	}, nil
 }
 
-// CUPTICollector loads a variant's cubin on Device, times Iters launches
-// with CUDA events, and samples them again under CUPTI PC sampling. Run
-// launches the kernel once on the device's primary context, which is
+// CUPTICollector loads a variant's cubin on Device, samples iters launches
+// under CUPTI PC sampling, and then times iters launches with CUDA events.
+// Run launches the kernel once on the device's primary context, which is
 // current when it is called.
+//
+// It samples before it times because of two things a GB10 did on
+// 2026-11-12 under CUPTI 13.5. A module whose first launch on a context
+// came with sampling off, after sampling had once been enabled there, was
+// never attributed: its sessions counted every sample non-user and
+// returned no PC record. Timing first, as this collector used to, left
+// seven of eight candidates with an empty histogram; launching every
+// module once before the first session did not help. And the launches
+// that follow a session ran slow, up to twice as long for about ten
+// launches, so the collector discards iters launches between sampling and
+// timing. Do not call Execute on a preloaded variant before it is sampled.
 //
 // Collection follows [cuptipcsampling]: Linux only, an admitted CUPTI
 // version, exclusive use of PC sampling, and profiling permitted for the
@@ -210,28 +221,8 @@ func (col *CUPTICollector) withFunction(v Variant, f func(driver.Function) error
 
 // SampleKernel implements [LiveCollector].
 func (col *CUPTICollector) SampleKernel(ctx context.Context, v Variant, iters int) (ProfileObservation, StallHistogram, error) {
-	var obs ProfileObservation
-	var hist StallHistogram
-	err := col.withFunction(v, func(fn driver.Function) error {
-		regs, err := fn.Attribute(driver.FuncAttributeNumRegs)
-		if err != nil {
-			return err
-		}
-		obs.Metrics.RegisterCount = int(regs)
-		// Warm up once, then time each launch.
-		if err := col.Run(fn, v.Candidate); err != nil {
-			return err
-		}
-		if obs.MedianUS, obs.SamplesUS, err = col.time(fn, v.Candidate, iters); err != nil {
-			return err
-		}
-		hist, _, err = col.samplePCs(ctx, fn, v, iters)
-		return err
-	})
-	if err != nil {
-		return ProfileObservation{}, StallHistogram{}, fmt.Errorf("cupti collector %s: %w", v.Candidate.Name, err)
-	}
-	return obs, hist, nil
+	obs, hist, _, err := col.sample(ctx, v, iters)
+	return obs, hist, err
 }
 
 // SampleKernelAttributed times and samples v over iters launches like
@@ -245,33 +236,42 @@ func (col *CUPTICollector) SampleKernelAttributed(ctx context.Context, v Variant
 	if _, err := AttributionMap(ranges, nil); err != nil {
 		return ProfileObservation{}, StallHistogram{}, nil, fmt.Errorf("cupti collector %s: %w", v.Candidate.Name, err)
 	}
-	var obs ProfileObservation
-	var hist StallHistogram
-	var pcs map[uint64]StallHistogram
-	err := col.withFunction(v, func(fn driver.Function) error {
-		regs, err := fn.Attribute(driver.FuncAttributeNumRegs)
-		if err != nil {
-			return err
-		}
-		obs.Metrics.RegisterCount = int(regs)
-		// Warm up once, then time each launch.
-		if err := col.Run(fn, v.Candidate); err != nil {
-			return err
-		}
-		if obs.MedianUS, obs.SamplesUS, err = col.time(fn, v.Candidate, iters); err != nil {
-			return err
-		}
-		hist, pcs, err = col.samplePCs(ctx, fn, v, iters)
-		return err
-	})
+	obs, hist, pcs, err := col.sample(ctx, v, iters)
 	if err != nil {
-		return ProfileObservation{}, StallHistogram{}, nil, fmt.Errorf("cupti collector %s: %w", v.Candidate.Name, err)
+		return ProfileObservation{}, StallHistogram{}, nil, err
 	}
 	regions, err := AttributionMap(ranges, pcs)
 	if err != nil {
 		return ProfileObservation{}, StallHistogram{}, nil, fmt.Errorf("cupti collector %s: %w", v.Candidate.Name, err)
 	}
 	return obs, hist, regions, nil
+}
+
+// sample runs iters launches of v under PC sampling, iters more that it
+// discards, and then times iters. The order is what the GB10 required on
+// 2026-11-12; see [CUPTICollector].
+func (col *CUPTICollector) sample(ctx context.Context, v Variant, iters int) (obs ProfileObservation, hist StallHistogram, pcs map[uint64]StallHistogram, err error) {
+	err = col.withFunction(v, func(fn driver.Function) error {
+		regs, err := fn.Attribute(driver.FuncAttributeNumRegs)
+		if err != nil {
+			return err
+		}
+		obs.Metrics.RegisterCount = int(regs)
+		if hist, pcs, obs.Sampling, err = col.samplePCs(ctx, fn, v, iters); err != nil {
+			return err
+		}
+		for range max(iters, 1) {
+			if err := col.Run(fn, v.Candidate); err != nil {
+				return err
+			}
+		}
+		obs.MedianUS, obs.SamplesUS, err = col.time(fn, v.Candidate, iters)
+		return err
+	})
+	if err != nil {
+		return ProfileObservation{}, StallHistogram{}, nil, fmt.Errorf("cupti collector %s: %w", v.Candidate.Name, err)
+	}
+	return obs, hist, pcs, nil
 }
 
 func (col *CUPTICollector) time(fn driver.Function, c ScheduleCandidate, iters int) (us float64, each []float64, err error) {
@@ -312,21 +312,21 @@ func (col *CUPTICollector) time(fn driver.Function, c ScheduleCandidate, iters i
 
 // samplePCs runs iters launches under PC sampling and returns both the summed
 // kernel-total histogram and the per-PC offset histograms for the entry function.
-func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v Variant, iters int) (h StallHistogram, pcs map[uint64]StallHistogram, err error) {
+func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v Variant, iters int) (h StallHistogram, pcs map[uint64]StallHistogram, n SamplingCounts, err error) {
 	cuCtx, err := driver.CtxGetCurrent()
 	if err != nil {
-		return h, nil, err
+		return h, nil, n, err
 	}
 	disable, err := cuptipcsampling.Enable(cuCtx)
 	if err != nil {
 		if disable != nil {
 			err = errors.Join(err, disable())
 		}
-		return h, nil, fmt.Errorf("enable pc sampling: %w", err)
+		return h, nil, n, fmt.Errorf("enable pc sampling: %w", err)
 	}
 	inv, err := cuptipcsampling.StallReasons(cuCtx, 1<<10)
 	if err = errors.Join(err, disable()); err != nil {
-		return h, nil, fmt.Errorf("stall reasons: %w", err)
+		return h, nil, n, fmt.Errorf("stall reasons: %w", err)
 	}
 	period := col.Period
 	if period == 0 {
@@ -347,7 +347,7 @@ func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v 
 		if session != nil {
 			err = errors.Join(err, session.Close())
 		}
-		return h, nil, fmt.Errorf("start pc sampling: %w", err)
+		return h, nil, n, fmt.Errorf("start pc sampling: %w", err)
 	}
 	closed := false
 	defer func() {
@@ -357,20 +357,34 @@ func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v 
 	}()
 	for range max(iters, 1) {
 		if err := ctx.Err(); err != nil {
-			return h, nil, err
+			return h, nil, n, err
 		}
 		if err := col.Run(fn, v.Candidate); err != nil {
-			return h, nil, err
+			return h, nil, n, err
 		}
 	}
 	if err := driver.CtxSynchronize(); err != nil {
-		return h, nil, err
+		return h, nil, n, err
 	}
 	if err := session.Stop(); err != nil {
-		return h, nil, fmt.Errorf("stop pc sampling: %w", err)
+		return h, nil, n, fmt.Errorf("stop pc sampling: %w", err)
 	}
 	pcs = make(map[uint64]StallHistogram)
 	add := func(b cuptipcsampling.Batch) {
+		n.Total += b.TotalSamples
+		n.NonUser += b.NonUserSamples
+		n.Dropped += b.DroppedSamples
+		n.Records += len(b.PCs)
+		for _, pc := range b.PCs {
+			switch pc.Name {
+			case v.Source.Entry:
+				n.Entry++
+			case "":
+				n.Unnamed++
+			default:
+				n.Other++
+			}
+		}
 		for pc, x := range HistogramsFromBatch(b, inv, v.Source.Entry) {
 			h = h.Add(x)
 			pcs[pc] = pcs[pc].Add(x)
@@ -380,7 +394,7 @@ func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v 
 	for {
 		b, err := session.Read()
 		if err != nil {
-			return h, nil, fmt.Errorf("read pc samples: %w", err)
+			return h, nil, n, fmt.Errorf("read pc samples: %w", err)
 		}
 		add(b)
 		if b.RemainingPCs == 0 || time.Now().After(deadline) {
@@ -390,10 +404,10 @@ func (col *CUPTICollector) samplePCs(ctx context.Context, fn driver.Function, v 
 	// The final buffer is available only after Close disables sampling.
 	closed = true
 	if err := session.Close(); err != nil {
-		return h, nil, fmt.Errorf("close pc sampling: %w", err)
+		return h, nil, n, fmt.Errorf("close pc sampling: %w", err)
 	}
 	if b, ok := session.Final(); ok {
 		add(b)
 	}
-	return h, pcs, nil
+	return h, pcs, n, nil
 }
