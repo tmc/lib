@@ -511,7 +511,8 @@ func describePlanKernel(k cudalower.PlanKernel) (name, op, sched string) {
 // CompileLayer builds and lowers a transformer decoder layer for cfg at
 // (batchM, seqLen) targeting device, selecting hardware-specific schedules,
 // execution mode, persistent megakernel sub-plans (when batchM <= 8), CUDA
-// source, and TVM-FFI host wrapper headers.
+// source, and TVM-FFI host wrapper headers. device is required; there is
+// no default device.
 func CompileLayer(cfg ArchConfig, batchM, seqLen int, device string) (*CompiledLayer, error) {
 	return compileLayerNamed(cfg, batchM, seqLen, device, "layer")
 }
@@ -523,7 +524,7 @@ func compileLayerNamed(cfg ArchConfig, batchM, seqLen int, device, planName stri
 		return nil, err
 	}
 	if strings.TrimSpace(device) == "" {
-		device = "NVIDIA H200"
+		return nil, fmt.Errorf("compile layer %s: no device", planName)
 	}
 	prog, err := BuildLayerProgram(cfg, batchM, seqLen)
 	if err != nil {
@@ -755,7 +756,7 @@ func CompileMultiBucketLayer(cfg ArchConfig, buckets []int, seqLen int, device s
 		return nil, err
 	}
 	if strings.TrimSpace(device) == "" {
-		device = "NVIDIA H200"
+		return nil, fmt.Errorf("compile multi-bucket layer: no device")
 	}
 	layers := make(map[int]*CompiledLayer, len(sorted))
 	ordered := make([]*CompiledLayer, 0, len(sorted))

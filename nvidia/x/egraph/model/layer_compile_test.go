@@ -893,3 +893,33 @@ func TestCompileArchExprSMs(t *testing.T) {
 		}
 	}
 }
+
+// TestCompileLayerNoDevice checks that compiling for no device is an error,
+// not a compile for another product.
+func TestCompileLayerNoDevice(t *testing.T) {
+	cfg := ArchConfig{
+		HiddenSize: 64, IntermediateSize: 128, NumHiddenLayers: 2,
+		NumAttentionHeads: 4, NumKeyValueHeads: 2, HeadDim: 16, RMSNormEps: 1e-5,
+		WeightDType: cudadtype.BF16, KVDType: cudadtype.BF16,
+	}
+	if _, err := CompileLayer(cfg, 2, 32, "NVIDIA H200"); err != nil {
+		t.Fatalf("CompileLayer H200: %v", err)
+	}
+	tests := []struct {
+		name    string
+		compile func() error
+		want    string
+	}{
+		{"CompileLayer", func() error { _, err := CompileLayer(cfg, 2, 32, " "); return err }, "compile layer layer: no device"},
+		{"CompileMultiBucketLayer", func() error { _, err := CompileMultiBucketLayer(cfg, []int{1, 2}, 32, ""); return err }, "compile multi-bucket layer: no device"},
+		{"CompileExtendedLayer", func() error {
+			_, err := CompileExtendedLayer(cfg, ExtendedArchOptions{BatchM: 2, SeqLen: 32})
+			return err
+		}, "compile extended layer: no device"},
+	}
+	for _, tt := range tests {
+		if err := tt.compile(); err == nil || err.Error() != tt.want {
+			t.Errorf("%s with no device: error %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}

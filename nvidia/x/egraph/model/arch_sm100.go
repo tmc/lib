@@ -52,7 +52,7 @@ const (
 // Memory (tcgen05) and Cluster Launch Control (CLC) kernels, and multi-GPU
 // NVLink TP/EP collectives.
 type ExtendedArchOptions struct {
-	Device        string   // e.g., "NVIDIA H200", "NVIDIA GB10", "NVIDIA B200", "NVIDIA GB200"
+	Device        string   // required; e.g., "NVIDIA H200", "NVIDIA GB10", "NVIDIA B200", "NVIDIA GB200"
 	BatchM        int      // token / sequence batch size M
 	SeqLen        int      // maximum KV sequence length
 	QTokensPerSeq int      // > 1 selects MTPPagedAttention
@@ -80,7 +80,7 @@ func ValidateExtendedArchOptions(cfg ArchConfig, opts ExtendedArchOptions) (Arch
 	}
 	opts.Device = strings.TrimSpace(opts.Device)
 	if opts.Device == "" {
-		opts.Device = "NVIDIA H200"
+		return cfg, opts, false, fmt.Errorf("compile extended layer: no device")
 	}
 	if opts.BatchM <= 0 {
 		return cfg, opts, false, fmt.Errorf("compile extended layer: batchM %d must be positive", opts.BatchM)
