@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/tmc/lib/examples/internal/continuousbatch"
@@ -43,33 +44,39 @@ func (b *timedBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 func (b *timedBackend) Release(*continuousbatch.State) {}
 
 // runScheduler submits one request per offset (from the first submit)
-// to the serving scheduler and waits for all to finish.
+// to the serving scheduler and waits for all to finish. It runs in a
+// synctest bubble, so the scheduler's timers, the submit offsets and the
+// backend's decode cost are on a fake clock: which prompts an admission
+// groups does not depend on how the host schedules the goroutines.
 func runScheduler(t *testing.T, b *timedBackend, cfg continuousbatch.Config, offsets []time.Duration, tokens int) time.Time {
 	t.Helper()
-	s, err := continuousbatch.New(b, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	var wg sync.WaitGroup
-	start := time.Now()
-	for i, off := range offsets {
-		time.Sleep(time.Until(start.Add(off)))
-		resp, err := s.Submit(t.Context(), continuousbatch.Request{ID: fmt.Sprint(i), PromptTokenIDs: []int32{1, 2, 3}, MaxTokens: tokens, MinTokens: tokens})
+	var start time.Time
+	synctest.Test(t, func(t *testing.T) {
+		s, err := continuousbatch.New(b, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range resp.Tokens {
+		defer s.Close()
+		var wg sync.WaitGroup
+		start = time.Now()
+		for i, off := range offsets {
+			time.Sleep(time.Until(start.Add(off)))
+			resp, err := s.Submit(t.Context(), continuousbatch.Request{ID: fmt.Sprint(i), PromptTokenIDs: []int32{1, 2, 3}, MaxTokens: tokens, MinTokens: tokens})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if err := <-resp.Done; err != nil {
-				t.Error(err)
-			}
-		}()
-	}
-	wg.Wait()
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range resp.Tokens {
+				}
+				if err := <-resp.Done; err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+	})
 	return start
 }
 
