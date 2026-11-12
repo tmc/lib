@@ -173,6 +173,19 @@ func IsUnifiedMemoryGPU(gpuName, smArch string) bool {
 	return strings.HasPrefix(arch, "sm_121")
 }
 
+// socPowerLimitMW returns the power limit, in milliwatts, of a
+// unified-memory SoC that reports none through NVML or nvidia-smi, and 0
+// for a device whose limit this package does not know. Only the GB10 has
+// one here: 140 W, its SoC TDP. Every other device, the other
+// unified-memory parts [IsUnifiedMemoryGPU] names among them, keeps 0,
+// which records that the limit is unknown.
+func socPowerLimitMW(gpuName, smArch string) uint32 {
+	if strings.Contains(strings.ToUpper(gpuName), "GB10") || strings.HasPrefix(strings.ToLower(strings.TrimSpace(smArch)), "sm_121") {
+		return 140000
+	}
+	return 0
+}
+
 // CaptureSystemInfo queries live host and GPU state to construct a populated
 // SystemInfo record.
 func CaptureSystemInfo(ctx context.Context, opts Options) (*SystemInfo, error) {
@@ -344,8 +357,8 @@ func populateDeviceAndClocks(ctx context.Context, info *SystemInfo, isStart bool
 
 	// Unified-memory SoC fallback for PowerLimitMW when the SoC does not expose
 	// a separate PCIe board power management limit via NVML/nvidia-smi.
-	if info.PowerLimitMW == 0 && IsUnifiedMemoryGPU(info.GPUName, info.SMArch) {
-		info.PowerLimitMW = 140000 // 140 W GB10 SoC TDP in mW
+	if info.PowerLimitMW == 0 {
+		info.PowerLimitMW = socPowerLimitMW(info.GPUName, info.SMArch)
 	}
 	if info.StartPowerMW == 0 && info.EndPowerMW > 0 {
 		info.StartPowerMW = info.EndPowerMW
