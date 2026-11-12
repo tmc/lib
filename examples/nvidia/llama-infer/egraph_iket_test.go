@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -570,10 +571,15 @@ func TestEgraphIKETEmulated(t *testing.T) {
 	off := newEmuDecoder(t, &cfg, w, opt, false)
 	want, _ := off.run(t, 7, 1)
 
+	// IKET's clock is virtual: each read advances it 10us, so the planted
+	// wait is 20,000 reads and any other CTA's duration is the reads made
+	// while it ran. On the host clock, a CTA the host descheduled for
+	// 200ms looked like it carried the delay.
 	const delay = 200_000_000 // 200 ms, far above an emulated CTA
 	opt.IKET = true
 	opt.IKETDelay = egraphIKETDelay{Kernel: 0, Ns: delay}
 	on := newEmuDecoder(t, &cfg, w, opt, false)
+	on.clockStep = 10 * time.Microsecond
 	got, _ := on.run(t, 7, 1)
 	for i := range want[0] {
 		if math.Float32bits(got[0][i]) != math.Float32bits(want[0][i]) {

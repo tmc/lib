@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
@@ -156,6 +157,11 @@ type emuDecoder struct {
 	b        egraphBuffers
 	iket     []string          // with opt.IKET: the trace buffers, in eg.ik.bufs order
 	res      map[string][]byte // every buffer after the last run
+
+	// clockStep, if positive, puts IKET's clock on a virtual clock that
+	// every read advances by clockStep, so traced durations count clock
+	// reads instead of host time.
+	clockStep time.Duration
 }
 
 // newEmuDecoder returns an emulated decoder for cfg and w with the plans
@@ -381,6 +387,9 @@ func (e *emuDecoder) run(t *testing.T, first int32, steps int) ([][]float32, []i
 	}
 	var b strings.Builder
 	if ik := e.eg.ik; ik != nil {
+		if e.clockStep > 0 {
+			fmt.Fprintf(&b, "iket_hostemu_set_clock_fn([]() -> iket_u64 { static std::atomic<iket_u64> now{0}; return now.fetch_add(%dull) + %dull; });\n", e.clockStep.Nanoseconds(), e.clockStep.Nanoseconds())
+		}
 		for i := range ik.kernels {
 			fmt.Fprintf(&b, "eg_iket_prof[%d] = %s;\n", i, e.iket[i])
 		}
