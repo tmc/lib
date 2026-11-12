@@ -28,6 +28,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudablock](cudablock/) | Package cudablock provides high-performance CUDA thread-block and warp-level primitives for collective reductions, prefix scans, and cooperative tile staging into shared memory. |
 | [cudabpf](cudabpf/) | Package cudabpf validates NVIDIA experimental driver-policy capabilities, owns compiled-object attachments through a consumer-supplied loader, and provides host models of placement and scheduling decisions. |
 | [cudabpfdev](cudabpfdev/) | Package cudabpfdev verifies and translates bounded warp instrumentation programs. |
+| [cudabulkload](cudabulkload/) | Package cudabulkload copies byte ranges of files into device memory the caller has already allocated, at offsets the caller gives, and checks that the bytes arrived. |
 | [cudacache](cudacache/) | Package cudacache provides content-addressed local and remote caching for compiled CUDA kernel artifacts and search evaluation receipts. |
 | [cudacapture](cudacapture/) | Package cudacapture reads and writes portable CUDA execution captures containing pprof profiles, source code, compilation artifacts, and disassembly. |
 | [cudacc](cudacc/) | Package cudacc plans and checks the host side of NVIDIA Confidential Computing: single-GPU CC-On and multi-GPU protected PCIe (PPCIE) or NVLink encryption (NVLE). |
