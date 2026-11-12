@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
@@ -380,7 +381,9 @@ func TestTileGEMMStreamKCompile(t *testing.T) {
 		if err := os.WriteFile(path, []byte(Prelude+src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(check, append(args, path)...).Output()
+		ctx := testdeadline.Context(t)
+		out, err := testdeadline.Command(ctx, check, append(args, path)...).Output()
+		err = testdeadline.Err(ctx, err)
 		var reports []struct {
 			Functions []struct {
 				Entry       bool

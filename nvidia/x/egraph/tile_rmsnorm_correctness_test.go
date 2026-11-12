@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaref"
 )
 
@@ -345,9 +346,10 @@ func runDeclarativeKernelHost(t *testing.T, kernelSrc, mainBody string) string {
 	if err := os.WriteFile(srcPath, []byte(fullSrc), 0o600); err != nil {
 		t.Fatalf("write runner.cpp: %v", err)
 	}
-	cmd := exec.Command(cxx, "-std=c++17", "-O2", "-I", dir, srcPath, "-o", binPath)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, cxx, "-std=c++17", "-O2", "-I", dir, srcPath, "-o", binPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("compile declarative kernel failed: %v\n%s", err, string(out))
+		t.Fatalf("compile declarative kernel failed: %v\n%s", testdeadline.Err(ctx, err), string(out))
 	}
 	out, err := exec.Command(binPath).CombinedOutput()
 	if err != nil {

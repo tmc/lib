@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -672,9 +673,10 @@ func TestFullLayerMegakernelNativeSM121A(t *testing.T) {
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 
-	compileCmd := exec.Command(nvcc, "-std=c++17", "-O3", "-arch="+arch, "-o", binPath, cuPath)
+	ctx := testdeadline.Context(t)
+	compileCmd := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O3", "-arch="+arch, "-o", binPath, cuPath)
 	if out, err := compileCmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile failed: %v\n%s", err, out)
+		t.Fatalf("nvcc compile failed: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 
 	runCmd := exec.Command(binPath)

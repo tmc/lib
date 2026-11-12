@@ -23,6 +23,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudatma"
 	"github.com/tmc/lib/nvidia/x/elfinspect"
@@ -517,8 +518,9 @@ int main(void) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "main")
-	if out, err := exec.Command(cc, "-std=c99", "-Wall", "-Werror", "-o", bin, filepath.Join(dir, "main.c")).CombinedOutput(); err != nil {
-		t.Fatalf("cc: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, "-std=c99", "-Wall", "-Werror", "-o", bin, filepath.Join(dir, "main.c")).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("header values: %v\n%s", err, out)
@@ -709,8 +711,9 @@ func TestAOTNative(t *testing.T) {
 	compile := func(t *testing.T, ext string, args ...string) []byte {
 		out := filepath.Join(tmp, "fill"+ext)
 		args = append(args, cu, "-o", out)
-		if b, err := exec.Command(nvcc, args...).CombinedOutput(); err != nil {
-			t.Fatalf("nvcc %s (CUDA %s): %v\n%s", strings.Join(args, " "), cudaVer, err, b)
+		ctx := testdeadline.Context(t)
+		if b, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput(); err != nil {
+			t.Fatalf("nvcc %s (CUDA %s): %v\n%s", strings.Join(args, " "), cudaVer, testdeadline.Err(ctx, err), b)
 		}
 		data, err := os.ReadFile(out)
 		if err != nil {

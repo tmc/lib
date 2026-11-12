@@ -2,10 +2,10 @@ package cudalower
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
@@ -54,12 +54,13 @@ extern "C" __global__ void __launch_bounds__(384, 1) ws_reg_handoff(int producer
 			if err := os.WriteFile(cu, []byte(src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+tt.target, "-c", "-o", filepath.Join(dir, "ws.o"), cu).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc -arch=%s -c: %v\n%s", tt.target, err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, nvcc, "-arch="+tt.target, "-c", "-o", filepath.Join(dir, "ws.o"), cu).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc -arch=%s -c: %v\n%s", tt.target, testdeadline.Err(ctx, err), out)
 			}
 			cubin := filepath.Join(dir, "ws.cubin")
-			if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+tt.target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc -arch=%s -cubin: %v\n%s", tt.target, err, out)
+			if out, err := testdeadline.Command(ctx, nvcc, "-arch="+tt.target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc -arch=%s -cubin: %v\n%s", tt.target, testdeadline.Err(ctx, err), out)
 			}
 			bin, err := os.ReadFile(cubin)
 			if err != nil {

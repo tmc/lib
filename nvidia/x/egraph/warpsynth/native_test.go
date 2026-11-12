@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
@@ -46,9 +47,10 @@ func TestNativePTXAssembles(t *testing.T) {
 			if err := os.WriteFile(in, []byte(src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command(ptxas, "-arch="+arch, "-v", "-o", filepath.Join(dir, "ws.cubin"), in).CombinedOutput()
+			ctx := testdeadline.Context(t)
+			out, err := testdeadline.Command(ctx, ptxas, "-arch="+arch, "-v", "-o", filepath.Join(dir, "ws.cubin"), in).CombinedOutput()
 			if err != nil {
-				t.Fatalf("ptxas: %v\n%s\n%s", err, out, src)
+				t.Fatalf("ptxas: %v\n%s\n%s", testdeadline.Err(ctx, err), out, src)
 			}
 			t.Logf("%s", out)
 		})

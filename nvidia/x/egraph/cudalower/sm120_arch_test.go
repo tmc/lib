@@ -3,11 +3,11 @@ package cudalower
 import (
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/mxfp4"
 )
@@ -55,9 +55,10 @@ func TestSM120HardwareBranchSelected(t *testing.T) {
 			args = append(args, "-D"+m)
 		}
 		args = append(args, extra...)
-		out, err := exec.CommandContext(t.Context(), cc, append(args, path)...).CombinedOutput()
+		ctx := testdeadline.Context(t)
+		out, err := testdeadline.Command(ctx, cc, append(args, path)...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s -E: %v\n%s", cc, err, out)
+			t.Fatalf("%s -E: %v\n%s", cc, testdeadline.Err(ctx, err), out)
 		}
 		return string(out)
 	}

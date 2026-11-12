@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
@@ -211,13 +212,14 @@ template <int n> EG_DEV void eg_wgmma_wait() {
 		args := append([]string{"-arch", "sm_90a"}, baseArgs...)
 		for _, f := range files {
 			t.Run(filepath.Base(f), func(t *testing.T) {
-				out, err := exec.Command(check, append(args, f)...).Output()
+				ctx := testdeadline.Context(t)
+				out, err := testdeadline.Command(ctx, check, append(args, f)...).Output()
 				if err != nil {
 					var stderr []byte
 					if ee, ok := err.(*exec.ExitError); ok {
 						stderr = ee.Stderr
 					}
-					t.Fatalf("cudacompilecheck %s: %v\n%s%s", f, err, out, stderr)
+					t.Fatalf("cudacompilecheck %s: %v\n%s%s", f, testdeadline.Err(ctx, err), out, stderr)
 				}
 				var reports []struct{ Functions []struct{ Entry bool } }
 				if err := json.Unmarshal(out, &reports); err != nil {
@@ -239,14 +241,19 @@ template <int n> EG_DEV void eg_wgmma_wait() {
 		for _, arch := range nonHopperTargets {
 			t.Run("non_hopper/"+arch+"/"+filepath.Base(preludeGolden), func(t *testing.T) {
 				archArgs := append([]string{"-arch", arch}, baseArgs...)
-				out, err := exec.Command(check, append(archArgs, preludeGolden)...).CombinedOutput()
+				ctx := testdeadline.Context(t)
+				out, err := testdeadline.Command(ctx, check, append(archArgs, preludeGolden)...).CombinedOutput()
 				if err != nil {
-					t.Fatalf("cudacompilecheck -arch %s %s: %v\n%s", arch, preludeGolden, err, out)
+					t.Fatalf("cudacompilecheck -arch %s %s: %v\n%s", arch, preludeGolden, testdeadline.Err(ctx, err), out)
 				}
 			})
 			t.Run("non_hopper/"+arch+"/"+filepath.Base(wgmmaGolden)+"_reject", func(t *testing.T) {
 				archArgs := append([]string{"-arch", arch}, baseArgs...)
-				out, err := exec.Command(check, append(archArgs, wgmmaGolden)...).CombinedOutput()
+				ctx := testdeadline.Context(t)
+				out, err := testdeadline.Command(ctx, check, append(archArgs, wgmmaGolden)...).CombinedOutput()
+				if ctx.Err() != nil {
+					t.Fatalf("cudacompilecheck -arch %s %s: %v\n%s", arch, wgmmaGolden, testdeadline.Err(ctx, err), out)
+				}
 				if err == nil {
 					t.Fatalf("cudacompilecheck -arch %s %s succeeded, want #error refusal", arch, wgmmaGolden)
 				}
@@ -261,29 +268,35 @@ template <int n> EG_DEV void eg_wgmma_wait() {
 	if err != nil {
 		t.Skip("nvcc not found and CUDACOMPILECHECK not set; goldens not compiled")
 	}
-	if ver, err := exec.Command(nvcc, "--version").CombinedOutput(); err == nil {
+	if ver, err := testdeadline.Command(testdeadline.Context(t), nvcc, "--version").CombinedOutput(); err == nil {
 		t.Logf("nvcc --version:\n%s", strings.TrimSpace(string(ver)))
 	}
 	for _, f := range files {
 		t.Run(filepath.Base(f), func(t *testing.T) {
 			obj := filepath.Join(t.TempDir(), "k.o")
-			out, err := exec.Command(nvcc, "-std=c++20", "-arch=sm_90a", "-O3", "-c", "-o", obj, f).CombinedOutput()
+			ctx := testdeadline.Context(t)
+			out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-arch=sm_90a", "-O3", "-c", "-o", obj, f).CombinedOutput()
 			if err != nil {
-				t.Fatalf("nvcc %s: %v\n%s", f, err, out)
+				t.Fatalf("nvcc %s: %v\n%s", f, testdeadline.Err(ctx, err), out)
 			}
 		})
 	}
 	for _, arch := range nonHopperTargets {
 		t.Run("non_hopper/"+arch+"/"+filepath.Base(preludeGolden), func(t *testing.T) {
 			obj := filepath.Join(t.TempDir(), "k.o")
-			out, err := exec.Command(nvcc, "-std=c++20", "-arch="+arch, "-O3", "-c", "-o", obj, preludeGolden).CombinedOutput()
+			ctx := testdeadline.Context(t)
+			out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-arch="+arch, "-O3", "-c", "-o", obj, preludeGolden).CombinedOutput()
 			if err != nil {
-				t.Fatalf("nvcc -arch=%s %s: %v\n%s", arch, preludeGolden, err, out)
+				t.Fatalf("nvcc -arch=%s %s: %v\n%s", arch, preludeGolden, testdeadline.Err(ctx, err), out)
 			}
 		})
 		t.Run("non_hopper/"+arch+"/"+filepath.Base(wgmmaGolden)+"_reject", func(t *testing.T) {
 			obj := filepath.Join(t.TempDir(), "k.o")
-			out, err := exec.Command(nvcc, "-std=c++20", "-arch="+arch, "-O3", "-c", "-o", obj, wgmmaGolden).CombinedOutput()
+			ctx := testdeadline.Context(t)
+			out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-arch="+arch, "-O3", "-c", "-o", obj, wgmmaGolden).CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatalf("nvcc -arch=%s %s: %v\n%s", arch, wgmmaGolden, testdeadline.Err(ctx, err), out)
+			}
 			if err == nil {
 				t.Fatalf("nvcc -arch=%s %s succeeded, want #error refusal", arch, wgmmaGolden)
 			}
@@ -310,10 +323,14 @@ template <int n> EG_DEV void eg_wgmma_wait() {
 		if err := os.WriteFile(cu, []byte(Prelude+"\n"+src), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command(nvcc, "-std=c++20", "-arch=sm_90a", "-O3", "-c", "-o", filepath.Join(dir, "mk.o"), cu).CombinedOutput(); err != nil {
-			t.Fatalf("nvcc -arch=sm_90a multiarch: %v\n%s", err, out)
+		ctx := testdeadline.Context(t)
+		if out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-arch=sm_90a", "-O3", "-c", "-o", filepath.Join(dir, "mk.o"), cu).CombinedOutput(); err != nil {
+			t.Fatalf("nvcc -arch=sm_90a multiarch: %v\n%s", testdeadline.Err(ctx, err), out)
 		}
-		out, err := exec.Command(nvcc, "-std=c++20", "-arch=sm_89", "-O3", "-c", "-o", filepath.Join(dir, "mk89.o"), cu).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-arch=sm_89", "-O3", "-c", "-o", filepath.Join(dir, "mk89.o"), cu).CombinedOutput()
+		if ctx.Err() != nil {
+			t.Fatalf("nvcc -arch=sm_89 multiarch: %v\n%s", testdeadline.Err(ctx, err), out)
+		}
 		if err == nil {
 			t.Fatal("nvcc -arch=sm_89 multiarch sm_90a succeeded, want #error refusal")
 		}

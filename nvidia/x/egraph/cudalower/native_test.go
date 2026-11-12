@@ -294,7 +294,7 @@ func TestHopperNativeQualification(t *testing.T) {
 	}
 
 	buildCtx := testdeadline.Context(t)
-	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+target, cuPath, "-o", binPath)
+	buildCmd := testdeadline.Command(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+target, cuPath, "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}

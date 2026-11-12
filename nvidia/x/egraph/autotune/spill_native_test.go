@@ -3,12 +3,12 @@ package autotune_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
@@ -69,10 +69,11 @@ func TestAutotuneSpillCandidateSASS(t *testing.T) {
 		if err := os.WriteFile(src, []byte(v.Source.Code), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		out, err := exec.Command(nvcc, "-cubin", "-arch="+target, "-Xptxas", "-v", "-o", filepath.Join(dir, c.Name+".cubin"), src).CombinedOutput()
+		ctx := testdeadline.Context(t)
+		out, err := testdeadline.Command(ctx, nvcc, "-cubin", "-arch="+target, "-Xptxas", "-v", "-o", filepath.Join(dir, c.Name+".cubin"), src).CombinedOutput()
 		t.Logf("%s ptxas -v:\n%s", c.Name, out)
 		if err != nil {
-			t.Fatalf("%s: nvcc: %v", c.Name, err)
+			t.Fatalf("%s: nvcc: %v", c.Name, testdeadline.Err(ctx, err))
 		}
 		m := ptxasSpills.FindSubmatch(out)
 		if m == nil {

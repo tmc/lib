@@ -3,7 +3,6 @@ package numopt
 import (
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -57,7 +56,7 @@ extern "C" __global__ void eg_numopt_kloop_kernel(
 				t.Fatal(err)
 			}
 			ctx := testdeadline.Context(t)
-			out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-cubin", "-arch="+arch, "-Xptxas", "-v",
+			out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-cubin", "-arch="+arch, "-Xptxas", "-v",
 				"-o", filepath.Join(dir, "kloop.cubin"), cu).CombinedOutput()
 			if err != nil {
 				t.Fatalf("nvcc %s: %v\n%s\n%s", arch, testdeadline.Err(ctx, err), out, src)

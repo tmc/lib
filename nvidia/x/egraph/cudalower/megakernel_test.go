@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
@@ -1397,6 +1398,7 @@ func TestMegakernelIKETDisableByteIdentical(t *testing.T) {
 	if err := cudahostemu.WriteHeaders(dir); err != nil {
 		t.Fatalf("WriteHeaders: %v", err)
 	}
+	ctx := testdeadline.Context(t)
 
 	compilePreprocessedAndAsm := func(label, cudaCode string, extraFlags ...string) (preproc, asm []byte) {
 		t.Helper()
@@ -1407,15 +1409,15 @@ func TestMegakernelIKETDisableByteIdentical(t *testing.T) {
 		}
 		ppArgs := append([]string{"-std=c++20", "-E", "-P", "-I", dir}, extraFlags...)
 		ppArgs = append(ppArgs, ccPath)
-		ppOut, err := exec.CommandContext(t.Context(), cxx, ppArgs...).CombinedOutput()
+		ppOut, err := testdeadline.Command(ctx, cxx, ppArgs...).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s preprocess: %v\n%s", label, err, ppOut)
+			t.Fatalf("%s preprocess: %v\n%s", label, testdeadline.Err(ctx, err), ppOut)
 		}
 		asmPath := filepath.Join(dir, label+".s")
 		asmArgs := append([]string{"-std=c++20", "-O2", "-S", "-w", "-I", dir}, extraFlags...)
 		asmArgs = append(asmArgs, "-o", asmPath, ccPath)
-		if out, err := exec.CommandContext(t.Context(), cxx, asmArgs...).CombinedOutput(); err != nil {
-			t.Fatalf("%s compile asm: %v\n%s", label, err, out)
+		if out, err := testdeadline.Command(ctx, cxx, asmArgs...).CombinedOutput(); err != nil {
+			t.Fatalf("%s compile asm: %v\n%s", label, testdeadline.Err(ctx, err), out)
 		}
 		asmBytes, err := os.ReadFile(asmPath)
 		if err != nil {
@@ -1444,8 +1446,8 @@ func TestMegakernelIKETDisableByteIdentical(t *testing.T) {
 			}
 			args := append([]string{"--ptx", "-arch=sm_90a", "-O3"}, extraFlags...)
 			args = append(args, "-o", ptxPath, cuPath)
-			if out, err := exec.CommandContext(t.Context(), nvcc, args...).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc %s: %v\n%s", label, err, out)
+			if out, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc %s: %v\n%s", label, testdeadline.Err(ctx, err), out)
 			}
 			ptx, err := os.ReadFile(ptxPath)
 			if err != nil {

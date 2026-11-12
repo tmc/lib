@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
@@ -108,11 +108,12 @@ func compileSM100(t *testing.T, nvcc, target, name, src string) (*ptxasinfo.Func
 	if err := os.WriteFile(cu, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), nvcc, "-arch="+target, "-cubin", "-Xptxas", "-v", "-o", cubin, cu)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, nvcc, "-arch="+target, "-cubin", "-Xptxas", "-v", "-o", cubin, cu)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("nvcc -arch=%s: %v\n%s", target, err, stderr.Bytes())
+		t.Fatalf("nvcc -arch=%s: %v\n%s", target, testdeadline.Err(ctx, err), stderr.Bytes())
 	}
 	rep, err := ptxasinfo.Parse(&stderr)
 	if err != nil {

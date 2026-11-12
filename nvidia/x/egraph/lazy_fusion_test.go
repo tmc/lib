@@ -161,10 +161,10 @@ extern dim blockDim, blockIdx, threadIdx, gridDim;
 		t.Fatal(err)
 	}
 	binary := filepath.Join(dir, "region")
-	if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-I", dir, sourcePath, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("compile emitted region: %v\n%s", err, out)
-	}
 	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-I", dir, sourcePath, "-o", binary).CombinedOutput(); err != nil {
+		t.Fatalf("compile emitted region: %v\n%s", testdeadline.Err(ctx, err), out)
+	}
 	if out, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {
 		t.Fatalf("emitted region produced wrong values: %v\n%s\ninputs=%v outputs=%v\n%s", testdeadline.Err(ctx, err), out, region.Kernel.Inputs, region.Kernel.Outputs, source)
 	}

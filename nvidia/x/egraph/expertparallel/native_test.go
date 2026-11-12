@@ -197,7 +197,7 @@ func TestNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+arch, cu, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-arch="+arch, cu, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc %s (CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(ctx, err), out)
 	}
 	runCtx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
@@ -277,11 +277,12 @@ func TestCompileTargets(t *testing.T) {
 	if err := os.WriteFile(cu, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	ctx := testdeadline.Context(t)
 	for _, arch := range []string{"sm_121a", "sm_100a", "sm_103a"} {
-		out, err := exec.CommandContext(t.Context(), nvcc, "-std=c++17", "-O2", "-cubin", "-arch="+arch,
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-cubin", "-arch="+arch,
 			"-Xptxas=-v", cu, "-o", filepath.Join(dir, arch+".cubin")).CombinedOutput()
 		if err != nil {
-			t.Errorf("nvcc %s (CUDA %s): %v\n%s", arch, cudaVer, err, out)
+			t.Errorf("nvcc %s (CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(ctx, err), out)
 			continue
 		}
 		var spills []string

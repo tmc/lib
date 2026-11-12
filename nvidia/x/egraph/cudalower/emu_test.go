@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -49,7 +50,7 @@ func parallelTest(t *testing.T) {
 	}
 }
 
-func initEmuCache() {
+func initEmuCache(ctx context.Context) {
 	emuCXX, emuInitErr = cudahostemu.Compiler()
 	if emuInitErr != nil {
 		return
@@ -101,10 +102,10 @@ func initEmuCache() {
 	default:
 		return
 	}
-	cmd := exec.Command(emuCXX, "-c", "-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir, "-x", "c++-header", pchHdrPath, "-o", pchOut)
+	cmd := testdeadline.Command(ctx, emuCXX, "-c", "-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir, "-x", "c++-header", pchHdrPath, "-o", pchOut)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		emuPCHErr = fmt.Errorf("precompile %s: %w\n%s", pchHdrPath, err, out)
+		emuPCHErr = fmt.Errorf("precompile %s: %w\n%s", pchHdrPath, testdeadline.Err(ctx, err), out)
 		return
 	}
 	emuPCHArgs = use
@@ -230,7 +231,8 @@ func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, err
 	if !strings.Contains(t.Name(), "/") {
 		parallelTest(t)
 	}
-	emuOnce.Do(initEmuCache)
+	ctx := testdeadline.Context(t)
+	emuOnce.Do(func() { initEmuCache(ctx) })
 	if emuInitErr != nil {
 		return nil, emuInitErr
 	}
@@ -300,9 +302,9 @@ func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, err
 		}
 		args := emuCompileArgs(usePCH, compileFlags)
 		args = append(args, ccPath, "-o", tmpBin)
-		if out, err := exec.CommandContext(t.Context(), emuCXX, args...).CombinedOutput(); err != nil {
+		if out, err := testdeadline.Command(ctx, emuCXX, args...).CombinedOutput(); err != nil {
 			mu.Unlock()
-			return nil, fmt.Errorf("compile emulated kernel (%s): %w\n%s", emuCXX, err, out)
+			return nil, fmt.Errorf("compile emulated kernel (%s): %w\n%s", emuCXX, testdeadline.Err(ctx, err), out)
 		}
 		if err := os.Rename(tmpBin, binPath); err != nil {
 			mu.Unlock()
@@ -845,7 +847,8 @@ __global__ void stale(uint32_t* out) {
 // program compiles with it. It only compiles, so that a host where emulated
 // programs do not run still checks the flags.
 func TestEmuPCH(t *testing.T) {
-	emuOnce.Do(initEmuCache)
+	ctx := testdeadline.Context(t)
+	emuOnce.Do(func() { initEmuCache(ctx) })
 	if emuInitErr != nil {
 		t.Fatal(emuInitErr)
 	}
@@ -867,7 +870,7 @@ func TestEmuPCH(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := append(emuCompileArgs(true, nil), "-fsyntax-only", src)
-	if out, err := exec.CommandContext(t.Context(), emuCXX, args...).CombinedOutput(); err != nil {
-		t.Fatalf("%s %s: %v\n%s", emuCXX, strings.Join(args, " "), err, out)
+	if out, err := testdeadline.Command(ctx, emuCXX, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%s %s: %v\n%s", emuCXX, strings.Join(args, " "), testdeadline.Err(ctx, err), out)
 	}
 }

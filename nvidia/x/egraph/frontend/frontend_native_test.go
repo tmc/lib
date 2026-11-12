@@ -169,7 +169,7 @@ func TestFrontendNative(t *testing.T) {
 				t.Fatal(err)
 			}
 			ctx := testdeadline.Context(t)
-			if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
+			if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
 				t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(ctx, err), out)
 			}
 			runCtx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)

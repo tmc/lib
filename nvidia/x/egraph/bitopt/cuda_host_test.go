@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // cudaHostShim compiles the device functions [Solution.CUDA] emits with a
@@ -87,8 +89,9 @@ func TestCUDARunsOnHost(t *testing.T) {
 			if err := os.WriteFile(cc, []byte(src.String()), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command(cxx, "-std=c++17", "-O1", "-o", bin, cc).CombinedOutput(); err != nil {
-				t.Fatalf("compile: %v\n%s\n%s", err, out, src.String())
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, cxx, "-std=c++17", "-O1", "-o", bin, cc).CombinedOutput(); err != nil {
+				t.Fatalf("compile: %v\n%s\n%s", testdeadline.Err(ctx, err), out, src.String())
 			}
 
 			var inputs [][]uint32

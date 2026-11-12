@@ -214,7 +214,7 @@ func TestDiscoverNativeQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+arch, "-Xptxas", "-v", cu, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-arch="+arch, "-Xptxas", "-v", cu, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(ctx, err), out)
 	} else if regexp.MustCompile(`[1-9][0-9]* bytes spill (stores|loads)`).Match(out) {
 		t.Errorf("ptxas reports spills:\n%s", out)

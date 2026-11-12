@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // rmsQuantQ81Block mirrors the 36-byte block_q8_1 layout emitted by GenerateCUDA.
@@ -273,9 +275,10 @@ func compileEmittedRMSQuantRunner(t *testing.T, kernelSrc string) string {
 		t.Fatalf("write host source: %v", err)
 	}
 
-	cmd := exec.Command(cxx, "-std=c++11", "-O2", srcPath, "-lm", "-o", binPath)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, cxx, "-std=c++11", "-O2", srcPath, "-lm", "-o", binPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("compile emitted kernel with %s: %v\n%s\nsource:\n%s", cxx, err, out, fullSrc)
+		t.Fatalf("compile emitted kernel with %s: %v\n%s\nsource:\n%s", cxx, testdeadline.Err(ctx, err), out, fullSrc)
 	}
 	return binPath
 }

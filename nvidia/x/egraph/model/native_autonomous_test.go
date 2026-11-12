@@ -385,7 +385,7 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 	t.Logf("provenance: device=%q arch=%s cc=%d.%d sms=%d optin_smem=%d driver=%d (%s) cuda=%s",
 		devName, arch, major, minor, sms, optinSMem, drvVerInt, drvVersionStr, cudaVer)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
+	ctx, cancel := context.WithTimeout(testdeadline.Context(t), 4*time.Minute)
 	defer cancel()
 
 	// Construct the 4-layer decoder stack (M=2, D=256) and cross-layer megakernels.
@@ -636,7 +636,7 @@ func TestAutonomousFlightNativeSM121A(t *testing.T) {
 			t.Fatalf("write %s: %v", cuPath, wErr)
 		}
 		buildCtx := testdeadline.Context(t)
-		buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O3", "-lineinfo", "-arch="+arch, cuPath, "-o", binPath)
+		buildCmd := testdeadline.Command(buildCtx, nvcc, "-std=c++17", "-O3", "-lineinfo", "-arch="+arch, cuPath, "-o", binPath)
 		if out, bErr := buildCmd.CombinedOutput(); bErr != nil {
 			t.Fatalf("nvcc compile 4-layer harness (%s, CUDA %s): %v\n%s", arch, cudaVer, testdeadline.Err(buildCtx, bErr), out)
 		}
@@ -835,17 +835,17 @@ func (l *nvccNativeHotSwapLoader) Compile(ctx context.Context, source cudahotswa
 	if err := os.WriteFile(cuPath, []byte(code), 0o600); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, l.nvcc, "-std=c++17", "-O3", "-arch="+l.arch, "--ptx", cuPath, "-o", ptxPath)
+	cmd := testdeadline.Command(ctx, l.nvcc, "-std=c++17", "-O3", "-arch="+l.arch, "--ptx", cuPath, "-o", ptxPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("nvcc --ptx (%s): %w: %s", l.arch, err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("nvcc --ptx (%s): %w: %s", l.arch, testdeadline.Err(ctx, err), strings.TrimSpace(string(out)))
 	}
 	ptxBytes, err := os.ReadFile(ptxPath)
 	if err != nil {
 		return nil, err
 	}
-	cubinCmd := exec.CommandContext(ctx, l.nvcc, "-std=c++17", "-O3", "-arch="+l.arch, "--cubin", cuPath, "-o", cubinPath)
+	cubinCmd := testdeadline.Command(ctx, l.nvcc, "-std=c++17", "-O3", "-arch="+l.arch, "--cubin", cuPath, "-o", cubinPath)
 	if out, err := cubinCmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("nvcc --cubin (%s): %w: %s", l.arch, err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("nvcc --cubin (%s): %w: %s", l.arch, testdeadline.Err(ctx, err), strings.TrimSpace(string(out)))
 	}
 	cubinBytes, err := os.ReadFile(cubinPath)
 	if err != nil {
@@ -943,7 +943,7 @@ func compileCubinO3AndVerify(t *testing.T, dir, nvcc, arch, cudaVer, prefix, src
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O3", "-lineinfo", "--cubin", "-arch="+arch, cuPath, "-o", cubinPath)
+	cmd := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O3", "-lineinfo", "--cubin", "-arch="+arch, cuPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, arch, cudaVer, testdeadline.Err(ctx, err), out)
 	}
