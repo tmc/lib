@@ -106,3 +106,116 @@ func TestDefaultStream(t *testing.T) {
 		t.Error("default stream was discarded by Close")
 	}
 }
+
+func TestStreamSynchronizeIdleSkipsWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &Stream{}
+	calls := 0
+	s.AddCleanup(func() { calls++ })
+	query := func() (bool, error) { return true, nil }
+	// The waiter goroutine runs only wait, so no call means no goroutine.
+	wait := func() error {
+		t.Error("wait called for an idle stream")
+		return nil
+	}
+	if err := s.synchronizeWith(ctx, query, wait); err != nil {
+		t.Fatalf("synchronizeWith = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("cleanup calls = %d, want 1", calls)
+	}
+	if !s.lifeMu.TryLock() {
+		t.Fatal("synchronizeWith retained lifecycle lock")
+	}
+	s.lifeMu.Unlock()
+}
+
+func TestStreamSynchronizeWaitResult(t *testing.T) {
+	waitErr := errors.New("sticky")
+	for _, tt := range []struct {
+		name      string
+		err       error
+		wantCalls int
+	}{
+		{"complete", nil, 1},
+		{"error", waitErr, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s := &Stream{}
+			calls := 0
+			s.AddCleanup(func() { calls++ })
+			query := func() (bool, error) { return false, nil }
+			wait := func() error {
+				time.Sleep(time.Millisecond)
+				return tt.err
+			}
+			err := s.synchronizeWith(ctx, query, wait)
+			if !errors.Is(err, tt.err) || (tt.err == nil) != (err == nil) {
+				t.Fatalf("synchronizeWith = %v, want %v", err, tt.err)
+			}
+			if calls != tt.wantCalls || len(s.cleanups) != 1-tt.wantCalls {
+				t.Fatalf("cleanup calls = %d, retained = %d", calls, len(s.cleanups))
+			}
+			if !s.lifeMu.TryLock() {
+				t.Fatal("synchronizeWith retained lifecycle lock")
+			}
+			s.lifeMu.Unlock()
+		})
+	}
+}
+
+func TestStreamSynchronizeCancelWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &Stream{}
+	calls := 0
+	s.AddCleanup(func() { calls++ })
+	query := func() (bool, error) { return false, nil }
+	started := make(chan struct{})
+	release := make(chan struct{})
+	returned := make(chan struct{})
+	wait := func() error {
+		close(started)
+		<-release
+		close(returned)
+		return nil
+	}
+	go func() {
+		<-started
+		cancel()
+	}()
+	if err := s.synchronizeWith(ctx, query, wait); !errors.Is(err, context.Canceled) {
+		t.Fatalf("synchronizeWith = %v, want %v", err, context.Canceled)
+	}
+	if calls != 0 {
+		t.Fatalf("cleanup ran on cancellation: calls = %d", calls)
+	}
+	// The driver wait has not returned, so the lock must still be held.
+	if s.lifeMu.TryLock() {
+		s.lifeMu.Unlock()
+		t.Fatal("lifecycle lock released before the driver wait returned")
+	}
+	close(release)
+	s.lifeMu.Lock()
+	select {
+	case <-returned:
+	default:
+		t.Fatal("lifecycle lock acquired before the driver wait returned")
+	}
+	if calls != 0 || len(s.cleanups) != 1 {
+		t.Fatalf("after wait: cleanup calls = %d, retained = %d", calls, len(s.cleanups))
+	}
+	s.lifeMu.Unlock()
+	if err := s.synchronizeWith(nil, query, func() error { return nil }); err != nil {
+		t.Fatalf("synchronizeWith after cancel = %v", err)
+	}
+	if err := s.synchronizeWith(nil, query, func() error { return nil }); err != nil {
+		t.Fatalf("second synchronizeWith after cancel = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("cleanup calls = %d, want 1", calls)
+	}
+}

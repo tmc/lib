@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 )
@@ -119,68 +118,90 @@ func (s *Stream) query() (bool, error) {
 }
 
 // Synchronize waits for operations enqueued on the stream to finish, then runs
-// registered cleanup callbacks. A nil context waits without cancellation.
+// registered cleanup callbacks. A nil context, or one that can never be
+// cancelled, waits in the driver without cancellation.
 //
-// Cancellation stops polling and returns the context error; it does not cancel
-// GPU work or run cleanup callbacks. Retained resources must remain live until a
-// later successful Synchronize or Close. Cancellation cannot interrupt waiting
-// for another stream operation's lifecycle lock, a driver call, or cleanup
-// callbacks. If completion is observed before cancellation, Synchronize succeeds.
+// With a cancellable context, Synchronize queries the stream once and, if work
+// is pending, waits in the driver on another goroutine, so completion is seen
+// as soon as the driver reports it. Cancellation returns the context error
+// without waiting for the driver; it does not cancel GPU work or run cleanup
+// callbacks. Retained resources must remain live until a later successful
+// Synchronize or Close. After a cancelled Synchronize, the next operation on
+// the stream waits until the abandoned driver wait returns, that is, until
+// the device work enqueued before the cancelled call has finished.
+// Cancellation cannot interrupt waiting for another stream operation's
+// lifecycle lock or cleanup callbacks. If completion is observed before
+// cancellation, Synchronize succeeds.
 func (s *Stream) Synchronize(ctx context.Context) error {
+	return s.synchronizeWith(ctx, s.query, func() error {
+		return s.device.WithContext(s.raw.Synchronize)
+	})
+}
+
+// synchronizeWith implements Synchronize with the driver query and blocking
+// wait passed in, so the lock handoff can be tested without a device.
+func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error), wait func() error) error {
 	s.lifeMu.Lock()
 	if s.destroyed {
 		s.lifeMu.Unlock()
 		return errors.New("cuda: stream is destroyed")
 	}
 	if ctx == nil || ctx.Done() == nil {
-		if err := s.device.WithContext(s.raw.Synchronize); err != nil {
-			s.lifeMu.Unlock()
-			return fmt.Errorf("cuda: stream synchronize: %w", err)
-		}
-		cleanups := s.takeCleanups()
-		s.lifeMu.Unlock()
-		for _, fn := range cleanups {
-			fn()
-		}
-		return nil
+		return s.finishSynchronize(wait())
 	}
-
-	// Check if already cancelled
 	if err := ctx.Err(); err != nil {
 		s.lifeMu.Unlock()
 		return err
 	}
-
-	// For context-aware synchronization, poll stream status with backoff
-	backoff := 50 * time.Microsecond
-	maxBackoff := 5 * time.Millisecond
-
-	for {
-		idle, err := s.query()
-		if err != nil {
-			s.lifeMu.Unlock()
-			return err
-		}
-		if idle {
-			cleanups := s.takeCleanups()
-			s.lifeMu.Unlock()
-			for _, fn := range cleanups {
-				fn()
-			}
-			return nil
-		}
-
-		select {
-		case <-ctx.Done():
-			s.lifeMu.Unlock()
-			return ctx.Err()
-		case <-time.After(backoff):
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-		}
+	idle, err := query()
+	if err != nil {
+		s.lifeMu.Unlock()
+		return err
 	}
+	if idle {
+		return s.finishSynchronize(nil)
+	}
+
+	// The waiter owns lifeMu from here until the driver returns. It hands
+	// the lock back through done if Synchronize is still receiving, and
+	// otherwise releases it, leaving the cleanups for a later call.
+	done := make(chan error)
+	abandoned := make(chan struct{})
+	go func() {
+		err := wait()
+		select {
+		case done <- err:
+		case <-abandoned:
+			s.lifeMu.Unlock()
+		}
+	}()
+	select {
+	case err := <-done:
+		return s.finishSynchronize(err)
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-done:
+		return s.finishSynchronize(err)
+	default:
+		close(abandoned)
+		return ctx.Err()
+	}
+}
+
+// finishSynchronize completes a Synchronize holding s.lifeMu: on success it
+// takes the cleanups before releasing the lock and runs them after.
+func (s *Stream) finishSynchronize(err error) error {
+	if err != nil {
+		s.lifeMu.Unlock()
+		return fmt.Errorf("cuda: stream synchronize: %w", err)
+	}
+	cleanups := s.takeCleanups()
+	s.lifeMu.Unlock()
+	for _, fn := range cleanups {
+		fn()
+	}
+	return nil
 }
 
 // WaitEvent makes all future work submitted to the stream wait until the specified event has been recorded.
