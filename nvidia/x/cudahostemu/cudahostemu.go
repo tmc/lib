@@ -58,6 +58,23 @@ func Compiler() (string, error) {
 	return "", ErrNoCompiler
 }
 
+// CompilerFamily reports which compiler cxx is, from its --version
+// banner: "clang" or "gcc", or "" for neither. Flags outside the common
+// set, such as clang's -mllvm or -include-pch, depend on it.
+func CompilerFamily(cxx string) (string, error) {
+	out, err := exec.Command(cxx, "--version").Output()
+	if err != nil {
+		return "", fmt.Errorf("compiler family of %s: %w", cxx, err)
+	}
+	switch s := string(out); {
+	case strings.Contains(s, "clang"):
+		return "clang", nil
+	case strings.Contains(s, "Free Software Foundation"):
+		return "gcc", nil
+	}
+	return "", nil
+}
+
 // A Buffer is one kernel buffer. Run binds it in main as a pointer named
 // Name of type CType*, initialized with Data, and returns its final
 // contents, len(Data) bytes.

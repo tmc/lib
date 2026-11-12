@@ -92,9 +92,7 @@ func TestRMSNormQKVHostEmu(t *testing.T) {
 			{Name: "k", CType: "float", Data: cudahostemu.Poison(4 * tokens * kvDim)},
 			{Name: "v", CType: "float", Data: cudahostemu.Poison(4 * tokens * kvDim)},
 		},
-		// Heap checks only: the emulator memsets its static __shared__
-		// section as one range, which global redzones would flag.
-		Flags: []string{"-fsanitize=address", "-mllvm", "-asan-globals=0"},
+		Flags: asanHeapOnly(t),
 	}
 	out, err := cudahostemu.Run(context.Background(), t.TempDir(), p)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
@@ -148,4 +146,30 @@ func TestRMSNormQKVHostEmu(t *testing.T) {
 			check("v", tok*kvDim+o, gotV[tok*kvDim+o], dot(wv, o))
 		}
 	}
+}
+
+// asanHeapOnly returns the flags for AddressSanitizer heap checks only,
+// spelled for the compiler cudahostemu uses: the emulator memsets its
+// static __shared__ section as one range, which global redzones would flag.
+func asanHeapOnly(t *testing.T) []string {
+	t.Helper()
+	cxx, err := cudahostemu.Compiler()
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	family, err := cudahostemu.CompilerFamily(cxx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	switch family {
+	case "clang":
+		return []string{"-fsanitize=address", "-mllvm", "-asan-globals=0"}
+	case "gcc":
+		return []string{"-fsanitize=address", "--param", "asan-globals=0"}
+	}
+	t.Skipf("%s is neither clang nor GCC: no known flag turns off ASan's global checks", cxx)
+	return nil
 }

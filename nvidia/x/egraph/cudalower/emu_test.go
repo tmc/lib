@@ -90,7 +90,8 @@ func initEmuCache() {
 	// compiler, or if precompiling fails, programs include the header.
 	var pchOut string
 	var use []string
-	switch compilerFamily(emuCXX) {
+	family, _ := cudahostemu.CompilerFamily(emuCXX)
+	switch family {
 	case "clang":
 		pchOut = pchHdrPath + ".pch"
 		use = []string{"-include-pch", pchOut}
@@ -117,22 +118,6 @@ func emuCompileArgs(usePCH bool, flags []string) []string {
 		args = append(args, emuPCHArgs...)
 	}
 	return append(args, flags...)
-}
-
-// compilerFamily reports whether cxx is clang or GCC, by its --version
-// banner, or "" if it is neither.
-func compilerFamily(cxx string) string {
-	out, err := exec.Command(cxx, "--version").Output()
-	if err != nil {
-		return ""
-	}
-	switch s := string(out); {
-	case strings.Contains(s, "clang"):
-		return "clang"
-	case strings.Contains(s, "Free Software Foundation"):
-		return "gcc"
-	}
-	return ""
 }
 
 func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
@@ -864,7 +849,10 @@ func TestEmuPCH(t *testing.T) {
 	if emuInitErr != nil {
 		t.Fatal(emuInitErr)
 	}
-	family := compilerFamily(emuCXX)
+	family, err := cudahostemu.CompilerFamily(emuCXX)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if family == "" {
 		t.Skipf("%s is neither clang nor GCC; programs include the header", emuCXX)
 	}
