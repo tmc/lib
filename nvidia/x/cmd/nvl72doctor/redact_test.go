@@ -62,7 +62,12 @@ func TestSaveFactsRedacts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			defer func(p func(context.Context, *Facts, string, string)) { probeFacts = p }(probeFacts)
-			probeFacts = func(_ context.Context, f *Facts, _, _ string) { *f = tt.f }
+			// Like probeNode, the fake leaves the schema run set.
+			probeFacts = func(_ context.Context, f *Facts, _, _ string) {
+				schema := f.Schema
+				*f = tt.f
+				f.Schema = schema
+			}
 			file := filepath.Join(t.TempDir(), "facts.json")
 			var out, errout bytes.Buffer
 			if code := run([]string{"-nccl=false", "-compile=false", "-save-facts", file}, &out, &errout); code != tt.code {

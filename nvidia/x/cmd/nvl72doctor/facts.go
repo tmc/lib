@@ -112,9 +112,13 @@ type CUDADevice struct {
 	Error            string           `json:"error,omitempty"`
 }
 
-// IMEXDomain is the parsed nvidia-imex-ctl -N -j snapshot. Unconnected
-// lists each directed connection whose status is not CONNECTED, as
-// "from->to STATUS".
+// IMEXDomain is the parsed nvidia-imex-ctl -N -j snapshot. From schema 3
+// on, Unconnected lists, as "from->to STATUS", each directed connection
+// nvlshm.IMEXLinkIssues reports: one whose status is not CONNECTED, one to
+// a node the snapshot does not list (STATUS "UNKNOWN_PEER:" and the
+// reported status), and a missing connection from one listed node to
+// another (STATUS "MISSING"). Earlier schemas list only reported
+// connections whose status is not CONNECTED.
 type IMEXDomain struct {
 	Status      string            `json:"status"`
 	Nodes       map[string]string `json:"nodes"` // node ID -> reported status

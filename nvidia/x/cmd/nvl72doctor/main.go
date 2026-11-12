@@ -24,6 +24,7 @@ func run(args []string, out, errout io.Writer) int {
 	fs := flag.NewFlagSet("nvl72doctor", flag.ContinueOnError)
 	fs.SetOutput(errout)
 	profileName := fs.String("profile", "gb300-nvl72", "rack profile: gb300-nvl72 or gb200-nvl72")
+	imexNodes := fs.Int("imex-nodes", 0, "nodes the IMEX domain must list; default the profile's, one per compute tray")
 	jsonOutput := fs.Bool("json", false, "write the facts and checks as JSON")
 	factsFile := fs.String("facts", "", "evaluate saved facts instead of probing this node")
 	saveFacts := fs.String("save-facts", "", "write the observed facts, redacted, to this file")
@@ -45,8 +46,8 @@ func run(args []string, out, errout io.Writer) int {
 		}
 		return 2
 	}
-	if fs.NArg() != 0 || *timeout <= 0 || *maxBytes < 1<<10 {
-		fmt.Fprintln(errout, "nvl72doctor: no arguments, a positive -timeout and -nccl-max-bytes >= 1024 required")
+	if fs.NArg() != 0 || *timeout <= 0 || *maxBytes < 1<<10 || *imexNodes < 0 {
+		fmt.Fprintln(errout, "nvl72doctor: no arguments, a positive -timeout, -nccl-max-bytes >= 1024 and -imex-nodes >= 0 required")
 		return 2
 	}
 	if *probe == "nccl" {
@@ -64,6 +65,9 @@ func run(args []string, out, errout io.Writer) int {
 		fmt.Fprintln(errout, "nvl72doctor: unknown profile", *profileName)
 		return 2
 	}
+	if *imexNodes > 0 {
+		p.IMEXNodes = *imexNodes
+	}
 
 	var f Facts
 	if *factsFile != "" {
@@ -77,7 +81,7 @@ func run(args []string, out, errout io.Writer) int {
 		}
 	} else {
 		ctx := context.Background()
-		f.Schema = 2
+		f.Schema = 3
 		probeFacts(ctx, &f, *nvcc, *root)
 		if *doNCCL && f.NVMLError == "" {
 			var err error

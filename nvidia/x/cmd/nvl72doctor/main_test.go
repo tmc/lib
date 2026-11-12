@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -13,14 +16,17 @@ import (
 // tray. They are not a capture from hardware.
 func rackNode() Facts {
 	f := Facts{
-		Schema: 1, Host: "tray01", OS: "linux/arm64",
+		Schema: 3, Host: "tray01", OS: "linux/arm64",
 		NVMLVersion: "13.580.0", Driver: "580.0", CUDADriverVersion: 13000,
 		NVCC:         Tool{Path: "/usr/local/cuda/bin/nvcc", Version: "13.4"},
 		IMEXChannels: []string{"channel0"},
-		IMEXDomain:   &IMEXDomain{Status: "UP", Nodes: map[string]string{"0": "READY", "1": "READY"}},
+		IMEXDomain:   &IMEXDomain{Status: "UP", Nodes: map[string]string{}},
 		FabricManager: FabricManager{
 			Error: "connect 127.0.0.1:6666: connection refused",
 		},
+	}
+	for i := range 18 {
+		f.IMEXDomain.Nodes[strconv.Itoa(i)] = "READY"
 	}
 	for i := range 4 {
 		g := GPU{Index: i, Name: "NVIDIA GB300", Major: 10, Minor: 3,
@@ -96,6 +102,11 @@ func TestEvaluateFaults(t *testing.T) {
 		{"imex node", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes["1"] = "UNAVAILABLE" }},
 		{"imex link", "imex domain", func(f *Facts) { f.IMEXDomain.Unconnected = []string{"0->1 DISCONNECTED"} }},
 		{"imex domain without nodes", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes = map[string]string{} }},
+		{"imex domain short a node", "imex domain", func(f *Facts) { delete(f.IMEXDomain.Nodes, "17") }},
+		{"imex domain with an extra node", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes["18"] = "READY" }},
+		{"imex node says UP", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes["4"] = "UP" }},
+		{"imex domain says READY", "imex domain", func(f *Facts) { f.IMEXDomain.Status = "READY" }},
+		{"imex missing connection", "imex domain", func(f *Facts) { f.IMEXDomain.Unconnected = []string{"3->1 MISSING"} }},
 		{"no imex", "imex domain", func(f *Facts) { f.IMEXDomain, f.IMEXDomainError = nil, "nvidia-imex-ctl not found" }},
 		{"no multicast", "cuda fabric dev1", func(f *Facts) { f.CUDA[1].Multicast = 0 }},
 		{"no fabric handles", "cuda fabric dev0", func(f *Facts) { f.CUDA[0].FabricHandles = 0 }},
@@ -183,8 +194,12 @@ func TestParseIMEX(t *testing.T) {
 	if d == nil {
 		t.Fatal(msg)
 	}
-	if d.Status != "DEGRADED" || d.Nodes["1"] != "READY" || d.Nodes["3"] != "READY" || len(d.Unconnected) != 0 {
-		t.Errorf("parseIMEX = %+v", d)
+	// Node 1 reports a connection to unlisted node 0 and none to node 3;
+	// node 3 reports one to unlisted node 6. Node 1's connection to itself
+	// is not an issue, and node 3 needs none.
+	want := []string{"1->0 UNKNOWN_PEER:CONNECTED", "1->3 MISSING", "3->6 UNKNOWN_PEER:CONNECTED"}
+	if d.Status != "DEGRADED" || d.Nodes["1"] != "READY" || d.Nodes["3"] != "READY" || !slices.Equal(d.Unconnected, want) {
+		t.Errorf("parseIMEX = %+v, want unconnected %q", d, want)
 	}
 	// A domain that reports UP with no nodes parses, and fails the check.
 	d, msg = parseIMEX([]byte(`{"nodes":{},"timestamp":"5/22/2025 19:46:40.891","status":"UP"}`))
@@ -198,6 +213,92 @@ func TestParseIMEX(t *testing.T) {
 	}
 	if d, _ := parseIMEX([]byte("{}")); d != nil {
 		t.Errorf("parseIMEX accepted an empty object: %+v", d)
+	}
+}
+
+// TestParseIMEXMesh parses a full UP mesh of a profile's node count, which
+// passes, and the same mesh with one directed connection left out, which
+// fails naming it.
+func TestParseIMEXMesh(t *testing.T) {
+	n := profiles["gb300-nvl72"].IMEXNodes
+	mesh := func(skip [2]int) []byte {
+		var nodes []string
+		for i := range n {
+			var conns []string
+			for j := range n {
+				if j != i && [2]int{i, j} != skip {
+					conns = append(conns, fmt.Sprintf(`"%d":{"host":"h%d","status":"CONNECTED","changed":false}`, j, j))
+				}
+			}
+			nodes = append(nodes, fmt.Sprintf(`"%d":{"status":"READY","host":"h%d","changed":false,"connections":{%s}}`, i, i, strings.Join(conns, ",")))
+		}
+		return []byte(`{"nodes":{` + strings.Join(nodes, ",") + `},"timestamp":"5/22/2025 19:46:40.891","status":"UP"}`)
+	}
+	check := func(data []byte) (Check, []string) {
+		t.Helper()
+		d, msg := parseIMEX(data)
+		if d == nil {
+			t.Fatal(msg)
+		}
+		f := rackNode()
+		f.IMEXDomain = d
+		for _, c := range Evaluate(f, profiles["gb300-nvl72"]) {
+			if c.Name == "imex domain" {
+				return c, d.Unconnected
+			}
+		}
+		t.Fatal("no imex domain check")
+		return Check{}, nil
+	}
+	if c, u := check(mesh([2]int{-1, -1})); c.Status != "pass" || u != nil {
+		t.Errorf("full mesh: imex domain %s (%s), unconnected %q", c.Status, c.Detail, u)
+	}
+	c, u := check(mesh([2]int{12, 5}))
+	if c.Status != "fail" || !slices.Equal(u, []string{"12->5 MISSING"}) || !strings.Contains(c.Detail, "12->5 MISSING") {
+		t.Errorf("mesh without 12->5: imex domain %s (%s), unconnected %q", c.Status, c.Detail, u)
+	}
+}
+
+// TestIMEXSchema checks that facts from before schema 3, which cannot
+// record a missing connection, warn instead of passing.
+func TestIMEXSchema(t *testing.T) {
+	f := rackNode()
+	f.Schema = 2
+	if s := statuses(Evaluate(f, profiles["gb300-nvl72"]))["imex domain"]; s != "warn" {
+		t.Errorf("schema 2 facts: imex domain %s, want warn", s)
+	}
+}
+
+// TestIMEXNodesFlag checks that -imex-nodes replaces the profile's node
+// count: an 18-node domain fails against 16 and a 16-node one passes.
+func TestIMEXNodesFlag(t *testing.T) {
+	dir := t.TempDir()
+	small := rackNode()
+	delete(small.IMEXDomain.Nodes, "16")
+	delete(small.IMEXDomain.Nodes, "17")
+	tests := []struct {
+		name string
+		f    Facts
+		args []string
+		code int
+	}{
+		{"18 of 18", rackNode(), nil, 0},
+		{"18 of 16", rackNode(), []string{"-imex-nodes=16"}, 1},
+		{"16 of 16", small, []string{"-imex-nodes=16"}, 0},
+		{"16 of 18", small, nil, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file := filepath.Join(dir, strings.ReplaceAll(tt.name, " ", "-")+".json")
+			data, _ := json.Marshal(tt.f)
+			if err := os.WriteFile(file, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var out, errout bytes.Buffer
+			if code := run(append([]string{"-facts", file}, tt.args...), &out, &errout); code != tt.code {
+				t.Errorf("exit %d, want %d\n%s%s", code, tt.code, &out, &errout)
+			}
+		})
 	}
 }
 
@@ -294,7 +395,7 @@ func TestFacts(t *testing.T) {
 }
 
 func TestArguments(t *testing.T) {
-	for _, args := range [][]string{{"-profile=unknown"}, {"-timeout=0"}, {"extra"}, {"-probe=unknown"}, {"-nccl-max-bytes=10"}} {
+	for _, args := range [][]string{{"-profile=unknown"}, {"-timeout=0"}, {"extra"}, {"-probe=unknown"}, {"-nccl-max-bytes=10"}, {"-imex-nodes=-1"}} {
 		var out, errout bytes.Buffer
 		if code := run(args, &out, &errout); code != 2 {
 			t.Errorf("%q: exit %d, want 2", args, code)

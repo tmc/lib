@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/imex"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
+	"github.com/tmc/lib/nvidia/x/nvlshm"
 )
 
 // A Profile is what one rack product requires of each compute node.
@@ -18,12 +20,13 @@ type Profile struct {
 	LinkVersion int // nvmlNvlinkVersion_t; 7 is NVLink 5.0
 	MinCUDA     int // minimum driver CUDA version, 12090 is 12.9
 	MinToolkit  cudatool.Version
+	IMEXNodes   int // nodes in the IMEX domain: one per compute tray
 }
 
 var profiles = map[string]Profile{
 	// sm_103 first appears in CUDA 12.9; sm_100 in 12.8.
-	"gb300-nvl72": {Name: "gb300-nvl72", Major: 10, Minor: 3, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12090, MinToolkit: cudatool.V(12, 9)},
-	"gb200-nvl72": {Name: "gb200-nvl72", Major: 10, Minor: 0, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12080, MinToolkit: cudatool.V(12, 8)},
+	"gb300-nvl72": {Name: "gb300-nvl72", Major: 10, Minor: 3, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12090, MinToolkit: cudatool.V(12, 9), IMEXNodes: nvlshm.NVL72Trays},
+	"gb200-nvl72": {Name: "gb200-nvl72", Major: 10, Minor: 0, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12080, MinToolkit: cudatool.V(12, 8), IMEXNodes: nvlshm.NVL72Trays},
 }
 
 // Arch returns the profile's architecture-specific target, such as sm_103a.
@@ -175,16 +178,22 @@ func Evaluate(f Facts, p Profile) []Check {
 		add("imex domain", "fail", "observed", "domain %s lists no nodes; this node is not in an IMEX domain", d.Status)
 	default:
 		var notReady []string
+		if len(d.Nodes) != p.IMEXNodes {
+			notReady = append(notReady, fmt.Sprintf("profile %s expects %d nodes", p.Name, p.IMEXNodes))
+		}
 		for _, id := range keys(d.Nodes) {
-			if d.Nodes[id] != "READY" {
+			if d.Nodes[id] != imex.NodeReady {
 				notReady = append(notReady, "node "+id+" "+d.Nodes[id])
 			}
 		}
 		notReady = append(notReady, d.Unconnected...)
-		if d.Status != "UP" || notReady != nil {
+		switch {
+		case d.Status != imex.DomainUp || notReady != nil:
 			add("imex domain", "fail", "observed", "domain %s, %d nodes; %s", d.Status, len(d.Nodes), orText(strings.Join(notReady, "; "), "all nodes ready"))
-		} else {
-			add("imex domain", "pass", "observed", "domain UP, %d nodes READY, all connections CONNECTED", len(d.Nodes))
+		case f.Schema < 3:
+			add("imex domain", "warn", "observed", "domain UP, %d nodes READY, every reported connection CONNECTED; schema %d facts do not record missing connections or connections to unlisted nodes", len(d.Nodes), f.Schema)
+		default:
+			add("imex domain", "pass", "observed", "domain UP, %d nodes READY, every node connected to every other", len(d.Nodes))
 		}
 	}
 

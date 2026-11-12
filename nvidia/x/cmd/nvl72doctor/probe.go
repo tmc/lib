@@ -19,6 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudafabric"
 	"github.com/tmc/lib/nvidia/x/imex"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
+	"github.com/tmc/lib/nvidia/x/nvlshm"
 )
 
 // probeNode fills the facts that come from the drivers, the toolkit and the
@@ -233,14 +234,11 @@ func parseIMEX(data []byte) (*IMEXDomain, string) {
 		return nil, err.Error()
 	}
 	d := &IMEXDomain{Status: s.Status, Nodes: map[string]string{}}
-	for _, id := range keys(s.Nodes) {
-		n := s.Nodes[id]
+	for id, n := range s.Nodes {
 		d.Nodes[id] = n.Status
-		for _, to := range keys(n.Connections) {
-			if st := n.Connections[to].Status; st != "CONNECTED" {
-				d.Unconnected = append(d.Unconnected, id+"->"+to+" "+st)
-			}
-		}
+	}
+	for _, l := range nvlshm.IMEXLinkIssues(&s) {
+		d.Unconnected = append(d.Unconnected, l.FromNode+"->"+l.ToNode+" "+l.Status)
 	}
 	return d, ""
 }

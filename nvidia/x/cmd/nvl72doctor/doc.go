@@ -3,8 +3,8 @@
 //
 // Usage:
 //
-//	nvl72doctor [-profile gb300-nvl72] [-json] [-save-facts file] [-nccl=false] [-compile=false]
-//	nvl72doctor -facts file
+//	nvl72doctor [-profile gb300-nvl72] [-imex-nodes n] [-json] [-save-facts file] [-nccl=false] [-compile=false]
+//	nvl72doctor [-imex-nodes n] -facts file
 //
 // It reads, through NVML, the driver and CUDA versions, each GPU's compute
 // capability, NVLink port state, version and remote device type, and the
@@ -12,7 +12,10 @@
 // state, health), and, through the CUDA driver, each device's switch
 // multicast and fabric memory handle support and its logical endpoint
 // capability (package cudafabric). It lists the IMEX channel nodes,
-// parses nvidia-imex-ctl -N -j, and asks a local Fabric Manager, if one
+// parses nvidia-imex-ctl -N -j, requiring the domain to list one node per
+// compute tray (-imex-nodes sets another count, for a domain configured
+// over fewer trays) and every node to be connected to every other, and
+// asks a local Fabric Manager, if one
 // answers, for partitions and NVLink training failures. It then runs an
 // NCCL all-reduce and all-to-all sweep over the local GPUs in a child
 // process, each size checked against a host oracle (package nccltest),
