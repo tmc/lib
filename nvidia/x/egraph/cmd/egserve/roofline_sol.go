@@ -6,18 +6,25 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
-// HardwareRooflineSpec describes the theoretical HBM bandwidth, L2 cache
-// bandwidth, FP32 compute ceiling, and roofline ridge point for a target GPU
-// architecture.
+// HardwareRooflineSpec describes the HBM bandwidth, L2 cache bandwidth, FP32
+// compute ceiling, and roofline ridge point for a target GPU architecture.
+// A zero ceiling is unknown.
 type HardwareRooflineSpec struct {
 	Arch                  string  `json:"arch"`
 	DeviceName            string  `json:"device_name"`
-	PeakHBMBandwidthGBps  float64 `json:"peak_hbm_bandwidth_gbps"`
-	PeakL2BandwidthGBps   float64 `json:"peak_l2_bandwidth_gbps"`
-	PeakFP32GFLOPS        float64 `json:"peak_fp32_gflops"`
-	RidgePointFLOPPerByte float64 `json:"ridge_point_flop_per_byte"`
+	PeakHBMBandwidthGBps  float64 `json:"peak_hbm_bandwidth_gbps,omitempty"`
+	PeakL2BandwidthGBps   float64 `json:"peak_l2_bandwidth_gbps,omitempty"`
+	PeakFP32GFLOPS        float64 `json:"peak_fp32_gflops,omitempty"`
+	RidgePointFLOPPerByte float64 `json:"ridge_point_flop_per_byte,omitempty"`
+
+	// MemoryProvenance and ComputeProvenance are cudaroofline's provenance
+	// for the bandwidth and FP32 figures, when the spec comes from its table.
+	MemoryProvenance  string `json:"memory_provenance,omitempty"`
+	ComputeProvenance string `json:"compute_provenance,omitempty"`
 }
 
 // CandidateRooflinePoint captures the roofline coordinates and Speed-of-Light
@@ -86,20 +93,37 @@ func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
 			PeakFP32GFLOPS:       120000.0,
 		}
 	case "sm_121a", "sm_121":
-		spec = HardwareRooflineSpec{
-			Arch:                 "sm_121a",
-			DeviceName:           "NVIDIA GB10 Grace-Blackwell",
-			PeakHBMBandwidthGBps: 546.0,
-			PeakL2BandwidthGBps:  2400.0,
-			PeakFP32GFLOPS:       31000.0,
+		var err error
+		spec, err = deviceRooflineSpec("sm_121a", "NVIDIA GB10")
+		if err != nil {
+			return HardwareRooflineSpec{}, err
 		}
 	default:
 		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q (have sm_90a, sm_100a, sm_121a, sm_130a)", errUnknownRooflineArch, arch)
 	}
-	if spec.PeakHBMBandwidthGBps > 0 {
+	if spec.PeakHBMBandwidthGBps > 0 && spec.PeakFP32GFLOPS > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
 	}
 	return spec, nil
+}
+
+// deviceRooflineSpec reads arch's spec from cudaroofline's entry for device.
+// A ceiling the entry does not hold, such as GB10's L2 bandwidth, is zero
+// and omitted from the JSON.
+func deviceRooflineSpec(arch, device string) (HardwareRooflineSpec, error) {
+	c, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident)
+	if err != nil {
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w", err)
+	}
+	return HardwareRooflineSpec{
+		Arch:                 arch,
+		DeviceName:           c.Device,
+		PeakHBMBandwidthGBps: c.PeakMemoryGBps,
+		PeakL2BandwidthGBps:  c.L2BandwidthGBps,
+		PeakFP32GFLOPS:       c.PeakTFLOPS * 1000,
+		MemoryProvenance:     string(c.MemoryProvenance),
+		ComputeProvenance:    string(c.ComputeProvenance),
+	}, nil
 }
 
 // BuildRooflineTrajectory computes the physical roofline coordinates, effective

@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 func TestRooflineResolveHardwareSpec(t *testing.T) {
@@ -17,12 +20,14 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 		wantFP32   float64
 	}{
 		{
+			// cudaroofline's GB10 entry: measured 239.6 GB/s, the FP32
+			// datasheet 40 TFLOPS, and no L2 figure.
 			arch:       "sm_121a",
 			wantArch:   "sm_121a",
-			wantDevice: "NVIDIA GB10 Grace-Blackwell",
-			wantHBM:    546.0,
-			wantL2:     2400.0,
-			wantFP32:   31000.0,
+			wantDevice: "NVIDIA GB10",
+			wantHBM:    239.6,
+			wantL2:     0,
+			wantFP32:   40000.0,
 		},
 		{
 			arch:       "sm_100a",
@@ -215,5 +220,32 @@ func TestRooflineHTTPHandlerUnknownArch(t *testing.T) {
 	srv.handleKernelsRoofline(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestRooflineSpecReadsGB10Ceiling checks that sm_121a's spec is
+// cudaroofline's GB10 device entry, with its provenance, and that a
+// ceiling the entry lacks is omitted from the JSON rather than printed.
+func TestRooflineSpecReadsGB10Ceiling(t *testing.T) {
+	c, err := cudaroofline.LookupDeviceCeiling("NVIDIA GB10", cudaroofline.DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := ResolveHardwareRooflineSpec("sm_121a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.PeakHBMBandwidthGBps != c.PeakMemoryGBps || spec.MemoryProvenance != string(c.MemoryProvenance) {
+		t.Errorf("HBM = %v (%s), want cudaroofline's %v (%s)", spec.PeakHBMBandwidthGBps, spec.MemoryProvenance, c.PeakMemoryGBps, c.MemoryProvenance)
+	}
+	if spec.PeakFP32GFLOPS != c.PeakTFLOPS*1000 || spec.ComputeProvenance != string(c.ComputeProvenance) {
+		t.Errorf("FP32 = %v GFLOPS (%s), want %v (%s)", spec.PeakFP32GFLOPS, spec.ComputeProvenance, c.PeakTFLOPS*1000, c.ComputeProvenance)
+	}
+	data, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.L2BandwidthGBps == 0 && strings.Contains(string(data), "peak_l2_bandwidth_gbps") {
+		t.Errorf("JSON %s reports an L2 bandwidth cudaroofline does not have", data)
 	}
 }
