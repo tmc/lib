@@ -24,19 +24,20 @@ import (
 // the CUDA 13.5.0 redistributable header (cuda_cupti 13.5.25, pinned in
 // cuda-headers), not a host install: cupti_pmsampling.h is byte-identical to
 // 130400's.
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500}
-
+//
+// The admitted versions are the table in [cuptiversion].
+//
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
 func supportedVersion(v uint32) bool {
-	_, ok := cuptiversion.AdmittedLayout(v, qualified...)
+	_, ok := cuptiversion.Admitted(v, cuptiversion.PMSampling)
 	return ok
 }
 
 // setConfigStructSize returns the version-specific prefix size for
 // [cupti.PmSamplingSetConfigParams].
 func setConfigStructSize(v uint32) uint {
-	if l, _ := cuptiversion.AdmittedLayout(v, qualified...); l == 24 {
+	if l, _ := cuptiversion.Admitted(v, cuptiversion.PMSampling); l == 24 {
 		// CUDA 12.6 layout ends at triggerMode
 		var p cupti.PmSamplingSetConfigParams
 		return uint(unsafe.Offsetof(p.TriggerMode) + unsafe.Sizeof(p.TriggerMode))
@@ -67,7 +68,7 @@ func CheckVersion() (uint32, error) {
 // the earlier ones end at pHostObject. The measured table is in
 // x/cuptirange/layout.go; the header is shared by both profiler types.
 func hostInitializeStructSize(v uint32) uint {
-	l, ok := cuptiversion.AdmittedLayout(v, qualified...)
+	l, ok := cuptiversion.Admitted(v, cuptiversion.PMSampling)
 	if !ok {
 		return 0
 	}

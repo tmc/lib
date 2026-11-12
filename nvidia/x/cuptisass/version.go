@@ -22,12 +22,13 @@ import (
 // The witness is per version, not per family. Qualifying a new version means
 // measuring its header. Unlisted runtimes are refused, except historical
 // source admission of 130401 with layout 130400.
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500}
-
+//
+// The admitted versions are the table in [cuptiversion].
+//
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
 func supportedVersion(v uint32) bool {
-	_, ok := cuptiversion.AdmittedLayout(v, qualified...)
+	_, ok := cuptiversion.Admitted(v, cuptiversion.SASSMetrics)
 	return ok
 }
 

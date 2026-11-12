@@ -17,13 +17,14 @@ import (
 //
 // 130200 is admitted on a different witness: it is [cupti.ApiVersion], the version
 // the Go types in nvidia/cupti were generated from.
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400}
-
+//
+// The admitted versions are the table in [cuptiversion].
+//
 // supportedVersion reports whether CUPTI version v has a layout: a
 // qualified version, or a later release in the same major, which uses the
-// newest qualified layout at or below it (see [cuptiversion.Layout]).
+// newest qualified layout at or below it (see [cuptiversion.Compatible]).
 func supportedVersion(v uint32) bool {
-	_, ok := cuptiversion.Layout(v, qualified...)
+	_, ok := cuptiversion.Compatible(v, cuptiversion.Checkpoint)
 	return ok
 }
 

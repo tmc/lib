@@ -29,9 +29,9 @@ func TestLayout(t *testing.T) {
 		{140000, 0, false}, // new major
 	}
 	for _, tt := range tests {
-		got, ok := Layout(tt.v, qualified...)
+		got, ok := layout(tt.v, qualified...)
 		if got != tt.want || ok != tt.wantOK {
-			t.Errorf("Layout(%d) = %d, %v; want %d, %v", tt.v, got, ok, tt.want, tt.wantOK)
+			t.Errorf("layout(%d) = %d, %v; want %d, %v", tt.v, got, ok, tt.want, tt.wantOK)
 		}
 	}
 }
@@ -42,37 +42,89 @@ func TestAdmittedLayout(t *testing.T) {
 		if v == 130401 {
 			want = 130400
 		}
-		got, ok := AdmittedLayout(v, qualified...)
+		got, ok := admittedLayout(v, qualified...)
 		if !ok || got != want {
 			t.Fatalf("%d: %d %v", v, got, ok)
 		}
 	}
 	for _, v := range []uint32{0, 20, 25, 27, 29, 999, 120901, 130000, 130002, 130003, 130100, 130201, 130300, 130402, 130500, 139999, 140000} {
-		if got, ok := AdmittedLayout(v, qualified...); ok || got != 0 {
+		if got, ok := admittedLayout(v, qualified...); ok || got != 0 {
 			t.Fatalf("admitted %d", v)
 		}
 	}
-	if _, ok := AdmittedLayout(130401, 130301); ok {
+	if _, ok := admittedLayout(130401, 130301); ok {
 		t.Fatal("alias without target")
 	}
 }
 
-func ExampleAdmittedLayout() {
-	layout, ok := AdmittedLayout(130401, 130400)
+func ExampleAdmitted() {
+	layout, ok := Admitted(130401, PCSampling)
 	fmt.Println(layout, ok)
-	_, ok = AdmittedLayout(130500, 130400)
+	_, ok = Admitted(28, PCSampling)
 	fmt.Println(ok)
+	layout, ok = Compatible(130500, Callback)
+	fmt.Println(layout, ok)
 	// Output:
 	// 130400 true
 	// false
+	// 130400 true
+}
+
+// TestTable checks the table's own invariants: rows are strictly increasing,
+// every row admits something, and collection is admitted only where the
+// query structs of the same header are.
+func TestTable(t *testing.T) {
+	var prev uint32
+	for _, r := range table {
+		if r.version <= prev {
+			t.Errorf("row %d does not follow %d", r.version, prev)
+		}
+		prev = r.version
+		if r.surfaces == 0 {
+			t.Errorf("row %d admits nothing", r.version)
+		}
+		if r.surfaces&PCSampling != 0 && r.surfaces&PCSamplingQuery == 0 {
+			t.Errorf("row %d admits PC-sampling collection without its query structs", r.version)
+		}
+	}
+}
+
+func TestSurfaces(t *testing.T) {
+	for _, tt := range []struct {
+		v                uint32
+		s                Surface
+		admitted, compat uint32
+	}{
+		{130500, PCSamplingQuery, 130500, 130500},
+		{130500, PCSampling, 130500, 130500},
+		{130500, Callback, 0, 130400},
+		{130500, Checkpoint, 0, 130400},
+		{130401, PCSampling, 130400, 130400},
+		{28, PCSampling, 0, 0},
+		{28, PCSamplingQuery, 28, 28},
+		{27, PCSamplingQuery, 0, 26},
+		{27, RangeProfiler, 27, 27},
+		{27, Checkpoint, 0, 26},
+		{130600, PCSampling, 0, 130500},
+		{140000, RangeProfiler, 0, 0},
+		{130400, PCSampling | Callback, 130400, 130400},
+		{130500, PCSampling | Callback, 0, 130400},
+	} {
+		if got, ok := Admitted(tt.v, tt.s); got != tt.admitted || ok != (tt.admitted != 0) {
+			t.Errorf("Admitted(%d, %b) = %d, %v; want %d", tt.v, tt.s, got, ok, tt.admitted)
+		}
+		if got, ok := Compatible(tt.v, tt.s); got != tt.compat || ok != (tt.compat != 0) {
+			t.Errorf("Compatible(%d, %b) = %d, %v; want %d", tt.v, tt.s, got, ok, tt.compat)
+		}
+	}
 }
 
 func TestAdmittedLayoutOrder(t *testing.T) {
 	for _, rows := range [][]uint32{{130400, 24, 130001, 24}, {24, 130001, 24, 130400}} {
-		if got, ok := AdmittedLayout(130401, rows...); !ok || got != 130400 {
+		if got, ok := admittedLayout(130401, rows...); !ok || got != 130400 {
 			t.Fatalf("alias=%d,%v", got, ok)
 		}
-		if got, ok := AdmittedLayout(24, rows...); !ok || got != 24 {
+		if got, ok := admittedLayout(24, rows...); !ok || got != 24 {
 			t.Fatalf("exact=%d,%v", got, ok)
 		}
 	}

@@ -46,7 +46,7 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 // Admission is exact. Runtime 130401 retains historical source admission
 // with layout 130400; this is not fresh physical qualification.
 func layoutVersion(version uint32) (uint32, bool) {
-	return cuptiversion.AdmittedLayout(version, 24, 26, 27, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500)
+	return cuptiversion.Admitted(version, cuptiversion.RangeProfiler)
 }
 
 // qualifiedLayout reports whether version has a layout.
