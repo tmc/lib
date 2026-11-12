@@ -28,7 +28,7 @@
 //     at 1455->1425 MHz, 71.86->71.84 W under SwPowerCap; 20-iter 26.3 ms boost
 //     burst is 104.65-105.85 TFLOPS before the 72 W cap engages), and
 //     242.5 TFLOPS [FP8Tensor] (Unverified, the datasheet's dense figure).
-//   - NVIDIA GB10 (sm_121, 3003 MHz max boost): 239.6 GB/s device memory
+//   - NVIDIA GB10 (sm_121, 3003 MHz nvidia-smi clocks.max.sm): 239.6 GB/s device memory
 //     bandwidth (best of a 32-geometry sweep over 4 GiB float4 reads; single
 //     384x256 geometry uint4 __ldcs 512 MiB median-of-20 is 236.2 GB/s),
 //     162.4 GB/s host-page-table bandwidth, and 88.46 TFLOPS [BF16Tensor]
