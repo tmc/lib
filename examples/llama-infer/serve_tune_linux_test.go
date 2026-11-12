@@ -194,31 +194,38 @@ func TestServeTuneCheckFlagsSplitK(t *testing.T) {
 		if err := step.actFP8.CopyFromHostAsync(serveTuneInputFP8(step.actFP8.Len(), r), step.stream); err != nil {
 			return err
 		}
-		// Ask the heuristic for the candidates the plan excludes.
-		pref, err := cublaslt.NewMatmulPreference()
-		if err != nil {
-			return err
-		}
-		defer pref.Close()
-		ws := uint64(serveWorkspaceBytes)
-		if err := pref.SetAttribute(cublaslt.MatmulPrefMaxWorkspaceBytes, unsafe.Pointer(&ws), uint(unsafe.Sizeof(ws))); err != nil {
-			return err
-		}
-		var results [serveHeuristicCandidates]cublaslt.MatmulHeuristicResult
-		n, err := step.lt.MatmulAlgoGetHeuristic(p.desc, p.w, p.x, p.d, p.d, pref, results[:])
-		if err != nil {
-			return err
-		}
+		// The heuristic need not offer a split-k algorithm for this
+		// shape (on the GB10 it offers three unsplit ones), so split
+		// the default algorithm itself and keep the first split that
+		// MatmulAlgoCheck accepts within the plan's workspace.
 		var cand *cublaslt.MatmulHeuristicResult
-		for i := range results[:n] {
-			c, err := cublasltx.AlgoConfigOf(&results[i].Algo)
-			if err == nil && results[i].State == cublaslt.Success && c.SplitK > 1 && uint64(results[i].WorkspaceSize) <= ws {
-				cand, split = &results[i], c
+		for _, k := range []int32{2, 4, 8} {
+			for _, scheme := range []cublaslt.ReductionScheme{cublaslt.ReductionSchemeInplace, cublaslt.ReductionSchemeComputeType, cublaslt.ReductionSchemeOutputType} {
+				algo := p.candidates[0].Algo
+				if err := cublaslt.MatmulAlgoConfigSetAttribute(&algo, cublaslt.AlgoConfigSplitkNum, unsafe.Pointer(&k), uint(unsafe.Sizeof(k))); err != nil {
+					return err
+				}
+				if err := cublaslt.MatmulAlgoConfigSetAttribute(&algo, cublaslt.AlgoConfigReductionScheme, unsafe.Pointer(&scheme), uint(unsafe.Sizeof(scheme))); err != nil {
+					return err
+				}
+				r, err := step.lt.MatmulAlgoCheck(p.desc, p.w, p.x, p.d, p.d, &algo)
+				if err != nil || r.State != cublaslt.Success || r.WorkspaceSize > serveWorkspaceBytes {
+					continue
+				}
+				r.Algo = algo
+				c, err := cublasltx.AlgoConfigOf(&r.Algo)
+				if err != nil || c.SplitK != k {
+					continue
+				}
+				cand, split = &r, c
+				break
+			}
+			if cand != nil {
 				break
 			}
 		}
 		if cand == nil {
-			return errors.New("the heuristic offers no split-k candidate to test with")
+			return errors.New("no split-k form of the default algorithm passes MatmulAlgoCheck")
 		}
 		if ref, err = run(p.candidates[0]); err != nil {
 			return err
