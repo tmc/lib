@@ -1,6 +1,7 @@
 package nvl72
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -133,6 +134,29 @@ func ExpertHomeRank(e, numExperts, numRanks int) int {
 	return e * numRanks / numExperts
 }
 
+// ErrNonFiniteRouterInput reports a NaN or infinite logit or bias. The
+// router's ordering is undefined on NaN, so [ComputeRoutingPlan] and
+// [SinkhornBalance] reject non-finite input; the kernel [FusedMoERouter]
+// emits does not check it.
+var ErrNonFiniteRouterInput = errors.New("non-finite router input")
+
+// checkFinite reports the first non-finite value of logits and biases.
+func checkFinite(logits [][]float32, biases []float32) error {
+	for t, row := range logits {
+		for e, v := range row {
+			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+				return fmt.Errorf("moe router: logits[%d][%d] is %v: %w", t, e, v, ErrNonFiniteRouterInput)
+			}
+		}
+	}
+	for e, v := range biases {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return fmt.Errorf("moe router: biases[%d] is %v: %w", e, v, ErrNonFiniteRouterInput)
+		}
+	}
+	return nil
+}
+
 // ComputeRoutingPlan routes logits ([tokens][NumExperts]) with biases
 // ([NumExperts], used only for selection), computes one bias update, packs
 // the expert-sorted gather quads, and mirrors hot experts into shadow slots
@@ -141,6 +165,11 @@ func ExpertHomeRank(e, numExperts, numRanks int) int {
 // The float32 arithmetic follows the operation order of the kernel that
 // [FusedMoERouter] emits, including the warp butterfly order of every
 // cross-lane sum, so selections agree with it exactly.
+//
+// Ties go to the lower index: of two experts with equal selection
+// scores the lower-numbered one is selected first, and of two groups
+// with equal group scores the lower-numbered group. Non-finite logits or
+// biases are rejected with [ErrNonFiniteRouterInput].
 func ComputeRoutingPlan(cfg MoERouterConfig, logits [][]float32, biases []float32, numRanks int) (RoutingPlan, error) {
 	cfg, err := cfg.norm()
 	if err != nil {
@@ -164,6 +193,9 @@ func ComputeRoutingPlan(cfg MoERouterConfig, logits [][]float32, biases []float3
 	}
 	if numRanks < 1 || numRanks > E {
 		return RoutingPlan{}, fmt.Errorf("moe router: numRanks %d must be in 1..%d", numRanks, E)
+	}
+	if err := checkFinite(logits, biases); err != nil {
+		return RoutingPlan{}, err
 	}
 
 	sel, weightBase := routerScores(cfg, logits, biases)
@@ -283,6 +315,9 @@ func SinkhornBalance(cfg MoERouterConfig, logits [][]float32) ([][]float32, erro
 		if len(row) != cfg.NumExperts {
 			return nil, fmt.Errorf("moe router: logits[%d] has %d experts, want %d", t, len(row), cfg.NumExperts)
 		}
+	}
+	if err := checkFinite(logits, nil); err != nil {
+		return nil, err
 	}
 	sel, _ := routerScores(cfg, logits, make([]float32, cfg.NumExperts))
 	return sel, nil

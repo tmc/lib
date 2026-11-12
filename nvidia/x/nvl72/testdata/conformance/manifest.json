@@ -1,0 +1,12 @@
+{
+  "format": "nvl72-moe-router-conformance",
+  "version": 1,
+  "files": [
+    {
+      "name": "moe_route.json",
+      "op": "moe_route",
+      "cases": 12,
+      "sha256": "622c90cc316c0f3a5255062051e249001b9ee83f24d4966edd326343acc820d8"
+    }
+  ]
+}
