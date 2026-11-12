@@ -1233,7 +1233,7 @@ __global__ void stage_pair(const float* in, float* mid, float* out, unsigned lon
 
 // TestReadyWaitProgress checks that eg_emu_ready_wait fails when no thread
 // of the launch can advance the counter, and waits as long as one can, however
-// slowly it runs.
+// slowly it runs, on the default engine and on the fiber engine.
 func TestReadyWaitProgress(t *testing.T) {
 	const src = `
 __global__ void k(unsigned long long* ready, int* out, int mode) {
@@ -1264,37 +1264,40 @@ __global__ void k(unsigned long long* ready, int* out, int mode) {
 		{"later block", "eg_emu_launch(dim3(4), dim3(64), 0, k, ready, out, 0)", "count=0) did not reach"},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			// With the backstop at 10 minutes, a failure within the test's
-			// deadline comes from deadlock detection.
-			ctx := testdeadline.Context(t)
-			res, err := Run(ctx, t.TempDir(), Program{
-				Source: src,
-				Launch: `setenv("EG_EMU_WAIT_TIMEOUT_MS", "600000", 1);
+		for _, sched := range []Schedule{{}, {Fibers: true}} {
+			t.Run(tt.name+"/"+sched.String(), func(t *testing.T) {
+				// With the backstop at 10 minutes, a failure within the test's
+				// deadline comes from deadlock detection.
+				ctx := testdeadline.Context(t)
+				res, err := Run(ctx, t.TempDir(), Program{
+					Source:   src,
+					Schedule: sched,
+					Launch: `setenv("EG_EMU_WAIT_TIMEOUT_MS", "600000", 1);
     ` + tt.launch,
-				Buffers: []Buffer{
-					{"ready", "unsigned long long", zeros(16)},
-					{"out", "int", zeros(64 * 4)},
-				},
-			})
-			if errors.Is(err, ErrNoCompiler) {
-				t.Skip(err)
-			}
-			if tt.want == "" {
-				if err != nil {
-					t.Fatal(testdeadline.Err(ctx, err))
+					Buffers: []Buffer{
+						{"ready", "unsigned long long", zeros(16)},
+						{"out", "int", zeros(64 * 4)},
+					},
+				})
+				if errors.Is(err, ErrNoCompiler) {
+					t.Skip(err)
 				}
-				for i, v := range u32s(res["out"]) {
-					if v != 1 {
-						t.Fatalf("out[%d] = %d, want 1", i, v)
+				if tt.want == "" {
+					if err != nil {
+						t.Fatal(testdeadline.Err(ctx, err))
 					}
+					for i, v := range u32s(res["out"]) {
+						if v != 1 {
+							t.Fatalf("out[%d] = %d, want 1", i, v)
+						}
+					}
+					return
 				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("err = %v, want %q", testdeadline.Err(ctx, err), tt.want)
-			}
-		})
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("err = %v, want %q", testdeadline.Err(ctx, err), tt.want)
+				}
+			})
+		}
 	}
 }
 

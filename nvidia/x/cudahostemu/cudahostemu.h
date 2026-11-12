@@ -205,7 +205,10 @@ struct eg_emu_warp {
     bool fiber_mode = false;
     int cur_fiber = -1;
     int local_stalled = 0;
-    int local_sync_arrived = 0;
+    // Lanes that have arrived at __syncthreads but are not yet in the
+    // block's count, which the warp's last runnable lane adds them to.
+    // eg_emu_stuck reads it from other host threads.
+    std::atomic<int> local_sync_arrived{0};
     uint32_t runnable_mask = 0;
     uint32_t sync_mask = 0;
     uint32_t mbar_mask = 0;
@@ -754,8 +757,9 @@ inline bool eg_emu_stuck() {
     for (eg_emu_block* b : blocks) {
         if (b->live_threads == 0) continue;
         if (b->delaying > 0 || b->cluster_stalled.load() > 0) return false;
-        if (b->waiting_named + b->waiting_sync + b->waiting_mbar + b->warp_stalled.load() + (int)b->spins.size() < b->live_threads)
-            return false;
+        int waiting = b->waiting_named + b->waiting_sync + b->waiting_mbar + b->warp_stalled.load() + (int)b->spins.size();
+        for (auto& w : b->warps) waiting += w->local_sync_arrived.load();
+        if (waiting < b->live_threads) return false;
         for (auto& [_, done] : b->spins) spins.push_back(done);
     }
     locks.clear();
