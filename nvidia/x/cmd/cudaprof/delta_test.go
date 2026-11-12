@@ -1410,7 +1410,7 @@ func TestDeltaOTLPIncludesNCUJoinedAttributes(t *testing.T) {
 	}
 	countersCSV := strings.Join([]string{
 		"ID,Kernel Name,Grid Size,Block Size,gpu__time_duration.sum,dram__bytes_read.sum,dram__bytes_write.sum,lts__t_sector_hit_rate.pct,sm__throughput.avg.pct_of_peak_sustained_elapsed,dram__throughput.avg.pct_of_peak_sustained_elapsed,sm__warps_active.avg.pct_of_peak_sustained_active,launch__registers_per_thread",
-		",,,usecond,Mbyte,Mbyte,%,%,%,%,register/thread",
+		",,,,usecond,Mbyte,Mbyte,%,%,%,%,register/thread",
 		"0,ServeAttention,\"(8, 1, 1)\",\"(256, 1, 1)\",20.0,1.2,0.2,34.5,18.2,29.8,42.5,56",
 	}, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(ncuDir, "ours-c1-counters.csv"), []byte(countersCSV), 0644); err != nil {
@@ -1463,6 +1463,28 @@ func TestDeltaOTLPIncludesNCUJoinedAttributes(t *testing.T) {
 			continue
 		}
 		foundAttnSpan = true
+		// 1.2 + 0.2 MB in 20 us is 70 GB/s, 26.76% of the L4's 261.6 GB/s
+		// (the synthetic capture's device); the rest are the CSV's values.
+		for key, want := range map[string]float64{
+			"achieved_gbps":          70,
+			"pct_mem_ceiling":        26.76,
+			"dram_throughput_pct":    29.8,
+			"sm_throughput_pct":      18.2,
+			"l2_hit_rate_pct":        34.5,
+			"achieved_occupancy_pct": 42.5,
+			"registers_per_thread":   56,
+		} {
+			if got, ok := sp.Attrs[key].(float64); !ok || got != want {
+				t.Errorf("ServeAttention %s = %v, want %v", key, sp.Attrs[key], want)
+			}
+		}
+		if got := sp.Attrs["bound"]; got != "memory_bound" {
+			t.Errorf("ServeAttention bound = %v, want memory_bound", got)
+		}
+		// Stall reasons: long_sb 0+42, short_sb 0+6 of 48 stall samples.
+		if got, want := fmt.Sprint(sp.Attrs["stall_shares_pct"]), "map[long_scoreboard:87.5 short_scoreboard:12.5]"; got != want {
+			t.Errorf("ServeAttention stall_shares_pct = %s, want %s", got, want)
+		}
 		for _, reqKey := range []string{"achieved_gbps", "pct_mem_ceiling", "bound", "sass_hot", "dram_throughput_pct", "sm_throughput_pct", "stall_shares_pct"} {
 			if _, ok := sp.Attrs[reqKey]; !ok {
 				t.Errorf("ServeAttention span missing NCUJoined attribute %q in %+v", reqKey, sp.Attrs)
