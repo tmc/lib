@@ -328,7 +328,7 @@ func exampleSmallUnits() []unit {
 			kernels: []kernel{
 				{entry: "ApplyRoPEDevicePos", block: 64, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 				{entry: "StoreKVCacheDevicePos", block: 128, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
-				{entry: "CausalFlashAttentionDecodeDevicePos", block: 1, smem: exWindowSmem, declared: exWindowSmem, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
+				{entry: "CausalFlashAttentionDecodeDevicePos", block: 1, smem: exLlamaPackage.request("cudagraph_cuda.go", "decodeGraph.captureBody", "g.attnFn.fn", "attnShared", exWindowSmem), declared: exWindowSmem, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 			},
 			// cosf and sinf (cudagraph_cuda.go:50-51): the SASS stores
 			// the Payne-Hanek table to [R1] and reads it back at a

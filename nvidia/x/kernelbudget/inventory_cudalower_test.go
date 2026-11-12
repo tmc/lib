@@ -16,9 +16,12 @@ import (
 // configurations the tree's shipping code builds. Each source is what the
 // emitter returns: [cudalower.Plan.Source] and the emitters' Source
 // methods are Prelude, the kernels and their host launchers, as a
-// load_inline or nvcc caller compiles them. The launchers' dynamic shared
-// memory is read from the emitted launcher text (constexpr int smem = N);
-// what each kernel declares comes from the emitter's own size method.
+// load_inline or nvcc caller compiles them. What each kernel declares
+// comes from the emitter's own size method. The request is the launcher's:
+// for kernels that Go code launches, such as llama-infer's, it is read from
+// that Go code (launch_test.go); only where the emitted C++ launcher is
+// itself what ships is it read from the launcher text (constexpr int smem
+// = N), and the unit says why.
 
 // llama1B are the dimensions of Llama 3.2 1B, which llama-infer's e-graph
 // decoder runs (examples/nvidia/llama-infer/egraph_plan.go
@@ -195,25 +198,47 @@ type emitted struct {
 	declared map[string]int // dynamic shared memory each kernel declares
 	block    map[string]int // threads per block, where launch bounds do not say
 	launcher string         // where the tree launches them
+
+	// request is the dynamic shared memory the Go code that launches
+	// the kernels requests, by kernel name, read from that code. Where
+	// no Go code launches them, request is nil and cpp says why: the
+	// emitted C++ launchers ship, and their constexpr smem is the
+	// request.
+	request map[string]int
+	cpp     string
 }
 
 // emitUnit returns a unit compiling the source emit returns, with a kernel
 // row for each entry function ptxas reports (entries, mangled), whose
-// block is the kernel's launch bounds, smem what its emitted launcher
-// requests, and declared what the emitter's size method says. An emit
-// error becomes the unit's source error.
+// block is the kernel's launch bounds, smem what its launcher requests
+// (emitted.request, or the emitted C++ launcher's where that ships), and
+// declared what the emitter's size method says. An emit error becomes the
+// unit's source error.
 func emitUnit(name string, archs, flags []string, emit func() (emitted, error), entries ...string) unit {
-	e, err := emit()
-	if err != nil {
+	fail := func(err error) unit {
 		return unit{name: name, archs: archs, flags: flags, source: func() (string, error) { return "", fmt.Errorf("%s: %w", name, err) }}
 	}
-	smem, bounds := launcherSmem(e.src), launchBounds(e.src)
+	e, err := emit()
+	if err != nil {
+		return fail(err)
+	}
+	smem, bounds := e.request, launchBounds(e.src)
+	switch {
+	case smem != nil:
+	case e.cpp != "":
+		smem = launcherSmem(e.src)
+	default:
+		return fail(fmt.Errorf("no request: read it from the Go launch site, or say why the emitted C++ launcher ships"))
+	}
 	u := unit{name: name, archs: archs, flags: flags, source: text(e.src)}
 	for _, entry := range entries {
 		base := baseName(entry)
 		block, ok := e.block[base]
 		if !ok {
 			block = bounds[base]
+		}
+		if _, ok := smem[base]; !ok && e.request != nil {
+			return fail(fmt.Errorf("%s: no request from its Go launch site", base))
 		}
 		u.kernels = append(u.kernels, kernel{
 			entry:    entry,
@@ -226,19 +251,54 @@ func emitUnit(name string, archs, flags []string, emit func() (emitted, error), 
 	return u
 }
 
-// planEmit returns an emit of the plan build returns, through
-// [cudalower.Plan.Source].
-func planEmit(launcher string, build func() (*cudalower.Plan, error)) func() (emitted, error) {
+// bindEmit returns an emit of the plan build returns, with the source src
+// gives for it, whose kernels llama-infer launches through
+// egraphDecoder.bind: the request is bind's (bindRequest).
+func bindEmit(build func() (*cudalower.Plan, error), src func(*cudalower.Plan) (string, error)) func() (emitted, error) {
 	return func() (emitted, error) {
 		p, err := build()
 		if err != nil {
 			return emitted{}, err
 		}
-		src, err := p.Source()
+		s, err := src(p)
 		if err != nil {
 			return emitted{}, err
 		}
-		return emitted{src: src, declared: declaredOf(p), launcher: launcher}, nil
+		kinds, err := egraphBindSmem()
+		if err != nil {
+			return emitted{}, err
+		}
+		req, err := bindRequest(p, kinds)
+		if err != nil {
+			return emitted{}, err
+		}
+		return emitted{src: s, declared: declaredOf(p), launcher: llamaInferBindLauncher, request: req}, nil
+	}
+}
+
+// planSource is [cudalower.Plan.Source].
+func planSource(p *cudalower.Plan) (string, error) { return p.Source() }
+
+// goLaunched returns emit with the request req returns, read from the Go
+// code that launches its kernels.
+func goLaunched(emit func() (emitted, error), req func() (map[string]int, error)) func() (emitted, error) {
+	return func() (emitted, error) {
+		e, err := emit()
+		if err != nil {
+			return e, err
+		}
+		e.request, err = req()
+		return e, err
+	}
+}
+
+// cppLaunched returns emit with its request taken from the emitted C++
+// launchers, which ship, for the reason why.
+func cppLaunched(why string, emit func() (emitted, error)) func() (emitted, error) {
+	return func() (emitted, error) {
+		e, err := emit()
+		e.cpp = why
+		return e, err
 	}
 }
 
@@ -292,9 +352,16 @@ func layerEmit(cfg model.ArchConfig, batchM int, device string) func() (emitted,
 				declared[a.Name] = attnDynamic(*a)
 			}
 		}
-		return emitted{src: src, declared: declared, launcher: "nvidia/x/egraph/model/layer_compile.go CompileLayer"}, nil
+		return emitted{src: src, declared: declared, launcher: "nvidia/x/egraph/model/layer_compile.go CompileLayer", cpp: layerCPP}, nil
 	}
 }
+
+// layerCPP is why a model.CompileLayer unit's request is its emitted C++
+// launchers': no Go code launches a CompiledLayer's kernels. Its
+// CUDASource, kernels and launchers, is what egcompile writes out
+// (cmd/egcompile), and RunCompiledDenseLayer runs the plan on the host
+// emulator, not a device.
+const layerCPP = "no Go launch site: CompiledLayer.CUDASource, with its C++ launchers, is what egcompile writes; RunCompiledDenseLayer emulates on the host"
 
 // attnDynamic is the dynamic shared memory a WGMMA PagedAttention
 // declares: SharedBytes counts the static red_m and red_l (4 bytes each
@@ -302,6 +369,9 @@ func layerEmit(cfg model.ArchConfig, batchM int, device string) func() (emitted,
 func attnDynamic(a cudalower.PagedAttention) int {
 	return a.SharedBytes() - (8*64 + 4)
 }
+
+// llamaInferBindLauncher is where llama-infer launches its plans' kernels.
+var llamaInferBindLauncher = llamaInferLaunch("egraph_gpu.go", llamaInferBind)
 
 // llamaDecodeMega returns the megakernel llama-infer's -mega builds of the
 // Llama 3.2 1B decode post plan (egraph_gpu.go newEgraphDecoder:
@@ -435,7 +505,8 @@ func attnFP8H200() func() (emitted, error) {
 				declared[a.Name] = attnDynamic(*a)
 			}
 		}
-		return emitted{src: src, declared: declared, launcher: "nvidia/x/egraph/cudalower/attention.go PagedAttention.Launcher"}, nil
+		return emitted{src: src, declared: declared, launcher: "nvidia/x/egraph/cudalower/attention.go PagedAttention.Launcher",
+			cpp: "no Go launch site: no Go code launches a PagedAttention; Plan.Source's C++ launcher, PagedAttention.Launcher, is the only launch"}, nil
 	}
 }
 
@@ -445,7 +516,6 @@ func cudalowerUnits() []unit {
 	// without tcgen05 are the same text on sm_90a and sm_121a; on sm_100a
 	// CompileFor lowers their GEMMs to UMMAGEMM instead.
 	noTCGen05 := []string{sm90a, sm121a}
-	const bind = "examples/nvidia/llama-infer/egraph_gpu.go egraphDecoder.bind"
 	sdpa := cudalower.SM120PagedAttention{ // llamaegraph.Attention on GB10: 48 SMs, AttnSplits(48, 8) = 6
 		Name: "llama_sdpa", NumQHeads: 32, NumKVHeads: 8, HeadDim: 64, PageSize: 16, MaxPages: 2048 / 16, SeqLen: 2048,
 		Target: "sm_121a", KVFormat: cudalower.WeightBF16, Splits: 6, Q: cudalower.BF16,
@@ -458,6 +528,17 @@ func cudalowerUnits() []unit {
 	}
 	_, flashBlock := flash.Grid(1)
 	mega, megaErr := llamaDecodeMega()
+	megaRequest := func() (map[string]int, error) {
+		if megaErr != nil {
+			return nil, megaErr
+		}
+		kinds, err := egraphBindSmem()
+		if err != nil {
+			return nil, err
+		}
+		n, err := bindMegaRequest(mega, kinds)
+		return map[string]int{mega.Name: n}, err
+	}
 	qwenMoE := model.ArchConfig{ // Qwen3-30B-A3B, NVFP4 weights
 		HiddenSize: 2048, IntermediateSize: 6144, MoEIntermediateSize: 768, NumHiddenLayers: 48,
 		NumAttentionHeads: 32, NumKeyValueHeads: 4, HeadDim: 128, NumExperts: 128, NumLocalExperts: 32, NumExpertsPerTok: 8,
@@ -469,9 +550,9 @@ func cudalowerUnits() []unit {
 	}
 	return []unit{
 		emitUnit("cudalower/llama1b-post-m1", noTCGen05, cxx20,
-			planEmit(bind, func() (*cudalower.Plan, error) {
+			bindEmit(func() (*cudalower.Plan, error) {
 				return llamaPost(llama1B, "llama", 1, cudalower.F32, "sm_121a")
-			}),
+			}, planSource),
 			"_Z24llama_post_llama_post_t1ILi1EEvPKtS1_PKfPfS3_PtPi",
 			"_Z24llama_post_llama_post_t2ILi1EEvPKtS1_Pt",
 			"_Z24llama_post_llama_post_t4ILi1EEvPKfPKtS1_PfS1_PtPi",
@@ -479,17 +560,16 @@ func cudalowerUnits() []unit {
 		// egraph_narrow.go planNarrow: prefill's narrow chunks of 32 rows run
 		// SkinnyMMA GEMMs split along K over GB10's 48 SMs. A split-K
 		// plan has no Plan.Source; llama-infer emits its kernels one by one.
-		except(emitUnit("cudalower/llama1b-narrow-post-mma", noTCGen05, cxx20, func() (emitted, error) {
+		except(emitUnit("cudalower/llama1b-narrow-post-mma", noTCGen05, cxx20, bindEmit(func() (*cudalower.Plan, error) {
 			p, err := llamaPost(llama1B, "llama_pfn", 32, cudalower.BF16, "")
 			if err != nil {
-				return emitted{}, err
+				return nil, err
 			}
 			if err := p.UseSkinnyMMA(48); err != nil {
-				return emitted{}, err
+				return nil, err
 			}
-			src, err := kernelsSource(p)
-			return emitted{src: src, declared: declaredOf(p), launcher: bind}, err
-		},
+			return p, nil
+		}, kernelsSource),
 			"_Z33llama_pfn_post_llama_pfn_post_outiPKfS0_Pt",
 			"_Z32llama_pfn_post_llama_pfn_post_t1iPKtS0_PKfPfS3_",
 			"_Z32llama_pfn_post_llama_pfn_post_t2iPKfPt",
@@ -500,7 +580,7 @@ func cudalowerUnits() []unit {
 			"sm_90a _Z32llama_pfn_post_llama_pfn_post_t2iPKfPt": {frame: 8, stores: 8, loads: 8, why: "spills on sm_90a only; known, not fixed in this lane"},
 		}),
 		emitUnit("cudalower/llama1b-prefill-post", []string{sm121a}, cxx20,
-			planEmit(bind, func() (*cudalower.Plan, error) { return llamaPrefillPost(llama1B, 2048) }),
+			bindEmit(func() (*cudalower.Plan, error) { return llamaPrefillPost(llama1B, 2048) }, planSource),
 			"_Z31llama_pf_post_llama_pf_post_outiPKfS0_Pt",
 			"_Z30llama_pf_post_llama_pf_post_t1iPKtS0_PKfPf",
 			"_Z30llama_pf_post_llama_pf_post_t2iPKfPt",
@@ -509,9 +589,9 @@ func cudalowerUnits() []unit {
 			"_Z30llama_pf_post_llama_pf_post_t5iPKtS0_PKfPf",
 		),
 		emitUnit("cudalower/llama1b-post-m1-sm100a", []string{sm100a}, cxx20,
-			planEmit(bind, func() (*cudalower.Plan, error) {
+			bindEmit(func() (*cudalower.Plan, error) {
 				return llamaPost(llama1B, "llama", 1, cudalower.F32, "sm_100a")
-			}),
+			}, planSource),
 			"_Z25llama_post_llama_post_outiPKfS0_Pt",
 			"_Z24llama_post_llama_post_t1i14CUtensorMap_stS_PKfPf",
 			"_Z24llama_post_llama_post_t2iPKfPt",
@@ -521,33 +601,55 @@ func cudalowerUnits() []unit {
 			"_Z24llama_post_llama_post_t6iPKfPt",
 		),
 		emitUnit("cudalower/llama1b-rope", noTCGen05, cxx20,
-			srcEmit("examples/nvidia/llama-infer/egraph_gpu.go egraphDecoder.attnLaunches", rope.Source, nil, nil),
+			goLaunched(srcEmit(llamaInferLaunch("egraph_gpu.go", "egraphDecoder.bindDecode")+", "+llamaInferLaunch("egraph_prefill.go", "egraphDecoder.bindPrefill"), rope.Source, nil, nil),
+				func() (map[string]int, error) {
+					n, err := egraphLiteralRequests("ropeFn", "egraph_gpu.go egraphDecoder.bindDecode")
+					if err != nil {
+						return nil, err
+					}
+					if _, err := egraphLiteralRequests("eg.fns[pl.rope.Name]", "egraph_prefill.go egraphDecoder.bindPrefill"); err != nil {
+						return nil, err
+					}
+					return map[string]int{rope.Name: n}, nil
+				}),
 			"_Z13llama_rope_kvPKtPKfPKiS4_S4_S4_S4_PtS5_S5_",
 		),
 		emitUnit("cudalower/llama1b-sdpa-gb10", []string{sm121a}, cxx20,
-			srcEmit("examples/nvidia/llama-infer/egraph_gpu.go egraphDecoder.attnLaunches", sdpa.Source, nil,
+			goLaunched(srcEmit(llamaInferLaunch("egraph_gpu.go", "egraphDecoder.bindDecode"), sdpa.Source, nil,
 				map[string]int{sdpa.Name: sdpa.Block()[0], sdpa.Name + "_combine": 128}),
+				func() (map[string]int, error) {
+					n, err := egraphLiteralRequests("sdpaFn", "egraph_gpu.go egraphDecoder.bindDecode")
+					if err != nil {
+						return nil, err
+					}
+					c, err := egraphLiteralRequests(`eg.fns[plans.sdpa.Name+"_combine"]`, "egraph_gpu.go egraphDecoder.bindDecode")
+					return map[string]int{sdpa.Name: n, sdpa.Name + "_combine": c}, err
+				}),
 			"_Z18llama_sdpa_combinePKfPf",
 			"_Z10llama_sdpaPKtPKhS2_S2_S2_PKiPfi",
 		),
 		emitUnit("cudalower/llama1b-prefill-flash", noTCGen05, cxx20,
-			srcEmit("examples/nvidia/llama-infer/egraph_prefill.go", prelude(flash.CUDA), nil, map[string]int{flash.Name: flashBlock[0] * flashBlock[1] * flashBlock[2]}),
+			goLaunched(srcEmit(llamaInferLaunch("egraph_prefill.go", "egraphDecoder.bindPrefill"), prelude(flash.CUDA), nil, map[string]int{flash.Name: flashBlock[0] * flashBlock[1] * flashBlock[2]}),
+				func() (map[string]int, error) {
+					n, err := egraphLiteralRequests("eg.fns[pl.flash.Name]", "egraph_prefill.go egraphDecoder.bindPrefill")
+					return map[string]int{flash.Name: n}, err
+				}),
 			"_Z14llama_pf_flashPKtS0_S0_PKiiiPt",
 		),
 		emitUnit("cudalower/llama1b-mega", noTCGen05, cxx20,
-			srcEmit(bind, func() (string, error) {
+			goLaunched(srcEmit(llamaInferBindLauncher, func() (string, error) {
 				if megaErr != nil {
 					return "", megaErr
 				}
 				return mega.Source()
-			}, map[string]int{mega.Name: mega.SharedBytes()}, nil),
+			}, map[string]int{mega.Name: mega.SharedBytes()}, nil), megaRequest),
 			"_Z15llama_post_megaPKfPKtS0_S0_S2_S2_S0_PfPtS4_S3_PiS5_S4_Pyj",
 		),
 		// With -egraph-iket, egraphDecoder.source emits the megakernel's
 		// TracedCUDA; Prelude and TracedLauncher make it a unit, as
 		// Megakernel.Source does for CUDA.
 		emitUnit("cudalower/llama1b-mega-traced", noTCGen05, cxx20,
-			srcEmit(bind, func() (string, error) {
+			goLaunched(srcEmit(llamaInferBindLauncher, func() (string, error) {
 				if megaErr != nil {
 					return "", megaErr
 				}
@@ -557,11 +659,21 @@ func cudalowerUnits() []unit {
 				}
 				l, err := mega.TracedLauncher()
 				return cudalower.Prelude + "\n" + src + "\n" + l, err
-			}, map[string]int{mega.Name: mega.SharedBytes()}, nil),
+			}, map[string]int{mega.Name: mega.SharedBytes()}, nil), megaRequest),
 			"_Z15llama_post_megaPKfPKtS0_S0_S2_S2_S0_PfPtS4_S3_PiS5_S4_PyjPh",
 		),
 		emitUnit("cudalower/llama1b-iket-pdl", noTCGen05, cxx20,
-			srcEmit(bind, llamaIKETSource(true), nil, nil),
+			goLaunched(srcEmit(llamaInferBindLauncher, llamaIKETSource(true), nil, nil), func() (map[string]int, error) {
+				p, err := llamaPost(llama1B, "llama", 1, cudalower.F32, "sm_121a")
+				if err != nil {
+					return nil, err
+				}
+				kinds, err := egraphBindSmem()
+				if err != nil {
+					return nil, err
+				}
+				return bindRequest(p, kinds)
+			}),
 			"_Z24llama_post_llama_post_t1ILi1EEvPKtS1_PKfPfS3_PtPi",
 			"_Z24llama_post_llama_post_t2ILi1EEvPKtS1_Pt",
 			"_Z24llama_post_llama_post_t4ILi1EEvPKfPKtS1_PfS1_PtPi",
@@ -569,7 +681,7 @@ func cudalowerUnits() []unit {
 		// The decode post plan as llamaegraph Compile lowers it, with
 		// FuseTails, through EmitPDL.
 		emitUnit("cudalower/llama1b-pdl-plan-fused", []string{sm90a}, cxx20,
-			srcEmit("nvidia/x/egraph/qualify/hopper_gate.go", func() (string, error) {
+			cppLaunched("no Go launch site: as for llama1b-pdl-plan, qualify.QualifyPlan emits the PDL source to check that it emits; no code in the tree launches it", srcEmit("nvidia/x/egraph/qualify/hopper_gate.go", func() (string, error) {
 				p, err := llamaPost(llama1B, "llama", 1, cudalower.F32, "sm_90a")
 				if err != nil {
 					return "", err
@@ -579,13 +691,13 @@ func cudalowerUnits() []unit {
 					return "", err
 				}
 				return s.CUDA()
-			}, nil, nil),
+			}, nil, nil)),
 			"_Z28llama_post_llama_post_t4_pdlPKfPKtS0_PfS0_PtPi",
 			"_Z28llama_post_llama_post_t2_pdlPKtS0_Pt",
 			"_Z28llama_post_llama_post_t1_pdlPKtS0_PKfPfS2_PtPi",
 		),
 		emitUnit("cudalower/llama1b-pdl-plan", []string{sm90a}, cxx20,
-			srcEmit("nvidia/x/egraph/qualify/hopper_gate.go", func() (string, error) {
+			cppLaunched("no Go launch site: qualify.QualifyPlan emits the PDL source to check that it emits; no code in the tree launches it", srcEmit("nvidia/x/egraph/qualify/hopper_gate.go QualifyPlan", func() (string, error) {
 				p, err := llamaPostUnfused(llama1B, "llama", 1, "sm_90a")
 				if err != nil {
 					return "", err
@@ -595,7 +707,7 @@ func cudalowerUnits() []unit {
 					return "", err
 				}
 				return s.CUDA()
-			}, nil, nil),
+			}, nil, nil)),
 			"_Z29llama_post_llama_post_out_pdlPKfS0_Pt",
 			"_Z28llama_post_llama_post_t1_pdlPKtS0_PKfPf",
 			"_Z28llama_post_llama_post_t2_pdlPKtS0_Pt",

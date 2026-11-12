@@ -211,6 +211,13 @@ func (p *goPackage) int(name string) int {
 	panic(fmt.Sprintf("no integer constant %s in %s", name, p.dir))
 }
 
+// ds4Request is the dynamic shared memory the launches of kernel in
+// function fn, in file of ds4, request: value if the request is the text
+// want (goPackage.request).
+func ds4Request(file, fn, kernel, want string, value int) int {
+	return ds4Package.request(file, fn, kernel, want, value)
+}
+
 // ds4PlainArchs are the targets of the math and Q8_0 quantizer modules.
 // loadMathKernels and loadQ80Quantizer pass --gpu-architecture=sm_%d%d
 // (cuda_runtime_linux.go:109, cuda_q80_linux.go:290) for the device's
@@ -242,7 +249,7 @@ func ds4ProbeKernels() []kernel {
 		{entry: "ds4_raw_attention_prepare", block: 512, launcher: rt("cudaFoundation.encodeRawAttention")},
 		// The launcher requests 4 bytes per raw-cache row, and the raw
 		// cache holds min(context, cudaRawCap) rows (cuda_session_linux.go:423).
-		{entry: "ds4_raw_attention_eval", block: 512, smem: 4 * c("cudaRawCap"), declared: 4 * c("cudaRawCap"), launcher: rt("cudaFoundation.encodeRawAttention")},
+		{entry: "ds4_raw_attention_eval", block: 512, smem: ds4Request("cuda_runtime_linux.go", "cudaFoundation.encodeRawAttention", "r.rawAttentionEvalFn", "shmem", 4*c("cudaRawCap")), declared: 4 * c("cudaRawCap"), launcher: rt("cudaFoundation.encodeRawAttention")},
 		{entry: "ds4_router_hash", block: 256, launcher: rt("cudaFoundation.encodeRouterHash")},
 		{entry: "ds4_router_biased", block: 256, launcher: rt("cudaFoundation.encodeRouterBiased")},
 		{entry: "ds4_router_hash_batch", block: 1, launcher: rt("cudaFoundation.encodeRouterHashBatch")},
@@ -287,6 +294,9 @@ func ds4MathKernels() []kernel {
 	d2r := at("cuda_moe_d2r_linux.go")
 	hmma := at("cuda_attention_hmma_linux.go")
 	dense := at("cuda_dense_d2r_linux.go")
+	// Each request is read from its launch (ds4Request).
+	req := ds4Request
+	const cmpFile, denseFile = "cuda_compressed_linux.go", "cuda_dense_d2r_linux.go"
 
 	// The score tile is DS4_SCORE_TILE_ROWS key rows of
 	// DS4_SCORE_TILE_STRIDE floats and DS4_SCORE_TILE_HEADS query rows of
@@ -341,16 +351,16 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_attention_mixed_scores", block: 64, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
 		{entry: "ds4_attention_mixed_normalize", block: 64, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
 		{entry: "ds4_attention_mixed_values", block: 256, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
-		{entry: "ds4_attention_mixed_fused", block: 256, smem: fusedMax, declared: fusedMax, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
-		{entry: "ds4_attention_mixed_scores_tile", block: 256, smem: tile, declared: 16*513*4 + 16*512*2, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
-		{entry: "ds4_attention_mixed_finalize", block: c("cudaFinalizeThreads"), smem: tile, declared: tile, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
+		{entry: "ds4_attention_mixed_fused", block: 256, smem: req(cmpFile, "cudaFoundation.encodeMixedAttentionParallel", "r.mixedAttentionFusedFn", "shmem", fusedMax), declared: fusedMax, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
+		{entry: "ds4_attention_mixed_scores_tile", block: 256, smem: req(cmpFile, "cudaFoundation.encodeMixedAttentionParallel", "r.mixedAttentionTileScoresFn", "cudaScoreTileShared", tile), declared: 16*513*4 + 16*512*2, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
+		{entry: "ds4_attention_mixed_finalize", block: c("cudaFinalizeThreads"), smem: req(cmpFile, "cudaFoundation.encodeMixedAttentionParallel", "r.mixedAttentionFinalizeFn", "shmemFinal", tile), declared: tile, launcher: cmp("cudaFoundation.encodeMixedAttentionParallel")},
 		{entry: "ds4_attention_mixed_prepare_batch", block: 64, launcher: cmp("cudaFoundation.mixedAttentionPrepareBatch")},
 		{entry: "ds4_attention_mixed_prepare_kv_batch", block: 64, launcher: cmp("cudaFoundation.mixedAttentionPrepareKVBatch")},
 		{entry: "ds4_head_rms_rope_batch", block: 256, launcher: cmp("cudaFoundation.headRMSRoPEBatch")},
 		// The launcher requests cudaScoreTileBatchShared, and
 		// loadMathKernels raises the ceiling to that.
-		{entry: "ds4_attention_mixed_scores_tile_batch", block: 512, smem: c("cudaScoreTileBatchShared"), declared: tileBatch, launcher: cmp("cudaFoundation.mixedAttentionTileScoresBatch")},
-		{entry: "ds4_attention_mixed_finalize_batch", block: 512, smem: tile, declared: tile, launcher: cmp("cudaFoundation.mixedAttentionFinalizeBatch")},
+		{entry: "ds4_attention_mixed_scores_tile_batch", block: 512, smem: req(cmpFile, "cudaFoundation.mixedAttentionTileScoresBatch", "r.mixedAttentionTileScoresBatchFn", "cudaScoreTileBatchShared", c("cudaScoreTileBatchShared")), declared: tileBatch, launcher: cmp("cudaFoundation.mixedAttentionTileScoresBatch")},
+		{entry: "ds4_attention_mixed_finalize_batch", block: 512, smem: req(cmpFile, "cudaFoundation.mixedAttentionFinalizeBatch", "r.mixedAttentionFinalizeBatchFn", "shmemFinal", tile), declared: tile, launcher: cmp("cudaFoundation.mixedAttentionFinalizeBatch")},
 		{entry: "ds4_attention_mixed_commit_raw", block: 64, launcher: cmp("cudaFoundation.mixedAttentionCommitRaw")},
 
 		{entry: "ds4_q8_0_matvec_quantized", block: 256, launcher: q80("cudaFoundation.encodeQ80MatvecQuantized")},
@@ -427,12 +437,12 @@ func ds4MathKernels() []kernel {
 		{entry: "ds4_attention_tokentile_union_build", launcher: "none: compiled into the math module and looked up by loadMathKernels, launched by no code in the tree"},
 		{entry: "ds4_attention_tokentile_raw_mirror", block: 256, launcher: hmma("cudaFoundation.encodeTokentileRawMirror")},
 		{entry: "ds4_attention_tokentile_comp_mirror", block: 256, launcher: hmma("cudaFoundation.encodeTokentileCompMirror")},
-		{entry: "ds4_attention_tokentile_hmma", block: c("tokentileThreads"), smem: c("tokentileSmemBudget"), declared: tokentile, launcher: hmma("cudaFoundation.encodeTokentileHMMA")},
+		{entry: "ds4_attention_tokentile_hmma", block: c("tokentileThreads"), smem: req("cuda_attention_hmma_linux.go", "cudaFoundation.encodeTokentileHMMA", "r.tokentileHMMAFn", "tokentileSmemBudget", c("tokentileSmemBudget")), declared: tokentile, launcher: hmma("cudaFoundation.encodeTokentileHMMA")},
 
-		// The launchers request their own const smem = 69120
+		// The launchers request their own const smem
 		// (cuda_dense_d2r_linux.go:85, 136) for a 32x16 block.
-		{entry: "ds4_dense_q8_d2r", block: 32 * 16, smem: 69120, declared: denseD2R, launcher: dense("cudaFoundation.encodeDenseQ8D2R")},
-		{entry: "ds4_dense_q8_d2r_blockdiag", block: 32 * 16, smem: 69120, declared: denseD2R, launcher: dense("cudaFoundation.encodeDenseQ8D2RBlockDiag")},
+		{entry: "ds4_dense_q8_d2r", block: 32 * 16, smem: req(denseFile, "cudaFoundation.encodeDenseQ8D2R", "r.denseQ8D2RFn", "smem", ds4Package.localInt(denseFile, "cudaFoundation.encodeDenseQ8D2R", "smem")), declared: denseD2R, launcher: dense("cudaFoundation.encodeDenseQ8D2R")},
+		{entry: "ds4_dense_q8_d2r_blockdiag", block: 32 * 16, smem: req(denseFile, "cudaFoundation.encodeDenseQ8D2RBlockDiag", "r.denseQ8D2RBlockDiagFn", "smem", ds4Package.localInt(denseFile, "cudaFoundation.encodeDenseQ8D2RBlockDiag", "smem")), declared: denseD2R, launcher: dense("cudaFoundation.encodeDenseQ8D2RBlockDiag")},
 		{entry: "ds4_repack_q8_0_aligned", block: 256, launcher: dense("cudaFoundation.repackQ80")},
 	}
 }

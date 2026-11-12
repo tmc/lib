@@ -44,10 +44,31 @@ func withHeader(name string, header, src func() (string, error)) func() (string,
 
 // The AFMoE attention decode kernels size their dynamic shared memory at
 // run time, (count+blockDim.x)*4 bytes for count cached positions
-// (afmoe_attention.cu:120-122); the launchers request (count+256)*4 and
-// refuse more than 48 KiB (afmoe_attention_gpu.go:206, 239, 317). The rows
-// record that largest launch.
+// (afmoe_attention.cu:120-122); the launchers request shared, (count+256)*4,
+// and refuse more than 48 KiB (afmoe_attention_gpu.go:206, 239, 317). The
+// rows record that largest launch.
 const afmoeAttentionSmemMax = 48 * 1024
+
+// afmoeAttentionRequest is the dynamic shared memory the launch of kernel
+// in function fn of afmoe_attention_gpu.go requests: uint32(shared), at
+// most afmoeAttentionSmemMax.
+func afmoeAttentionRequest(fn, kernel string) int {
+	return llamaInferPackage.request("afmoe_attention_gpu.go", fn, kernel, "uint32(shared)", afmoeAttentionSmemMax)
+}
+
+// afmoeMMARequest is the dynamic shared memory the launches of kernel in
+// each function fn of afmoe_mma.go request: the constant want.
+func afmoeMMARequest(kernel, want string, fns ...string) int {
+	n := 0
+	for i, fn := range fns {
+		r := llamaInferPackage.request("afmoe_mma.go", fn, kernel, want, llamaInferPackage.int(want))
+		if i > 0 && r != n {
+			panic(fmt.Sprintf("afmoe_mma.go: %s launches %s with %d bytes, %s with %d", fns[0], kernel, n, fn, r))
+		}
+		n = r
+	}
+	return n
+}
 
 // afmoeMMASmem is afmoe_mma.cu's afmoe_mma_layout<wm>::bytes
 // (afmoe_mma.cu:78-83) with the defines afmoe_mma.go:50-51 passes:
@@ -68,9 +89,9 @@ func afmoeAttentionKernels() []kernel {
 		{entry: "AfmoeRoPE", block: 256, launcher: at("emitRoPE")},
 		{entry: "AfmoeRoPEAt", block: 256, launcher: at("emitRoPEAt")},
 		{entry: "AfmoeRoPETokens", block: 256, launcher: llamaInferLaunch("afmoe_prefill.go", "emitRoPETokens")},
-		{entry: "AfmoeAttentionDecode", block: 256, smem: afmoeAttentionSmemMax, declared: afmoeAttentionSmemMax, launcher: at("emitDecode")},
-		{entry: "AfmoeAttentionTokens", block: 256, smem: afmoeAttentionSmemMax, declared: afmoeAttentionSmemMax, launcher: at("emitDecodeTokens")},
-		{entry: "AfmoeAttentionDecodeAt", block: 256, smem: afmoeAttentionSmemMax, declared: afmoeAttentionSmemMax, launcher: at("emitDecodeAt")},
+		{entry: "AfmoeAttentionDecode", block: 256, smem: afmoeAttentionRequest("afmoeAttentionModule.emitDecode", "m.decode"), declared: afmoeAttentionSmemMax, launcher: at("emitDecode")},
+		{entry: "AfmoeAttentionTokens", block: 256, smem: afmoeAttentionRequest("afmoeAttentionModule.emitDecodeTokens", "m.decodeTokens"), declared: afmoeAttentionSmemMax, launcher: at("emitDecodeTokens")},
+		{entry: "AfmoeAttentionDecodeAt", block: 256, smem: afmoeAttentionRequest("afmoeAttentionModule.emitDecodeAt", "m.decodeAt"), declared: afmoeAttentionSmemMax, launcher: at("emitDecodeAt")},
 		{entry: "AfmoeAttentionGate", block: 256, launcher: at("emitGate")},
 		{entry: "AfmoeAttentionPrefill", block: 128, launcher: at("emitPrefill")},
 	}
@@ -92,6 +113,16 @@ func llamaInferUnits() []unit {
 	prefill := func(fn string) string { return llamaInferLaunch("afmoe_prefill.go", fn) }
 	mma := func(fn string) string { return llamaInferLaunch("afmoe_mma.go", fn) }
 	fwd := llamaInferLaunch("gpu_model.go", "emitForwardStep")
+
+	// emitLinearTokens picks AFMoEMMALinear64 or 128 and its smem
+	// together and requests uint32(smem); sharedLaunches launches
+	// AFMoEMMALinear128 too. A kernel launched from two places records
+	// the lesser request.
+	linearTokens := func(want string) int {
+		return llamaInferPackage.request("afmoe_mma.go", "afmoeMMAModule.emitLinearTokens", "fn", "uint32(smem)", llamaInferPackage.int(want))
+	}
+	linear64 := linearTokens("afmoeMMASmem64")
+	linear128 := min(linearTokens("afmoeMMASmem128"), afmoeMMARequest("m.linear128", "afmoeMMASmem128", "afmoeMMAModule.sharedLaunches"))
 
 	return []unit{
 		{
@@ -184,18 +215,19 @@ func llamaInferUnits() []unit {
 			// AFMOE_MMA_BK, _STAGES and _TOK from afmoe_mma.go:35-39. The
 			// launchers request afmoeMMASmem64 (55296) for AFMoEMMALinear64
 			// and afmoeMMASmem128 (82944) for the rest (afmoe_mma.go:45-46,
-			// 66-71).
+			// 66-71); emitLinearTokens picks the kernel and its smem
+			// together, and requests uint32(smem).
 			name:   "llama-infer/afmoe-mma",
 			archs:  allArchs,
 			flags:  []string{"-std=c++17", "-DAFMOE_MMA_BK=64", "-DAFMOE_MMA_STAGES=3", "-DAFMOE_MMA_TOK=32"},
 			source: llamaInferFile("afmoe_mma.cu"),
 			kernels: []kernel{
-				{entry: "AFMoEMMALinear64", block: 128, smem: 55296, declared: afmoeMMASmem(1), launcher: mma("emitLinearTokens")},
-				{entry: "AFMoEMMALinear128", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("emitLinearTokens")},
-				{entry: "AFMoEMMALinear4", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("emitLinear4Tokens")},
-				{entry: "AFMoEMMAGateUp", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("emitGateUpTokens")},
-				{entry: "AFMoEMMARoutedGateUp", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
-				{entry: "AFMoEMMARoutedDown", block: 128, smem: 82944, declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
+				{entry: "AFMoEMMALinear64", block: 128, smem: linear64, declared: afmoeMMASmem(1), launcher: mma("emitLinearTokens")},
+				{entry: "AFMoEMMALinear128", block: 128, smem: linear128, declared: afmoeMMASmem(2), launcher: mma("emitLinearTokens")},
+				{entry: "AFMoEMMALinear4", block: 128, smem: afmoeMMARequest("m.linear4", "afmoeMMASmem128", "afmoeMMAModule.emitLinear4Tokens"), declared: afmoeMMASmem(2), launcher: mma("emitLinear4Tokens")},
+				{entry: "AFMoEMMAGateUp", block: 128, smem: afmoeMMARequest("m.gateUp", "afmoeMMASmem128", "afmoeMMAModule.emitGateUpTokens", "afmoeMMAModule.sharedLaunches"), declared: afmoeMMASmem(2), launcher: mma("emitGateUpTokens")},
+				{entry: "AFMoEMMARoutedGateUp", block: 128, smem: afmoeMMARequest("m.routedGateUp", "afmoeMMASmem128", "afmoeMMAModule.routedLaunches"), declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
+				{entry: "AFMoEMMARoutedDown", block: 128, smem: afmoeMMARequest("m.routedDown", "afmoeMMASmem128", "afmoeMMAModule.routedLaunches"), declared: afmoeMMASmem(2), launcher: mma("routedLaunches")},
 			},
 			exceptions: exceptionsOn(allArchs, exception{frame: 80, why: "the w, out and rows arrays of four (afmoe_mma.cu:293-295) are indexed by a run-time matrix number; known, not fixed in this lane"},
 				"AFMoEMMALinear4"),

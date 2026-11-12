@@ -2,7 +2,6 @@ package kernelbudget
 
 import (
 	"fmt"
-	"go/ast"
 	"go/constant"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
@@ -160,52 +159,4 @@ func (p *goPackage) intConst(name string) (int, error) {
 		return 0, fmt.Errorf("%s.%s overflows int64", p.dir, name)
 	}
 	return int(n), nil
-}
-
-// egraphLaunchSmem returns the smem field, as source text, of the
-// egraphLaunch literal in function fn, in file of p, whose fn field is
-// fnExpr: "" if it sets no smem.
-func egraphLaunchSmem(p *goPackage, file, fn, fnExpr string) (string, error) {
-	body, err := p.funcBody(file, fn)
-	if err != nil {
-		return "", err
-	}
-	found := 0
-	expr := ""
-	ast.Inspect(body, func(n ast.Node) bool {
-		lit, ok := n.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		if id, ok := lit.Type.(*ast.Ident); !ok || id.Name != "egraphLaunch" {
-			return true
-		}
-		var smem ast.Expr
-		match := false
-		for _, e := range lit.Elts {
-			kv, ok := e.(*ast.KeyValueExpr)
-			if !ok {
-				continue
-			}
-			switch key, _ := kv.Key.(*ast.Ident); {
-			case key == nil:
-			case key.Name == "fn":
-				match = exprString(kv.Value) == fnExpr
-			case key.Name == "smem":
-				smem = kv.Value
-			}
-		}
-		if !match {
-			return true
-		}
-		found++
-		if smem != nil {
-			expr = exprString(smem)
-		}
-		return true
-	})
-	if found != 1 {
-		return "", fmt.Errorf("%s/%s %s: %d egraphLaunch literals launch %s, want 1", p.dir, file, fn, found, fnExpr)
-	}
-	return expr, nil
 }

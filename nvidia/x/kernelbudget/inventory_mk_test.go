@@ -66,6 +66,9 @@ var mkConsts = sync.OnceValues(func() (map[string]int, error) {
 	return m, nil
 })
 
+// mkPackage is mk, read for its launches.
+var mkPackage = &goPackage{dir: mk, goos: "linux"}
+
 // mkInt returns the integer constant name declared at package level in mk.
 func mkInt(name string) int {
 	m, err := mkConsts()
@@ -151,7 +154,10 @@ func mkUnits() []unit {
 				{entry: "ServeEmbed", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeRMSNorm", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeRoPEStore", block: 256, launcher: serve("launchGraphBody")},
-				{entry: "ServeAttention", block: attnThreads, smem: attnSmem, declared: attnSmem, launcher: serve("launchGraphBody")},
+				// launchGraphBody requests attnShared, which
+				// attentionSharedForThreads gives for attnThreads.
+				{entry: "ServeAttention", block: attnThreads, declared: attnSmem, launcher: serve("launchGraphBody"),
+					smem: mkPackage.request("serve_step.go", "CheckpointServeStep.launchGraphBody", "s.k.Attention", "attnShared", attnSmem)},
 				{entry: "ServeSwiGLU", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeL2Prefetch", block: 256, launcher: serve("launchGraphBody")},
 				{entry: "ServeArgmax", block: 1024, launcher: serve("launchGraphBody")},

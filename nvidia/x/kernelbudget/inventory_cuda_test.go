@@ -2,8 +2,10 @@ package kernelbudget
 
 import (
 	"fmt"
+	"go/ast"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaattn"
@@ -113,7 +115,7 @@ func cudaUnitsA() []unit {
 			archs:  allArchs,
 			source: text(cudaattn.CausalFlashAttentionTemplate),
 			kernels: []kernel{
-				{entry: "CausalFlashAttentionDecode", block: 128, smem: decodeSmem, declared: decodeSmem, launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"},
+				{entry: "CausalFlashAttentionDecode", block: 128, smem: llamaInferPackage.request("gpu_model.go", "emitForwardStep", "attnFn", "attnShared", decodeSmem), declared: decodeSmem, launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"},
 			},
 		},
 		{
@@ -123,7 +125,7 @@ func cudaUnitsA() []unit {
 			archs:  allArchs,
 			source: text(cudaattn.BatchedPagedAttentionTemplate),
 			kernels: []kernel{
-				{entry: "BatchedPagedAttentionDecode", block: 32, smem: pagedSmem, declared: pagedSmem, launcher: "examples/llama-infer/paged_kv_cuda.go (*pagedKVRuntime).Decode"},
+				{entry: "BatchedPagedAttentionDecode", block: 32, smem: exLlamaPackage.request("paged_kv_cuda.go", "pagedKVRuntime.Decode", "r.decode.fn", "sharedMem", pagedSmem), declared: pagedSmem, launcher: "examples/llama-infer/paged_kv_cuda.go (*pagedKVRuntime).Decode"},
 				{entry: "PagedRoPEStoreKV", block: 32, launcher: "examples/llama-infer/paged_kv_cuda.go (*pagedKVRuntime).StoreKV"},
 				// Compiled into the module but launched by no code in the
 				// tree (only attn_test.go names them, as source text).
@@ -797,23 +799,6 @@ func inlineProfileHeadersD(src string) string {
 
 // cudaUnitsD are the kernels of cudalayer and cudamoe.
 func cudaUnitsD() []unit {
-	// examples/llama-infer/cudalayer_cuda.go launches every cudalayer
-	// decoder kernel with cudalayerThreads = 256 and the dynamic shared
-	// memory KernelSharedMemoryBytes gives for the entry (cudalayerRuntime.launch).
-	const decoderThreads = 256
-	decoderSmem := func(entry string) int {
-		n, err := cudalayer.ProjectionNormConfig{Dim: 2048, Threads: decoderThreads, Epsilon: 1e-5}.KernelSharedMemoryBytes(entry)
-		if err != nil {
-			panic(err)
-		}
-		return n
-	}
-	// RMSNormQKV and ProjectionResidualRMSNorm each index
-	// extern __shared__ float reduce[] by threadIdx.x (layer.go): one
-	// float per thread.
-	const decoderReduce = 4 * decoderThreads
-	const decoderLauncher = "examples/llama-infer/cudalayer_cuda.go cudalayerRuntime.launch"
-
 	// The only callers of LaunchDecoderLayerIKET are examples/mk
 	// VerifyDecoderLayerIKET, whose only native caller is
 	// nvidia_x_bridge_test.go:242 with dim 32, threads 32, epsilon 1e-5.
@@ -869,18 +854,7 @@ func cudaUnitsD() []unit {
 	const epilogueFile = "nvidia/x/cudamoe/matrix_epilogue_kernel.go "
 
 	return []unit{
-		{
-			// cudalayer.Compile: nvrtcx.WithPhysicalArch, no other options.
-			name:   "cudalayer/decoder",
-			archs:  allArchs,
-			source: text(cudalayer.ProjectionResidualRMSNormTemplate),
-			kernels: []kernel{
-				{entry: "RMSNormQKV", block: decoderThreads, smem: decoderSmem("RMSNormQKV"), declared: decoderReduce, launcher: decoderLauncher},
-				{entry: "ProjectionResidualRMSNorm", block: decoderThreads, smem: decoderSmem("ProjectionResidualRMSNorm"), declared: decoderReduce, launcher: decoderLauncher},
-				{entry: "GateUpSiLU", block: decoderThreads, smem: decoderSmem("GateUpSiLU"), launcher: decoderLauncher},
-				{entry: "DownResidual", block: decoderThreads, smem: decoderSmem("DownResidual"), launcher: decoderLauncher},
-			},
-		},
+		cudalayerDecoderUnit(),
 		{
 			// launchDecoderLayerWithPayloadExpr prepends the payload define,
 			// then the device-IKET define (iket_decoder.go:546-551).
@@ -1155,7 +1129,10 @@ func cudaUnitsE() []unit {
 			source: includeHeaderE(goConst("nvidia/x/cudareduce", "kernelSource"), "cudareduce.cuh", cudareduce.Header),
 			kernels: []kernel{
 				{entry: "cudareduce_colsum", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
-				{entry: "cudareduce_segment_colsum", block: cudareduce.Threads, smem: segmentSmem, declared: segmentSmem, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
+				// SegmentColumnSum requests groups*Threads*8 bytes, for
+				// at most MaxGroups groups.
+				{entry: "cudareduce_segment_colsum", block: cudareduce.Threads, declared: segmentSmem, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch",
+					smem: cudareducePackage.callRequest("reduce.go", "Reducer.SegmentColumnSum", "r.launch", 0, "r.segment", 4, "uint32(groups * Threads * 8)", segmentSmem)},
 				{entry: "cudareduce_layernorm_partials", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
 				{entry: "cudareduce_finish_kernel", block: cudareduce.Threads, launcher: "nvidia/x/cudareduce/reduce.go Reducer.launch"},
 			},
@@ -1267,4 +1244,98 @@ var cudaSitesF = map[string]site{
 	"nvidia/x/cudatma/ptx95.go":            {n: 1, skip: "test-only: fixture: PTX95AllocClassFixtureSource has no non-test callers; non-test importers use only the Emit*/Audit* helpers, callers are cudatma *_test.go"},
 	"nvidia/x/cudatma/tma.go":              {n: 2, skip: "test-only: fixtures: FixtureSource and TMAFixtureSource (both tma_fixture) have no non-test callers; non-test importers (tcgen05, egraph/model, nvl72, cudamega, cudakv, examples/mk) use Descriptor/Transfer/Multicast types and Emit* helpers only"},
 	"nvidia/x/cudatmem/fixture.go":         {n: 1, skip: "test-only: fixture: GenerateFixture/GenerateMutantCUDA (cudatmem_fixture via unexported cudaFixture) have no non-test callers; non-test importers (tcgen05, egraph, nvl72) use Target/TraceEvent/VerifyTrace only, callers are cudatmem *_test.go"},
+}
+
+// cudalayerDecoderUnit is cudalayer's decoder-layer module, which only
+// examples/llama-infer's cudalayerRuntime launches, through
+// cudalayerRuntime.launch: cudalayerThreads per block and the dynamic
+// shared memory KernelSharedMemoryBytes gives for the entry each caller
+// names. The census reads the SharedMem of that launch, what it is
+// computed from, and the entry each call names, so a dropped request or a
+// call naming another kernel's entry is a request of 0. RMSNormQKV and
+// ProjectionResidualRMSNorm index extern __shared__ float reduce[] by
+// threadIdx.x (layer.go): they declare one float per thread.
+func cudalayerDecoderUnit() unit {
+	// cudalayer.Compile: nvrtcx.WithPhysicalArch, no other options.
+	u := unit{
+		name:   "cudalayer/decoder",
+		archs:  allArchs,
+		source: text(cudalayer.ProjectionResidualRMSNormTemplate),
+	}
+	fail := func(err error) unit {
+		u.source = func() (string, error) { return "", fmt.Errorf("%s: %w", u.name, err) }
+		return u
+	}
+	const file, launch = "cudalayer_cuda.go", "cudalayerRuntime.launch"
+	threads, err := exLlamaPackage.intConst("cudalayerThreads")
+	if err != nil {
+		return fail(err)
+	}
+	smem, err := launchSmem(exLlamaPackage, file, launch, "k")
+	if err != nil {
+		return fail(err)
+	}
+	if smem != "" {
+		from, err := assignedCall(exLlamaPackage, file, launch, "shared")
+		if err != nil {
+			return fail(err)
+		}
+		if smem != "uint32(shared)" || !strings.HasSuffix(from, ".KernelSharedMemoryBytes(entry)") {
+			return fail(fmt.Errorf("%s launches with smem %s, shared = %s; update the inventory", launch, smem, from))
+		}
+	}
+	cfg := cudalayer.ProjectionNormConfig{Dim: 2048, Threads: threads, Epsilon: 1e-5}
+	for _, l := range []struct {
+		entry, fn, kernel string
+		declared          int
+	}{
+		{"RMSNormQKV", "cudalayerRuntime.qkv", "r.normQKV", 4 * threads},
+		{"ProjectionResidualRMSNorm", "cudalayerRuntime.ffn", "r.projNorm", 4 * threads},
+		{"GateUpSiLU", "cudalayerRuntime.ffn", "r.gateUp", 0},
+		{"DownResidual", "cudalayerRuntime.ffn", "r.down", 0},
+	} {
+		// r.launch(launcher, kernel, entry, cfg, batch, args...)
+		arg, err := callSmem(exLlamaPackage, file, l.fn, "r.launch", 1, l.kernel, 2)
+		if err != nil {
+			return fail(err)
+		}
+		named, err := strconv.Unquote(arg)
+		if err != nil {
+			return fail(fmt.Errorf("%s launches %s naming entry %s; update the inventory", l.fn, l.kernel, arg))
+		}
+		k := kernel{entry: l.entry, block: threads, declared: l.declared, launcher: exLlama + "/" + file + " " + launch}
+		if smem != "" {
+			if k.smem, err = cfg.KernelSharedMemoryBytes(named); err != nil {
+				return fail(err)
+			}
+		}
+		u.kernels = append(u.kernels, k)
+	}
+	return u
+}
+
+// assignedCall returns, as source text, the call whose first result
+// function fn, in file of p, assigns to name; there must be one.
+func assignedCall(p *goPackage, file, fn, name string) (string, error) {
+	body, err := p.funcBody(file, fn)
+	if err != nil {
+		return "", err
+	}
+	var exprs []string
+	ast.Inspect(body, func(n ast.Node) bool {
+		a, ok := n.(*ast.AssignStmt)
+		if !ok || len(a.Rhs) != 1 || len(a.Lhs) == 0 {
+			return true
+		}
+		if id, ok := a.Lhs[0].(*ast.Ident); ok && id.Name == name {
+			if _, ok := a.Rhs[0].(*ast.CallExpr); ok {
+				exprs = append(exprs, exprString(a.Rhs[0]))
+			}
+		}
+		return true
+	})
+	if len(exprs) != 1 {
+		return "", fmt.Errorf("%s/%s %s: %d calls assigned to %s, want 1", p.dir, file, fn, len(exprs), name)
+	}
+	return exprs[0], nil
 }

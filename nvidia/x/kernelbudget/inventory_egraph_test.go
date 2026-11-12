@@ -38,14 +38,36 @@ func egraphLeaf(name string) *egraph.Expr {
 }
 
 // egraphTunerUnit returns the tuner's candidate for op over children, as
-// measureExpression emits it, with the dynamic shared memory benchmarkPlan
-// requests for op.
-func egraphTunerUnit(op string, smem int, children ...*egraph.Expr) unit {
-	return egraphTunerUnitExcept(op, smem, nil, children...)
+// measureExpression emits it, declaring declared bytes of dynamic shared
+// memory.
+func egraphTunerUnit(op string, declared int, children ...*egraph.Expr) unit {
+	return egraphTunerUnitExcept(op, declared, nil, children...)
+}
+
+// egraphPackage is nvidia/x/egraph, read for the tuner's launch.
+var egraphPackage = &goPackage{dir: "nvidia/x/egraph", goos: "linux"}
+
+// egraphTunerRequest returns the dynamic shared memory the tuner's launch
+// of an op candidate requests: benchmarkCandidateContext requests shared,
+// the plan's shared that benchmarkPlan's case for op sets, or 0.
+func egraphTunerRequest(op string) int {
+	e, err := egraphPackage.switchField("autotune.go", "benchmarkPlan", op, "shared")
+	if err != nil {
+		panic(err.Error())
+	}
+	plan := 0
+	if e != nil {
+		n, ok := egraphPackage.evalInt(e)
+		if !ok {
+			panic(fmt.Sprintf("nvidia/x/egraph/autotune.go benchmarkPlan: cannot evaluate shared %s for %s", exprString(e), op))
+		}
+		plan = n
+	}
+	return egraphPackage.request("autotune.go", "benchmarkCandidateContext", "fn", "shared", plan)
 }
 
 // egraphTunerUnitExcept is egraphTunerUnit with the unit's exceptions.
-func egraphTunerUnitExcept(op string, smem int, exceptions map[string]exception, children ...*egraph.Expr) unit {
+func egraphTunerUnitExcept(op string, declared int, exceptions map[string]exception, children ...*egraph.Expr) unit {
 	entry := "Kernel_Auto_" + op + "_Block512"
 	expr := &egraph.Expr{Op: op, Children: children}
 	return unit{
@@ -58,8 +80,8 @@ func egraphTunerUnitExcept(op string, smem int, exceptions map[string]exception,
 		kernels: []kernel{{
 			entry:    entry,
 			block:    egraphTunerBlock,
-			smem:     smem,
-			declared: smem,
+			smem:     egraphTunerRequest(op),
+			declared: declared,
 			launcher: egraphTunerLauncher,
 		}},
 		exceptions: exceptions,

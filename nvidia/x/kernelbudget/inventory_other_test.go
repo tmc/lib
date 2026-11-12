@@ -712,7 +712,8 @@ func miscUnits() []unit {
 	ptx := func(entry string) kernel {
 		k := kernel{entry: entry, block: 256, launcher: "nvidia/x/examples/ptx-sass-trace/workload.go runWorkload"}
 		if entry == "ds4_smem_stage_matvec" {
-			k.smem, k.declared = ptxCols*4, ptxCols*4
+			k.declared = ptxCols * 4
+			k.smem = (&goPackage{dir: "nvidia/x/examples/ptx-sass-trace", goos: "linux"}).request("workload.go", "runWorkload", "fnSmem", "uint32(cols * 4)", ptxCols*4)
 		}
 		return k
 	}
@@ -777,7 +778,10 @@ func miscUnits() []unit {
 			flags:  std17,
 			source: text(puffernet.KernelSource),
 			kernels: []kernel{
-				{entry: "puffernet_step", block: pThreads, smem: pLaunch, declared: pDeclared, launcher: "nvidia/x/puffernet/net.go Net.Step"},
+				// Step requests n.shared, which New sets to
+				// uint32(shared), the pLaunch of the config.
+				{entry: "puffernet_step", block: pThreads, declared: pDeclared, launcher: "nvidia/x/puffernet/net.go Net.Step",
+					smem: (&goPackage{dir: "nvidia/x/puffernet", goos: "linux"}).callRequest("net.go", "Net.Step", "n.step.Launch", -1, "", 2, "n.shared", pLaunch)},
 			},
 		},
 		{

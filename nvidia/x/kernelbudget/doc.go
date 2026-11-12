@@ -4,8 +4,11 @@
 // The inventory in the tests names every translation unit the tree compiles
 // at run time, through NVRTC or a code emitter, with the targets it ships on,
 // and each kernel's launch: threads per block and the dynamic shared memory
-// the launcher requests. testdata/census.jsonl records what nvcc, ptxas and
-// nvdisasm from the pinned CUDA 13.5 image report for each unit and target.
+// the launcher requests. Where Go code launches the kernel, the request is
+// read from that code, the launch call or literal, rather than from an
+// emitter or a generated launcher. testdata/census.jsonl records what nvcc,
+// ptxas and nvdisasm from the pinned CUDA 13.5 image report for each unit
+// and target.
 // A unit the tree compiles with NVRTC is compiled as the tree compiles it,
 // through nvrtcx.Compile with the image's libnvrtc and the options the shipped
 // code passes, read from that code; ptxas -v then assembles its PTX, and
