@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"time"
 )
 
@@ -33,6 +34,23 @@ func Context(t T) context.Context {
 	ctx, cancel := context.WithDeadlineCause(t.Context(), dl.Add(-margin), &timeoutError{margin})
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// WaitDelay is the WaitDelay of a command made by [Command]: how long its
+// Wait waits, once ctx is done and the process killed, for the process's
+// children to close its output.
+const WaitDelay = time.Second
+
+// Command is like [exec.CommandContext] but sets the command's WaitDelay to
+// [WaitDelay]. Killing a process does not kill its children, and a child
+// that inherited the process's output keeps the command's Wait from
+// returning: nvcc's cicc and ptxas do this, as do a compiler driver's
+// linker and a shell's commands. Without WaitDelay, a compile killed at
+// the deadline of ctx is still waited for until its children finish.
+func Command(ctx context.Context, name string, arg ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, arg...)
+	cmd.WaitDelay = WaitDelay
+	return cmd
 }
 
 // Err returns err unchanged unless ctx has timed out, in which case it

@@ -96,3 +96,28 @@ func TestErrKilledExec(t *testing.T) {
 		t.Fatalf("Err = %v, want a timeout wrapping %v", err, runErr)
 	}
 }
+
+// TestCommandChildHoldsOutput checks that a command killed at its deadline
+// returns while a child it started still holds its output open, as cicc does
+// for a killed nvcc.
+func TestCommandChildHoldsOutput(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh command")
+	}
+	ctx := Context(fakeT{t, time.Now().Add(time.Second), true})
+	// The shell runs sleep as a child, not with exec, because a command
+	// follows it.
+	cmd := Command(ctx, sh, "-c", "sleep 60; echo done")
+	start := time.Now()
+	out, err := cmd.CombinedOutput()
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("CombinedOutput returned after %v, want about %v after the deadline", elapsed.Round(time.Second), WaitDelay)
+	}
+	if err == nil {
+		t.Fatalf("sh finished before its deadline: %s", out)
+	}
+	if err := Err(ctx, err); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Err = %v, want a timeout", err)
+	}
+}
