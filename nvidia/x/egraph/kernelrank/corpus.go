@@ -76,7 +76,8 @@ type Toolchain struct {
 
 // Boundary kinds.
 const (
-	KernelSum  = "kernel_sum"  // sum of the listed kernels' device durations
+	KernelSum  = "kernel_sum"  // sum of the listed kernels' device durations, as a profiler reports them
+	KernelSpan = "kernel_span" // latest block exit minus earliest block entry, read by the kernel from the device timer; no launch overhead
 	DeviceSpan = "device_span" // first to last device activity, idle included
 	Wall       = "wall"        // host clock around the step
 )
@@ -95,8 +96,12 @@ type Boundary struct {
 // A Control is a kernel that ran unchanged beside every candidate of a
 // decision: its spread is the decision's A/A floor.
 type Control struct {
-	Kernel string  `json:"kernel"`
-	Ns     []int64 `json:"ns"`
+	Kernel string `json:"kernel"`
+
+	// Candidate names the candidate this arm repeats, when it is a
+	// second run of one rather than a separate kernel.
+	Candidate string  `json:"candidate,omitempty"`
+	Ns        []int64 `json:"ns"`
 }
 
 // A Candidate is one arm of a decision.
@@ -301,7 +306,7 @@ func (d Decision) Validate() error {
 	case len(d.Candidates) < 2:
 		return fail("%d candidates, want at least 2", len(d.Candidates))
 	}
-	if !slices.Contains([]string{KernelSum, DeviceSpan, Wall}, d.Boundary.Kind) {
+	if !slices.Contains([]string{KernelSum, KernelSpan, DeviceSpan, Wall}, d.Boundary.Kind) {
 		return fail("unknown boundary kind %q", d.Boundary.Kind)
 	}
 	for name, f := range d.Device.Facts {
@@ -371,6 +376,9 @@ func (d Decision) Validate() error {
 				return fail("candidate %q: a locally held sample needs a capture sha256", c.Name)
 			}
 		}
+	}
+	if d.Control != nil && d.Control.Candidate != "" && !names[d.Control.Candidate] {
+		return fail("control repeats %q, which is not a candidate", d.Control.Candidate)
 	}
 	if missing := d.Missing(); !slices.Equal(missing, d.Provenance.Waived) {
 		return fail("record falls short on %v and waives %v; they must match", missing, d.Provenance.Waived)

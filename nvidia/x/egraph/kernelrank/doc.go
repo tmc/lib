@@ -8,6 +8,13 @@
 // [Calibrate] fits a [Model] on the candidates marked [Fit]. [Score] and
 // [LeaveOneOut] count how a [Ranker] orders pairs against the measurement.
 //
+// [ScoreError] compares a [Predictor]'s time for each candidate with the
+// measured median: how far off the model is on a device, not only whether
+// it orders pairs correctly. A candidate the predictor declines is counted
+// and never given a ratio. [Predictor.Ranker] turns the same predictor
+// into a [Ranker], so one function is scored both ways. Package stockform
+// holds the arithmetic of the tree's stock cost models in that form.
+//
 // A model answers a pair with a [Call]. It says [Unknown] when a rate or
 // capacity it needs has no record, [Illegal] when a candidate cannot run,
 // and [Benchmark] when the predicted ratio is inside the error band fitted

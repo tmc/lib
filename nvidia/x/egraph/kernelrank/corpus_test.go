@@ -158,6 +158,11 @@ func TestReadRejects(t *testing.T) {
 	if _, err := kernelrank.Read(strings.NewReader(line)); err != nil {
 		t.Fatalf("unmodified record: %v", err)
 	}
+	control := func(candidate string) func(d map[string]any) {
+		return func(d map[string]any) {
+			d["control"] = map[string]any{"kernel": "k", "candidate": candidate, "ns": []any{100, 101, 102}}
+		}
+	}
 	edit := func(f func(d map[string]any)) string {
 		var d map[string]any
 		if err := json.Unmarshal([]byte(line), &d); err != nil {
@@ -173,6 +178,14 @@ func TestReadRejects(t *testing.T) {
 	cand := func(d map[string]any, i int) map[string]any { return d["candidates"].([]any)[i].(map[string]any) }
 	sample := func(d map[string]any) map[string]any { return cand(d, 1)["samples"].([]any)[0].(map[string]any) }
 	prov := func(d map[string]any) map[string]any { return d["provenance"].(map[string]any) }
+	for _, in := range []string{
+		edit(func(d map[string]any) { control(cand(d, 0)["name"].(string))(d) }),
+		edit(func(d map[string]any) { d["boundary"].(map[string]any)["kind"] = kernelrank.KernelSpan }),
+	} {
+		if _, err := kernelrank.Read(strings.NewReader(in)); err != nil {
+			t.Errorf("valid edit rejected: %v", err)
+		}
+	}
 	for _, tt := range []struct {
 		name, in, want string
 	}{
@@ -212,6 +225,7 @@ func TestReadRejects(t *testing.T) {
 		{"fact without basis", edit(func(d map[string]any) {
 			d["device"].(map[string]any)["facts"].(map[string]any)["l2_bytes"].(map[string]any)["basis"] = "datasheet"
 		}), "basis"},
+		{"control repeating no candidate", edit(control("nobody")), "not a candidate"},
 		{"no provenance", edit(func(d map[string]any) { d["provenance"].(map[string]any)["contention"] = "" }), "provenance"},
 	} {
 		_, err := kernelrank.Read(strings.NewReader(tt.in))

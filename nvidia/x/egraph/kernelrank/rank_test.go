@@ -10,7 +10,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
-	"github.com/tmc/lib/nvidia/x/egraph/stepplan"
+	"github.com/tmc/lib/nvidia/x/egraph/kernelrank/stockform"
 )
 
 const l4 = "NVIDIA L4"
@@ -34,87 +34,24 @@ func readFile(t testing.TB, path string) []kernelrank.Decision {
 	return ds
 }
 
-// totals are what the stock models read: bytes, FLOPs and launches, with
-// no memory level, geometry or compiled resource.
-func totals(c kernelrank.Candidate) (bytes, flops, launches float64) {
-	for _, l := range c.Launches {
-		launches += float64(l.Count)
-	}
-	return float64(c.Work.ReadBytes + c.Work.WriteBytes), c.Work.TensorFLOPs + c.Work.ScalarFLOPs, launches
-}
-
-// byEstimate turns a time estimate into a ranker with no band: it picks
-// the smaller estimate and calls identical estimates equal.
-func byEstimate(ns func(kernelrank.Candidate) float64) kernelrank.Ranker { return withMargin(0, ns) }
-
 // tieMargin is the relative difference under which two time estimates are
 // called equal when a corpus is scored by decision rather than by kernel:
 // twice the largest difference the external ledger itself treats as noise.
 const tieMargin = 0.005
 
-// withMargin is byEstimate with estimates within a relative margin of each
-// other called equal.
-func withMargin(margin float64, ns func(kernelrank.Candidate) float64) kernelrank.Ranker {
-	return func(_ kernelrank.Decision, a, b kernelrank.Candidate) kernelrank.Verdict {
-		ta, tb := ns(a), ns(b)
-		v := kernelrank.Verdict{Call: kernelrank.Equal}
-		if tb > 0 {
-			v.Ratio = ta / tb
-		}
-		switch {
-		case math.Abs(ta-tb) <= margin*min(ta, tb):
-		case ta < tb:
-			v.Call = kernelrank.PickFirst
-		case tb < ta:
-			v.Call = kernelrank.PickSecond
-		}
-		return v
-	}
-}
-
-// stockStepplan is the form of stepplan.LocalCostModel with its default
-// constants: launches at KernelLaunchUs, bytes over HBMGBps, FLOPs over
-// TensorCoreTFLOPS. The model itself prices step-plan nodes, not kernel
-// launches, so it cannot be called on a candidate; this is its arithmetic.
+// The stock forms as rankers with no band, from the one implementation in
+// stockform.
 func stockStepplan() kernelrank.Ranker { return stockStepplanMargin(0) }
 
 func stockStepplanMargin(margin float64) kernelrank.Ranker {
-	cm := stepplan.DefaultLocalCostModel(stepplan.ModelDims{})
-	return withMargin(margin, func(c kernelrank.Candidate) float64 {
-		bytes, flops, launches := totals(c)
-		return launches*cm.KernelLaunchUs*1e3 + bytes/cm.HBMGBps + flops/(cm.TensorCoreTFLOPS*1e3)
-	})
+	return kernelrank.Predictor(stockform.Stepplan).Ranker(margin)
 }
 
-// stockCudalower is the form of cudalower.Plan.EstimateNs under
-// CostConfig{Device: "NVIDIA L4"}: max(bytes/bandwidth, FLOPs/tensor peak)
-// plus 2000 ns per launch, with the ceiling cudaroofline holds for the L4.
-func stockCudalower() kernelrank.Ranker {
-	return func(d kernelrank.Decision, a, b kernelrank.Candidate) kernelrank.Verdict {
-		c, err := cudaroofline.LookupDeviceCeiling(d.Device.Product, cudaroofline.DeviceResident)
-		if err != nil {
-			return kernelrank.Verdict{Call: kernelrank.Unknown, Reason: err.Error()}
-		}
-		peak, _, err := cudaroofline.NewModelWithCeiling(c).PeakTFLOPSFor(cudaroofline.BF16Tensor)
-		if err != nil {
-			return kernelrank.Verdict{Call: kernelrank.Unknown, Reason: err.Error()}
-		}
-		return byEstimate(func(cand kernelrank.Candidate) float64 {
-			bytes, flops, launches := totals(cand)
-			return max(bytes/c.PeakMemoryGBps, flops/(peak*1e3)) + 2000*launches
-		})(d, a, b)
-	}
-}
-
-// fewerLaunches always prefers the candidate with fewer launches.
+func stockCudalower() kernelrank.Ranker { return kernelrank.Predictor(stockform.Cudalower).Ranker(0) }
 func fewerLaunches() kernelrank.Ranker {
-	return byEstimate(func(c kernelrank.Candidate) float64 { _, _, n := totals(c); return n })
+	return kernelrank.Predictor(stockform.FewerLaunches).Ranker(0)
 }
-
-// fewerBytes always prefers the candidate that moves fewer bytes.
-func fewerBytes() kernelrank.Ranker {
-	return byEstimate(func(c kernelrank.Candidate) float64 { b, _, _ := totals(c); return b })
-}
+func fewerBytes() kernelrank.Ranker { return kernelrank.Predictor(stockform.FewerBytes).Ranker(0) }
 
 func logResults(t *testing.T, name string, tally kernelrank.Tally, rs []kernelrank.PairResult) {
 	t.Helper()
