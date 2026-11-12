@@ -10,8 +10,9 @@ import (
 
 // TestEstimateTargetLatencyUsesProductCeiling checks that each target's
 // latency divides by its own product's bandwidth and BF16 tensor peak, and
-// that a target whose product has no tensor peak is left unknown rather
-// than priced at another product's.
+// that a target whose product has no tensor peak, or whose products differ
+// (sm_90a's H100 and H200), is left unknown rather than priced at another
+// product's.
 func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 	cfg := ArchConfig{
 		HiddenSize:        4096,
@@ -32,7 +33,7 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 		tflops  float64 // cudaroofline BF16 tensor peak
 		unknown string  // substring of the error when unknown
 	}{
-		{target: "sm_90a", gbps: 4800, tflops: 778},
+		{target: "sm_90a", unknown: "differ in bandwidth"},
 		{target: "sm_121a", gbps: 273, tflops: 88.46},
 		{target: "sm_100a", unknown: "no measured ceiling"},
 		{target: "sm_103a", unknown: "no measured ceiling"},
@@ -42,6 +43,16 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 	bundle, err := BuildMultiArchBundle("layer", cfg, []string{"sm_90a", "sm_121a", "sm_100a", "sm_103a", "sm_107a", "sm_120a"})
 	if err != nil {
 		t.Fatalf("BuildMultiArchBundle: %v", err)
+	}
+	// A named product is priced as itself.
+	h200, err := LookupArchTarget("sm_90a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h200.Product = "H200"
+	got, err := estimateTargetLatencyUs(cfg, h200)
+	if want := max(float64(bytes)/(4800*1e3), float64(flops)/(778*1e6)) + 2; err != nil || math.Abs(got-want) > 1e-9*want {
+		t.Errorf("H200 latency = %v, %v; want %v", got, err, want)
 	}
 	for i, tt := range tests {
 		u := bundle.Units[i]

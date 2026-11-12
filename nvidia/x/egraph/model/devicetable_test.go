@@ -3,13 +3,12 @@ package model
 import "testing"
 
 // TestTargetMemoryGBps pins the bandwidth the multi-arch latency estimate
-// divides by for each target.
+// divides by for each target whose products agree.
 func TestTargetMemoryGBps(t *testing.T) {
 	tests := []struct {
 		target string
 		want   float64
 	}{
-		{"sm_90a", 4800},
 		{"sm_100a", 8000},
 		{"sm_100f", 8000},
 		{"sm_103a", 8000},
@@ -26,13 +25,16 @@ func TestTargetMemoryGBps(t *testing.T) {
 			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
 		}
 	}
-	// Rubin has no profile, so it has no bandwidth to divide by.
-	spec, err := LookupArchTarget("sm_107a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := targetMemoryGBps(spec); err == nil {
-		t.Errorf("targetMemoryGBps(sm_107a) = %v, want an error", got)
+	// Rubin has no profile, so it has no bandwidth to divide by, and
+	// sm_90a's H100 and H200 differ, so it names no product's.
+	for _, target := range []string{"sm_107a", "sm_90a"} {
+		spec, err := LookupArchTarget(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := targetMemoryGBps(spec); err == nil {
+			t.Errorf("targetMemoryGBps(%s) = %v, want an error", target, got)
+		}
 	}
 }
 

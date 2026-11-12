@@ -69,8 +69,8 @@ type ArchTargetSpec struct {
 
 	// Product names the product a latency estimate prices, such as
 	// "H200" or "L4". Empty, the target's products must agree in memory
-	// bandwidth ([cudadevicetable.LookupDevice]); an sm_90a spec prices
-	// the H200, as the layer cost does.
+	// bandwidth ([cudadevicetable.LookupDevice]), so an sm_90a spec, of
+	// the H100 and H200, has no latency estimate.
 	Product string
 }
 
@@ -120,7 +120,6 @@ func handSpec(major, minor int) (ArchTargetSpec, error) {
 			FamilyTarget:   "sm_90a",
 			Family:         FamilyHopperSM90,
 			MMAInstruction: "wgmma.mma_async",
-			Product:        "H200",
 		}, nil
 	case major == 10 && minor == 0:
 		return ArchTargetSpec{
