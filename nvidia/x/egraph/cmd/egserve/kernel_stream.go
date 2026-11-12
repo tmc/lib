@@ -210,7 +210,11 @@ func (s *EGServer) resolveModePlanAndMega(mode string, bucketM int) (*cudalower.
 	mode = normalizeStreamMode(mode)
 	if mode == "full_layer" {
 		builderTarget := s.cfg.Arch
-		if cudalower.UMMATarget(builderTarget) {
+		umma, err := cudalower.UMMATarget(builderTarget)
+		if err != nil {
+			return nil, cudalower.Megakernel{}, nil, err
+		}
+		if umma {
 			builderTarget = "sm_90a"
 		}
 		hidden := max(s.cfg.HiddenDim, 256)

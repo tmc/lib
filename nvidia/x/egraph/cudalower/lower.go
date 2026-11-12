@@ -71,10 +71,14 @@ func Compile(e *egraph.Expr, name string, out DType) (*Plan, error) {
 // rows, the prefill form beyond. An NVFP4 gemm is preceded by an
 // [NVFP4Quant] of its x (once per x) into temporaries named after the gemm.
 // Other gemms, and every gemm for other targets, lower as Compile lowers
-// them.
+// them. A target cudadevicetable never probed for tcgen05 is an error.
 func CompileFor(e *egraph.Expr, name string, out DType, target string) (*Plan, error) {
 	if !cIdent(name) {
 		return nil, fmt.Errorf("compile: bad name %q", name)
+	}
+	umma, err := UMMATarget(target)
+	if err != nil {
+		return nil, fmt.Errorf("compile %s: %w", name, err)
 	}
 	c := &compiler{
 		plan:   &Plan{Name: name},
@@ -82,7 +86,7 @@ func CompileFor(e *egraph.Expr, name string, out DType, target string) (*Plan, e
 		done:   make(map[egraph.Id]string),
 		multi:  make(map[egraph.Id][]Tensor),
 		uses:   make(map[egraph.Id]int),
-		umma:   UMMATarget(target),
+		umma:   umma,
 		quant:  make(map[string][2]Tensor),
 	}
 	c.countUses(e, make(map[egraph.Id]bool))
@@ -105,14 +109,17 @@ type compiler struct {
 
 // UMMATarget reports whether target, an nvcc -arch value, has the tcgen05
 // tensor cores [UMMAGEMM] uses, as probed with ptxas and recorded in
-// [cudadevicetable]. A target the table has not probed reports false.
-func UMMATarget(target string) bool {
-	t, ok := cudadevicetable.LookupTarget(target)
-	if !ok {
-		return false
+// [cudadevicetable]. The empty target, no particular GPU, has none. A
+// target the table has not probed for tcgen05 is an error.
+func UMMATarget(target string) (bool, error) {
+	if target == "" {
+		return false, nil
 	}
-	yes, err := t.Supports("tcgen05")
-	return err == nil && yes
+	a := cudadevicetable.Ask(target, "tcgen05")
+	if !a.Measured {
+		return false, fmt.Errorf("target %s was never probed for tcgen05", target)
+	}
+	return a.Supported, nil
 }
 
 // countUses records in c.uses how many e-classes of e read each e-class.

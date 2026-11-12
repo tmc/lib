@@ -36,8 +36,8 @@ type CostConfig struct {
 	TensorTFLOPS float64
 
 	// SMs is the streaming multiprocessor count. Zero uses the device
-	// profile, then the ceiling architecture's first profile; with neither
-	// it stays zero.
+	// profile, then the count the ceiling architecture's products agree
+	// on; with neither it stays zero, and what needs it refuses.
 	SMs int
 
 	// LaunchNs is the per-kernel launch overhead in nanoseconds (0 defaults to 2000).
@@ -59,8 +59,9 @@ func (c CostConfig) isHopper() bool {
 }
 
 // profile returns the cudadevicetable profile of the device c describes:
-// its product if Device or the ceiling names one, or else the first listed
-// product of the ceiling's architecture.
+// its product if Device or the ceiling names one, or else the values the
+// products of the ceiling's architecture agree on. A value they differ on,
+// such as sm_90a's SM count, is [cudadevicetable.Unknown] with Value 0.
 func (c CostConfig) profile() (cudadevicetable.Profile, bool) {
 	for _, name := range []string{c.Device, c.Ceiling.Device} {
 		if name == "" {
@@ -100,23 +101,19 @@ func (c CostConfig) target() (cudadevicetable.Target, bool) {
 	return cudadevicetable.Target{}, false
 }
 
-func (c CostConfig) hasWGMMA() bool {
+// supports reports whether the target c describes has feature, as probed
+// with ptxas and recorded in [cudadevicetable]. A target that was never
+// probed for feature is an error, not a no.
+func (c CostConfig) supports(feature string) (bool, error) {
+	target := c.deviceName()
 	if t, ok := c.target(); ok {
-		yes, err := t.Supports("wgmma")
-		return err == nil && yes
+		target = t.Target
 	}
-	return false
-}
-
-func (c CostConfig) hasCluster() bool {
-	if t, ok := c.target(); ok {
-		yes, err := t.Supports("cluster")
-		return err == nil && yes
+	a := cudadevicetable.Ask(target, feature)
+	if !a.Measured {
+		return false, fmt.Errorf("cudalower: target %s was never probed for %s", target, feature)
 	}
-	if p, ok := c.profile(); ok {
-		return p.ClusterSize.Value > 0
-	}
-	return false
+	return a.Supported, nil
 }
 
 func (c CostConfig) norm() (CostConfig, error) {
@@ -204,6 +201,9 @@ func (c CostConfig) isBlackwell() bool {
 //     and CanCluster holds;
 //   - PagedAttention enables Swizzle, TableAhead = Stages - 1, and
 //     DeviceSplits (or ClusterCombine when splits are a multiple of 8).
+//
+// It is an error if a choice depends on a feature the target cfg describes
+// was never probed for: an unprobed target is not an unsupported one.
 func (p *Plan) SelectSchedules(cfg CostConfig) error {
 	cfg, err := cfg.norm()
 	if err != nil {
@@ -244,24 +244,36 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 				if _, err := cand.norm(); err == nil {
 					*k.Tile = cand
 				}
-			} else if cfg.hasWGMMA() && k.M >= 64 && t.K >= 64 && t.K%64 == 0 && t.Weight != WeightBF16HiLo {
-				cand := t
-				cand.BM = 128
-				if cand.N%128 == 0 && (!cand.GLU || (cand.N/2)%64 == 0) {
-					cand.BN = 128
-				} else {
-					cand.BN = 64
+			} else if k.M >= 64 && t.K >= 64 && t.K%64 == 0 && t.Weight != WeightBF16HiLo {
+				wgmma, err := cfg.supports("wgmma")
+				if err != nil {
+					return fmt.Errorf("select schedule %s: %w", t.Name, err)
 				}
-				cand.WGMMA = true
-				cand.Swizzle128B = true
-				cand.GroupM = 8
-				if _, err := cand.norm(); err == nil {
-					*k.Tile = cand
+				if wgmma {
+					cand := t
+					cand.BM = 128
+					if cand.N%128 == 0 && (!cand.GLU || (cand.N/2)%64 == 0) {
+						cand.BN = 128
+					} else {
+						cand.BN = 64
+					}
+					cand.WGMMA = true
+					cand.Swizzle128B = true
+					cand.GroupM = 8
+					if _, err := cand.norm(); err == nil {
+						*k.Tile = cand
+					}
 				}
 			}
 		case k.Row != nil:
-			if cfg.hasCluster() && k.Row.CanCluster() {
-				k.Row.Cluster = true
+			if k.Row.CanCluster() {
+				cluster, err := cfg.supports("cluster")
+				if err != nil {
+					return fmt.Errorf("select schedule %s: %w", k.Row.Name, err)
+				}
+				if cluster {
+					k.Row.Cluster = true
+				}
 			}
 		case k.Attention != nil:
 			a := *k.Attention

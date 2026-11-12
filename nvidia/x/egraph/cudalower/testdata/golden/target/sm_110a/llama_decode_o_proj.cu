@@ -461,93 +461,336 @@ EG_DEV float eg_sigmoid(float x) { return 1.0f / (1.0f + expf(-x)); }
 EG_DEV float eg_silu(float x) { return x / (1.0f + expf(-x)); }
 #endif // EG_PRELUDE
 
-// llama_decode_o_proj_llama_decode_o_proj_out: out[m,n] = (add $0 $1) over x[M,4096] bf16 · W[4096,4096] bf16, M <= 4.
-template <int M>
-__global__ void __launch_bounds__(256) llama_decode_o_proj_llama_decode_o_proj_out(
-    const uint16_t* __restrict__ x,
-    const uint16_t* __restrict__ w,
+#ifndef EG_UMMA_HELPERS
+#define EG_UMMA_HELPERS
+#if defined(EG_HOST_EMU)
+#include "umma.h"
+typedef eg_emu_tensor_map eg_tmap;
+#define EG_TMAP const eg_tmap
+#elif defined(__CUDACC_RTC__)
+// NVRTC has no cuda.h. The host encodes the maps with the driver and
+// passes their 128 bytes by value.
+struct alignas(64) eg_tmap { unsigned long long opaque[16]; };
+#define EG_TMAP const __grid_constant__ eg_tmap
+#else
+#include <cuda.h>
+typedef CUtensorMap eg_tmap;
+#define EG_TMAP const __grid_constant__ eg_tmap
+#endif
+
+// eg_umma_saddr returns p's address in the shared window, as descriptors
+// and mbarrier operands take it.
+EG_DEV uint32_t eg_umma_saddr(const void* p) {
+#if defined(EG_HOST_EMU)
+    return (uint32_t)((const unsigned char*)p - eg_emu_dynamic_smem());
+#else
+    return (uint32_t)__cvta_generic_to_shared(p);
+#endif
+}
+
+// eg_umma_align1024 rounds p up to a 1024-byte aligned shared address, as
+// the 128-byte swizzle needs.
+EG_DEV unsigned char* eg_umma_align1024(unsigned char* p) {
+    return p + ((1024u - (eg_umma_saddr(p) & 1023u)) & 1023u);
+}
+
+EG_DEV void eg_umma_bar_init(uint64_t* bar, uint32_t count) {
+#if defined(EG_HOST_EMU)
+    eg_emu_mbar_init(bar, (int)count);
+#else
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], %1;" :: "r"(eg_umma_saddr(bar)), "r"(count) : "memory");
+#endif
+}
+
+// eg_umma_bar_fence_init makes initialized mbarriers visible to the async proxy.
+EG_DEV void eg_umma_bar_fence_init() {
+#if !defined(EG_HOST_EMU)
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+#endif
+}
+
+// eg_umma_bar_expect arrives on bar and adds bytes to the transaction bytes
+// its phase waits for.
+EG_DEV void eg_umma_bar_expect(uint64_t* bar, uint32_t bytes) {
+#if defined(EG_HOST_EMU)
+    eg_emu_mbar_arrive_expect_tx(bar, bytes);
+#else
+    asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" :: "r"(eg_umma_saddr(bar)), "r"(bytes) : "memory");
+#endif
+}
+
+// eg_umma_bar_wait returns once the phase of bar with parity parity has completed.
+EG_DEV void eg_umma_bar_wait(uint64_t* bar, uint32_t parity) {
+#if defined(EG_HOST_EMU)
+    eg_emu_mbar_wait(bar, (int)parity);
+#else
+    asm volatile(
+        "{\n.reg .pred p;\nEG_UMMA_WAIT_%=:\n"
+        "mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1;\n"
+        "@!p bra EG_UMMA_WAIT_%=;\n}\n" :: "r"(eg_umma_saddr(bar)), "r"(parity) : "memory");
+#endif
+}
+
+// eg_umma_tma loads the box of map at element (c0, c1) into dst, completing
+// its bytes on bar.
+EG_DEV void eg_umma_tma(void* dst, const eg_tmap* map, int c0, int c1, uint64_t* bar) {
+#if defined(EG_HOST_EMU)
+    eg_emu_cp_async_bulk_tensor_2d(dst, map, c0, c1, bar);
+#else
+    asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                 :: "r"(eg_umma_saddr(dst)), "l"(map), "r"(c0), "r"(c1), "r"(eg_umma_saddr(bar)) : "memory");
+#endif
+}
+
+// eg_umma_alloc allocates cols tensor-memory columns, storing the base
+// address in *slot, and gives up the right to allocate more. One warp calls it.
+EG_DEV void eg_umma_alloc(uint32_t* slot, uint32_t cols) {
+#if defined(EG_HOST_EMU)
+    if ((threadIdx.x & 31) == 0) {
+        eg_emu_umma_alloc(slot, cols);
+        eg_emu_umma_relinquish();
+    }
+#else
+    asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], %1;\n"
+                 "tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;"
+                 :: "r"(eg_umma_saddr(slot)), "r"(cols) : "memory");
+#endif
+}
+
+// eg_umma_dealloc frees the cols columns at taddr. One warp calls it.
+EG_DEV void eg_umma_dealloc(uint32_t taddr, uint32_t cols) {
+#if defined(EG_HOST_EMU)
+    if ((threadIdx.x & 31) == 0) eg_emu_umma_dealloc(taddr, cols);
+#else
+    asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;" :: "r"(taddr), "r"(cols) : "memory");
+#endif
+}
+
+// eg_umma_fence_before and eg_umma_fence_after order tcgen05 operations
+// around a thread synchronization.
+EG_DEV void eg_umma_fence_before() {
+#if !defined(EG_HOST_EMU)
+    asm volatile("tcgen05.fence::before_thread_sync;" ::: "memory");
+#endif
+}
+
+EG_DEV void eg_umma_fence_after() {
+#if !defined(EG_HOST_EMU)
+    asm volatile("tcgen05.fence::after_thread_sync;" ::: "memory");
+#endif
+}
+
+// eg_umma_desc_sw128 describes a K-major operand at p, 1024-byte aligned up
+// to a K step's byte offset within the row: rows of 128 bytes with the
+// 128-byte swizzle, 8-row groups 1024 bytes apart.
+EG_DEV uint64_t eg_umma_desc_sw128(const void* p) {
+    return (uint64_t)((eg_umma_saddr(p) >> 4) & 0x3fffu) | (1ull << 16) | (64ull << 32) | (1ull << 46) | (2ull << 61);
+}
+
+// eg_umma_desc_plain describes an unswizzled K-major operand at p: 8-row by
+// 16-byte core matrices, lbo bytes apart along K and sbo bytes apart along rows.
+EG_DEV uint64_t eg_umma_desc_plain(const void* p, uint32_t lbo, uint32_t sbo) {
+    return (uint64_t)((eg_umma_saddr(p) >> 4) & 0x3fffu) | ((uint64_t)((lbo >> 4) & 0x3fffu) << 16) |
+           ((uint64_t)((sbo >> 4) & 0x3fffu) << 32) | (1ull << 46);
+}
+
+// eg_umma_f16 issues D (+)= A·Bᵀ, one 16-element K step of BF16 or F16
+// operands, FP32 accumulator in tensor memory at d. One thread calls it.
+EG_DEV void eg_umma_f16(uint32_t d, uint64_t a, uint64_t b, uint32_t idesc, uint32_t accumulate) {
+#if defined(EG_HOST_EMU)
+    eg_emu_umma_mma(eg_umma_kind_f16, d, a, b, idesc, (int)accumulate, 0, 0);
+#else
+    asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %4, 0;\n"
+                 "tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p;\n}"
+                 :: "r"(d), "l"(a), "l"(b), "r"(idesc), "r"(accumulate) : "memory");
+#endif
+}
+
+// eg_umma_nvfp4 issues D (+)= (A·sfa)·(B·sfb)ᵀ, one 64-element K step of
+// E2M1 operands with UE4M3 scales per 16 elements in tensor memory at sfa
+// and sfb. One thread calls it.
+EG_DEV void eg_umma_nvfp4(uint32_t d, uint64_t a, uint64_t b, uint32_t idesc, uint32_t accumulate, uint32_t sfa, uint32_t sfb) {
+#if defined(EG_HOST_EMU)
+    eg_emu_umma_mma(eg_umma_kind_mxf4nvf4, d, a, b, idesc, (int)accumulate, sfa, sfb);
+#else
+    asm volatile("{\n.reg .pred p;\nsetp.ne.b32 p, %4, 0;\n"
+                 "tcgen05.mma.cta_group::1.kind::mxf4nvf4.block_scale.scale_vec::4X [%0], %1, %2, %3, [%5], [%6], p;\n}"
+                 :: "r"(d), "l"(a), "l"(b), "r"(idesc), "r"(accumulate), "r"(sfa), "r"(sfb) : "memory");
+#endif
+}
+
+// eg_umma_cp_scales copies a 128-row scale chunk, 32 rows of 16 bytes
+// described by s, into four columns at taddr of every lane quadrant.
+EG_DEV void eg_umma_cp_scales(uint32_t taddr, uint64_t s) {
+#if defined(EG_HOST_EMU)
+    eg_emu_umma_cp_32x128b_warpx4(taddr, s);
+#else
+    asm volatile("tcgen05.cp.cta_group::1.32x128b.warpx4 [%0], %1;" :: "r"(taddr), "l"(s) : "memory");
+#endif
+}
+
+// eg_umma_commit arrives on bar once this thread's earlier tcgen05
+// operations complete.
+EG_DEV void eg_umma_commit(uint64_t* bar) {
+#if defined(EG_HOST_EMU)
+    eg_emu_umma_commit(bar);
+#else
+    asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];"
+                 :: "r"(eg_umma_saddr(bar)) : "memory");
+#endif
+}
+
+// eg_umma_ld16 loads 16 consecutive 32-bit columns of the calling thread's
+// tensor-memory lane and waits for them. The warp's 32 threads call it.
+EG_DEV void eg_umma_ld16(uint32_t r[16], uint32_t taddr) {
+#if defined(EG_HOST_EMU)
+    eg_emu_umma_ld(r, taddr, 16);
+#else
+    asm volatile("tcgen05.ld.sync.aligned.32x32b.x16.b32 "
+                 "{%0,%1,%2,%3,%4,%5,%6,%7,%8,%9,%10,%11,%12,%13,%14,%15}, [%16];\n"
+                 "tcgen05.wait::ld.sync.aligned;"
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]), "=r"(r[4]), "=r"(r[5]), "=r"(r[6]), "=r"(r[7]),
+                   "=r"(r[8]), "=r"(r[9]), "=r"(r[10]), "=r"(r[11]), "=r"(r[12]), "=r"(r[13]), "=r"(r[14]), "=r"(r[15])
+                 : "r"(taddr) : "memory");
+#endif
+}
+
+// eg_umma_e2m1 rounds f to the nearest E2M1 code, ties to even, saturating.
+EG_DEV uint32_t eg_umma_e2m1(float f) {
+    const float a = fabsf(f);
+    const uint32_t c = a <= 0.25f ? 0u : a < 0.75f ? 1u : a <= 1.25f ? 2u : a < 1.75f ? 3u : a <= 2.5f ? 4u : a < 3.5f ? 5u : a <= 5.0f ? 6u : 7u;
+    return c | (f < 0.0f && c != 0u ? 8u : 0u);
+}
+
+#if !defined(__CUDACC_RTC__)
+// eg_umma_tmap_2d encodes a 2D tensor map over a row-major [outer, inner]
+// tensor of elem_bytes elements (BF16 for 2, bytes for 1), rows stride
+// bytes apart, read in boxes of box_inner by box_outer elements.
+static inline eg_tmap eg_umma_tmap_2d(const void* base, int elem_bytes, uint64_t inner, uint64_t outer, uint64_t stride,
+                                      uint32_t box_inner, uint32_t box_outer, bool swizzle128) {
+#if defined(EG_HOST_EMU)
+    return eg_emu_make_tensor_map_2d(base, (uint32_t)elem_bytes, inner, outer, stride, box_inner, box_outer, swizzle128);
+#else
+    typedef CUresult (*encode_fn)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
+                                  const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
+                                  CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
+    static encode_fn encode = nullptr;
+    if (!encode) {
+        cudaDriverEntryPointQueryResult q;
+        cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", (void**)&encode, 12000, cudaEnableDefault, &q);
+    }
+    CUtensorMap m;
+    const cuuint64_t dims[2] = {inner, outer}, strides[1] = {stride};
+    const cuuint32_t box[2] = {box_inner, box_outer}, elem[2] = {1, 1};
+    encode(&m, elem_bytes == 2 ? CU_TENSOR_MAP_DATA_TYPE_BFLOAT16 : CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, const_cast<void*>(base),
+           dims, strides, box, elem, CU_TENSOR_MAP_INTERLEAVE_NONE,
+           swizzle128 ? CU_TENSOR_MAP_SWIZZLE_128B : CU_TENSOR_MAP_SWIZZLE_NONE,
+           CU_TENSOR_MAP_L2_PROMOTION_L2_256B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+    return m;
+#endif
+}
+#endif // !__CUDACC_RTC__
+#endif // EG_UMMA_HELPERS
+
+// llama_decode_o_proj_llama_decode_o_proj_out: tcgen05 decode GEMM, bf16, N=4096 K=4096, 128x16 accumulator, 8 stages.
+__global__ void __launch_bounds__(128) llama_decode_o_proj_llama_decode_o_proj_out(
+    int m_total,
+    EG_TMAP tm_a,
+    EG_TMAP tm_b,
     const float* __restrict__ e1,
     float* __restrict__ out) {
-    constexpr int N = 4096, K = 4096, R = 4, WARPS = 8, U = 2, SPLIT = 1, MAXM = 4;
-    static_assert(M >= 1 && M <= MAXM, "M out of range");
-    constexpr int STEPS = 16;  // 32-lane steps of 8 values along K
-    const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
-    const int n0 = blockIdx.x * R;
-    const int first = blockIdx.y * (STEPS / SPLIT), last = first + STEPS / SPLIT;
-    float acc[R][M];
-#pragma unroll
-    for (int r = 0; r < R; ++r)
-#pragma unroll
-        for (int m = 0; m < M; ++m) acc[r][m] = 0.0f;
-    {
-        const int base = first + warp;
-        eg_u32x4 wv[U][R][1];
-#pragma unroll
-        for (int u = 0; u < U; ++u) {
-            const int s = base + u * WARPS;
-#pragma unroll
-            for (int r = 0; r < R; ++r) {
-                wv[u][r][0] = s < last ? eg_ldg_stream(w + (size_t)(n0 + r) * K + s * 256 + lane * 8) : eg_u32x4{0, 0, 0, 0};
+    constexpr int N = 4096, S = 8, KT = 64, NQ = 16, TCOLS = 32;
+    constexpr uint32_t IDESC = 0x8040490u;
+    constexpr uint32_t A_BYTES = 128 * 128, B_BYTES = NQ * 128;
+    constexpr uint32_t TX = A_BYTES + B_BYTES;
+    constexpr uint32_t STAGE = 18432; // TX rounded up to 1024 bytes
+    EG_DYNAMIC_SMEM(unsigned char, smem_raw);
+    uint64_t* const full = reinterpret_cast<uint64_t*>(smem_raw);
+    uint64_t* const empty = full + S;
+    uint64_t* const accum = empty + S;
+    uint32_t* const tslot = reinterpret_cast<uint32_t*>(accum + 1);
+    unsigned char* const tiles = eg_umma_align1024(smem_raw + 1024);
+    const int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const int a_row0 = blockIdx.x * 128, b_row0 = 0; // A: W rows n, B: x rows m
+    if (warp == 0) {
+        if (lane == 0) {
+            for (int s = 0; s < S; ++s) {
+                eg_umma_bar_init(&full[s], 1);
+                eg_umma_bar_init(&empty[s], 1);
             }
+            eg_umma_bar_init(accum, 1);
+            eg_umma_bar_fence_init();
         }
-#pragma unroll
-        for (int u = 0; u < U; ++u) {
-            const int s = base + u * WARPS;
-            if (s >= last) break;
-#pragma unroll
-            for (int m = 0; m < M; ++m) {
-                const eg_u32x4 xv = eg_ldg16(x + (size_t)m * K + s * 256 + lane * 8);
-                const uint32_t xw[4] = {xv.x, xv.y, xv.z, xv.w};
-#pragma unroll
-                for (int r = 0; r < R; ++r) {
-                    float a = acc[r][m];
-                    {
-                        const uint32_t ww[4] = {wv[u][r][0].x, wv[u][r][0].y, wv[u][r][0].z, wv[u][r][0].w};
-#pragma unroll
-                        for (int j = 0; j < 4; ++j) {
-                            a += eg_bf16_to_f32(xw[j]) * eg_bf16_to_f32(ww[j]);
-                            a += eg_bf16_hi_to_f32(xw[j]) * eg_bf16_hi_to_f32(ww[j]);
-                        }
-                    }
-                    acc[r][m] = a;
-                }
-            }
-        }
+        eg_umma_alloc(tslot, TCOLS);
     }
-#pragma unroll
-    for (int r = 0; r < R; ++r)
-#pragma unroll
-        for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum(acc[r][m]);
-    __shared__ float red[WARPS][R][M];
-    if (lane == 0) {
-#pragma unroll
-        for (int r = 0; r < R; ++r)
-#pragma unroll
-            for (int m = 0; m < M; ++m) red[warp][r][m] = acc[r][m];
-    }
+    eg_umma_fence_before();
     __syncthreads();
-    const int t = threadIdx.x;
-    float v = 0.0f;
-    if (t < R * M) {
-        for (int i = 0; i < WARPS; ++i) v += red[i][t / M][t % M];
+    eg_umma_fence_after();
+    const uint32_t tmem = *tslot;
+
+    if (warp == 0 && lane == 0) {
+        // Producer: a stage is free once the MMAs reading it commit.
+        for (int kt = 0; kt < KT; ++kt) {
+            const int s = kt % S;
+            if (kt >= S) eg_umma_bar_wait(&empty[s], (kt / S - 1) & 1);
+            unsigned char* const st = tiles + s * STAGE;
+            eg_umma_bar_expect(&full[s], TX);
+            eg_umma_tma(st, &tm_a, kt * 64, a_row0, &full[s]);
+            eg_umma_tma(st + A_BYTES, &tm_b, kt * 64, b_row0, &full[s]);
+        }
+    } else if (warp == 1) {
+        // MMA issuer.
+        for (int kt = 0; kt < KT; ++kt) {
+            const int s = kt % S;
+            unsigned char* const st = tiles + s * STAGE;
+            eg_umma_bar_wait(&full[s], (kt / S) & 1);
+            eg_umma_fence_after();
+            if (lane == 0) {
+                for (int kk = 0; kk < 4; ++kk) {
+                    const uint64_t da = eg_umma_desc_sw128(st + kk * 32), db = eg_umma_desc_sw128(st + A_BYTES + kk * 32);
+                    eg_umma_f16(tmem, da, db, IDESC, (kt | kk) != 0);
+                }
+                eg_umma_commit(&empty[s]);
+            }
+            __syncwarp();
+        }
+        if (lane == 0) eg_umma_commit(accum);
+        __syncwarp();
     }
-    if (t < R * M) {
-        const int n = n0 + t / M, m = t % M;
-        out[(size_t)m * N + n] = ((v) + (e1[m * N + n]));
+
+    // Epilogue: warp w reads TMEM lanes [32w, 32w + 32), row p of A.
+    eg_umma_bar_wait(accum, 0);
+    __syncwarp();
+    eg_umma_fence_after();
+    const int p = a_row0 + 32 * warp + lane;
+    for (int c0 = 0; c0 < NQ; c0 += 16) {
+        uint32_t r[16];
+        eg_umma_ld16(r, tmem + ((uint32_t)(32 * warp) << 16) + (uint32_t)c0);
+        #pragma unroll
+        for (int j = 0; j < 16; ++j) {
+            const int m = c0 + j, n = p;
+            if (m >= m_total) continue;
+            float v = __uint_as_float(r[j]);
+            out[(size_t)m * N + n] = ((v) + (e1[m * N + n]));
+        }
+    }
+    eg_umma_fence_before();
+    __syncthreads();
+    if (warp == 0) {
+        eg_umma_fence_after();
+        eg_umma_dealloc(tmem, TCOLS);
     }
 }
 
-inline cudaError_t llama_decode_o_proj_llama_decode_o_proj_out_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, const float* __restrict__ e1, float* __restrict__ out, cudaStream_t stream) {
-    const dim3 grid(1024, 1), block(256);
-    switch (m) {
-    case 0: return cudaSuccess;
-    case 1: EG_LAUNCH(llama_decode_o_proj_llama_decode_o_proj_out<1>, grid, block, 0, stream, x, w, e1, out); break;
-    case 2: EG_LAUNCH(llama_decode_o_proj_llama_decode_o_proj_out<2>, grid, block, 0, stream, x, w, e1, out); break;
-    case 3: EG_LAUNCH(llama_decode_o_proj_llama_decode_o_proj_out<3>, grid, block, 0, stream, x, w, e1, out); break;
-    case 4: EG_LAUNCH(llama_decode_o_proj_llama_decode_o_proj_out<4>, grid, block, 0, stream, x, w, e1, out); break;
-    default: return cudaErrorInvalidValue;
-    }
-    return cudaPeekAtLastError();
+inline void llama_decode_o_proj_llama_decode_o_proj_out_launch(int m, const uint16_t* x, const uint16_t* w, const float* e1, float* out, cudaStream_t stream) {
+    if (m <= 0 || m > 4) return;
+    constexpr int smem = 149504, N = 4096, K = 4096;
+    static const cudaError_t attr = cudaFuncSetAttribute(llama_decode_o_proj_llama_decode_o_proj_out, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);
+    (void)attr;
+    const eg_tmap ta = eg_umma_tmap_2d(w, 2, K, N, K * 2, 64, 128, true);
+    const eg_tmap tb = eg_umma_tmap_2d(x, 2, K, m, K * 2, 64, 16, true);
+    const dim3 grid(N / 128, 1), block(128);
+    EG_LAUNCH(llama_decode_o_proj_llama_decode_o_proj_out, grid, block, smem, stream, m, ta, tb, e1, out);
 }
 
 inline void llama_decode_o_proj_run(const uint16_t* attn, const uint16_t* w_o, const float* x, float* llama_decode_o_proj_out, cudaStream_t stream) {

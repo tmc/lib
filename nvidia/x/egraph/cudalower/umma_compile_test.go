@@ -39,7 +39,9 @@ func TestUMMAGEMMCompiled(t *testing.T) {
 			Epilogue: MustLambda("(add $0 $1)"), Extras: []Operand{{Name: "res", DType: F32, Broadcast: Full}}},
 	}
 	for _, target := range cudadevicetable.Targets() {
-		if !UMMATarget(target) {
+		if umma, err := UMMATarget(target); err != nil {
+			t.Fatal(err)
+		} else if !umma {
 			continue
 		}
 		for _, g := range gemms {

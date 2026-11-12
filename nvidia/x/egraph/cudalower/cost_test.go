@@ -406,7 +406,7 @@ func TestIsBlackwellAndFP4Schedules(t *testing.T) {
 	}
 
 	for _, target := range targetGoldenTargets {
-		wantBlackwell := target == "sm_100a" || target == "sm_103a" || target == "sm_110" || target == "sm_120" || target == "sm_121a"
+		wantBlackwell := target == "sm_100a" || target == "sm_103a" || target == "sm_110a" || target == "sm_120" || target == "sm_121a"
 		cfg := targetCostConfig(target)
 		if got := cfg.isBlackwell(); got != wantBlackwell {
 			t.Errorf("%s isBlackwell() = %t, want %t", target, got, wantBlackwell)

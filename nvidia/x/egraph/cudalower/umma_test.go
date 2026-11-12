@@ -371,11 +371,11 @@ func TestCompileForUMMA(t *testing.T) {
 		target string
 		m      int
 		fp4    bool
-		want   string // kernel kinds in order
+		want   string // kernel kinds in order; "error" means CompileFor refuses
 	}{
 		{"", 3, false, "row gemm"},
 		{"sm_121a", 3, false, "row gemm"},
-		{"sm_100f", 3, false, "row gemm"}, // not in cudadevicetable
+		{"sm_100f", 3, false, "error"}, // never probed: not a target without tcgen05
 		{"sm_100a", 3, false, "row umma"},
 		{"sm_103a", 3, false, "row umma"},
 		{"sm_103a", 130, false, "row umma"},
@@ -410,6 +410,12 @@ func TestCompileForUMMA(t *testing.T) {
 				t.Fatal(err)
 			}
 			plan, err := CompileFor(expr, "proj", F32, tt.target)
+			if tt.want == "error" {
+				if err == nil {
+					t.Fatalf("CompileFor(%q) succeeded, want an error", tt.target)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -434,7 +440,9 @@ func TestCompileForUMMA(t *testing.T) {
 			if _, err := plan.Source(); err != nil {
 				t.Fatal(err)
 			}
-			if !UMMATarget(tt.target) {
+			if umma, err := UMMATarget(tt.target); err != nil {
+				t.Fatal(err)
+			} else if !umma {
 				return
 			}
 			want, err := Eval(expr, env)

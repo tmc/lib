@@ -19,7 +19,7 @@ var targetGoldenTargets = []string{
 	"sm_90a",
 	"sm_100a",
 	"sm_103a",
-	"sm_110",
+	"sm_110a",
 	"sm_120",
 	"sm_121a",
 }

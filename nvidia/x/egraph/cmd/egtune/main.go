@@ -360,7 +360,11 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 	const eps = 1e-5
 
 	target := spec.Arch
-	if cudalower.UMMATarget(target) {
+	umma, err := cudalower.UMMATarget(target)
+	if err != nil {
+		return nil, 0, nil, nil, err
+	}
+	if umma {
 		// Use sm_90a for megakernel lowering when target is tcgen05 so
 		// cross-layer persistent megakernels lower cleanly across all M buckets.
 		target = "sm_90a"

@@ -292,7 +292,11 @@ func NewEGServer(cfg ServerConfig) (*EGServer, error) {
 	}
 
 	builderTarget := cfg.Arch
-	if cudalower.UMMATarget(builderTarget) {
+	umma, err := cudalower.UMMATarget(builderTarget)
+	if err != nil {
+		return nil, fmt.Errorf("egserve: %w", err)
+	}
+	if umma {
 		builderTarget = "sm_90a"
 	}
 	headDim := 64

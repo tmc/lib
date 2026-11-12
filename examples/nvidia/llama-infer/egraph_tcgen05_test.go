@@ -33,6 +33,8 @@ func TestCheckEgraphTarget(t *testing.T) {
 		{"sm_121a", "sm_100a", "lowers its gemms to tcgen05"},
 		{"sm_100a", "sm_103a", "is not this device's sm_100a"},
 		{"sm_121a", "sm_90a", "is not this device's sm_121a"},
+		// A device the table never probed is not one without tcgen05.
+		{"sm_130a", "GB300", "never probed for tcgen05"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.dev+"/"+tt.target, func(t *testing.T) {

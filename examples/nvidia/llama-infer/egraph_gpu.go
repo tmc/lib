@@ -1208,7 +1208,15 @@ func checkEgraphTarget(dev string, p cudadevicetable.Profile) error {
 	if p.Target == dev {
 		return nil
 	}
-	if cudalower.UMMATarget(p.Target) && !cudalower.UMMATarget(dev) {
+	planUMMA, err := cudalower.UMMATarget(p.Target)
+	if err != nil {
+		return fmt.Errorf("e-graph target: %w", err)
+	}
+	devUMMA, err := cudalower.UMMATarget(dev)
+	if err != nil {
+		return fmt.Errorf("e-graph device: %w", err)
+	}
+	if planUMMA && !devUMMA {
 		return fmt.Errorf("e-graph target %s (%s) lowers its gemms to tcgen05, which this %s device lacks; use -egraph-emit to compile for it", p.Target, p.Product, dev)
 	}
 	return fmt.Errorf("e-graph target %s (%s) is not this device's %s", p.Target, p.Product, dev)
