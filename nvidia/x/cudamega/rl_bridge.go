@@ -397,7 +397,9 @@ func seedToUnitFloat32(seed uint32) float32 {
 
 // EmitCUDA emits CUDA C++ device functions for the zero-PCIe in-VRAM RL loop:
 // rl_downsample_frame_l2 for RoleSim, rl_policy_act_l2 for RoleServe writing
-// DoomTicCmd, and rl_grpo_update_l2 for RoleTrain.
+// DoomTicCmd, and rl_grpo_update_l2 for RoleTrain. The step function
+// funcName calls __syncthreads, so its tid and num_threads must index the
+// threads of one CTA and every thread of that CTA must call it.
 func (b *RLBridge) EmitCUDA(funcName string) (string, error) {
 	if b == nil {
 		return "", errors.New("cudamega: nil RLBridge")
@@ -567,6 +569,10 @@ func (b *RLBridge) EmitCUDA(funcName string) (string, error) {
 	sb.WriteString("    int num_threads\n")
 	sb.WriteString(") {\n")
 	sb.WriteString("    rl_downsample_frame_l2(fb, obs_l2, tid, num_threads);\n")
+	sb.WriteString("    // Thread 0 reads every obs_l2 word; the others store them. The fence\n")
+	sb.WriteString("    // above orders a thread's own stores only; the barrier makes thread 0\n")
+	sb.WriteString("    // wait for them. tid and num_threads must span one CTA.\n")
+	sb.WriteString("    __syncthreads();\n")
 	sb.WriteString("    if (tid == 0) {\n")
 	sb.WriteString("        rl_policy_act_l2(obs_l2, policy_weights_l2, step_seed, out_cmd, out_action, out_log_prob);\n")
 	sb.WriteString("    }\n")
