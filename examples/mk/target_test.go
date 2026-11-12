@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
 func TestResolveTarget(t *testing.T) {
@@ -52,5 +54,40 @@ func TestScoreCandidatePeakPrecision(t *testing.T) {
 	}
 	if _, err := scoreCandidateAnalytically(bf16, "", ""); err == nil {
 		t.Errorf("score with no target succeeded")
+	}
+}
+
+// TestCeilingsForTwinProducts covers an architecture with two products
+// that agree on bandwidth, which no current table row has: one of them
+// has a cudaroofline ceiling, and that ceiling may price it only when it
+// is named or is its architecture's only product.
+func TestCeilingsForTwinProducts(t *testing.T) {
+	h200, err := cudadevicetable.LookupProfile("H200")
+	if err != nil {
+		t.Fatal(err)
+	}
+	twin := h200
+	twin.Product = "H200 twin"
+	both := []cudadevicetable.Profile{h200, twin}
+	tests := []struct {
+		name       string
+		device     string
+		products   []cudadevicetable.Profile
+		wantSource string
+	}{
+		{"named", "NVIDIA H200", both, "cudaroofline NVIDIA H200"},
+		{"only product", "", []cudadevicetable.Profile{h200}, "cudaroofline NVIDIA H200"},
+		{"unnamed twin", "", both, "cudadevicetable H200 H200 twin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := ceilingsFor(tt.device, h200, tt.products, 4)
+			if d.Source != tt.wantSource {
+				t.Fatalf("Source = %q, want %q", d.Source, tt.wantSource)
+			}
+			if strings.HasPrefix(tt.wantSource, "cudadevicetable") && (d.PeakBF16TFLOPS != 0 || d.PeakFP8TFLOPS != 0) {
+				t.Fatalf("unnamed twin priced with H200 peaks: BF16 %v FP8 %v", d.PeakBF16TFLOPS, d.PeakFP8TFLOPS)
+			}
+		})
 	}
 }

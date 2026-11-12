@@ -82,7 +82,13 @@ func ResolveHardwareRooflineSpec(device, arch string) (HardwareRooflineSpec, err
 	if err != nil {
 		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q: %v", errUnknownRooflineArch, arch, err)
 	}
-	products := cudadevicetable.TargetProfiles(p.Target)
+	return rooflineSpecFor(arch, device, p, cudadevicetable.TargetProfiles(p.Target)), nil
+}
+
+// rooflineSpecFor returns the spec for product p of arch, which device
+// names or which is the profile arch's products share when device is
+// empty; products are all of arch's products.
+func rooflineSpecFor(arch, device string, p cudadevicetable.Profile, products []cudadevicetable.Profile) HardwareRooflineSpec {
 	var spec HardwareRooflineSpec
 	if c, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident); err == nil && (device != "" || len(products) == 1) {
 		spec = deviceRooflineSpec(arch, c)
@@ -103,7 +109,7 @@ func ResolveHardwareRooflineSpec(device, arch string) (HardwareRooflineSpec, err
 	if spec.PeakHBMBandwidthGBps > 0 && spec.PeakFP32GFLOPS > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
 	}
-	return spec, nil
+	return spec
 }
 
 // deviceRooflineSpec returns arch's spec from cudaroofline ceiling c. A

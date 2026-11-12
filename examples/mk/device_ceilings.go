@@ -51,8 +51,6 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 	if err != nil {
 		return deviceCeilings{}, err
 	}
-	d := deviceCeilings{NVLinkGBs: float64(p.NVLinkGBps.Value)}
-	products := cudadevicetable.TargetProfiles(p.Target)
 	// Unnamed, the generation is the one arch's products share, if any.
 	gen := p.NVLinkGen
 	if device == "" {
@@ -60,7 +58,15 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 			gen = tp.NVLinkGen
 		}
 	}
-	d.NVLinkGen = int(gen.Value)
+	return ceilingsFor(device, p, cudadevicetable.TargetProfiles(p.Target), int(gen.Value)), nil
+}
+
+// ceilingsFor returns the ceilings of product p, which device names or
+// which is the profile its architecture's products share when device is
+// empty; products are all of that architecture's products and gen is the
+// NVLink generation.
+func ceilingsFor(device string, p cudadevicetable.Profile, products []cudadevicetable.Profile, gen int) deviceCeilings {
+	d := deviceCeilings{NVLinkGBs: float64(p.NVLinkGBps.Value), NVLinkGen: gen}
 	if device != "" || len(products) == 1 {
 		if c, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident); err == nil {
 			m := cudaroofline.NewModelWithCeiling(c)
@@ -74,7 +80,7 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 			} else {
 				d.FP8Unknown = fmt.Sprintf("no FP8 peak for %s: %v", c.Device, err)
 			}
-			return d, nil
+			return d
 		}
 	}
 	var names []string
@@ -86,7 +92,7 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 	d.MemBandwidthGBs = float64(p.MemoryGBps.Value)
 	d.Source = "cudadevicetable " + strings.Join(names, " ")
 	d.FP8Unknown = fmt.Sprintf("no FP8 peak for %s: cudaroofline has no ceiling for it", strings.Join(names, " or "))
-	return d, nil
+	return d
 }
 
 // targetFlags defines -arch and -device on fs. Neither has a default: a
