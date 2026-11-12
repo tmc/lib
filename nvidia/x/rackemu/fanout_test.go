@@ -105,12 +105,18 @@ func TestStats(t *testing.T) {
 
 // TestPlantedTrayDelay plants a 100 us hop-1 delay on odd steps of the
 // last tray and checks that it shows in that tray's reads and no other's.
-// The host may be loaded, so the test does not compare latencies with a
-// threshold. It relies on two facts that hold under any load: no rank of
-// the delayed tray can read a delayed step sooner than 100 us after the
-// planner's write, because its leader has not yet written it; and over
-// hundreds of steps, every other tray and step reads sooner than that at
-// least once.
+// The host may be loaded, and a loaded host can make every tray late on
+// alternate steps, so the test compares no latency with a fixed bound.
+// It relies on one fact that holds under any load, that no rank of the
+// delayed tray can read a delayed step sooner than 100 us after the
+// planner's write, and on a contrast that cancels whatever a step does to
+// every tray: how much later a tray read odd step s than step s-1, less
+// the same for the ranks of the other trays. Its median must be at least
+// half the planted delay on the delayed tray and less than that on the
+// others. A host that misses most deadlines cannot run the 1 ms period
+// at all and hides the delay behind its own; the test skips the contrast
+// there. On a Mac with 16 CPUs, runs missed at most 11% of reads or at
+// least 92%, and the contrast failed only in the latter.
 func TestPlantedTrayDelay(t *testing.T) {
 	const planted = 100 * time.Microsecond
 	for _, ranks := range []int{4, 8, 36, 72} {
@@ -141,28 +147,83 @@ func TestPlantedTrayDelay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			undelayed := func(s int) bool { return !delayed(s) }
+			on := r.Summary(c.TrayRanks(slow), delayed)
+			t.Logf("tray %d: delayed steps %v", slow, on)
+			if on.N == on.Missed {
+				t.Fatalf("tray %d read no delayed step: %v", slow, on)
+			}
+			if on.Min < planted {
+				t.Errorf("tray %d: delayed steps read %v after the planner's write, want at least %v", slow, on.Min, planted)
+			}
+			if all := r.Summary(seq(c.Ranks), nil); 2*all.Missed > all.N {
+				t.Skipf("host too loaded to resolve a %v delay: %d of %d reads missed the %v deadline", planted, all.Missed, all.N, c.Deadline)
+			}
 			for tray := range c.Trays() {
-				on := r.Summary(c.TrayRanks(tray), delayed)
-				off := r.Summary(c.TrayRanks(tray), undelayed)
-				t.Logf("tray %d: delayed steps %v; other steps %v", tray, on, off)
-				if on.N-on.Missed == 0 || off.N-off.Missed == 0 {
-					t.Errorf("tray %d read no step: delayed steps %v; other steps %v", tray, on, off)
+				var rest []int
+				for o := range c.Trays() {
+					if o == tray || o == slow {
+						continue
+					}
+					rest = append(rest, c.TrayRanks(o)...)
+				}
+				if len(rest) == 0 {
 					continue
 				}
-				if off.Min >= planted {
-					t.Errorf("tray %d: undelayed steps read no sooner than %v, want under %v", tray, off.Min, planted)
+				d := contrast(r, c.TrayRanks(tray), rest)
+				t.Logf("tray %d against the others: %v", tray, d)
+				if d.N == 0 {
+					t.Errorf("tray %d: no pair of steps read by it and the others", tray)
+					continue
 				}
 				switch {
-				case tray == slow && on.Min < planted:
-					t.Errorf("tray %d: delayed steps read %v after the planner's write, want at least %v", tray, on.Min, planted)
-				case tray != slow && on.Min >= planted:
-					t.Errorf("tray %d: steps delayed on tray %d read no sooner than %v here, want under %v", tray, slow, on.Min, planted)
+				case tray == slow && d.P50 < planted/2:
+					t.Errorf("tray %d: delayed steps read a median %v later than the step before, relative to the other trays, want at least %v", tray, d.P50, planted/2)
+				case tray != slow && d.P50 >= planted/2:
+					t.Errorf("tray %d: steps delayed on tray %d read a median %v later than the step before, relative to the other trays, want under %v", tray, slow, d.P50, planted/2)
 				}
 			}
 			t.Logf("total: %v", r.Total(nil))
 		})
 	}
+}
+
+// seq returns 0, 1, ..., n-1.
+func seq(n int) []int {
+	s := make([]int, n)
+	for i := range s {
+		s[i] = i
+	}
+	return s
+}
+
+// contrast summarizes, over odd steps s, how much later ranks a read s
+// than s-1, less how much later ranks b did, each set's read of a step
+// being the median over its ranks that read it. It leaves out a pair
+// either set did not read.
+func contrast(r *Result, a, b []int) Stats {
+	med := func(ranks []int, s int) (time.Duration, bool) {
+		var lat []time.Duration
+		for _, rank := range ranks {
+			if d, o := r.At(rank, s); o == Read {
+				lat = append(lat, d)
+			}
+		}
+		if len(lat) == 0 {
+			return 0, false
+		}
+		return summarize(lat, 0).P50, true
+	}
+	var diff []time.Duration
+	for s := 1; s < r.Steps; s += 2 {
+		a1, ok1 := med(a, s)
+		a0, ok2 := med(a, s-1)
+		b1, ok3 := med(b, s)
+		b0, ok4 := med(b, s-1)
+		if ok1 && ok2 && ok3 && ok4 {
+			diff = append(diff, (a1-a0)-(b1-b0))
+		}
+	}
+	return summarize(diff, 0)
 }
 
 // TestFanoutTable logs the fan-out latency table at the rank counts lane
