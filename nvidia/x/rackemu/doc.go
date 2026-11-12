@@ -15,6 +15,16 @@
 // the descriptor channel to a tray, or keeps one rank busy past the
 // deadline, and the [Result] records how and when each rank stopped.
 //
+// The package does not model membership. The ranks of a [Run] are fixed
+// for the whole run: a dropped tray or a late rank stops ranks or the
+// group, and no spare takes a lost rank's place, the group never
+// shrinks, and no KV cache exists to drop. Failover is
+// [github.com/tmc/lib/nvidia/x/nvl72.Coordinator], whose documented
+// invariants and trace records cover its own method calls only. No test
+// drives a Coordinator from a rackemu drill, so a valid Coordinator trace
+// says nothing about the fan-out here, and a drill here says nothing
+// about failover.
+//
 // Every time the package reports is host emulator latency. It bounds the
 // protocol and the code, not NIC, NVLink or Grace CPU latency.
 package rackemu
