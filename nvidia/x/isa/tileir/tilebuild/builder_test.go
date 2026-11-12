@@ -51,6 +51,38 @@ func TestOpTable(t *testing.T) {
 			})
 			return tok
 		}},
+		{"ForRange", "for", func(b *tilebuild.Builder, x, tok string) string {
+			i64 := tileir.NewTile(nil, tileir.Int64)
+			lo, hi, step := b.ConstI64("lo", 1, nil), b.ConstI64("hi", 9, nil), b.ConstI64("step", 2, nil)
+			b.ForRange(lo, hi, step, i64, true, []string{x}, []tileir.Type{f32x4}, func(iv string, carried []string) {
+				b.Continue(b.BinaryF("addf", carried[0], x, f32x4))
+			})
+			return tok
+		}},
+		{"If", "if", func(b *tilebuild.Builder, x, tok string) string {
+			cond := b.CmpI("less_than", b.ConstI64("a", 1, nil), b.ConstI64("b", 2, nil), true, nil)
+			b.If(cond, []tileir.Type{f32x4}, func() {
+				b.Yield(b.BinaryF("addf", x, x, f32x4))
+			}, func() {
+				b.Yield(x)
+			})
+			return tok
+		}},
+		{"Loop", "loop", func(b *tilebuild.Builder, x, tok string) string {
+			i64 := tileir.NewTile(nil, tileir.Int64)
+			zero, one, n := b.ConstI64("zero", 0, nil), b.ConstI64("one", 1, nil), b.ConstI64("n", 3, nil)
+			b.Loop([]string{zero, x}, []tileir.Type{i64, f32x4}, func(carried []string) {
+				done := b.CmpI("greater_than_or_equal", carried[0], n, true, nil)
+				b.If(done, nil, func() { b.Break(carried...) }, func() { b.Yield() })
+				b.Continue(b.BinaryI("addi", carried[0], one, i64), b.BinaryF("addf", carried[1], x, f32x4))
+			})
+			return tok
+		}},
+		{"Return", "if", func(b *tilebuild.Builder, x, tok string) string {
+			cond := b.CmpI("less_than", b.ConstI64("a", 1, nil), b.ConstI64("b", 2, nil), true, nil)
+			b.If(cond, nil, func() { b.Return() }, func() { b.Yield() })
+			return tok
+		}},
 		{"Reshape", "reshape", func(b *tilebuild.Builder, x, tok string) string {
 			b.Reshape(x, tileir.NewTile([]int64{2, 2}, tileir.Float32))
 			return tok
