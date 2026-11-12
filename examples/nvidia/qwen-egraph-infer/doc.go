@@ -18,6 +18,11 @@
 // there are none: ForwardToken runs it over the hidden state, and the index
 // it returns is not a token.
 //
+// The loader requires every tensor the kernels read, plus o_proj and
+// model.norm, and refuses a checkpoint that lacks one, naming it. Qwen2's
+// q, k and v projection biases and Qwen3's q_norm and k_norm are not
+// loaded: checkpoints that have them load, but no kernel applies them.
+//
 // Usage:
 //
 //	qwen-egraph-infer [-model DIR] [-prompt TEXT]
