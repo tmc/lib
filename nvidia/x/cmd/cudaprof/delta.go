@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -3253,6 +3254,15 @@ func ncuBlockFingerprint(b ncuSourceBlock) string {
 	return fmt.Sprintf("%s|%d|%s|%.0f|%.0f", b.name, len(b.rows), addr, samples, insts)
 }
 
+// parseNCUAddress parses an address from an Nsight Compute source page,
+// which prints them as hex with a 0x prefix.
+func parseNCUAddress(s string) (int64, bool) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(strings.TrimPrefix(s, "0x"), "0X")
+	v, err := strconv.ParseInt(s, 16, 64)
+	return v, err == nil
+}
+
 func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 	candidates := []string{
 		filepath.Join(dir, run.Tag+"-counters.csv"),
@@ -3405,7 +3415,16 @@ func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 					nr.StallSharesPct[k] = round2(100.0 * v / totStall)
 				}
 			}
-			baseAddr, _ := strconv.ParseInt(srcRows[0]["Address"], 16, 64)
+			// Shares are of the kernel's warp-stall samples, the column
+			// each row's count comes from.
+			var totWarpSamples float64
+			for _, sr := range srcRows {
+				if v, err := strconv.ParseFloat(sr["Warp Stall Sampling (All Samples)"], 64); err == nil && v > 0 {
+					totWarpSamples += v
+				}
+			}
+			baseAddr, baseOK := parseNCUAddress(srcRows[0]["Address"])
+			stallNames := slices.Sorted(maps.Keys(ncuStallMap))
 			sortedSrc := slices.Clone(srcRows)
 			sort.SliceStable(sortedSrc, func(a, b int) bool {
 				va, _ := strconv.ParseFloat(sortedSrc[a]["Warp Stall Sampling (All Samples)"], 64)
@@ -3417,25 +3436,26 @@ func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 				if nSamp <= 0 {
 					break
 				}
-				addr, _ := strconv.ParseInt(sr["Address"], 16, 64)
+				// The reason with the most stall samples at this PC; none
+				// if the row records no stall samples.
 				bestReason := ""
-				bestVal := -1.0
-				for short, longName := range ncuStallMap {
+				bestVal := 0.0
+				for _, short := range stallNames {
 					if v, err := strconv.ParseFloat(sr["stall_"+short], 64); err == nil && v > bestVal {
 						bestVal = v
-						bestReason = longName
+						bestReason = ncuStallMap[short]
 					}
 				}
-				share := 0.0
-				if totStall > 0 {
-					share = round2(100.0 * nSamp / totStall)
+				var pcOffset string
+				if addr, ok := parseNCUAddress(sr["Address"]); ok && baseOK {
+					pcOffset = fmt.Sprintf("0x%x", addr-baseAddr)
 				}
 				nr.SASSHot = append(nr.SASSHot, DeltaSASSHot{
-					PCOffset:       fmt.Sprintf("0x%x", addr-baseAddr),
+					PCOffset:       pcOffset,
 					SASS:           strings.TrimSpace(sr["Source"]),
 					StallReason:    bestReason,
 					Samples:        int(math.Round(nSamp)),
-					SampleSharePct: share,
+					SampleSharePct: round2(100.0 * nSamp / totWarpSamples),
 				})
 			}
 		}

@@ -1485,6 +1485,12 @@ func TestDeltaOTLPIncludesNCUJoinedAttributes(t *testing.T) {
 		if got, want := fmt.Sprint(sp.Attrs["stall_shares_pct"]), "map[long_scoreboard:87.5 short_scoreboard:12.5]"; got != want {
 			t.Errorf("ServeAttention stall_shares_pct = %s, want %s", got, want)
 		}
+		// sass_hot: the LDG at +0x40 holds 48 of the 50 warp-stall samples,
+		// mostly long scoreboard; the MOV at +0x0 holds 2 and no stall
+		// reason.
+		if got, want := fmt.Sprint(sp.Attrs["sass_hot"]), "[map[pc_offset:0x40 sample_share_pct:96 samples:48 sass:LDG.E.128 R8, [R2.64] stall_reason:long_scoreboard] map[pc_offset:0x0 sample_share_pct:4 samples:2 sass:MOV R1 c[0x0][0x28]]]"; got != want {
+			t.Errorf("ServeAttention sass_hot =\n%s\nwant\n%s", got, want)
+		}
 		for _, reqKey := range []string{"achieved_gbps", "pct_mem_ceiling", "bound", "sass_hot", "dram_throughput_pct", "sm_throughput_pct", "stall_shares_pct"} {
 			if _, ok := sp.Attrs[reqKey]; !ok {
 				t.Errorf("ServeAttention span missing NCUJoined attribute %q in %+v", reqKey, sp.Attrs)
