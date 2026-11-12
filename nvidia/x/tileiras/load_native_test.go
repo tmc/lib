@@ -136,7 +136,7 @@ func TestLoadNative(t *testing.T) {
 	// The driver is given no length: cut short in place, the module would
 	// load, because the driver reads the 8 bytes after the slice.
 	cut, err := tileiras.Load(dev, bc[:len(bc)-8])
-	if err == nil || cut != nil || errors.Is(err, tileiras.ErrDriverCannotJITTileIR) {
+	if !errors.Is(err, tileiras.ErrMalformedBytecode) || cut != nil {
 		t.Errorf("Load of truncated bytecode = %v, %v; want it refused before the driver", cut, err)
 	}
 }

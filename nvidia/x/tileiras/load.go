@@ -17,6 +17,11 @@ import (
 // (cuDriverGetVersion 13050) can.
 var ErrDriverCannotJITTileIR = errors.New("tileiras: driver cannot JIT Tile IR")
 
+// ErrMalformedBytecode reports that [Load] refused bytecode before calling
+// the driver, because it is not framed as a whole Tile IR module. An error
+// the driver returns never matches it.
+var ErrMalformedBytecode = errors.New("malformed Tile IR bytecode")
+
 // A Loaded is the result of [Load]: the module the driver compiled, if it
 // compiled one, and what the driver said. It is returned on failure too,
 // if the driver was asked.
@@ -58,7 +63,8 @@ const jitLogSize = 16 << 10
 // The driver takes a module without its length and finds the end itself,
 // so Load first checks that bytecode is framed as a whole module: a header,
 // sections that lie inside it, and the end marker last. It returns a nil
-// Loaded and an error, without calling the driver, if it is not. The
+// Loaded and an error matching [ErrMalformedBytecode], without calling the
+// driver, if it is not. The
 // driver given a module cut short reads the memory after it, and its
 // answer depends on what is there.
 func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {

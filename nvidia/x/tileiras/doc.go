@@ -38,7 +38,8 @@
 // CUBIN, remarks or fatbinary, so Assemble remains the way to get those.
 //
 // Load refuses bytecode that is not framed as a whole module, which the
-// driver would read past the end of.
+// driver would read past the end of, with an error matching
+// ErrMalformedBytecode.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.

@@ -106,8 +106,8 @@ func TestLoadRefusesUnframed(t *testing.T) {
 	inputs = append(inputs, []byte(sections+"\x00"))
 	for _, in := range inputs {
 		var f fakeJIT
-		if res, err := load(&f, noContext, in); err == nil || res != nil || f.calls != 0 {
-			t.Errorf("load(%q) = %v, %v after %d driver calls, want nil, an error and none", in, res, err, f.calls)
+		if res, err := load(&f, noContext, in); !errors.Is(err, ErrMalformedBytecode) || res != nil || f.calls != 0 {
+			t.Errorf("load(%q) = %v, %v after %d driver calls, want nil, ErrMalformedBytecode and none", in, res, err, f.calls)
 		}
 	}
 }
@@ -125,7 +125,7 @@ func TestCheckFrame(t *testing.T) {
 		{name: "unknown section", in: head + "\x08\x00\x00"},
 		{name: "aligned section", in: head + "\x81\x02\x04\xcb\x01\x02\x00"},
 		{name: "two-byte length", in: head + "\x07\x80\x01" + strings.Repeat("x", 128) + "\x00"},
-		{name: "not bytecode", in: "\x7fELF", want: "not Tile IR bytecode"},
+		{name: "not bytecode", in: "\x7fELF", want: "no magic number"},
 		{name: "short header", in: head[:10], want: "ends in its header"},
 		{name: "no end marker", in: head, want: "without an end marker"},
 		{name: "section then nothing", in: head + "\x07\x01\x00", want: "without an end marker"},
@@ -153,7 +153,29 @@ func TestCheckFrame(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("checkFrame = %v, want an error containing %q", err, tt.want)
 			}
+			if !errors.Is(err, ErrMalformedBytecode) || errors.Is(err, ErrDriverCannotJITTileIR) {
+				t.Errorf("checkFrame = %v, want it to match ErrMalformedBytecode and not ErrDriverCannotJITTileIR", err)
+			}
 		})
+	}
+}
+
+// TestLoadDriverRejectsFramed checks that a driver refusing well-framed
+// bytecode is not reported as ErrMalformedBytecode: that error says Load
+// refused the input, never that the driver did.
+func TestLoadDriverRejectsFramed(t *testing.T) {
+	for _, in := range []string{string(framed), sections} {
+		f := fakeJIT{ver: 13050, err: driver.ErrInvalidImage, elog: "error   : invalid Tile IR module"}
+		res, err := load(&f, noContext, []byte(in))
+		if f.calls != 1 {
+			t.Fatalf("load(%q) made %d driver calls, want 1", in, f.calls)
+		}
+		if !errors.Is(err, driver.ErrInvalidImage) || errors.Is(err, ErrMalformedBytecode) || errors.Is(err, ErrDriverCannotJITTileIR) {
+			t.Errorf("load(%q) = %v, want the driver's ErrInvalidImage, not ErrMalformedBytecode or ErrDriverCannotJITTileIR", in, err)
+		}
+		if res == nil || res.ErrorLog != f.elog {
+			t.Errorf("load(%q) = %+v, want the driver's error log %q", in, res, f.elog)
+		}
 	}
 }
 
