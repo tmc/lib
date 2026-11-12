@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 // A Rate is the cost of one unit of a feature and where the number came
@@ -53,10 +55,16 @@ type Model struct {
 	Product         string
 	AllowUnverified bool
 
-	DRAM, L2, Tensor, Scalar Rate // ns per byte, ns per FLOP
-	Local                    Rate // ns per frame byte
-	LaunchFloor              Rate // ns of device time per launch, however little it does
-	Launch                   Rate // ns of submission gap per launch
+	DRAM, L2, Scalar Rate // ns per byte, ns per FLOP
+
+	// Tensor holds a rate per operand precision, each a measured device
+	// record. Tensor rates are never fitted on the corpus and never
+	// borrowed from another precision: a candidate whose precision has no
+	// entry is not priced.
+	Tensor      map[cudaroofline.Precision]Rate
+	Local       Rate // ns per frame byte
+	LaunchFloor Rate // ns of device time per launch, however little it does
+	Launch      Rate // ns of submission gap per launch
 
 	Bands map[string]Band
 
@@ -120,7 +128,7 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 		r    Rate
 	}{
 		{"DRAM", f.DRAMBytes, m.DRAM}, {"L2", f.L2Bytes, m.L2},
-		{"tensor", f.Tensor, m.Tensor}, {"scalar", f.Scalar, m.Scalar},
+		{string(f.Precision), f.Tensor, m.Tensor[f.Precision]}, {"scalar", f.Scalar, m.Scalar},
 		{"local frame", f.LocalBytes, m.Local},
 	} {
 		if terms[i], err = need(t.name, t.x, t.r); err != nil {
@@ -204,7 +212,7 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 }
 
 func sameWork(x, y Features) bool {
-	return x.DRAMBytes == y.DRAMBytes && x.L2Bytes == y.L2Bytes && x.Tensor == y.Tensor &&
+	return x.DRAMBytes == y.DRAMBytes && x.L2Bytes == y.L2Bytes && x.Tensor == y.Tensor && x.Precision == y.Precision &&
 		x.Scalar == y.Scalar && x.LocalBytes == y.LocalBytes && x.LaunchN == y.LaunchN
 }
 
@@ -309,7 +317,15 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 		}
 		return f.L2Bytes
 	})
-	ceiling(&m.Tensor, "tensor", func(f Features) float64 { return f.Tensor })
+	for prec, r := range m.Tensor {
+		// A measured rate is checked against the corpus, not replaced.
+		ceiling(&r, string(prec), func(f Features) float64 {
+			if f.Precision != prec {
+				return 0
+			}
+			return f.Tensor
+		})
+	}
 	ceiling(&m.Scalar, "scalar", func(f Features) float64 { return f.Scalar })
 	for _, a := range arms {
 		if v := a.ns / float64(a.feat.LaunchN); !a.d.Boundary.SubmitGaps && (!m.LaunchFloor.known() || v < m.LaunchFloor.NsPerUnit) {
@@ -324,7 +340,7 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 	}
 
 	body := func(f Features) float64 {
-		return max(f.DRAMBytes*m.DRAM.NsPerUnit+f.L2Bytes*m.L2.NsPerUnit, f.Tensor*m.Tensor.NsPerUnit+f.Scalar*m.Scalar.NsPerUnit)
+		return max(f.DRAMBytes*m.DRAM.NsPerUnit+f.L2Bytes*m.L2.NsPerUnit, f.Tensor*m.Tensor[f.Precision].NsPerUnit+f.Scalar*m.Scalar.NsPerUnit)
 	}
 	residual := func(r *Rate, name string, use func(arm) bool, per func(arm) float64) {
 		var vs []float64

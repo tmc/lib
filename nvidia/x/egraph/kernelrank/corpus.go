@@ -9,6 +9,8 @@ import (
 	"io"
 	"slices"
 	"sort"
+
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 // Schema is the corpus record version [Read] accepts.
@@ -159,7 +161,13 @@ type Work struct {
 	WriteBytes      int64   `json:"write_bytes"`       // global stores
 	WorkingSetBytes int64   `json:"working_set_bytes"` // distinct global bytes touched
 	TensorFLOPs     float64 `json:"tensor_flops"`
-	ScalarFLOPs     float64 `json:"scalar_flops"` // an FMA counts as two
+
+	// TensorPrecision is the operand precision of the tensor-core FLOPs,
+	// as cudaroofline names it ("fp16_tensor", "bf16_tensor"). A rate
+	// measured at one precision says nothing about another.
+	TensorPrecision cudaroofline.Precision `json:"tensor_precision,omitempty"`
+
+	ScalarFLOPs float64 `json:"scalar_flops"` // an FMA counts as two
 
 	// Access says how bytes are touched again once the working set has
 	// been read: Sweep revisits an address only after the whole set,
@@ -340,6 +348,9 @@ func (d Decision) Validate() error {
 		}
 		if c.Work.Derivation == "" {
 			return fail("candidate %q: work has no derivation", c.Name)
+		}
+		if c.Work.TensorFLOPs > 0 && c.Work.TensorPrecision == "" {
+			return fail("candidate %q: tensor FLOPs without an operand precision", c.Name)
 		}
 		for _, l := range c.Launches {
 			// A launch with neither grid nor block records no geometry;

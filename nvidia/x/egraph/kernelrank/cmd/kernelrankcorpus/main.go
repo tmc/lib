@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
@@ -88,7 +89,8 @@ func experiments() []experiment {
 				if s == 0 {
 					w.ScalarFLOPs = t * 1024 * 16 * 4 * 2
 				} else {
-					w.TensorFLOPs = (t / 32) * 1024 * s * 4096
+					// k02.cu issues mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32.
+					w.TensorFLOPs, w.TensorPrecision = (t/32)*1024*s*4096, cudaroofline.FP16Tensor
 				}
 				return w
 			}},

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 // ErrUnknown marks a feature the tree has no record for. A model that
@@ -35,13 +36,14 @@ type LaunchFeatures struct {
 // record, never from a timing.
 type Features struct {
 	Launches   []LaunchFeatures
-	LaunchN    int     // launches per sample
-	Coverage   float64 // share of SMs the grid reaches; common to all launches
-	DRAMBytes  float64 // bytes that cross the DRAM interface
-	L2Bytes    float64 // bytes served by L2
-	LocalBytes float64 // frame bytes over all threads of all launches
-	Tensor     float64 // tensor-core FLOPs
-	Scalar     float64 // scalar FLOPs
+	LaunchN    int                    // launches per sample
+	Coverage   float64                // share of SMs the grid reaches; common to all launches
+	DRAMBytes  float64                // bytes that cross the DRAM interface
+	L2Bytes    float64                // bytes served by L2
+	LocalBytes float64                // frame bytes over all threads of all launches
+	Tensor     float64                // tensor-core FLOPs
+	Precision  cudaroofline.Precision // operand precision of Tensor
+	Scalar     float64                // scalar FLOPs
 
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
@@ -105,7 +107,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		f.MemoryChecked = true
 	}
-	f.Tensor, f.Scalar = w.TensorFLOPs, w.ScalarFLOPs
+	f.Tensor, f.Scalar, f.Precision = w.TensorFLOPs, w.ScalarFLOPs, w.TensorPrecision
 	total := float64(w.ReadBytes + w.WriteBytes)
 	first := min(total, float64(w.WorkingSetBytes))
 	f.DRAMBytes = first

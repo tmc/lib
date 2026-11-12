@@ -160,7 +160,7 @@ func TestHeldOut(t *testing.T) {
 	for _, r := range []struct {
 		name string
 		rate kernelrank.Rate
-	}{{"DRAM", m.DRAM}, {"L2", m.L2}, {"tensor", m.Tensor}, {"scalar", m.Scalar}, {"local frame", m.Local}, {"launch floor", m.LaunchFloor}, {"launch gap", m.Launch}} {
+	}{{"DRAM", m.DRAM}, {"L2", m.L2}, {"bf16 tensor", m.Tensor[cudaroofline.BF16Tensor]}, {"fp16 tensor", m.Tensor[cudaroofline.FP16Tensor]}, {"scalar", m.Scalar}, {"local frame", m.Local}, {"launch floor", m.LaunchFloor}, {"launch gap", m.Launch}} {
 		t.Logf("rate %-12s %.4g ns/unit, %s: %s", r.name, r.rate.NsPerUnit, r.rate.Basis, r.rate.Note)
 	}
 	var classes []string
@@ -169,14 +169,34 @@ func TestHeldOut(t *testing.T) {
 	}
 	sort.Strings(classes)
 	t.Logf("%s\nblind to x%.2f among fit pairs with identical features\nrefuted: %s", strings.Join(classes, "\n"), m.Blind, strings.Join(m.Refuted, "; "))
-	if m.DRAM.Basis != kernelrank.Measured || m.Tensor.Basis != kernelrank.Measured {
-		t.Errorf("DRAM and tensor rates are %s and %s; want the measured device records", m.DRAM.Basis, m.Tensor.Basis)
+	if m.DRAM.Basis != kernelrank.Measured || m.Tensor[cudaroofline.BF16Tensor].Basis != kernelrank.Measured {
+		t.Errorf("DRAM and bf16 tensor rates are %s and %s; want the measured device records", m.DRAM.Basis, m.Tensor[cudaroofline.BF16Tensor].Basis)
+	}
+	// The planted tensor kernel uses FP16 operands, and the L4 has no
+	// measured FP16 record: its pairs must be unknown, not priced at the
+	// BF16 rate.
+	if r, ok := m.Tensor[cudaroofline.FP16Tensor]; ok {
+		t.Errorf("fp16 tensor rate %+v on a device with no fp16 record", r)
 	}
 
 	model, rs := kernelrank.Score(ds, m.Rank, kernelrank.HeldOutPairs)
 	logResults(t, "structural model, held-out pairs", model, rs)
+	var tensorPairs, tensorUnknown int
+	for _, r := range rs {
+		if !strings.Contains(r.Decision, "compute-bound-mma") {
+			continue
+		}
+		tensorPairs++
+		if r.Verdict.Call == kernelrank.Unknown && strings.Contains(r.Verdict.Reason, "no fp16_tensor rate") {
+			tensorUnknown++
+		}
+	}
+	t.Logf("pairs with an fp16 tensor candidate: %d, declined for want of an fp16 rate: %d", tensorPairs, tensorUnknown)
+	if tensorPairs == 0 || tensorUnknown != tensorPairs {
+		t.Errorf("%d of %d fp16 tensor pairs declined for want of an fp16 rate; want all", tensorUnknown, tensorPairs)
+	}
 	t.Logf("benchmark these:\n%s", kernelrank.BenchmarkQueue(rs))
-	if want := (kernelrank.Tally{Pairs: 94, Correct: 32, TooClose: 29, TieAgreed: 18, Unknown: 15}); model != want {
+	if want := (kernelrank.Tally{Pairs: 94, Correct: 30, TooClose: 29, TieAgreed: 18, Unknown: 17}); model != want {
 		t.Errorf("structural model:\n got %v\nwant %v", model, want)
 	}
 	if model.Correct+model.Backwards == 0 || model.TieAgreed+model.Overclaim == 0 {

@@ -39,10 +39,12 @@ type DeviceFacts struct {
 	Limits      cudaoccupancy.DeviceProperties // per-SM residency limits
 	LimitsBasis Basis
 
-	// Rates measured on the product: nanoseconds per DRAM byte and per
-	// tensor-core FLOP. Datasheet peaks never appear here.
+	// Rates measured on the product: nanoseconds per DRAM byte, and per
+	// tensor-core FLOP at each operand precision that has a measured
+	// record. Datasheet peaks never appear here, and a precision without
+	// a record has no entry: one precision's rate is not another's.
 	DRAM   Rate
-	Tensor Rate
+	Tensor map[cudaroofline.Precision]Rate
 }
 
 // LookupDeviceFacts collects what the tree records about dev. Capacities
@@ -68,18 +70,22 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 	return f
 }
 
-// measuredRates returns the rates c holds as measured, and zero rates for
-// the peaks it holds on any other provenance.
-func measuredRates(c cudaroofline.Ceiling) (dram, tensor Rate) {
+// measuredRates returns the rates c holds as measured: a zero DRAM rate and
+// no tensor entry for a peak it holds on any other provenance.
+func measuredRates(c cudaroofline.Ceiling) (dram Rate, tensor map[cudaroofline.Precision]Rate) {
 	if c.MemoryProvenance == cudaroofline.Measured && c.PeakMemoryGBps > 0 {
 		// 1 GB/s is one byte per nanosecond.
 		dram = Rate{NsPerUnit: 1 / c.PeakMemoryGBps, Basis: Measured,
 			Note: fmt.Sprintf("cudaroofline: %s %.1f GB/s", c.Device, c.PeakMemoryGBps)}
 	}
-	if p, ok := c.PrecisionPeaks[cudaroofline.BF16Tensor]; ok && p.Provenance == cudaroofline.Measured && p.PeakTFLOPS > 0 {
+	tensor = make(map[cudaroofline.Precision]Rate)
+	for prec, p := range c.PrecisionPeaks {
+		if p.Provenance != cudaroofline.Measured || p.PeakTFLOPS <= 0 {
+			continue
+		}
 		// 1 TFLOPS is 1000 FLOPs per nanosecond.
-		tensor = Rate{NsPerUnit: 1 / (p.PeakTFLOPS * 1e3), Basis: Measured,
-			Note: fmt.Sprintf("cudaroofline: %s %.2f TFLOPS bf16 tensor", c.Device, p.PeakTFLOPS)}
+		tensor[prec] = Rate{NsPerUnit: 1 / (p.PeakTFLOPS * 1e3), Basis: Measured,
+			Note: fmt.Sprintf("cudaroofline: %s %.2f TFLOPS %s", c.Device, p.PeakTFLOPS, prec)}
 	}
 	return dram, tensor
 }

@@ -11,12 +11,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
 // corpusSHA256 pins testdata/l4-planted.jsonl. Every tally in this
 // package was counted on that file.
-const corpusSHA256 = "2ea68888a8d19c1d808e6a39f87729bbc27bdc7493482261855e42e07546f7a6"
+const corpusSHA256 = "15afb330ad741834e77f59f17f2951c0ee4dc433444ef16d2e1589beb5b4e118"
 
 func TestCorpus(t *testing.T) {
 	ds := readCorpus(t)
@@ -203,6 +204,10 @@ func TestReadRejects(t *testing.T) {
 		{"unmeasured boundary", edit(func(d map[string]any) { d["boundary"].(map[string]any)["method"] = "" }), "how it was measured"},
 		{"unknown boundary", edit(func(d map[string]any) { d["boundary"].(map[string]any)["kind"] = "tokens" }), "boundary kind"},
 		{"no split", edit(func(d map[string]any) { cand(d, 0)["split"] = "" }), "split"},
+		{"tensor work without a precision", edit(func(d map[string]any) {
+			w := cand(d, 0)["work"].(map[string]any)
+			w["tensor_flops"] = 1e9
+		}), "operand precision"},
 		{"underived work", edit(func(d map[string]any) { cand(d, 0)["work"].(map[string]any)["derivation"] = "" }), "derivation"},
 		{"fact without basis", edit(func(d map[string]any) {
 			d["device"].(map[string]any)["facts"].(map[string]any)["l2_bytes"].(map[string]any)["basis"] = "datasheet"
@@ -266,6 +271,17 @@ func TestChecksBeforeRanking(t *testing.T) {
 			t.Errorf("%s: %v ratio %g (%s); want %v with no ratio, reason containing %q", tt.name, v.Call, v.Ratio, v.Reason, tt.want, tt.why)
 		}
 	}
+	// The same FLOPs at two operand precisions are not the same work, and
+	// a precision with no measured rate is not priced at another's.
+	fp16, bf16 := a, a
+	fp16.Work.TensorFLOPs, fp16.Work.TensorPrecision = 1e12, cudaroofline.FP16Tensor
+	bf16.Work.TensorFLOPs, bf16.Work.TensorPrecision = 1e12, cudaroofline.BF16Tensor
+	if v := m.Rank(d, fp16, bf16); v.Call != kernelrank.Unknown || !strings.Contains(v.Reason, "no fp16_tensor rate") {
+		t.Errorf("fp16 against bf16 tensor work: %v (%s), want unknown for want of an fp16 rate", v.Call, v.Reason)
+	}
+	if v := m.Rank(d, bf16, bf16); v.Call != kernelrank.Benchmark {
+		t.Errorf("bf16 tensor work against itself: %v (%s), want benchmark", v.Call, v.Reason)
+	}
 	// A rate nothing calibrated is unknown, not zero.
 	noL2 := *m
 	noL2.L2 = kernelrank.Rate{}
@@ -273,7 +289,7 @@ func TestChecksBeforeRanking(t *testing.T) {
 		t.Errorf("model without an L2 rate: %v (%s), want unknown", v.Call, v.Reason)
 	}
 	dev := kernelrank.LookupDeviceFacts(kernelrank.Device{Product: "NVIDIA RTX 4090", Arch: "sm_89"})
-	if dev.DRAM.Basis != "" || dev.Tensor.Basis != "" {
+	if dev.DRAM.Basis != "" || len(dev.Tensor) != 0 {
 		t.Errorf("an sm_89 product with no measured ceiling got rates %+v %+v", dev.DRAM, dev.Tensor)
 	}
 	if _, err := kernelrank.Extract(kernelrank.LookupDeviceFacts(d.Device), a, false); !errors.Is(err, kernelrank.ErrUnknown) {
