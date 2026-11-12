@@ -85,6 +85,18 @@ type unit struct {
 	// since the options come from nvrtc.
 	nvrtc *nvrtcProgram
 
+	// maxText, if not zero, is the most text bytes any entry function
+	// of the unit may have on any target.
+	maxText int
+
+	// stages, if any, are the parts of a kernel that run on disjoint
+	// block ranges, such as a megakernel's stages, with the text bytes
+	// each executes. Where the census's device record for a target maps
+	// blocks to the SM groups that share an instruction cache, the test
+	// refuses a group whose stages execute more distinct text than the
+	// device's knee (see checkStages).
+	stages []stage
+
 	// findings are the functions the test refuses for any other reason,
 	// keyed and checked as exceptions are: a static shared memory limit
 	// exceeded, a launch that requests other than the kernel declares, a
@@ -373,6 +385,10 @@ type record struct {
 	// (see ptxDynamicShared).
 	Extern map[string]bool `json:"extern_shared,omitempty"`
 
+	// Text is the text bytes of every function in the cubin, the size of
+	// its .text section (cudacompilecheck.TextBytes).
+	Text map[string]int `json:"text_bytes,omitempty"`
+
 	SASS string `json:"sass_sha256,omitempty"` // of nvdisasm -c output
 
 	// Error is the compiler's refusal, if it refused the unit.
@@ -610,6 +626,13 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 		if n, ok := bounds[baseName(f.Name)]; ok && k.block > n {
 			refuse(f.Name, "block of %d threads, above its __launch_bounds__(%d)", k.block, n)
 		}
+		text, ok := r.Text[f.Name]
+		switch {
+		case !ok:
+			t.Errorf("%s: census records no text bytes for it; %s", f.Name, rerecord)
+		case u.maxText > 0 && text > u.maxText:
+			refuse(f.Name, "%d text bytes, above the unit's budget of %d", text, u.maxText)
+		}
 	}
 	var refused []string
 	for _, key := range sortedKeys(u.exceptions) {
@@ -635,6 +658,15 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 	for _, key := range sortedKeys(rows) {
 		if !compiled[key] {
 			t.Errorf("%s: kernel row names no compiled entry function", rows[key].entry)
+		}
+	}
+	if len(u.stages) > 0 {
+		devs, err := readICache(icachePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range checkStages(u.stages, arch, devs) {
+			refuse(p.entry, "%s", p.msg)
 		}
 	}
 
@@ -851,6 +883,7 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	}
 	c.SASS = sha256Hex(res.SASS)
 	c.sass = res.SASS
+	c.Text = res.Text
 	ptx, err := nvccPTX(context.Background(), src, arch, u.flags)
 	if err != nil {
 		c.Error = refusal(err)

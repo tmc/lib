@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/nvrtc"
+	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -221,6 +222,15 @@ func compileNVRTC(u unit, arch string) compiled {
 	sass, err := exec.Command(nvdisasm, "-c", ptxasCubin).Output()
 	if err != nil {
 		return fail("nvdisasm %s: %v", arch, err)
+	}
+	// The text bytes are ptxas's cubin's, whose SASS is NVRTC's (below)
+	// and which a virtual target also has.
+	data, err := os.ReadFile(ptxasCubin)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if c.Text, err = cudacompilecheck.TextBytes(data); err != nil {
+		return fail("%v", err)
 	}
 	if !virtual {
 		nvrtcSASS, err := exec.Command(nvdisasm, "-c", nvrtcCubin).Output()

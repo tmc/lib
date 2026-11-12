@@ -200,6 +200,10 @@ func TestCheckUnitNameMangling(t *testing.T) {
 	for k, v := range r.Extern {
 		nvrtc.Extern[strings.ReplaceAll(k, "PmPKmm", "PyPKyy")] = v
 	}
+	nvrtc.Text = make(map[string]int)
+	for k, v := range r.Text {
+		nvrtc.Text[strings.ReplaceAll(k, "PmPKmm", "PyPKyy")] = v
+	}
 	// missing names a kernel the unit does not compile.
 	missing := u
 	missing.kernels = slices.Clone(u.kernels)

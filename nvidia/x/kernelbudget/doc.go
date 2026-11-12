@@ -26,6 +26,25 @@
 // request must equal the dynamic shared memory the kernel declares and fit
 // the target. An entry function that uses dynamic shared memory must have
 // a non-zero request, and one that does not must have none.
+//
+// The census also records each function's text bytes: the size of its
+// .text section in the cubin, the definition icacheprobe measures with.
+// A unit may set the most text bytes of any of its entry functions.
+// Whole-function text is not judged against a device's knee: an
+// instruction cache fills with the distinct text the SMs sharing it
+// execute, which can be less or more than one kernel's, so a function
+// over the knee is a candidate to look at, not a refusal. Run the tests
+// with -text-report to log the entry functions over 64 KiB.
+//
+// A unit may also list stages: the parts of a kernel that run on their
+// own block ranges, such as a megakernel's stages, each with the distinct
+// text bytes it executes per step as whoever measured it reports.
+// testdata/icache.json records, for each device whose instruction cache
+// sharing has been measured, the groups of SMs that share one cache, the
+// SM each block lands on, and the knee; the GB10 record is held there
+// until the device's topology probe emits it. On a target such a device
+// runs, the stages whose blocks reach one group may together execute at
+// most the knee's clean figure. Stages are not judged on other targets.
 // TestKernelSites scans the whole repository and fails by file when a
 // kernel is declared that no unit covers, no reason skips and no gap
 // lists. A skip names its kind: not a kernel, test-only, not built by any
