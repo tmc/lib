@@ -66,6 +66,27 @@ func (p *Plan) subMetrics(name string, kind cupti.MetricType, maxNames, maxNameB
 	return copyMetricNames(params.PpSubMetrics, params.NumOfSubmetrics, maxNames, maxNameBytes)
 }
 
+// SupportedChips returns the names of the chips the loaded CUPTI can
+// configure counters for, sorted. It needs no device and no CUDA: a caller
+// that must prepare a configuration before it knows the device builds one
+// [Plan] per name.
+func SupportedChips() ([]string, error) {
+	return supportedChips(cupti.ProfilerHostGetSupportedChips)
+}
+
+func supportedChips(query func(*cupti.ProfilerHostGetSupportedChipsParams) error) ([]string, error) {
+	var params cupti.ProfilerHostGetSupportedChipsParams
+	params.StructSize = uint(unsafe.Offsetof(params.PpChipNames) + unsafe.Sizeof(params.PpChipNames))
+	if err := query(&params); err != nil {
+		return nil, fmt.Errorf("cuptirange: list supported chips: %w", err)
+	}
+	chips, err := copyMetricNames(params.PpChipNames, params.NumChips, 1024, 64)
+	if err != nil {
+		return nil, fmt.Errorf("cuptirange: supported chips: %w", err)
+	}
+	return chips, nil
+}
+
 func copyMetricNames(address uintptr, count uint, maxNames, maxNameBytes int) ([]string, error) {
 	if count > uint(maxNames) {
 		return nil, fmt.Errorf("cuptirange: metric count %d exceeds limit %d", count, maxNames)

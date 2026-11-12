@@ -45,6 +45,49 @@ func TestBaseMetrics(t *testing.T) {
 	}
 }
 
+func TestSupportedChips(t *testing.T) {
+	names, err := newMetricNames([]string{"GB20B", "AD102"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer names.close()
+	query := func(params *cupti.ProfilerHostGetSupportedChipsParams) error {
+		if params.StructSize != uint(unsafe.Offsetof(params.PpChipNames)+unsafe.Sizeof(params.PpChipNames)) {
+			t.Fatalf("struct size %d", params.StructSize)
+		}
+		params.NumChips = 2
+		params.PpChipNames = uintptr(unsafe.Pointer(&names.pointers[0]))
+		return nil
+	}
+	got, err := supportedChips(query)
+	if err != nil || !reflect.DeepEqual(got, []string{"AD102", "GB20B"}) {
+		t.Fatalf("chips=%v err=%v", got, err)
+	}
+	names.data[0][0] = 'x'
+	if got[1] != "GB20B" {
+		t.Fatal("list aliases native name")
+	}
+	want := errors.New("native failure")
+	if _, err := supportedChips(func(*cupti.ProfilerHostGetSupportedChipsParams) error { return want }); !errors.Is(err, want) {
+		t.Fatalf("err=%v", err)
+	}
+	for _, tt := range []struct {
+		name  string
+		count uint
+		table uintptr
+	}{{"nil table", 1, 0}, {"excess count", 1025, uintptr(unsafe.Pointer(&names.pointers[0]))}} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := supportedChips(func(v *cupti.ProfilerHostGetSupportedChipsParams) error {
+				v.NumChips, v.PpChipNames = tt.count, tt.table
+				return nil
+			})
+			if err == nil || got != nil {
+				t.Fatalf("chips=%v err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestBaseMetricsFailures(t *testing.T) {
 	p := &Plan{host: 1}
 	want := errors.New("native failure")
