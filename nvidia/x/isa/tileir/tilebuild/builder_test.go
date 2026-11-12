@@ -1,6 +1,7 @@
 package tilebuild_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -131,5 +132,31 @@ func TestNames(t *testing.T) {
 	}
 	if b.Len() != 0 || len(b.Ops()) != 0 {
 		t.Errorf("Name emitted operations")
+	}
+}
+
+// TestLoc checks that an operation has the location the builder had when
+// it was emitted, in a region as outside one.
+func TestLoc(t *testing.T) {
+	at := func(line int) tileir.Location { return tileir.Location{File: "k.go", Line: line, Column: 1} }
+	var b tilebuild.Builder
+	x := b.ConstF32("c", 1, []int64{4}) // no location
+	b.Loc = at(2)
+	y := b.BinaryF("addf", x, x, f32x4)
+	b.For(8, 4, []string{y}, []tileir.Type{f32x4}, func(iv string, carried []string) []string {
+		b.Loc = at(3)
+		return []string{b.BinaryF("addf", carried[0], x, f32x4)}
+	})
+	b.Loc = tileir.Location{}
+	b.Return()
+	var got []string
+	for _, op := range (&tileir.Function{Operations: b.Ops()}).AllOperations() {
+		got = append(got, fmt.Sprintf("%s@%d", strings.TrimPrefix(op.OpCode, "cuda_tile."), op.Loc.Line))
+	}
+	// The loop's bounds are emitted before its body is built and the
+	// loop itself after, so they have the locations of those moments.
+	want := "constant@0 addf@2 constant@2 constant@2 constant@2 for@3 addf@3 continue@3 return@0"
+	if s := strings.Join(got, " "); s != want {
+		t.Errorf("locations %s, want %s", s, want)
 	}
 }

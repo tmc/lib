@@ -10,6 +10,10 @@ import (
 // A Builder accumulates the operations of one function body.
 // The zero value is an empty builder ready to use.
 type Builder struct {
+	// Loc, if not the zero Location, is the source location given to
+	// each operation emitted while it is set.
+	Loc tileir.Location
+
 	ops  []*tileir.Operation
 	next int
 }
@@ -47,6 +51,7 @@ func (b *Builder) Emit(results []string, opCode string, operands []string, attrS
 		Operands:   operands,
 		Attributes: attrStr,
 		TypeVal:    ty,
+		Loc:        b.Loc,
 	}
 	if ty != nil {
 		op.Type = ty.String()
