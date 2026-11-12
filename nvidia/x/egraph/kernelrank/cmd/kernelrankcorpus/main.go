@@ -282,14 +282,15 @@ func run() error {
 		d := kernelrank.Decision{
 			Schema: kernelrank.Schema, ID: "l4-planted/" + e.cause + "/kernel-sum", Experiment: "l4-planted/" + e.cause,
 			Workload: kernelrank.Workload{Label: e.label, Shapes: e.shapes, Unmodelled: e.unmodelled},
-			Device: kernelrank.Device{Product: "NVIDIA L4", Arch: "sm_89", Driver: "580.178.04", Facts: map[string]kernelrank.Fact{
+			Device: kernelrank.Device{Product: "NVIDIA L4", Arch: "sm_89", Driver: "580.178.04", Marking: kernelrank.Retained, Facts: map[string]kernelrank.Fact{
 				kernelrank.FactL2Bytes: {Value: 48 * mib, Basis: kernelrank.Unverified,
 					Note: "48 MiB, as stated in nvidia/x/cudaroofline/doc.go and nvidia/internal/cmd/adviseplanted/plan.go; no probe is retained"},
 			}},
-			Toolchain: kernelrank.Toolchain{Compiler: "Cuda compilation tools, release 12.9, V12.9.41", Profiler: "cudaprof capture v3, CUPTI 27 (libcupti.so.12), agent 712b19448"},
-			Boundary: kernelrank.Boundary{Kind: kernelrank.KernelSum,
+			Toolchain: kernelrank.Toolchain{Compiler: "Cuda compilation tools, release 12.9, V12.9.41", Profiler: "cudaprof capture v3, CUPTI 27 (libcupti.so.12), agent 712b19448", Marking: kernelrank.Retained},
+			Boundary: kernelrank.Boundary{Kind: kernelrank.KernelSum, Marking: kernelrank.Retained,
 				Method: "cudaprof kernels -json: summed CUPTI device durations of " + strings.Join(e.kernels, ", ") + " in one capture"},
 			Provenance: kernelrank.Provenance{
+				Custody: kernelrank.Local, Interleaved: true,
 				Source: "nvidia/x/cudaprof/advise/advisecheck/testdata/g2_l4 (manifest digests); sources in testdata/planted; runner nvidia/internal/cmd/adviseplanted",
 				Commit: "07f23cdc92c11aefa3e5a3aeec14a07bdd2664c5", Date: "2026-11-10", Host: "lib-nccl-2xl4-20261106 GPU1",
 				Contention: "gpu-lock held for the campaign; every capture reports uncontended (host_cpu=clean); order randomized, three replicates per candidate",
@@ -298,7 +299,7 @@ func run() error {
 		}
 		if e.span {
 			d.ID = "l4-planted/" + e.cause + "/device-span"
-			d.Boundary = kernelrank.Boundary{Kind: kernelrank.DeviceSpan, SubmitGaps: true,
+			d.Boundary = kernelrank.Boundary{Kind: kernelrank.DeviceSpan, SubmitGaps: true, Marking: kernelrank.Retained,
 				Method: "cudaprof kernels -json: window_ns, first to last device activity of the capture, idle between launches included"}
 		}
 		var settings []float64
@@ -336,7 +337,7 @@ func run() error {
 				} else if fmt.Sprint(deref(launches)) != fmt.Sprint(deref(c.Launches)) {
 					return fmt.Errorf("%s: launches differ between replicates", l.Case)
 				}
-				c.Samples = append(c.Samples, kernelrank.Sample{Ns: ns, Capture: l.Case, CaptureSHA256: cp.sha})
+				c.Samples = append(c.Samples, kernelrank.Sample{Ns: ns, Marking: kernelrank.Retained, Capture: l.Case, CaptureSHA256: cp.sha})
 				for _, k := range cp.report.Kernels {
 					if k.Kernel == "k00" {
 						control = append(control, k.SummedNs)
@@ -354,6 +355,9 @@ func run() error {
 		if len(control) > 0 {
 			d.Control = &kernelrank.Control{Kernel: "k00", Ns: control}
 		}
+		// The campaign kept no build flags, source digests, device-reported
+		// residency or stall profile per candidate; the record says so.
+		d.Provenance.Waived = d.Missing()
 		if err := d.Validate(); err != nil {
 			return err
 		}

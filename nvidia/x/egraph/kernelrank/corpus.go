@@ -12,7 +12,7 @@ import (
 )
 
 // Schema is the corpus record version [Read] accepts.
-const Schema = 1
+const Schema = 2
 
 // A Decision is one measured choice: candidates that were run on the same
 // device under the same toolchain and timed at the same boundary. Losers
@@ -26,6 +26,7 @@ type Decision struct {
 	Toolchain  Toolchain   `json:"toolchain"`
 	Boundary   Boundary    `json:"boundary"`
 	Control    *Control    `json:"control,omitempty"`
+	Noise      *Noise      `json:"noise,omitempty"`
 	Candidates []Candidate `json:"candidates"`
 	Provenance Provenance  `json:"provenance"`
 }
@@ -48,6 +49,9 @@ type Device struct {
 	Arch    string `json:"arch"`
 	Driver  string `json:"driver,omitempty"`
 
+	// Marking says how the identification above is known.
+	Marking Marking `json:"marking"`
+
 	// Facts are device capacities recorded with the corpus because no
 	// package in the tree holds them. Each carries its basis.
 	Facts map[string]Fact `json:"facts,omitempty"`
@@ -62,8 +66,10 @@ type Fact struct {
 
 // A Toolchain records what compiled and observed the candidates.
 type Toolchain struct {
-	Compiler string `json:"compiler"`
-	Profiler string `json:"profiler,omitempty"`
+	Compiler string  `json:"compiler"`
+	Flags    string  `json:"flags,omitempty"`
+	Profiler string  `json:"profiler,omitempty"`
+	Marking  Marking `json:"marking"`
 }
 
 // Boundary kinds.
@@ -76,8 +82,9 @@ const (
 // A Boundary says what a sample's nanoseconds enclose and how they were
 // read. Two samples at different boundaries are different quantities.
 type Boundary struct {
-	Kind   string `json:"kind"`
-	Method string `json:"method"`
+	Kind    string  `json:"kind"`
+	Method  string  `json:"method"`
+	Marking Marking `json:"marking"`
 	// SubmitGaps reports that the samples include device idle time while
 	// the host submits the next launch, so launch count is a cost.
 	SubmitGaps bool `json:"submit_gaps,omitempty"`
@@ -92,12 +99,31 @@ type Control struct {
 
 // A Candidate is one arm of a decision.
 type Candidate struct {
-	Name     string    `json:"name"`
-	Split    string    `json:"split"` // Fit or HeldOut, fixed in the corpus file
-	Launches []Launch  `json:"launches"`
-	Work     Work      `json:"work"`
-	Profiles []Profile `json:"profiles,omitempty"`
-	Samples  []Sample  `json:"samples"`
+	Name     string   `json:"name"`
+	Split    string   `json:"split"` // Fit or HeldOut, fixed in the corpus file
+	Launches []Launch `json:"launches"`
+	Work     Work     `json:"work"`
+
+	// Outcome is [Ran] when empty. A candidate that did not run has no
+	// samples, and no pair with it has a measured order.
+	Outcome string `json:"outcome,omitempty"`
+
+	// Kept records what the decision's owner did with the candidate. It
+	// is a fact about the decision, not a label: the samples say which
+	// candidate was faster.
+	Kept *bool `json:"kept,omitempty"`
+
+	Structure    *Structure `json:"structure,omitempty"`
+	SourceSHA256 string     `json:"source_sha256,omitempty"`
+	Profiles     []Profile  `json:"profiles,omitempty"`
+	Samples      []Sample   `json:"samples,omitempty"`
+}
+
+func (c Candidate) outcome() string {
+	if c.Outcome == "" {
+		return Ran
+	}
+	return c.Outcome
 }
 
 // Split values.
@@ -119,7 +145,11 @@ type Launch struct {
 	StaticShared  *int      `json:"static_shared_bytes,omitempty"` // ELF .nv.shared size, reservation included
 	FrameBytes    *int      `json:"frame_bytes,omitempty"`         // per-thread local frame; spills live here
 	Barriers      *int      `json:"barriers_declared,omitempty"`
-	GraphReplay   bool      `json:"graph_replay,omitempty"`
+
+	// ResidentBlocks is the blocks per SM the device reported for this
+	// launch, when it was asked.
+	ResidentBlocks *int `json:"resident_blocks_measured,omitempty"`
+	GraphReplay    bool `json:"graph_replay,omitempty"`
 }
 
 // Work is the modelled work of one sample of a candidate, derived from the
@@ -156,14 +186,28 @@ type Profile struct {
 
 // A Sample is one timed run and the retained capture it came from.
 type Sample struct {
-	Ns            int64  `json:"ns"`
-	Capture       string `json:"capture"`
-	CaptureSHA256 string `json:"capture_sha256"`
+	Ns            int64   `json:"ns"`
+	Marking       Marking `json:"marking"`
+	Capture       string  `json:"capture,omitempty"`
+	CaptureSHA256 string  `json:"capture_sha256,omitempty"`
 }
 
 // Provenance says where a decision's numbers can be checked.
 type Provenance struct {
-	Source     string `json:"source"` // retained artifact set, as a repository path
+	Custody string `json:"custody"` // Local, Relayed or SyntheticStand
+	Source  string `json:"source"`  // retained artifact set as a repository path, or a description of the outside source
+
+	// SourceSHA256 is the digest of the outside document a relayed
+	// decision was transcribed from.
+	SourceSHA256 string `json:"source_sha256,omitempty"`
+
+	// Interleaved reports that the candidates alternated in one session.
+	Interleaved bool `json:"interleaved,omitempty"`
+
+	// Waived lists the requirements of a complete record this one does
+	// not meet. It must name every item of [Decision.Missing].
+	Waived []string `json:"waived,omitempty"`
+
 	Commit     string `json:"commit,omitempty"`
 	Date       string `json:"date"`
 	Host       string `json:"host,omitempty"`
@@ -242,6 +286,8 @@ func (d Decision) Validate() error {
 		return fail("no compiler version")
 	case d.Boundary.Method == "":
 		return fail("boundary does not say how it was measured")
+	case !d.Device.Marking.valid() || !d.Toolchain.Marking.valid() || !d.Boundary.Marking.valid():
+		return fail("device, toolchain and boundary each need a marking")
 	case d.Provenance.Source == "" || d.Provenance.Date == "" || d.Provenance.Contention == "":
 		return fail("provenance needs source, date and contention")
 	case len(d.Candidates) < 2:
@@ -255,6 +301,22 @@ func (d Decision) Validate() error {
 			return fail("device fact %q needs a basis and a note", name)
 		}
 	}
+	switch d.Provenance.Custody {
+	case Local:
+	case Relayed:
+		if len(d.Provenance.SourceSHA256) != 64 {
+			return fail("a relayed decision needs the sha256 of the document it was transcribed from")
+		}
+	case SyntheticStand:
+		if d.Device.Marking != Synthetic {
+			return fail("a synthetic decision needs a synthetic device")
+		}
+	default:
+		return fail("provenance custody %q", d.Provenance.Custody)
+	}
+	if d.Noise != nil && (d.Noise.Relative <= 0 || !d.Noise.Marking.valid() || d.Noise.Note == "") {
+		return fail("stated noise needs a positive value, a marking and a note")
+	}
 	names := make(map[string]bool)
 	for _, c := range d.Candidates {
 		if c.Name == "" || names[c.Name] {
@@ -264,22 +326,43 @@ func (d Decision) Validate() error {
 		if c.Split != Fit && c.Split != HeldOut {
 			return fail("candidate %q: split %q", c.Name, c.Split)
 		}
-		if len(c.Launches) == 0 || len(c.Samples) == 0 {
-			return fail("candidate %q needs a launch and a sample", c.Name)
+		switch c.outcome() {
+		case Ran:
+			if len(c.Launches) == 0 || len(c.Samples) == 0 {
+				return fail("candidate %q needs a launch and a sample", c.Name)
+			}
+		case Failed, NotRun:
+			if len(c.Samples) != 0 {
+				return fail("candidate %q did not run and has samples", c.Name)
+			}
+		default:
+			return fail("candidate %q: outcome %q", c.Name, c.Outcome)
 		}
 		if c.Work.Derivation == "" {
 			return fail("candidate %q: work has no derivation", c.Name)
 		}
 		for _, l := range c.Launches {
-			if l.Kernel == "" || l.Count <= 0 || l.blocks() == 0 || l.threads() == 0 {
+			// A launch with neither grid nor block records no geometry;
+			// one with only one of them is incomplete.
+			if l.Kernel == "" || l.Count <= 0 || (l.blocks() == 0) != (l.threads() == 0) {
 				return fail("candidate %q: incomplete launch %+v", c.Name, l)
 			}
 		}
 		for _, s := range c.Samples {
-			if s.Ns <= 0 || len(s.CaptureSHA256) != 64 {
-				return fail("candidate %q: sample needs a time and a capture sha256", c.Name)
+			switch {
+			case s.Ns <= 0:
+				return fail("candidate %q: sample without a time", c.Name)
+			case !s.Marking.valid() || s.Marking == NotKnown:
+				return fail("candidate %q: sample needs a marking that says how its value is known", c.Name)
+			case (s.Marking == Synthetic) != (d.Provenance.Custody == SyntheticStand):
+				return fail("candidate %q: synthetic samples and synthetic custody go together", c.Name)
+			case d.Provenance.Custody == Local && len(s.CaptureSHA256) != 64:
+				return fail("candidate %q: a locally held sample needs a capture sha256", c.Name)
 			}
 		}
+	}
+	if missing := d.Missing(); !slices.Equal(missing, d.Provenance.Waived) {
+		return fail("record falls short on %v and waives %v; they must match", missing, d.Provenance.Waived)
 	}
 	return nil
 }
@@ -320,7 +403,8 @@ func spread(ns []int64) float64 {
 
 // Floor returns the decision's relative noise floor: the widest relative
 // spread among its control kernel and its candidates' repeated samples.
-// A difference inside the floor is a tie. Floor is 0 when nothing in the
+// A floor the source stated ([Noise]) counts too. A difference inside the
+// floor is a tie. Floor is 0 when nothing in the
 // decision was repeated, and then no pair of it can be called a tie or
 // an order; [Truth] reports that.
 func (d Decision) Floor() float64 {
@@ -330,6 +414,9 @@ func (d Decision) Floor() float64 {
 	}
 	for _, c := range d.Candidates {
 		f = max(f, spread(c.sampleNs()))
+	}
+	if d.Noise != nil {
+		f = max(f, d.Noise.Relative)
 	}
 	return f
 }
@@ -351,6 +438,9 @@ func (o Order) String() string {
 // Truth returns the measured order of candidates a and b of d, and the
 // relative size of the difference.
 func (d Decision) Truth(a, b Candidate) (Order, float64) {
+	if len(a.Samples) == 0 || len(b.Samples) == 0 {
+		return Unresolved, 0
+	}
 	ma, mb := a.MedianNs(), b.MedianNs()
 	gap := (max(ma, mb) - min(ma, mb)) / min(ma, mb)
 	floor := d.Floor()

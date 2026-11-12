@@ -16,7 +16,7 @@ import (
 
 // corpusSHA256 pins testdata/l4-planted.jsonl. Every tally in this
 // package was counted on that file.
-const corpusSHA256 = "f02c3b2095e1d6f528eca6ddb17816d29ac3c9135c0619b4970e59916508d7bd"
+const corpusSHA256 = "2ea68888a8d19c1d808e6a39f87729bbc27bdc7493482261855e42e07546f7a6"
 
 func TestCorpus(t *testing.T) {
 	ds := readCorpus(t)
@@ -170,6 +170,8 @@ func TestReadRejects(t *testing.T) {
 		return string(out)
 	}
 	cand := func(d map[string]any, i int) map[string]any { return d["candidates"].([]any)[i].(map[string]any) }
+	sample := func(d map[string]any) map[string]any { return cand(d, 1)["samples"].([]any)[0].(map[string]any) }
+	prov := func(d map[string]any) map[string]any { return d["provenance"].(map[string]any) }
 	for _, tt := range []struct {
 		name, in, want string
 	}{
@@ -177,9 +179,24 @@ func TestReadRejects(t *testing.T) {
 		{"unknown nested field", edit(func(d map[string]any) { cand(d, 0)["winner"] = true }), "unknown field"},
 		{"trailing data", line + " {}", "trailing data"},
 		{"duplicate id", line + "\n" + line, "duplicate decision"},
-		{"schema", edit(func(d map[string]any) { d["schema"] = 2 }), "schema"},
+		{"schema", edit(func(d map[string]any) { d["schema"] = 1 }), "schema"},
+		{"later schema", edit(func(d map[string]any) { d["schema"] = 3 }), "schema"},
 		{"winner only", edit(func(d map[string]any) { d["candidates"] = d["candidates"].([]any)[:1] }), "at least 2"},
-		{"no retained capture", edit(func(d map[string]any) { cand(d, 1)["samples"].([]any)[0].(map[string]any)["capture_sha256"] = "" }), "capture sha256"},
+		{"no retained capture", edit(func(d map[string]any) { sample(d)["capture_sha256"] = "" }), "capture sha256"},
+		{"sample without a marking", edit(func(d map[string]any) { delete(sample(d), "marking") }), "marking"},
+		{"sample of unknown origin", edit(func(d map[string]any) { sample(d)["marking"] = "unknown" }), "marking"},
+		{"synthetic sample passed off as held", edit(func(d map[string]any) { sample(d)["marking"] = "synthetic" }), "synthetic"},
+		{"held samples passed off as synthetic", edit(func(d map[string]any) { prov(d)["custody"] = "synthetic" }), "synthetic"},
+		{"no custody", edit(func(d map[string]any) { delete(prov(d), "custody") }), "custody"},
+		{"relayed without a source digest", edit(func(d map[string]any) { prov(d)["custody"] = "relayed" }), "sha256 of the document"},
+		{"device without a marking", edit(func(d map[string]any) { delete(d["device"].(map[string]any), "marking") }), "marking"},
+		{"boundary without a marking", edit(func(d map[string]any) { delete(d["boundary"].(map[string]any), "marking") }), "marking"},
+		{"shortfall not waived", edit(func(d map[string]any) { prov(d)["waived"] = []any{} }), "falls short"},
+		{"waiver of something met", edit(func(d map[string]any) { prov(d)["waived"] = append([]any{"repeats"}, prov(d)["waived"].([]any)...) }), "falls short"},
+		{"two samples, repeats not waived", edit(func(d map[string]any) { cand(d, 1)["samples"] = cand(d, 1)["samples"].([]any)[:2] }), "falls short"},
+		{"candidate that did not run, with samples", edit(func(d map[string]any) { cand(d, 1)["outcome"] = "not_run" }), "did not run and has samples"},
+		{"unknown outcome", edit(func(d map[string]any) { cand(d, 1)["outcome"] = "skipped" }), "outcome"},
+		{"noise without a marking", edit(func(d map[string]any) { d["noise"] = map[string]any{"relative": 0.01, "note": "x"} }), "stated noise"},
 		{"no sample", edit(func(d map[string]any) { cand(d, 1)["samples"] = []any{} }), "needs a launch and a sample"},
 		{"device by architecture only", edit(func(d map[string]any) { d["device"].(map[string]any)["product"] = "" }), "product name"},
 		{"no toolchain", edit(func(d map[string]any) { d["toolchain"].(map[string]any)["compiler"] = "" }), "compiler"},
@@ -236,6 +253,9 @@ func TestChecksBeforeRanking(t *testing.T) {
 		{"working set exceeds device memory", func(d *kernelrank.Decision, _ *kernelrank.Candidate) {
 			d.Device.Facts[kernelrank.FactMemoryBytes] = kernelrank.Fact{Value: 64 << 20, Basis: kernelrank.Measured, Note: "test"}
 		}, kernelrank.Illegal, "device memory"},
+		{"geometry not recorded", func(_ *kernelrank.Decision, c *kernelrank.Candidate) {
+			c.Launches[0].Grid, c.Launches[0].Block = [3]uint32{}, [3]uint32{}
+		}, kernelrank.Unknown, "geometry not recorded"},
 		{"registers not recorded", func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].Registers = nil }, kernelrank.Unknown, "not recorded"},
 		{"no L2 capacity", func(d *kernelrank.Decision, _ *kernelrank.Candidate) { delete(d.Device.Facts, kernelrank.FactL2Bytes) }, kernelrank.Unknown, "L2 capacity"},
 		{"another device", func(d *kernelrank.Decision, _ *kernelrank.Candidate) { d.Device.Product = "NVIDIA GB10" }, kernelrank.Unknown, "calibrated for"},
@@ -307,6 +327,22 @@ func TestTruth(t *testing.T) {
 	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.Unresolved {
 		t.Errorf("single samples: %v, want unresolved", got)
 	}
+	// A floor the source stated stands in for repeats it did not make.
+	d.Noise = &kernelrank.Noise{Relative: 0.01, Marking: kernelrank.Quoted, Note: "test"}
+	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.FirstFaster {
+		t.Errorf("single samples with a stated floor: %v, want first faster", got)
+	}
+	d.Candidates[1].Samples = sample(100)
+	d.Candidates[0].Samples = sample(100, 101)
+	d.Noise.Relative = 0.02
+	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.Tie {
+		t.Errorf("0.5%% apart under a stated 2%% floor: %v, want tie", got)
+	}
+	// A candidate that did not run has no order with anything.
+	d.Candidates[1].Samples = nil
+	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.Unresolved {
+		t.Errorf("against a candidate with no samples: %v, want unresolved", got)
+	}
 }
 
 // TestScoreHidesSamples checks that a ranker never sees a timing, and that
@@ -347,5 +383,32 @@ func TestScoreHidesSamples(t *testing.T) {
 	})
 	if folds != 11 {
 		t.Errorf("%d folds, want 11", folds)
+	}
+}
+
+func TestDifferences(t *testing.T) {
+	n := func(i int) *int { return &i }
+	yes, no := true, false
+	launch := func(count int) []kernelrank.Launch {
+		return []kernelrank.Launch{{Kernel: "k", Count: count, Grid: [3]uint32{8, 1, 1}, Block: [3]uint32{64, 1, 1}}}
+	}
+	base := kernelrank.Candidate{Launches: launch(4), Structure: &kernelrank.Structure{BarrierRounds: n(6), StagingCopy: &no, Prologue: kernelrank.PrologueEveryBlock}}
+	for _, tt := range []struct {
+		name string
+		b    kernelrank.Candidate
+		want string
+	}{
+		{"same", base, ""},
+		{"more launches", kernelrank.Candidate{Launches: launch(5), Structure: base.Structure}, "launch_count"},
+		{"fewer barriers, copy", kernelrank.Candidate{Launches: launch(4), Structure: &kernelrank.Structure{BarrierRounds: n(3), StagingCopy: &yes, Prologue: kernelrank.PrologueEveryBlock}}, "barrier_rounds staging_copy"},
+		{"prologue moved", kernelrank.Candidate{Launches: launch(4), Structure: &kernelrank.Structure{BarrierRounds: n(6), StagingCopy: &no, Prologue: kernelrank.PrologueOwnLaunch}}, "prologue_site"},
+		// A field only one record states is not a known difference.
+		{"other record silent", kernelrank.Candidate{Launches: launch(4), Structure: &kernelrank.Structure{}}, ""},
+		{"no structure", kernelrank.Candidate{Launches: launch(4)}, ""},
+		{"wider block", kernelrank.Candidate{Launches: []kernelrank.Launch{{Kernel: "k", Count: 4, Grid: [3]uint32{8, 1, 1}, Block: [3]uint32{128, 1, 1}}}, Structure: base.Structure}, "geometry"},
+	} {
+		if got := strings.Join(kernelrank.Differences(kernelrank.DeviceFacts{}, base, tt.b), " "); got != tt.want {
+			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

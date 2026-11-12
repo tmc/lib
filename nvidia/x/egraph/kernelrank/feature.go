@@ -65,6 +65,9 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	sms := int(dev.SMs.Value)
 	f.Coverage = -1
 	for _, l := range c.Launches {
+		if l.blocks() == 0 {
+			return f, fmt.Errorf("%w: %s: launch geometry not recorded", ErrUnknown, l.Kernel)
+		}
 		if l.Registers == nil || l.StaticShared == nil || l.FrameBytes == nil {
 			return f, fmt.Errorf("%w: %s: compiled resources not recorded", ErrUnknown, l.Kernel)
 		}
