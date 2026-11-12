@@ -102,7 +102,9 @@ func primeTraceBuffers(t *testing.T, rt *serveRequestTrace) {
 // auditTraceBuffers reports an error if a ring buffer changed on the device
 // since its last drain (or since primeTraceBuffers), as it does when an
 // untraced step writes events into it. The step must be idle and its
-// exports done.
+// exports done. Neither side's sub-stage flag (header bytes 60-63) is
+// compared: a traced step sets it on the device before it runs, and its
+// drain copies it to the host.
 func auditTraceBuffers(rt *serveRequestTrace) error {
 	var bad []int
 	for i, b := range rt.bufs {
@@ -110,8 +112,10 @@ func auditTraceBuffers(rt *serveRequestTrace) error {
 		if err := rt.step.dev.WithContext(func() error { return b.CopyToHost(dev) }); err != nil {
 			return fmt.Errorf("audit trace buffer %d: %w", i, err)
 		}
+		host := slices.Clone(rt.hosts[i].Slice())
 		binary.LittleEndian.PutUint32(dev[60:64], 0)
-		if !bytes.Equal(dev, rt.hosts[i].Slice()) {
+		binary.LittleEndian.PutUint32(host[60:64], 0)
+		if !bytes.Equal(dev, host) {
 			bad = append(bad, i)
 		}
 	}
