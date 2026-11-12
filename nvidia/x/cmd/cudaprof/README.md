@@ -181,8 +181,9 @@ COMMAND is filled on linux, and elsewhere under `--processes=cmd:`.
 One selected generation that does not qualify makes `run_completeness`
 `partial`: the records of the generations that finalized stay in the
 capture and its totals, and the one that did not is named. That holds
-whichever process it was, the target included. The run is `failed` only
-when no generation finalized at all. `compare`, `gaps`, `iterations`, `qualify`,
+whichever process it was, the target included. When no generation with
+device work finalized there are no records to keep: the run is `partial`
+or `failed` with `activity_records` 0. `compare`, `gaps`, `iterations`, `qualify`,
 `correlate`, `dependency`, `memory`, `advise`, `campaign` and the export
 comparisons refuse the capture, naming the pid and its state. There is no
 flag that makes them read it: the lost records are the ones CUPTI held when
@@ -323,7 +324,7 @@ command, so `capture` exits as it did and the capture stays `collected`.
 `compare` says which of these it accepted beside the side it read, as
 `target_end` in its JSON:
 
-	target died by SIGKILL after all generations finalized (the last finalized 1.02s before the target's end was observed)
+	target died by SIGKILL after all generations finalized (the last finalized 1.058s before the target's end was observed)
 
 The interval is `target_end_monotonic_nanos` less the latest
 `finalize_monotonic_nanos` of a selected generation. It is evidence, not
