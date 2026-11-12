@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,6 +75,56 @@ func TestBackgroundBlockTimesMeasuredMutants(t *testing.T) {
 		}
 		if d := sourceDigest(strings.Replace(src, "__device__", "__device__ ", 1)); measured(d) {
 			t.Errorf("%s tile with one space added: digest %s has recorded block times", tile.name, d)
+		}
+	}
+}
+
+// trafficKinds returns every [cudamega.BackgroundTraffic] the package
+// names, from TrafficNone up to the first it does not.
+func trafficKinds() []cudamega.BackgroundTraffic {
+	var ks []cudamega.BackgroundTraffic
+	for k := cudamega.TrafficNone; !strings.HasPrefix(k.String(), "BackgroundTraffic("); k++ {
+		ks = append(ks, k)
+	}
+	return ks
+}
+
+// unmeasuredKinds returns the kinds of tile with no row among rows(d),
+// where d is the digest of the source that kind of tile compiles.
+func unmeasuredKinds(rows func(kernel string) []cudamega.BlockTime) []cudamega.BackgroundTraffic {
+	var bad []cudamega.BackgroundTraffic
+	for _, k := range trafficKinds() {
+		d := cudamega.BackgroundTile{Traffic: k}.BlockKey("", 0).Kernel
+		if !slices.ContainsFunc(rows(d), func(b cudamega.BlockTime) bool { return b.Traffic == k }) {
+			bad = append(bad, k)
+		}
+	}
+	return bad
+}
+
+// TestBackgroundTrafficKindsMeasured fails when a kind of background
+// tile has no block time recorded for the source it compiles, so that
+// OpenGreenTile refuses every tile of that kind.
+func TestBackgroundTrafficKindsMeasured(t *testing.T) {
+	if got, want := len(trafficKinds()), 4; got < want {
+		t.Fatalf("found %d traffic kinds %v, want at least %d (none, sleep, l2, dram)", got, trafficKinds(), want)
+	}
+	for _, k := range unmeasuredKinds(cudamega.BlockTimes) {
+		t.Errorf("%v tile: no block time recorded for source %s: rerun TestNativeBackgroundTrafficBlockTime (or TestNativeBackgroundBlockTime for none) with CUDAMEGA_BG_TRAFFIC=%v and record it in blocktime.go",
+			k, cudamega.BackgroundTile{Traffic: k}.BlockKey("", 0).Kernel, k)
+	}
+}
+
+// TestBackgroundTrafficKindsMeasuredMutants checks that dropping one
+// kind's rows from the recorded block times leaves exactly that kind
+// unmeasured.
+func TestBackgroundTrafficKindsMeasuredMutants(t *testing.T) {
+	for _, drop := range trafficKinds() {
+		rows := func(kernel string) []cudamega.BlockTime {
+			return slices.DeleteFunc(cudamega.BlockTimes(kernel), func(b cudamega.BlockTime) bool { return b.Traffic == drop })
+		}
+		if got := unmeasuredKinds(rows); !slices.Equal(got, []cudamega.BackgroundTraffic{drop}) {
+			t.Errorf("with the %v rows dropped, unmeasured kinds %v, want [%v]", drop, got, drop)
 		}
 	}
 }
@@ -275,6 +326,19 @@ func TestLookupBlockTime(t *testing.T) {
 		k := tile.BlockKey("sm_121", 48)
 		if k.Kernel != traffic || k.Traffic != tile.Traffic || k.Footprint != tile.Footprint || k.ReadBytes != tile.ReadBytes || k.SleepNs != tile.SleepNs {
 			t.Errorf("BlockKey of %+v = %+v: want the traffic kernel %s and the tile's parameters", tile, k, traffic)
+		}
+	}
+	for _, tt := range []struct {
+		tile cudamega.BackgroundTile
+		want time.Duration
+	}{
+		{cudamega.BackgroundTile{Traffic: cudamega.TrafficSleep, SleepNs: 12000}, 12800 * time.Nanosecond},
+		{cudamega.BackgroundTile{Traffic: cudamega.TrafficL2, Footprint: 4 << 20, ReadBytes: 16384}, 2376 * time.Nanosecond},
+		{cudamega.BackgroundTile{Traffic: cudamega.TrafficDRAM, Footprint: 3 << 29, ReadBytes: 16384}, 4262 * time.Nanosecond},
+	} {
+		k := tt.tile.BlockKey("sm_121", 48)
+		if b, err := cudamega.LookupBlockTime(k); err != nil || b.Time != tt.want {
+			t.Errorf("LookupBlockTime(%v) = %v, %v; want the GB10 run's %v", k, b.Time, err, tt.want)
 		}
 	}
 }

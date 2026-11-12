@@ -69,12 +69,18 @@ var blockTimes = []BlockTime{
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 32768}, 394546 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 25600}, 308205 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 51200}, 615969 * time.Nanosecond},
-	// GB10, 2026-11-11, the sleep traffic tile only: the l2 tile failed
-	// its own control, and the dram tiles are held unreviewed. Five runs
-	// back to back read 12798 to 12806 ns; nvidia-smi read the SM clock at
-	// 208 MHz (idle) and 55 C before them, 2411 MHz and 56 C after. A
-	// sleep block is timed by %globaltimer, so the clock barely moves it.
+	// GB10, 2026-11-11, the sleep traffic tile. Five runs back to back
+	// read 12798 to 12806 ns; nvidia-smi read the SM clock at 208 MHz
+	// (idle) and 55 C before them, 2411 MHz and 56 C after. A sleep block
+	// is timed by %globaltimer, so the clock barely moves it.
 	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Traffic: TrafficSleep, SleepNs: 12000}, 12800 * time.Nanosecond},
+	// GB10, 2026-11-11, the l2 and dram tiles at the test's defaults, five
+	// runs each back to back, recorded at the median: l2 2370 to 2393 ns,
+	// dram 4188 to 4292 ns. Doubling ReadBytes scaled the l2 block by 1.29
+	// to 1.30 and the dram block by 1.72 to 1.83. nvidia-smi read 208 MHz
+	// before each set and 2411 MHz after.
+	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Iters: 64, Traffic: TrafficL2, Footprint: 4 << 20, ReadBytes: 16384}, 2376 * time.Nanosecond},
+	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Iters: 64, Traffic: TrafficDRAM, Footprint: 3 << 29, ReadBytes: 16384}, 4262 * time.Nanosecond},
 }
 
 // gb10Tile is the digest of the tile source the GB10 sweep of 2026-11-11

@@ -157,7 +157,7 @@ func openNativeBackground(t *testing.T, src, entry string) nativeBackground {
 //
 //	CUDAMEGA_BG_TRAFFIC    sleep, l2 or dram
 //	CUDAMEGA_BG_ITERS      mma.sync per warp per block (default 64; 0 for sleep)
-//	CUDAMEGA_BG_FOOTPRINT  read buffer bytes (default 4 MiB for l2, 1 GiB for dram)
+//	CUDAMEGA_BG_FOOTPRINT  read buffer bytes (default 4 MiB for l2, 1.5 GiB for dram)
 //	CUDAMEGA_BG_READ_BYTES bytes per CTA per block (default 16384)
 //	CUDAMEGA_BG_SLEEP_NS   nanoseconds per block (default 10000)
 //
@@ -185,7 +185,7 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 	case "l2":
 		tile = BackgroundTile{Traffic: TrafficL2, Footprint: int64(env("CUDAMEGA_BG_FOOTPRINT", 4<<20))}
 	case "dram":
-		tile = BackgroundTile{Traffic: TrafficDRAM, Footprint: int64(env("CUDAMEGA_BG_FOOTPRINT", 1<<30))}
+		tile = BackgroundTile{Traffic: TrafficDRAM, Footprint: int64(env("CUDAMEGA_BG_FOOTPRINT", 3<<29))}
 	case "":
 		t.Skip("set CUDAMEGA_BG_TRAFFIC to sleep, l2 or dram")
 	default:
