@@ -1925,3 +1925,171 @@ int cudaprof_test_offer_graph_kernel(uint32_t correlation, uint32_t graph, uint6
 	complete_cb(NULL, 7, buffer, size, n);
 	return 1;
 }
+
+/* The emulated range profiler; cupti_range_profiler.h says what it models.
+   CUDAPROF_TEST_METRICS_REFUSE names a symbol whose samples Start refuses,
+   and CUDAPROF_TEST_METRICS_FAIL an entry point (initialize, enable, size)
+   that fails, or "position" for an object that starts one pass ahead of
+   where it is told. */
+static struct {
+	int enabled;
+	int fresh;   /* no SetConfig since Enable */
+	int started;
+	void *ctx;
+	uint32_t passes;
+	uint32_t position;
+	uint32_t launches; /* inside the open range */
+	uint32_t symbol_hash;
+	struct cudaprof_test_counter_image *image;
+} range_stub;
+static const char *range_firing; /* the symbol whose entry callback is running */
+
+static int range_fails(const char *what) {
+	const char *fail = getenv("CUDAPROF_TEST_METRICS_FAIL");
+	return fail != NULL && strcmp(fail, what) == 0;
+}
+
+static uint32_t range_hash(const char *s) {
+	uint32_t h = 2166136261u;
+	for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+	return h;
+}
+
+CUptiResult cuptiProfilerInitialize(CUpti_Profiler_Initialize_Params *pParams) {
+	if (pParams == NULL || range_fails("initialize")) return CUPTI_ERROR_UNKNOWN;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerEnable(CUpti_RangeProfiler_Enable_Params *pParams) {
+	if (pParams == NULL || pParams->ctx == NULL || range_stub.enabled) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (range_fails("enable")) return CUPTI_ERROR_UNKNOWN;
+	memset(&range_stub, 0, sizeof range_stub);
+	range_stub.enabled = 1;
+	range_stub.fresh = 1;
+	range_stub.ctx = pParams->ctx;
+	pParams->pRangeProfilerObject = (CUpti_RangeProfiler_Object *)&range_stub;
+	return CUPTI_SUCCESS;
+}
+
+static int range_object(const void *object) {
+	return range_stub.enabled && object == (const void *)&range_stub;
+}
+
+CUptiResult cuptiRangeProfilerDisable(CUpti_RangeProfiler_Disable_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject)) return CUPTI_ERROR_INVALID_PARAMETER;
+	range_stub.enabled = 0;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerGetCounterDataSize(CUpti_RangeProfiler_GetCounterDataSize_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || pParams->numMetrics == 0) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (range_fails("size")) return CUPTI_ERROR_UNKNOWN;
+	pParams->counterDataSize = sizeof(struct cudaprof_test_counter_image) + pParams->numMetrics * sizeof(double);
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerCounterDataImageInitialize(CUpti_RangeProfiler_CounterDataImage_Initialize_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || pParams->pCounterData == NULL || pParams->counterDataSize < sizeof(struct cudaprof_test_counter_image)) return CUPTI_ERROR_INVALID_PARAMETER;
+	struct cudaprof_test_counter_image *image = (struct cudaprof_test_counter_image *)(void *)pParams->pCounterData;
+	memset(image, 0, pParams->counterDataSize);
+	image->magic = CUDAPROF_TEST_COUNTER_MAGIC;
+	image->metrics = (uint32_t)((pParams->counterDataSize - sizeof *image) / sizeof(double));
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerSetConfig(CUpti_RangeProfiler_SetConfig_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (pParams->configSize < 12 || memcmp(pParams->pConfig, "STUBCFG", 8) != 0) return CUPTI_ERROR_INVALID_PARAMETER;
+	struct cudaprof_test_counter_image *image = (struct cudaprof_test_counter_image *)(void *)pParams->pCounterDataImage;
+	if (image == NULL || image->magic != CUDAPROF_TEST_COUNTER_MAGIC) return CUPTI_ERROR_INVALID_PARAMETER;
+	uint32_t passes;
+	memcpy(&passes, pParams->pConfig + 8, sizeof passes);
+	if (passes == 0 || pParams->passIndex >= passes) return CUPTI_ERROR_INVALID_PARAMETER;
+	range_stub.passes = passes;
+	range_stub.image = image;
+	if (range_stub.fresh) {
+		range_stub.position = (uint32_t)pParams->passIndex;
+		if (range_fails("position")) range_stub.position = (range_stub.position + 1) % passes;
+	}
+	range_stub.fresh = 0;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerStart(CUpti_RangeProfiler_Start_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.started || range_stub.image == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
+	if (stub_current_ctx != range_stub.ctx) return CUPTI_ERROR_INVALID_PARAMETER;
+	const char *refuse = getenv("CUDAPROF_TEST_METRICS_REFUSE");
+	if (refuse != NULL && range_firing != NULL && strcmp(refuse, range_firing) == 0) return CUPTI_ERROR_UNKNOWN;
+	/* The first Start of a process sets the profiler up, about 0.4 s on a
+	   GB10. 30 ms here is enough to exceed 1% of the runs the tests make. */
+	static int set_up;
+	if (!set_up) {
+		struct timespec ts = {0, 30000000L};
+		nanosleep(&ts, NULL);
+		set_up = 1;
+	}
+	range_stub.started = 1;
+	range_stub.launches = 0;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerStop(CUpti_RangeProfiler_Stop_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || !range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	struct cudaprof_test_counter_image *image = range_stub.image;
+	range_stub.started = 0;
+	/* A pass out of order, or one no launch ran in, spoils the image. */
+	if (image->next_pass != range_stub.position || range_stub.launches == 0) image->poisoned = 1;
+	image->next_pass++;
+	if (range_stub.launches > image->ranges) image->ranges = range_stub.launches;
+	image->symbol_hash = range_stub.symbol_hash;
+	range_stub.position = (range_stub.position + 1) % range_stub.passes;
+	pParams->isAllPassSubmitted = range_stub.position == 0;
+	double *values = (double *)(void *)(image + 1);
+	for (uint32_t i = 0; i < image->metrics; i++) {
+		if (image->poisoned) values[i] = 0.0 / 0.0;
+		else values[i] = (double)(image->symbol_hash % 1000u) + (double)i / 16;
+	}
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerDecodeData(CUpti_RangeProfiler_DecodeData_Params *pParams) {
+	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.started) return CUPTI_ERROR_INVALID_PARAMETER;
+	pParams->numOfRangeDropped = 0;
+	return CUPTI_SUCCESS;
+}
+
+CUptiResult cuptiRangeProfilerGetCounterDataInfo(CUpti_RangeProfiler_GetCounterDataInfo_Params *pParams) {
+	if (pParams == NULL || pParams->pCounterDataImage == NULL || pParams->counterDataImageSize < sizeof(struct cudaprof_test_counter_image)) return CUPTI_ERROR_INVALID_PARAMETER;
+	const struct cudaprof_test_counter_image *image = (const struct cudaprof_test_counter_image *)(const void *)pParams->pCounterDataImage;
+	if (image->magic != CUDAPROF_TEST_COUNTER_MAGIC) return CUPTI_ERROR_INVALID_PARAMETER;
+	pParams->numTotalRanges = image->ranges;
+	return CUPTI_SUCCESS;
+}
+
+int cudaprof_test_fire_kernel(const char *symbol, uint32_t correlation, int result) {
+	if (!subscriber_live || subscriber_cb == NULL) return 0;
+	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel)) return 0;
+	cuLaunchKernel_params launch;
+	memset(&launch, 0, sizeof launch);
+	CUpti_CallbackData data;
+	memset(&data, 0, sizeof data);
+	data.callbackSite = CUPTI_API_ENTER;
+	data.functionName = "cuLaunchKernel";
+	data.functionParams = &launch;
+	data.symbolName = symbol;
+	data.context = stub_current_ctx;
+	data.correlationId = correlation;
+	data.correlationData = call_data(CUPTI_CB_DOMAIN_DRIVER_API, correlation, CUPTI_API_ENTER);
+	range_firing = symbol;
+	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &data);
+	range_firing = NULL;
+	if (range_stub.enabled && range_stub.started && result == 0) {
+		range_stub.launches++;
+		range_stub.symbol_hash = range_hash(symbol);
+	}
+	data.callbackSite = CUPTI_API_EXIT;
+	data.functionReturnValue = &result;
+	data.correlationData = call_data(CUPTI_CB_DOMAIN_DRIVER_API, correlation, CUPTI_API_EXIT);
+	subscriber_cb(subscriber_data, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, &data);
+	return 2;
+}

@@ -492,6 +492,17 @@ type captureOptions struct {
 	// Nil reads them through NVML.
 	openGPU gpuOpener
 
+	// Metrics is the --metrics value: named sets and counter names, or
+	// "off". Empty collects the default set. MetricsExclude is a POSIX
+	// extended regular expression naming kernels never to sample.
+	Metrics        string
+	MetricsExclude string
+	// metricsBackend configures counters. Nil asks the loaded CUPTI.
+	metricsBackend metricsBackend
+	// metricsDir is the request directory given to the agent, set by
+	// runCapture when the request could be met.
+	metricsDir string
+
 	// producer overrides buildProducer() in tests that exercise version
 	// checks from a test binary that carries no vcs.revision of its own.
 	producer *producerIdentity
@@ -674,6 +685,9 @@ type captureResult struct {
 	// HWTrace reports the outcome of --hw-trace (CUPTI Hardware Event System
 	// kernel timestamp tracing) when requested.
 	HWTrace *HWTraceSummary `json:"hw_trace,omitempty"`
+	// Metrics reports the hardware counters sampled per kernel, or why
+	// there are none. It is absent when no agent was injected.
+	Metrics *captureMetrics `json:"metrics,omitempty"`
 	// GraphReplayAttribution summarizes per-graph and per-node durations alongside
 	// launch-vs-timed coverage and attribution source ("kernel" vs "graph_trace").
 	GraphReplayAttribution *GraphReplayAttribution `json:"graph_replay_attribution,omitempty"`
@@ -968,6 +982,28 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			if err := parseNativeBudget(o.Budgets, strings.TrimPrefix(name, "--"), v); err != nil {
 				return o, err
 			}
+		case "--metrics", "-metrics":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v != metricsOff {
+				if _, err := parseMetricsSpec(v); err != nil {
+					return o, fmt.Errorf("invalid %s: %w", name, err)
+				}
+			}
+			o.Metrics = v
+		case "--metrics-exclude", "-metrics-exclude":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if err := validateMetricsExclude(v); err != nil {
+				return o, fmt.Errorf("invalid %s %q: %w", name, v, err)
+			}
+			o.MetricsExclude = v
 		case "--pcsampling-period":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1354,7 +1390,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 var captureRetired = map[string]string{
 	"--deep":       "runtime and driver API attribution is collected by default, so there is no deeper mode to ask for; --api-activity=false turns it off",
 	"--exhaustive": "runtime and driver API attribution is collected by default, so there is no deeper mode to ask for; --api-activity=false turns it off",
-	"--collect":    "capture records a CUPTI activity timeline, not hardware counters; counter collection needs the CUPTI Profiling API with replay, which github.com/tmc/lib/nvidia/x/cuptirange does in-process for a Go program (Plan.Capture), and cuptimetrics lists the metrics a chip offers",
+	"--collect":    "use --metrics: capture samples hardware counters per kernel without replay (cudaprof icache reads them); counters for a whole workload under replay are what github.com/tmc/lib/nvidia/x/cuptirange does in-process for a Go program (Plan.Capture), and cuptimetrics lists the metrics a chip offers",
 }
 
 func unknownCaptureOption(name string) error {
@@ -1685,7 +1721,17 @@ func captureSwitchPins(o captureOptions) map[string]string {
 		"CUDAPROF_MEMSETS":         onOff(o.Memsets),
 		"CUDAPROF_UNIFIED_MEMORY":  onOff(o.UnifiedMemory),
 		"CUDAPROF_MEMORY_POLICY":   onOff(o.MemoryPolicy),
+		"CUDAPROF_METRICS":         metricsSwitch(o.metricsDir),
 	}
+}
+
+// metricsSwitch is the value exported for CUDAPROF_METRICS: the request
+// directory, or 0 when there is no request to hand the agent.
+func metricsSwitch(dir string) string {
+	if dir == "" {
+		return "0"
+	}
+	return dir
 }
 
 // captureKnobSources says where each knob a capture flag set came from:
@@ -1861,6 +1907,19 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 			return result, fmt.Errorf("--inject-mode=%s: CUDA_INJECTION64_PATH is already set to %q", injectModeCUDA, v)
 		}
 	}
+	// Counters are asked for only of an injected agent; a backend a test
+	// supplies stands for a target that carries the agent itself. The
+	// request is resolved here, before the target starts, and a request
+	// that cannot be met is recorded with its reason and costs the capture
+	// nothing.
+	if o.Inject != "" || o.metricsBackend != nil {
+		backend := o.metricsBackend
+		if backend == nil && o.Metrics != metricsOff {
+			backend = cuptiMetrics{}
+		}
+		result.Metrics, o.metricsDir = prepareMetrics(backend, dir, o.Metrics, o.MetricsExclude)
+		defer result.Metrics.abandon("the capture ended before the agent's counter report was read")
+	}
 	cmd := exec.Command(o.command[0], o.command[1:]...)
 	cmd.Dir = o.Dir
 	cmd.Env, result.NVTX = captureLaunchEnvironment(o, session, dir)
@@ -2018,6 +2077,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		observe.goTarget = result.Target.Executable
 	}
 	result = observeCaptureSession(result, dir, session, observe)
+	result.Metrics.collect(result.Activities)
 	if isolationObserver != nil {
 		isolationObserver.finish(&result)
 	}

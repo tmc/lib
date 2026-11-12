@@ -52,6 +52,9 @@ int cudaprof_test_offer_kernel(uint32_t correlation);
 
 /* release_drain_after lets the drain go *(unsigned *)arg milliseconds
    after it starts. */
+/* The stub driver's context switch, which the metrics scenario drives. */
+int cuCtxSetCurrent(void *ctx);
+
 static void *release_drain_after(void *arg) {
 	unsigned ms = *(unsigned *)arg;
 	struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
@@ -298,6 +301,34 @@ int main(int argc, char **argv) {
 	unsigned overheads = arg_uint(argc, argv, 10, 0);
 	unsigned graph_traces = arg_uint(argc, argv, 11, 0);
 	unsigned syncs = arg_uint(argc, argv, 12, 0);
+	/* metrics launches kernels by symbol for the counter sampler. Each
+	   later argument is one step: NAME launches it once, NAME*N launches it
+	   N times, !NAME is a launch the driver fails, @N makes context N
+	   current and ~N sleeps N milliseconds. */
+	if (strcmp(scenario, "metrics") == 0) {
+		int fired = 0;
+		uint32_t correlation = 100;
+		(void)cuCtxSetCurrent((void *)(uintptr_t)1);
+		for (int i = 2; i < argc; i++) {
+			const char *step = argv[i];
+			if (step[0] == '@') { (void)cuCtxSetCurrent((void *)(uintptr_t)strtoul(step + 1, NULL, 10)); continue; }
+			if (step[0] == '~') {
+				long ms = strtol(step + 1, NULL, 10);
+				struct timespec ts = {ms / 1000, 1000000L * (ms % 1000)};
+				nanosleep(&ts, NULL);
+				continue;
+			}
+			int failed = step[0] == '!';
+			char name[128];
+			snprintf(name, sizeof(name), "%s", step + failed);
+			unsigned long n = 1;
+			char *star = strchr(name, '*');
+			if (star != NULL) { *star = '\0'; n = strtoul(star + 1, NULL, 10); }
+			for (unsigned long j = 0; j < n; j++) fired += cudaprof_test_fire_kernel(name, ++correlation, failed);
+		}
+		printf("{\"scenario\":\"metrics\",\"fired\":%d}\n", fired);
+		return 0;
+	}
 	if (threads == 0) threads = 1;
 	if (threads > 64) threads = 64;
 

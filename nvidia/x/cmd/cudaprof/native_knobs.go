@@ -181,6 +181,9 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_HW_TRACE_BIND_CTX_ON_DRAIN", Kind: "switch", Policy: "refuse", Default: "1"},
 	{Name: "CUDAPROF_HW_TRACE_METHOD", Kind: "switch", Policy: "refuse", Default: "attr"},
 	{Name: "CUDAPROF_MEMORY_POLICY", Kind: "switch", Policy: "pin", Default: "0", Capability: "memory_policy.requested", on: onIf("CUDAPROF_MEMORY_POLICY", "1")},
+	// The value is the request directory capture prepared; record and
+	// stream prepare none and export 0.
+	{Name: "CUDAPROF_METRICS", Kind: "switch", Policy: "pin", Default: "0", on: onUnless("CUDAPROF_METRICS", "", "0", "off")},
 	{Name: "CUDAPROF_MEMSETS", Kind: "switch", Policy: "pin", Default: "0", Capability: "memsets_requested", on: onIf("CUDAPROF_MEMSETS", "1")},
 	{Name: "CUDAPROF_MODULES", Kind: "switch", Policy: "pin", Default: "0", Capability: "modules", Off: "off", on: onUnless("CUDAPROF_MODULES", "0", "off")},
 	{Name: "CUDAPROF_PCSAMPLING", Kind: "switch", Policy: "refuse", Default: "0", Capability: "pc_sampling", Off: "off", on: onUnless("CUDAPROF_PCSAMPLING", "", "0", "off")},

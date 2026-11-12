@@ -1,0 +1,773 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudacapture"
+)
+
+// stubMetrics is the counter backend of the stub agent's emulated range
+// profiler (internal/cudainject/native/testcupti/cupti_range_profiler.h).
+type stubMetrics struct {
+	chipErr error
+	lacks   map[string]bool // counters the chip does not offer
+	passes  uint32
+	clash   bool // every counter configures alone, no two together
+}
+
+func (b stubMetrics) Chip() (string, error) { return "STUB", b.chipErr }
+
+func (b stubMetrics) Plan(chip string, names []string) (metricsPlan, error) {
+	for _, n := range names {
+		if b.lacks[n] {
+			return nil, errors.New("add metrics: CUPTI_ERROR_INVALID_PARAMETER\nsecond line")
+		}
+	}
+	if b.clash && len(names) > 1 {
+		return nil, errors.New("too many passes")
+	}
+	passes := b.passes
+	if passes == 0 {
+		passes = 1
+	}
+	return &stubPlan{names: names, passes: passes}, nil
+}
+
+type stubPlan struct {
+	names  []string
+	passes uint32
+	closed int
+}
+
+func (p *stubPlan) Configuration() ([]byte, uint) {
+	config := append([]byte("STUBCFG\x00"), 0, 0, 0, 0)
+	binary.LittleEndian.PutUint32(config[8:], p.passes)
+	return config, uint(p.passes)
+}
+
+func (p *stubPlan) Evaluate(image []byte, rangeIndex uint) ([]float64, error) {
+	if len(image) < 24 || binary.LittleEndian.Uint32(image) != 0x49544d43 {
+		return nil, errors.New("not a stub counter image")
+	}
+	n := int(binary.LittleEndian.Uint32(image[4:]))
+	if len(image) < 24+8*n {
+		return nil, errors.New("short stub counter image")
+	}
+	v := make([]float64, n)
+	for i := range v {
+		v[i] = math.Float64frombits(binary.LittleEndian.Uint64(image[24+8*i:]))
+	}
+	return v, nil
+}
+
+func (p *stubPlan) Close() error { p.closed++; return nil }
+
+// stubValues is what the emulated profiler reports for a clean sample of
+// symbol with n counters.
+func stubValues(symbol string, n int) []float64 {
+	h := fnv.New32a()
+	h.Write([]byte(symbol))
+	v := make([]float64, n)
+	for i := range v {
+		v[i] = float64(h.Sum32()%1000) + float64(i)/16
+	}
+	return v
+}
+
+func TestParseMetricsSpec(t *testing.T) {
+	for _, tt := range []struct {
+		spec string
+		want []string
+		err  string
+	}{
+		{"icache", metricSets["icache"], ""},
+		{"icache,icache-l2", metricSets["icache-l2"], ""},
+		{"smsp__inst_executed.sum", []string{metricInstructions}, ""},
+		{"smsp__inst_executed.sum, icache", append([]string{metricInstructions}, metricSets["icache"][:6]...), ""},
+		{"", nil, "empty name"},
+		{"icache,", nil, "empty name"},
+		{"icashe", nil, "neither a named set (icache, icache-l2) nor a counter name"},
+		{"smsp__inst executed", nil, "neither a named set"},
+	} {
+		got, err := parseMetricsSpec(tt.spec)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("parseMetricsSpec(%q) = %q, %v; want error containing %q", tt.spec, got, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("parseMetricsSpec(%q) = %q, %v; want %q", tt.spec, got, err, tt.want)
+		}
+	}
+}
+
+func TestPrepareMetrics(t *testing.T) {
+	icache := metricSets["icache"]
+	for _, tt := range []struct {
+		name        string
+		backend     metricsBackend
+		spec        string
+		exclude     string
+		source      string
+		reason      string
+		names       []string
+		unavailable []string
+		request     string
+	}{
+		{name: "default", backend: stubMetrics{}, source: "default", names: icache,
+			request: "passes 1\nsets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+		{name: "flag", backend: stubMetrics{passes: 2}, spec: "icache-l2", exclude: "^k[0-9]+$", source: "flag", names: metricSets["icache-l2"],
+			request: "passes 2\nsets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\nexclude ^k[0-9]+$\n"},
+		{name: "off", backend: stubMetrics{}, spec: "off", source: "flag", reason: "off"},
+		{name: "bad spec", backend: stubMetrics{}, spec: "nonesuch", source: "flag", reason: `"nonesuch" is neither a named set (icache, icache-l2) nor a counter name`},
+		{name: "no backend", source: "default", reason: "no counter backend"},
+		{name: "no chip", backend: stubMetrics{chipErr: errors.New("cuda: no device\ndetail")}, source: "default", reason: "no chip to configure counters for: cuda: no device"},
+		{name: "one unavailable", backend: stubMetrics{lacks: map[string]bool{metricIDCMisses: true}}, source: "default",
+			names: append(append([]string{}, icache[:3]...), icache[4:]...), unavailable: []string{metricIDCMisses},
+			request: "passes 1\nsets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+		{name: "none available", backend: stubMetrics{lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
+			reason: "STUB offers none of the requested counters", unavailable: []string{metricInstructions}},
+		{name: "clash", backend: stubMetrics{clash: true}, source: "default", reason: "counters do not configure together: too many passes"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			m, out := prepareMetrics(tt.backend, dir, tt.spec, tt.exclude)
+			defer m.abandon("")
+			if m.Source != tt.source || m.Reason != tt.reason || !reflect.DeepEqual(m.Names, tt.names) {
+				t.Fatalf("source %q reason %q names %q; want %q, %q, %q", m.Source, m.Reason, m.Names, tt.source, tt.reason, tt.names)
+			}
+			var unavailable []string
+			for _, u := range m.Unavailable {
+				unavailable = append(unavailable, u.Name)
+				if u.Error != "add metrics: CUPTI_ERROR_INVALID_PARAMETER" {
+					t.Errorf("unavailable %s says %q, want the first line of the backend's error", u.Name, u.Error)
+				}
+			}
+			if !reflect.DeepEqual(unavailable, tt.unavailable) {
+				t.Errorf("unavailable = %q, want %q", unavailable, tt.unavailable)
+			}
+			if (out != "") != (tt.reason == "") {
+				t.Fatalf("directory %q with reason %q: a request has a directory exactly when it has no reason", out, tt.reason)
+			}
+			if out == "" {
+				if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+					t.Errorf("a request that was not made left %d entries", len(entries))
+				}
+				return
+			}
+			for name, want := range map[string]string{"names.txt": strings.Join(tt.names, "\n") + "\n", "request.txt": tt.request} {
+				got, err := os.ReadFile(filepath.Join(out, name))
+				if err != nil || string(got) != want {
+					t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+				}
+			}
+			config, err := os.ReadFile(filepath.Join(out, "config.bin"))
+			if want, _ := m.plan.Configuration(); err != nil || !bytes.Equal(config, want) {
+				t.Errorf("config.bin = %x, %v; want %x", config, err, want)
+			}
+		})
+	}
+}
+
+// TestCaptureMetricsStubAgent runs the agent against the emulated range
+// profiler, through runCapture, and checks what the capture reports.
+func TestCaptureMetricsStubAgent(t *testing.T) {
+	target := stubAgentTarget(t)
+	const spec = "t__a.sum,t__b.sum,t__c.sum"
+	type kernel struct {
+		launches uint64
+		sets     int
+		state    string
+		err      string
+	}
+	for _, tt := range []struct {
+		name    string
+		steps   []string
+		passes  uint32
+		spec    string
+		exclude string
+		env     []string
+		reason  string
+		sampled uint64
+		resets  uint64
+		kernels map[string]kernel
+		check   func(t *testing.T, m *captureMetrics)
+	}{
+		{name: "one pass", steps: []string{"k0*5", "gemv*5", "attention*2"}, spec: spec, sampled: 7,
+			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 3, "ok", ""}, "attention": {2, 1, "ok", ""}}},
+		// The profiler keeps one pass position: a second kernel sampled
+		// between the two passes of the first would complete the first
+		// kernel's cycle and both images would evaluate to NaN.
+		{name: "two passes interleaved", steps: []string{"k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv", "k0", "gemv"}, passes: 2, spec: spec, sampled: 9,
+			kernels: map[string]kernel{"k0": {8, 2, "ok", ""}, "gemv": {8, 2, "ok", ""}}},
+		{name: "kernel the profiler refuses", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_REFUSE=gemv"}, sampled: 6,
+			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}, "gemv": {5, 0, "failed", "cuptiRangeProfilerStart: stub"}, "attention": {5, 3, "ok", ""}}},
+		{name: "exclude", steps: []string{"k0*5", "gemv*5", "attention*5"}, spec: spec, exclude: "^(k[0-9]+|gemv)$", sampled: 3,
+			kernels: map[string]kernel{"k0": {5, 0, "excluded", ""}, "gemv": {5, 0, "excluded", ""}, "attention": {5, 3, "ok", ""}}},
+		{name: "failed launch", steps: []string{"k0", "!k0", "k0*4"}, spec: spec, sampled: 4,
+			kernels: map[string]kernel{"k0": {6, 3, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if m.Kernels[0].Discarded != 1 {
+					t.Errorf("discarded %d samples, want the one around the failed launch", m.Kernels[0].Discarded)
+				}
+			}},
+		// k0's set is half collected when k0 stops launching. After the
+		// request's gap the profiler is restarted and gemv is sampled.
+		{name: "abandoned set", steps: []string{"k0*2", "gemv*4110"}, passes: 2, spec: spec, sampled: 7, resets: 1,
+			kernels: map[string]kernel{"k0": {2, 0, "ok", ""}, "gemv": {4110, 3, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				for _, k := range m.Kernels {
+					if k.Name == "k0" && k.Abandoned != 1 {
+						t.Errorf("k0 abandoned %d sets, want 1", k.Abandoned)
+					}
+				}
+			}},
+		// A launch the driver fails inside the first of two passes leaves
+		// that pass empty; the set starts over rather than keep it.
+		{name: "failed launch in a first pass", steps: []string{"k0", "!k0", "k0*4"}, passes: 2, spec: spec, sampled: 5, resets: 1,
+			kernels: map[string]kernel{"k0": {6, 2, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if m.Kernels[0].Discarded != 1 {
+					t.Errorf("discarded %d samples, want the one around the failed launch", m.Kernels[0].Discarded)
+				}
+			}},
+		// A profiler whose pass position is not the one the agent counted
+		// reports the last pass early. The kernel is given up, not decoded.
+		{name: "pass position disagrees", steps: []string{"k0*6"}, passes: 2, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=position"}, sampled: 1, resets: 1,
+			reason:  "the profiler refused every kernel it tried, first k0: passes complete before the configured count",
+			kernels: map[string]kernel{"k0": {6, 0, "failed", "passes complete before the configured count"}}},
+		{name: "other context", steps: []string{"k0*3", "@2", "gemv*3", "@1", "attention*3"}, spec: spec, sampled: 4,
+			kernels: map[string]kernel{"k0": {3, 2, "ok", ""}, "gemv": {3, 0, "ok", ""}, "attention": {3, 2, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if got := m.Processes[0].OtherContext; got != 2 {
+					t.Errorf("%d launches counted on another context, want gemv's 2 past its first", got)
+				}
+			}},
+		// The sampler stops counting when it gives up: k0's second launch
+		// is the first it tried to sample.
+		{name: "profiler will not initialize", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=initialize"},
+			reason: "cuptiProfilerInitialize: stub", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		{name: "default waits for its budget", steps: []string{"k0*50"},
+			reason: "no kernel was sampled within the request's budget", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if m.Source != "default" || m.Processes[0].BudgetSkips != 49 {
+					t.Errorf("source %q, %d launches declined by the budget; want default and 49", m.Source, m.Processes[0].BudgetSkips)
+				}
+			}},
+		// A two-pass set needs 20 ms unspent before it starts, which 1% of
+		// 1.2 s is not.
+		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2,
+			reason: "no kernel was sampled within the request's budget", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
+		// 1.2 s in, 1% is 12 ms: room for a first set of each kernel, which
+		// needs 10 ms unspent, and for no second set, which needs twice
+		// that, so every kernel is sampled before any is sampled again.
+		{name: "default after a second", steps: []string{"k0*3", "~1200", "k0*3", "gemv*3"}, sampled: 2,
+			kernels: map[string]kernel{"k0": {6, 1, "ok", ""}, "gemv": {3, 1, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if got := m.Processes[0].BudgetSkips; got != 5 {
+					t.Errorf("%d launches declined by the budget, want 5", got)
+				}
+			}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			backend := stubMetrics{passes: tt.passes}
+			result, err := runCapture(t.Context(), captureOptions{
+				command:        append([]string{target, "metrics"}, tt.steps...),
+				Env:            append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...),
+				NoInject:       true,
+				Metrics:        tt.spec,
+				MetricsExclude: tt.exclude,
+				metricsBackend: backend,
+				Stdout:         io.Discard,
+				DrainTimeout:   time.Second,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Counters never decide the capture.
+			if result.TargetExitCode != 0 || result.CaptureError != "" {
+				t.Fatalf("target exit %d, capture error %q", result.TargetExitCode, result.CaptureError)
+			}
+			m := result.Metrics
+			if m == nil {
+				t.Fatal("no metrics in the result")
+			}
+			if m.plan != nil {
+				t.Error("the plan was not released")
+			}
+			if m.Reason != tt.reason || m.Sampled != tt.sampled || m.Resets != tt.resets {
+				t.Errorf("reason %q, sampled %d, resets %d; want %q, %d, %d", m.Reason, m.Sampled, m.Resets, tt.reason, tt.sampled, tt.resets)
+			}
+			var seen uint64
+			for _, k := range tt.kernels {
+				seen += k.launches
+			}
+			if m.LaunchesSeen != seen {
+				t.Errorf("launches seen %d, want %d", m.LaunchesSeen, seen)
+			}
+			if len(m.Kernels) != len(tt.kernels) {
+				t.Fatalf("%d kernels, want %d: %+v", len(m.Kernels), len(tt.kernels), m.Kernels)
+			}
+			var sets uint64
+			for _, k := range m.Kernels {
+				want, ok := tt.kernels[k.Name]
+				if !ok {
+					t.Errorf("unexpected kernel %q", k.Name)
+					continue
+				}
+				if k.Launches != want.launches || len(k.Sets) != want.sets || k.State != want.state || k.Error != want.err {
+					t.Errorf("%s: launches %d, sets %d, state %q, error %q; want %+v", k.Name, k.Launches, len(k.Sets), k.State, k.Error, want)
+				}
+				for i, s := range k.Sets {
+					sets++
+					if s.Error != "" || !reflect.DeepEqual(s.Values, stubValues(k.Name, len(m.Names))) {
+						t.Errorf("%s set %d = %v (%q), want %v", k.Name, i, s.Values, s.Error, stubValues(k.Name, len(m.Names)))
+					}
+				}
+			}
+			if m.Sets != sets {
+				t.Errorf("sets %d, want the %d listed", m.Sets, sets)
+			}
+			if len(m.Processes) != 1 || uint64(len(m.Processes[0].SampledCorrelationIDs)) != tt.sampled {
+				t.Errorf("processes %+v: want one, naming %d sampled launches", m.Processes, tt.sampled)
+			}
+			if got := result.NativeKnobs["CUDAPROF_METRICS"]; got.Value != m.dir || got.Source != "launcher" {
+				t.Errorf("CUDAPROF_METRICS receipt %+v, want the request directory %q", got, m.dir)
+			}
+			if tt.check != nil {
+				tt.check(t, m)
+			}
+		})
+	}
+}
+
+// TestCaptureMetricsOffExportsZero checks the two ways a capture hands the
+// agent no request: --metrics=off and a request that could not be met.
+func TestCaptureMetricsOffExportsZero(t *testing.T) {
+	target := stubAgentTarget(t)
+	for _, tt := range []struct {
+		name, spec, reason string
+		backend            metricsBackend
+	}{
+		{"off", "off", "off", stubMetrics{}},
+		{"no chip", "", "no chip to configure counters for: no device", stubMetrics{chipErr: errors.New("no device")}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := runCapture(t.Context(), captureOptions{
+				command: []string{target, "metrics", "k0*5"}, Env: []string{"PATH=" + os.Getenv("PATH")},
+				NoInject: true, Metrics: tt.spec, metricsBackend: tt.backend, Stdout: io.Discard, DrainTimeout: time.Second,
+			})
+			if err != nil || result.TargetExitCode != 0 || result.CaptureError != "" {
+				t.Fatalf("err %v, exit %d, capture error %q", err, result.TargetExitCode, result.CaptureError)
+			}
+			m := result.Metrics
+			if m == nil || m.Reason != tt.reason || m.LaunchesSeen != 0 || len(m.Kernels) != 0 {
+				t.Errorf("metrics %+v, want only reason %q", m, tt.reason)
+			}
+			if got := result.NativeKnobs["CUDAPROF_METRICS"]; got.Value != "0" {
+				t.Errorf("CUDAPROF_METRICS = %q, want 0", got.Value)
+			}
+		})
+	}
+}
+
+// writeAgentMetrics writes one agent report and its counter images.
+func writeAgentMetrics(t *testing.T, dir string, pid int, report map[string]any, images map[int][]byte) {
+	t.Helper()
+	report["pid"], report["generation"], report["version"] = pid, 7, 1
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(dir, fmt.Sprintf("metrics-%d-7", pid))
+	if err := os.WriteFile(base+".json", data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, image := range images {
+		if err := os.WriteFile(fmt.Sprintf("%s-%d.cdi", base, i), image, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// stubImage is an emulated counter image holding values.
+func stubImage(values ...float64) []byte {
+	image := make([]byte, 24+8*len(values))
+	binary.LittleEndian.PutUint32(image, 0x49544d43)
+	binary.LittleEndian.PutUint32(image[4:], uint32(len(values)))
+	for i, v := range values {
+		binary.LittleEndian.PutUint64(image[24+8*i:], math.Float64bits(v))
+	}
+	return image
+}
+
+// TestCollectMetrics reads two processes' reports and joins them to the
+// capture's activity records.
+func TestCollectMetrics(t *testing.T) {
+	dir := t.TempDir()
+	plan := &stubPlan{names: []string{"a", "b"}}
+	m := &captureMetrics{Names: plan.names, dir: dir, plan: plan}
+	kernels := []map[string]any{
+		{"index": 3, "name": "k0", "launches": 10, "state": "ok", "discarded": 1},
+		{"index": 9, "name": "gemv", "launches": 4, "state": "failed", "failed_op": "cuptiRangeProfilerStart", "failed_message": "CUPTI_ERROR_UNKNOWN"},
+		{"index": 11, "name": "attention", "launches": 6, "state": "ok"},
+	}
+	writeAgentMetrics(t, dir, 100, map[string]any{
+		"launches": 20, "starts": 5, "resets": 1, "spent_ns": 900, "first_start_ns": 400, "budget_skips": 2, "kernels": kernels,
+		"sets": []map[string]any{
+			{"image": 0, "kernel": 3, "ranges": 1, "ns": 100},
+			{"image": 1, "kernel": 11, "ranges": 1, "ns": 110},
+			{"image": 2, "kernel": 3, "ranges": 1, "ns": 120},  // NaN
+			{"image": 3, "kernel": 11, "ranges": 1, "ns": 130}, // file missing
+			{"image": 4, "kernel": 11, "ranges": 0, "ns": 140}, // the agent could not write it
+			{"image": 5, "kernel": 77, "ranges": 1, "ns": 150}, // names no kernel
+		},
+		"sampled_correlation_ids": []uint64{5, 9},
+	}, map[int][]byte{0: stubImage(1, 2), 1: stubImage(3, 4), 2: stubImage(5, math.NaN()), 5: stubImage(9, 9)})
+	writeAgentMetrics(t, dir, 200, map[string]any{
+		"launches": 3, "starts": 1, "spent_ns": 50, "first_start_ns": 50,
+		"kernels": []map[string]any{{"index": 0, "name": "k0", "launches": 3, "state": "ok"}},
+		"sets":    []map[string]any{{"image": 0, "kernel": 0, "ranges": 1, "ns": 50}},
+	}, map[int][]byte{0: stubImage(7, 8)})
+	activities := []captureActivity{
+		{Subtype: "kernel", Name: "k0", Valid: true, Start: 100, End: 150, ModuleSHA256: "aa"},
+		{Subtype: "kernel", Name: "k0", Valid: true, Start: 200, End: 260, ModuleSHA256: "aa"},
+		{Subtype: "kernel", Name: "k0", Valid: false, Start: 300, End: 900, ModuleSHA256: "aa"},
+		{Subtype: "kernel", Name: "attention", Valid: true, Start: 300, End: 600, ModuleSHA256: "aa"},
+		{Subtype: "kernel", Name: "attention", Valid: true, Start: 700, End: 800, ModuleSHA256: "bb"},
+		{Subtype: "kernel", Name: "unsampled", Valid: true, Start: 900, End: 1000},
+		{Subtype: "memcpy", Name: "k0", Valid: true, Start: 0, End: 5000},
+	}
+	m.collect(activities)
+	if plan.closed != 1 || m.plan != nil {
+		t.Errorf("plan closed %d times and still held: %v", plan.closed, m.plan != nil)
+	}
+	want := &captureMetrics{
+		Names: plan.names, LaunchesSeen: 23, Sampled: 6, Sets: 6, Resets: 1, SpentNanos: 950, FirstNanos: 400, KernelNanos: 610,
+		Processes: []metricsProcess{
+			{PID: 100, Generation: 7, Launches: 20, Sampled: 5, Sets: 5, BudgetSkips: 2, SampledCorrelationIDs: []uint64{5, 9}},
+			{PID: 200, Generation: 7, Launches: 3, Sampled: 1, Sets: 1},
+		},
+		Kernels: []kernelMetrics{
+			// Two module digests: none is named.
+			{Name: "attention", Launches: 6, Records: 2, Nanos: 400, State: "ok", Sets: []metricSet{
+				{PID: 100, Values: []float64{3, 4}, Nanos: 110},
+				{PID: 100, Nanos: 130, Error: "open " + filepath.Join(dir, "metrics-100-7-3.cdi") + ": no such file or directory"},
+				{PID: 100, Nanos: 140, Error: "the agent did not write the counter image"},
+			}},
+			{Name: "k0", Launches: 13, Records: 2, Nanos: 110, ModuleSHA256: "aa", State: "ok", Discarded: 1, Sets: []metricSet{
+				{PID: 100, Values: []float64{1, 2}, Nanos: 100},
+				{PID: 100, Nanos: 120, Error: "b evaluates to NaN"},
+				{PID: 200, Values: []float64{7, 8}, Nanos: 50},
+			}},
+			{Name: "gemv", Launches: 4, State: "failed", Error: "cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN"},
+		},
+	}
+	m.dir = ""
+	if !reflect.DeepEqual(m, want) {
+		got, _ := json.MarshalIndent(m, "", " ")
+		wantJSON, _ := json.MarshalIndent(want, "", " ")
+		t.Errorf("collected\n%s\nwant\n%s", got, wantJSON)
+	}
+}
+
+func TestCollectMetricsReasons(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		write  func(t *testing.T, dir string)
+		reason string
+	}{
+		{"no report", func(t *testing.T, dir string) {}, "the agent wrote no counter report"},
+		{"agent reason", func(t *testing.T, dir string) {
+			writeAgentMetrics(t, dir, 1, map[string]any{"reason": "the loaded CUPTI has no range profiler"}, nil)
+			writeAgentMetrics(t, dir, 2, map[string]any{"reason": "the loaded CUPTI has no range profiler"}, nil)
+		}, "the loaded CUPTI has no range profiler"},
+		{"no launches", func(t *testing.T, dir string) { writeAgentMetrics(t, dir, 1, map[string]any{}, nil) }, "the target launched no kernel the sampler saw"},
+		{"budget", func(t *testing.T, dir string) {
+			writeAgentMetrics(t, dir, 1, map[string]any{"launches": 9, "budget_skips": 8}, nil)
+		}, "no kernel was sampled within the request's budget"},
+		{"too few launches", func(t *testing.T, dir string) { writeAgentMetrics(t, dir, 1, map[string]any{"launches": 9}, nil) }, "no kernel was launched often enough to sample"},
+		{"every kernel refused", func(t *testing.T, dir string) {
+			writeAgentMetrics(t, dir, 1, map[string]any{"launches": 9, "budget_skips": 3, "kernels": []map[string]any{
+				{"index": 1, "name": "k0", "launches": 5, "state": "ok"},
+				{"index": 2, "name": "gemv", "launches": 4, "state": "failed", "failed_op": "cuptiRangeProfilerStart", "failed_message": "CUPTI_ERROR_UNKNOWN"},
+			}}, nil)
+		}, "the profiler refused every kernel it tried, first gemv: cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN"},
+		{"damaged report", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, "metrics-1-7.json"), []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, "metrics-1-7.json: unexpected end of JSON input"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tt.write(t, dir)
+			m := &captureMetrics{dir: dir, plan: &stubPlan{}}
+			m.collect(nil)
+			if m.Reason != tt.reason {
+				t.Errorf("reason %q, want %q", m.Reason, tt.reason)
+			}
+		})
+	}
+}
+
+// testCubin is a 64-bit ELF image with the named sections and sizes and
+// nothing else.
+func testCubin(sections map[string]uint64) []byte {
+	names := []byte{0}
+	type section struct {
+		name uint32
+		size uint64
+	}
+	var list []section
+	for _, n := range []string{".text.k0", ".nv.constant0.k0", ".nv.constant2.k0", ".text.gemv", ".nv.info", ".text.other"} {
+		if size, ok := sections[n]; ok {
+			list = append(list, section{uint32(len(names)), size})
+			names = append(names, n...)
+			names = append(names, 0)
+		}
+	}
+	shstr := uint32(len(names))
+	names = append(names, ".shstrtab\x00"...)
+	var b bytes.Buffer
+	b.Write([]byte{0x7f, 'E', 'L', 'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0})
+	le := binary.LittleEndian
+	put := func(v any) { binary.Write(&b, le, v) }
+	put(uint16(2))   // ET_EXEC
+	put(uint16(190)) // EM_CUDA
+	put(uint32(1))
+	put(uint64(0))               // entry
+	put(uint64(0))               // phoff
+	put(uint64(64 + len(names))) // shoff
+	put(uint32(0))               // flags
+	put(uint16(64))              // ehsize
+	put(uint16(0))               // phentsize
+	put(uint16(0))               // phnum
+	put(uint16(64))              // shentsize
+	put(uint16(len(list) + 2))   // shnum
+	put(uint16(len(list) + 1))   // shstrndx
+	b.Write(names)
+	header := func(name, typ uint32, offset, size uint64) {
+		put(name)
+		put(typ)
+		put(uint64(0)) // flags
+		put(uint64(0)) // addr
+		put(offset)
+		put(size)
+		put(uint32(0)) // link
+		put(uint32(0)) // info
+		put(uint64(1)) // addralign
+		put(uint64(0)) // entsize
+	}
+	header(0, 0, 0, 0)
+	for _, s := range list {
+		header(s.name, 8, 0, s.size) // SHT_NOBITS: a size with no bytes behind it
+	}
+	header(shstr, 3, 64, uint64(len(names)))
+	return b.Bytes()
+}
+
+func TestKernelSectionBytes(t *testing.T) {
+	got := kernelSectionBytes(testCubin(map[string]uint64{".text.k0": 131072, ".nv.constant0.k0": 96, ".nv.constant2.k0": 32, ".text.gemv": 4096, ".nv.info": 500}))
+	want := map[string][2]uint64{"k0": {131072, 128}, "gemv": {4096, 0}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("kernelSectionBytes = %v, want %v", got, want)
+	}
+	if got := kernelSectionBytes([]byte("not an image")); got != nil {
+		t.Errorf("kernelSectionBytes of garbage = %v, want nil", got)
+	}
+}
+
+func icacheTestCapture(m *captureMetrics) *cudacapture.Capture {
+	cap := testCapture(map[string][]byte{
+		"module-0000.cubin": testCubin(map[string]uint64{".text.k0": 204800, ".nv.constant0.k0": 512, ".text.gemv": 2048}),
+	}, map[string]any{"metrics": m})
+	cap.Modules = []cudacapture.Module{{ID: "module-0000", ImageSHA256: "aa", Code: cudacapture.CodeFiles{CUBIN: "module-0000.cubin"}}}
+	return cap
+}
+
+func TestIcacheReport(t *testing.T) {
+	// no-instruction, warps active, idc requests, idc misses, gcc requests,
+	// gcc misses, instructions
+	m := &captureMetrics{
+		Chip: "STUB", Names: metricSets["icache"], LaunchesSeen: 1000, Sampled: 5, SpentNanos: 45e6, KernelNanos: 1000,
+		Unavailable: []metricUnavailable{{Name: "dram__bytes_read.sum", Error: "CUPTI_ERROR_INVALID_PARAMETER"}},
+		Kernels: []kernelMetrics{
+			{Name: "k0", Launches: 600, Nanos: 750, ModuleSHA256: "aa", State: "ok", Sets: []metricSet{
+				{Values: []float64{400, 1000, 5000, 4000, 800, 200, 100000}},
+				{Values: []float64{100, 1000, 5000, 1000, 800, 0, 100000}},
+				{Error: "smsp__inst_executed.sum evaluates to NaN"},
+				{Values: []float64{300, 1000, 5000, 3000, 0, 0, 100000}},
+				{Values: []float64{200, 1000, 5000, 2000, 800, 80, 100000}},
+			}},
+			{Name: "gemv", Launches: 300, Nanos: 250, ModuleSHA256: "aa", State: "ok", Sets: []metricSet{
+				{Values: []float64{0, 2000, 241, 240, 0, 0, 1200000}},
+			}},
+			{Name: "attention", Launches: 100, ModuleSHA256: "cc", State: "failed", Error: "cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN"},
+		},
+	}
+	r, err := icacheReport(icacheTestCapture(m), regexp.MustCompile(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := func(v float64) *float64 { return &v }
+	u := func(v uint64) *uint64 { return &v }
+	want := []IcacheStat{
+		{Kernel: "k0", Launches: 600, Sets: 4, State: "ok", Error: "smsp__inst_executed.sum evaluates to NaN", TimeShare: f(0.75), CodeBytes: u(204800), ConstantBytes: u(512),
+			First: &IcacheRatios{NoInstruction: f(0.4), IDCMiss: f(0.8), IDCRequests: f(5000), IDCMPKI: f(40), GCCMiss: f(0.25), GCCRequests: f(800), GCCMPKI: f(2)},
+			// The median of the three later sets, each field over the
+			// sets that have it: the set with no code-cache requests has
+			// no miss rate, and contributes none.
+			Later:  &IcacheRatios{NoInstruction: f(0.2), IDCMiss: f(0.4), IDCRequests: f(5000), IDCMPKI: f(20), GCCMiss: f(0.05), GCCRequests: f(800), GCCMPKI: f(0)},
+			Values: [][]float64{m.Kernels[0].Sets[0].Values, m.Kernels[0].Sets[1].Values, m.Kernels[0].Sets[3].Values, m.Kernels[0].Sets[4].Values}},
+		{Kernel: "gemv", Launches: 300, Sets: 1, State: "ok", TimeShare: f(0.25), CodeBytes: u(2048), ConstantBytes: u(0),
+			First:  &IcacheRatios{NoInstruction: f(0), IDCMiss: f(240.0 / 241), IDCRequests: f(241), IDCMPKI: f(0.2), GCCRequests: f(0), GCCMPKI: f(0)},
+			Values: [][]float64{m.Kernels[1].Sets[0].Values}},
+		{Kernel: "attention", Launches: 100, State: "failed", Error: "cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN"},
+	}
+	if !reflect.DeepEqual(r.Kernels, want) {
+		got, _ := json.MarshalIndent(r.Kernels, "", " ")
+		wantJSON, _ := json.MarshalIndent(want, "", " ")
+		t.Errorf("kernels\n%s\nwant\n%s", got, wantJSON)
+	}
+	var b strings.Builder
+	if err := r.write(&b); err != nil {
+		t.Fatal(err)
+	}
+	const table = `counters on STUB from 5 of 1000 launches (45.0 ms sampling)
+first = a kernel's earliest sample, later = median of the rest; MPKI = misses per 1000 instructions executed
+unavailable on STUB: dram__bytes_read.sum (CUPTI_ERROR_INVALID_PARAMETER)
+KERNEL     LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% first  later  IDC MPKI first  later   GCC MPKI first  later  NOTE
+k0         600       4     75.00  200.0    0.5       40.00           20.00  40.000          20.000  2.000           0.000  smsp__inst_executed.sum evaluates to NaN
+gemv       300       1     25.00  2.0      0.0       0.00            -      0.200           -       0.000           -
+attention  100       0     -      -        -         -               -      -               -       -               -      cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN
+`
+	if b.String() != table {
+		t.Errorf("table\n%s\nwant\n%s", b.String(), table)
+	}
+
+	r, err = icacheReport(icacheTestCapture(m), regexp.MustCompile("^gemv$"))
+	if err != nil || len(r.Kernels) != 1 || r.Kernels[0].Kernel != "gemv" {
+		t.Errorf("-grep ^gemv$ gave %+v, %v", r.Kernels, err)
+	}
+}
+
+// TestIcacheReportMissingCounter checks that a ratio whose counter the chip
+// lacks is absent, in the JSON and in the table, and not zero.
+func TestIcacheReportMissingCounter(t *testing.T) {
+	names := []string{metricNoInstruction, metricWarpsActive, metricIDCRequests, metricInstructions}
+	m := &captureMetrics{Chip: "STUB", Names: names, LaunchesSeen: 10, Sampled: 1, Unavailable: []metricUnavailable{{Name: metricIDCMisses, Error: "no"}},
+		Kernels: []kernelMetrics{{Name: "k0", Launches: 10, State: "ok", Sets: []metricSet{{Values: []float64{10, 100, 50, 1000}}}}}}
+	r, err := icacheReport(icacheTestCapture(m), regexp.MustCompile(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := r.Kernels[0].First
+	if first == nil || first.NoInstruction == nil || *first.NoInstruction != 0.1 {
+		t.Fatalf("first = %+v, want a no-instruction share of 0.1", first)
+	}
+	if first.IDCMiss != nil || first.IDCMPKI != nil || first.GCCMiss != nil || first.GCCMPKI != nil || first.GCCRequests != nil {
+		t.Errorf("first = %+v: ratios of counters that were not collected must be absent", first)
+	}
+	data, _ := json.Marshal(r.Kernels[0].First)
+	if string(data) != `{"no_instruction":0.1}` {
+		t.Errorf("JSON %s, want only the no-instruction share", data)
+	}
+	var b strings.Builder
+	r.write(&b)
+	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
+	if got, want := strings.Fields(lines[len(lines)-1]), strings.Fields("k0 10 1 - - - 10.00 - - - - -"); !reflect.DeepEqual(got, want) {
+		t.Errorf("row %q, want %q: an absent ratio prints as a dash", got, want)
+	}
+}
+
+func TestIcacheReportNoCounters(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		m    *captureMetrics
+		want string
+	}{
+		{"off", &captureMetrics{Reason: "off"}, "no counters: off\n"},
+		{"no request", nil, "no counters: the capture records no counter request; it predates counters or ran without an agent\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cap := testCapture(nil, map[string]any{"outcome": "collected"})
+			if tt.m != nil {
+				cap = icacheTestCapture(tt.m)
+			}
+			r, err := icacheReport(cap, regexp.MustCompile(""))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var b strings.Builder
+			r.write(&b)
+			if b.String() != tt.want {
+				t.Errorf("wrote %q, want %q", b.String(), tt.want)
+			}
+		})
+	}
+}
+
+func TestIcacheCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "capture.pprof")
+	m := &captureMetrics{Chip: "STUB", Names: metricSets["icache"], LaunchesSeen: 9, Sampled: 1, KernelNanos: 10,
+		Kernels: []kernelMetrics{{Name: "k0", Launches: 9, Nanos: 10, ModuleSHA256: "aa", State: "ok", Sets: []metricSet{{Values: []float64{1, 10, 5, 1, 4, 2, 1000}}}}}}
+	writeTestCaptureFile(t, path, icacheTestCapture(m))
+	var b bytes.Buffer
+	if err := runIcacheCommand([]string{"-json", path}, &b); err != nil {
+		t.Fatal(err)
+	}
+	var r IcacheReport
+	if err := json.Unmarshal(b.Bytes(), &r); err != nil {
+		t.Fatalf("%v\n%s", err, b.String())
+	}
+	if r.Capture != path || len(r.Kernels) != 1 || r.Kernels[0].CodeBytes == nil || *r.Kernels[0].CodeBytes != 204800 || *r.Kernels[0].First.GCCMPKI != 2 {
+		t.Errorf("report %s", b.String())
+	}
+	if err := runIcacheCommand([]string{"-grep", "(", path}, io.Discard); err == nil || !strings.Contains(err.Error(), "-grep") {
+		t.Errorf("bad -grep: %v", err)
+	}
+	if err := runIcacheCommand(nil, io.Discard); err == nil || err.Error() != icacheUsage {
+		t.Errorf("no arguments: %v", err)
+	}
+}
+
+func TestCaptureMetricsFlags(t *testing.T) {
+	o, err := parseCaptureArgs([]string{"--metrics", "icache-l2,smsp__cycles_active.avg", "--metrics-exclude=^k[0-9]+$", "--no-inject", "-o", "x", "--", "target"})
+	if err != nil || o.Metrics != "icache-l2,smsp__cycles_active.avg" || o.MetricsExclude != "^k[0-9]+$" {
+		t.Errorf("options %q %q, %v", o.Metrics, o.MetricsExclude, err)
+	}
+	if o, err := parseCaptureArgs([]string{"--metrics=off", "--no-inject", "-o", "x", "--", "target"}); err != nil || o.Metrics != "off" {
+		t.Errorf("--metrics=off: %q, %v", o.Metrics, err)
+	}
+	for _, tt := range []struct{ arg, want string }{
+		{"--metrics=nonesuch", `invalid --metrics: "nonesuch" is neither`},
+		{"--metrics-exclude=(", "invalid --metrics-exclude"},
+		{"--metrics-exclude=a\nb", "line break"},
+	} {
+		if _, err := parseCaptureArgs([]string{tt.arg, "--no-inject", "-o", "x", "--", "target"}); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: %v, want error containing %q", tt.arg, err, tt.want)
+		}
+	}
+	help := captureHelp()
+	for _, name := range append(metricSetNames(), "--metrics <sets>", "--metrics-exclude <re>", "cudaprof icache") {
+		if !strings.Contains(help, name) {
+			t.Errorf("capture help does not mention %s", name)
+		}
+	}
+}

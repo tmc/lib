@@ -7112,6 +7112,8 @@ static void format_api_callbacks(char *buf, size_t size) {
 		atomic_load(&api_callback_no_enter));
 }
 
+#include "cupti_metrics.h"
+
 static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain, CUpti_CallbackId cbid, const void *cbdata) {
 	(void)userdata;
 	if (atomic_load(&shutdown_started)) return;
@@ -7208,6 +7210,11 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		api_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
 	/* The agent's own calls, made while resolving a launch's module. */
 	if (resolving) return;
+	if (metrics_requested && domain == CUPTI_CB_DOMAIN_DRIVER_API && gemm_launch_cbid(cbid)) {
+		atomic_fetch_add(&callback_active, 1);
+		if (!atomic_load(&shutdown_started)) metrics_launch((const CUpti_CallbackData *)cbdata);
+		atomic_fetch_sub(&callback_active, 1);
+	}
 	if (dependency_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API)) {
 		atomic_fetch_add(&callback_active, 1);
 		if (!atomic_load(&shutdown_started)) dependency_callback(domain, cbid, cbdata);
@@ -7840,7 +7847,9 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	arg_launch_bytes = env_bytes("CUDAPROF_ARGS_LAUNCH_BYTES", arg_launch_bytes);
 	if (arg_launch_bytes > ARG_LAUNCH_BYTES_MAX) arg_launch_bytes = ARG_LAUNCH_BYTES_MAX;
 	arg_total_bytes = env_bytes("CUDAPROF_ARGS_TOTAL_BYTES", arg_total_bytes);
-	if (range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
+	metrics_init();
+	int metrics_callbacks = metrics_requested && metrics_reason[0] == '\0';
+	if (metrics_callbacks || range_requested || stop_requested || modules_enabled || pcsampling_requested || crash_depth > 0 || gemms_requested || graph_lifecycle_requested || dependency_requested || memory_policy_requested || sigterm_rechain || hw_trace_requested || args_requested || api_callbacks_requested) {
 		CUptiResult sub = range_subscribed ? CUPTI_SUCCESS : cuptiSubscribe(&range_subscriber, range_callback, NULL);
 		if (sub != CUPTI_SUCCESS) {
 			record_cupti_failure("cuptiSubscribe(profiler API)", sub);
@@ -7873,6 +7882,17 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RESOURCE, CUPTI_CBID_RESOURCE_CONTEXT_CREATED);
 				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel);
 				(void)cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernel_v7000);
+			}
+			if (metrics_callbacks) {
+				static const CUpti_CallbackId launches[] = {
+					CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel_ptsz,
+					CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernelEx_ptsz,
+					CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel, CUPTI_DRIVER_TRACE_CBID_cuLaunchCooperativeKernel_ptsz,
+				};
+				for (size_t i = 0; i < sizeof(launches) / sizeof(launches[0]); i++) {
+					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, launches[i]);
+					if (r != CUPTI_SUCCESS) metrics_refuse_callbacks(r);
+				}
 			}
 			if (memory_policy_requested) enable_memory_policy(range_subscriber);
 			if (dependency_requested) {
@@ -8306,6 +8326,9 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	   one capture of 24, turned an otherwise complete run into a failure. */
 	finalize_writer = 1;
 	stop_host_sampler();
+	/* After every callback has left: this stops the range profiler and
+	   writes the counter images beside the journal. */
+	metrics_finish();
 	/* Before the ring is closed: the folded table is written as ordinary
 	   records and needs the drain to still be taking them. */
 	flush_pcsampling();

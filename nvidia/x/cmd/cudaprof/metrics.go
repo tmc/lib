@@ -1,0 +1,544 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Hardware counters in a capture.
+//
+// The agent samples: it enables CUPTI's range profiler on the target's
+// context and starts it around a few launches of each kernel name. Enabled
+// and not started the profiler costs nothing measurable; a sampled launch
+// costs about 9 ms on a GB10, so the request bounds how many there are. No
+// kernel runs twice and nothing is replayed.
+//
+// A set of counters that needs several passes takes them from consecutive
+// sampled launches of one kernel, and no other kernel is sampled until that
+// set is complete. A single-pass set has no such constraint, which is why
+// the default set is one.
+
+// metricsOff is the --metrics value that asks for no counters.
+const metricsOff = "off"
+
+// metricsDefault is the set a capture collects when --metrics is not given.
+const metricsDefault = "icache"
+
+// The counters of the icache set, by role. They fit in one pass on a GB10.
+const (
+	metricNoInstruction = "smsp__warps_issue_stalled_no_instruction.sum"
+	metricWarpsActive   = "smsp__warps_active.sum"
+	metricIDCRequests   = "idc__requests.sum"
+	metricIDCMisses     = "idc__requests_lookup_miss.sum"
+	metricGCCRequests   = "gcc__cache_requests_type_instruction.sum"
+	metricGCCMisses     = "gcc__cache_requests_type_instruction_lookup_miss.sum"
+	metricInstructions  = "smsp__inst_executed.sum"
+	metricL2Sectors     = "lts__t_sectors_srcunit_gcc.sum"
+	metricL2Misses      = "lts__t_sectors_srcunit_gcc_lookup_miss.sum"
+)
+
+// metricSets are the named sets --metrics accepts. icache asks where
+// instruction fetch stalls: warps with no instruction to issue, and requests
+// and misses at the per-SM instruction cache and the shared code cache
+// behind it. icache-l2 adds the code cache's own requests to L2, which
+// costs a second pass.
+var metricSets = map[string][]string{
+	"icache":    {metricNoInstruction, metricWarpsActive, metricIDCRequests, metricIDCMisses, metricGCCRequests, metricGCCMisses, metricInstructions},
+	"icache-l2": {metricNoInstruction, metricWarpsActive, metricIDCRequests, metricIDCMisses, metricGCCRequests, metricGCCMisses, metricInstructions, metricL2Sectors, metricL2Misses},
+}
+
+// metricSetNames lists the named sets in a fixed order.
+func metricSetNames() []string {
+	names := make([]string, 0, len(metricSets))
+	for n := range metricSets {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+var metricName = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*$`)
+
+// parseMetricsSpec expands a --metrics value into counter names: named
+// sets and counter names, comma-separated, in order and without repeats.
+func parseMetricsSpec(spec string) ([]string, error) {
+	var names []string
+	seen := map[string]bool{}
+	for _, f := range strings.Split(spec, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			return nil, fmt.Errorf("empty name in %q", spec)
+		}
+		set, ok := metricSets[f]
+		if !ok {
+			if !metricName.MatchString(f) || !strings.Contains(f, "__") {
+				return nil, fmt.Errorf("%q is neither a named set (%s) nor a counter name", f, strings.Join(metricSetNames(), ", "))
+			}
+			set = []string{f}
+		}
+		for _, n := range set {
+			if !seen[n] {
+				seen[n] = true
+				names = append(names, n)
+			}
+		}
+	}
+	return names, nil
+}
+
+// A metricsRequest is what the agent is asked to sample.
+type metricsRequest struct {
+	// Sets is how many complete sets of values to take per kernel.
+	Sets uint32 `json:"sets"`
+	// Skip is how many launches of a kernel pass before its first sample.
+	Skip uint32 `json:"skip"`
+	// BudgetPPM bounds the time spent sampling, as parts per million of
+	// the time since the first launch. 1000000 is no bound.
+	BudgetPPM uint64 `json:"budget_ppm"`
+	// Gap is how many launches a half-collected multi-pass set waits for
+	// its kernel before it is abandoned.
+	Gap uint32 `json:"gap"`
+	// Exclude is a POSIX extended regular expression; a kernel whose
+	// symbol name it matches is never sampled.
+	Exclude string `json:"exclude,omitempty"`
+}
+
+// defaultMetricsRequest is the request of a capture that was not asked for
+// counters: at most 1% of the run. The agent samples only with 10 ms
+// unspent, so nothing is sampled in the first second. The first sample
+// also pays for the profiler's setup, about 0.4 s once, which the budget
+// does not count. A kernel's first sample and a later one differ (the
+// first finds its code cold), so two sets are taken.
+var defaultMetricsRequest = metricsRequest{Sets: 2, Skip: 1, BudgetPPM: 10000, Gap: 4096}
+
+// flagMetricsRequest is the request of a capture given --metrics: the
+// caller asked for counters, so sampling starts at once and is bounded only
+// by the sets taken per kernel.
+var flagMetricsRequest = metricsRequest{Sets: 3, Skip: 1, BudgetPPM: 1000000, Gap: 4096}
+
+func (r metricsRequest) text(passes uint) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "passes %d\nsets %d\nskip %d\nbudget_ppm %d\ngap %d\n", passes, r.Sets, r.Skip, r.BudgetPPM, r.Gap)
+	if r.Exclude != "" {
+		fmt.Fprintf(&b, "exclude %s\n", r.Exclude)
+	}
+	return b.String()
+}
+
+// A metricsPlan is a counter configuration for one chip and the means to
+// evaluate the counter images collected under it.
+type metricsPlan interface {
+	// Configuration returns the configuration image and its pass count.
+	Configuration() ([]byte, uint)
+	// Evaluate returns one value per configured counter, in order.
+	Evaluate(image []byte, rangeIndex uint) ([]float64, error)
+	Close() error
+}
+
+// A metricsBackend builds plans. The real one asks the loaded CUPTI about
+// device 0; tests supply their own.
+type metricsBackend interface {
+	// Chip names device 0's chip.
+	Chip() (string, error)
+	// Plan configures names for chip.
+	Plan(chip string, names []string) (metricsPlan, error)
+}
+
+// metricUnavailable is a requested counter the chip does not offer.
+type metricUnavailable struct {
+	Name  string `json:"name"`
+	Error string `json:"error"`
+}
+
+// captureMetrics is the counters part of a capture's status. Reason says
+// why there are none when there are none; a capture is never failed for it.
+type captureMetrics struct {
+	// Requested is the --metrics value, or the default set's name.
+	Requested string `json:"requested"`
+	// Source is "flag" or "default".
+	Source string `json:"source"`
+	Reason string `json:"reason,omitempty"`
+	Chip   string `json:"chip,omitempty"`
+	// Names are the counters collected, in the order of every Values.
+	Names []string `json:"names,omitempty"`
+	// Unavailable are requested counters left out. They have no values;
+	// a reader must not take them as zero.
+	Unavailable []metricUnavailable `json:"unavailable,omitempty"`
+	Passes      uint                `json:"passes,omitempty"`
+	Request     *metricsRequest     `json:"request,omitempty"`
+	// LaunchesSeen is every kernel launch the sampler saw; Sampled is how
+	// many it profiled. A sampled launch ran between two synchronizations
+	// and its timing is not the unprofiled one: SampledCorrelationIDs of
+	// each process names them.
+	LaunchesSeen uint64 `json:"launches_seen"`
+	Sampled      uint64 `json:"sampled"`
+	Sets         uint64 `json:"sets"`
+	// Resets counts half-collected sets abandoned by restarting the
+	// profiler.
+	Resets uint64 `json:"resets,omitempty"`
+	// SpentNanos is the time inside sampled launches, start to stop, and
+	// FirstNanos the first of them, which pays for profiler setup.
+	SpentNanos uint64 `json:"spent_ns"`
+	FirstNanos uint64 `json:"first_ns,omitempty"`
+	// KernelNanos is the summed duration of every valid kernel record in
+	// the capture, the denominator of each kernel's share.
+	KernelNanos uint64           `json:"kernel_ns,omitempty"`
+	Processes   []metricsProcess `json:"processes,omitempty"`
+	Kernels     []kernelMetrics  `json:"kernels,omitempty"`
+
+	dir  string
+	plan metricsPlan
+}
+
+// metricsProcess is one agent generation's account of its sampling.
+type metricsProcess struct {
+	PID        uint64 `json:"pid"`
+	Generation uint64 `json:"generation"`
+	Reason     string `json:"reason,omitempty"`
+	Launches   uint64 `json:"launches"`
+	Sampled    uint64 `json:"sampled"`
+	Sets       uint64 `json:"sets"`
+	// BudgetSkips counts launches not sampled because the budget said
+	// no; Contended counts launches that ran inside another
+	// launch's sample, which discards it; OtherContext counts launches on
+	// a context other than the profiled one.
+	BudgetSkips           uint64   `json:"budget_skips,omitempty"`
+	Contended             uint64   `json:"contended,omitempty"`
+	OtherContext          uint64   `json:"other_context,omitempty"`
+	Unnamed               uint64   `json:"unnamed,omitempty"`
+	SampledCorrelationIDs []uint64 `json:"sampled_correlation_ids,omitempty"`
+	SampledIDsTruncated   bool     `json:"sampled_ids_truncated,omitempty"`
+}
+
+// kernelMetrics is one kernel symbol's counters.
+type kernelMetrics struct {
+	Name string `json:"name"`
+	// Launches is how many launches the sampler saw. Records and Nanos
+	// are the kernel's valid activity records and their summed duration;
+	// they are zero when the capture recorded none under this name.
+	Launches uint64 `json:"launches"`
+	Records  uint64 `json:"records,omitempty"`
+	Nanos    uint64 `json:"ns,omitempty"`
+	// ModuleSHA256 is the digest of the module image the kernel's records
+	// name, when they name exactly one.
+	ModuleSHA256 string `json:"module_sha256,omitempty"`
+	// State is "ok", "excluded" (the request's pattern matched), or
+	// "failed": the profiler refused this kernel, Error says how, and it
+	// was not sampled again.
+	State     string `json:"state"`
+	Error     string `json:"error,omitempty"`
+	Discarded uint64 `json:"discarded,omitempty"`
+	Abandoned uint64 `json:"abandoned,omitempty"`
+	// Sets are the completed sets in the order they were taken. The first
+	// is the kernel's earliest sample.
+	Sets []metricSet `json:"sets,omitempty"`
+}
+
+// metricSet is one complete set of counter values for one kernel.
+type metricSet struct {
+	PID    uint64    `json:"pid"`
+	Values []float64 `json:"values,omitempty"`
+	Nanos  uint64    `json:"ns"`
+	// Error says why Values is absent: the image did not evaluate.
+	Error string `json:"error,omitempty"`
+}
+
+// prepareMetrics resolves a capture's counter request and writes it to a
+// directory under dir for the agent. It never fails the capture: a request
+// that cannot be met is returned with its Reason and no directory.
+// spec is the --metrics value, empty for the default.
+func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*captureMetrics, string) {
+	m := &captureMetrics{Requested: spec, Source: "flag"}
+	request := flagMetricsRequest
+	if spec == "" {
+		m.Requested, m.Source = metricsDefault, "default"
+		request = defaultMetricsRequest
+	}
+	if m.Requested == metricsOff {
+		m.Reason = "off"
+		return m, ""
+	}
+	names, err := parseMetricsSpec(m.Requested)
+	if err != nil {
+		m.Reason = err.Error()
+		return m, ""
+	}
+	request.Exclude = exclude
+	if backend == nil {
+		m.Reason = "no counter backend"
+		return m, ""
+	}
+	chip, err := backend.Chip()
+	if err != nil {
+		m.Reason = "no chip to configure counters for: " + firstLine(err)
+		return m, ""
+	}
+	m.Chip = chip
+	plan, err := backend.Plan(chip, names)
+	if err != nil {
+		// One counter the chip lacks refuses the whole configuration, so
+		// find which and go on with the rest.
+		var kept []string
+		for _, n := range names {
+			p, e := backend.Plan(chip, []string{n})
+			if e != nil {
+				m.Unavailable = append(m.Unavailable, metricUnavailable{Name: n, Error: firstLine(e)})
+				continue
+			}
+			_ = p.Close()
+			kept = append(kept, n)
+		}
+		if len(kept) == 0 {
+			m.Reason = fmt.Sprintf("%s offers none of the requested counters", chip)
+			return m, ""
+		}
+		if len(kept) == len(names) {
+			m.Reason = "counters do not configure together: " + firstLine(err)
+			return m, ""
+		}
+		names = kept
+		if plan, err = backend.Plan(chip, names); err != nil {
+			m.Reason = "available counters do not configure together: " + firstLine(err)
+			return m, ""
+		}
+	}
+	config, passes := plan.Configuration()
+	m.Names, m.Passes, m.Request = names, passes, &request
+	out := filepath.Join(dir, "metrics")
+	err = os.Mkdir(out, 0o700)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(out, "config.bin"), config, 0o600)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(out, "names.txt"), []byte(strings.Join(names, "\n")+"\n"), 0o600)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(out, "request.txt"), []byte(request.text(passes)), 0o600)
+	}
+	if err != nil {
+		m.Reason = "write counter request: " + err.Error()
+		_ = plan.Close()
+		return m, ""
+	}
+	m.dir, m.plan = out, plan
+	return m, out
+}
+
+// agentMetrics is the agent's metrics-PID-GENERATION.json.
+type agentMetrics struct {
+	Version      int    `json:"version"`
+	PID          uint64 `json:"pid"`
+	Generation   uint64 `json:"generation"`
+	Reason       string `json:"reason"`
+	Launches     uint64 `json:"launches"`
+	Starts       uint64 `json:"starts"`
+	Resets       uint64 `json:"resets"`
+	SpentNanos   uint64 `json:"spent_ns"`
+	FirstNanos   uint64 `json:"first_start_ns"`
+	OtherContext uint64 `json:"other_context"`
+	Unnamed      uint64 `json:"unnamed_or_table_full"`
+	BudgetSkips  uint64 `json:"budget_skips"`
+	Contended    uint64 `json:"contended"`
+	Kernels      []struct {
+		Index         uint32 `json:"index"`
+		Name          string `json:"name"`
+		Launches      uint64 `json:"launches"`
+		Discarded     uint64 `json:"discarded"`
+		Abandoned     uint64 `json:"abandoned"`
+		State         string `json:"state"`
+		FailedOp      string `json:"failed_op"`
+		FailedMessage string `json:"failed_message"`
+	} `json:"kernels"`
+	Sets []struct {
+		Image  uint32 `json:"image"`
+		Kernel uint32 `json:"kernel"`
+		Ranges uint64 `json:"ranges"`
+		Nanos  uint64 `json:"ns"`
+	} `json:"sets"`
+	Sampled   []uint64 `json:"sampled_correlation_ids"`
+	Truncated bool     `json:"sampled_ids_truncated"`
+}
+
+// collect reads what the agents wrote, evaluates the counter images and
+// joins the kernels to the capture's activity records. It releases the
+// plan. A request that was never sent to an agent is left as it is.
+func (m *captureMetrics) collect(activities []captureActivity) {
+	if m == nil || m.plan == nil {
+		return
+	}
+	defer func() {
+		_ = m.plan.Close()
+		m.plan = nil
+	}()
+	files, _ := filepath.Glob(filepath.Join(m.dir, "metrics-*.json"))
+	sort.Strings(files)
+	byName := map[string]*kernelMetrics{}
+	var order []string
+	var reasons []string
+	var skips uint64
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			reasons = append(reasons, err.Error())
+			continue
+		}
+		var a agentMetrics
+		if err := json.Unmarshal(data, &a); err != nil {
+			reasons = append(reasons, fmt.Sprintf("%s: %v", filepath.Base(path), err))
+			continue
+		}
+		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
+		if a.Reason != "" {
+			reasons = append(reasons, a.Reason)
+		}
+		index := map[uint32]*kernelMetrics{}
+		for _, k := range a.Kernels {
+			km := byName[k.Name]
+			if km == nil {
+				km = &kernelMetrics{Name: k.Name, State: k.State}
+				byName[k.Name] = km
+				order = append(order, k.Name)
+			}
+			index[k.Index] = km
+			km.Launches += k.Launches
+			km.Discarded += k.Discarded
+			km.Abandoned += k.Abandoned
+			if k.State != "ok" && km.Error == "" {
+				km.State = k.State
+				if k.State == "failed" {
+					km.Error = strings.TrimSuffix(k.FailedOp+": "+k.FailedMessage, ": ")
+				}
+			}
+		}
+		for _, s := range a.Sets {
+			km := index[s.Kernel]
+			if km == nil {
+				continue
+			}
+			set := metricSet{PID: a.PID, Nanos: s.Nanos}
+			set.Values, set.Error = m.evaluate(fmt.Sprintf("%s-%d.cdi", strings.TrimSuffix(path, ".json"), s.Image), s.Ranges)
+			km.Sets = append(km.Sets, set)
+			p.Sets++
+		}
+		m.LaunchesSeen += a.Launches
+		m.Sampled += a.Starts
+		m.Sets += p.Sets
+		m.Resets += a.Resets
+		m.SpentNanos += a.SpentNanos
+		if m.FirstNanos == 0 {
+			m.FirstNanos = a.FirstNanos
+		}
+		skips += a.BudgetSkips
+		m.Processes = append(m.Processes, p)
+	}
+	modules := map[string]map[string]bool{}
+	for _, a := range activities {
+		if a.Subtype != "kernel" || !a.Valid || a.End < a.Start {
+			continue
+		}
+		m.KernelNanos += a.End - a.Start
+		km := byName[a.Name]
+		if km == nil {
+			continue
+		}
+		km.Records++
+		km.Nanos += a.End - a.Start
+		if a.ModuleSHA256 != "" {
+			if modules[a.Name] == nil {
+				modules[a.Name] = map[string]bool{}
+			}
+			modules[a.Name][a.ModuleSHA256] = true
+		}
+	}
+	var failed string
+	for _, name := range order {
+		km := byName[name]
+		if km.State == "failed" && failed == "" {
+			failed = name + ": " + km.Error
+		}
+		if len(modules[name]) == 1 {
+			for sha := range modules[name] {
+				km.ModuleSHA256 = sha
+			}
+		}
+		m.Kernels = append(m.Kernels, *km)
+	}
+	sort.SliceStable(m.Kernels, func(i, j int) bool { return m.Kernels[i].Nanos > m.Kernels[j].Nanos })
+	switch {
+	case len(files) == 0:
+		m.Reason = "the agent wrote no counter report"
+	case m.Sets == 0 && len(reasons) > 0:
+		m.Reason = strings.Join(dedupe(reasons), "; ")
+	case m.Sets == 0 && m.LaunchesSeen == 0:
+		m.Reason = "the target launched no kernel the sampler saw"
+	case m.Sets == 0 && failed != "":
+		m.Reason = "the profiler refused every kernel it tried, first " + failed
+	case m.Sets == 0 && skips > 0:
+		m.Reason = "no kernel was sampled within the request's budget"
+	case m.Sets == 0:
+		m.Reason = "no kernel was launched often enough to sample"
+	}
+}
+
+// evaluate reads one counter image and returns its values, or why not.
+func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string) {
+	if ranges == 0 {
+		return nil, "the agent did not write the counter image"
+	}
+	image, err := os.ReadFile(path)
+	if err != nil {
+		return nil, firstLine(err)
+	}
+	v, err := m.plan.Evaluate(image, 0)
+	if err != nil {
+		return nil, firstLine(err)
+	}
+	if len(v) != len(m.Names) {
+		return nil, fmt.Sprintf("image evaluates to %d values, want %d", len(v), len(m.Names))
+	}
+	for i, x := range v {
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return nil, m.Names[i] + " evaluates to " + strconv.FormatFloat(x, 'g', -1, 64)
+		}
+	}
+	return v, ""
+}
+
+// abandon releases the plan of a request no agent will answer.
+func (m *captureMetrics) abandon(reason string) {
+	if m == nil || m.plan == nil {
+		return
+	}
+	_ = m.plan.Close()
+	m.plan = nil
+	if m.Reason == "" {
+		m.Reason = reason
+	}
+}
+
+// validateMetricsExclude checks pattern the way the agent will read it.
+func validateMetricsExclude(pattern string) error {
+	if strings.ContainsAny(pattern, "\n\r") {
+		return errors.New("pattern contains a line break")
+	}
+	if _, err := regexp.CompilePOSIX(pattern); err != nil {
+		return err
+	}
+	return nil
+}
+
+func firstLine(err error) string {
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}

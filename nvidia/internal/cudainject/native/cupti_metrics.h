@@ -1,0 +1,682 @@
+/* Hardware counters per kernel, from sampled launches.
+
+   One profiler range per launch costs about 2 ms a launch (measured on a
+   GB10), so the range profiler is enabled on the context and started only
+   around a bounded number of launches of each kernel name. Enabled and not
+   started it costs nothing measurable; a sampled launch costs about 9 ms:
+   synchronize, start, the launch, synchronize, stop.
+
+   A configuration that needs several passes takes one pass from each
+   successive sampled launch of the same kernel, into one counter image. The
+   application's own repetition is the replay, so nothing is restored and no
+   kernel runs twice. That assumes the launches of one kernel name are alike;
+   the reader sees how many launches each value came from.
+
+   The profiler object keeps one pass position for the context and cycles
+   through it whatever passIndex a later SetConfig names (measured: a second
+   kernel's first pass came back as the last pass of the first kernel's
+   set). So while one kernel's set is open no other kernel is sampled, and a
+   set whose kernel does not launch again soon is abandoned by disabling and
+   enabling the profiler, which returns the position to zero and costs
+   about 13 ms.
+
+   The controller builds the configuration image and evaluates the counter
+   images; this file only collects. CUDAPROF_METRICS names a directory the
+   controller filled with config.bin, names.txt and request.txt. Nothing
+   here writes the journal: results go to that directory as
+   metrics-PID-GENERATION.json and one counter image per completed set, at
+   finalization. A failure of any step is
+   recorded there and never fails the capture.
+
+   Included by cupti_agent.c after its helpers; not a standalone header. */
+
+#if defined(__has_include)
+#if __has_include(<cupti_range_profiler.h>)
+#include <cupti_profiler_target.h>
+#include <cupti_range_profiler.h>
+#define CUDAPROF_METRICS_API 1
+#include <regex.h>
+#endif
+#endif
+
+static int metrics_requested;
+static char metrics_reason[160]; /* why nothing was collected, when nothing was */
+static char metrics_out[PATH_MAX];
+
+static void metrics_refuse(const char *why) {
+	if (metrics_reason[0] == '\0') snprintf(metrics_reason, sizeof(metrics_reason), "%s", why);
+}
+
+/* metrics_directory reads the request's one variable: the directory that
+   holds the request and takes the results. Unset, empty, 0 and off mean
+   no metrics. */
+static int metrics_directory(void) {
+	const char *dir = getenv("CUDAPROF_METRICS");
+	if (dir == NULL || *dir == '\0' || strcmp(dir, "0") == 0 || strcmp(dir, "off") == 0) return 0;
+	metrics_requested = 1;
+	if (strlen(dir) >= sizeof(metrics_out) - 64) { metrics_refuse("directory name too long"); return 0; }
+	snprintf(metrics_out, sizeof(metrics_out), "%s", dir);
+	return 1;
+}
+
+#ifdef CUDAPROF_METRICS_API
+
+#define METRICS_KERNELS 1024
+#define METRICS_NAME 256
+#define METRICS_NAMES_MAX 64
+#define METRICS_PASSES_MAX 16
+#define METRICS_SETS_MAX 4096
+#define METRICS_FLAGGED_MAX 65536
+#define METRICS_IMAGE_MAX (64u << 20)
+
+enum { METRICS_ACTIVE, METRICS_FAILED, METRICS_EXCLUDED };
+
+struct metrics_kernel {
+	char name[METRICS_NAME];
+	uint64_t launches;
+	uint32_t sets;      /* completed sets */
+	uint32_t pass;      /* next pass of the set in progress */
+	uint32_t discarded; /* samples dropped: another launch ran inside them */
+	uint32_t abandoned; /* sets given up: the kernel did not launch again in time */
+	int state;
+	char failed_op[48];
+	int failed_result;
+	uint8_t *image; /* the set in progress */
+};
+
+struct metrics_set {
+	uint32_t kernel;
+	uint32_t passes;
+	uint64_t ranges;
+	uint64_t ns;
+	uint8_t *image;
+};
+
+static int metrics_ready;        /* configuration loaded */
+static int metrics_enabled;      /* range profiler enabled on metrics_ctx */
+static uint8_t *metrics_config;
+static size_t metrics_config_size;
+static char *metrics_names_buf;
+static const char *metrics_names[METRICS_NAMES_MAX];
+static size_t metrics_names_count;
+static uint32_t metrics_passes = 1;
+static uint32_t metrics_sets_wanted = 1;
+static uint32_t metrics_skip = 1;
+static uint64_t metrics_budget_ppm = 1000000;
+static regex_t metrics_exclude;
+static int metrics_exclude_set;
+
+static pthread_mutex_t metrics_mu = PTHREAD_MUTEX_INITIALIZER;
+static struct metrics_kernel *metrics_table;
+static uint32_t metrics_kernels;
+static struct metrics_set *metrics_done;
+static uint32_t metrics_done_count;
+static uint64_t *metrics_flagged; /* correlation ids of sampled launches */
+static uint32_t metrics_flagged_count;
+static void *metrics_ctx;
+static void *metrics_object;
+static size_t metrics_image_size;
+static uint64_t metrics_first_launch_ns;
+static uint64_t metrics_spent_ns;
+static uint64_t metrics_first_start_ns;
+static uint64_t metrics_launches;
+static uint64_t metrics_other_context;
+static uint64_t metrics_table_full;
+static uint64_t metrics_budget_skips;
+static uint64_t metrics_contended;
+static uint64_t metrics_starts, metrics_stops, metrics_resets;
+static uint32_t metrics_gap = 4096; /* launches a half-collected set waits for its kernel */
+static int metrics_locked = -1;      /* the kernel whose set is open, or -1 */
+static uint64_t metrics_locked_at;   /* metrics_launches when it last advanced */
+
+/* The sample in progress. One at a time: the profiler is per context. */
+static int metrics_open;
+static uint64_t metrics_open_tid;
+static uint64_t metrics_open_corr;
+static uint32_t metrics_open_kernel;
+static uint64_t metrics_open_ns;
+static int metrics_open_dirty;
+
+
+#define METRICS_SIZE(type_, last_) (offsetof(type_, last_) + sizeof(((type_ *)0)->last_))
+
+static CUptiResult (*fn_profiler_initialize)(CUpti_Profiler_Initialize_Params *);
+static CUptiResult (*fn_range_enable)(CUpti_RangeProfiler_Enable_Params *);
+static CUptiResult (*fn_range_disable)(CUpti_RangeProfiler_Disable_Params *);
+static CUptiResult (*fn_range_set_config)(CUpti_RangeProfiler_SetConfig_Params *);
+static CUptiResult (*fn_range_start)(CUpti_RangeProfiler_Start_Params *);
+static CUptiResult (*fn_range_stop)(CUpti_RangeProfiler_Stop_Params *);
+static CUptiResult (*fn_range_decode)(CUpti_RangeProfiler_DecodeData_Params *);
+static CUptiResult (*fn_range_size)(CUpti_RangeProfiler_GetCounterDataSize_Params *);
+static CUptiResult (*fn_range_image)(CUpti_RangeProfiler_CounterDataImage_Initialize_Params *);
+static CUptiResult (*fn_range_info)(CUpti_RangeProfiler_GetCounterDataInfo_Params *);
+static int (*fn_metrics_ctx_sync)(void);
+static int (*fn_metrics_ctx_get)(void **);
+
+static void metrics_refuse_result(const char *op, CUptiResult r) {
+	if (metrics_reason[0] != '\0') return;
+	const char *message = "unknown";
+	(void)cuptiGetResultString(r, &message);
+	snprintf(metrics_reason, sizeof(metrics_reason), "%s: %s", op, message ? message : "unknown");
+}
+
+static void *metrics_read_file(const char *path, size_t max, size_t *size) {
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return NULL;
+	struct stat st;
+	if (fstat(fd, &st) != 0 || st.st_size <= 0 || (uint64_t)st.st_size > max) { (void)close(fd); return NULL; }
+	char *buf = malloc((size_t)st.st_size + 1);
+	if (buf == NULL) { (void)close(fd); return NULL; }
+	size_t got = 0;
+	while (got < (size_t)st.st_size) {
+		ssize_t n = read(fd, buf + got, (size_t)st.st_size - got);
+		if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
+		got += (size_t)n;
+	}
+	(void)close(fd);
+	if (got != (size_t)st.st_size) { free(buf); return NULL; }
+	buf[got] = '\0';
+	*size = got;
+	return buf;
+}
+
+static void metrics_refuse_callbacks(CUptiResult r) { metrics_refuse_result("cuptiEnableCallback(launch)", r); }
+
+/* metrics_init reads the request. It runs in the constructor, before any
+   callback, and decides only whether there is something to collect. */
+static void metrics_init(void) {
+	if (!metrics_directory()) return;
+	char path[PATH_MAX + 32];
+	snprintf(path, sizeof(path), "%s/config.bin", metrics_out);
+	metrics_config = metrics_read_file(path, 16u << 20, &metrics_config_size);
+	if (metrics_config == NULL) { metrics_refuse("configuration image unreadable"); return; }
+	size_t names_size = 0;
+	snprintf(path, sizeof(path), "%s/names.txt", metrics_out);
+	metrics_names_buf = metrics_read_file(path, 1u << 16, &names_size);
+	if (metrics_names_buf == NULL) { metrics_refuse("metric names unreadable"); return; }
+	for (char *p = metrics_names_buf, *end = metrics_names_buf + names_size; p < end;) {
+		char *nl = memchr(p, '\n', (size_t)(end - p));
+		if (nl != NULL) *nl = '\0';
+		if (*p != '\0') {
+			if (metrics_names_count == METRICS_NAMES_MAX) { metrics_refuse("too many metric names"); return; }
+			metrics_names[metrics_names_count++] = p;
+		}
+		if (nl == NULL) break;
+		p = nl + 1;
+	}
+	if (metrics_names_count == 0) { metrics_refuse("no metric names"); return; }
+	/* The request is "key value" lines. An unknown key is refused: a
+	   controller newer than this agent asked for something it cannot do. */
+	size_t request_size = 0;
+	snprintf(path, sizeof(path), "%s/request.txt", metrics_out);
+	char *request = metrics_read_file(path, 1u << 16, &request_size);
+	if (request == NULL) { metrics_refuse("request unreadable"); return; }
+	for (char *p = request, *end = request + request_size; p < end;) {
+		char *nl = memchr(p, '\n', (size_t)(end - p));
+		if (nl != NULL) *nl = '\0';
+		char *value = strchr(p, ' ');
+		if (value != NULL) {
+			*value++ = '\0';
+			if (strcmp(p, "passes") == 0) metrics_passes = (uint32_t)strtoul(value, NULL, 10);
+			else if (strcmp(p, "sets") == 0) metrics_sets_wanted = (uint32_t)strtoul(value, NULL, 10);
+			else if (strcmp(p, "skip") == 0) metrics_skip = (uint32_t)strtoul(value, NULL, 10);
+			else if (strcmp(p, "budget_ppm") == 0) metrics_budget_ppm = strtoull(value, NULL, 10);
+			else if (strcmp(p, "gap") == 0) metrics_gap = (uint32_t)strtoul(value, NULL, 10);
+			else if (strcmp(p, "exclude") == 0) {
+				if (regcomp(&metrics_exclude, value, REG_EXTENDED | REG_NOSUB) != 0) { metrics_refuse("exclude pattern is not a POSIX extended regular expression"); return; }
+				metrics_exclude_set = 1;
+			} else { metrics_refuse("request names a key this agent does not know"); return; }
+		} else if (*p != '\0') { metrics_refuse("malformed request line"); return; }
+		if (nl == NULL) break;
+		p = nl + 1;
+	}
+	if (metrics_passes == 0 || metrics_passes > METRICS_PASSES_MAX) { metrics_refuse("pass count out of range"); return; }
+	if (metrics_sets_wanted == 0 || metrics_gap == 0) { metrics_refuse("request has a zero set count or gap"); return; }
+	*(void **)(&fn_profiler_initialize) = dlsym(RTLD_DEFAULT, "cuptiProfilerInitialize");
+	*(void **)(&fn_range_enable) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerEnable");
+	*(void **)(&fn_range_disable) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerDisable");
+	*(void **)(&fn_range_set_config) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerSetConfig");
+	*(void **)(&fn_range_start) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerStart");
+	*(void **)(&fn_range_stop) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerStop");
+	*(void **)(&fn_range_decode) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerDecodeData");
+	*(void **)(&fn_range_size) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerGetCounterDataSize");
+	*(void **)(&fn_range_image) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerCounterDataImageInitialize");
+	*(void **)(&fn_range_info) = dlsym(RTLD_DEFAULT, "cuptiRangeProfilerGetCounterDataInfo");
+	if (!fn_profiler_initialize || !fn_range_enable || !fn_range_disable || !fn_range_set_config || !fn_range_start || !fn_range_stop || !fn_range_decode || !fn_range_size || !fn_range_image || !fn_range_info) {
+		metrics_refuse("the loaded CUPTI has no range profiler");
+		return;
+	}
+	metrics_table = calloc(METRICS_KERNELS, sizeof(*metrics_table));
+	metrics_done = calloc(METRICS_SETS_MAX, sizeof(*metrics_done));
+	metrics_flagged = calloc(METRICS_FLAGGED_MAX, sizeof(*metrics_flagged));
+	if (metrics_table == NULL || metrics_done == NULL || metrics_flagged == NULL) { metrics_refuse("out of memory"); return; }
+	metrics_ready = 1;
+}
+
+static int metrics_object_enable(void) {
+	CUpti_RangeProfiler_Enable_Params enable;
+	memset(&enable, 0, sizeof(enable));
+	/* Sized to the fields every range-profiler release has: the cache
+	   control mode CUDA 13.4 appended stays at its default. */
+	enable.structSize = METRICS_SIZE(CUpti_RangeProfiler_Enable_Params, pRangeProfilerObject);
+	enable.ctx = metrics_ctx;
+	CUptiResult r = fn_range_enable(&enable);
+	if (r != CUPTI_SUCCESS || enable.pRangeProfilerObject == NULL) { metrics_refuse_result("cuptiRangeProfilerEnable", r); return 0; }
+	metrics_object = enable.pRangeProfilerObject;
+	return 1;
+}
+
+static void metrics_object_disable(void) {
+	CUpti_RangeProfiler_Disable_Params disable;
+	memset(&disable, 0, sizeof(disable));
+	disable.structSize = METRICS_SIZE(CUpti_RangeProfiler_Disable_Params, pRangeProfilerObject);
+	disable.pRangeProfilerObject = metrics_object;
+	(void)fn_range_disable(&disable);
+	metrics_object = NULL;
+}
+
+/* metrics_reset returns the profiler's pass position to zero, dropping the
+   set in progress. Called with metrics_mu held and the context current. */
+static void metrics_reset(void) {
+	if (metrics_locked >= 0) {
+		struct metrics_kernel *k = &metrics_table[metrics_locked];
+		free(k->image);
+		k->image = NULL;
+		k->pass = 0;
+		metrics_locked = -1;
+	}
+	if (metrics_passes == 1 || !metrics_enabled) return;
+	int was = resolving;
+	resolving = 1;
+	uint64_t begin = now_ns();
+	metrics_object_disable();
+	if (!metrics_object_enable()) metrics_enabled = 0;
+	metrics_spent_ns += now_ns() - begin;
+	metrics_resets++;
+	resolving = was;
+}
+
+/* metrics_enable turns the range profiler on for ctx, the context current at
+   the first launch worth sampling. Later contexts are counted, not sampled:
+   the profiler object belongs to one context. */
+static void metrics_enable(void *ctx) {
+	if (!metrics_ready || metrics_enabled || metrics_ctx != NULL || ctx == NULL) return;
+	metrics_ctx = ctx;
+	*(void **)(&fn_metrics_ctx_sync) = dlsym(RTLD_DEFAULT, "cuCtxSynchronize");
+	*(void **)(&fn_metrics_ctx_get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+	if (!fn_metrics_ctx_sync || !fn_metrics_ctx_get) { metrics_refuse("no CUDA driver in the process"); return; }
+	CUpti_Profiler_Initialize_Params init;
+	memset(&init, 0, sizeof(init));
+	init.structSize = METRICS_SIZE(CUpti_Profiler_Initialize_Params, pPriv);
+	CUptiResult r = fn_profiler_initialize(&init);
+	if (r != CUPTI_SUCCESS) { metrics_refuse_result("cuptiProfilerInitialize", r); return; }
+	if (!metrics_object_enable()) return;
+	CUpti_RangeProfiler_GetCounterDataSize_Params size;
+	memset(&size, 0, sizeof(size));
+	size.structSize = METRICS_SIZE(CUpti_RangeProfiler_GetCounterDataSize_Params, counterDataSize);
+	size.pRangeProfilerObject = metrics_object;
+	size.pMetricNames = metrics_names;
+	size.numMetrics = metrics_names_count;
+	size.maxNumOfRanges = 1;
+	size.maxNumRangeTreeNodes = 1;
+	r = fn_range_size(&size);
+	if (r != CUPTI_SUCCESS || size.counterDataSize == 0 || size.counterDataSize > (1u << 22)) {
+		metrics_refuse_result("cuptiRangeProfilerGetCounterDataSize", r);
+		metrics_object_disable();
+		return;
+	}
+	metrics_image_size = size.counterDataSize;
+	metrics_enabled = 1;
+}
+
+static void metrics_fail(struct metrics_kernel *k, const char *op, CUptiResult r) {
+	k->state = METRICS_FAILED;
+	snprintf(k->failed_op, sizeof(k->failed_op), "%s", op);
+	k->failed_result = (int)r;
+	free(k->image);
+	k->image = NULL;
+}
+
+/* metrics_kernel_for finds or adds name. Called with metrics_mu held. */
+static struct metrics_kernel *metrics_kernel_for(const char *name) {
+	uint32_t h = 2166136261u;
+	for (const char *p = name; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+	for (uint32_t i = 0; i < METRICS_KERNELS; i++) {
+		struct metrics_kernel *k = &metrics_table[(h + i) % METRICS_KERNELS];
+		if (k->name[0] == '\0') {
+			if (metrics_kernels >= METRICS_KERNELS - METRICS_KERNELS / 4) return NULL;
+			snprintf(k->name, sizeof(k->name), "%s", name);
+			if (metrics_exclude_set && regexec(&metrics_exclude, name, 0, NULL, 0) == 0) k->state = METRICS_EXCLUDED;
+			metrics_kernels++;
+			return k;
+		}
+		if (strncmp(k->name, name, sizeof(k->name) - 1) == 0) return k;
+	}
+	return NULL;
+}
+
+/* metrics_stop ends the open sample. Called with metrics_mu held, on the
+   thread that opened it, after the launch has returned. */
+static void metrics_stop(int launch_failed) {
+	struct metrics_kernel *k = &metrics_table[metrics_open_kernel];
+	int was = resolving;
+	resolving = 1;
+	(void)fn_metrics_ctx_sync();
+	CUpti_RangeProfiler_Stop_Params stop;
+	memset(&stop, 0, sizeof(stop));
+	stop.structSize = METRICS_SIZE(CUpti_RangeProfiler_Stop_Params, isAllPassSubmitted);
+	stop.pRangeProfilerObject = metrics_object;
+	stop.isAllPassSubmitted = 255;
+	CUptiResult r = fn_range_stop(&stop);
+	metrics_stops++;
+	metrics_open = 0;
+	uint64_t spent = now_ns() - metrics_open_ns;
+	metrics_spent_ns += spent;
+	if (metrics_first_start_ns == 0) metrics_first_start_ns = spent;
+	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerStop", r); metrics_reset(); resolving = was; return; }
+	int last = k->pass + 1 == metrics_passes;
+	if (launch_failed || metrics_open_dirty) {
+		/* Not this kernel alone, or not a kernel at all: the set starts over. */
+		metrics_locked = (int)metrics_open_kernel;
+		metrics_reset();
+		if (++k->discarded >= 8) {
+			k->state = METRICS_FAILED;
+			snprintf(k->failed_op, sizeof(k->failed_op), "another launch ran inside every sample");
+			k->failed_result = 0;
+		}
+		resolving = was;
+		return;
+	}
+	if ((stop.isAllPassSubmitted == 1) != last) {
+		metrics_fail(k, last ? "passes incomplete after the configured count" : "passes complete before the configured count", CUPTI_SUCCESS);
+		metrics_locked = -1;
+		metrics_reset();
+		resolving = was;
+		return;
+	}
+	if (!last) {
+		k->pass++;
+		metrics_locked = (int)metrics_open_kernel;
+		metrics_locked_at = metrics_launches;
+		resolving = was;
+		return;
+	}
+	metrics_locked = -1;
+	CUpti_RangeProfiler_DecodeData_Params decode;
+	memset(&decode, 0, sizeof(decode));
+	decode.structSize = METRICS_SIZE(CUpti_RangeProfiler_DecodeData_Params, numOfRangeDropped);
+	decode.pRangeProfilerObject = metrics_object;
+	r = fn_range_decode(&decode);
+	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerDecodeData", r); resolving = was; return; }
+	CUpti_RangeProfiler_GetCounterDataInfo_Params info;
+	memset(&info, 0, sizeof(info));
+	info.structSize = METRICS_SIZE(CUpti_RangeProfiler_GetCounterDataInfo_Params, numTotalRanges);
+	info.pCounterDataImage = k->image;
+	info.counterDataImageSize = metrics_image_size;
+	r = fn_range_info(&info);
+	resolving = was;
+	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerGetCounterDataInfo", r); return; }
+	if (decode.numOfRangeDropped != 0 || info.numTotalRanges != 1) {
+		/* More than this launch ran inside the range. The position is
+		   already back at zero: this was the last pass. */
+		k->discarded++;
+		k->pass = 0;
+		free(k->image);
+		k->image = NULL;
+		return;
+	}
+	if (metrics_done_count == METRICS_SETS_MAX || (uint64_t)(metrics_done_count + 1) * metrics_image_size > METRICS_IMAGE_MAX) {
+		metrics_fail(k, "counter image store full", CUPTI_SUCCESS);
+		return;
+	}
+	struct metrics_set *s = &metrics_done[metrics_done_count++];
+	s->kernel = metrics_open_kernel;
+	s->passes = metrics_passes;
+	s->ranges = info.numTotalRanges;
+	s->ns = spent;
+	s->image = k->image;
+	k->image = NULL;
+	k->pass = 0;
+	k->sets++;
+}
+
+/* metrics_start opens a sample around the launch whose entry callback this
+   is. Called with metrics_mu held. It returns with the profiler started or
+   with nothing changed but the kernel's state. */
+static void metrics_start(struct metrics_kernel *k, uint64_t corr) {
+	int was = resolving;
+	resolving = 1;
+	uint64_t begin = now_ns();
+	void *current = NULL;
+	if (fn_metrics_ctx_get(&current) != 0 || current != metrics_ctx) { metrics_other_context++; resolving = was; return; }
+	if (k->image == NULL) {
+		k->image = calloc(1, metrics_image_size);
+		if (k->image == NULL) { metrics_fail(k, "out of memory", CUPTI_SUCCESS); resolving = was; return; }
+		CUpti_RangeProfiler_CounterDataImage_Initialize_Params image;
+		memset(&image, 0, sizeof(image));
+		image.structSize = METRICS_SIZE(CUpti_RangeProfiler_CounterDataImage_Initialize_Params, pCounterData);
+		image.pRangeProfilerObject = metrics_object;
+		image.counterDataSize = metrics_image_size;
+		image.pCounterData = k->image;
+		CUptiResult r = fn_range_image(&image);
+		if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerCounterDataImageInitialize", r); resolving = was; return; }
+		k->pass = 0;
+	}
+	(void)fn_metrics_ctx_sync();
+	CUpti_RangeProfiler_SetConfig_Params config;
+	memset(&config, 0, sizeof(config));
+	config.structSize = METRICS_SIZE(CUpti_RangeProfiler_SetConfig_Params, targetNestingLevel);
+	config.pRangeProfilerObject = metrics_object;
+	config.configSize = metrics_config_size;
+	config.pConfig = metrics_config;
+	config.counterDataImageSize = metrics_image_size;
+	config.pCounterDataImage = k->image;
+	config.range = CUPTI_AutoRange;
+	config.replayMode = CUPTI_UserReplay;
+	config.maxRangesPerPass = 1;
+	config.numNestingLevels = 1;
+	config.minNestingLevel = 1;
+	/* Honoured only by a freshly enabled object; after that the object
+	   follows its own cycle, which the lock in metrics_launch keeps equal
+	   to this. */
+	config.passIndex = k->pass;
+	config.targetNestingLevel = 1;
+	CUptiResult r = fn_range_set_config(&config);
+	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerSetConfig", r); resolving = was; return; }
+	CUpti_RangeProfiler_Start_Params start;
+	memset(&start, 0, sizeof(start));
+	start.structSize = METRICS_SIZE(CUpti_RangeProfiler_Start_Params, pRangeProfilerObject);
+	start.pRangeProfilerObject = metrics_object;
+	r = fn_range_start(&start);
+	resolving = was;
+	if (r != CUPTI_SUCCESS) { metrics_fail(k, "cuptiRangeProfilerStart", r); return; }
+	metrics_starts++;
+	metrics_open = 1;
+	metrics_open_tid = thread_id();
+	metrics_open_corr = corr;
+	metrics_open_kernel = (uint32_t)(k - metrics_table);
+	metrics_open_ns = begin;
+	metrics_open_dirty = 0;
+	if (metrics_flagged_count < METRICS_FLAGGED_MAX) metrics_flagged[metrics_flagged_count++] = corr;
+}
+
+/* metrics_launch sees both edges of every kernel launch API call. */
+static void metrics_launch(const CUpti_CallbackData *data) {
+	if (!metrics_ready || metrics_reason[0] != '\0') return;
+	uint64_t now = now_ns();
+	pthread_mutex_lock(&metrics_mu);
+	if (data->callbackSite == CUPTI_API_EXIT) {
+		if (metrics_open && metrics_open_tid == thread_id() && metrics_open_corr == data->correlationId) {
+			int failed = data->functionReturnValue != NULL && *(const int *)data->functionReturnValue != 0;
+			metrics_stop(failed);
+		}
+		pthread_mutex_unlock(&metrics_mu);
+		return;
+	}
+	metrics_launches++;
+	if (metrics_first_launch_ns == 0) metrics_first_launch_ns = now;
+	if (metrics_open) {
+		/* Another launch inside the open range: the range is no longer one
+		   kernel's. */
+		metrics_open_dirty = 1;
+		metrics_contended++;
+	}
+	const char *name = data->symbolName;
+	struct metrics_kernel *k = name != NULL && *name != '\0' ? metrics_kernel_for(name) : NULL;
+	if (k == NULL) { metrics_table_full++; pthread_mutex_unlock(&metrics_mu); return; }
+	k->launches++;
+	if (metrics_open) { pthread_mutex_unlock(&metrics_mu); return; }
+	if (metrics_locked >= 0 && k != &metrics_table[metrics_locked]) {
+		if (metrics_launches - metrics_locked_at <= metrics_gap) { pthread_mutex_unlock(&metrics_mu); return; }
+		/* The kernel whose set is open has not come back. */
+		struct metrics_kernel *stuck = &metrics_table[metrics_locked];
+		if (++stuck->abandoned >= 3) {
+			stuck->state = METRICS_FAILED;
+			snprintf(stuck->failed_op, sizeof(stuck->failed_op), "launches too far apart for a multi-pass set");
+			stuck->failed_result = 0;
+		}
+		void *current = NULL;
+		int was = resolving;
+		resolving = 1;
+		int here = fn_metrics_ctx_get(&current) == 0 && current == metrics_ctx;
+		resolving = was;
+		if (!here) { metrics_other_context++; pthread_mutex_unlock(&metrics_mu); return; }
+		metrics_reset();
+		if (!metrics_enabled) { pthread_mutex_unlock(&metrics_mu); return; }
+	}
+	if (k->state != METRICS_ACTIVE || k->sets >= metrics_sets_wanted || k->launches <= metrics_skip) { pthread_mutex_unlock(&metrics_mu); return; }
+	if (!metrics_enabled) {
+		if (metrics_ctx == NULL) {
+			void *current = NULL;
+			int (*get)(void **) = NULL;
+			*(void **)(&get) = dlsym(RTLD_DEFAULT, "cuCtxGetCurrent");
+			int was = resolving;
+			resolving = 1;
+			if (get != NULL && get(&current) == 0) metrics_enable(current);
+			resolving = was;
+		}
+		if (!metrics_enabled) { pthread_mutex_unlock(&metrics_mu); return; }
+	}
+	/* The budget is a share of the time since the first launch; a kernel
+	   that already has a set waits until half of it is unspent, so every
+	   kernel gets one set before any gets two. The first sample pays for
+	   the profiler's setup, about 0.4 s once (measured on a GB10); that
+	   is a fixed cost, reported as first_start_ns and not charged here,
+	   or a run under 40 s would get one sample at 1%. A sample is taken
+	   only with 10 ms a pass unspent, so at 1% nothing is sampled in the
+	   first second a pass. */
+	uint64_t elapsed = now - metrics_first_launch_ns;
+	uint64_t allowed = elapsed / 1000000u * metrics_budget_ppm;
+	if (k->sets > 0 && k->pass == 0) allowed /= 2;
+	/* A set already open is finished whatever the budget says: stopping
+	   half way would waste what its first passes cost. */
+	if (k->pass == 0 && metrics_budget_ppm < 1000000 && metrics_spent_ns - metrics_first_start_ns + 10000000u * metrics_passes > allowed) {
+		metrics_budget_skips++;
+		pthread_mutex_unlock(&metrics_mu);
+		return;
+	}
+	metrics_start(k, data->correlationId);
+	pthread_mutex_unlock(&metrics_mu);
+}
+
+static void metrics_json_string(FILE *f, const char *s) {
+	fputc('"', f);
+	for (; *s; s++) {
+		unsigned char c = (unsigned char)*s;
+		if (c == '"' || c == '\\') fprintf(f, "\\%c", c);
+		else if (c < 0x20) fprintf(f, "\\u%04x", c);
+		else fputc(c, f);
+	}
+	fputc('"', f);
+}
+
+/* metrics_finish closes the profiler and writes what was collected. It runs
+   in finalization, after callbacks have closed. */
+static void metrics_finish(void) {
+	if (!metrics_requested || metrics_out[0] == '\0') return;
+	pthread_mutex_lock(&metrics_mu);
+	if (metrics_enabled) {
+		void *current = NULL;
+		int here = fn_metrics_ctx_get != NULL && fn_metrics_ctx_get(&current) == 0 && current == metrics_ctx;
+		if (metrics_open && here) metrics_stop(1);
+		if (here && metrics_enabled) metrics_object_disable();
+		metrics_enabled = 0;
+	}
+	char path[PATH_MAX + 96];
+	char tmp[PATH_MAX + 112];
+	uint32_t written = 0;
+	for (uint32_t i = 0; i < metrics_done_count; i++) {
+		snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 "-%u.cdi", metrics_out, self_pid, generation, i);
+		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		if (fd < 0) continue;
+		size_t put = 0;
+		while (put < metrics_image_size) {
+			ssize_t n = write(fd, metrics_done[i].image + put, metrics_image_size - put);
+			if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
+			put += (size_t)n;
+		}
+		(void)close(fd);
+		if (put == metrics_image_size) written++;
+		else metrics_done[i].ranges = 0;
+	}
+	snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 ".json", metrics_out, self_pid, generation);
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	FILE *f = fopen(tmp, "w");
+	if (f == NULL) { pthread_mutex_unlock(&metrics_mu); return; }
+	fprintf(f, "{\"version\":1,\"pid\":%" PRIu64 ",\"generation\":%" PRIu64 ",\"reason\":", self_pid, generation);
+	metrics_json_string(f, metrics_reason);
+	fprintf(f, ",\"passes\":%u,\"sets_wanted\":%u,\"skip\":%u,\"budget_ppm\":%" PRIu64 ",\"image_bytes\":%zu", metrics_passes, metrics_sets_wanted, metrics_skip, metrics_budget_ppm, metrics_image_size);
+	fprintf(f, ",\"launches\":%" PRIu64 ",\"starts\":%" PRIu64 ",\"stops\":%" PRIu64 ",\"resets\":%" PRIu64 ",\"gap\":%u,\"spent_ns\":%" PRIu64 ",\"first_start_ns\":%" PRIu64, metrics_launches, metrics_starts, metrics_stops, metrics_resets, metrics_gap, metrics_spent_ns, metrics_first_start_ns);
+	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, written);
+	fprintf(f, ",\"kernels\":[");
+	int first = 1;
+	for (uint32_t i = 0; metrics_table != NULL && i < METRICS_KERNELS; i++) {
+		const struct metrics_kernel *k = &metrics_table[i];
+		if (k->name[0] == '\0') continue;
+		fprintf(f, "%s{\"index\":%u,\"name\":", first ? "" : ",", i);
+		metrics_json_string(f, k->name);
+		fprintf(f, ",\"launches\":%" PRIu64 ",\"sets\":%u,\"partial_passes\":%u,\"discarded\":%u,\"abandoned\":%u,\"state\":\"%s\"", k->launches, k->sets, k->image != NULL ? k->pass : 0, k->discarded, k->abandoned,
+			k->state == METRICS_FAILED ? "failed" : k->state == METRICS_EXCLUDED ? "excluded" : "ok");
+		if (k->state == METRICS_FAILED) {
+			const char *message = "";
+			if (k->failed_result != 0) (void)cuptiGetResultString((CUptiResult)k->failed_result, &message);
+			fprintf(f, ",\"failed_op\":");
+			metrics_json_string(f, k->failed_op);
+			fprintf(f, ",\"failed_result\":%d,\"failed_message\":", k->failed_result);
+			metrics_json_string(f, message ? message : "");
+		}
+		fputc('}', f);
+		first = 0;
+	}
+	fprintf(f, "],\"sets\":[");
+	for (uint32_t i = 0; i < metrics_done_count; i++) {
+		fprintf(f, "%s{\"image\":%u,\"kernel\":%u,\"passes\":%u,\"ranges\":%" PRIu64 ",\"ns\":%" PRIu64 "}", i ? "," : "", i, metrics_done[i].kernel, metrics_done[i].passes, metrics_done[i].ranges, metrics_done[i].ns);
+	}
+	fprintf(f, "],\"sampled_correlation_ids\":[");
+	for (uint32_t i = 0; i < metrics_flagged_count; i++) fprintf(f, "%s%" PRIu64, i ? "," : "", metrics_flagged[i]);
+	fprintf(f, "],\"sampled_ids_truncated\":%s}\n", metrics_flagged_count == METRICS_FLAGGED_MAX ? "true" : "false");
+	int ok = fflush(f) == 0 && !ferror(f);
+	(void)fclose(f);
+	if (ok) (void)rename(tmp, path);
+	pthread_mutex_unlock(&metrics_mu);
+}
+
+#else /* no range profiler header in this toolkit */
+
+static void metrics_init(void) {
+	if (!metrics_directory()) return;
+	metrics_refuse("agent built against a toolkit with no range profiler");
+}
+static void metrics_launch(const CUpti_CallbackData *data) { (void)data; }
+static void metrics_refuse_callbacks(CUptiResult r) { (void)r; }
+static void metrics_finish(void) {
+	if (!metrics_requested || metrics_out[0] == '\0') return;
+	char path[PATH_MAX + 96];
+	snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 ".json", metrics_out, self_pid, generation);
+	FILE *f = fopen(path, "w");
+	if (f == NULL) return;
+	fprintf(f, "{\"version\":1,\"pid\":%" PRIu64 ",\"generation\":%" PRIu64 ",\"reason\":\"%s\",\"kernels\":[],\"sets\":[],\"sampled_correlation_ids\":[]}\n", self_pid, generation, metrics_reason);
+	(void)fclose(f);
+}
+
+#endif

@@ -618,6 +618,26 @@ activity only; deeper counters, code images, PC sampling and child-process
 aggregation remain separate dispositions. Queue loss is reported by origin
 (oversize, contention, or capacity) in the finalized record.
 
+`CUDAPROF_METRICS` names a directory holding a hardware-counter request, or
+is unset, empty, `0` or `off` for none. `cudaprof capture` fills the directory
+with `config.bin` (a range-profiler configuration image), `names.txt` (the
+counter names, one a line) and `request.txt` (lines of `key value`: `passes`,
+`sets`, `skip`, `budget_ppm`, `gap`, `exclude`; an unknown key refuses the
+request). The agent enables CUPTI's range profiler on the context of the first
+launch worth sampling and starts it around single launches, at most `sets`
+complete sets of values per kernel symbol and `budget_ppm` of the time since
+the first launch; see the comment at the top of `cupti_metrics.h` for what a
+sample costs and why a multi-pass set takes consecutive samples of one kernel.
+At finalization it writes `metrics-PID-GENERATION.json` and one counter image
+per set, `metrics-PID-GENERATION-N.cdi`, into the same directory. Nothing is
+written to the journal and the capability record does not mention it. A
+kernel the profiler refuses is marked failed in the report and not tried
+again; any other failure is the report's `reason`. Neither changes what the
+agent journals. Launches inside a CUDA graph are not sampled: the sampler
+sees driver launch calls. The test harness emulates the range profiler
+(`testcupti/cupti_range_profiler.h`), and its `metrics` scenario launches
+kernels by symbol.
+
 ## Building the CUPTI Producer Shared Library (.so)
 
 `build_agent.sh` is this recipe as a script, and `go generate
