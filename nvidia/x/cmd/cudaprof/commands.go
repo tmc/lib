@@ -32,6 +32,11 @@ To write the capture agent's sources and build script, or build it, needing only
   cudaprof agent [-cuda-home DIR] -o NEW_DIR
   cudaprof agent -build [-cc CC] [-cuda-home DIR] -o NEW_DIR
 
+To capture a framework that kills its worker processes, and see how each ended:
+  cudaprof capture --finalize-request=PATH [--processes=cmd:REGEXP] [--summary-file=FILE] -o profile.pprof -- command
+  cudaprof finalize PATH        (before the framework shuts down)
+  cudaprof processes profile.pprof
+
 To stream live observations to a separate local sink:
   cudaprof sink --socket PATH [--journal-dir DIR]
   cudaprof stream --socket PATH --inject AGENT -- command [args...]
@@ -240,6 +245,8 @@ func commands() []command {
 		{name: "counter-receipt", run: func(args []string) error { return runCounterReceiptCommand(args[1:]) }},
 		{name: "agent", run: func(args []string) error { return runAgentCommand(args[1:], os.Stdout) }},
 		{name: "capture", run: func(args []string) error { return runCaptureCommand(args[1:]) }},
+		{name: "finalize", usage: finalizeUsage, run: func(args []string) error { return runFinalizeCommand(args[1:], os.Stdout) }},
+		{name: "processes", usage: processesUsage, run: func(args []string) error { return runProcessesCommand(args[1:], os.Stdout) }},
 		{name: "verify-capture", usage: verifyCaptureUsage, run: func(args []string) error { return runVerifyCaptureCommand(args[1:], os.Stdout) }},
 		{name: "sink", run: func(args []string) error { return runSinkCommand(args[1:]) }},
 		{name: "stream", run: func(args []string) error { return runStreamCommand(args[1:]) }},

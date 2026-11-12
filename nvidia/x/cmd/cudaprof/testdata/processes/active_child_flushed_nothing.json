@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 1,
+  "killed_after_finalize": 0,
+  "killed_with_records": 1,
+  "empty": 0,
+  "failed": 0,
+  "unselected": 0,
+  "complete": false,
+  "reason": "pid 45 killed-with-records (0 record(s) flushed, no finalized record)",
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "finalized",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "exit",
+      "records": 5,
+      "activity_records": 1,
+      "device_active": true,
+      "end": "exit 0"
+    },
+    {
+      "process": 45,
+      "generation": 145,
+      "role": "child",
+      "state": "killed-with-records",
+      "selected": true,
+      "disposition": "incomplete",
+      "records": 3,
+      "activity_records": 0,
+      "device_active": true,
+      "failure": "capture journal missing finalized record"
+    }
+  ]
+}

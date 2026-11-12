@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/x/cudacapture"
 	"github.com/tmc/lib/nvidia/x/cudaprof/internal/journaltest"
 )
 
@@ -52,6 +53,13 @@ func TestJournalsRefusals(t *testing.T) {
 			status: map[string]any{"run_completeness": "partial", "unqualified_generations": 2},
 			want:   "with 2 unqualified generation(s)",
 		},
+		{
+			name:  "partial run names the process",
+			files: map[string][]byte{"capture.journal": journal},
+			status: map[string]any{"run_completeness": "partial", "unqualified_generations": 1,
+				"process_completeness": map[string]any{"reason": "pid 45 killed-with-records"}},
+			want: "with 1 unqualified generation(s) (pid 45 killed-with-records)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,6 +81,36 @@ func TestJournalsRefusals(t *testing.T) {
 	}
 	if len(got) != 1 || got["capture.journal"] == nil {
 		t.Errorf("Journals = %v, want only capture.journal", got)
+	}
+}
+
+// TestJournalsSkipsUnselectedGenerations checks that a generation capture
+// --processes left out is no part of the timeline, compressed or not, while
+// a selected generation beside it is.
+func TestJournalsSkipsUnselectedGenerations(t *testing.T) {
+	journal := journaltest.New().Kernel(10, 20, 1).Finalize()
+	status := journaltest.CompleteStatus()
+	status["process_completeness"] = map[string]any{"generations": []map[string]any{
+		{"process": 41, "generation": 1, "selected": true},
+		{"process": 42, "generation": 7, "selected": true},
+		{"process": 45, "generation": 9, "selected": false},
+		{"process": 46, "generation": 3, "selected": false},
+	}}
+	got, err := Journals(journaltest.Capture(map[string][]byte{
+		"capture.journal":                                                     journal,
+		"worker-process-42-7-capture.journal":                                 journal,
+		"worker-process-45-9-capture.journal":                                 journal,
+		"worker-process-46-3-capture.journal" + cudacapture.JournalGzipSuffix: journal,
+	}, status))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["capture.journal"] == nil || got["worker-process-42-7-capture.journal"] == nil {
+		names := make([]string, 0, len(got))
+		for name := range got {
+			names = append(names, name)
+		}
+		t.Errorf("Journals = %v, want the target's and pid 42's", names)
 	}
 }
 

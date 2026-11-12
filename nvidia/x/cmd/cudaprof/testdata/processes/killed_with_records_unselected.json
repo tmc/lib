@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "selection": "cmd:server\\.scheduler",
+  "finalized": 2,
+  "killed_after_finalize": 0,
+  "killed_with_records": 0,
+  "empty": 1,
+  "failed": 0,
+  "unselected": 2,
+  "complete": true,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0,
+      "end": "signal SIGKILL"
+    },
+    {
+      "process": 42,
+      "generation": 142,
+      "role": "child",
+      "command": "python -m server.scheduler --gpu 0",
+      "state": "finalized",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "controller",
+      "records": 6,
+      "activity_records": 2,
+      "device_active": true
+    },
+    {
+      "process": 43,
+      "generation": 143,
+      "role": "child",
+      "command": "python -m server.scheduler --gpu 1",
+      "state": "finalized",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "exit",
+      "records": 5,
+      "activity_records": 1,
+      "device_active": true
+    },
+    {
+      "process": 44,
+      "generation": 144,
+      "role": "child",
+      "command": "sh -c nvidia-smi",
+      "state": "empty",
+      "selected": false,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    },
+    {
+      "process": 45,
+      "generation": 145,
+      "role": "child",
+      "command": "python -m server.tokenizer",
+      "state": "killed-with-records",
+      "selected": false,
+      "disposition": "incomplete",
+      "records": 5,
+      "activity_records": 2,
+      "device_active": true,
+      "failure": "capture journal missing finalized record"
+    }
+  ]
+}

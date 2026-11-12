@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 0,
+  "killed_after_finalize": 0,
+  "killed_with_records": 1,
+  "empty": 1,
+  "failed": 0,
+  "unselected": 0,
+  "complete": false,
+  "reason": "pid 41 killed-with-records (2 record(s) flushed, no finalized record)",
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "killed-with-records",
+      "selected": true,
+      "disposition": "invalid",
+      "records": 5,
+      "activity_records": 2,
+      "device_active": true,
+      "end": "signal SIGKILL",
+      "failure": "capture journal missing finalized record"
+    },
+    {
+      "process": 44,
+      "generation": 144,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    }
+  ]
+}

@@ -429,7 +429,7 @@ func decodeCompleteCapture(cap *cudacapture.Capture, maxRecords, journalBytes in
 		completeness = runCompletenessOf(status.TransportReady, status.CollectorFinalized, status.UnqualifiedGenerations, status.DroppedRecords, status.ActivityRecords)
 	}
 	if completeness != runComplete {
-		return status, none, fmt.Errorf("run_completeness is %q, not %q: records the window would hold may be missing", completeness, runComplete)
+		return status, none, incompleteRun(status, completeness)
 	}
 	if status.DroppedRecords != 0 {
 		return status, none, fmt.Errorf("capture dropped %d record(s)", status.DroppedRecords)

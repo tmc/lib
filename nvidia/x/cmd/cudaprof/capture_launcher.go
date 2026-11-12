@@ -439,6 +439,16 @@ type captureOptions struct {
 	// CUDAPROF_FLUSH_INTERVAL_MS.
 	CaptureRange string
 	Finalize     string
+	// FinalizeRequest arms the controller-owned finalize: the path whose
+	// appearance, or a SIGUSR1 to the controller, finalizes every process
+	// generation of the capture while the target keeps running. See
+	// sessionWatch.
+	FinalizeRequest string
+	// Processes is the --processes selection of which child generations are
+	// part of the capture. Empty selects them all.
+	Processes string
+	// SummaryFile receives the controller summary; see captureSummary.
+	SummaryFile string
 	// GraphTrace is how the agent traces CUDA graph replays, exported as
 	// CUDAPROF_GRAPH_TRACE. Empty leaves the agent's default, node mode.
 	GraphTrace        graphTraceMode
@@ -568,6 +578,18 @@ type captureResult struct {
 	DroppedDriverAPIs uint64          `json:"dropped_driver_apis,omitempty"`
 	APIRecords        []captureAPI    `json:"api_records,omitempty"`
 	WorkerGenerations []captureWorker `json:"worker_generations,omitempty"`
+	// ProcessCompleteness classifies every process generation of the run
+	// and says which of them the capture's completeness rests on. See
+	// processCompleteness.
+	ProcessCompleteness *processCompleteness `json:"process_completeness,omitempty"`
+	// FinalizeRequest is the controller's receipt of a finalize it issued
+	// itself (--finalize-request). Nil when none was issued.
+	FinalizeRequest *finalizeReceipt `json:"finalize_request,omitempty"`
+	// targetGeneration is the target's own qualified generation, which is
+	// not among WorkerGenerations.
+	targetGeneration captureWorker
+	// processSelection is the --processes value the capture ran under.
+	processSelection string
 	// RecordLoss breaks down what the producer never wrote, when the agent
 	// reported it. It is nil when nothing was lost or when the capture came
 	// from a producer that does not publish the breakdown.
@@ -750,6 +772,17 @@ type captureWorker struct {
 	Finalized       bool   `json:"finalized"`
 	Failure         string `json:"failure,omitempty"`
 	Disposition     string `json:"disposition"`
+	// FinalizeTrigger is the route that finalized this generation, as its
+	// finalized record names it; empty when it never finalized.
+	FinalizeTrigger string `json:"finalize_trigger,omitempty"`
+	// DeviceActive reports the producer's note that CUPTI asked this
+	// generation for an activity buffer: it had device work to record.
+	DeviceActive bool `json:"device_active,omitempty"`
+	// Command is the generation's command line as the controller read it
+	// while the process ran; empty when it was not read. See --processes.
+	Command string `json:"command,omitempty"`
+	// Unselected says --processes left this generation out of the capture.
+	Unselected bool `json:"unselected,omitempty"`
 }
 
 // parseCaptureArgs parses only the launcher options before --. This preserves
@@ -1016,6 +1049,36 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("invalid finalize trigger %q (%s, %s or %s)", v, finalizeExit, finalizeProfilerStop, finalizeExitGroup)
 			}
 			o.Finalize = v
+		case "--finalize-request", "-finalize-request":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v == "" {
+				return o, fmt.Errorf("%s requires a path", name)
+			}
+			o.FinalizeRequest = v
+		case "--processes", "-processes":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if _, err := parseProcessSelection(v); err != nil {
+				return o, err
+			}
+			o.Processes = v
+		case "--summary-file", "-summary-file":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			if v == "" {
+				return o, fmt.Errorf("%s requires a path", name)
+			}
+			o.SummaryFile = v
 		case "--flush-interval", "-flush-interval":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1439,6 +1502,12 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 		env = setCaptureEnv(env, "CUDAPROF_GRAPH_TRACE", string(o.GraphTrace))
 	}
 	env = pinNativeSwitches(env, captureSwitchPins(o))
+	// The agents watch a file in the transport directory, which every
+	// process of the capture already shares, not the caller's path: the
+	// controller relays the request there. See sessionWatch.
+	if o.FinalizeRequest != "" {
+		env = setCaptureEnv(env, "CUDAPROF_FINALIZE_REQUEST", finalizeRequestFile(dir))
+	}
 	env = pinNativeBudgets(env, captureBudgetFlags(o), captureBudgetDefaults(o))
 	// PC sampling is exported only when asked for, and asking for it is what
 	// makes the agent write the record kind this process has just learned to
@@ -1532,18 +1601,19 @@ func captureSwitchPins(o captureOptions) map[string]string {
 func captureKnobSources(o captureOptions) map[string]string {
 	s := flagSources(captureBudgetFlags(o))
 	set := map[string]bool{
-		"CUDAPROF_CAPTURE_RANGE":   o.CaptureRange != "",
-		"CUDAPROF_FINALIZE":        o.Finalize != "",
-		"CUDAPROF_GRAPH_TRACE":     o.GraphTrace != "",
-		"CUDAPROF_PCSAMPLING":      o.PCSampling,
-		"CUDAPROF_HOST_SAMPLE":     o.hostSampleSet,
-		"CUDAPROF_CRASH_TRACE":     o.CrashTrace > 0,
-		"CUDAPROF_GEMMS":           o.GEMMs,
-		"CUDAPROF_HW_TRACE":        o.hwTraceSet,
-		"CUDAPROF_DEPENDENCIES":    o.Dependencies,
-		"CUDAPROF_GRAPH_LIFECYCLE": o.GraphLifecycle,
-		"CUDAPROF_API_ACTIVITY":    o.apiActivitySet,
-		"CUDAPROF_API_RECORDS":     o.APIRecords != "",
+		"CUDAPROF_CAPTURE_RANGE":    o.CaptureRange != "",
+		"CUDAPROF_FINALIZE":         o.Finalize != "",
+		"CUDAPROF_FINALIZE_REQUEST": o.FinalizeRequest != "",
+		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",
+		"CUDAPROF_PCSAMPLING":       o.PCSampling,
+		"CUDAPROF_HOST_SAMPLE":      o.hostSampleSet,
+		"CUDAPROF_CRASH_TRACE":      o.CrashTrace > 0,
+		"CUDAPROF_GEMMS":            o.GEMMs,
+		"CUDAPROF_HW_TRACE":         o.hwTraceSet,
+		"CUDAPROF_DEPENDENCIES":     o.Dependencies,
+		"CUDAPROF_GRAPH_LIFECYCLE":  o.GraphLifecycle,
+		"CUDAPROF_API_ACTIVITY":     o.apiActivitySet,
+		"CUDAPROF_API_RECORDS":      o.APIRecords != "",
 	}
 	for k, ok := range set {
 		if ok {
@@ -1649,6 +1719,13 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	if o.DrainTimeout <= 0 {
 		o.DrainTimeout = 2 * time.Second
+	}
+	selection, err := parseProcessSelection(o.Processes)
+	if err != nil {
+		return captureResult{}, err
+	}
+	if err := prepareFinalizeRequest(o.FinalizeRequest); err != nil {
+		return captureResult{}, err
 	}
 	session, dir, err := newCaptureSession()
 	if err != nil {
@@ -1770,7 +1847,12 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	// stdin readers and output writers must return: WaitDelay cannot interrupt
 	// an arbitrary blocked Read or Write.
 	cmd.WaitDelay = o.DrainTimeout
+	// The watch is running before the target exists: SIGUSR1 is the finalize
+	// request, and one sent before the handler is installed would end the
+	// controller instead.
+	watch := startSessionWatch(dir, o, selection, log)
 	if err := cmd.Start(); err != nil {
+		watch.stop()
 		if clocks != nil {
 			clocks.finish()
 		}
@@ -1809,6 +1891,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		if isolationObserver != nil {
 			isolationObserver.finish(&result)
 		}
+		watch.stop()
 		return result, errors.Join(context.Cause(runctx), ownershipErr)
 	}
 	if end, ok := monotonicNanos(); ok && captureClockKnown {
@@ -1833,7 +1916,8 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		}
 	}
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
-	observe := observeOptions{injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer}
+	selection.commands, result.FinalizeRequest = watch.stop()
+	observe := observeOptions{injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection}
 	if goExit {
 		observe.goTarget = result.Target.Executable
 	}
@@ -1869,6 +1953,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	if waitErr == nil {
 		result.TargetExitCode = 0
+		result = stampTargetEnd(result, log)
 		if result.Cancelled {
 			return result, context.Cause(runctx)
 		}
@@ -1884,7 +1969,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 				result.TargetExitCode = status.ExitStatus()
 			}
 		}
-		result = markTargetFailed(result)
+		result = stampTargetEnd(markTargetFailed(result), log)
 		if result.Cancelled {
 			return result, context.Cause(runctx)
 		}

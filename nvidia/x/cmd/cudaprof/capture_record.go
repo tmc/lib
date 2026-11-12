@@ -52,6 +52,22 @@ func runCaptureCommand(args []string) error {
 		return err
 	}
 	configureCaptureIKET(&opts, iketSpec, iketFromFlag)
+	if opts.SummaryFile != "" {
+		return runSummarizedCapture(opts, iketSpec, iketFromFlag)
+	}
+	_, err = captureCommand(opts, iketSpec, iketFromFlag, os.Stdout, os.Stderr)
+	return err
+}
+
+// captureCommand runs one parsed capture. The controller's own output goes
+// to stdout and stderr, which are the process's unless --summary-file
+// redirected them; the target's output is never routed through either. The
+// status is returned once the target has run, whatever the capture then
+// exits with.
+func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, stdout, stderr io.Writer) (published *captureStatus, err error) {
+	if opts.Log == nil {
+		opts.Log = stderr
+	}
 	// An output that holds no activity records does not block its own retry.
 	// The removal happens before the target runs, not at publication time:
 	// writeCaptureStatus publishes with os.Link precisely so a concurrent
@@ -60,13 +76,13 @@ func runCaptureCommand(args []string) error {
 	// would cost a whole workload under GPU lock to learn what a stat call
 	// says now.
 	if opts.ReplaceEmptyOutput {
-		fmt.Fprintf(os.Stderr, "cudaprof: replacing %s, which holds no activity records\n", opts.Output)
+		fmt.Fprintf(stderr, "cudaprof: replacing %s, which holds no activity records\n", opts.Output)
 		if err := os.Remove(opts.Output); err != nil {
-			return fmt.Errorf("replace empty capture output: %w", err)
+			return published, fmt.Errorf("replace empty capture output: %w", err)
 		}
 	}
 	if opts.Inject == "" && !opts.NoInject {
-		fmt.Fprintln(os.Stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
+		fmt.Fprintln(stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
 	}
 	digestPath := outputDigestPath(opts)
 	digestBefore := statOutputDigest(digestPath)
@@ -97,53 +113,54 @@ func runCaptureCommand(args []string) error {
 				result.CapturePlanError = err.Error()
 				result.CaptureSuccess = false
 				result.CaptureError = "capture plan output failed: " + err.Error()
-				if statusErr := json.NewEncoder(os.Stdout).Encode(compactCaptureStatus(result)); statusErr != nil {
-					return fmt.Errorf("write capture diagnostic: %w", statusErr)
+				if statusErr := json.NewEncoder(stdout).Encode(compactCaptureStatus(result)); statusErr != nil {
+					return published, fmt.Errorf("write capture diagnostic: %w", statusErr)
 				}
 			}
-			return fmt.Errorf("write capture: %w", err)
+			return published, fmt.Errorf("write capture: %w", err)
 		}
 		result.OmittedFiles = omitted
 	}
 	status := compactCaptureStatus(result)
-	if opts.JSON || !isTerminal(os.Stdout) {
-		if err := json.NewEncoder(os.Stdout).Encode(status); err != nil {
-			return fmt.Errorf("write capture status: %w", err)
+	published = &status
+	if opts.JSON || stdout != io.Writer(os.Stdout) || !isTerminal(os.Stdout) {
+		if err := json.NewEncoder(stdout).Encode(status); err != nil {
+			return published, fmt.Errorf("write capture status: %w", err)
 		}
 	} else {
-		printIsolation(os.Stdout, *result.Isolation)
+		printIsolation(stdout, *result.Isolation)
 		if result.CaptureSuccess {
-			fmt.Fprint(os.Stdout, captureHeadline(result))
+			fmt.Fprint(stdout, captureHeadline(result))
 			if opts.Output != "" {
 				if fi, err := os.Stat(opts.Output); err == nil {
-					fmt.Fprintf(os.Stdout, "wrote %s (%s)\n", opts.Output, formatByteSize(fi.Size()))
+					fmt.Fprintf(stdout, "wrote %s (%s)\n", opts.Output, formatByteSize(fi.Size()))
 				} else {
-					fmt.Fprintf(os.Stdout, "wrote %s\n", opts.Output)
+					fmt.Fprintf(stdout, "wrote %s\n", opts.Output)
 				}
 			}
 		} else {
-			fmt.Fprintf(os.Stdout, "capture incomplete: %s (outcome: %s)\n", result.CaptureError, result.Outcome)
+			fmt.Fprintf(stdout, "capture incomplete: %s (outcome: %s)\n", result.CaptureError, result.Outcome)
 		}
 	}
 	if opts.RequireIsolation {
 		if err := isolation.Require(*result.Isolation, true); err != nil {
-			return &exitCodeError{Code: 2, Err: err}
+			return published, &exitCodeError{Code: 2, Err: err}
 		}
 	}
 	if runErr != nil {
-		return runErr
+		return published, runErr
 	}
-	if err := checkCaptureCompletion(os.Stderr, result, opts); err != nil {
-		return err
+	if err := checkCaptureCompletion(stderr, result, opts); err != nil {
+		return published, err
 	}
 	if opts.Iterations != nil {
 		cap, err := readCapturePathLimits(opts.Output, cudacapture.Limits{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes})
 		if err != nil {
-			return fmt.Errorf("iteration gate: read capture: %w", err)
+			return published, fmt.Errorf("iteration gate: read capture: %w", err)
 		}
-		return captureIterationGate(os.Stderr, cap, *opts.Iterations)
+		return published, captureIterationGate(stderr, cap, *opts.Iterations)
 	}
-	return nil
+	return published, nil
 }
 
 func checkCaptureCompletion(stderr io.Writer, result captureResult, opts captureOptions) error {
@@ -152,7 +169,7 @@ func checkCaptureCompletion(stderr io.Writer, result captureResult, opts capture
 		fmt.Fprintf(stderr, "cudaprof: %v\n", partial)
 		partial = nil
 	}
-	if !isCleanSIGTERMFinalize(result) {
+	if !targetEndAccepted(result) {
 		if result.TargetSignal != "" {
 			return &exitCodeError{Code: 128, Err: errors.New(targetFailureMessage(result))}
 		}
@@ -1276,6 +1293,21 @@ Options:
                                 if they outlive the target. Independent of --capture-range,
                                 which decides what is collected rather than when it is
                                 published; sets CUDAPROF_FINALIZE
+  --finalize-request <path>     let the controller finalize the capture while the target
+                                runs: when <path> appears, or the controller receives
+                                SIGUSR1, every process of the capture flushes CUPTI and
+                                closes its journal (finalize trigger "controller") and
+                                keeps running. The controller waits, up to
+                                --drain-timeout, for each running process to
+                                acknowledge and writes its receipt to <path>.done.
+                                For a framework that ends its workers with SIGKILL:
+                                run cudaprof finalize <path>, which waits for the
+                                receipt, before the framework shuts down. A kill after
+                                the receipt loses nothing; a kill before it leaves
+                                that process killed-with-records and the run partial.
+                                Collection ends at the request. Needs an agent whose
+                                capability reports finalize_request; sets
+                                CUDAPROF_FINALIZE_REQUEST
   --graph-trace <mode>          how CUDA graph replays are traced: %[9]s (default), one
                                 kernel record per graph node carrying its graph and node
                                 ids, or %[10]s, one envelope per replay and no records for
@@ -1373,6 +1405,29 @@ Options:
                                 dispositions stay in worker_generations, and a child that never
                                 finalized still costs the run its completeness. The capture
                                 publishes the choice as children_followed
+  --processes <selection>       which child process generations are part of the capture:
+                                all (default), target (the target's own generation
+                                only), or cmd:REGEXP (the target, and each child whose
+                                command line matches). An unselected generation is still
+                                read and listed, in worker_generations and
+                                process_completeness, and its journal stays attached;
+                                its records are in no total, cudaprof compare, gaps and
+                                iterations skip its journal, and how it ended costs the
+                                run nothing. The command line is read by the controller
+                                while the process runs, so a child gone within a poll
+                                (20ms) of starting matches no pattern. Every status
+                                classifies each generation as finalized,
+                                killed-after-finalize, killed-with-records, empty or
+                                failed; cudaprof processes prints them. A process that
+                                ran no CUDA is empty and never makes a run partial.
+                                --inject-mode=cuda-injection is the other narrowing: the
+                                agent then loads only in a process that initializes CUDA
+  --summary-file <path>         write the controller's own output -- status, warnings,
+                                the reason for a nonzero exit -- to <path> as one JSON
+                                document (schema cudaprof.capture-summary, version 1)
+                                when the capture ends, and write none of it to stdout
+                                or stderr, which then carry only the target's output
+                                and the one line a failing capture exits on
   --exclude <kernel>            drop kernels whose name contains this substring from the
                                 projection (repeatable). The agent has already run, so this
                                 removes nothing from the capture: the totals above stay journal

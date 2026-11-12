@@ -188,6 +188,9 @@ type observeOptions struct {
 	// captureOutcomeGoExit, naming the flag that would have published it.
 	goTarget *executableIdentity
 	producer *producerIdentity
+	// selection is the --processes choice of which child generations are
+	// part of the capture. The zero value selects them all.
+	selection processSelection
 }
 
 func (o observeOptions) producerIdentity() producerIdentity {
@@ -202,6 +205,7 @@ func (o observeOptions) producerIdentity() producerIdentity {
 // session that retained no activity records is never successful.
 func observeCaptureSession(result captureResult, dir, session string, opts observeOptions) captureResult {
 	result.ChildrenFollowed = !opts.targetOnly
+	result.processSelection = opts.selection.spec
 	return refuseEmpty(withRunCompleteness(observeSession(result, dir, session, opts)))
 }
 
@@ -212,6 +216,9 @@ func withRunCompleteness(result captureResult) captureResult {
 	result.UnqualifiedGenerations = unqualifiedGenerations(result.WorkerGenerations)
 	result.UnfinalizedChildPIDs = unfinalizedChildPIDs(result.TargetPID, result.WorkerGenerations)
 	result.RunCompleteness = runCompletenessOf(result.TransportReady, result.CollectorFinalized, result.UnqualifiedGenerations, result.DroppedRecords, result.ActivityRecords)
+	if len(result.WorkerGenerations) > 0 || result.targetGeneration.Process != 0 {
+		result.ProcessCompleteness = buildProcessCompleteness(result)
+	}
 	if len(result.Capability) > 0 || len(result.Activities) > 0 || len(result.APIRecords) > 0 {
 		result.GraphReplayAttribution = summarizeGraphReplayAttribution(result.Capability, result.Activities, result.APIRecords)
 	}
@@ -279,7 +286,7 @@ func unfinalizedChildPIDs(targetPID int, workers []captureWorker) []uint64 {
 	seen := make(map[uint64]bool)
 	var pids []uint64
 	for _, w := range workers {
-		if w.Process == 0 || (targetPID > 0 && w.Process == uint64(targetPID)) {
+		if w.Process == 0 || w.Unselected || (targetPID > 0 && w.Process == uint64(targetPID)) {
 			continue
 		}
 		if w.Finalized || w.Disposition == "finalized" || w.Disposition == captureWorkerNoCUDA || w.Disposition == "injection-failed" {
@@ -325,6 +332,11 @@ func runCompletenessOf(transportReady, collectorFinalized bool, unqualified, dro
 func unqualifiedGenerations(workers []captureWorker) uint64 {
 	var n uint64
 	for _, w := range workers {
+		if w.Unselected {
+			// --processes left this generation out of the capture: it is
+			// listed, and it neither contributes nor costs anything.
+			continue
+		}
 		if w.Disposition == captureWorkerNoCUDA && w.Failure == "" {
 			// A generation that ran no CUDA had nothing to finalize and lost
 			// nothing by not doing so. Counting it would turn every capture of
@@ -422,10 +434,17 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		f := &files[i]
 		if f.h.Process != uint64(result.TargetPID) {
 			worker := captureWorker{Process: f.h.Process, Generation: f.h.Generation, Disposition: "incomplete"}
+			worker.Command = opts.selection.command(f.h.Process, f.h.Generation)
+			worker.Unselected = !opts.selection.selects(false, worker.Command)
+			// An unselected generation is read and listed like any other,
+			// and that is all: none of its records are admitted, recovered
+			// or not.
+			follow, recoverWorkers := !opts.targetOnly && !worker.Unselected, recoverWorkers && !worker.Unselected
 			if f.h.InjectionFailure != "" {
 				worker.Failure, worker.Disposition = f.h.InjectionFailure, "injection-failed"
 			} else {
 				records, state, metrics, activities, apis, _, err := observeJournal(filepath.Join(f.path, "capture.journal"), session, int(f.h.Process), opts.maxJournalRecords)
+				worker.noteJournal(state, records, err)
 				if err != nil && errors.Is(err, errJournalNotFinalized) && state.ranNoCUDA(records) && state.generation == f.h.Generation {
 					result.noteJournal(state, err)
 					worker.Records = state.records
@@ -441,7 +460,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						continue
 					}
 					worker.Records, worker.ActivityRecords, worker.Finalized = state.records, records.Records, state.finalized
-					if !opts.targetOnly && (state.finalized || err != nil) {
+					if follow && (state.finalized || err != nil) {
 						for i := range activities {
 							activities[i].Process = f.h.Process
 						}
@@ -499,7 +518,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 						worker.Failure, worker.Disposition = state.failure, state.failure
 					case state.finalized:
 						worker.Disposition = "finalized"
-						if injectedWorker == nil {
+						if injectedWorker == nil && !worker.Unselected {
 							st := state
 							injectedWorker, injectedWorkerTransport = &st, f.h.TransportReady
 						}
@@ -538,7 +557,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 		if err != nil && errors.Is(err, errJournalNotFinalized) && state.ranNoCUDA(records) && state.generation == f.h.Generation {
 			targetNoCUDA = true
 			targetObservedState, targetObservedTransport = state, f.h.TransportReady
-			workers = append(workers, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, Disposition: captureWorkerNoCUDA})
+			workers = append(workers, targetWorker(opts, state, records, err, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, Disposition: captureWorkerNoCUDA}))
 			continue
 		}
 		admitPartial := err != nil && recoverableTargetGeneration(opts, err, state, records)
@@ -557,7 +576,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 					failMsg += ": " + state.failureError
 				}
 			}
-			workers = append(workers, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Failure: failMsg, Disposition: "invalid"})
+			workers = append(workers, targetWorker(opts, state, records, err, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, ActivityRecords: records.Records, Failure: failMsg, Disposition: "invalid"}))
 			continue
 		}
 		if selected != nil {
@@ -576,7 +595,11 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 			result.RecoveredGenerations++
 			result.RecoveredActivityRecords += records.Records
 			result.RecoveredDroppedRecords += records.Dropped
-			workers = append(workers, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, ActivityRecords: records.Records, Failure: err.Error(), Disposition: captureWorkerUnfinalizedPartial})
+			workers = append(workers, targetWorker(opts, state, records, err, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, ActivityRecords: records.Records, Failure: err.Error(), Disposition: captureWorkerUnfinalizedPartial}))
+		} else {
+			// The qualified target generation is not a worker and is not
+			// listed among them; process completeness reports it from here.
+			result.targetGeneration = targetWorker(opts, state, records, nil, captureWorker{Process: f.h.Process, Generation: f.h.Generation, Records: state.records, ActivityRecords: records.Records, Finalized: state.finalized, Failure: state.failure, Disposition: "finalized"})
 		}
 		workers = append(workers, innerWorkers...)
 		selected, selectedState, selectedMetrics, selectedRecords = f, state, metrics, records
@@ -947,6 +970,9 @@ const captureWorkerNoCUDA = "no-cuda"
 // which is what turns the run partial rather than failed.
 func followedCollectorsPublished(workers []captureWorker) bool {
 	for _, w := range workers {
+		if w.Unselected {
+			continue
+		}
 		if w.Disposition != captureWorkerNoCUDA && w.Disposition != "finalized" {
 			return false
 		}
@@ -1259,6 +1285,11 @@ type captureModule struct {
 // finalize this producer as written.
 var errJournalNotFinalized = errors.New("capture journal missing finalized record")
 
+// errJournalTruncated reports a journal whose final frame is incomplete. A
+// process killed inside a write leaves one, so the generation that wrote it
+// is reported as killed with records rather than as a broken producer.
+var errJournalTruncated = errors.New("capture journal is truncated or incomplete")
+
 // unfinalizedHint names the cause of an unfinalized journal when the evidence
 // points at one, and says nothing when it does not.
 //
@@ -1327,7 +1358,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 		return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, fmt.Errorf("capture journal has %d missing sequence record(s)", recovered.Stats.Gaps)
 	}
 	if !recovered.Complete {
-		return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("capture journal is truncated or incomplete")
+		return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errJournalTruncated
 	}
 	activities := make([]captureActivity, 0)
 	apis := make([]captureAPI, 0)

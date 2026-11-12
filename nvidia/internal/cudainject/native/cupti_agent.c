@@ -1230,6 +1230,61 @@ static void stop_flush_worker(void) {
 	flush_started = 0;
 }
 
+/* Finalize on request. The exit, SIGTERM and profiler-stop routes all need
+   something of the target: a libc exit path, a signal it lets through, a call
+   it makes. A serving framework that ends its workers with SIGKILL gives none
+   of them, and nothing a process can install survives that signal. So the
+   capture is finalized before the kill, by whoever owns the capture:
+   CUDAPROF_FINALIZE_REQUEST names a file, and this thread finalizes the
+   journal when the file appears. The controller creates it; every process of
+   the capture watches the same path, so one request finalizes them all.
+
+   A file rather than a signal because the signals are the target's: SIGUSR1
+   and SIGUSR2 are taken in any process running a Python or JVM runtime, and a
+   signal reaches one process where the request is for every one. The poll is
+   an access(2) every FINALIZE_REQUEST_POLL_NANOS on a thread that touches
+   nothing else, and the thread does not exist unless the variable is set.
+
+   The process keeps running after it: finalizing closes collection, not the
+   target, exactly as a finalize on cudaProfilerStop does. What the target does
+   afterwards is not in the capture, and a SIGKILL after it costs nothing. */
+#define FINALIZE_REQUEST_POLL_NANOS 20000000L
+static char finalize_request_path[PATH_MAX];
+static int finalize_request_armed;
+static pthread_t finalize_requester;
+
+static void *finalize_request_worker(void *arg) {
+	(void)arg;
+	for (;;) {
+		struct timespec ts = {0, FINALIZE_REQUEST_POLL_NANOS};
+		nanosleep(&ts, NULL);
+		/* Another route got there first, or this is a forked child, which
+		   stores both flags and has no such thread anyway. */
+		if (atomic_load(&finalize_started)) return NULL;
+		/* See flush_worker: no record may precede bootstrap and capability. */
+		if (!atomic_load(&journal_ready)) continue;
+#ifndef CUDAPROF_TEST_IGNORE_FINALIZE_REQUEST
+		if (access(finalize_request_path, F_OK) != 0) continue;
+#else
+		continue;
+#endif
+		cudaprof_cupti_finalize("controller", 0);
+		return NULL;
+	}
+}
+
+/* Tells the controller this generation's journal is finalized without making
+   it decode the journal to find out: an empty finalize.done beside it, written
+   after the finalized record is on disk. Only a run that armed the request
+   writes one, whichever route finalized it. */
+static void publish_finalize_done(void) {
+	if (!finalize_request_armed || worker_dir[0] == '\0') return;
+	char path[PATH_MAX];
+	if (snprintf(path, sizeof(path), "%s/finalize.done", worker_dir) >= (int)sizeof(path)) return;
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) (void)close(fd);
+}
+
 static const char *cupti_library_path(void) {
 	Dl_info info;
 	/* dladdr takes an object pointer, which ISO C does not let a function
@@ -8077,6 +8132,24 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 	   Default off, because a flush the run does not need costs CUPTI callback
 	   latency on the target's own threads for nothing. The thread starts here,
 	   after every kind that can deliver a record has been enabled. */
+	/* The request watcher, off unless the controller names a file; "0" is
+	   off too, which is how a launcher pins it. Created here so the
+	   capability record below can say whether it exists; it does nothing
+	   until journal_ready. */
+	const char *request_env = getenv("CUDAPROF_FINALIZE_REQUEST");
+	if (request_env != NULL && *request_env != '\0' && strcmp(request_env, "0") != 0) {
+		if (strlen(request_env) < sizeof(finalize_request_path)) {
+			memcpy(finalize_request_path, request_env, strlen(request_env) + 1);
+			if (pthread_create(&finalize_requester, NULL, finalize_request_worker, NULL) == 0) {
+				(void)pthread_detach(finalize_requester);
+				finalize_request_armed = 1;
+			}
+		}
+		if (!finalize_request_armed) {
+			const char *failure = "{\"state\":\"producer_failure\",\"error\":\"finalize request watcher could not be started\"}";
+			(void)write_record(KIND_FAILURE, now_ns(), failure, strlen(failure));
+		}
+	}
 	const char *flush_env = getenv("CUDAPROF_FLUSH_INTERVAL_MS");
 	if (flush_env != NULL) {
 		char *end = NULL;
@@ -8127,7 +8200,7 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 			if (n > 0 && (size_t)n < sizeof(failure)) (void)write_record(KIND_FAILURE, now_ns(), failure, (size_t)n);
 		}
 	}
-	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
+	int capability_len = snprintf(capability, sizeof(capability), "{\"kind\":\"capability\",\"activity\":true,\"api_records\":%s,\"api_record_mode\":\"%s\",\"api_referenced_cbids\":{\"runtime\":%u,\"driver\":%u},\"driver_api\":%s,\"runtime_api\":%s,\"external_correlation\":true,\"nvtx_markers\":%s,\"nvtx_injection\":\"%s\",\"capture_range\":\"%s\",\"compile_cupti\":%d,\"runtime_cupti\":%u,%s\"layout_check\":\"%s\",\"kernel_mode\":\"%s\",\"kernel_layout\":\"%s\",\"memcpy_layout\":\"Memcpy6\",\"memsets\":%s,\"memsets_requested\":%s,\"overheads\":%s,\"graph_traces\":%s,\"graph_trace_mode\":\"%s\",\"graph_lifecycle\":\"%s\",\"graph_lifecycle_coverage\":\"driver_partial\",\"graph_runtime_replay\":%s,\"synchronization\":%s,\"clocks_unified\":%s,\"cupti_clock\":\"%s\",\"device_active_note\":true,\"sigterm_finalize\":%s,\"finalize\":\"%s\",\"finalize_request\":%s,\"flush_interval_ms\":%ld,\"window_ms\":%ld,\"launch_slot_capacity\":%u,\"atfork_guard\":%s,\"buffer_bytes\":%u,\"buffer_count\":%d,\"drain_batch\":%d,\"queue_capacity\":%d,\"admit_wait_nanos\":%ld,\"host_sample\":\"%s\",\"host_sample_hz\":%d,\"host_sample_root\":\"%s\",\"host_sample_root_override\":%s,\"clock_ticks_per_second\":%ld,\"modules\":\"%s\",\"pc_sampling\":\"%s\",\"pc_sampling_period\":%u,\"crash_trace\":\"%s\",\"crash_trace_depth\":%u,\"gemms\":\"%s\",\"hw_trace_requested\":%s,\"library\":\"%s\"}", api_requested ? "true" : "false", api_record_mode_name(), api_referenced_count[API_RUNTIME], api_referenced_count[API_DRIVER], (api_requested && driver_enabled) ? "true" : "false", (api_requested && runtime_enabled) ? "true" : "false", marker_enabled ? "true" : "false", nvtx_injection_state(), range_gated == RANGE_GATED ? "cudaProfilerApi" : range_gated == RANGE_UNAVAILABLE ? "requested_unavailable" : "none", CUPTI_API_VERSION, runtime_version, agent_revision_field, layout_check, kernel_mode, CUDAPROF_KERNEL_LAYOUT, memset_enabled ? "true" : "false", memset_requested ? "true" : "false", overhead_enabled ? "true" : "false", graph_trace_enabled ? "true" : "false", graph_trace_mode, graph_lifecycle_enabled ? "collected" : graph_lifecycle_requested ? "requested_unavailable" : "off", graph_runtime_replay_enabled == 3 ? "true" : "false", sync_enabled ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "true" : "false", clock_state == AGENT_CLOCK_UNIFIED ? "monotonic" : clock_state == AGENT_CLOCK_REFUSED ? "platform_default_callback_refused" : "platform_default_callback_unsupported", sigterm_installed ? "true" : "false", finalize_mode == FINALIZE_PROFILER_STOP ? "profiler-stop" : finalize_mode == FINALIZE_EXIT_GROUP ? "exit-group" : finalize_mode == FINALIZE_UNAVAILABLE ? "requested_unavailable" : "exit", finalize_request_armed ? "true" : "false", flush_interval_ms, window_ms, (unsigned)LAUNCH_SLOTS, atfork_guard ? "true" : "false", (unsigned)BUFFER_BYTES, buffer_count, DRAIN_BATCH, PENDING_RECORDS, (long)ADMIT_WAIT_NANOS, host_sample_disposition, host_sample_hz, host_sample_root, host_sample_root_override ? "true" : "false", host_sample_clk_tck, modules_enabled ? "collected" : modules_requested ? "requested_unavailable" : "off", pcsampling_requested ? "requested" : pcsampling_requested_at_start ? "requested_unavailable" : "off", pcsampling_period, crash_depth > 0 ? "armed" : crash_requested > 0 ? "requested_unavailable" : "off", crash_depth, gemms_requested ? "requested" : gemms_requested_at_start ? "requested_unavailable" : "off", hw_trace_requested ? "true" : "false", cupti_library_path());
 	(void)write_record(KIND_BOOTSTRAP, now_ns(), bootstrap, strlen(bootstrap));
 	capability_len = append_memory_capability(capability, sizeof(capability), capability_len);
 	capability_len = append_dependency_capability(capability, sizeof(capability), capability_len);
@@ -8294,6 +8367,7 @@ static void cudaprof_cupti_finalize(const char *trigger, int in_range_callback) 
 	if (!output_is_socket && fsync(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	if (close(journal_fd) != 0) atomic_store(&producer_failed, 1);
 	journal_fd = -1;
+	publish_finalize_done();
 	atomic_store(&finalize_done, 1);
 }
 

@@ -32,8 +32,8 @@ import (
 // when one was given and Default otherwise, so an inherited value never
 // reaches the agent. These are the switches every launcher already decides:
 // API_CALLBACKS, ARGS, DIAG_TIMING, MODULES (capture's own default is 1),
-// MEMSETS, UNIFIED_MEMORY and MEMORY_POLICY. The last three have no flag in
-// record or stream, which export 0.
+// FINALIZE_REQUEST, MEMSETS, UNIFIED_MEMORY and MEMORY_POLICY. The last four
+// have no flag in record or stream, which export 0.
 //
 // For a switch with policy "refuse", a launcher's flag for it decides where
 // the launcher has one; otherwise an inherited value is refused unless it
@@ -166,6 +166,9 @@ var nativeKnobs = []nativeKnob{
 	{Name: "CUDAPROF_DIAG_TIMING", Kind: "switch", Policy: "pin", Default: "0", Capability: "diag_timing", Off: "off", on: onUnless("CUDAPROF_DIAG_TIMING", "", "0", "off")},
 	// Only profiler-stop and exit-group change the finalizer.
 	{Name: "CUDAPROF_FINALIZE", Kind: "switch", Policy: "refuse", Default: "exit", Capability: "finalize", Off: "exit", on: onIf("CUDAPROF_FINALIZE", "profiler-stop", "exit-group")},
+	// The path of the file whose appearance finalizes the journal; 0 and
+	// empty are off. capture exports the path under --finalize-request.
+	{Name: "CUDAPROF_FINALIZE_REQUEST", Kind: "switch", Policy: "pin", Default: "0", Capability: "finalize_request", on: onUnless("CUDAPROF_FINALIZE_REQUEST", "", "0")},
 	{Name: "CUDAPROF_GEMMS", Kind: "switch", Policy: "refuse", Default: "0", Capability: "gemms", Off: "off", on: onUnless("CUDAPROF_GEMMS", "0", "off")},
 	{Name: "CUDAPROF_GRAPH_LIFECYCLE", Kind: "switch", Policy: "refuse", Default: "0", Capability: "graph_lifecycle", Off: "off", on: onIf("CUDAPROF_GRAPH_LIFECYCLE", "1")},
 	// Only graph selects the replay envelope.

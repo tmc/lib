@@ -449,6 +449,7 @@ type capabilityRecord struct {
 	ClockTicks         int64             `json:"clock_ticks_per_second"`
 	CaptureRange       string            `json:"capture_range"`
 	Finalize           string            `json:"finalize"`
+	FinalizeRequest    bool              `json:"finalize_request"`
 	FlushIntervalMS    int               `json:"flush_interval_ms"`
 	DrainBatch         int               `json:"drain_batch"`
 	QueueCapacity      int               `json:"queue_capacity"`

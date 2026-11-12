@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 0,
+  "killed_after_finalize": 1,
+  "killed_with_records": 0,
+  "empty": 1,
+  "failed": 0,
+  "unselected": 0,
+  "complete": true,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "killed-after-finalize",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "profiler-stop",
+      "records": 6,
+      "activity_records": 2,
+      "device_active": true,
+      "end": "signal SIGKILL"
+    },
+    {
+      "process": 44,
+      "generation": 144,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    }
+  ]
+}

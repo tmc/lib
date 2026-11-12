@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 1,
+  "killed_after_finalize": 0,
+  "killed_with_records": 0,
+  "empty": 3,
+  "failed": 0,
+  "unselected": 0,
+  "complete": true,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "finalized",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "exit",
+      "records": 5,
+      "activity_records": 1,
+      "device_active": true,
+      "end": "exit 0"
+    },
+    {
+      "process": 44,
+      "generation": 144,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    },
+    {
+      "process": 46,
+      "generation": 146,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    },
+    {
+      "process": 47,
+      "generation": 147,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    }
+  ]
+}

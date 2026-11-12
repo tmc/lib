@@ -28,14 +28,44 @@ func isCleanSIGTERMFinalize(status captureResult) bool {
 	return signalName(status.TargetSignal) == "SIGTERM"
 }
 
+// finalizedBeforeEnd reports a target whose end is outside its capture: every
+// generation the capture rests on was finalized, nothing was dropped, and the
+// finalized records were on disk before the target ended.
+//
+// Two ends are known to come after the finalize rather than cause it. SIGKILL
+// cannot be caught, so no route in the agent runs on it and a finalized record
+// beside it was written first. And a finalize the controller issued itself and
+// saw every running generation acknowledge (see finalizeReceipt) closed the
+// capture at a point the controller chose, so the target's exit status after
+// that point describes its shutdown, not the run that was measured.
+//
+// Any other signal or nonzero exit may be what reached the finalizer -- a
+// crash under --finalize=exit-group finalizes on its way out -- and such a
+// capture covers the run only until the target stopped.
+func finalizedBeforeEnd(status captureResult) bool {
+	if !status.CollectorFinalized || status.UnqualifiedGenerations > 0 || len(status.UnfinalizedChildPIDs) > 0 || status.DroppedRecords > 0 || status.ActivityRecords == 0 {
+		return false
+	}
+	if signalName(status.TargetSignal) == "SIGKILL" {
+		return true
+	}
+	return status.FinalizeRequest != nil && status.FinalizeRequest.Complete
+}
+
+// targetEndAccepted reports whether the way the target ended leaves the
+// capture whole.
+func targetEndAccepted(status captureResult) bool {
+	if status.TargetSignal == "" && status.TargetExitCode == 0 {
+		return true
+	}
+	return isCleanSIGTERMFinalize(status) || finalizedBeforeEnd(status)
+}
+
 func markTargetFailed(result captureResult) captureResult {
 	if !result.CaptureSuccess || result.Cancelled {
 		return result
 	}
-	if result.TargetSignal == "" && result.TargetExitCode == 0 {
-		return result
-	}
-	if isCleanSIGTERMFinalize(result) {
+	if targetEndAccepted(result) {
 		return result
 	}
 	result.Outcome, result.CaptureSuccess = captureOutcomeTargetFailed, false
@@ -85,11 +115,54 @@ func targetFailureMessage(result captureResult) string {
 // target's own status rather than the outcome, so it also refuses captures
 // written before captureOutcomeTargetFailed existed.
 func targetFailure(status *captureResult) error {
-	if status.TargetSignal == "" && status.TargetExitCode == 0 {
+	if targetEndAccepted(*status) {
 		return nil
 	}
-	if isCleanSIGTERMFinalize(*status) {
-		return nil
+	msg := targetFailureMessage(*status)
+	reason := unqualifiedReason(*status)
+	switch {
+	case reason != "":
+		msg += ": " + reason + killRemedy(*status)
+	case !status.CollectorFinalized:
+		msg += " before its capture was finalized" + killRemedy(*status)
+	default:
+		msg += ": its records cover the run only until it stopped"
 	}
-	return errors.New(targetFailureMessage(*status) + ": its records cover the run only until it stopped")
+	return errors.New(msg)
+}
+
+// unqualifiedReason names the generations that cost a run its completeness,
+// or returns "" when the capture names none.
+func unqualifiedReason(status captureResult) string {
+	switch p := status.ProcessCompleteness; {
+	case p != nil && p.Reason != "":
+		return p.Reason
+	case len(status.UnfinalizedChildPIDs) > 0:
+		return fmt.Sprintf("child process(es) %s never finalized", formatUint64List(status.UnfinalizedChildPIDs))
+	case status.UnqualifiedGenerations > 0:
+		return fmt.Sprintf("%d process generation(s) did not qualify (see worker_generations)", status.UnqualifiedGenerations)
+	}
+	return ""
+}
+
+// killRemedy says what a process killed before it finalized cost and the two
+// ways not to pay it. It is "" for a capture that classified its generations
+// and found none killed with records.
+func killRemedy(status captureResult) string {
+	if p := status.ProcessCompleteness; p != nil && p.KilledWithRecords == 0 {
+		return ""
+	}
+	return "; a process killed before it finalizes loses what CUPTI still held -- capture with --finalize-request and finalize before the kill, or leave the process out with --processes (see cudaprof processes and cudaprof help capture)"
+}
+
+// incompleteRun is the refusal of a capture whose run is not complete. It
+// names what cost the run its completeness, where the capture says, and for
+// a process killed before it finalized, the two things that would have
+// avoided it.
+func incompleteRun(status captureResult, completeness string) error {
+	msg := fmt.Sprintf("run_completeness is %q, not %q: records the window would hold may be missing", completeness, runComplete)
+	if reason := unqualifiedReason(status); reason != "" {
+		msg += ": " + reason + killRemedy(status)
+	}
+	return errors.New(msg)
 }

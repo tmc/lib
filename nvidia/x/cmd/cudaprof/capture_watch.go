@@ -1,0 +1,315 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The controller-owned finalize.
+//
+// Every other finalization route asks something of the target: a libc exit
+// path, a SIGTERM it lets through, a cudaProfilerStop it calls. A framework
+// that ends its workers with SIGKILL offers none, and SIGKILL reaches no
+// handler, so a capture of it is finalized before the kill or not at all.
+// --finalize-request=PATH makes that the controller's job:
+//
+//  1. PATH appears, or the controller receives SIGUSR1.
+//  2. The controller creates finalize.request in the transport directory.
+//     Every agent of the capture watches that file (CUDAPROF_FINALIZE_REQUEST)
+//     and finalizes its journal when it sees it. The processes keep running.
+//  3. Each agent writes finalize.done beside its journal. The controller
+//     waits, up to the drain timeout, until every generation still running
+//     has one, and writes its receipt to PATH.done.
+//
+// A caller touches PATH (or runs cudaprof finalize PATH, which also waits),
+// reads PATH.done, and only then lets the framework shut down. A kill after
+// that costs nothing: the journals are closed.
+//
+// The request is final. Collection is over in every process that saw it,
+// and a process that starts afterwards finalizes at once and records
+// nothing.
+const finalizeReceiptSchema = 1
+
+// finalizeReceipt is the controller's record of one finalize request. It is
+// written to PATH.done and kept in the capture status as finalize_request.
+type finalizeReceipt struct {
+	Schema int `json:"schema"`
+	// Source is what raised the request: "file" or "signal".
+	Source          string `json:"source"`
+	RequestUnixNano int64  `json:"request_unix_nano"`
+	// WaitNanos is how long the controller waited for the acknowledgements.
+	WaitNanos int64 `json:"wait_nanos"`
+	// Finalized lists the processes whose journals were finalized when the
+	// wait ended, and Pending those still running without one: the request
+	// did not reach them in time, and a kill now loses their records.
+	Finalized []uint64 `json:"finalized"`
+	Pending   []uint64 `json:"pending,omitempty"`
+	// Ended lists processes that were already gone without finalizing when
+	// the request was raised. Their journals say what that cost.
+	Ended []uint64 `json:"ended_unfinalized,omitempty"`
+	// Complete reports that no running process was left unfinalized.
+	Complete bool `json:"complete"`
+}
+
+// finalizeRequestFile is the file the agents watch.
+func finalizeRequestFile(dir string) string { return filepath.Join(dir, "finalize.request") }
+
+const sessionWatchInterval = 20 * time.Millisecond
+
+// prepareFinalizeRequest refuses a request path that would fire the moment
+// the target starts, and clears a receipt an earlier capture left there.
+func prepareFinalizeRequest(path string) error {
+	if path == "" {
+		return nil
+	}
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("--finalize-request: %s already exists, so the capture would be finalized as it starts; remove it or name another path", path)
+	}
+	if err := os.Remove(path + ".done"); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("--finalize-request: %w", err)
+	}
+	return nil
+}
+
+// A sessionWatch follows a capture's transport directory while the target
+// runs. It reads the command line of each process that starts writing there,
+// which is what --processes=cmd: matches and what the process report shows,
+// and it relays a finalize request to the agents.
+type sessionWatch struct {
+	dir      string
+	request  string // the caller's path; "" when the finalize is not armed
+	timeout  time.Duration
+	commands bool
+	log      io.Writer
+	sigs     chan os.Signal
+	stopc    chan struct{}
+	done     chan struct{}
+
+	mu       sync.Mutex
+	seen     map[string]bool
+	command  map[[2]uint64]string
+	receipt  *finalizeReceipt
+	asked    time.Time
+	finished bool
+}
+
+// startSessionWatch starts the watch a capture needs, or returns nil when
+// it needs none. A nil watch stops to nothing.
+func startSessionWatch(dir string, o captureOptions, selection processSelection, log io.Writer) *sessionWatch {
+	commands := selection.needsCommands() || (o.Inject != "" && commandsAreCheap)
+	if o.FinalizeRequest == "" && !commands {
+		return nil
+	}
+	w := &sessionWatch{
+		dir: dir, request: o.FinalizeRequest, timeout: o.DrainTimeout, commands: commands, log: log,
+		stopc: make(chan struct{}), done: make(chan struct{}),
+		seen: make(map[string]bool), command: make(map[[2]uint64]string),
+	}
+	if w.timeout <= 0 {
+		w.timeout = 2 * time.Second
+	}
+	if w.request != "" {
+		w.sigs = make(chan os.Signal, 1)
+		signal.Notify(w.sigs, syscall.SIGUSR1)
+	}
+	go w.run()
+	return w
+}
+
+func (w *sessionWatch) run() {
+	defer close(w.done)
+	tick := time.NewTicker(sessionWatchInterval)
+	defer tick.Stop()
+	for {
+		w.poll("")
+		select {
+		case <-w.stopc:
+			w.poll("")
+			return
+		case <-w.sigs:
+			w.poll("signal")
+		case <-tick.C:
+		}
+	}
+}
+
+// stop ends the watch and returns the command lines it read and the receipt
+// of the finalize request, nil when none was raised. A request still waiting
+// for acknowledgements is closed as it stands.
+func (w *sessionWatch) stop() (map[[2]uint64]string, *finalizeReceipt) {
+	if w == nil {
+		return nil, nil
+	}
+	close(w.stopc)
+	<-w.done
+	if w.sigs != nil {
+		signal.Stop(w.sigs)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.receipt != nil && !w.finished {
+		w.finish(w.census())
+	}
+	return w.command, w.receipt
+}
+
+// poll is one pass: note new processes, raise a request that has arrived,
+// and close one whose acknowledgements are in.
+func (w *sessionWatch) poll(source string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.commands {
+		w.readCommands()
+	}
+	if w.request == "" || w.finished {
+		return
+	}
+	if w.receipt == nil {
+		if source == "" {
+			if _, err := os.Stat(w.request); err != nil {
+				return
+			}
+			source = "file"
+		}
+		w.asked = time.Now()
+		w.receipt = &finalizeReceipt{Schema: finalizeReceiptSchema, Source: source, RequestUnixNano: w.asked.UnixNano()}
+		if err := os.WriteFile(finalizeRequestFile(w.dir), nil, 0600); err != nil {
+			fmt.Fprintf(w.log, "cudaprof: finalize request: %v\n", err)
+		}
+	}
+	c := w.census()
+	if len(c.pending) == 0 || time.Since(w.asked) >= w.timeout {
+		w.finish(c)
+	}
+}
+
+// generationCensus sorts the capture's generations by what a finalize
+// request found.
+type generationCensus struct {
+	finalized, pending, ended []uint64
+}
+
+// census reads which generations have acknowledged the request. A
+// generation exists once its handshake does: the agent writes that last, so
+// a process still loading is not yet one, and it will meet the request file
+// on its first look.
+func (w *sessionWatch) census() generationCensus {
+	var c generationCensus
+	dirs, _ := filepath.Glob(filepath.Join(w.dir, "process-*", "handshake.json"))
+	for _, h := range dirs {
+		dir := filepath.Dir(h)
+		pid, _, ok := parseProcessDir(filepath.Base(dir))
+		if !ok {
+			continue
+		}
+		switch _, err := os.Stat(filepath.Join(dir, "finalize.done")); {
+		case err == nil:
+			c.finalized = append(c.finalized, pid)
+		case childProcessAlive(int(pid)):
+			c.pending = append(c.pending, pid)
+		default:
+			c.ended = append(c.ended, pid)
+		}
+	}
+	for _, pids := range [][]uint64{c.finalized, c.pending, c.ended} {
+		sort.Slice(pids, func(i, j int) bool { return pids[i] < pids[j] })
+	}
+	return c
+}
+
+// finish closes the request with what the census found and publishes the
+// receipt beside the caller's path.
+func (w *sessionWatch) finish(c generationCensus) {
+	r := w.receipt
+	r.WaitNanos = int64(time.Since(w.asked))
+	r.Finalized, r.Pending, r.Ended = c.finalized, c.pending, c.ended
+	if r.Finalized == nil {
+		r.Finalized = []uint64{}
+	}
+	r.Complete = len(r.Pending) == 0
+	w.finished = true
+	if r.Complete {
+		fmt.Fprintf(w.log, "cudaprof: finalize request (%s): %d process(es) finalized in %s\n", r.Source, len(r.Finalized), time.Duration(r.WaitNanos).Round(time.Millisecond))
+	} else {
+		fmt.Fprintf(w.log, "cudaprof: finalize request (%s): %d process(es) finalized, pid %s still running unfinalized after %s; a kill now loses their records\n", r.Source, len(r.Finalized), formatUint64List(r.Pending), time.Duration(r.WaitNanos).Round(time.Millisecond))
+	}
+	data, err := json.Marshal(r)
+	if err == nil {
+		err = writeFileAtomic(w.request+".done", append(data, '\n'))
+	}
+	if err != nil {
+		fmt.Fprintf(w.log, "cudaprof: finalize receipt: %v\n", err)
+	}
+}
+
+// readCommands reads the command line of each process directory not seen
+// before. The agent makes the directory first thing, so this runs within a
+// poll of the process starting; a process gone by then has no command.
+func (w *sessionWatch) readCommands() {
+	entries, err := os.ReadDir(w.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if w.seen[name] {
+			continue
+		}
+		pid, generation, ok := parseProcessDir(name)
+		if !ok {
+			continue
+		}
+		w.seen[name] = true
+		if cmd := processCommand(int(pid)); cmd != "" {
+			w.command[[2]uint64{pid, generation}] = cmd
+		}
+	}
+}
+
+// parseProcessDir splits an agent's process-PID-GENERATION directory name.
+func parseProcessDir(name string) (pid, generation uint64, ok bool) {
+	rest, found := strings.CutPrefix(name, "process-")
+	if !found {
+		return 0, 0, false
+	}
+	p, g, found := strings.Cut(rest, "-")
+	if !found {
+		return 0, 0, false
+	}
+	pid, err1 := strconv.ParseUint(p, 10, 64)
+	generation, err2 := strconv.ParseUint(g, 10, 64)
+	return pid, generation, err1 == nil && err2 == nil && pid != 0
+}
+
+// writeFileAtomic writes data to path so that a reader polling for the file
+// never sees part of it.
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// stampTargetEnd restates process completeness once the target's wait
+// status is known, and says so when the target died after its capture was
+// already whole.
+func stampTargetEnd(result captureResult, log io.Writer) captureResult {
+	if result.ProcessCompleteness != nil {
+		result.ProcessCompleteness = buildProcessCompleteness(result)
+	}
+	if result.CaptureSuccess && (result.TargetSignal != "" || result.TargetExitCode != 0) && finalizedBeforeEnd(result) {
+		fmt.Fprintf(log, "cudaprof: %s after its capture was finalized; the capture is complete\n", targetFailureMessage(result))
+	}
+	return result
+}

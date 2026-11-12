@@ -64,6 +64,34 @@ type status struct {
 	// activities are absent from the journal entirely, so a timeline built
 	// from what remains has holes no drop count reports.
 	UnqualifiedGenerations uint64 `json:"unqualified_generations"`
+	// ProcessCompleteness is the capture's own account of its process
+	// generations: which ones cost it its completeness, and which ones
+	// capture --processes left out of it.
+	ProcessCompleteness *struct {
+		Reason      string `json:"reason"`
+		Generations []struct {
+			Process    uint64 `json:"process"`
+			Generation uint64 `json:"generation"`
+			Selected   bool   `json:"selected"`
+		} `json:"generations"`
+	} `json:"process_completeness"`
+}
+
+// unselected returns the journal members of the generations the capture
+// left out of itself, keyed by member name without the compression suffix.
+// Their journals stay attached as evidence and are no part of the timeline:
+// the capture's totals and its completeness were taken without them.
+func (s status) unselected() map[string]bool {
+	if s.ProcessCompleteness == nil {
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, g := range s.ProcessCompleteness.Generations {
+		if !g.Selected {
+			out[fmt.Sprintf("worker-process-%d-%d-%s", g.Process, g.Generation, cudacapture.JournalName)] = true
+		}
+	}
+	return out
 }
 
 func readStatus(cap *cudacapture.Capture) (status, bool) {
@@ -101,8 +129,9 @@ func Journals(cap *cudacapture.Capture) (map[string][]byte, error) {
 			strings.Join(omitted, ", "), st.RunCompleteness, st.DetailedRecords), ErrJournalOmitted}
 	}
 	journals := make(map[string][]byte)
+	unselected := st.unselected()
 	for name, data := range cap.Files {
-		if cudacapture.IsJournalName(name) {
+		if cudacapture.IsJournalName(name) && !unselected[strings.TrimSuffix(name, cudacapture.JournalGzipSuffix)] {
 			journals[name] = data
 		}
 	}
@@ -121,7 +150,11 @@ func Journals(cap *cudacapture.Capture) (map[string][]byte, error) {
 	// a drop count. capture_success qualifies the target generation alone and
 	// stays true through both, which is why this reads run_completeness.
 	if st.RunCompleteness == "partial" {
-		return nil, fmt.Errorf("capture reports run_completeness=%q with %d unqualified generation(s), so activities the idle gaps would span were never recorded: capture_success qualifies the target generation alone and does not report this", st.RunCompleteness, st.UnqualifiedGenerations)
+		why := ""
+		if p := st.ProcessCompleteness; p != nil && p.Reason != "" {
+			why = " (" + p.Reason + ")"
+		}
+		return nil, fmt.Errorf("capture reports run_completeness=%q with %d unqualified generation(s)%s, so activities the idle gaps would span were never recorded: capture_success qualifies the target generation alone and does not report this", st.RunCompleteness, st.UnqualifiedGenerations, why)
 	}
 	return journals, nil
 }

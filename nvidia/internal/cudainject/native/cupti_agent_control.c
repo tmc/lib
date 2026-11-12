@@ -1719,6 +1719,37 @@ int main(int argc, char **argv) {
 		_exit(0);
 	}
 
+	/* finalize-request is the worker a serving framework ends with SIGKILL.
+	   Its records sit staged inside the stub, as they sit inside CUPTI in a
+	   run whose buffers never fill, and it reaches no exit path at all: it
+	   kills itself. The journal can therefore be finalized only by the
+	   request watcher, and only if the request file appeared first. The
+	   scenario stands in for the controller too, creating the file
+	   request_ms in; zero never asks, which is the kill-before-finalize arm.
+	   The offers after the wait must find every entry point shut. */
+	if (strcmp(scenario, "finalize-request") == 0) {
+		cudaprof_test_stage_for_flush(buffers, buffers, buffers);
+		unsigned request_ms = arg_uint(argc, argv, 6, 0);
+		unsigned wait_ms = arg_uint(argc, argv, 7, 400);
+		const char *path = getenv("CUDAPROF_FINALIZE_REQUEST");
+		if (request_ms != 0 && path != NULL && *path != '\0') {
+			struct timespec before = {request_ms / 1000u, (long)(request_ms % 1000u) * 1000000L};
+			nanosleep(&before, NULL);
+			FILE *f = fopen(path, "w");
+			if (f == NULL) { fprintf(stderr, "create %s: %s\n", path, strerror(errno)); return 2; }
+			fclose(f);
+		}
+		struct timespec ts = {wait_ms / 1000u, (long)(wait_ms % 1000u) * 1000000L};
+		nanosleep(&ts, NULL);
+		unsigned delivered = cudaprof_test_flush_delivered();
+		int after = cudaprof_test_offer_markers(buffers, buffers, buffers, 0, markers);
+		printf("{\"scenario\":\"finalize-request\",\"offered\":%u,\"flushes\":%u,\"after\":%d}\n",
+			delivered, cudaprof_test_flush_count(), after);
+		fflush(stdout);
+		kill(getpid(), SIGKILL);
+		pause();
+	}
+
 	pthread_t trigger_id = 0;
 	struct trigger t = {0, 0};
 	if (strcmp(scenario, "clobber") == 0 || strcmp(scenario, "fork-inert-clobber") == 0 ||
