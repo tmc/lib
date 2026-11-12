@@ -160,3 +160,43 @@ func BenchmarkQueue(rs []PairResult) string {
 	}
 	return b.String()
 }
+
+// Separators counts what the records say differs between the candidates
+// of each pair in rs that has a measured order the ranker did not call:
+// pairs it priced the same, declined as too close, or could not price.
+// The counts say which missing feature would separate the most pairs. It
+// returns the counts by [Differences] name, the number of such pairs,
+// and how many of them record no difference at all.
+func Separators(ds []Decision, rs []PairResult) (counts map[string]int, pairs, none int) {
+	find := func(id, name string) (Decision, Candidate) {
+		for _, d := range ds {
+			if d.ID != id {
+				continue
+			}
+			for _, c := range d.Candidates {
+				if c.Name == name {
+					return d, c
+				}
+			}
+		}
+		return Decision{}, Candidate{}
+	}
+	counts = make(map[string]int)
+	for _, r := range rs {
+		ordered := r.Truth == FirstFaster || r.Truth == SecondFaster
+		if !ordered || r.Verdict.Call == PickFirst || r.Verdict.Call == PickSecond {
+			continue
+		}
+		d, a := find(r.Decision, r.First)
+		_, b := find(r.Decision, r.Second)
+		diffs := Differences(LookupDeviceFacts(d.Device), a, b)
+		pairs++
+		if len(diffs) == 0 {
+			none++
+		}
+		for _, name := range diffs {
+			counts[name]++
+		}
+	}
+	return counts, pairs, none
+}
