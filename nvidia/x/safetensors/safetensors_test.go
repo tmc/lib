@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -171,6 +172,9 @@ func TestNewFileRejects(t *testing.T) {
 			_, err := NewFile(bytes.NewReader(tt.file), int64(len(tt.file)))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("NewFile error = %v, want %q", err, tt.want)
+			}
+			if unknown := strings.Contains(tt.want, "unknown dtype"); errors.Is(err, ErrUnknownDtype) != unknown {
+				t.Errorf("errors.Is(%v, ErrUnknownDtype) = %v, want %v", err, !unknown, unknown)
 			}
 		})
 	}

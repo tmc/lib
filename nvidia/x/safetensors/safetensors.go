@@ -39,6 +39,11 @@ const (
 	F64    Dtype = "F64"
 )
 
+// ErrUnknownDtype is wrapped by the errors that report a dtype this package
+// does not know, so a caller can tell a well-formed file that uses a newer
+// element type from a malformed one.
+var ErrUnknownDtype = errors.New("unknown dtype")
+
 // maxHead bounds the header length, as the reference implementation does.
 const maxHead = 100 << 20
 
@@ -72,7 +77,7 @@ const metadataKey = "__metadata__"
 func byteSize(name string, dtype Dtype, shape []int) (int64, error) {
 	size := int64(dtype.Size())
 	if size == 0 {
-		return 0, fmt.Errorf("tensor %q: unknown dtype %q", name, dtype)
+		return 0, fmt.Errorf("tensor %q: %w %q", name, ErrUnknownDtype, dtype)
 	}
 	for _, d := range shape {
 		if d < 0 {
