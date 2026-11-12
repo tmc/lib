@@ -186,7 +186,8 @@ func TestCampaignDiagnosticArm(t *testing.T) {
 	}
 	r := readCampaignReport(t, o)
 	if r.Verdict == nil || r.Verdict.Verdict != cudaevidence.Unqualified {
-		t.Fatalf("verdict %+v, want UNQUALIFIED", r.Verdict)
+		// The campaign's own account says which run errored and on what.
+		t.Fatalf("verdict %+v, want UNQUALIFIED\ncampaign stderr:\n%s", r.Verdict, stderr.String())
 	}
 	for _, a := range r.Verdict.Arms {
 		if a.Got != a.Expected {
