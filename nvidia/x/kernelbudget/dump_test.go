@@ -21,7 +21,7 @@ var (
 // with / in the unit's name written as _. x/cmd/stagetext reads them.
 func TestDumpUnitSources(t *testing.T) {
 	if *dumpDir == "" {
-		t.Skip("run with -dump-dir")
+		t.Skip("NOT COMPUTED: no unit sources dumped; pass -dump-dir=DIR to write them")
 	}
 	re, err := regexp.Compile(*dumpUnits)
 	if err != nil {

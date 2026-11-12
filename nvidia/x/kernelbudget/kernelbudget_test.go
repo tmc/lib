@@ -729,7 +729,7 @@ func fitsBlock(regs, block int) error {
 // compiled somewhere other than the header's image with that place.
 func TestRecordKernelCensus(t *testing.T) {
 	if *recordImage == "" {
-		t.Skip("-record not set")
+		t.Skip("NOT COMPUTED: census not re-recorded; pass -record to rebuild testdata/census.jsonl")
 	}
 	var filter *regexp.Regexp
 	if *recordUnits != "" {

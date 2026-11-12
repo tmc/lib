@@ -58,7 +58,7 @@ func replay(t *testing.T) *Toolchain {
 // TestRecord compiles the controls with a real nvcc into testdata/census.
 func TestRecord(t *testing.T) {
 	if !*record {
-		t.Skip("-record not set")
+		t.Skip("NOT COMPUTED: controls not re-recorded; pass -record to rebuild testdata/census")
 	}
 	if err := os.RemoveAll(census); err != nil {
 		t.Fatal(err)

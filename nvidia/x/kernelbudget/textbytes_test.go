@@ -306,7 +306,7 @@ var textReport = flag.Bool("text-report", false, "log the entry functions of the
 // what fills a shared instruction cache is the text one SM group executes.
 func TestTextBytesReport(t *testing.T) {
 	if !*textReport {
-		t.Skip("run with -text-report")
+		t.Skip("NOT COMPUTED: no text bytes report; pass -text-report to print it")
 	}
 	_, recs, err := readCensus(*censusPath)
 	if err != nil {
