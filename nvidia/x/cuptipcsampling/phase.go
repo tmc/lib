@@ -97,19 +97,28 @@ var ErrNoUserPCs = errors.New("cuptipcsampling: samples were taken but no PC was
 // callback, or enable only the resource callbacks needed, such as
 // [cupti.CbidResourceModuleLoaded].
 //
-// The package sees only callbacks delivered through
-// [github.com/tmc/lib/nvidia/x/cupticallback]. A subscriber that calls
-// CUPTI directly is caught only afterwards, by [ErrNoUserPCs], and only if
-// no module of the context was attributed.
+// The callback being delivered is not the condition: CUPTI delivers it for
+// every kernel launch while it is enabled, including launches from a module
+// that loaded earlier and samples normally.
+//
+// The package knows only the module loads
+// [github.com/tmc/lib/nvidia/x/cupticallback] was told of while one of its
+// subscriptions had the callback enabled. A subscription with that callback
+// enabled and the module-loaded callback disabled is told of no load, and a
+// subscriber that calls CUPTI directly is not seen at all. Nor is the
+// second cause in the package documentation, a module launched under the
+// callback before sampling is first enabled. These are caught only
+// afterwards, by [ErrNoUserPCs], and only if no module of the context was
+// attributed.
 var ErrModuleProfiled = errors.New("cuptipcsampling: module loaded with the CUPTI module-profiled callback enabled")
 
-// modulesProfiled reports the module-profiled callbacks delivered for a
-// context; tests replace it.
-var modulesProfiled = cupticallback.ModulesProfiled
+// profiledModules reports the modules of a context that loaded with the
+// module-profiled callback enabled; tests replace it.
+var profiledModules = cupticallback.ProfiledModules
 
 // moduleProfiled returns an error wrapping [ErrModuleProfiled] for n
 // modules, and nil for none.
-func moduleProfiled(n uint64) error {
+func moduleProfiled(n int) error {
 	if n == 0 {
 		return nil
 	}
@@ -127,8 +136,8 @@ func unattributed(samples, nonUser, dropped, pcRecords uint64, cuptiVersion uint
 		nvperfHost = "unknown"
 	}
 	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d, libnvperf_host %s; "+
-		"the known cause is a module loaded while a CUPTI callback subscription had the resource domain, or its module-profiled callback, enabled, which unsubscribing afterwards does not undo: "+
-		"load modules before enabling it, or enable only the resource callbacks needed",
+		"the known cause is a module loaded while a CUPTI callback subscription had the resource domain, or its module-profiled callback, enabled, or launched under it before sampling was first enabled, which unsubscribing afterwards does not undo: "+
+		"load modules before enabling it and launch none under it until sampling is enabled, or enable only the resource callbacks needed",
 		ErrNoUserPCs, samples, nonUser, dropped, cuptiVersion, driverVersion, nvperfHost)
 }
 

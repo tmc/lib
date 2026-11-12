@@ -96,9 +96,10 @@ func getTrampoline() (uintptr, error) {
 // calls dispatch once per subscriber with that subscriber's token.
 func dispatch(token uintptr, domain cupti.CallbackDomain, cbid uint32, cbdata unsafe.Pointer) {
 	// Noted before anything can drop the event: PC sampling refuses a
-	// context whose modules loaded with this callback enabled.
-	if domain == cupti.CbDomainResource && cbid == uint32(cupti.CbidResourceModuleProfiled) && cbdata != nil {
-		noteModuleProfiled((*cupti.ResourceData)(cbdata).Context)
+	// context a module of which loaded with the module-profiled callback
+	// enabled.
+	if domain == cupti.CbDomainResource && cbdata != nil {
+		noteResource(cbid, (*cupti.ResourceData)(cbdata))
 	}
 	h := lookupHandler(token)
 	if h == nil {
@@ -145,6 +146,9 @@ type Subscription struct {
 	token  uintptr
 	opts   Options
 	closed bool
+	// profiled is whether this subscription has the module-profiled
+	// resource callback enabled, as far as its own calls say.
+	profiled bool
 }
 
 // Subscribe initializes and registers a CUPTI callback subscriber with the given options and handler.
@@ -271,6 +275,9 @@ func (s *Subscription) EnableDomain(domain cupti.CallbackDomain, enable bool) er
 	if err := native.EnableDomain(s.sub, flag(enable), domain); err != nil {
 		return fmt.Errorf("cupticallback: enable domain %v: %w", domain, err)
 	}
+	if enablesProfiled(domain, 0, true) {
+		s.profiled = setProfiled(s.profiled, enable)
+	}
 	return nil
 }
 
@@ -280,6 +287,9 @@ func (s *Subscription) EnableCallback(domain cupti.CallbackDomain, cbid uint32, 
 	defer s.mu.Unlock()
 	if err := native.EnableCallback(s.sub, flag(enable), domain, cbid); err != nil {
 		return fmt.Errorf("cupticallback: enable callback (%v, %d): %w", domain, cbid, err)
+	}
+	if enablesProfiled(domain, cbid, false) {
+		s.profiled = setProfiled(s.profiled, enable)
 	}
 	return nil
 }
@@ -295,13 +305,10 @@ func flag(b bool) uint32 {
 func (s *Subscription) EnableAllDomains(enable bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var val uint32
-	if enable {
-		val = 1
-	}
-	if err := s.sub.EnableAllDomains(val); err != nil {
+	if err := native.EnableAllDomains(s.sub, flag(enable)); err != nil {
 		return fmt.Errorf("cupticallback: enable all domains: %w", err)
 	}
+	s.profiled = setProfiled(s.profiled, enable)
 	return nil
 }
 
@@ -355,6 +362,7 @@ func (s *Subscription) Unsubscribe() error {
 	subscribeMu.Lock()
 	setHandler(s.token, nil)
 	subscribeMu.Unlock()
+	s.profiled = setProfiled(s.profiled, false)
 	s.closed = true
 	return nil
 }

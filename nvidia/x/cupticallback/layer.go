@@ -12,6 +12,7 @@ type layer interface {
 	Unsubscribe(s cupti.Subscriber) error
 	EnableDomain(s cupti.Subscriber, enable uint32, domain cupti.CallbackDomain) error
 	EnableCallback(s cupti.Subscriber, enable uint32, domain cupti.CallbackDomain, cbid uint32) error
+	EnableAllDomains(s cupti.Subscriber, enable uint32) error
 }
 
 // native is the layer backed by the loaded libcupti.
@@ -38,4 +39,8 @@ func (cuptiLayer) EnableDomain(s cupti.Subscriber, enable uint32, domain cupti.C
 
 func (cuptiLayer) EnableCallback(s cupti.Subscriber, enable uint32, domain cupti.CallbackDomain, cbid uint32) error {
 	return s.EnableCallback(enable, domain, cbid)
+}
+
+func (cuptiLayer) EnableAllDomains(s cupti.Subscriber, enable uint32) error {
+	return s.EnableAllDomains(enable)
 }

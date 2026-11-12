@@ -84,7 +84,7 @@ func TestSessionCloseUnattributed(t *testing.T) {
 				t.Error("session left open")
 			}
 			if tt.unattributed {
-				for _, want := range []string{"CUPTI 130001 on CUDA driver 13050", "libnvperf_host ", "the known cause is a module loaded while", "module-profiled callback", "load modules before enabling it"} {
+				for _, want := range []string{"CUPTI 130001 on CUDA driver 13050", "libnvperf_host ", "the known cause is a module loaded while", "module-profiled callback", "or launched under it before sampling was first enabled", "load modules before enabling it"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("error %q does not contain %q", err, want)
 					}
@@ -222,10 +222,10 @@ func TestSessionInvalidBatchNotCounted(t *testing.T) {
 // claims the device, and that Close reports one loaded during a session.
 func TestStartRefusesProfiledModule(t *testing.T) {
 	const profiledCtx, cleanCtx, lateCtx = 0x7101, 0x7102, 0x7103
-	counts := map[driver.Context]uint64{profiledCtx: 2}
-	old := modulesProfiled
-	modulesProfiled = func(ctx driver.Context) uint64 { return counts[ctx] }
-	t.Cleanup(func() { modulesProfiled = old })
+	counts := map[driver.Context]int{profiledCtx: 2}
+	old := profiledModules
+	profiledModules = func(ctx driver.Context) int { return counts[ctx] }
+	t.Cleanup(func() { profiledModules = old })
 
 	s, err := startSession(profiledCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
 	if s != nil || !errors.Is(err, ErrModuleProfiled) || !strings.Contains(err.Error(), ": 2 in the sampled context") {
@@ -246,7 +246,7 @@ func TestStartRefusesProfiledModule(t *testing.T) {
 	}
 	counts[lateCtx] = 1
 	if err := s.Close(); !errors.Is(err, ErrModuleProfiled) || errors.Is(err, ErrNoUserPCs) {
-		t.Fatalf("Close after a module was profiled mid-session = %v, want ErrModuleProfiled alone", err)
+		t.Fatalf("Close after a module loaded profiled mid-session = %v, want ErrModuleProfiled alone", err)
 	}
 	if !s.Info().Closed {
 		t.Error("session left open")

@@ -24,6 +24,7 @@ type fakeLayer struct {
 	subs         map[cupti.Subscriber]fakeSub
 	unsubscribes int
 	unsubErr     error
+	enableErr    error // returned by every enable call
 	v1Calls      int
 	v2Calls      int
 	lastParams   cupti.SubscriberParams
@@ -118,11 +119,15 @@ func (f *fakeLayer) Unsubscribe(s cupti.Subscriber) error {
 }
 
 func (f *fakeLayer) EnableDomain(s cupti.Subscriber, enable uint32, domain cupti.CallbackDomain) error {
-	return nil
+	return f.enableErr
 }
 
 func (f *fakeLayer) EnableCallback(s cupti.Subscriber, enable uint32, domain cupti.CallbackDomain, cbid uint32) error {
-	return nil
+	return f.enableErr
+}
+
+func (f *fakeLayer) EnableAllDomains(s cupti.Subscriber, enable uint32) error {
+	return f.enableErr
 }
 
 // fire delivers one callback to every live subscriber, as CUPTI does.

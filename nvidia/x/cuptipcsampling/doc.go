@@ -58,15 +58,31 @@
 // that wants the modules the driver loads can enable
 // [cupti.CbidResourceModuleLoaded] alone.
 //
-// Start refuses, with [ErrModuleProfiled], a context for which
-// [github.com/tmc/lib/nvidia/x/cupticallback] has delivered a
-// module-profiled callback, and Close reports one delivered during the
-// session. That is the check at the point of use, and it is partial: a
-// subscriber that calls CUPTI directly, or a profiler injected into the
-// process, is not seen, and its effect shows only as [ErrNoUserPCs] at
-// Close, and then only if no module of the context was attributed. The
-// native tests in hotloop_linux_test.go pin the behaviour, so a CUPTI
-// release that changes it fails them.
+// Loading under the callback is one of two measured causes. CUPTI delivers
+// the callback once for each kernel launch while it is enabled, not as a
+// module loads, and delivers it for a module that loaded before it was
+// enabled. A module loaded with no subscription and launched once under the
+// callback before PC sampling was first enabled on the context came back
+// unattributed too. Launched under it for the first time with sampling
+// enabled, the module was attributed, in that session and in a second one
+// after a further unsampled launch. So the callback being delivered does
+// not mark a module, and a module loaded under the callback is unattributed
+// even if the callback is never delivered for it.
+//
+// Start refuses, with [ErrModuleProfiled], a context a module of which
+// [github.com/tmc/lib/nvidia/x/cupticallback] saw load while one of its
+// subscriptions had the module-profiled callback enabled, and Close reports
+// one that loaded during the session. That is the check at the point of
+// use, and it is partial. Start does not refuse for a launch under the
+// callback, which it cannot tell from a harmless one. cupticallback sees a
+// module load only through [cupti.CbidResourceModuleLoaded], so a
+// subscription with the module-profiled callback enabled alone is told of
+// no load, and Start cannot refuse its context. A subscriber that calls
+// CUPTI directly, or a profiler injected into the process, is not seen at
+// all. Each of these shows only as [ErrNoUserPCs] at Close, and then only
+// if no module of the context was attributed. The native tests in
+// hotloop_linux_test.go pin the behaviour, so a CUPTI release that changes
+// it fails them.
 //
 // Load every module a context will sample before PC sampling is first
 // configured on that context. This is observed behaviour on CUPTI 13.4 on a

@@ -21,9 +21,17 @@
 // not change that. A process that also PC samples should load its modules
 // before enabling the domain, or enable only the callbacks it needs with
 // [Subscription.EnableCallback]; [cupti.CbidResourceModuleLoaded] alone
-// still delivers each module and leaves sampling attributed. The package
-// counts the module-profiled callbacks it delivers; [ModulesProfiled]
-// reports the count for a context, and
+// still delivers each module and leaves sampling attributed.
+//
+// CUPTI delivers the module-profiled callback once for each kernel launch
+// while it is enabled, not as a module loads, and delivers it for a module
+// that loaded before it was enabled. Such a module still samples normally
+// if PC sampling was enabled on its context before its first launch under
+// the callback, and came back unattributed if it was not. The delivery
+// alone therefore says nothing, and the package records instead the
+// modules it is told have loaded while one of its subscriptions has that
+// callback enabled, until it is told they unload. [ProfiledModules] reports
+// the count for a context, and
 // [github.com/tmc/lib/nvidia/x/cuptipcsampling] refuses to sample a context
 // that has one.
 //

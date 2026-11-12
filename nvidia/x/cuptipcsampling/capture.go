@@ -174,7 +174,8 @@ type Session struct {
 //
 // Start fails with [ErrModuleProfiled] if a module of the context was loaded
 // with the CUPTI module-profiled callback enabled, and Close does if one is
-// during the session.
+// during the session. Both know only the loads cupticallback was told of;
+// see [ErrModuleProfiled].
 func Start(ctx driver.Context, config Config) (*Session, error) {
 	if err := validateConfig(ctx, config); err != nil {
 		return nil, err
@@ -225,7 +226,7 @@ func startSession(ctx driver.Context, c Config, api samplingControlAPI, inventor
 	if !qualifiedSamplingVersion(version) {
 		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling version %d", version)
 	}
-	if err := moduleProfiled(modulesProfiled(ctx)); err != nil {
+	if err := moduleProfiled(profiledModules(ctx)); err != nil {
 		return nil, err
 	}
 	// Claim the collector before changing native state, so a start rejected for
