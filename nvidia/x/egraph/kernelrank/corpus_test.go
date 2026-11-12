@@ -245,6 +245,12 @@ func TestReadRejects(t *testing.T) {
 		{"fact sourced from an absolute path", edit(source("/home/someone/run1/rows.jsonl")), "not a producer"},
 		{"fact sourced from a message directory", edit(source("notes/agent" + "-collab/x/rows.jsonl")), "not a producer"},
 		{"fact sourced from a session", edit(source("probe run by 0A1B2C3D")), "not a producer"},
+		{"SM count that is not a count", edit(func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["sm_count"] = map[string]any{"value": 57.5, "basis": "probed", "note": "x"}
+		}), "not a count"},
+		{"SM count of zero", edit(func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["sm_count"] = map[string]any{"value": 0, "basis": "probed", "note": "x"}
+		}), "not a count"},
 		{"launch fact of no known kind", edit(func(d map[string]any) {
 			d["device"].(map[string]any)["facts"].(map[string]any)["launch_ns:teleport"] = map[string]any{"value": 1, "basis": "unverified", "note": "x"}
 		}), "unknown launch boundary"},

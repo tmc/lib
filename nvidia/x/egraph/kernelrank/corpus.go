@@ -360,6 +360,9 @@ func (d Decision) Validate() error {
 		if local(f.Source) {
 			return fail("device fact %q: source %q is a local path or a session name, not a producer", name, f.Source)
 		}
+		if name == FactSMCount && (f.Value < 1 || f.Value != math.Trunc(f.Value)) {
+			return fail("device fact %q: %g is not a count", name, f.Value)
+		}
 		if kind, ok := strings.CutPrefix(name, FactLaunchNs); ok && !slices.Contains(Follows, kind) {
 			return fail("device fact %q: unknown launch boundary %q", name, kind)
 		}

@@ -20,6 +20,23 @@ const (
 	CorpusFit  Basis = "corpus_fit" // fitted on the fit part of a corpus
 )
 
+// rank orders bases by how much a number on them is worth: a measurement
+// over a reading from the device, either over a fit, and anything over a
+// datasheet figure. The zero Basis ranks below all of them.
+func (b Basis) rank() int {
+	switch b {
+	case Measured:
+		return 4
+	case Probed:
+		return 3
+	case CorpusFit:
+		return 2
+	case Unverified:
+		return 1
+	}
+	return 0
+}
+
 func (b Basis) valid() bool {
 	return b == Measured || b == Probed || b == Unverified || b == CorpusFit
 }
@@ -28,6 +45,7 @@ func (b Basis) valid() bool {
 const (
 	FactL2Bytes     = "l2_bytes"     // L2 cache capacity
 	FactMemoryBytes = "memory_bytes" // device memory capacity
+	FactSMCount     = "sm_count"     // streaming multiprocessors
 
 	// FactCodeCleanBlockBytes is the most distinct kernel text one group
 	// of SMs sharing instruction-cache capacity was measured to cycle
@@ -73,8 +91,11 @@ type DeviceFacts struct {
 	LaunchNs map[string]Fact
 }
 
-// LookupDeviceFacts collects what the tree records about dev. Capacities
-// come from cudadevicetable and cudaoccupancy and keep their provenance;
+// LookupDeviceFacts collects what the tree and the record say about dev.
+// The SM count is the record's [FactSMCount] or cudadevicetable's,
+// whichever stands on the better basis, the record's on a tie. Other
+// capacities come from the record and cudaoccupancy and keep their
+// provenance;
 // rates come only from ceilings cudaroofline marks measured for the named
 // product. Nothing is taken from another product or from the architecture.
 func LookupDeviceFacts(dev Device) DeviceFacts {
@@ -88,10 +109,17 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 			f.LaunchNs[kind] = fact
 		}
 	}
+	// The record's own SM count stands unless the table holds one on a
+	// better basis: a product the table does not know, or knows only
+	// from a datasheet, is not declined when the device was asked.
+	f.SMs = dev.Facts[FactSMCount]
 	if p, err := cudadevicetable.LookupProfile(dev.Product); err == nil && p.SMs.Value > 0 {
-		f.SMs = Fact{Value: float64(p.SMs.Value), Basis: Unverified, Note: "cudadevicetable: " + p.SMs.Note}
+		table := Fact{Value: float64(p.SMs.Value), Basis: Unverified, Note: "cudadevicetable: " + p.SMs.Note}
 		if p.SMs.Source == cudadevicetable.Probed {
-			f.SMs.Basis, f.SMs.Note = Probed, "cudadevicetable: "+p.SMs.Instrument
+			table.Basis, table.Note = Probed, "cudadevicetable: "+p.SMs.Instrument
+		}
+		if table.Basis.rank() > f.SMs.Basis.rank() {
+			f.SMs = table
 		}
 	}
 	if l, err := cudaoccupancy.LookupProbedDevice(dev.Arch); err == nil {
