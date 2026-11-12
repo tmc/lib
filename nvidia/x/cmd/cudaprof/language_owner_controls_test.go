@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -13,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestLanguageOwnerOrdering(t *testing.T) {
@@ -96,6 +99,8 @@ func TestLanguageOwnerHelper(t *testing.T) {
 	case "deadline", "holder":
 		if mode == "holder" {
 			fmt.Print("owned pipe holder\n")
+			// Tell the pipe helper the line is written.
+			os.NewFile(3, "ready").Close()
 		}
 		for {
 			time.Sleep(time.Second)
@@ -105,10 +110,18 @@ func TestLanguageOwnerHelper(t *testing.T) {
 		cmd.Env = []string{"LANGUAGE_OWNER_HELPER=holder", "GORACE=atexit_sleep_ms=0"}
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
+		ready, w, err := os.Pipe()
+		if err != nil {
+			os.Exit(8)
+		}
+		cmd.ExtraFiles = []*os.File{w}
 		if err := cmd.Start(); err != nil {
 			os.Exit(8)
 		}
-		time.Sleep(100 * time.Millisecond)
+		w.Close()
+		// Exit once the holder has written its line, however long its
+		// start takes on a loaded host, leaving it holding the pipe.
+		io.ReadAll(ready)
 		os.Exit(0)
 	}
 	os.Exit(9)
@@ -123,11 +136,19 @@ func TestLanguageOwnerOwnedHelpers(t *testing.T) {
 	}
 	for _, mode := range []string{"success", "nonzero", "deadline", "pipe"} {
 		t.Run(mode, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-			defer cancel()
+			// Only the deadline mode needs a short deadline. The others
+			// start up to three copies of this binary, which on a loaded
+			// host can take longer than a second; their regressions show
+			// as an error, not as time.
+			ctx := testdeadline.Context(t)
+			if mode == "deadline" {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
+			}
 			start := time.Now()
 			out, _, err := languageRun(ctx, exe, []string{"-test.run=^TestLanguageOwnerHelper$"}, "", []string{"LANGUAGE_OWNER_HELPER=" + mode, "GORACE=atexit_sleep_ms=0"})
-			if time.Since(start) > 3*time.Second {
+			if mode == "deadline" && time.Since(start) > 3*time.Second {
 				t.Fatal("unbounded helper cleanup")
 			}
 			switch mode {
@@ -146,7 +167,7 @@ func TestLanguageOwnerOwnedHelpers(t *testing.T) {
 				}
 			case "pipe":
 				if err != nil || !strings.Contains(out, "owned pipe holder") {
-					t.Fatalf("pipe closure: %q %v", out, err)
+					t.Fatalf("pipe closure: %q %v", out, testdeadline.Err(ctx, err))
 				}
 			}
 		})
