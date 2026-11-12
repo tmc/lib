@@ -426,6 +426,7 @@ func TestLiveViewUsefulnessGate(t *testing.T) {
 	// must be flagged "unresolved (<4 ticks)" and omit iket_median_ns and iket_p99_ns.
 	l4Srv, err := NewEGServer(ServerConfig{
 		Arch:      "sm_89",
+		Device:    "NVIDIA L4",
 		HiddenDim: 256,
 		IntermDim: 512,
 		Layers:    4,

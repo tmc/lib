@@ -6,7 +6,7 @@
 //
 // Usage:
 //
-//	egserve [-addr 127.0.0.1:8080] [-arch sm_121a] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-self-test]
+//	egserve [-addr 127.0.0.1:8080] [-arch sm_121a] [-device name] [-hidden-dim 256] [-interm-dim 512] [-layers 4] [-pgo-cache-dir dir] [-self-test]
 package main
 
 import (
@@ -38,6 +38,7 @@ import (
 type ServerConfig struct {
 	Addr            string
 	Arch            string
+	Device          string // product as NVML names it, such as "NVIDIA L4"; needed for an arch of several products
 	HiddenDim       int
 	IntermDim       int
 	Layers          int
@@ -957,6 +958,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	addr := fs.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	arch := fs.String("arch", "sm_121a", "target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
+	device := fs.String("device", "", "target GPU product as NVML names it (e.g. \"NVIDIA L4\"), for costing an arch of several products")
 	hiddenDim := fs.Int("hidden-dim", 256, "transformer hidden dimension")
 	intermDim := fs.Int("interm-dim", 512, "MLP intermediate dimension")
 	layers := fs.Int("layers", 4, "number of transformer layers")
@@ -986,6 +988,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	srv, err := NewEGServer(ServerConfig{
 		Addr:        rawAddr,
 		Arch:        *arch,
+		Device:      strings.TrimSpace(*device),
 		HiddenDim:   *hiddenDim,
 		IntermDim:   *intermDim,
 		Layers:      *layers,

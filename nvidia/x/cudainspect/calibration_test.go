@@ -264,11 +264,11 @@ func TestCalibrateWorkloadNegativeRefusals(t *testing.T) {
 		{
 			name: "model_architecture_mismatch",
 			mutate: func(req *CalibrationRequest) {
-				other, err := cudaroofline.NewModel("sm_90", cudaroofline.DeviceResident)
+				h200, err := cudaroofline.LookupDeviceCeiling("NVIDIA H200", cudaroofline.DeviceResident)
 				if err != nil {
 					t.Fatal(err)
 				}
-				req.Model = other
+				req.Model = cudaroofline.NewModelWithCeiling(h200)
 			},
 			wantSub: "does not match observation architecture",
 		},

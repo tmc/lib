@@ -326,7 +326,7 @@ func (s *EGServer) BuildKernelStreamIterations(mode string, bucketM int) ([]Kern
 		return nil, fmt.Errorf("plan l2 persistence: %w", err)
 	}
 
-	costCfg, err := kernelStreamCostConfig(s.cfg.Arch)
+	costCfg, err := kernelStreamCostConfig(s.cfg.Device, s.cfg.Arch)
 	if err != nil {
 		return nil, fmt.Errorf("kernel stream cost: %w", err)
 	}
@@ -356,11 +356,22 @@ func (s *EGServer) BuildKernelStreamIterations(mode string, bucketM int) ([]Kern
 	return iterations, nil
 }
 
-// kernelStreamCostConfig returns the cost config of arch: the measured
-// device ceiling of its product when arch has exactly one listed product
-// and cudaroofline measured it, and otherwise the architecture's ceiling.
-// It never prices arch as another architecture's device.
-func kernelStreamCostConfig(arch string) (cudalower.CostConfig, error) {
+// kernelStreamCostConfig returns the cost config of device, which must be
+// of architecture arch, or, with no device, of arch: the measured device
+// ceiling of its product when arch has exactly one listed product and
+// cudaroofline measured it, and otherwise the architecture's ceiling. It
+// never prices arch as another architecture's device.
+func kernelStreamCostConfig(device, arch string) (cudalower.CostConfig, error) {
+	if device != "" {
+		c, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident)
+		if err != nil {
+			return cudalower.CostConfig{}, err
+		}
+		if cudadevicetable.Normalize(c.Architecture) != cudadevicetable.Normalize(arch) {
+			return cudalower.CostConfig{}, fmt.Errorf("device %s is %s, not %s", c.Device, c.Architecture, arch)
+		}
+		return cudalower.CostConfig{Device: device}.Norm()
+	}
 	dev := arch
 	if ps := cudadevicetable.TargetProfiles(arch); len(ps) == 1 {
 		name := "NVIDIA " + ps[0].Product

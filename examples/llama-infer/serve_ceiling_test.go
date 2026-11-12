@@ -15,26 +15,29 @@ import (
 // no roofline attributes.
 func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 	tests := []struct {
+		name         string
 		major, minor int
 		wantCeiling  bool
 	}{
-		{12, 1, true},  // GB10
-		{8, 9, true},   // Ada
-		{10, 0, false}, // B200: no sm_100 ceiling
-		{10, 3, false}, // GB300: no sm_103 ceiling
-		{12, 0, false}, // RTX PRO 6000: no sm_120 ceiling
+		{"NVIDIA GB10", 12, 1, true},
+		{"NVIDIA L4", 8, 9, true},
+		{"NVIDIA H200", 9, 0, true},
+		{"NVIDIA L4", 9, 0, false}, // the name and the capability disagree
+		{"NVIDIA B200", 10, 0, false},
+		{"NVIDIA GB300", 10, 3, false},
+		{"NVIDIA RTX PRO 6000 Blackwell", 12, 0, false},
 	}
 	for _, tt := range tests {
-		c, why := servingCeiling(tt.major, tt.minor)
+		c, why := servingCeiling(tt.name, tt.major, tt.minor)
 		if (c != nil) != tt.wantCeiling {
-			t.Errorf("servingCeiling(%d, %d) = %+v, %q; want ceiling %v", tt.major, tt.minor, c, why, tt.wantCeiling)
+			t.Errorf("servingCeiling(%q, %d, %d) = %+v, %q; want ceiling %v", tt.name, tt.major, tt.minor, c, why, tt.wantCeiling)
 		}
 		if c == nil && !strings.Contains(why, "sm_") {
-			t.Errorf("servingCeiling(%d, %d): reason %q does not name the architecture", tt.major, tt.minor, why)
+			t.Errorf("servingCeiling(%q, %d, %d): reason %q does not name the architecture", tt.name, tt.major, tt.minor, why)
 		}
 	}
 
-	_, why := servingCeiling(10, 3)
+	_, why := servingCeiling("NVIDIA GB300", 10, 3)
 	s := &serveStep{rooflineUnavailable: why}
 	spans := []cudaotlp.Span{
 		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},

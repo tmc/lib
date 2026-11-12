@@ -26,6 +26,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaflightrecorder"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
@@ -49,7 +50,11 @@ func (s *serveStep) inspectKernelResources() error {
 	if err != nil {
 		return fmt.Errorf("serve resource device: %w", err)
 	}
-	s.rooflineCeiling, s.rooflineUnavailable = servingCeiling(major, minor)
+	name, err := s.dev.Name()
+	if err != nil {
+		return fmt.Errorf("serve resource device: %w", err)
+	}
+	s.rooflineCeiling, s.rooflineUnavailable = servingCeiling(name, major, minor)
 	s.kernelResources = map[string]serveKernelResource{}
 	for _, name := range []string{"ServeEmbed", "ServeRMSNorm", "ServeRMSNormFP8", "ServeRoPEStore", "ServeAttention4", "ServeAttention8", "ServeAttentionCombine", "ServePrefillAttention", "ServeSwiGLU", "ServeSwiGLUFP8", "ServeArgmax", "ServeQuantRowsBF16ToFP8", "ServeScaleLogitsFP8"} {
 		k, err := s.mod.Function(name)
@@ -73,13 +78,20 @@ func (s *serveStep) inspectKernelResources() error {
 	return nil
 }
 
-// servingCeiling returns the roofline ceiling of a device of compute
-// capability major.minor, or, when cudaroofline has none, nil and why.
-func servingCeiling(major, minor int) (*cudaotlp.RooflineCeiling, string) {
+// servingCeiling returns the roofline ceiling of the device NVML calls
+// name, of compute capability major.minor: its own entry if cudaroofline
+// has one, and otherwise its architecture's. When cudaroofline has neither
+// it returns nil and why.
+func servingCeiling(name string, major, minor int) (*cudaotlp.RooflineCeiling, string) {
 	arch := fmt.Sprintf("sm_%d%d", major, minor)
-	c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
+	c, err := cudaroofline.LookupDeviceCeiling(name, cudaroofline.DeviceResident)
+	if err == nil && cudadevicetable.Normalize(c.Architecture) != arch {
+		return nil, fmt.Sprintf("%s ceiling is %s, but the device reports %s", c.Device, c.Architecture, arch)
+	}
 	if err != nil {
-		return nil, err.Error()
+		if c, err = cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident); err != nil {
+			return nil, err.Error()
+		}
 	}
 	return &cudaotlp.RooflineCeiling{Architecture: arch, Residency: string(c.Residency), PeakMemoryGBps: c.PeakMemoryGBps, PeakTFLOPS: c.PeakTFLOPS, MemoryProvenance: string(c.MemoryProvenance), ComputeProvenance: string(c.ComputeProvenance)}, ""
 }
