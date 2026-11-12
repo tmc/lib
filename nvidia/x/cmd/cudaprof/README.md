@@ -388,6 +388,75 @@ about 10x when you only need the kernel timeline; `--pcsampling` adds
 per-line samples at 25-27 us of host cost per launch; `--stamp-env` records
 named environment variables. See `cudaprof help capture`.
 
+## Hardware counters
+
+A capture samples hardware counters for a few whole launches of each
+kernel while it runs, with no replay: no kernel runs twice.
+
+```sh
+cudaprof capture -o run.pprof -- ./app      # default: the icache set within 1% of the run
+cudaprof capture --metrics=on -o run.pprof -- ./app
+cudaprof icache run.pprof
+```
+
+`--metrics` takes named sets (`icache`, `icache-l2`), counter names, `on`
+or `off`. Without the flag the agent collects `icache` and spends at most
+1% of the time since the first launch on it, after a one-time profiler
+start of about 0.4 s on a GB10. A run of under a second therefore gets no
+counters; its status says so and names `--metrics=on`, which samples three
+sets of every kernel, starting with each kernel's second launch. `--metrics-exclude RE` never
+samples a kernel whose name matches. Sampling never fails a capture: a
+counter the chip lacks, a profiler that will not start, or a run too short
+is recorded under `metrics` in the status with its reason.
+
+`cudaprof icache` prints one row per kernel:
+
+```
+KERNEL  LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% cold  warm  IDC MPKI cold  warm  GCC MPKI cold  warm  NOTE
+```
+
+CODE KB is the size of the kernel's `.text` section in the module it ran
+from. NO-INST% is the share of active warp time with no instruction
+available. MPKI is misses per thousand instructions executed, for the
+instruction-descriptor cache (IDC) and the code cache behind it (GCC).
+Cold is the kernel's earliest sample and warm the median of the rest. Cold
+includes whatever the profiler's own first start disturbs when the sample
+is the capture's first; the two were not separated.
+
+On a GB10 on 2026-11-12, a kernel alternating two 100 KB blocks ran 2.07
+times as long as the same module running one block, 19.22 ms against 9.30
+ms a launch over six captures each. Code size was the same 201.2 KB.
+Warm NO-INST% was 51.6-52.4 against 3.2, and GCC MPKI 15.4-15.5 against 0.
+The IDC miss ratio was 0.918 in both and separated nothing.
+
+What the counters are not:
+
+  - They are whole-kernel rollups, a sum, average, minimum or maximum over
+    the device. They do not say which SM, or which group of SMs, missed.
+  - `dram__bytes_read.sum` is refused by name on a GB10
+    (`CUPTI_ERROR_INVALID_PARAMETER`) and reported as unavailable.
+  - A set that needs two passes (`icache-l2`) is assembled from two
+    launches of the same kernel and abandoned if another kernel's launches
+    come between; a kernel's `abandoned` count in the status says how often.
+  - Kernels launched by a CUDA graph replay are not sampled. The status
+    counts them as `graph_records` and says so in `graph_note`.
+
+A sampled launch is not a timing of the workload. Around it the profiler
+spends about 8 ms of host time and runs a kernel of its own, `WaitNs`,
+about 81 us on another stream, under the sampled launch's correlation id.
+The capture removes every record with a sampled correlation id, and the
+kernel launch before and after, from its profile, and lists them under
+`metrics.set_aside` with the device intervals removed. The journals keep
+them, as they do for `--exclude`.
+
+A CUPTI callback subscriber with the resource domain enabled before the
+module loads, which leaves PC sampling with no attributed samples, did
+not change range-profiler counters. On a GB10 with CUPTI 13.5, a test
+calling the range profiler directly read the same values with the
+subscriber as without: 45,552 and 12,246,384 instructions a launch for
+its two kernel sizes, and 240 IDC requests. That was not repeated through
+the injected agent.
+
 ## Gaps
 
 ```sh
