@@ -68,7 +68,7 @@ func encodeFor(e *astEncoder, body []byte, spec opSpec, attrs map[string]string,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	body, err = encodeASTAttrs(body, spec, attrs, nil, e.bm, e.version)
+	body, err = encodeASTAttrs(body, spec, attrs, nil, e.bm, e.version, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}

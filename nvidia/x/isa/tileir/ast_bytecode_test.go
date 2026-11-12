@@ -155,7 +155,14 @@ func TestASTBytecodeUnsupportedClosed(t *testing.T) {
 	}{
 		{"attention", func(m *tileir.Module) { m.Functions[0].Operations[0].OpCode = "cuda_tile.online_attention" }},
 		{"region", func(m *tileir.Module) { m.Functions[0].Operations[0].OpCode = "cuda_tile.loop" }},
-		{"memory", func(m *tileir.Module) { m.Functions[0].Operations[0].OpCode = "cuda_tile.load_view_tko" }},
+		{"strided_view", func(m *tileir.Module) { m.Functions[0].Operations[0].OpCode = "cuda_tile.make_strided_view" }},
+		{"gather_scatter_view", func(m *tileir.Module) {
+			m.Functions[0].Operations[0].OpCode = "cuda_tile.make_gather_scatter_view"
+		}},
+		{"multimem_view", func(m *tileir.Module) {
+			m.Functions[0].Operations[0].OpCode = "cuda_tile.multimem_store_view_tko"
+		}},
+		{"view_load_of_tiles", func(m *tileir.Module) { m.Functions[0].Operations[0].OpCode = "cuda_tile.load_view_tko" }},
 		{"undefined_operand", func(m *tileir.Module) { m.Functions[0].Operations[0].Operands[0] = "%missing" }},
 		{"type_mismatch", func(m *tileir.Module) { m.Functions[0].Params[1].TypeVal = tileir.NewTile([]int64{4}, tileir.Float64) }},
 		{"duplicate_ssa", func(m *tileir.Module) { m.Functions[0].Operations[0].Results[0] = "%x" }},

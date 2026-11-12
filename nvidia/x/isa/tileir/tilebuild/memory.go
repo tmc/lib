@@ -75,3 +75,46 @@ func (b *Builder) StoreMasked(ptrTile, val, mask, tokIn string) string {
 	b.Emit([]string{tokOut}, "store_ptr_tko", []string{ptrTile, val, mask, tokIn}, "{memory_ordering_semantics = weak}", tileir.Token)
 	return tokOut
 }
+
+// MakeTensorView emits cuda_tile.make_tensor_view: a view of type ty of
+// the memory at the scalar pointer base. dynamic names the scalar integer
+// tiles, all of one type, that give the extents ty leaves dynamic: its
+// dynamic shape extents in order and then its dynamic strides.
+func (b *Builder) MakeTensorView(base string, ty *tileir.TensorViewType, dynamic []string) string {
+	res := b.Name("tview")
+	b.Emit([]string{res}, "make_tensor_view", append([]string{base}, dynamic...), "", ty)
+	return res
+}
+
+// MakePartitionView emits cuda_tile.make_partition_view: the tensor view
+// tview, of type ty.View, as the grid of tiles ty.
+func (b *Builder) MakePartitionView(tview string, ty *tileir.PartitionViewType) string {
+	res := b.Name("pview")
+	b.Emit([]string{res}, "make_partition_view", []string{tview}, "", ty)
+	return res
+}
+
+// LoadView emits cuda_tile.load_view_tko of the tile of view, of type ty,
+// at index, ordered after tokIn. index names one scalar integer tile for
+// each dimension of the view, all of one type, read as unsigned. It
+// returns the tile and the new token. The load declares no dimension in
+// bounds: an element of the tile outside the tensor view reads as the
+// view's padding value.
+func (b *Builder) LoadView(view string, ty *tileir.PartitionViewType, index []string, tokIn string) (string, string) {
+	val := b.Name("ld")
+	tokOut := b.Name("tok")
+	tile := tileir.NewTile(ty.TileShape, ty.View.ElementType)
+	operands := append(append([]string{view}, index...), tokIn)
+	b.Emit([]string{val, tokOut}, "load_view_tko", operands, "{memory_ordering_semantics = weak}", tileir.NewFunction(nil, []tileir.Type{tile, tileir.Token}))
+	return val, tokOut
+}
+
+// StoreView emits cuda_tile.store_view_tko of val to the tile of view at
+// index, ordered after tokIn, and returns the new token. An element of
+// the tile outside the tensor view is not stored.
+func (b *Builder) StoreView(view, val string, index []string, tokIn string) string {
+	tokOut := b.Name("tok")
+	operands := append(append([]string{val, view}, index...), tokIn)
+	b.Emit([]string{tokOut}, "store_view_tko", operands, "{memory_ordering_semantics = weak}", tileir.Token)
+	return tokOut
+}

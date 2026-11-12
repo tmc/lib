@@ -551,18 +551,17 @@ func decodeType(tag uint64, payload []byte, typePool []Type, ver BytecodeVersion
 		shape, _ := readLEVarSize(payload[n:])
 		return &TileType{Shape: shape, ElementType: elem}
 	case KindTensorView:
-		payload = skipOptionalParamFlags(payload, ver, ptrAttrSinceVersion)
-		if len(payload) == 0 {
+		t, err := decodeTensorView(payload, typePool, ver)
+		if err != nil {
 			return &TensorViewType{ElementType: Float32}
 		}
-		elemIdx, n := readVarInt(payload)
-		var elem Type = Float32
-		if int(elemIdx) < len(typePool) && typePool[elemIdx] != nil {
-			elem = typePool[elemIdx]
+		return t
+	case KindPartitionView:
+		t, err := decodePartitionView(payload, typePool, ver)
+		if err != nil {
+			return &PartitionViewType{}
 		}
-		shape, rest := readLEVarSize(payload[n:])
-		strides, _ := readLEVarSize(rest)
-		return &TensorViewType{Shape: shape, Strides: strides, ElementType: elem}
+		return t
 	case KindFunction:
 		// Function type: inputs array, results array
 		off := 0
@@ -959,6 +958,8 @@ func encodeSingleType(t Type, pool []Type, ver BytecodeVersion) []byte {
 		b = appendVarInt(b, uint64(eIdx))
 		b = appendLEVarSize(b, pt.Shape)
 		return appendLEVarSize(b, pt.Strides)
+	case *PartitionViewType:
+		return encodePartitionView(pt, pool, ver)
 	case *FunctionType:
 		b := appendVarInt(nil, uint64(KindFunction))
 		b = appendVarInt(b, uint64(len(pt.Inputs)))
@@ -1014,15 +1015,17 @@ func typeEqual(a, b Type) bool {
 		return true
 	case *TensorViewType:
 		tb, ok := b.(*TensorViewType)
-		if !ok || len(ta.Shape) != len(tb.Shape) || !typeEqual(ta.ElementType, tb.ElementType) {
-			return false
+		if !ok || ta == nil || tb == nil {
+			return ok && ta == tb
 		}
-		for i := range ta.Shape {
-			if ta.Shape[i] != tb.Shape[i] {
-				return false
-			}
+		return slices.Equal(ta.Shape, tb.Shape) && slices.Equal(ta.Strides, tb.Strides) && typeEqual(ta.ElementType, tb.ElementType)
+	case *PartitionViewType:
+		tb, ok := b.(*PartitionViewType)
+		if !ok || ta == nil || tb == nil || ta.View == nil || tb.View == nil {
+			return ok && ta == tb
 		}
-		return true
+		return slices.Equal(ta.TileShape, tb.TileShape) && ta.Padding == tb.Padding &&
+			slices.Equal(ta.dimMap(), tb.dimMap()) && typeEqual(ta.View, tb.View)
 	case *FunctionType:
 		tb, ok := b.(*FunctionType)
 		if !ok || len(ta.Inputs) != len(tb.Inputs) || len(ta.Results) != len(tb.Results) {
@@ -1110,6 +1113,10 @@ func registerType(pool *[]Type, t Type) int {
 		registerType(pool, pt.ElementType)
 	case *TensorViewType:
 		registerType(pool, pt.ElementType)
+	case *PartitionViewType:
+		if pt.View != nil {
+			registerType(pool, pt.View)
+		}
 	case *FunctionType:
 		for _, in := range pt.Inputs {
 			registerType(pool, in)

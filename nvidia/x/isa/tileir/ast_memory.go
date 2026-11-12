@@ -6,15 +6,15 @@ import (
 	"strings"
 )
 
-// memoryOps returns the token, pointer, load and store operations.
+// memoryOps returns the token, pointer, view, load and store operations.
 func memoryOps() []astOp {
-	return []astOp{
+	return append([]astOp{
 		{name: "make_token", check: checkToken, region: outsideRegion},
 		{name: "join_tokens", check: checkToken, region: outsideRegion},
 		{name: "offset", check: checkOffset},
 		{name: "load_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
 		{name: "store_ptr_tko", check: checkMemoryOperands, region: outsideReduce},
-	}
+	}, viewOps()...)
 }
 
 func checkToken(name string, result Type, operands, returns []Type) error {
@@ -323,12 +323,12 @@ func (c *memoryChain) block(ops []*Operation) error {
 			c.current = op.Results[0]
 		case "cuda_tile.join_tokens":
 			return astUnsupported("memory route requires one linear predecessor")
-		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko":
+		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko":
 			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
 				return astUnsupported("broken memory predecessor token")
 			}
 			c.current = op.Results[len(op.Results)-1]
-			c.lastStore = op.OpCode == "cuda_tile.store_ptr_tko"
+			c.lastStore = op.OpCode == "cuda_tile.store_ptr_tko" || op.OpCode == "cuda_tile.store_view_tko"
 		case "cuda_tile.for":
 			if err := c.loop(op); err != nil {
 				return err
@@ -366,13 +366,13 @@ func (c *memoryChain) loop(op *Operation) error {
 }
 
 // hasMemoryOps reports whether ops, or the regions of any of them, contain
-// a load or store.
+// a load or store, through pointers or through a view.
 func hasMemoryOps(ops []*Operation) bool {
 	for _, op := range ops {
 		if op == nil {
 			continue
 		}
-		if memoryOp(strings.TrimSpace(op.OpCode)) {
+		if memoryAccess(strings.TrimSpace(op.OpCode)) {
 			return true
 		}
 		for _, r := range op.Regions {

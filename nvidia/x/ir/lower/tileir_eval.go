@@ -143,13 +143,15 @@ type ptrRef struct {
 	off int64
 }
 
-// A tileValue is a tile. Exactly one of f, i and ptr holds its elements, chosen
-// by the element type; a token has none.
+// A value is a tile, a token or a view. Exactly one of f, i and ptr holds
+// a tile's elements, chosen by the element type; a token has none, and a
+// view has view set.
 type tileValue struct {
-	typ *tileir.TileType // nil for a token
-	f   []float64
-	i   []int64
-	ptr []ptrRef
+	typ  *tileir.TileType // nil for a token or a view
+	f    []float64
+	i    []int64
+	ptr  []ptrRef
+	view *tileView
 }
 
 func (v *tileValue) kind() tileir.TypeKind {

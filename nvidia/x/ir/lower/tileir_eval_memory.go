@@ -7,15 +7,15 @@ import (
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
 )
 
-// memorySteps returns the token, pointer, load and store operations.
+// memorySteps returns the token, pointer, view, load and store operations.
 func memorySteps() []stepOp {
-	return []stepOp{
+	return append(viewSteps(), []stepOp{
 		{name: "make_token", step: tileToken, result: anyResults},
 		{name: "join_tokens", step: tileToken, result: anyResults},
 		{name: "offset", step: offset},
 		{name: "load_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.load(c.args, c.rt) }},
 		{name: "store_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.store(c.args) }, result: someResult},
-	}
+	}...)
 }
 
 func tileToken(c *call) ([]*tileValue, error) {

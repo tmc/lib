@@ -28,6 +28,12 @@ type astOp struct {
 	// was parsed from.
 	attrs func(attrs map[string]string, text string) error
 
+	// groups is set for an operation whose operands are written in
+	// attribute-sized segments (opSpec.AttrSegments). Given the result
+	// type and the types of all the operands in order, it returns the
+	// number of operands in each group of the operation's opSpec.
+	groups func(result Type, operands []Type) ([]int, error)
+
 	// region says where the operation may appear.
 	region regionUse
 }
@@ -223,6 +229,10 @@ func checkASTType(t Type) error {
 			return err
 		}
 		return checkASTType(t.ElementType)
+	case *TensorViewType:
+		return checkTensorView(t)
+	case *PartitionViewType:
+		return checkPartitionView(t)
 	default:
 		return astUnsupported("structural type %T", t)
 	}
@@ -321,6 +331,9 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			if err != nil {
 				return nil, err
 			}
+			if viewType(t) {
+				return nil, astUnsupported("parameter %s of view type %s", p.Name, t)
+			}
 			e.define(p.Name, t)
 			inputs = append(inputs, t)
 		}
@@ -328,6 +341,9 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			t, err := astType(nil, text)
 			if err != nil {
 				return nil, err
+			}
+			if viewType(t) {
+				return nil, astUnsupported("function result of view type %s", t)
 			}
 			e.returns = append(e.returns, t)
 		}
@@ -413,7 +429,7 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 		return nil, astUnsupported("%s inside a region", op.OpCode)
 	}
 	spec, ok := astOpSpec(op.OpCode)
-	if !ok || spec.NumRegions != 0 || (spec.AttrSegments && !memoryOp(op.OpCode)) {
+	if !ok || spec.NumRegions != 0 || (spec.AttrSegments && ao.groups == nil && !memoryOp(op.OpCode)) {
 		return nil, astUnsupported("encoding shape for %q", op.OpCode)
 	}
 	if !versionAtLeast(version, spec.Since) {
@@ -445,20 +461,35 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 			body = appendVarInt(body, uint64(registerType(&bm.Types, t)))
 		}
 	}
+	var groups []int
+	if ao.groups != nil {
+		types, err := e.operandTypes(op.Operands)
+		if err != nil {
+			return nil, err
+		}
+		if groups, err = operandGroups(ao, spec, result, types); err != nil {
+			return nil, err
+		}
+	}
 	if memoryOp(op.OpCode) {
 		body, err = encodeMemoryAttrs(body, op, attrs, values, e.valueTypes)
 	} else {
-		body, err = encodeASTAttrs(body, spec, attrs, result, bm, version)
+		body, err = encodeASTAttrs(body, spec, attrs, result, bm, version, groups)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if spec.EncodeOperandCount {
 		body = appendVarInt(body, uint64(len(op.Operands)))
-	} else if !memoryOp(op.OpCode) && len(op.Operands) != len(spec.Operands) {
+	} else if groups == nil && !memoryOp(op.OpCode) && len(op.Operands) != len(spec.Operands) {
 		return nil, astUnsupported("operand arity in %s", op.OpCode)
 	}
-	operandTypes, body, err := e.operands(body, op.Operands)
+	var operandTypes []Type
+	if groups == nil {
+		operandTypes, body, err = e.operands(body, op.Operands)
+	} else {
+		operandTypes, body, err = e.segments(body, spec, groups, op.Operands)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +517,77 @@ func (e *astEncoder) operands(body []byte, names []string) ([]Type, []byte, erro
 		}
 	}
 	return types, body, nil
+}
+
+// operandTypes returns the types of the named operands without writing or
+// consuming them.
+func (e *astEncoder) operandTypes(names []string) ([]Type, error) {
+	var types []Type
+	for _, operand := range names {
+		index, exists := e.values[operand]
+		if !exists {
+			return nil, astUnsupported("undefined operand %s", operand)
+		}
+		types = append(types, e.valueTypes[index])
+	}
+	return types, nil
+}
+
+// segments appends the named operands in attribute-sized segments: each
+// group of groups in turn, a variadic group after its count. The flags
+// already say which optional groups are present.
+func (e *astEncoder) segments(body []byte, spec opSpec, groups []int, names []string) ([]Type, []byte, error) {
+	var types []Type
+	for i, n := range groups {
+		if spec.Operands[i] == operandVariadic {
+			body = appendVarInt(body, uint64(n))
+		}
+		var group []Type
+		var err error
+		group, body, err = e.operands(body, names[:n])
+		if err != nil {
+			return nil, nil, err
+		}
+		types, names = append(types, group...), names[n:]
+	}
+	return types, body, nil
+}
+
+// operandGroups returns the sizes of the operand groups of an operation
+// with attribute-sized segments, after checking them against its opSpec:
+// a plain group has one operand and an optional group at most one.
+func operandGroups(o astOp, spec opSpec, result Type, operands []Type) ([]int, error) {
+	groups, err := o.groups(result, operands)
+	if err != nil {
+		return nil, err
+	}
+	total := 0
+	if len(groups) != len(spec.Operands) {
+		return nil, astUnsupported("%s has %d operand groups, not %d", o.name, len(spec.Operands), len(groups))
+	}
+	for i, n := range groups {
+		switch kind := spec.Operands[i]; {
+		case n < 0, kind == operandPlain && n != 1, kind == operandOptional && n > 1:
+			return nil, astUnsupported("%s operand group %d of %d operands", o.name, i, n)
+		}
+		total += n
+	}
+	if total != len(operands) {
+		return nil, astUnsupported("operand arity in %s", o.name)
+	}
+	return groups, nil
+}
+
+// variadicOperands returns the number of operands in the variadic groups
+// of an operation whose group sizes are groups.
+func variadicOperands(spec opSpec, groups []int) int {
+	total := 0
+	for i, n := range groups {
+		if spec.Operands[i] == operandVariadic {
+			total += n
+		}
+	}
+	return total
 }
 
 // results defines the named results with the given types.
@@ -531,7 +633,18 @@ func astResultCountField(spec opSpec) bool {
 	return false
 }
 
-func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule, version BytecodeVersion) ([]byte, error) {
+// astBoolArrays names the attributes that are dense bool arrays with one
+// element for each operand of the operation's variadic operand groups:
+// the index operands of a view access (Ops.td:3003, RequireSameOperandRank).
+// One is written as an element count and then a byte for each element.
+// The vendor's parser reads an absent one as all false, so that is what
+// an absent one is written as, and an all-false one is not printed.
+var astBoolArrays = map[string]bool{"inbounds": true}
+
+// encodeASTAttrs appends the flags and the attributes of an operation.
+// groups holds the sizes of its operand groups if they are written in
+// attribute-sized segments and is nil otherwise.
+func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule, version BytecodeVersion, groups []int) ([]byte, error) {
 	for name := range attrs {
 		found := false
 		for _, a := range spec.Attributes {
@@ -548,8 +661,20 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 	}
 	var flags uint64
 	for i, flag := range spec.Flags {
+		if flag.Operand {
+			if groups == nil {
+				return nil, astUnsupported("optional operand %s without operand segments", flag.Name)
+			}
+			if groups[flag.Index] != 0 {
+				flags |= 1 << i
+			}
+			continue
+		}
 		value, present := attrs[flag.Name]
 		if present {
+			if !spec.Attributes[flag.Index].Unit {
+				return nil, astUnsupported("attribute representation %s", flag.Name)
+			}
 			if value != "unit" {
 				return nil, astUnsupported("unit attribute %s has payload", flag.Name)
 			}
@@ -562,6 +687,23 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 	for _, a := range spec.Attributes {
 		value, present := attrs[a.Name]
 		if a.Unit || (a.Optional && !present) || !versionAtLeast(version, a.Since) {
+			continue
+		}
+		if astBoolArrays[a.Name] {
+			array := make(boolArray, variadicOperands(spec, groups))
+			if present {
+				var err error
+				if array, err = parseBoolArray(value); err != nil {
+					return nil, astUnsupported("attribute %s: %v", a.Name, err)
+				}
+			}
+			if n := variadicOperands(spec, groups); len(array) != n {
+				return nil, astUnsupported("%s has %d elements for %d index operands", a.Name, len(array), n)
+			}
+			body = appendVarInt(body, uint64(len(array)))
+			for _, b := range array {
+				body = append(body, byte(b2u(b)))
+			}
 			continue
 		}
 		if !present {
@@ -609,8 +751,13 @@ type astCursor struct {
 // supported AST subset. Other structural types retain the existing inspection
 // decoder; checkASTType forbids them at the AST admission boundary.
 func decodeASTPoolType(tag uint64, payload []byte, pool []Type, version BytecodeVersion) (Type, error) {
-	if TypeKind(tag) == KindPointer {
+	switch TypeKind(tag) {
+	case KindPointer:
 		return decodeMemoryPointer(payload, pool, version)
+	case KindTensorView:
+		return decodeTensorView(payload, pool, version)
+	case KindPartitionView:
+		return decodePartitionView(payload, pool, version)
 	}
 	if TypeKind(tag) != KindTile && TypeKind(tag) != KindFunction {
 		t := decodeType(tag, payload, pool, version)
@@ -688,6 +835,9 @@ func decodeASTBody(body []byte, types []Type, constants [][]byte, signature Type
 	for _, t := range append(append([]Type(nil), sig.Inputs...), sig.Results...) {
 		if err := checkASTType(t); err != nil {
 			return nil, err
+		}
+		if viewType(t) {
+			return nil, astUnsupported("signature with view type %s", t)
 		}
 	}
 	d := &astDecoder{
@@ -774,6 +924,57 @@ func (d *astDecoder) operands(count uint64) ([]string, []Type, error) {
 	return names, types, nil
 }
 
+// segments reads operands written in attribute-sized segments into
+// op.Operands and returns the size of each group and the operand types.
+// A variadic group follows its count, and an optional group is present if
+// its bit of flags is set.
+func (d *astDecoder) segments(op *Operation, spec opSpec, flags uint64) ([]int, []Type, error) {
+	var groups []int
+	var types []Type
+	for i, kind := range spec.Operands {
+		count := uint64(1)
+		switch kind {
+		case operandVariadic:
+			var err error
+			if count, err = d.c.uint(); err != nil {
+				return nil, nil, err
+			}
+		case operandOptional:
+			bit := slices.IndexFunc(spec.Flags, func(f flagBit) bool { return f.Operand && f.Index == i })
+			if bit < 0 || flags&(1<<bit) == 0 {
+				count = 0
+			}
+		}
+		names, group, err := d.operands(count)
+		if err != nil {
+			return nil, nil, err
+		}
+		op.Operands = append(op.Operands, names...)
+		types = append(types, group...)
+		groups = append(groups, int(count))
+	}
+	return groups, types, nil
+}
+
+// boolArray reads a dense bool array attribute: an element count and
+// then a byte, 0 or 1, for each element.
+func (d *astDecoder) boolArray() (boolArray, error) {
+	count, err := d.c.uint()
+	if err != nil || count > uint64(len(d.c.data)-d.c.off) {
+		return nil, fmt.Errorf("tileir: invalid dense bool array length")
+	}
+	array := make(boolArray, count)
+	for i := range array {
+		b := d.c.data[d.c.off]
+		if b > 1 {
+			return nil, fmt.Errorf("tileir: invalid dense bool array element %d", b)
+		}
+		array[i] = b == 1
+		d.c.off++
+	}
+	return array, nil
+}
+
 // resultTypes reads count result type indices.
 func (d *astDecoder) resultTypes(count uint64) ([]Type, error) {
 	if count > uint64(len(d.c.data)-d.c.off) {
@@ -856,8 +1057,31 @@ func (d *astDecoder) op() (*Operation, error) {
 		return nil, astUnsupported("memory scope or optimization hints")
 	}
 	var attrs []string
+	arrays := -1 // the length of the operation's dense bool arrays, if it has any
 	for i, a := range spec.Attributes {
 		if a.Optional && !a.Unit && memoryOp(name) || !versionAtLeast(d.version, a.Since) {
+			continue
+		}
+		if a.Optional && !a.Unit {
+			if bit := slices.IndexFunc(spec.Flags, func(f flagBit) bool { return !f.Operand && f.Index == i }); bit >= 0 {
+				if flags&(1<<bit) != 0 {
+					return nil, astUnsupported("attribute representation %s", a.Name)
+				}
+				continue
+			}
+		}
+		if astBoolArrays[a.Name] {
+			array, err := d.boolArray()
+			if err != nil {
+				return nil, err
+			}
+			if arrays >= 0 && arrays != len(array) {
+				return nil, fmt.Errorf("tileir: dense bool arrays of different lengths")
+			}
+			arrays = len(array)
+			if slices.Contains(array, true) {
+				attrs = append(attrs, a.Name+" = "+array.String())
+			}
 			continue
 		}
 		if a.Unit {
@@ -906,12 +1130,26 @@ func (d *astDecoder) op() (*Operation, error) {
 		}
 	}
 	var operands []Type
-	op.Operands, operands, err = d.operands(count)
+	var groups []int
+	if ao.groups == nil {
+		op.Operands, operands, err = d.operands(count)
+	} else {
+		groups, operands, err = d.segments(op, spec, flags)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if err := ao.check(short, result, operands, d.returns); err != nil {
 		return nil, err
+	}
+	if ao.groups != nil {
+		expected, err := operandGroups(ao, spec, result, operands)
+		if err != nil || !slices.Equal(expected, groups) {
+			return nil, fmt.Errorf("tileir: operand groups of %s disagree with its types", name)
+		}
+	}
+	if n := variadicOperands(spec, groups); arrays >= 0 && arrays != n {
+		return nil, fmt.Errorf("tileir: dense bool array of %d elements for %d index operands", arrays, n)
 	}
 	if memoryOp(name) {
 		expected, err := memoryFlags(name, operands)

@@ -101,6 +101,12 @@ func checkOpTable(op *Operation, v BytecodeVersion) error {
 		}
 	}
 	for _, a := range spec.Attributes {
+		// The vendor's parser reads an absent dense bool array as all
+		// false (Ops.td:3014), and so does the encoder for the
+		// operations it writes.
+		if o, encoded := lookupBodyOp(strings.TrimPrefix(op.OpCode, "cuda_tile.")); encoded && o.groups != nil && astBoolArrays[a.Name] {
+			continue
+		}
 		if _, ok := attrs[a.Name]; !ok && !a.Optional && versionAtLeast(v, a.Since) {
 			return fmt.Errorf("%s is missing required attribute %q", op.OpCode, a.Name)
 		}

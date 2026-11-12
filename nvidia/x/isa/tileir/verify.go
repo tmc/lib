@@ -107,6 +107,18 @@ func (f *Function) VerifyTokens() []TokenHazard {
 	}
 	var memAccesses []memAccess
 
+	// A view names the memory of the pointer it was made from:
+	// make_tensor_view takes the pointer first and make_partition_view
+	// takes the tensor view. Accesses through two views of one pointer
+	// are accesses to the same memory.
+	viewBase := make(map[string]string)
+	base := func(name string) string {
+		if b, ok := viewBase[name]; ok {
+			return b
+		}
+		return name
+	}
+
 	isTokenType := func(t Type) bool {
 		if t == nil {
 			return false
@@ -193,6 +205,16 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			}
 		}
 
+		// A view is made without touching memory.
+		if cleanOp == "make_tensor_view" || cleanOp == "make_partition_view" {
+			if len(op.Operands) > 0 {
+				for _, r := range op.Results {
+					viewBase[r] = base(op.Operands[0])
+				}
+			}
+			continue
+		}
+
 		// Track async transfers (TMA loads / stores)
 		if op.IsTMA() || cleanOp == "load_view_tko" || cleanOp == "store_view_tko" || cleanOp == "load_ptr_tko" {
 			outTok := ""
@@ -206,6 +228,13 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			tokenName := ""
 			isWrite := strings.Contains(cleanOp, "store")
 
+			// A store through a view made in this function names the
+			// view second, after the tile, whatever the tile is called.
+			if len(op.Operands) >= 2 && cleanOp == "store_view_tko" {
+				if _, made := viewBase[op.Operands[1]]; made {
+					viewName = op.Operands[1]
+				}
+			}
 			for _, opnd := range op.Operands {
 				if strings.HasPrefix(opnd, "%tok") || (tokenProducers[opnd] != nil) {
 					tokenName = opnd
@@ -221,7 +250,7 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			if viewName != "" {
 				memAccesses = append(memAccesses, memAccess{
 					op:      op,
-					view:    viewName,
+					view:    base(viewName),
 					token:   tokenName,
 					isWrite: isWrite,
 				})

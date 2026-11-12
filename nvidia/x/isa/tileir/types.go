@@ -296,21 +296,67 @@ func (v *TensorViewType) String() string {
 	if v == nil {
 		return "!cuda_tile.tensor_view<unknown>"
 	}
+	return "!cuda_tile." + v.text()
+}
+
+// text returns the type as it is written inside another view type:
+// tensor_view<?x16xf32, strides=[?,1]>. A dynamic extent is a "?".
+func (v *TensorViewType) text() string {
 	var b strings.Builder
-	b.WriteString("!cuda_tile.tensor_view<")
+	b.WriteString("tensor_view<")
 	for _, dim := range v.Shape {
-		b.WriteString(strconv.FormatInt(dim, 10))
+		b.WriteString(dimString(dim))
 		b.WriteByte('x')
 	}
 	b.WriteString(v.ElementType.String())
+	if len(v.Strides) > 0 {
+		b.WriteString(", strides=[")
+		for i, s := range v.Strides {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(dimString(s))
+		}
+		b.WriteByte(']')
+	}
 	b.WriteByte('>')
 	return b.String()
 }
 
-// PartitionViewType represents a partitioned view over tile coordinates.
+func dimString(d int64) string {
+	if d == DynamicDim {
+		return "?"
+	}
+	return strconv.FormatInt(d, 10)
+}
+
+// The padding values of a view: what a load reads for the elements of a
+// tile that lie outside the tensor view. All but PadZero are for
+// floating-point element types only. The empty string is no padding
+// value: the elements read are then unspecified.
+const (
+	PadZero    = "zero"
+	PadNegZero = "neg_zero"
+	PadNaN     = "nan"
+	PadPosInf  = "pos_inf"
+	PadNegInf  = "neg_inf"
+)
+
+// PartitionViewType is a view of a tensor view as a grid of tiles of
+// TileShape that starts at the origin, without gaps or overlap. Tile
+// (i, j, ...) holds elements i*TileShape[0] through (i+1)*TileShape[0]-1
+// of dimension 0, and so on. A tile at the far edge may reach outside the
+// tensor view: a load reads Padding there and a store writes nothing
+// there.
+//
+// DimMap maps each tile dimension to a dimension of the tensor view; nil
+// is the identity. The identity is not printed, whichever way it is
+// written.
 type PartitionViewType struct {
-	Shape       []int64
-	ElementType Type
+	TileShape []int64
+	View      *TensorViewType
+	DimMap    []int32
+	Padding   string // one of the Pad constants, or ""
 }
 
 func (p *PartitionViewType) Kind() TypeKind { return KindPartitionView }
@@ -319,7 +365,34 @@ func (p *PartitionViewType) IsNumber() bool { return false }
 func (p *PartitionViewType) IsFloat() bool  { return false }
 func (p *PartitionViewType) IsInt() bool    { return false }
 func (p *PartitionViewType) String() string {
-	return "!cuda_tile.partition_view"
+	if p == nil || p.View == nil {
+		return "!cuda_tile.partition_view<unknown>"
+	}
+	var b strings.Builder
+	b.WriteString("!cuda_tile.partition_view<tile=(")
+	for i, dim := range p.TileShape {
+		if i > 0 {
+			b.WriteByte('x')
+		}
+		b.WriteString(strconv.FormatInt(dim, 10))
+	}
+	b.WriteString("), ")
+	if p.Padding != "" {
+		b.WriteString("padding_value = " + p.Padding + ", ")
+	}
+	b.WriteString(p.View.text())
+	if !identityDimMap(p.DimMap, len(p.TileShape)) {
+		b.WriteString(", dim_map=[")
+		for i, d := range p.DimMap {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(strconv.Itoa(int(d)))
+		}
+		b.WriteByte(']')
+	}
+	b.WriteByte('>')
+	return b.String()
 }
 
 // StridedViewType represents a strided tensor memory access view.
@@ -435,12 +508,11 @@ func ParseType(s string) (Type, error) {
 	}
 
 	if strings.HasPrefix(s, "tensor_view<") && strings.HasSuffix(s, ">") {
-		inner := s[12 : len(s)-1]
-		t, err := parseTileTypeString(inner)
-		if err != nil {
-			return nil, err
-		}
-		return &TensorViewType{Shape: t.Shape, ElementType: t.ElementType}, nil
+		return parseTensorView(s[len("tensor_view<") : len(s)-1])
+	}
+
+	if strings.HasPrefix(s, "partition_view<") && strings.HasSuffix(s, ">") {
+		return parsePartitionView(s[len("partition_view<") : len(s)-1])
 	}
 
 	if strings.Contains(s, "->") {
@@ -510,4 +582,172 @@ func parseTileTypeString(s string) (*TileType, error) {
 		return nil, err
 	}
 	return &TileType{Shape: shape, ElementType: elem}, nil
+}
+
+// identityDimMap reports whether m maps each of rank tile dimensions to
+// the tensor view dimension of the same number, as a nil map does.
+func identityDimMap(m []int32, rank int) bool {
+	if m == nil {
+		return true
+	}
+	if len(m) != rank {
+		return false
+	}
+	for i, d := range m {
+		if int(d) != i {
+			return false
+		}
+	}
+	return true
+}
+
+// parseTensorView parses the text between the angle brackets of a
+// tensor_view type: a shape and element type such as ?x16xf32, and then
+// an optional strides=[?,1].
+func parseTensorView(s string) (*TensorViewType, error) {
+	fields := SplitOperands(s)
+	if len(fields) == 0 || len(fields) > 2 {
+		return nil, fmt.Errorf("invalid tensor view %q", s)
+	}
+	v := new(TensorViewType)
+	parts := strings.Split(strings.TrimSpace(fields[0]), "x")
+	for len(parts) > 1 {
+		dim, err := parseDim(parts[0])
+		if err != nil {
+			break // the element type has an x in it
+		}
+		v.Shape = append(v.Shape, dim)
+		parts = parts[1:]
+	}
+	elem, err := ParseType(strings.Join(parts, "x"))
+	if err != nil {
+		return nil, fmt.Errorf("invalid tensor view element type: %w", err)
+	}
+	v.ElementType = elem
+	if len(fields) == 1 {
+		return v, nil
+	}
+	list, ok := keyed(fields[1], "strides")
+	if !ok {
+		return nil, fmt.Errorf("invalid tensor view field %q", strings.TrimSpace(fields[1]))
+	}
+	elems, err := bracketed(list)
+	if err != nil {
+		return nil, fmt.Errorf("invalid tensor view strides: %w", err)
+	}
+	for _, e := range elems {
+		stride, err := parseDim(e)
+		if err != nil {
+			return nil, fmt.Errorf("invalid tensor view stride %q: %w", e, err)
+		}
+		v.Strides = append(v.Strides, stride)
+	}
+	return v, nil
+}
+
+// parsePartitionView parses the text between the angle brackets of a
+// partition_view type: tile=(4x2), an optional padding_value = zero, a
+// tensor_view<...> and an optional dim_map=[1, 0]. An identity dim_map
+// parses as a nil DimMap.
+func parsePartitionView(s string) (*PartitionViewType, error) {
+	fields := SplitOperands(s)
+	for i := range fields {
+		fields[i] = strings.TrimSpace(fields[i])
+	}
+	p := new(PartitionViewType)
+	tile, ok := "", false
+	if len(fields) > 0 {
+		tile, ok = keyed(fields[0], "tile")
+	}
+	if !ok || !strings.HasPrefix(tile, "(") || !strings.HasSuffix(tile, ")") {
+		return nil, fmt.Errorf("partition view %q does not start with tile=(...)", s)
+	}
+	for _, d := range strings.Split(tile[1:len(tile)-1], "x") {
+		dim, err := strconv.ParseInt(strings.TrimSpace(d), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid partition view tile dimension %q: %w", d, err)
+		}
+		p.TileShape = append(p.TileShape, dim)
+	}
+	fields = fields[1:]
+	if len(fields) > 0 {
+		if pad, ok := keyed(fields[0], "padding_value"); ok {
+			switch pad {
+			case PadZero, PadNegZero, PadNaN, PadPosInf, PadNegInf:
+				p.Padding = pad
+			default:
+				return nil, fmt.Errorf("invalid partition view padding value %q", pad)
+			}
+			fields = fields[1:]
+		}
+	}
+	if len(fields) == 0 || !strings.HasPrefix(fields[0], "tensor_view<") || !strings.HasSuffix(fields[0], ">") {
+		return nil, fmt.Errorf("partition view %q has no tensor view", s)
+	}
+	view, err := parseTensorView(fields[0][len("tensor_view<") : len(fields[0])-1])
+	if err != nil {
+		return nil, err
+	}
+	p.View = view
+	fields = fields[1:]
+	if len(fields) == 0 {
+		return p, nil
+	}
+	list, ok := keyed(fields[0], "dim_map")
+	if !ok || len(fields) != 1 {
+		return nil, fmt.Errorf("invalid partition view field %q", fields[0])
+	}
+	elems, err := bracketed(list)
+	if err != nil {
+		return nil, fmt.Errorf("invalid partition view dim_map: %w", err)
+	}
+	dimMap := make([]int32, 0, len(elems))
+	for _, e := range elems {
+		d, err := strconv.ParseInt(e, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid partition view dim_map entry %q: %w", e, err)
+		}
+		dimMap = append(dimMap, int32(d))
+	}
+	if !identityDimMap(dimMap, len(p.TileShape)) {
+		p.DimMap = dimMap
+	}
+	return p, nil
+}
+
+// parseDim parses one shape or stride extent: a decimal number, or "?"
+// for DynamicDim.
+func parseDim(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if s == "?" {
+		return DynamicDim, nil
+	}
+	return strconv.ParseInt(s, 10, 64)
+}
+
+// keyed returns the value of a "key = value" field, with or without
+// spaces around the equals sign.
+func keyed(field, key string) (string, bool) {
+	k, v, ok := strings.Cut(field, "=")
+	if !ok || strings.TrimSpace(k) != key {
+		return "", false
+	}
+	return strings.TrimSpace(v), true
+}
+
+// bracketed returns the trimmed elements of a comma-separated list in
+// square brackets. An empty list has no elements.
+func bracketed(s string) ([]string, error) {
+	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
+		return nil, fmt.Errorf("%q is not a bracketed list", s)
+	}
+	s = strings.TrimSpace(s[1 : len(s)-1])
+	if s == "" {
+		return nil, nil
+	}
+	elems := strings.Split(s, ",")
+	for i := range elems {
+		elems[i] = strings.TrimSpace(elems[i])
+	}
+	return elems, nil
 }

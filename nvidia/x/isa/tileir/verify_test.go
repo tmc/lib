@@ -208,3 +208,71 @@ func TestVerifyNilSafety(t *testing.T) {
 		t.Errorf("(*Module)(nil).Verify() = %v, %v, want nil", h2, s2)
 	}
 }
+
+// TestVerifyViews checks that Verify follows a memory access through the
+// views it is made through: a kernel on one token chain has no hazard but
+// its unconsumed last token, and a load that does not wait for a store
+// through another view of the same pointer is an unsynchronized read.
+func TestVerifyViews(t *testing.T) {
+	const tv = "!cuda_tile.tensor_view<?x16xf32, strides=[?,1]>"
+	const pv = "!cuda_tile.partition_view<tile=(4x2), padding_value = zero, tensor_view<?x16xf32, strides=[?,1]>>"
+	const head = `cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<ptr<f32>>, %n: !cuda_tile.tile<i64>, %i: !cuda_tile.tile<i32>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %tview = cuda_tile.make_tensor_view %p, %n, %n : ` + tv + `
+    %a = cuda_tile.make_partition_view %tview : ` + pv + `
+    %b = cuda_tile.make_partition_view %tview : ` + pv + `
+    %view_x, %tok1 = cuda_tile.load_view_tko %a, %i, %i, %tok0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+    %tok2 = cuda_tile.store_view_tko %view_x, %a, %i, %i, %tok1, {memory_ordering_semantics = weak, inbounds = [false, true]} : !cuda_tile.token
+`
+	const tail = `    cuda_tile.return
+  }
+}`
+	kinds := func(code string) []tileir.HazardKind {
+		t.Helper()
+		mod, err := tileir.ParseString(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hazards, shapes := mod.Verify()
+		if len(shapes) != 0 {
+			t.Errorf("shape errors: %v", shapes)
+		}
+		var kinds []tileir.HazardKind
+		for _, h := range hazards {
+			if h.Kind == tileir.HazardUnsynchronizedRead || h.Kind == tileir.HazardUnsynchronizedWrite {
+				kinds = append(kinds, h.Kind)
+			} else if !strings.Contains(h.Message, `"%tok`) {
+				t.Errorf("hazard on a value that is not a token: %v", h)
+			}
+		}
+		return kinds
+	}
+	if got := kinds(head + tail); len(got) != 0 {
+		t.Errorf("chained view kernel: hazards %v", got)
+	}
+	chained := head + `    %y, %tok3 = cuda_tile.load_view_tko %b, %i, %i, %tok2, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+` + tail
+	if got := kinds(chained); len(got) != 0 {
+		t.Errorf("chained load through a second view: hazards %v", got)
+	}
+	raced := head + `    %tok9 = cuda_tile.make_token : !cuda_tile.token
+    %y, %tok3 = cuda_tile.load_view_tko %b, %i, %i, %tok9, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)
+` + tail
+	if got := kinds(raced); len(got) != 1 || got[0] != tileir.HazardUnsynchronizedRead {
+		t.Errorf("load through a second view off the chain: hazards %v, want one unsynchronized read", got)
+	}
+	// The text above is the encoder's form: it parses to operations that
+	// encode.
+	unused := "    %b = cuda_tile.make_partition_view %tview : " + pv + "\n"
+	mod, err := tileir.ParseString(strings.Replace(head, unused, "", 1) + tail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mod.Functions[0].Operations) != 6 {
+		t.Fatalf("parsed %d operations, want 6", len(mod.Functions[0].Operations))
+	}
+	if _, err := mod.EncodeBytecode(); err != nil {
+		t.Errorf("parsed view kernel does not encode: %v\n%s", err, mod)
+	}
+}
