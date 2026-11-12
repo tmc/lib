@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -152,6 +154,8 @@ type metricsPlan interface {
 // A metricsBackend builds plans. The real one asks the loaded CUPTI; tests
 // supply their own.
 type metricsBackend interface {
+	// Version is the CUPTI version plans are built and evaluated by.
+	Version() (uint32, error)
 	// Chips names every chip a plan can be built for.
 	Chips() ([]string, error)
 	// Plan configures names for chip.
@@ -230,6 +234,7 @@ type captureMetrics struct {
 	Kernels   []kernelMetrics  `json:"kernels,omitempty"`
 
 	dir   string
+	cupti uint32                  // the CUPTI version that evaluates
 	plan  metricsPlan             // the plan of Chip
 	chips map[string]*chipMetrics // every chip configured, by name
 }
@@ -316,6 +321,14 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 	request.Exclude = exclude
 	if backend == nil {
 		m.Reason = "no counter backend"
+		return m, ""
+	}
+	m.cupti, err = backend.Version()
+	if err == nil && m.cupti == 0 {
+		err = errors.New("it reports none")
+	}
+	if err != nil {
+		m.Reason = "CUPTI version unknown: " + firstLine(err)
 		return m, ""
 	}
 	chips, err := backend.Chips()
@@ -798,6 +811,16 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 	if m.plan == nil {
 		return nil, "no agent named the chip the image was collected on"
 	}
+	chip, version, image, err := parseCounterImage(image)
+	if err != nil {
+		return nil, err.Error()
+	}
+	// CUPTI evaluates whatever bytes it is given and has crashed on an
+	// image another CUPTI wrote, so only an image this plan's chip and
+	// this CUPTI produced reaches it.
+	if chip != m.Chip || version != m.cupti {
+		return nil, fmt.Sprintf("counter image is from chip %s under CUPTI %d; this capture evaluates %s under CUPTI %d", chip, version, m.Chip, m.cupti)
+	}
 	v, err := m.plan.Evaluate(image, 0)
 	if err != nil {
 		return nil, firstLine(err)
@@ -811,6 +834,38 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 		}
 	}
 	return v, ""
+}
+
+// counterImageMagic starts a counter image file, before the header's
+// version (1), the CUPTI version, the chip name in 32 bytes and the image
+// length; integers are little-endian. The agent writes it
+// (metrics_image_header in cupti_metrics.h).
+const counterImageMagic = "CUDAPCDI"
+
+// parseCounterImage splits a counter image file into what produced the
+// image and the image. It checks the file only against itself.
+func parseCounterImage(data []byte) (chip string, cupti uint32, image []byte, err error) {
+	const header = 8 + 4 + 4 + 32 + 8
+	if len(data) < header || string(data[:8]) != counterImageMagic {
+		return "", 0, nil, errors.New("not a counter image file: it does not start with the header that says what produced it")
+	}
+	if v := binary.LittleEndian.Uint32(data[8:]); v != 1 {
+		return "", 0, nil, fmt.Errorf("counter image header version %d, want 1", v)
+	}
+	cupti = binary.LittleEndian.Uint32(data[12:])
+	name := data[16:48]
+	if i := bytes.IndexByte(name, 0); i >= 0 {
+		name = name[:i]
+	}
+	chip = string(name)
+	image = data[header:]
+	if n := binary.LittleEndian.Uint64(data[48:]); n == 0 || n != uint64(len(image)) {
+		return "", 0, nil, fmt.Errorf("counter image file holds %d image bytes, its header says %d", len(image), n)
+	}
+	if chip == "" || cupti == 0 {
+		return "", 0, nil, errors.New("counter image header names no chip or no CUPTI version")
+	}
+	return chip, cupti, image, nil
 }
 
 // abandon releases the plans of a request no agent will answer.

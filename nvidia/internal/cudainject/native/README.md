@@ -634,7 +634,13 @@ complete sets of values per kernel symbol and `budget_ppm` of the time since
 the first launch; see the comment at the top of `cupti_metrics.h` for what a
 sample costs and why a multi-pass set takes consecutive samples of one kernel.
 At finalization it writes `metrics-PID-GENERATION.json` and one counter image
-per set, `metrics-PID-GENERATION-N.cdi`, into the same directory. Nothing is
+per set, `metrics-PID-GENERATION-N.cdi`, into the same directory. A `.cdi`
+file is a 56-byte header and then the image: the bytes `CUDAPCDI`, a header
+version (1), the CUPTI version, the chip name in 32 NUL-padded bytes and the
+image length, integers little-endian. CUPTI's evaluator does not check an
+image and has faulted on one another CUPTI wrote, so cudaprof evaluates only
+an image whose header names its own CUPTI version and the capture's chip, and
+records any other as that set's error. Nothing is
 written to the journal and the capability record does not mention it. A
 kernel the profiler refuses is marked failed in the report and not tried
 again; any other failure is the report's `reason`. Neither changes what the

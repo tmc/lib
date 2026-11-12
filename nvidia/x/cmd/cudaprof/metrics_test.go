@@ -26,12 +26,26 @@ import (
 // profiler (internal/cudainject/native/testcupti/cupti_range_profiler.h).
 type stubMetrics struct {
 	chips   []string // the chips known; STUB alone when empty
+	version uint32   // the CUPTI version; the stub agent's, 27, when zero
+	verErr  error    // Version fails
+	noVer   bool     // Version reports zero
 	chipErr error
 	lacks   map[string]bool // counters the chip lacksOn, or every chip, does not offer
 	lacksOn string
 	passes  uint32
 	clash   bool // every counter configures alone, no two together
 }
+
+func (b stubMetrics) Version() (uint32, error) {
+	if b.noVer || b.verErr != nil {
+		return 0, b.verErr
+	}
+	return cmp.Or(b.version, stubCUPTI), nil
+}
+
+// stubCUPTI is the version the emulated CUPTI reports
+// (testcupti/cupti_version.h).
+const stubCUPTI = 27
 
 func (b stubMetrics) Chips() ([]string, error) {
 	if b.chips != nil {
@@ -57,9 +71,10 @@ func (b stubMetrics) Plan(chip string, names []string) (metricsPlan, error) {
 }
 
 type stubPlan struct {
-	names  []string
-	passes uint32
-	closed int
+	names     []string
+	passes    uint32
+	closed    int
+	evaluated int
 }
 
 func (p *stubPlan) Configuration() ([]byte, uint) {
@@ -69,6 +84,7 @@ func (p *stubPlan) Configuration() ([]byte, uint) {
 }
 
 func (p *stubPlan) Evaluate(image []byte, rangeIndex uint) ([]float64, error) {
+	p.evaluated++
 	if len(image) < 24 || binary.LittleEndian.Uint32(image) != 0x49544d43 {
 		return nil, errors.New("not a stub counter image")
 	}
@@ -156,6 +172,8 @@ func TestPrepareMetrics(t *testing.T) {
 			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n", dirs: []string{"B_2"}},
 		{name: "no chip of two", backend: stubMetrics{chips: []string{"A1", "B_2"}, lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
 			reason: "none of the 2 chips this CUPTI knows can be sampled as asked; for one: A1 offers none of the requested counters", unavailable: []string{metricInstructions}},
+		{name: "version unknown", backend: stubMetrics{verErr: errors.New("cupti: cannot open libcupti\ndetail")}, source: "default", reason: "CUPTI version unknown: cupti: cannot open libcupti"},
+		{name: "version zero", backend: stubMetrics{noVer: true}, source: "default", reason: "CUPTI version unknown: it reports none"},
 		{name: "no chips", backend: stubMetrics{chips: []string{}}, source: "default", reason: "no chip to configure counters for: the backend configures no chip"},
 		{name: "off", backend: stubMetrics{}, spec: "off", source: "flag", reason: "off"},
 		{name: "on", backend: stubMetrics{}, spec: "on", source: "flag", names: icache,
@@ -256,6 +274,8 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		exclude string
 		env     []string
 		chips   []string
+		version uint32 // the controller's CUPTI version; the agent's when zero
+		setErr  string // what every set says in place of values
 		chip    string // the chip reported; STUB when a launch was sampled
 		reason  string
 		sampled uint64
@@ -333,6 +353,11 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// first one written.
 		{name: "second of two chips", steps: []string{"k0*5"}, spec: spec, chips: []string{"STUB", "OTHER"}, env: []string{"CUDAPROF_TEST_METRICS_CHIP=OTHER"}, chip: "OTHER", sampled: 3,
 			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}}},
+		// The controller's CUPTI is not the one the target sampled under,
+		// so the images are kept from its evaluator.
+		{name: "controller on another CUPTI", steps: []string{"k0*5"}, spec: spec, version: 130500, sampled: 3,
+			setErr:  "counter image is from chip STUB under CUPTI 27; this capture evaluates STUB under CUPTI 130500",
+			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}}},
 		// What the profiler's setup costs is counted with the first
 		// sample, not with the later ones the budget is charged.
 		{name: "setup is the first sample's", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_INIT_MS=40"}, sampled: 3,
@@ -375,7 +400,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 			}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			backend := stubMetrics{passes: tt.passes, chips: tt.chips}
+			backend := stubMetrics{passes: tt.passes, chips: tt.chips, version: tt.version}
 			result, err := runCapture(t.Context(), captureOptions{
 				command:        append([]string{target, "metrics"}, tt.steps...),
 				Env:            append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...),
@@ -448,6 +473,12 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 				}
 				for i, s := range k.Sets {
 					sets++
+					if tt.setErr != "" {
+						if s.Error != tt.setErr || s.Values != nil {
+							t.Errorf("%s set %d = %v (%q), want no values and %q", k.Name, i, s.Values, s.Error, tt.setErr)
+						}
+						continue
+					}
 					if s.Error != "" || !reflect.DeepEqual(s.Values, stubValues(k.Name, len(m.Names))) {
 						t.Errorf("%s set %d = %v (%q), want %v", k.Name, i, s.Values, s.Error, stubValues(k.Name, len(m.Names)))
 					}
@@ -518,8 +549,25 @@ func writeAgentMetrics(t *testing.T, dir string, pid int, report map[string]any,
 	}
 }
 
-// stubImage is an emulated counter image holding values.
+// stubImage is a counter image file as the agent writes it under the
+// emulated CUPTI on chip STUB, holding values.
 func stubImage(values ...float64) []byte {
+	return counterImageFile("STUB", stubCUPTI, rawStubImage(values...))
+}
+
+// counterImageFile heads image with what produced it.
+func counterImageFile(chip string, cupti uint32, image []byte) []byte {
+	file := make([]byte, 56, 56+len(image))
+	copy(file, counterImageMagic)
+	binary.LittleEndian.PutUint32(file[8:], 1)
+	binary.LittleEndian.PutUint32(file[12:], cupti)
+	copy(file[16:48], chip)
+	binary.LittleEndian.PutUint64(file[48:], uint64(len(image)))
+	return append(file, image...)
+}
+
+// rawStubImage is an emulated counter image holding values.
+func rawStubImage(values ...float64) []byte {
 	image := make([]byte, 24+8*len(values))
 	binary.LittleEndian.PutUint32(image, 0x49544d43)
 	binary.LittleEndian.PutUint32(image[4:], uint32(len(values)))
@@ -527,6 +575,83 @@ func stubImage(values ...float64) []byte {
 		binary.LittleEndian.PutUint64(image[24+8*i:], math.Float64bits(v))
 	}
 	return image
+}
+
+// TestParseCounterImage checks that a counter image file is taken only
+// with a whole header that agrees with the file.
+func TestParseCounterImage(t *testing.T) {
+	good := counterImageFile("GB20B", 130500, []byte{1, 2, 3})
+	edit := func(f func(b []byte) []byte) []byte { return f(bytes.Clone(good)) }
+	for _, tt := range []struct {
+		name string
+		data []byte
+		err  string
+	}{
+		{name: "good", data: good},
+		{name: "empty", err: "not a counter image file"},
+		{name: "bare image", data: rawStubImage(1, 2), err: "not a counter image file"},
+		{name: "header alone", data: good[:56], err: "holds 0 image bytes, its header says 3"},
+		{name: "cut short", data: good[:57], err: "holds 1 image bytes, its header says 3"},
+		{name: "trailing bytes", data: append(bytes.Clone(good), 0), err: "holds 4 image bytes, its header says 3"},
+		{name: "header version", data: edit(func(b []byte) []byte { b[8] = 2; return b }), err: "header version 2, want 1"},
+		{name: "no chip", data: edit(func(b []byte) []byte { clear(b[16:48]); return b }), err: "names no chip or no CUPTI version"},
+		{name: "no version", data: edit(func(b []byte) []byte { clear(b[12:16]); return b }), err: "names no chip or no CUPTI version"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			chip, version, image, err := parseCounterImage(tt.data)
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) || image != nil {
+					t.Fatalf("image %x, err %v; want no image and an error containing %q", image, err, tt.err)
+				}
+				return
+			}
+			if err != nil || chip != "GB20B" || version != 130500 || !bytes.Equal(image, []byte{1, 2, 3}) {
+				t.Errorf("chip %q, version %d, image %x, err %v", chip, version, image, err)
+			}
+		})
+	}
+}
+
+// TestEvaluateRefusesForeignImage checks that an image another chip or
+// another CUPTI produced, or a file with no header, never reaches the
+// evaluator: CUPTI does not check what it is given.
+func TestEvaluateRefusesForeignImage(t *testing.T) {
+	dir := t.TempDir()
+	plan := &stubPlan{names: []string{"a"}}
+	m := &captureMetrics{Names: plan.names, dir: dir, plan: plan, Chip: "STUB", cupti: stubCUPTI}
+	raw := rawStubImage(4)
+	for _, tt := range []struct {
+		name string
+		data []byte
+		err  string
+	}{
+		{name: "other chip", data: counterImageFile("OTHER", stubCUPTI, raw), err: "counter image is from chip OTHER under CUPTI 27; this capture evaluates STUB under CUPTI 27"},
+		{name: "other CUPTI", data: counterImageFile("STUB", 130500, raw), err: "counter image is from chip STUB under CUPTI 130500; this capture evaluates STUB under CUPTI 27"},
+		{name: "no header", data: raw, err: "not a counter image file: it does not start with the header that says what produced it"},
+		{name: "cut short", data: counterImageFile("STUB", stubCUPTI, raw)[:60], err: "counter image file holds 4 image bytes, its header says 32"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(dir, "image.cdi")
+			if err := os.WriteFile(path, tt.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := plan.evaluated
+			v, why := m.evaluate(path, 1)
+			if v != nil || why != tt.err {
+				t.Errorf("values %v, error %q; want none and %q", v, why, tt.err)
+			}
+			if plan.evaluated != before {
+				t.Error("the image reached the evaluator")
+			}
+		})
+	}
+	path := filepath.Join(dir, "own.cdi")
+	if err := os.WriteFile(path, stubImage(4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, why := m.evaluate(path, 1); why != "" || !reflect.DeepEqual(v, []float64{4}) {
+		t.Errorf("the capture's own image: values %v, error %q", v, why)
+	}
 }
 
 // TestCollectMetricsChips checks that the capture reports the chip its
@@ -570,7 +695,7 @@ func TestCollectMetricsChips(t *testing.T) {
 				t.Fatalf("no request: %s", m.Reason)
 			}
 			for i, chip := range tt.chips {
-				writeAgentMetrics(t, out, 100+i, report(chip, m.chips[chip] != nil && m.chips[chip].plan != nil), map[int][]byte{0: stubImage(float64(100 + i))})
+				writeAgentMetrics(t, out, 100+i, report(chip, m.chips[chip] != nil && m.chips[chip].plan != nil), map[int][]byte{0: counterImageFile(chip, stubCUPTI, rawStubImage(float64(100+i)))})
 			}
 			m.collect(nil)
 			if m.Chip != tt.chip || len(m.Names) != tt.names || len(m.Unavailable) != tt.unavailable || m.Reason != tt.reason {
@@ -596,7 +721,7 @@ func TestCollectMetricsChips(t *testing.T) {
 func TestCollectMetrics(t *testing.T) {
 	dir := t.TempDir()
 	plan := &stubPlan{names: []string{"a", "b"}}
-	m := &captureMetrics{Names: plan.names, dir: dir, plan: plan}
+	m := &captureMetrics{Names: plan.names, dir: dir, plan: plan, Chip: "STUB", cupti: stubCUPTI}
 	kernels := []map[string]any{
 		{"index": 3, "name": "k0", "launches": 10, "state": "ok", "discarded": 1},
 		{"index": 9, "name": "gemv", "launches": 4, "state": "failed", "failed_op": "cuptiRangeProfilerStart", "failed_message": "CUPTI_ERROR_UNKNOWN"},
@@ -633,6 +758,7 @@ func TestCollectMetrics(t *testing.T) {
 		t.Errorf("plan closed %d times and still held: %v", plan.closed, m.plan != nil)
 	}
 	want := &captureMetrics{
+		Chip: "STUB", cupti: stubCUPTI,
 		Names: plan.names, LaunchesSeen: 23, Sampled: 6, Sets: 6, Resets: 1, SpentNanos: 950, FirstNanos: 400, KernelNanos: 610,
 		// The records below carry no process or correlation id, so
 		// neither sampled launch has a record to set aside.
@@ -695,7 +821,7 @@ func TestCollectMetricsReasons(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			tt.write(t, dir)
-			m := &captureMetrics{dir: dir, plan: &stubPlan{}}
+			m := &captureMetrics{dir: dir, plan: &stubPlan{}, Chip: "STUB", cupti: stubCUPTI}
 			m.collect(nil)
 			if m.Reason != tt.reason {
 				t.Errorf("reason %q, want %q", m.Reason, tt.reason)
@@ -1053,7 +1179,7 @@ func TestMetricsSetAside(t *testing.T) {
 // those alone.
 func TestCollectSetsSampledAside(t *testing.T) {
 	dir := t.TempDir()
-	m := &captureMetrics{dir: dir, plan: &stubPlan{names: []string{"a"}}, Names: []string{"a"}}
+	m := &captureMetrics{dir: dir, plan: &stubPlan{names: []string{"a"}}, Names: []string{"a"}, Chip: "STUB", cupti: stubCUPTI}
 	writeAgentMetrics(t, dir, 10, map[string]any{
 		"launches": 5, "starts": 1, "sampled_correlation_ids": []uint64{3},
 		"kernels": []map[string]any{{"index": 0, "name": "k0", "launches": 5, "state": "ok"}},

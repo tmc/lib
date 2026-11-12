@@ -1,11 +1,15 @@
 package main
 
 import (
+	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/x/cuptirange"
 )
 
 // cuptiMetrics is the metricsBackend that asks the loaded CUPTI.
 type cuptiMetrics struct{}
+
+// Version is the loaded CUPTI's version.
+func (cuptiMetrics) Version() (uint32, error) { return cupti.GetVersion() }
 
 // Chips lists the chips the loaded CUPTI configures counters for. It
 // starts no CUDA: reading the device's own chip name takes a context, and

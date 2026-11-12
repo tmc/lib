@@ -30,7 +30,9 @@
    the controller starts no CUDA of its own to learn it. Nothing
    here writes the journal: results go to that directory as
    metrics-PID-GENERATION.json and one counter image per completed set, at
-   finalization. A failure of any step is
+   finalization. A counter image is opaque and its evaluator does not check
+   it, so each file starts with a header saying what produced it: the CUPTI
+   version and the chip. The controller refuses one it cannot evaluate. A failure of any step is
    recorded there and never fails the capture.
 
    Included by cupti_agent.c after its helpers; not a standalone header. */
@@ -120,6 +122,17 @@ static uint64_t *metrics_flagged; /* correlation ids of sampled launches */
 static uint32_t metrics_flagged_count;
 static void *metrics_ctx;
 static char metrics_chip[32]; /* the profiled context's chip, once known */
+static uint32_t metrics_cupti_version;
+
+/* metrics_image_header starts every counter image file. Integers are
+   little-endian, as every host the agent builds for is. */
+struct metrics_image_header {
+	char magic[8]; /* "CUDAPCDI" */
+	uint32_t header_version;
+	uint32_t cupti_version;
+	char chip[32]; /* NUL padded */
+	uint64_t image_bytes;
+};
 static void *metrics_object;
 static size_t metrics_image_size;
 static uint64_t metrics_first_launch_ns;
@@ -365,6 +378,7 @@ static void metrics_enable(void *ctx) {
 	*(void **)(&device_of) = dlsym(RTLD_DEFAULT, "cuCtxGetDevice");
 	if (device_of == NULL || device_of(&device) != 0) { metrics_refuse("the context's device is unknown"); return; }
 	if (!metrics_chip_load(device)) return;
+	if (cuptiGetVersion(&metrics_cupti_version) != CUPTI_SUCCESS || metrics_cupti_version == 0) { metrics_refuse("CUPTI version unknown"); return; }
 	if (!metrics_object_enable()) return;
 	CUpti_RangeProfiler_GetCounterDataSize_Params size;
 	memset(&size, 0, sizeof(size));
@@ -674,14 +688,27 @@ static void metrics_finish(void) {
 		snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 "-%u.cdi", metrics_out, self_pid, generation, i);
 		int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 		if (fd < 0) continue;
+		struct metrics_image_header header;
+		memset(&header, 0, sizeof(header));
+		memcpy(header.magic, "CUDAPCDI", 8);
+		header.header_version = 1;
+		header.cupti_version = metrics_cupti_version;
+		snprintf(header.chip, sizeof(header.chip), "%s", metrics_chip);
+		header.image_bytes = metrics_image_size;
+		int headed = 0;
+		while (!headed) {
+			ssize_t n = write(fd, &header, sizeof(header));
+			if (n < 0 && errno == EINTR) continue;
+			headed = n == (ssize_t)sizeof(header) ? 1 : -1;
+		}
 		size_t put = 0;
-		while (put < metrics_image_size) {
+		while (headed > 0 && put < metrics_image_size) {
 			ssize_t n = write(fd, metrics_done[i].image + put, metrics_image_size - put);
 			if (n <= 0) { if (n < 0 && errno == EINTR) continue; break; }
 			put += (size_t)n;
 		}
 		(void)close(fd);
-		if (put == metrics_image_size) written++;
+		if (headed > 0 && put == metrics_image_size) written++;
 		else metrics_done[i].ranges = 0;
 	}
 	snprintf(path, sizeof(path), "%s/metrics-%" PRIu64 "-%" PRIu64 ".json", metrics_out, self_pid, generation);
@@ -690,7 +717,7 @@ static void metrics_finish(void) {
 	if (f == NULL) { pthread_mutex_unlock(&metrics_mu); return; }
 	fprintf(f, "{\"version\":1,\"pid\":%" PRIu64 ",\"generation\":%" PRIu64 ",\"reason\":", self_pid, generation);
 	metrics_json_string(f, metrics_reason);
-	fprintf(f, ",\"chip\":\"%s\"", metrics_chip);
+	fprintf(f, ",\"chip\":\"%s\",\"cupti_version\":%u", metrics_chip, metrics_cupti_version);
 	fprintf(f, ",\"passes\":%u,\"sets_wanted\":%u,\"skip\":%u,\"budget_ppm\":%" PRIu64 ",\"image_bytes\":%zu", metrics_passes, metrics_sets_wanted, metrics_skip, metrics_budget_ppm, metrics_image_size);
 	fprintf(f, ",\"launches\":%" PRIu64 ",\"starts\":%" PRIu64 ",\"stops\":%" PRIu64 ",\"resets\":%" PRIu64 ",\"gap\":%u,\"spent_ns\":%" PRIu64 ",\"first_start_ns\":%" PRIu64, metrics_launches, metrics_starts, metrics_stops, metrics_resets, metrics_gap, metrics_spent_ns, metrics_first_start_ns);
 	fprintf(f, ",\"other_context\":%" PRIu64 ",\"unnamed_or_table_full\":%" PRIu64 ",\"budget_skips\":%" PRIu64 ",\"contended\":%" PRIu64 ",\"images_written\":%u", metrics_other_context, metrics_table_full, metrics_budget_skips, metrics_contended, written);
