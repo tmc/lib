@@ -451,19 +451,6 @@ func nvl72RackEPPlan() *nvl72.RackEPMegakernelPlan {
 	return p
 }
 
-// nvl72WideEP is the intra-rack Wide-EP pipeline the rack megakernel plan
-// above derives (nvidia/x/nvl72/ep_megakernel.go CompileRackEPMegakernel);
-// NVL72WideEP has no other caller outside tests.
-func nvl72WideEP() nvl72.NVL72WideEP { return nvl72RackEPPlan().WideEP }
-
-func nvl72WideEPStages() (nvl72.NVL72WideEPPlan, nvl72.NVL72WideEPDispatch, nvl72.NVL72WideEPExpertScale, nvl72.NVL72WideEPCombine) {
-	p, d, s, c, err := nvl72WideEP().Stages()
-	if err != nil {
-		panic(err)
-	}
-	return p, d, s, c
-}
-
 // nvl72PD is the KV page transfer egraph/model's disaggregated engine
 // builds (nvidia/x/egraph/model/pd_engine.go) as egraph/cmd/egserve
 // configures it: MLA cache (512 latent + 64 RoPE, page 16 tokens:
@@ -526,7 +513,6 @@ func nvl72Units() []unit {
 	_, routerBlock := nvl72Router.Grid()
 	_, bwdBlock := nvl72SwitchBwd.Grid()
 	_, mmBlock := nvl72MultimemRMSNorm.Grid(1)
-	wPlan, wDisp, wScale, wComb := nvl72WideEPStages()
 	rackEP := nvl72RackEPPlan()
 	return []unit{
 		{
@@ -573,20 +559,6 @@ func nvl72Units() []unit {
 			kernels: []kernel{
 				{entry: "_Z13gb300_rack_epiiiPKfPKiS0_S2_PfS3_S3_S3_S3_P19gb300_rack_ep_state", block: rackEP.ThreadsPerCTA, launcher: "none: nvidia/x/nvl72/ep_megakernel.go CompileRackEPMegakernel emits it, nothing launches it"},
 			},
-		},
-		{
-			name:   "nvl72/wide_ep",
-			archs:  allArchs,
-			flags:  std17,
-			source: nvl72WideEP().Source,
-			kernels: []kernel{
-				{entry: "_Z24gb300_rack_ep_intra_planPKiPiS1_S1_Pjj", block: wPlan.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPPlan.Launcher"},
-				{entry: "_Z28gb300_rack_ep_intra_dispatchPKtPKiPKfS2_PtPiPfPjj", block: wDisp.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPDispatch.Launcher"},
-				{entry: "_Z32gb300_rack_ep_intra_expert_scalePKtPKiS0_S2_PtS3_Pjj", block: wScale.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPExpertScale.Launcher"},
-				{entry: "_Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj", block: wComb.Threads, launcher: "nvidia/x/nvl72/wide_ep.go NVL72WideEPCombine.Launcher"},
-			},
-			exceptions: exceptionsOn([]string{sm100a, sm121a}, exception{frame: 72, stores: 72, loads: 72, why: "known, not fixed in this lane"},
-				"_Z27gb300_rack_ep_intra_combinePKtS0_PKiS2_PKfS2_S0_S0_PtS5_Pjj"),
 		},
 		{
 			name:   "nvl72/kv_page_transfer",
@@ -668,7 +640,7 @@ var nvl72Sites = map[string]site{
 	"nvidia/x/nvl72/pd_disagg.go":        {n: 1, units: []string{"nvl72/kv_page_transfer"}},
 	"nvidia/x/nvl72/rubin_nvl144.go":     {n: 1, gap: "targets sm_107f only (egraph/model/lower_all.go, RubinTargetArch) and cudadevicetable has no sm_107 profile, so Check cannot judge it; needs a Rubin entry in cudadevicetable (nvcc 13.5 compiles it: 1 entry, no stack or spill) Revisit when the device-defaults lane lands an sm_107 profile in cudadevicetable."},
 	"nvidia/x/nvl72/switch_moe_bwd.go":   {n: 1, units: []string{"nvl72/switch_moe_bwd"}},
-	"nvidia/x/nvl72/wide_ep.go":          {n: 4, units: []string{"nvl72/wide_ep"}},
+	"nvidia/x/nvl72/wide_ep.go":          {n: 4, skip: "host-only: NVL72WideEPHelpers opens every stage's Source with an #error unless EG_HOST_EMU or EG_EMU is defined (4acbe5b57), so only cudahostemu compiles it"},
 }
 
 // The rest of the lane compiles through nvrtcx with no -std flag, so at

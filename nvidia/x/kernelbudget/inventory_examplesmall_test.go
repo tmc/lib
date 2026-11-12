@@ -104,11 +104,12 @@ func exFP8Source() (string, error) {
 var exLlamaPackage = &goPackage{dir: exLlama, goos: "linux"}
 
 // exMegakernelSource is serveMegakernelSource
-// (megakernel_decode_source.go:41): fmt.Sprintf of a format literal with
-// stepdesc constants as its arguments, then the constant
-// serveMegakernelBody. It reads the format and the names of the arguments
-// from the declaration and takes their values from stepdesc, so that a
-// change to either is a change to the source.
+// (megakernel_decode_source.go:103): fmt.Sprintf of a format literal with
+// stepdesc constants and integer constants of the package as its
+// arguments, then the constant serveMegakernelBody. It reads the format and
+// the names of the arguments from the declaration and takes their values
+// from stepdesc or the package, so that a change to either is a change to
+// the source.
 func exMegakernelSource() (string, error) {
 	path := filepath.Join(root, exLlama, "megakernel_decode_source.go")
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
@@ -129,7 +130,7 @@ func exMegakernelSource() (string, error) {
 			if len(vs.Names) != 1 || vs.Names[0].Name != "serveMegakernelSource" || len(vs.Values) != 1 {
 				continue
 			}
-			bad := fmt.Errorf("%s: serveMegakernelSource is not fmt.Sprintf(format, stepdesc constants...) + serveMegakernelBody", path)
+			bad := fmt.Errorf("%s: serveMegakernelSource is not fmt.Sprintf(format, constants...) + serveMegakernelBody", path)
 			sum, ok := vs.Values[0].(*ast.BinaryExpr)
 			if !ok || sum.Op != token.ADD {
 				return "", bad
@@ -151,6 +152,14 @@ func exMegakernelSource() (string, error) {
 			}
 			var args []any
 			for _, a := range call.Args[1:] {
+				if id, ok := a.(*ast.Ident); ok {
+					n, err := exLlamaPackage.intConst(id.Name)
+					if err != nil {
+						return "", fmt.Errorf("%s: serveMegakernelSource formats %s: %w", path, id.Name, err)
+					}
+					args = append(args, n)
+					continue
+				}
 				sel, ok := a.(*ast.SelectorExpr)
 				if !ok || exprString(sel.X) != "stepdesc" {
 					return "", bad

@@ -693,6 +693,17 @@ __device__ unsigned cudamega_step(const unsigned *in, int *tokens) {
 			},
 		},
 		{
+			// OpenGreenTile compiles BackgroundTrafficKernelSource in place
+			// of BackgroundKernelSource for a tile with traffic, as above.
+			name:   "cudamega/background-traffic",
+			archs:  allArchs,
+			flags:  cudamegaFlagsC,
+			source: text(cudamega.BackgroundTrafficKernelSource()),
+			kernels: []kernel{
+				{entry: cudamega.BackgroundTrafficKernelEntry, block: 128, launcher: "nvidia/x/cudamega/greentile_linux.go GreenTile.Launch"},
+			},
+		},
+		{
 			// examples/mk/partition.go RunPartitionedMegakernel: split
 			// 36/8/4 SMs, 1 block/SM, 128 threads, 32 train steps, 24 serve
 			// tokens, 16 sim frames (normalizePartitionConfig, every
@@ -760,6 +771,7 @@ __device__ unsigned cudamega_step(const unsigned *in, int *tokens) {
 
 var cudaSitesC = map[string]site{
 	"nvidia/x/cudamega/background.go":              {n: 2, units: []string{"cudamega/background"}},
+	"nvidia/x/cudamega/background_traffic.go":      {n: 2, units: []string{"cudamega/background-traffic"}},
 	"nvidia/x/cudamega/cudasrc/finite_worker.cu":   {n: 1, units: []string{"cudamega/finite"}},
 	"nvidia/x/cudamega/cudasrc/ordinary_task.cu":   {n: 1, units: []string{"cudamega/dag-worker", "cudamega/dag-worker-cta"}},
 	"nvidia/x/cudamega/cudasrc/schedule_worker.cu": {n: 1, units: []string{"cudamega/schedule"}},
