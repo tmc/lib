@@ -13,6 +13,8 @@ var (
 	ErrRankNotActive  = errors.New("rank is not active")
 	ErrNoSpareRank    = errors.New("no spare rank")
 	ErrXIDNotFatal    = errors.New("xid does not take a rank out of service")
+	ErrSpareActive    = errors.New("spare rank is already active")
+	ErrEmptyPrompt    = errors.New("empty prompt")
 )
 
 // fatalXIDs are the XID codes on which [Coordinator.FailoverRank] replaces
@@ -23,12 +25,131 @@ var fatalXIDs = map[int]bool{48: true, 79: true, 119: true, 149: true}
 // Coordinator routes prompts to prefill ranks by cached prefix and swaps
 // faulted ranks for warm spares. Its methods are safe for concurrent use;
 // callers must not modify the fields while methods run.
+//
+// Starting from a state in which no rank appears twice in ActiveRanks and
+// SpareRanks together, every method keeps these invariants, which
+// [CoordinatorEvent] records let an external checker verify:
+//
+//   - No rank appears twice in ActiveRanks and SpareRanks together, and
+//     no rank appears that was in neither before.
+//   - A call that returns an error changes nothing.
+//   - RoutePrompt changes nothing and selects an active rank whose load
+//     is below the cap.
+//   - FailoverRank, for a fatal XID only, puts the first spare at the
+//     faulted rank's position, removes that spare from SpareRanks, and
+//     drops the faulted rank's KV cache and no other.
+//   - FailoverTray replaces the tray's active ranks, in ring order, with
+//     the first spares outside the tray, drops the rest, discards the
+//     tray's spares, keeps the order of every other rank, and drops the
+//     KV caches of the tray's ranks and no others. No rank of the tray
+//     remains active or spare.
 type Coordinator struct {
 	ActiveRanks []int                       // ring / expert-parallel order
 	SpareRanks  []int                       // warm spares, used in order
 	RadixTrees  map[int]*RadixPageAllocator // per-rank KV prefix cache; nil means empty
 
-	mu sync.Mutex
+	// Trace, if non-nil, is called with a record of every method call,
+	// in call order, while the Coordinator is locked. It must not call
+	// the Coordinator's methods.
+	Trace func(CoordinatorEvent)
+
+	mu  sync.Mutex
+	seq int
+}
+
+// CoordinatorTraceVersion is the schema version of [CoordinatorEvent].
+const CoordinatorTraceVersion = 1
+
+// A CoordinatorState is the membership state a [CoordinatorEvent] records.
+type CoordinatorState struct {
+	Active []int `json:"active"` // ActiveRanks, in ring order
+	Spares []int `json:"spares"` // SpareRanks, in use order
+	Cached []int `json:"cached"` // ranks with a non-nil RadixTrees entry, ascending
+}
+
+// A CoordinatorEvent records one [Coordinator] method call. Encoded with
+// encoding/json, one event per line, it is the trace format: fields
+// appear in declaration order, slices are never null, and the encoding of
+// a call depends only on the Coordinator's state and the arguments.
+//
+// Op, Args and Result are:
+//
+//	op             args                                        result
+//	route_prompt   prompt tokens, load cap, load of each       selected rank, matched tokens
+//	               Before.Active rank in order
+//	failover_rank  faulted rank, xid                           replacement rank
+//	failover_tray  tray ranks as given                         lost, replacement pairs in ring order
+//
+// Result is empty when Err is set. Err is "" or one of no_eligible_rank,
+// rank_not_active, no_spare_rank, xid_not_fatal, spare_active,
+// empty_prompt or other.
+type CoordinatorEvent struct {
+	Version int              `json:"version"` // CoordinatorTraceVersion
+	Seq     int              `json:"seq"`     // 0 for the first call, then +1
+	Op      string           `json:"op"`
+	Args    []int            `json:"args"`
+	Result  []int            `json:"result"`
+	Err     string           `json:"err"`
+	Before  CoordinatorState `json:"before"`
+	After   CoordinatorState `json:"after"`
+}
+
+var errCodes = []struct {
+	err  error
+	code string
+}{
+	{ErrNoEligibleRank, "no_eligible_rank"},
+	{ErrRankNotActive, "rank_not_active"},
+	{ErrNoSpareRank, "no_spare_rank"},
+	{ErrXIDNotFatal, "xid_not_fatal"},
+	{ErrSpareActive, "spare_active"},
+	{ErrEmptyPrompt, "empty_prompt"},
+}
+
+func errCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	for _, e := range errCodes {
+		if errors.Is(err, e.err) {
+			return e.code
+		}
+	}
+	return "other"
+}
+
+// state returns c's membership state. c.mu must be held.
+func (c *Coordinator) state() CoordinatorState {
+	s := CoordinatorState{
+		Active: append([]int{}, c.ActiveRanks...),
+		Spares: append([]int{}, c.SpareRanks...),
+		Cached: []int{},
+	}
+	for r, a := range c.RadixTrees {
+		if a != nil {
+			s.Cached = append(s.Cached, r)
+		}
+	}
+	slices.Sort(s.Cached)
+	return s
+}
+
+// emit sends one event to c.Trace. c.mu must be held.
+func (c *Coordinator) emit(op string, before CoordinatorState, args, result []int, err error) {
+	if err != nil || result == nil {
+		result = []int{}
+	}
+	c.Trace(CoordinatorEvent{
+		Version: CoordinatorTraceVersion,
+		Seq:     c.seq,
+		Op:      op,
+		Args:    args,
+		Result:  result,
+		Err:     errCode(err),
+		Before:  before,
+		After:   c.state(),
+	})
+	c.seq++
 }
 
 // MatchPrefix returns how many leading pages of tokenPages are cached in
@@ -86,8 +207,16 @@ func paginate(tokens []int32, size int) [][]int32 {
 func (c *Coordinator) RoutePrompt(tokens []int32, load map[int]int, loadCap int) (selectedRank, matchedTokens int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.Trace != nil {
+		before := c.state()
+		args := []int{len(tokens), loadCap}
+		for _, r := range c.ActiveRanks {
+			args = append(args, load[r])
+		}
+		defer func() { c.emit("route_prompt", before, args, []int{selectedRank, matchedTokens}, err) }()
+	}
 	if len(tokens) == 0 {
-		return -1, 0, errors.New("route prompt: empty prompt")
+		return -1, 0, fmt.Errorf("route prompt: %w", ErrEmptyPrompt)
 	}
 	best, bestMatch, bestHBM := -1, -1, -1
 	for _, r := range c.ActiveRanks {
@@ -130,6 +259,10 @@ func (c *Coordinator) RoutePrompt(tokens []int32, load map[int]int, loadCap int)
 func (c *Coordinator) FailoverRank(faultedRank, xidCode int) (newActiveRanks []int, replacementRank int, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.Trace != nil {
+		before := c.state()
+		defer func() { c.emit("failover_rank", before, []int{faultedRank, xidCode}, []int{replacementRank}, err) }()
+	}
 	if !fatalXIDs[xidCode] {
 		return nil, -1, fmt.Errorf("failover rank %d: xid %d: %w", faultedRank, xidCode, ErrXIDNotFatal)
 	}
@@ -142,7 +275,7 @@ func (c *Coordinator) FailoverRank(faultedRank, xidCode int) (newActiveRanks []i
 	}
 	repl := c.SpareRanks[0]
 	if slices.Contains(c.ActiveRanks, repl) {
-		return nil, -1, fmt.Errorf("failover rank %d: spare %d is already active", faultedRank, repl)
+		return nil, -1, fmt.Errorf("failover rank %d: spare %d: %w", faultedRank, repl, ErrSpareActive)
 	}
 	c.SpareRanks = c.SpareRanks[1:]
 	c.ActiveRanks[i] = repl
@@ -170,15 +303,28 @@ type TrayFailover struct {
 //
 // FailoverTray returns [ErrRankNotActive] and changes nothing when no rank
 // of trayRanks is active.
-func (c *Coordinator) FailoverTray(trayRanks []int) (TrayFailover, error) {
+func (c *Coordinator) FailoverTray(trayRanks []int) (f TrayFailover, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.Trace != nil {
+		before := c.state()
+		args := append([]int{}, trayRanks...)
+		defer func() {
+			var result []int
+			for _, r := range before.Active {
+				if s, ok := f.Replaced[r]; ok {
+					result = append(result, r, s)
+				}
+			}
+			c.emit("failover_tray", before, args, result, err)
+		}()
+	}
 	lost := func(r int) bool { return slices.Contains(trayRanks, r) }
 	if !slices.ContainsFunc(c.ActiveRanks, lost) {
 		return TrayFailover{}, fmt.Errorf("failover tray %v: %w", trayRanks, ErrRankNotActive)
 	}
 	spares := slices.DeleteFunc(slices.Clone(c.SpareRanks), lost)
-	f := TrayFailover{Replaced: make(map[int]int)}
+	f = TrayFailover{Replaced: make(map[int]int)}
 	active := c.ActiveRanks[:0]
 	for _, r := range c.ActiveRanks {
 		switch {
