@@ -50,6 +50,9 @@ type RooflineTrajectoryReport struct {
 	Points         []CandidateRooflinePoint `json:"points"`
 }
 
+// errUnknownRooflineArch reports an architecture with no roofline ceiling.
+var errUnknownRooflineArch = errors.New("no ceiling for architecture")
+
 // ResolveHardwareRooflineSpec returns the roofline specification for the
 // requested GPU architecture ("sm_121a", "sm_100a", "sm_90a", "sm_130a").
 // Any other architecture, or none, is an error: another part's ceiling
@@ -91,7 +94,7 @@ func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
 			PeakFP32GFLOPS:       31000.0,
 		}
 	default:
-		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: no ceiling for architecture %q (have sm_90a, sm_100a, sm_121a, sm_130a)", arch)
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q (have sm_90a, sm_100a, sm_121a, sm_130a)", errUnknownRooflineArch, arch)
 	}
 	if spec.PeakHBMBandwidthGBps > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
@@ -298,6 +301,10 @@ func (s *EGServer) handleKernelsRoofline(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rep, err := BuildRooflineTrajectory(arch, iters)
+	if errors.Is(err, errUnknownRooflineArch) {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

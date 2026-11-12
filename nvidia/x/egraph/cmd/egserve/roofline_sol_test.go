@@ -202,3 +202,18 @@ func TestRooflineHTTPHandler(t *testing.T) {
 		t.Fatalf("InitialSOLPct=%.1f%% ChampionSOLPct=%.1f%% out of expected range", rep.InitialSOLPct, rep.ChampionSOLPct)
 	}
 }
+
+// TestRooflineHTTPHandlerUnknownArch checks that an architecture with no
+// ceiling is the client's error (400), not a server failure.
+func TestRooflineHTTPHandlerUnknownArch(t *testing.T) {
+	srv, err := NewEGServer(ServerConfig{Arch: "sm_121a", HiddenDim: 256, IntermDim: 512, Layers: 2})
+	if err != nil {
+		t.Fatalf("NewEGServer: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/kernels/roofline?arch=sm_89&mode=simple&bucket=1", nil)
+	rec := httptest.NewRecorder()
+	srv.handleKernelsRoofline(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+}
