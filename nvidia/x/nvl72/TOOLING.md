@@ -29,6 +29,9 @@ It checks:
   and remote device type (NVSwitch);
 - the GPU fabric probe (`nvmlGpuFabricInfo_v3`): completed, success, health
   mask;
+- each CUDA device's switch multicast and fabric memory handle support
+  (CUDA driver attributes), and its logical endpoint capability
+  (package cudafabric, reported only);
 - MNNVL cluster UUID and clique agreement across the tray's GPUs;
 - the `/dev/nvidia-caps-imex-channels` nodes, and the IMEX domain from
   `nvidia-imex-ctl -N -j` (package imex);
@@ -77,8 +80,8 @@ against constructed facts (main_test.go), not against a real tray.
 
 ## Commands from the other NVL72 lanes
 
-These are on sibling branches, not on work/nvl72-tooling. Branch and
-commit are given so a reader can check them with `git show`.
+These were made on sibling branches, named below with their original
+commits, and have since been merged; they are in this tree.
 
 - `x/cmd/nsysgaps` (work/nvl72-launch, f0925936c, c7d6e8809): reads the
   `nsys stats --report cuda_gpu_trace` CSV of a decode run, splits it into
@@ -128,12 +131,12 @@ commit are given so a reader can check them with `git show`.
 
 ## Findings from the compile suite (COMPILED, nvcc 13.4 on the GB10 host)
 
-- `nvl72.AllReduceResidualRMSNorm` with `DType: BF16` fails ptxas on
+- `nvl72.AllReduceResidualRMSNorm` with `DType: BF16` failed ptxas on
   sm_90a, sm_103a and sm_121a ("Arguments mismatch for instruction
-  'multimem.ld_reduce'"). collective.go emits `.add.v2.bf16` with one
-  32-bit register. `.add.bf16x2` compiles. F32 compiles. Fixed on
-  work/nvl72-tp in a64a53754, which is not merged here. Until it is, this
-  branch's doctor reports the compile as a failure.
+  'multimem.ld_reduce'"): collective.go emitted `.add.v2.bf16` with one
+  32-bit register. Fixed by a64a53754, which emits `.add.bf16x2`. The
+  GB10 capture in nvl72doctor's testdata predates the fix and still
+  records the failure.
 - `cudalower.TileGEMM` at its default 128×128×3 stages needs 110592 bytes of
   dynamic shared memory, which does not fit sm_121's 99 KiB. The suite
   drops to 2 stages there, as the llama-infer plans do.
@@ -159,8 +162,10 @@ None of the following can be verified without the hardware.
 5. Run a 72-rank NCCL all-reduce and all-to-all (nccl-tests under srun or
    mpirun, one process per GPU) and compare against nccltest's 4-rank
    numbers. No in-repo launcher exists.
-6. Check `NCCL_NVLS_ENABLE` / NVLS selection and multimem availability
-   (`cuMulticastGetGranularity`) before relying on nvl72 multimem kernels.
+6. Check `NCCL_NVLS_ENABLE` / NVLS selection before relying on nvl72
+   multimem kernels. nvl72doctor's `cuda fabric devN` checks that the
+   driver reports multicast support; it does not allocate a multicast
+   object (`cuMulticastGetGranularity`, `cuMulticastCreate`).
 7. Run the tcgen05 and nvl72 native gates with
    `CUDA_NVL72_NATIVE_ARCH=sm_103a` on one GPU, and compare against
    cudahostemu.

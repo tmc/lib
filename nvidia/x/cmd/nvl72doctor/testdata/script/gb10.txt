@@ -4,7 +4,8 @@
 # skip. Two checks fail. The NCCL sweep is reported as timed out: the
 # binary that made this capture misreported every finished child probe as
 # a timeout (a direct run of the probe on the same GPU passed every size).
-# The BF16 multimem all-reduce does not assemble (fixed on work/nvl72-tp).
+# The BF16 multimem all-reduce did not assemble; a64a53754 fixed it after
+# this capture. The capture predates the CUDA driver probe (schema 1).
 
 ! exec nvl72doctor -facts gb10-dgx.json
 stdout '^nvl72doctor: gb300-nvl72 on node-a \(linux/arm64\)$'
