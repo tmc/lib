@@ -25,7 +25,11 @@ func TestEstimateNsRefusesMissingTensorPeak(t *testing.T) {
 		{name: "no device", cfg: CostConfig{}, wantErr: "names no device"},
 		{name: "sm_121 without tensor peak", cfg: CostConfig{Device: "sm_121"}, wantErr: "no tensor peak for sm_121"},
 		{name: "sm_121 with tensor peak", cfg: CostConfig{Device: "sm_121", TensorTFLOPS: 88}},
-		{name: "h200 hopper tensor peak", cfg: CostConfig{Device: "NVIDIA H200"}},
+		// The 778 is H200's table entry, not an sm_90 default: the sm_90
+		// arch row (the H100 SXM) has no tensor peak.
+		{name: "sm_90 without tensor peak", cfg: CostConfig{Device: "sm_90"}, wantErr: "no tensor peak for sm_90"},
+		// 2*4096^3 FLOPs at 0.65 * 778 TFLOPS is about 0.27 ms.
+		{name: "h200 table tensor peak", cfg: CostConfig{Device: "NVIDIA H200"}, minNs: 2.5e5, maxNs: 3e5},
 		// 2*4096^3 FLOPs at 0.65 * 88.46 TFLOPS is about 2.4 ms; at
 		// Hopper's 778 it would be 0.27 ms, at GB10's FP32 40 5.3 ms.
 		{name: "gb10 measured tensor peak", cfg: CostConfig{Device: "NVIDIA GB10"}, minNs: 2e6, maxNs: 3e6},

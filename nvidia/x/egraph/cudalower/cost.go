@@ -31,8 +31,8 @@ type CostConfig struct {
 	Ceiling cudaroofline.Ceiling
 
 	// TensorTFLOPS is the BF16/FP16 tensor-core compute ceiling in TFLOPS.
-	// Zero uses the ceiling's BF16Tensor peak, or 778 on Hopper; otherwise
-	// it stays zero and tensor kernels cannot be priced.
+	// Zero uses the ceiling's BF16Tensor peak; without one it stays zero
+	// and tensor kernels cannot be priced.
 	TensorTFLOPS float64
 
 	// SMs is the streaming multiprocessor count. Zero uses the device
@@ -140,12 +140,9 @@ func (c CostConfig) norm() (CostConfig, error) {
 	if c.TensorTFLOPS <= 0 {
 		// Only the device's own tensor peak: the FP32 peak, or another
 		// architecture's tensor peak, would misprice a tensor kernel by up
-		// to an order of magnitude. cudaroofline has no Hopper tensor
-		// peak, so Hopper keeps its hand-entered dense BF16 figure.
+		// to an order of magnitude.
 		if peak, _, err := cudaroofline.NewModelWithCeiling(c.Ceiling).PeakTFLOPSFor(cudaroofline.BF16Tensor); err == nil {
 			c.TensorTFLOPS = peak
-		} else if c.isHopper() {
-			c.TensorTFLOPS = 778.0
 		}
 	}
 	if c.SMs <= 0 {

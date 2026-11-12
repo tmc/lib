@@ -8,8 +8,8 @@ import (
 )
 
 // TestEstimateLayerCostDeviceCeiling checks that a layer is priced at its own
-// device's ceilings: GB10 at its measured 88.46 BF16 TFLOPS, not 778; H200,
-// with no tensor peak in cudaroofline, by memory alone and labelled so; and a
+// device's ceilings: GB10 at its measured 88.46 BF16 TFLOPS, not 778; H200
+// at its table entry's 778, labelled unverified; and a
 // device with no ceiling, or none named, refused rather than priced as H200.
 func TestEstimateLayerCostDeviceCeiling(t *testing.T) {
 	cfg := ArchConfig{
@@ -28,7 +28,7 @@ func TestEstimateLayerCostDeviceCeiling(t *testing.T) {
 		{device: "NVIDIA B200", wantErr: true},
 		{device: "NVIDIA GB10", wantBW: 239.6, wantTFLOPS: 88.46, wantLabel: "bf16_tensor 88.46 TFLOPS (measured)"},
 		{device: "NVIDIA L4", wantBW: 261.6, wantTFLOPS: 80.08, wantLabel: "bf16_tensor 80.08 TFLOPS (measured)"},
-		{device: "NVIDIA H200", wantBW: 2740.48, wantTFLOPS: 0, wantLabel: "unknown: "},
+		{device: "NVIDIA H200", wantBW: 2740.48, wantTFLOPS: 778, wantLabel: "bf16_tensor 778.00 TFLOPS (unverified)"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.device, func(t *testing.T) {

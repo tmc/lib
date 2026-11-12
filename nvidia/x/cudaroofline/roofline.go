@@ -327,6 +327,11 @@ func residenciesFor(arch string) []string {
 // (ncu dram__bytes, ATTENTION-CAMPAIGN.md). The same campaign timed a 4096^3
 // BF16 torch.mm at about 778 TFLOP/s; that is a tensor-core figure and has no
 // place in the FP32 PeakTFLOPS below, which is the datasheet's 67 TFLOPS.
+// It is PrecisionPeaks[BF16Tensor] instead, marked Unverified: it is one
+// unsustained timing with no clock or power record, against a datasheet
+// dense BF16 figure of 989.5 TFLOPS. PrecisionPeaks[FP8Tensor] is the
+// datasheet's dense FP8 figure (3958 TFLOPS with 2:4 sparsity, halved),
+// also Unverified. MaxSMClockMHz is the datasheet boost clock, 1980 MHz.
 //
 // NVIDIA L4 (Ada, 58 SMs, 48 MiB L2, 24 GB GDDR6, 72 W board limit), measured
 // 2026-11-06 on NVIDIA L4 (driver 580.178.04) under gpu-lock:
@@ -381,8 +386,21 @@ type deviceKey struct {
 var knownDeviceCeilings = map[deviceKey]Ceiling{
 	{"nvidia h200", DeviceResident}: {
 		Architecture: "sm_90", Residency: DeviceResident, Device: "NVIDIA H200",
+		DeviceName: "NVIDIA H200", MaxSMClockMHz: 1980,
 		PeakTFLOPS: 67.0, PeakMemoryGBps: 2740.48,
 		ComputeProvenance: Unverified, MemoryProvenance: Measured,
+		PrecisionPeaks: map[Precision]PrecisionPeak{
+			BF16Tensor: {
+				PeakTFLOPS: 778.0,
+				Provenance: Unverified,
+				Citation:   "single 4096x4096x4096 BF16 torch.mm timing on NVIDIA H200, about 778 TFLOP/s, Open Kernel Challenge campaign 2026-10-22 (ATTENTION-CAMPAIGN.md), no clock or power record; NVIDIA H200 datasheet dense BF16 is 989.5 TFLOPS",
+			},
+			FP8Tensor: {
+				PeakTFLOPS: 1979.0,
+				Provenance: Unverified,
+				Citation:   "NVIDIA H200 SXM datasheet: FP8 Tensor Core 3958 TFLOPS with 2:4 sparsity, 1979 dense",
+			},
+		},
 	},
 	{"nvidia l4", DeviceResident}: {
 		Architecture: "sm_89", Residency: DeviceResident, Device: "NVIDIA L4",
