@@ -79,7 +79,9 @@ type PhaseReport struct {
 // ErrNoUserPCs reports a capture in which CUPTI counted samples and returned
 // no PC record: nothing was attributed to a kernel of the sampled context.
 // The totals are not a profile of the workload. CUPTI counts such samples
-// as non-user: it could not tie the code that ran to a module it knows.
+// as non-user: it could not tie the code that ran to a module it knows. The
+// package documentation gives one measured cause, a module loaded under a
+// callback subscription with the resource domain enabled.
 //
 // [Session.Close] returns it, with the counts, for a session whose batches
 // hold samples and no PC record, so every reader of a session sees it.

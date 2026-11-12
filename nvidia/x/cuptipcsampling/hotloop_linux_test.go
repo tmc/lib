@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cupticallback"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -76,6 +78,9 @@ type hotLoopArm struct {
 	// ImpliedHz is the clock rate at which every warp sampled once per
 	// period would give Named samples in Secs.
 	ImpliedHz float64 `json:"implied_hz"`
+
+	Err string `json:"error,omitempty"`
+	err error
 }
 
 // hotLoopReport is the run state and results of one hot-loop control.
@@ -116,12 +121,19 @@ func testHotLoopUserPCs(t *testing.T, load nvrtcx.OutputKind) {
 	if _, err := cudalock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
 	}
-	report, err := runHotLoop(load)
+	report, err := runHotLoop(load, []hotLoopArm{
+		{Iters: hotLoopIters, Period: hotLoopPeriod},
+		{Iters: 2 * hotLoopIters, Period: hotLoopPeriod},
+		{Iters: hotLoopIters, Period: hotLoopPeriod + 1},
+	}, hotLoopHooks{})
 	if data, jerr := json.Marshal(report); jerr == nil {
 		t.Logf("hot loop report: %s", data)
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(report.Arms) != 3 {
+		t.Fatalf("%d arms ran, want 3", len(report.Arms))
 	}
 	for i, a := range report.Arms {
 		if a.Dropped != 0 || a.Full != 0 {
@@ -147,7 +159,7 @@ func testHotLoopUserPCs(t *testing.T, load nvrtcx.OutputKind) {
 			t.Errorf("arm %d: %d samples in %.3fs over %d warps at 2^%d cycles implies a %.3g Hz clock", i, a.Named, a.Secs, report.Warps, a.Period, a.ImpliedHz)
 		}
 	}
-	if t.Failed() || len(report.Arms) != 3 {
+	if t.Failed() {
 		return
 	}
 	base, long, sparse := report.Arms[0], report.Arms[1], report.Arms[2]
@@ -159,7 +171,189 @@ func testHotLoopUserPCs(t *testing.T, load nvrtcx.OutputKind) {
 	}
 }
 
-func runHotLoop(load nvrtcx.OutputKind) (*hotLoopReport, error) {
+// TestNativeHotLoopShortPeriod samples the hot loop at 2^10 cycles, the
+// period at which a peer lane's capture came back with no samples and 41
+// dropped. A short period may lose samples; it must not lose them quietly.
+// An arm passes if it reports loss as an error from Read or Close, or if it
+// reports none and its samples add up: every sample is a user sample on a
+// PC record or is counted non-user.
+func TestNativeHotLoopShortPeriod(t *testing.T) {
+	if os.Getenv(hotLoopEnv) != "1" {
+		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
+	}
+	report, _ := runHotLoop(nvrtcx.OutputCUBIN, []hotLoopArm{
+		{Iters: 1 << 13, Period: 10},
+		{Iters: 1 << 20, Period: 10},
+	}, hotLoopHooks{})
+	if data, jerr := json.Marshal(report); jerr == nil {
+		t.Logf("hot loop report: %s", data)
+	}
+	if len(report.Arms) != 2 {
+		t.Fatalf("%d arms ran, want 2", len(report.Arms))
+	}
+	for i, a := range report.Arms {
+		lost := a.Dropped != 0 || a.Full != 0
+		switch {
+		case a.err != nil && lost:
+			t.Logf("arm %d: loss reported: %v", i, a.err)
+		case a.err != nil:
+			t.Errorf("arm %d: %v", i, a.err)
+		case lost:
+			t.Errorf("arm %d: dropped %d samples, hardware buffer full %d, and no error", i, a.Dropped, a.Full)
+		case a.Named == 0:
+			t.Errorf("arm %d: no user PCs in %s: total=%d non-user=%d pc records=%d", i, hotLoopKernel, a.Total, a.NonUser, a.PCRecords)
+		case a.Named+a.Other+a.NonUser != a.Total:
+			t.Errorf("arm %d: %d user samples and %d non-user do not add up to %d", i, a.Named+a.Other, a.NonUser, a.Total)
+		}
+	}
+}
+
+// TestNativeHotLoopWithSubscriber samples the hot loop while a CUPTI
+// callback subscription with the resource domain enabled is open, from
+// before the module loads until after the session closes. A peer lane's
+// test held such a subscription, to keep the module the driver loaded,
+// when its capture came back with every sample non-user.
+//
+// The subscriber tests log what CUPTI attributes and fail only if samples
+// with no PC record come back without [cuptipcsampling.ErrNoUserPCs]. Run
+// each in its own process. The package documentation records what they
+// measured.
+func TestNativeHotLoopWithSubscriber(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true})
+}
+
+// TestNativeHotLoopWithIdleSubscriber is [TestNativeHotLoopWithSubscriber]
+// with no callback domain enabled on the subscription.
+func TestNativeHotLoopWithIdleSubscriber(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{})
+}
+
+// TestNativeHotLoopAfterSubscriber is [TestNativeHotLoopWithSubscriber]
+// with the subscription closed once the module has loaded, before sampling
+// is configured.
+func TestNativeHotLoopAfterSubscriber(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, closeAfterLoad: true})
+}
+
+// TestNativeHotLoopBeforeSubscriber is [TestNativeHotLoopWithSubscriber]
+// with the subscription opened only once the module has loaded.
+func TestNativeHotLoopBeforeSubscriber(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, openAfterLoad: true})
+}
+
+// TestNativeHotLoopSubscriberAfterContext is
+// [TestNativeHotLoopWithSubscriber] with the subscription opened after the
+// context is retained and before the module loads.
+func TestNativeHotLoopSubscriberAfterContext(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, openAfterContext: true})
+}
+
+// A subscriber says how a test holds its CUPTI callback subscription.
+type subscriber struct {
+	resource         bool // enable the resource callback domain
+	openAfterContext bool // subscribe after the context is retained, not before
+	openAfterLoad    bool // subscribe after the module loads, not before
+	closeAfterLoad   bool // unsubscribe after the module loads, before sampling
+}
+
+func testHotLoopSubscriber(t *testing.T, mode subscriber) {
+	if os.Getenv(hotLoopEnv) != "1" {
+		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
+	}
+	var (
+		modules atomic.Int64
+		sub     *cupticallback.Subscription
+	)
+	subscribe := func() error {
+		var err error
+		sub, err = cupticallback.SubscribeFunc(func(evt *cupticallback.Event) {
+			if evt.Domain == cupti.CbDomainResource && evt.ID == uint32(cupti.CbidResourceModuleLoaded) {
+				modules.Add(1)
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("subscribe: %w", err)
+		}
+		if !mode.resource {
+			return nil
+		}
+		if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
+			return fmt.Errorf("enable resource domain: %w", err)
+		}
+		return nil
+	}
+	unsubscribe := func() error {
+		if sub == nil {
+			return nil
+		}
+		s := sub
+		sub = nil
+		return s.Unsubscribe()
+	}
+	defer func() {
+		if err := unsubscribe(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if !mode.openAfterContext && !mode.openAfterLoad {
+		if err := subscribe(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := runHotLoop(nvrtcx.OutputCUBIN, []hotLoopArm{{Iters: hotLoopIters, Period: hotLoopPeriod}}, hotLoopHooks{
+		context: func() error {
+			if mode.openAfterContext {
+				return subscribe()
+			}
+			return nil
+		},
+		loaded: func() error {
+			if mode.openAfterLoad {
+				return subscribe()
+			}
+			if mode.closeAfterLoad {
+				return unsubscribe()
+			}
+			return nil
+		},
+	})
+	if data, jerr := json.Marshal(report); jerr == nil {
+		t.Logf("hot loop report with subscriber %+v, open while sampling %v, that saw %d module loads: %s", mode, sub != nil, modules.Load(), data)
+	}
+	if len(report.Arms) != 1 {
+		t.Fatalf("the arm did not run: %v", err)
+	}
+	if mode.resource && !mode.openAfterLoad && modules.Load() == 0 {
+		t.Error("the subscriber saw no module load")
+	}
+	a := report.Arms[0]
+	switch {
+	case errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) && a.PCRecords == 0 && a.Total != 0:
+		t.Logf("unattributed: %v", a.err)
+	case a.err != nil:
+		t.Fatal(a.err)
+	case a.Total != 0 && a.PCRecords == 0:
+		t.Fatalf("%d samples with no PC records and no error", a.Total)
+	}
+}
+
+// hotLoopHooks are optional calls runHotLoop makes: context once the
+// primary context is retained, before the module is compiled and loaded,
+// and loaded once the module has loaded and run, before the first CUPTI
+// sampling call.
+type hotLoopHooks struct {
+	context, loaded func() error
+}
+
+// runHotLoop samples one launch of the hot loop per arm. An arm's sampling
+// error is recorded in the arm and does not stop the arms after it.
+func runHotLoop(load nvrtcx.OutputKind, arms []hotLoopArm, hooks hotLoopHooks) (*hotLoopReport, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -180,6 +374,11 @@ func runHotLoop(load nvrtcx.OutputKind) (*hotLoopReport, error) {
 	}
 	defer cuCtx.Release()
 	ctxHandle := driver.Context(cuCtx.Raw())
+	if hooks.context != nil {
+		if err := hooks.context(); err != nil {
+			return report, err
+		}
+	}
 
 	if report.DriverVersion, err = driver.DriverGetVersion(); err != nil {
 		return report, err
@@ -241,6 +440,11 @@ func runHotLoop(load nvrtcx.OutputKind) (*hotLoopReport, error) {
 		return report, fmt.Errorf("warm launch: %w", err)
 	}
 
+	if hooks.loaded != nil {
+		if err := hooks.loaded(); err != nil {
+			return report, err
+		}
+	}
 	inv, err := readInventory(ctxHandle)
 	// CUPTI opens libnvperf_host on first use, so the mapped files are read
 	// only after a CUPTI call that needs it.
@@ -248,18 +452,16 @@ func runHotLoop(load nvrtcx.OutputKind) (*hotLoopReport, error) {
 	if err != nil {
 		return report, fmt.Errorf("query stall reasons: %w", err)
 	}
-	for _, arm := range []hotLoopArm{
-		{Iters: hotLoopIters, Period: hotLoopPeriod},
-		{Iters: 2 * hotLoopIters, Period: hotLoopPeriod},
-		{Iters: hotLoopIters, Period: hotLoopPeriod + 1},
-	} {
-		err := sampleHotLoop(ctxHandle, inv, &arm, report, launch)
-		report.Arms = append(report.Arms, arm)
-		if err != nil {
-			return report, fmt.Errorf("arm iters=%d period=%d: %w", arm.Iters, arm.Period, err)
+	var errs []error
+	for _, arm := range arms {
+		arm.err = sampleHotLoop(ctxHandle, inv, &arm, report, launch)
+		if arm.err != nil {
+			arm.Err = arm.err.Error()
+			errs = append(errs, fmt.Errorf("arm iters=%d period=%d: %w", arm.Iters, arm.Period, arm.err))
 		}
+		report.Arms = append(report.Arms, arm)
 	}
-	return report, nil
+	return report, errors.Join(errs...)
 }
 
 func sampleHotLoop(ctx driver.Context, inv cuptipcsampling.ReasonInventory, arm *hotLoopArm, report *hotLoopReport, launch func(int32) error) error {
@@ -496,5 +698,145 @@ func TestNativeOtherContextIsUnsampled(t *testing.T) {
 	}
 	if report.TotalSamples != 0 {
 		t.Fatalf("CapturePhase returned %d samples with no PC records and no error", report.TotalSamples)
+	}
+}
+
+// tileLoopSource is a Tile IR kernel that spends its run in one loop of
+// matrix multiply-accumulates. Every block computes the same product.
+const tileLoopSource = `#include "cuda_tile.h"
+using namespace cuda::tiles;
+extern "C" __tile_global__ void pc_tile_loop(float* A, float* B, float* C) {
+ constexpr int M = 16, N = 16, K = 4096, TM = 16, TN = 16, TK = 16;
+ auto a = partition_view{tensor_span{assume_aligned<16>(A), extents{M, K}}, shape<TM, TK>{}};
+ auto b = partition_view{tensor_span{assume_aligned<16>(B), extents{K, N}}, shape<TK, TN>{}};
+ auto c = partition_view{tensor_span{assume_aligned<16>(C), extents{M, N}}, shape<TM, TN>{}};
+ auto sum = full<tile<float, shape<TM, TN>>>(0.0f);
+ for (auto k : irange(0, K / TK)) {
+  sum = mma(a.load(0, k), b.load(k, 0), sum);
+ }
+ c.store(sum, 0, 0);
+}`
+
+// TestNativeTileIRKernel samples a kernel the driver compiled from Tile IR,
+// on the context that runs it, and logs what CUPTI attributes to it. It
+// fails if samples with no PC record come back as a capture, and if any
+// error other than [cuptipcsampling.ErrNoUserPCs] does.
+func TestNativeTileIRKernel(t *testing.T) {
+	if os.Getenv(hotLoopEnv) != "1" {
+		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling, NVRTC 13.3 and a driver that loads Tile IR", hotLoopEnv)
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
+	}
+	const (
+		kernel = "pc_tile_loop"
+		grid   = 4096
+		m, k   = 16, 4096
+	)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	dev, err := cuda.NewDevice(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cuCtx, err := dev.PrimaryContext()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cuCtx.Release()
+	ctxHandle := driver.Context(cuCtx.Raw())
+	compiled, err := nvrtcx.Compile(tileLoopSource,
+		nvrtcx.WithArch(int(major), int(minor)), nvrtcx.WithFlag("--std=c++20"),
+		nvrtcx.WithOutput(nvrtcx.OutputTileIR), nvrtcx.WithNoCache())
+	if err != nil {
+		t.Fatalf("compile Tile IR: %v", err)
+	}
+	mod, _, err := compiled.LoadOwnedOutput(dev, nvrtcx.OutputTileIR)
+	if err != nil {
+		t.Fatalf("load Tile IR: %v", err)
+	}
+	defer mod.Close()
+	fn, err := mod.Function(kernel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bufs [3]cudamem.Slice[float32]
+	for i, n := range []int{m * k, k * m, m * m} {
+		if bufs[i], err = cudamem.Alloc[float32](dev, n); err != nil {
+			t.Fatal(err)
+		}
+		defer bufs[i].Free()
+	}
+	launch := func(n int) (time.Duration, error) {
+		start := time.Now()
+		for i := 0; i < n; i++ {
+			if err := cudalaunch.OwnedKernel(fn).Grid(grid, 1, 1).Block(1, 1, 1).On(stream).Launch(bufs[0], bufs[1], bufs[2]); err != nil {
+				return 0, err
+			}
+		}
+		err := stream.Synchronize(context.Background())
+		return time.Since(start), err
+	}
+	if _, err := launch(1); err != nil {
+		t.Fatalf("warm launch: %v", err)
+	}
+	one, err := launch(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// About half a second of the kernel, in at most 2000 launches.
+	launches := int(min(max(500*time.Millisecond/max(one, time.Microsecond), 1), 2000))
+
+	inv, err := readInventory(ctxHandle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := cuptipcsampling.Config{
+		Period: 16, WorkerSleepMS: 10,
+		MaxReasons:   len(inv.Reasons),
+		ScratchBytes: 8 << 20, HardwareBytes: 8 << 20, MaxNativeBytes: 64 << 20,
+		PCsPerBuffer: 512, MaxOutputBytes: 8 << 20, MaxReads: 1 << 12,
+		MaxNames: 4096, MaxNameBytes: 256, MaxTotalNameBytes: 4096 * 256,
+	}
+	for _, r := range inv.Reasons {
+		config.ReasonIDs = append(config.ReasonIDs, r.Index)
+	}
+	var ran time.Duration
+	report, err := cuptipcsampling.CapturePhase(context.Background(), ctxHandle,
+		cuptipcsampling.PhaseConfig{Config: config, Limits: cuptipcsampling.PhaseLimits{MaxBatches: 64, DrainTimeout: 10 * time.Second}},
+		func() error { return nil },
+		func(context.Context) (err error) {
+			ran, err = launch(launches)
+			return err
+		})
+	names := map[string]int{}
+	for _, b := range report.Batches {
+		for _, pc := range b.PCs {
+			names[pc.Name]++
+		}
+	}
+	t.Logf("phase: %d launches of %s (one takes %v) ran %v; total=%d non-user=%d dropped=%d pc records=%d by name=%v batches=%d cupti=%d driver=%d libcupti=%s libnvperf_host=%s libcuda=%v err=%v",
+		launches, kernel, one, ran, report.TotalSamples, report.NonUserSamples, report.DroppedSamples, report.PCRecords, names, report.BatchesDrained,
+		report.Info.CUPTIVersion, report.Info.DriverVersion, report.Info.CUPTILibrary, report.Info.NVPerfHostLibrary, mappedLibraries("libcuda.so"), err)
+	if ran == 0 {
+		t.Fatalf("the kernel did not run: %v", err)
+	}
+	if err != nil && !errors.Is(err, cuptipcsampling.ErrNoUserPCs) {
+		t.Fatal(err)
+	}
+	if report.TotalSamples != 0 && report.PCRecords == 0 && err == nil {
+		t.Fatalf("CapturePhase returned %d samples with no PC records and no error", report.TotalSamples)
+	}
+	if err != nil && report.PCRecords != 0 {
+		t.Fatalf("%v, with %d PC records", err, report.PCRecords)
 	}
 }
