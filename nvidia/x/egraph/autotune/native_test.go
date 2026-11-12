@@ -2,14 +2,20 @@ package autotune_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"math"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
@@ -20,6 +26,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
+	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -455,6 +462,82 @@ func TestAutotuneNativeQualification(t *testing.T) {
 	}
 	t.Logf("winner %s output max abs error %.3g vs float64 reference (arch %s)", res.Winner.Name, worst, target)
 
+	product, err := dev.Name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, capture, err := d.Decision(gemmDecisionSpec(twin, product, target, m, n, k))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("decision %s: capture sha256 %x, waived %v", dec.ID, sha256.Sum256(capture), dec.Provenance.Waived)
+	if *captureDir == "" {
+		return
+	}
+	js, err := json.MarshalIndent(dec, "", "\t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{gemmDecisionFile: append(js, '\n'), gemmCaptureFile: capture} {
+		if err := os.WriteFile(filepath.Join(*captureDir, name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+var (
+	captureDir    = flag.String("autotune.capture", "", "directory to write the native qualification's decision and capture to")
+	captureCommit = flag.String("autotune.commit", "", "commit the native qualification was built from, for the decision's provenance")
+)
+
+const (
+	gemmDecisionFile = "gb10-sgemm-decision.json"
+	gemmCaptureFile  = "gb10-sgemm-capture.json"
+)
+
+// gemmDecisionSpec describes the native qualification's SGEMM for a
+// kernelrank decision. The work is counted from gemmSource: a block reads
+// its TILE_M rows of A and columns of B over all of K once, and every
+// element of C is K multiply-adds.
+func gemmDecisionSpec(twin autotune.HardwareTwin, product, target string, m, n, k int) autotune.DecisionSpec {
+	driverVersion := ""
+	if b, err := os.ReadFile("/proc/driver/nvidia/version"); err == nil {
+		driverVersion = regexp.MustCompile(`\b\d+\.\d+\.\d+\b`).FindString(string(b))
+	}
+	return autotune.DecisionSpec{
+		ID:       fmt.Sprintf("autotune_sgemm_%dx%dx%d_%s", m, n, k, target),
+		Workload: kernelrank.Workload{Label: "tiled SGEMM", Shapes: map[string]int64{"m": int64(m), "n": int64(n), "k": int64(k)}},
+		Device:   kernelrank.Device{Product: product, Arch: target, Driver: driverVersion, Marking: kernelrank.Retained, Facts: twin.DeviceFacts()},
+		Toolchain: kernelrank.Toolchain{Compiler: "NVRTC, as loaded by nvidia/nvrtc", Flags: "physical target " + target + ", no compile cache, no other options",
+			Profiler: "CUDA events; CUPTI PC sampling at period 2^12", Marking: kernelrank.Retained},
+		Boundary: kernelrank.Boundary{Kind: kernelrank.DeviceSpan,
+			Method: "cuEventElapsedTime between events recorded on the stream before and after one launch", Marking: kernelrank.Retained},
+		Provenance: kernelrank.Provenance{Custody: kernelrank.Local,
+			Source: "nvidia/x/egraph/autotune TestAutotuneNativeQualification; capture in testdata/" + gemmCaptureFile,
+			Commit: *captureCommit, Date: time.Now().Format(time.DateOnly),
+			Contention: "one process under an inherited gpu-lock; processes outside the lock are not excluded",
+			Note:       "candidates are sampled one after another in the daemon's order, 20 launches each after a warm-up"},
+		Capture:       gemmCaptureFile,
+		SampleMarking: kernelrank.Retained,
+		Describe: func(v autotune.Variant) ([]kernelrank.Launch, kernelrank.Work, error) {
+			c := v.Candidate
+			if c.TileM <= 0 {
+				return nil, kernelrank.Work{}, fmt.Errorf("%s: no tile", c.Name)
+			}
+			shared := 2 * c.Stages * c.TileK * c.TileM * 4
+			tiles := int64(m/c.TileM) * int64(n/c.TileM)
+			return []kernelrank.Launch{{Kernel: gemmEntry, Count: 1, Grid: [3]uint32{uint32(n / c.TileM), uint32(m / c.TileM), 1},
+					Block: [3]uint32{16, 16, 1}, StaticShared: &shared}},
+				kernelrank.Work{
+					ReadBytes:       tiles * 2 * int64(k) * int64(c.TileM) * 4,
+					WriteBytes:      int64(m) * int64(n) * 4,
+					WorkingSetBytes: (int64(m)*int64(k) + int64(k)*int64(n) + int64(m)*int64(n)) * 4,
+					ScalarFLOPs:     2 * float64(m) * float64(n) * float64(k),
+					Access:          kernelrank.Sweep,
+					Derivation:      "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs",
+				}, nil
+		},
+	}
 }
 
 type agreeFunc func(ctx context.Context, serving, cand autotune.Variant) error
@@ -609,5 +692,67 @@ func TestPCRangesFromFilePointsAndAttributeBatch(t *testing.T) {
 	col.Ranges = ranges
 	if _, _, _, err := col.SampleKernelAttributed(t.Context(), autotune.Variant{Candidate: autotune.ScheduleCandidate{Name: "cand"}}, 1, nil); err == nil {
 		t.Error("SampleKernelAttributed with nil Device succeeded, want error")
+	}
+}
+
+// TestGemmDecisionSpec checks, without a device, that the native
+// qualification's description of its candidates makes a valid decision
+// and counts the work the kernel source does.
+func TestGemmDecisionSpec(t *testing.T) {
+	twin, err := autotune.TwinForTarget("sm_121a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cands := gemmCandidates()
+	syn := &synthetic{us: make(map[string]float64)}
+	for i, c := range cands {
+		syn.us[c.Name] = 30 + float64(i)
+	}
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "sgemm", MaxTrials: len(cands),
+		Builder: spillBuilder{knobBuilder{twin}, spillCandidate}}, repeating{syn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Step(t.Context(), cands); err != nil {
+		t.Fatal(err)
+	}
+	dec, _, err := d.Decision(gemmDecisionSpec(twin, "a device", "sm_121a", 256, 256, 256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dec.Candidates) != len(cands) {
+		t.Fatalf("%d candidates, want %d", len(dec.Candidates), len(cands))
+	}
+	tests := []struct {
+		name         string
+		outcome      string
+		grid         uint32
+		shared       int
+		read, flops  int64
+		write, wsize int64
+	}{
+		{"t16_k8_s2", kernelrank.Ran, 16, 2 * 2 * 8 * 16 * 4, 8 << 20, 2 << 24, 1 << 18, 3 << 18},
+		{"t32_k16_s3", kernelrank.Ran, 8, 2 * 3 * 16 * 32 * 4, 4 << 20, 2 << 24, 1 << 18, 3 << 18},
+		{"t64_k16_s2", kernelrank.Ran, 4, 2 * 2 * 16 * 64 * 4, 2 << 20, 2 << 24, 1 << 18, 3 << 18},
+		{spillCandidate, kernelrank.Failed, 2, 2 * 2 * 8 * 128 * 4, 1 << 20, 2 << 24, 1 << 18, 3 << 18},
+	}
+	for _, tt := range tests {
+		i := slices.IndexFunc(dec.Candidates, func(c kernelrank.Candidate) bool { return c.Name == tt.name })
+		if i < 0 {
+			t.Errorf("%s: not in the decision", tt.name)
+			continue
+		}
+		c := dec.Candidates[i]
+		l := c.Launches[0]
+		if c.Outcome != tt.outcome && !(tt.outcome == kernelrank.Ran && c.Outcome == "") {
+			t.Errorf("%s: outcome %q, want %q", tt.name, c.Outcome, tt.outcome)
+		}
+		if l.Grid != [3]uint32{tt.grid, tt.grid, 1} || l.StaticShared == nil || *l.StaticShared != tt.shared {
+			t.Errorf("%s: grid %v shared %v, want %d square and %d", tt.name, l.Grid, l.StaticShared, tt.grid, tt.shared)
+		}
+		w := c.Work
+		if w.ReadBytes != tt.read || int64(w.ScalarFLOPs) != tt.flops || w.WriteBytes != tt.write || w.WorkingSetBytes != tt.wsize {
+			t.Errorf("%s: work %+v, want read %d flops %d write %d working set %d", tt.name, w, tt.read, tt.flops, tt.write, tt.wsize)
+		}
 	}
 }
