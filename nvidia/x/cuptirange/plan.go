@@ -42,7 +42,7 @@ type hostAPI struct {
 // It does not collect counters or replay application work. A nonnil Plan
 // accompanying an error must be closed to retry failed native cleanup.
 // Host initialization admits the measured 64-bit layouts for CUPTI 24, 26, 28,
-// 130001, 130101, 130200, 130202, 130301, 130400 and 130500. A later release of the
+// 130001, 130101, 130202, 130301, 130400 and 130500. A later release of the
 // same CUDA major uses the newest of those layouts at or below it; a new major
 // or an older release fails before creating a host object, with an error
 // wrapping [errors.ErrUnsupported].

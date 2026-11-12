@@ -20,9 +20,6 @@ import (
 // 12.9.41 headers, with CUPTI_API_VERSION and runtime version both 27. This
 // admits that observed build; toolkit release names alone do not select a layout.
 //
-// 130200 is admitted on a different witness: it is [cupti.ApiVersion], the version
-// the Go types in nvidia/cupti were generated from.
-//
 // The admitted versions are the table in [cuptiversion].
 //
 // supportedVersion reports whether CUPTI version v has a layout: a

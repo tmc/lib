@@ -20,7 +20,7 @@ func TestVersionQualification(t *testing.T) {
 		{name: "CUDA 12.9 API version", version: 28, want: true},
 		{name: "CUDA 13.0 API version", version: 130001, want: true},
 		{name: "CUDA 13.1 API version", version: 130101, want: true},
-		{name: "CUDA 13.2 header version", version: 130200, want: true},
+		{name: "CUDA 13.2 header version", version: 130200, want: false},
 		{name: "CUDA 13.2 runtime version", version: 130202, want: true},
 		{name: "CUDA 13.3 API version", version: 130301, want: true},
 		{name: "CUDA 13.4 API version", version: 130400, want: true},

@@ -12,8 +12,7 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 // 130400 and 130500, the sizeof, alignment and offsetof of every struct in
 // that toolkit's cupti_pcsampling.h as its C compiler laid them out. All nine
 // records are identical, and tests in nvidia/cupti compare them with the Go
-// types. 130200 has no installed toolkit and no record; it stays admitted as
-// the version the bindings were once generated from.
+// types. A version with no record is refused.
 //
 // A record is a witness for cupti_pcsampling.h and for nothing else. The
 // sibling header next door is the counterexample: cupti_profiler_host.h, in the

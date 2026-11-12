@@ -56,12 +56,6 @@ var pcSamplingConsts = map[string]int64{
 	"CUPTI_PC_SAMPLING_CONFIGURATION_ATTR_TYPE_FORCE_INT":                         int64(PcSamplingConfigurationAttrTypeForceInt),
 }
 
-// pcSamplingUnprobed lists the admitted versions with no layout record, and
-// why. Every other admitted version needs a record.
-var pcSamplingUnprobed = map[uint32]string{
-	130200: "no toolkit on the measured hosts reports 130200; it was admitted as the version the bindings were once generated from",
-}
-
 // A pcLayoutField is one field line of a layout record.
 type pcLayoutField struct {
 	name         string
@@ -273,23 +267,13 @@ func TestPCSamplingAdmittedVersionsHaveRecords(t *testing.T) {
 		t.Fatal("no admitted versions")
 	}
 	for _, v := range admitted {
-		_, probed := records[v]
-		reason, exempt := pcSamplingUnprobed[v]
-		switch {
-		case probed && exempt:
-			t.Errorf("CUPTI %d has a layout record and an exemption (%s)", v, reason)
-		case !probed && !exempt:
+		if _, probed := records[v]; !probed {
 			t.Errorf("CUPTI %d is admitted for PC sampling with no layout record in testdata/pcsamplinglayout", v)
 		}
 	}
 	for v := range records {
 		if !slices.Contains(admitted, v) {
 			t.Errorf("layout record for CUPTI %d, which the table does not admit", v)
-		}
-	}
-	for v := range pcSamplingUnprobed {
-		if !slices.Contains(admitted, v) {
-			t.Errorf("exemption for CUPTI %d, which the table does not admit", v)
 		}
 	}
 	if _, ok := records[ApiVersion]; !ok {

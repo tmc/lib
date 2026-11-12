@@ -22,7 +22,7 @@ func TestLayoutShapes(t *testing.T) {
 		{version: 28, qualified: true},
 		{version: 130001, qualified: true},
 		{version: 130101, qualified: true, scoped: true},
-		{version: 130200, qualified: true, singlePass: true, scoped: true},
+		{version: 130200}, // the bindings' header version; no library reports it
 		{version: 130202, qualified: true, singlePass: true, scoped: true},
 		{version: 130301, qualified: true, singlePass: true, scoped: true},
 		{version: 130400, qualified: true, singlePass: true, scoped: true},

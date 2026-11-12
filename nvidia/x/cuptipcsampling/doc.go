@@ -25,7 +25,7 @@
 // and empty kernel names lower coverage rather than disappearing from it.
 //
 // Collection is restricted to Linux amd64/arm64. Sampling admits the recorded
-// CUPTI runtimes 130001, 130101, 130200, 130202, 130301, 130400 and 130500. Runtime
+// CUPTI runtimes 130001, 130101, 130202, 130301, 130400 and 130500. Runtime
 // 130401 retains its historical source admission with layout 130400; this alias
 // is not fresh physical qualification. Unlisted and future runtimes are refused.
 // Layout admission is not native hardware qualification. Native reason counts

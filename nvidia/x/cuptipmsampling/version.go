@@ -20,10 +20,9 @@ import (
 //     triggerMode (60 bytes).
 //   - All other ten parameter structs are byte-identical across all versions.
 //
-// 130200 retains its historical generated-header witness. 130500's witness is
-// the CUDA 13.5.0 redistributable header (cuda_cupti 13.5.25, pinned in
-// cuda-headers), not a host install: cupti_pmsampling.h is byte-identical to
-// 130400's.
+// 130500's witness is the CUDA 13.5.0 redistributable header (cuda_cupti
+// 13.5.25, pinned in cuda-headers), not a host install: cupti_pmsampling.h
+// is byte-identical to 130400's.
 //
 // The admitted versions are the table in [cuptiversion].
 //
@@ -64,7 +63,7 @@ func CheckVersion() (uint32, error) {
 // [cupti.ProfilerHostInitializeParams] for v, or 0 if v is not admitted.
 //
 // cupti_profiler_host.h appends pSinglePassMetricSetName at CUDA 13.2: the
-// layouts for 130200, 130202, 130301, 130400 and 130500 end at that field, and
+// layouts for 130202, 130301, 130400 and 130500 end at that field, and
 // the earlier ones end at pHostObject. The measured table is in
 // x/cuptirange/layout.go; the header is shared by both profiler types.
 func hostInitializeStructSize(v uint32) uint {
@@ -74,7 +73,7 @@ func hostInitializeStructSize(v uint32) uint {
 	}
 	var p cupti.ProfilerHostInitializeParams
 	switch l {
-	case 130200, 130202, 130301, 130400, 130500:
+	case 130202, 130301, 130400, 130500:
 		return uint(unsafe.Offsetof(p.PSinglePassMetricSetName) + unsafe.Sizeof(p.PSinglePassMetricSetName))
 	}
 	return uint(unsafe.Offsetof(p.PHostObject) + unsafe.Sizeof(p.PHostObject))

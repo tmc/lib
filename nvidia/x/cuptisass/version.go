@@ -15,7 +15,7 @@ import (
 // 130400: cupti_sass_metrics.h is byte-identical in all eight, the same 19674
 // bytes with md5 036af92478945463a6c50d934902fcd8. Identical bytes mean
 // identical structures, which is a stronger witness than a field-by-field
-// comparison. 130200 retains its historical generated-header witness. 130500's
+// comparison. 130500's
 // witness is the CUDA 13.5.0 redistributable header (cuda_cupti 13.5.25, pinned
 // in cuda-headers), not a host install: the same 19674 bytes and md5.
 //

@@ -21,7 +21,7 @@ func TestQualifiedVersions(t *testing.T) {
 		{130101, true, true},
 		{130202, true, true},
 		{130301, true, true},
-		{130200, true, true},
+		{130200, false, false},
 		{130400, true, true},
 		{130500, true, true},
 		{0, false, false},

@@ -30,7 +30,7 @@ func ReplayModeSupport(version uint32, mode ReplayMode) error {
 	case UserReplay:
 		return nil
 	case KernelReplay:
-		if l, _ := layoutVersion(version); l == 130200 || l == 130202 || l == 130400 {
+		if l, _ := layoutVersion(version); l == 130202 || l == 130400 {
 			return nil
 		}
 		return fmt.Errorf("cuptirange: kernel replay is not qualified for CUPTI version %d", version)

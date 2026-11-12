@@ -9,7 +9,7 @@ import (
 
 func mockSessionAPI() sessionAPI {
 	return sessionAPI{
-		version: func() (uint32, error) { return 130200, nil }, initialize: func() error { return nil },
+		version: func() (uint32, error) { return 130202, nil }, initialize: func() error { return nil },
 		enable: func(p *cupti.PmSamplingEnableParams) error { p.PPmSamplingObject = 17; return nil },
 		config: func(*cupti.PmSamplingSetConfigParams) error { return nil },
 		size:   func(p *cupti.PmSamplingGetCounterDataSizeParams) error { p.CounterDataSize = 16; return nil },

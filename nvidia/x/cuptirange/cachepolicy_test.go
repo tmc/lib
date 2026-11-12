@@ -8,7 +8,7 @@ import (
 // qualifiedVersions is the allowlist in qualifiedLayout. A flush policy is only
 // reachable for these; every other version is turned away earlier, by the
 // layout check, for a different and accurate reason.
-var qualifiedVersions = []uint32{24, 26, 27, 28, 130001, 130101, 130200, 130202, 130301, 130400}
+var qualifiedVersions = []uint32{24, 26, 27, 28, 130001, 130101, 130202, 130301, 130400}
 
 // TestFlushPoliciesAreUnreachable states in a test what the code states in a
 // comment: of the versions that get as far as the policy check, none admits a

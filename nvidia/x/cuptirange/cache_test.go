@@ -9,7 +9,7 @@ import (
 )
 
 func TestCachePolicyAdmission(t *testing.T) {
-	for _, version := range []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130500, 0, 130600} {
+	for _, version := range []uint32{24, 26, 28, 130001, 130101, 130202, 130301, 130400, 130500, 0, 130600} {
 		for _, policy := range []CachePolicy{CacheDefault, CachePreserve, CacheFlushL2, CacheFlushAll, CachePolicy(-1), CachePolicy(4)} {
 			want := qualifiedLayout(version) && (policy == CacheDefault || policy == CachePreserve)
 			if err := CachePolicySupport(version, policy); (err == nil) != want {

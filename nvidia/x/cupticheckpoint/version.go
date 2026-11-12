@@ -15,9 +15,6 @@ import (
 // 130400: CUpti_Checkpoint is identical across all eight toolkits, with
 // struct size 48 bytes ending at pPriv.
 //
-// 130200 is admitted on a different witness: it is [cupti.ApiVersion], the version
-// the Go types in nvidia/cupti were generated from.
-//
 // The admitted versions are the table in [cuptiversion].
 //
 // supportedVersion reports whether CUPTI version v has a layout: a

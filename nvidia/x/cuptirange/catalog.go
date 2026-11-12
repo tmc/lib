@@ -19,7 +19,7 @@ type Catalog struct {
 
 // NewCatalog opens the Range Profiler's metric catalog for chip and an optional
 // counter availability image. No metric names or configuration are required.
-// Versions 24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400 and 130500 have
+// Versions 24, 26, 28, 130001, 130101, 130202, 130301, 130400 and 130500 have
 // measured host layouts. A later release of the same CUDA major uses the newest
 // of those at or below it; a new major or an older release fails closed.
 // A nonnil Catalog accompanying an error retains cleanup ownership: retry Close.

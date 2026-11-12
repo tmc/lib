@@ -14,7 +14,7 @@ func TestPlanFailures(t *testing.T) {
 			failure := errors.New("native failure")
 			closed := 0
 			api := hostAPI{
-				version: func() (uint32, error) { return 130200, nil },
+				version: func() (uint32, error) { return 130202, nil },
 				initialize: func(p *cupti.ProfilerHostInitializeParams) error {
 					if stage == "initialize" {
 						return failure
@@ -106,7 +106,7 @@ func TestPlanCleanupRetry(t *testing.T) {
 	failure := errors.New("native failure")
 	closes := 0
 	api := hostAPI{
-		version:    func() (uint32, error) { return 130200, nil },
+		version:    func() (uint32, error) { return 130202, nil },
 		initialize: func(p *cupti.ProfilerHostInitializeParams) error { p.PHostObject = 9; return nil },
 		add:        func(*cupti.ProfilerHostConfigAddMetricsParams) error { return failure },
 		deinitialize: func(p *cupti.ProfilerHostDeinitializeParams) error {
@@ -163,7 +163,6 @@ func TestPlanRuntimeHostLayout(t *testing.T) {
 		// 13.1 extends the properties struct only, so initialization keeps
 		// the 13.0 size while 13.2 and later grow to 56.
 		{"CUDA 13.1", 130101, nil, 48},
-		{"generated 13.2", 130200, nil, 56},
 		{"CUDA 13.2", 130202, nil, 56},
 		{"CUDA 13.3", 130301, nil, 56},
 		{"CUDA 13.4", 130400, nil, 56},

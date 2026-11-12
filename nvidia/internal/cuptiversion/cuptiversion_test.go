@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var qualified = []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400}
+var qualified = []uint32{24, 26, 28, 130001, 130101, 130202, 130301, 130400}
 
 func TestLayout(t *testing.T) {
 	tests := []struct {
@@ -18,7 +18,8 @@ func TestLayout(t *testing.T) {
 		{130401, 130400, true}, // newer patch
 		{130500, 130400, true}, // newer minor
 		{139999, 130400, true},
-		{130201, 130200, true}, // between qualified releases
+		{130201, 130101, true}, // between qualified releases
+		{130200, 130101, true}, // never reported by a measured library
 		{130100, 130001, true},
 		{25, 24, true},
 		{29, 28, true},
@@ -37,7 +38,7 @@ func TestLayout(t *testing.T) {
 }
 
 func TestAdmittedLayout(t *testing.T) {
-	for _, v := range []uint32{24, 26, 28, 130001, 130101, 130200, 130202, 130301, 130400, 130401} {
+	for _, v := range []uint32{24, 26, 28, 130001, 130101, 130202, 130301, 130400, 130401} {
 		want := v
 		if v == 130401 {
 			want = 130400

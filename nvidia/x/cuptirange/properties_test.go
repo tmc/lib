@@ -25,15 +25,15 @@ func TestProperties(t *testing.T) {
 		v.MetricCollectionScope = cupti.MetricCollectionScopeDevice
 		return nil
 	}
-	got, err := p.properties("dram__bytes_read.sum", 64, 130200, query)
-	if err != nil || got.Dimension != "byte" || got.Description != "native description" || got.Scope != cupti.MetricCollectionScopeDevice || got.CUPTIVersion != 130200 {
+	got, err := p.properties("dram__bytes_read.sum", 64, 130202, query)
+	if err != nil || got.Dimension != "byte" || got.Description != "native description" || got.Scope != cupti.MetricCollectionScopeDevice || got.CUPTIVersion != 130202 {
 		t.Fatalf("properties=%+v err=%v", got, err)
 	}
 	strings.data[0][0] = 'x'
 	if got.Description != "native description" {
 		t.Fatal("borrowed description escaped")
 	}
-	if got, err := p.properties("dram__bytes_read.sum", 4, 130200, query); err == nil || got != (MetricProperties{}) {
+	if got, err := p.properties("dram__bytes_read.sum", 4, 130202, query); err == nil || got != (MetricProperties{}) {
 		t.Fatalf("partial properties=%+v err=%v", got, err)
 	}
 }
@@ -48,15 +48,15 @@ func TestPropertiesRejectsUnknownABIAndScope(t *testing.T) {
 			t.Fatal("unknown ABI accepted")
 		}
 	}
-	if _, err := p.properties("metric", 64, 130200, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { return nil }); err == nil {
+	if _, err := p.properties("metric", 64, 130202, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { return nil }); err == nil {
 		t.Fatal("unwritten scope became measured context scope")
 	}
 	want := errors.New("permission denied")
-	if _, err := p.properties("metric", 64, 130200, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { return want }); !errors.Is(err, want) {
+	if _, err := p.properties("metric", 64, 130202, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { return want }); !errors.Is(err, want) {
 		t.Fatalf("native error=%v", err)
 	}
 	p.host = 0
-	if _, err := p.properties("metric", 64, 130200, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { t.Fatal("queried closed host"); return nil }); err == nil {
+	if _, err := p.properties("metric", 64, 130202, func(*cupti.ProfilerHostGetMetricPropertiesParams) error { t.Fatal("queried closed host"); return nil }); err == nil {
 		t.Fatal("closed host accepted")
 	}
 }
@@ -95,7 +95,7 @@ func TestPropertiesScopedVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer names.close()
-	for _, version := range []uint32{130101, 130200, 130202, 130301, 130400} {
+	for _, version := range []uint32{130101, 130202, 130301, 130400} {
 		p := &Plan{host: 1}
 		got, err := p.properties("metric", 64, version, func(v *cupti.ProfilerHostGetMetricPropertiesParams) error {
 			if v.StructSize != 64 {

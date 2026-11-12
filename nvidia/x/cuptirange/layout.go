@@ -15,7 +15,6 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 //	28      pHostObject                metricType
 //	130001  pHostObject                metricType
 //	130101  pHostObject                metricCollectionScope
-//	130200  pSinglePassMetricSetName   metricCollectionScope
 //	130202  pSinglePassMetricSetName   metricCollectionScope
 //	130301  pSinglePassMetricSetName   metricCollectionScope
 //	130400  pSinglePassMetricSetName   metricCollectionScope
@@ -32,10 +31,9 @@ import "github.com/tmc/lib/nvidia/internal/cuptiversion"
 // native memory error rather than a mismatch, because CUPTI writes these fields
 // in place through the pointer it is given.
 //
-// 130200 is the historical version the bindings in nvidia/cupti were
-// generated from, and its struct shapes are the ones the Go types express. No
-// library on the hosts measured here reports it; the 13.2 toolkit installed
-// reports 130202, with the same two shapes.
+// 130200, the version the bindings in nvidia/cupti were once generated
+// from, is not admitted: no library on the hosts measured here reports it.
+// The 13.2 toolkit installed reports 130202.
 //
 // The GB10 host's CUDA 12 libraries reported 24, 26 and 28. peer-b's
 // 2026-09-15 L4 report independently measured CUDA 12.9.41 reporting 27, with
@@ -60,7 +58,7 @@ func qualifiedLayout(version uint32) bool {
 func singlePassInitialize(version uint32) bool {
 	l, _ := layoutVersion(version)
 	switch l {
-	case 130200, 130202, 130301, 130400, 130500:
+	case 130202, 130301, 130400, 130500:
 		return true
 	}
 	return false
