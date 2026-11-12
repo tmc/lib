@@ -1,15 +1,17 @@
 // Kernelrankdevice measures how far the stock kernel cost models are from
 // one CUDA device, on a small fixed suite of kernel decisions.
 //
-//	kernelrankdevice -o corpus.jsonl [-n 10] [-l2-bytes N] [-driver V] [-contention TEXT]
+//	kernelrankdevice -o corpus.jsonl [-n 10] [-seed N] [-driver V] [-contention TEXT]
 //	kernelrankdevice -score corpus.jsonl [-v]
+//	kernelrankdevice -stamp
 //
 // With -o it runs the suite on the first CUDA device and writes two
 // files that must not exist: the corpus, in package kernelrank's format,
 // and beside it a raw sample log (-raw, by default the corpus name with
 // .raw.jsonl). Then it prints the report. With -score it prints the
-// report for a corpus that already exists and needs no device. Without a
-// CUDA device, -o fails and says so.
+// report for a corpus that already exists and needs no device. With
+// -stamp it prints the state of host and device and runs no kernel.
+// Without a CUDA device, -o and -stamp fail and say so.
 //
 // # The suite
 //
@@ -26,34 +28,55 @@
 //
 // Times are differences of %globaltimer read inside the kernels: the
 // latest block exit minus the earliest block entry. No host clock enters
-// a sample. Each decision is run in rounds, every candidate once per
-// round and the direction alternating, two untimed rounds and then -n
-// timed ones. The first candidate runs twice in every round; its second
-// run is the decision's A/A null arm and is recorded as the control. Every
-// candidate's output is checked once before timing.
+// a sample. Each decision is run in rounds, two untimed and then -n timed
+// ones. A round runs every candidate once, and the first candidate a
+// second time as the decision's A/A null arm, recorded as the control,
+// in an order drawn for that round from -seed. Nothing is reset between
+// arms: what one arm leaves in the caches is part of what the next one
+// is measured under, and a random order keeps that from repeating with
+// the round. The raw log names each sample's predecessor, so the
+// carry-over can be read out. Every candidate's output is checked once
+// before timing. Ten samples per candidate is the least the collector
+// accepts; a run meant to be cited should take 20 or more.
 //
 // A sample cites its line of the raw log and that line's SHA-256. The
 // corpus records the device as the driver names it, the driver and
-// compiler versions, the compiler flags, the digest of each candidate's
-// source and the registers, shared memory and frame of each kernel as
-// its cubin states them. It waives what the collector does not have: the
-// blocks per SM the device actually held, and a stall profile. The L2
-// capacity is recorded only when given with -l2-bytes, as unverified.
+// compiler versions, the compiler flags, the seed, the digest of each
+// candidate's source, and the registers, shared memory, frame and text
+// size of each kernel as its cubin states them. Launches queued behind
+// another of the same sample say so. Device memory and L2 capacity are
+// the driver's own figures, marked probed; no capacity is taken from the
+// command line. The corpus waives what the collector does not have: the
+// blocks per SM the device actually held, and a stall profile.
+//
+// # The state of the device
+//
+// Before the first kernel and after the last the collector stamps the
+// host's load average, the number of other compute processes on the
+// device and the memory they hold, as nvidia-smi lists them, and the
+// device's free memory. Both stamps go into every decision's contention
+// record, after whatever -contention states, and no process, user or
+// host is named. The collector then prints one line: "quiet: yes" when
+// both stamps show no other compute process on the device, "quiet: no"
+// otherwise, including when the list could not be read. That line is all
+// it says about the run. Whether a run can be cited is for its reader to
+// decide; a quiet stamp at both ends does not show the time between.
 //
 // # The report
 //
-// For each stock model the report gives the ranking tally of
-// [kernelrank.Score] and the time error of [kernelrank.ScoreError], over
-// everything and over the held-out part (every second candidate of a
-// decision). The stock models are package stockform's stepplan and
+// The report leads with time error: for each stock model, the summary of
+// [kernelrank.ScoreError] over all candidates and over the held-out ones
+// (every second candidate of a decision). Then it gives the ranking tally
+// of [kernelrank.Score], and then each decision with the noise floor its
+// pairs were judged under: two candidates whose medians differ by less
+// than the floor are a tie in the tally. The floor is printed with its
+// parts as [kernelrank.Decision.Floors] gives them: the A/A gap between
+// the null arm and the candidate it repeats, the range, which decides
+// nothing, and any candidate whose samples fall in two groups and so has
+// no order. The stock models are package stockform's stepplan and
 // cudalower forms and kernelrank's structural model calibrated on the
 // corpus's fit candidates. For the structural model only the held-out
-// lines are a test. Two candidates whose medians differ by less than the
-// decision's noise floor are a tie in the tally. The report prints the
-// floor with its parts as [kernelrank.Decision.Floors] gives them: the
-// A/A gap between the null arm and the candidate it repeats, the range,
-// which decides nothing, and any candidate whose samples fall in two
-// groups and so has no order.
+// lines are a test.
 //
 // # What the numbers mean
 //
@@ -84,6 +107,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
@@ -92,10 +116,11 @@ var (
 	out        = flag.String("o", "", "corpus file to collect into; must not exist")
 	rawPath    = flag.String("raw", "", "raw sample log; must not exist (default: the corpus name with .raw.jsonl)")
 	score      = flag.String("score", "", "score an existing corpus file instead of collecting")
-	samples    = flag.Int("n", 10, "timed samples per candidate, at least 10")
-	l2Bytes    = flag.Int64("l2-bytes", 0, "L2 cache capacity of the device, recorded as unverified")
+	stampOnly  = flag.Bool("stamp", false, "print the state of host and device and whether the device is quiet, and run nothing")
+	samples    = flag.Int("n", 10, "timed samples per candidate, at least 10; 20 or more for a run meant to be cited")
+	seed       = flag.Uint64("seed", 0, "seed of the arm order of each round (default: taken from the clock and recorded)")
 	driverVer  = flag.String("driver", "", "kernel driver version, as nvidia-smi reports it")
-	contention = flag.String("contention", "not stated", "what else could use the device during the run")
+	contention = flag.String("contention", "not stated", "what excluded other users of the device during the run; the measured state is appended")
 	id         = flag.String("id", "device-suite", "prefix of the decision IDs")
 	verbose    = flag.Bool("v", false, "list every scored pair and candidate")
 )
@@ -110,8 +135,17 @@ func main() {
 }
 
 func run() error {
-	if (*out == "") == (*score == "") || flag.NArg() != 0 {
-		return errors.New("usage: kernelrankdevice -o corpus.jsonl | -score corpus.jsonl")
+	if modes := b2i(*out != "") + b2i(*score != "") + b2i(*stampOnly); modes != 1 || flag.NArg() != 0 {
+		return errors.New("usage: kernelrankdevice -o corpus.jsonl | -score corpus.jsonl | -stamp")
+	}
+	if *stampOnly {
+		s, err := stampDevice()
+		if err != nil {
+			return err
+		}
+		fmt.Println(runState{start: s, end: s}.quiet())
+		fmt.Printf("state: %v\n", s)
+		return nil
 	}
 	if *score != "" {
 		f, err := os.Open(*score)
@@ -134,7 +168,10 @@ func run() error {
 		return err
 	}
 	defer raw.Close()
-	ds, err := collect(raw, options{id: *id, samples: *samples, l2Bytes: *l2Bytes, driver: *driverVer, contention: *contention, rawName: *rawPath})
+	if *seed == 0 {
+		*seed = uint64(time.Now().UnixNano())
+	}
+	ds, state, err := collect(raw, options{id: *id, samples: *samples, seed: *seed, driver: *driverVer, contention: *contention, rawName: *rawPath})
 	if errors.Is(err, errNoDevice) {
 		os.Remove(*rawPath) // nothing was written to it
 	}
@@ -147,8 +184,16 @@ func run() error {
 	if err := writeCorpus(*out, ds); err != nil {
 		return err
 	}
+	fmt.Printf("%s\norder seed %d, %d samples per candidate\n", state.quiet(), state.seed, *samples)
 	report(os.Stdout, ds, *verbose)
 	return nil
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // writeCorpus writes ds to a new file, one decision per line.

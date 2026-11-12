@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/elf"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"path/filepath"
 	"runtime/debug"
 	"slices"
@@ -38,7 +41,7 @@ var errNoDevice = errors.New("no CUDA device")
 type options struct {
 	id         string // prefix of decision and experiment IDs
 	samples    int    // timed samples per arm
-	l2Bytes    int64  // L2 capacity; 0 leaves it unrecorded
+	seed       uint64 // seed of the arm orders
 	driver     string // kernel driver version, as the operator read it
 	contention string // what else could use the device during the run
 	rawName    string // name of the raw sample log, as samples cite it
@@ -51,6 +54,7 @@ type unit struct {
 	cubinSHA  string
 	cubinSize int
 	info      map[string]cudaoccupancy.KernelResourceInfo
+	code      map[string]int // bytes of each kernel's text section
 }
 
 // A record is what every decision of a run states about the run.
@@ -70,6 +74,7 @@ type rig struct {
 	rec    record
 	raw    *rawLog
 	order  int
+	prev   string // the arm that ran last, as the raw log names it
 	closer []func() error
 }
 
@@ -88,6 +93,7 @@ type rawSample struct {
 	Warmup     bool      `json:"warmup"`
 	Sample     int       `json:"sample"`
 	Order      int       `json:"order"`
+	Previous   string    `json:"previous_arm"` // the arm that ran just before; empty at the start of an experiment
 	Kernel     string    `json:"kernel"`
 	Launches   int       `json:"launches"`
 	Grid       uint32    `json:"grid"`
@@ -121,33 +127,68 @@ type timing struct {
 }
 
 // collect runs the suite on the first CUDA device, writes every sample
-// to raw as it is taken and returns the decisions. It returns an error
-// wrapping errNoDevice when there is no device to run on.
-func collect(raw io.Writer, opt options) ([]kernelrank.Decision, error) {
+// to raw as it is taken and returns the decisions and the run's state.
+// It stamps the state of host and device before the first kernel and
+// after the last, and writes both stamps into every decision. It returns
+// an error wrapping errNoDevice when there is no device to run on.
+func collect(raw io.Writer, opt options) ([]kernelrank.Decision, runState, error) {
+	state := runState{seed: opt.seed}
 	if opt.samples < 10 {
-		return nil, fmt.Errorf("%d samples per candidate, want at least 10", opt.samples)
+		return nil, state, fmt.Errorf("%d samples per candidate, want at least 10", opt.samples)
 	}
 	r, err := newRig(raw, opt)
 	if err != nil {
-		return nil, err
+		return nil, state, err
 	}
 	defer r.close()
 	sms, err := r.dev.MultiprocessorCount()
 	if err != nil {
-		return nil, fmt.Errorf("read SM count: %w", err)
+		return nil, state, fmt.Errorf("read SM count: %w", err)
+	}
+	state.start = takeStamp(r.dev)
+	if _, _, err := r.raw.write(map[string]any{"stamp": "start", "state": state.start}); err != nil {
+		return nil, state, err
 	}
 	var out []kernelrank.Decision
-	for _, e := range suite(sms) {
-		ds, err := r.measure(e)
+	for i, e := range suite(sms) {
+		ds, err := r.measure(i, e)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", e.id, err)
+			return nil, state, fmt.Errorf("%s: %w", e.id, err)
 		}
 		out = append(out, ds...)
 	}
-	return out, nil
+	state.end = takeStamp(r.dev)
+	if _, _, err := r.raw.write(map[string]any{"stamp": "end", "state": state.end}); err != nil {
+		return nil, state, err
+	}
+	for i := range out {
+		out[i].Provenance.Contention = contentionText(opt.contention, state)
+		if err := out[i].Validate(); err != nil {
+			return nil, state, err
+		}
+	}
+	return out, state, nil
 }
 
-func newRig(raw io.Writer, opt options) (*rig, error) {
+// contentionText returns the text every decision of a run records about what
+// else could use the device: the operator's statement and both stamps.
+func contentionText(stated string, s runState) string {
+	return fmt.Sprintf("%s; at the start: %v; at the end: %v", stated, s.start, s.end)
+}
+
+// stampDevice opens the device, reads one stamp and closes it. It runs
+// no kernel.
+func stampDevice() (stamp, error) {
+	dev, err := openDevice()
+	if err != nil {
+		return stamp{}, err
+	}
+	return takeStamp(dev), nil
+}
+
+// openDevice returns the first CUDA device, or an error wrapping
+// errNoDevice when there is none.
+func openDevice() (*cuda.Device, error) {
 	if err := driver.Load(""); err != nil {
 		return nil, fmt.Errorf("%w: load driver: %v", errNoDevice, err)
 	}
@@ -160,6 +201,14 @@ func newRig(raw io.Writer, opt options) (*rig, error) {
 	dev, err := cuda.NewDevice(0)
 	if err != nil {
 		return nil, fmt.Errorf("open device 0: %w", err)
+	}
+	return dev, nil
+}
+
+func newRig(raw io.Writer, opt options) (*rig, error) {
+	dev, err := openDevice()
+	if err != nil {
+		return nil, err
 	}
 	r := &rig{dev: dev, rec: record{units: make(map[int]*unit), opt: opt}, raw: &rawLog{w: raw}}
 	ok := false
@@ -194,9 +243,11 @@ func newRig(raw io.Writer, opt options) (*rig, error) {
 		Facts: map[string]kernelrank.Fact{
 			kernelrank.FactMemoryBytes: {Value: float64(mem), Basis: kernelrank.Probed, Note: "cuDeviceTotalMem when the corpus was collected"},
 		}}
-	if opt.l2Bytes > 0 {
-		d.Facts[kernelrank.FactL2Bytes] = kernelrank.Fact{Value: float64(opt.l2Bytes), Basis: kernelrank.Unverified,
-			Note: "stated on the collector's command line; not probed"}
+	// The driver states the L2 capacity of the device it runs. A driver
+	// that does not leaves the fact out; nobody supplies one.
+	if l2, err := dev.Attribute(driver.DevAttrL2CacheSize); err == nil && l2 > 0 {
+		d.Facts[kernelrank.FactL2Bytes] = kernelrank.Fact{Value: float64(l2), Basis: kernelrank.Probed,
+			Note: "cuDeviceGetAttribute(CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE) when the corpus was collected"}
 	}
 	if r.stream, err = dev.NewStream(); err != nil {
 		return nil, fmt.Errorf("create stream: %w", err)
@@ -223,10 +274,10 @@ func newRig(raw io.Writer, opt options) (*rig, error) {
 	}
 	units := make(map[string]any)
 	for u, c := range r.rec.units {
-		units[fmt.Sprintf("unroll=%d", u)] = map[string]any{"source_sha256": c.sourceSHA, "cubin_sha256": c.cubinSHA, "cubin_bytes": c.cubinSize}
+		units[fmt.Sprintf("unroll=%d", u)] = map[string]any{"source_sha256": c.sourceSHA, "cubin_sha256": c.cubinSHA, "cubin_bytes": c.cubinSize, "code_bytes": c.code}
 	}
 	r.rec.dev = d
-	header := map[string]any{"device": d, "compiler": r.rec.compiler, "flags": r.rec.flags, "units": units}
+	header := map[string]any{"device": d, "compiler": r.rec.compiler, "flags": r.rec.flags, "units": units, "order_seed": opt.seed}
 	if _, _, err := r.raw.write(map[string]any{"header": header}); err != nil {
 		return nil, err
 	}
@@ -260,8 +311,8 @@ func unitSource(unroll int) string {
 }
 
 // compile compiles and loads the kernel source at one unroll factor,
-// bypassing every compile cache, and reads each kernel's resources from
-// the cubin.
+// bypassing every compile cache, and reads each kernel's resources and
+// the size of its text from the cubin.
 func (r *rig) compile(unroll int) error {
 	if r.rec.units[unroll] != nil {
 		return nil
@@ -283,12 +334,44 @@ func (r *rig) compile(unroll int) error {
 	for _, k := range infos {
 		u.info[k.Name] = k
 	}
+	if u.code, err = codeBytes(cubin); err != nil {
+		return fmt.Errorf("read cubin unroll=%d: %w", unroll, err)
+	}
 	if u.mod, err = compiled.LoadModule(r.dev); err != nil {
 		return fmt.Errorf("load unroll=%d: %w", unroll, err)
 	}
 	r.closer = append(r.closer, u.mod.Close)
 	r.rec.units[unroll] = u
 	return nil
+}
+
+// codeBytes returns the size of each kernel's text in a cubin: sh_size of
+// its section .text.<kernel>. Constant sections are not counted.
+func codeBytes(cubin []byte) (map[string]int, error) {
+	f, err := elf.NewFile(bytes.NewReader(cubin))
+	if err != nil {
+		return nil, fmt.Errorf("parse cubin: %w", err)
+	}
+	defer f.Close()
+	code := make(map[string]int)
+	for _, s := range f.Sections {
+		if kernel, ok := strings.CutPrefix(s.Name, ".text."); ok {
+			code[kernel] = int(s.Size)
+		}
+	}
+	return code, nil
+}
+
+// orders returns the order of n arms in each of rounds rounds of one
+// experiment: independent uniform permutations drawn from seed and the
+// experiment's index in the suite. Every arm runs once per round.
+func orders(seed uint64, experiment, rounds, n int) [][]int {
+	rng := rand.New(rand.NewPCG(seed, uint64(experiment)))
+	out := make([][]int, rounds)
+	for i := range out {
+		out[i] = rng.Perm(n)
+	}
+	return out
 }
 
 // run takes one sample of a: it launches the arm's kernels on one stream
@@ -356,9 +439,12 @@ func (r *rig) check(a arm) error {
 }
 
 // measure times every arm of e and a repeat of the first arm as an A/A
-// null. A round runs each arm once; rounds alternate direction so that no
-// arm always follows the same neighbour.
-func (r *rig) measure(e experiment) ([]kernelrank.Decision, error) {
+// null. A round runs each arm once, in an order drawn anew for the round
+// (see orders), and every sample records the arm that ran before it, so
+// what one arm leaves behind for the next can be read out of the raw log
+// instead of repeating with the round. Nothing is reset between arms. e
+// is experiment number index of the suite.
+func (r *rig) measure(index int, e experiment) ([]kernelrank.Decision, error) {
 	opt := r.rec.opt
 	null := len(e.arms)
 	arms := append(slices.Clone(e.arms), e.arms[0])
@@ -368,28 +454,27 @@ func (r *rig) measure(e experiment) ([]kernelrank.Decision, error) {
 		}
 	}
 	times := make([][]timing, len(arms))
-	for round := range warmups + opt.samples {
-		order := make([]int, len(arms))
-		for i := range order {
-			order[i] = i
-		}
-		if round%2 == 1 {
-			slices.Reverse(order)
-		}
+	r.prev = ""
+	for round, order := range orders(opt.seed, index, warmups+opt.samples, len(arms)) {
 		for _, i := range order {
 			a := arms[i]
+			name := a.name
+			if i == null {
+				name += " (null)"
+			}
 			sum, span, stamps, err := r.run(a)
 			if err != nil {
 				return nil, err
 			}
 			u := r.rec.units[max(1, a.unroll)]
 			line, sha, err := r.raw.write(rawSample{Experiment: e.id, Arm: a.name, Null: i == null, Warmup: round < warmups,
-				Sample: round - warmups, Order: r.order, Kernel: a.kernel, Launches: a.count, Grid: a.grid, Block: a.block,
+				Sample: round - warmups, Order: r.order, Previous: r.prev, Kernel: a.kernel, Launches: a.count, Grid: a.grid, Block: a.block,
 				SumNs: sum, SpanNs: span, Stamps: stamps, CubinSHA: u.cubinSHA, SourceSHA: u.sourceSHA, Time: time.Now().UTC()})
 			if err != nil {
 				return nil, err
 			}
 			r.order++
+			r.prev = name
 			if round >= warmups {
 				times[i] = append(times[i], timing{sum, span, fmt.Sprintf("%s:%d", filepath.Base(opt.rawName), line), sha})
 			}
@@ -432,7 +517,7 @@ func (r record) decision(e experiment, kind string, times [][]timing) (kernelran
 			Commit:     commit(),
 			Date:       time.Now().UTC().Format(time.DateOnly),
 			Contention: opt.contention,
-			Note:       fmt.Sprintf("%d untimed rounds, then %d rounds of every candidate in alternating direction; the control is a second run of its candidate in every round", warmups, opt.samples),
+			Note:       fmt.Sprintf("%d untimed rounds, then %d rounds; each round runs every candidate and the control once, in an order drawn for that round from seed %d; the control is a second run of its candidate; nothing is reset between arms, and the raw log names each sample's predecessor", warmups, opt.samples, opt.seed),
 		},
 	}
 	if kind == kernelrank.DeviceSpan {
@@ -449,10 +534,24 @@ func (r record) decision(e experiment, kind string, times [][]timing) (kernelran
 		if !ok || info.RegisterAllocation != cudaoccupancy.RegisterAllocationPresent {
 			return d, fmt.Errorf("no compiled resources for %s", a.kernel)
 		}
+		code, ok := u.code[a.kernel]
+		if !ok {
+			return d, fmt.Errorf("no text section for %s", a.kernel)
+		}
 		reg, shared, frame := info.Registers, info.SharedMemBytes, info.FrameSizeBytes
-		c := kernelrank.Candidate{Name: a.name, Split: kernelrank.Fit, Work: a.work, SourceSHA256: u.sourceSHA,
-			Launches: []kernelrank.Launch{{Kernel: a.kernel, Count: a.count, Grid: [3]uint32{a.grid, 1, 1}, Block: [3]uint32{a.block, 1, 1},
-				Registers: &reg, StaticShared: &shared, FrameBytes: &frame}}}
+		first := kernelrank.Launch{Kernel: a.kernel, Count: 1, Grid: [3]uint32{a.grid, 1, 1}, Block: [3]uint32{a.block, 1, 1},
+			Registers: &reg, StaticShared: &shared, FrameBytes: &frame, CodeBytes: &code}
+		c := kernelrank.Candidate{Name: a.name, Split: kernelrank.Fit, Work: a.work, SourceSHA256: u.sourceSHA, Launches: []kernelrank.Launch{first}}
+		if a.count > 1 {
+			// The launches after a sample's first are queued on the
+			// stream with no host wait, which is what stream_queued
+			// names. The first follows a host wait that lies outside
+			// every span the sample records, so its record does not
+			// say how it follows.
+			rest := first
+			rest.Count, rest.Follows = a.count-1, kernelrank.StreamQueued
+			c.Launches = append(c.Launches, rest)
+		}
 		if i%2 == 1 {
 			c.Split = kernelrank.HeldOut
 		}

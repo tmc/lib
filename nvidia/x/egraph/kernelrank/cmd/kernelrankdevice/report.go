@@ -32,13 +32,46 @@ func stockModels(ds []kernelrank.Decision) []model {
 	}
 }
 
-// report prints, for each decision of ds, the measured medians and the
-// parts of its noise floor ([kernelrank.Floors]), and for each stock model the ranking tally of
-// [kernelrank.Score] and the time error of [kernelrank.ScoreError]: over
-// everything, and over the held-out part, which is the only part a fitted
-// model has not read. With verbose it lists every scored pair and
-// candidate.
+// report prints the time error of each stock model on ds
+// ([kernelrank.ScoreError]), then its ranking tally ([kernelrank.Score]),
+// then each decision with its measured medians and the noise floor its
+// pairs were judged under ([kernelrank.Floors]). Each score is given over
+// everything and over the held-out part, which is the only part a fitted
+// model has not read. With verbose it lists every scored candidate and
+// pair.
 func report(w io.Writer, ds []kernelrank.Decision, verbose bool) {
+	if len(ds) > 0 {
+		fmt.Fprintf(w, "recorded state: %s\n", ds[0].Provenance.Contention)
+	}
+	models := stockModels(ds)
+	fmt.Fprintf(w, "\ntime error, predicted over measured\n")
+	for _, m := range models {
+		all := kernelrank.ScoreError(ds, m.predict, nil)
+		fmt.Fprintf(w, "  %s\n    all:      %v\n    held out: %v\n", m.name, all, kernelrank.ScoreError(ds, m.predict, kernelrank.HeldOutCandidates))
+		if !verbose {
+			continue
+		}
+		for _, r := range all.Rows {
+			if r.Declined != "" {
+				fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, declined: %s\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.Declined)
+				continue
+			}
+			fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, predicted %.0f ns, ratio %.3g\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.PredictedNs, r.Ratio)
+		}
+	}
+	fmt.Fprintf(w, "\nranking, each pair judged under its decision's noise floor (below)\n")
+	for _, m := range models {
+		all, pairs := kernelrank.Score(ds, m.rank, nil)
+		held, _ := kernelrank.Score(ds, m.rank, kernelrank.HeldOutPairs)
+		fmt.Fprintf(w, "  %s\n    all:      %v\n    held out: %v\n", m.name, all, held)
+		if !verbose {
+			continue
+		}
+		for _, p := range pairs {
+			fmt.Fprintf(w, "      %v\n", p)
+		}
+	}
+	fmt.Fprintf(w, "\ndecisions and the floor each was judged under\n")
 	for _, d := range ds {
 		fmt.Fprintf(w, "%s (%s on %s, %s)\n", d.ID, d.Boundary.Kind, d.Device.Product, d.Toolchain.Compiler)
 		if d.Control != nil {
@@ -62,28 +95,6 @@ func report(w io.Writer, ds []kernelrank.Decision, verbose bool) {
 		}
 		for _, c := range d.Candidates {
 			fmt.Fprintf(w, "  %-24s %-8s %12.0f ns median of %d\n", c.Name, c.Split, c.MedianNs(), len(c.Samples))
-		}
-	}
-	for _, m := range stockModels(ds) {
-		fmt.Fprintf(w, "\n%s\n", m.name)
-		all, pairs := kernelrank.Score(ds, m.rank, nil)
-		held, _ := kernelrank.Score(ds, m.rank, kernelrank.HeldOutPairs)
-		errAll := kernelrank.ScoreError(ds, m.predict, nil)
-		errHeld := kernelrank.ScoreError(ds, m.predict, kernelrank.HeldOutCandidates)
-		fmt.Fprintf(w, "  all\n    ranking: %v\n    time:    %v\n", all, errAll)
-		fmt.Fprintf(w, "  held out\n    ranking: %v\n    time:    %v\n", held, errHeld)
-		if !verbose {
-			continue
-		}
-		for _, p := range pairs {
-			fmt.Fprintf(w, "      %v\n", p)
-		}
-		for _, r := range errAll.Rows {
-			if r.Declined != "" {
-				fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, declined: %s\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.Declined)
-				continue
-			}
-			fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, predicted %.0f ns, ratio %.3g\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.PredictedNs, r.Ratio)
 		}
 	}
 }

@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -124,8 +126,9 @@ func fakeRecord(t *testing.T) record {
 		opt: options{id: "t", samples: 10, contention: "none", rawName: "dir/t.raw.jsonl"},
 	}
 	for _, u := range []int{1, 2, 4, 8} {
-		r.units[u] = &unit{sourceSHA: strings.Repeat(fmt.Sprint(u), 64), info: make(map[string]cudaoccupancy.KernelResourceInfo)}
+		r.units[u] = &unit{sourceSHA: strings.Repeat(fmt.Sprint(u), 64), info: make(map[string]cudaoccupancy.KernelResourceInfo), code: make(map[string]int)}
 		for _, k := range []string{"stream", "spread", "gather", "gemv"} {
+			r.units[u].code[k] = 640
 			r.units[u].info[k] = cudaoccupancy.KernelResourceInfo{Name: k, RegisterAllocation: cudaoccupancy.RegisterAllocationPresent, Registers: 16}
 		}
 	}
@@ -196,6 +199,21 @@ func TestDecision(t *testing.T) {
 				if (c.Split == kernelrank.HeldOut) != (i%2 == 1) || len(c.Samples) != 10 {
 					t.Errorf("%s/%s: split %s, %d samples", d.ID, c.Name, c.Split, len(c.Samples))
 				}
+				// One launch that does not say how it follows, then
+				// the rest of the sample's launches queued behind it.
+				a, queued := e.arms[i], 0
+				for j, l := range c.Launches {
+					if l.CodeBytes == nil || *l.CodeBytes != 640 {
+						t.Errorf("%s/%s: launch %d records code bytes %v, want 640", d.ID, c.Name, j, l.CodeBytes)
+					}
+					if (l.Follows == kernelrank.StreamQueued) != (j == 1) || (j == 0 && (l.Follows != "" || l.Count != 1)) {
+						t.Errorf("%s/%s: launch %d: count %d follows %q", d.ID, c.Name, j, l.Count, l.Follows)
+					}
+					queued += l.Count
+				}
+				if queued != a.count || len(c.Launches) != min(a.count, 2) {
+					t.Errorf("%s/%s: %d launches in %d records, want %d", d.ID, c.Name, queued, len(c.Launches), a.count)
+				}
 			}
 			if strings.Contains(d.Provenance.Source, "dir/") {
 				t.Errorf("%s: provenance names a directory: %s", d.ID, d.Provenance.Source)
@@ -213,12 +231,177 @@ func TestDecision(t *testing.T) {
 	report(&out, ds, true)
 	for _, want := range []string{"stepplan form", "cudalower form", "structural model",
 		"noise floor 1.61% (robust spread or A/A gap; a smaller difference is a tie), A/A gap 0.00%, range 2.00%\n",
-		"ranking: pairs 66:", "ranking: pairs 47:", "time:    candidates 34: predicted 34,", "time:    candidates 14: predicted 14,",
+		"recorded state: none\n", "all:      pairs 66:", "held out: pairs 47:", "all:      candidates 34: predicted 34,", "held out: candidates 14: predicted 14,",
 		"t/stream-mix/kernel-span/reps=0,passes=2 fit: measured 3000 ns, predicted "} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q", want)
 		}
 	}
+	// Time error leads, the tally follows, and the floors the tally was
+	// judged under come last.
+	text := out.String()
+	if e, r, f := strings.Index(text, "time error"), strings.Index(text, "ranking, each pair"), strings.Index(text, "decisions and the floor"); e < 0 || e > r || r > f {
+		t.Errorf("report sections at %d, %d, %d; want time error, ranking, floors in that order", e, r, f)
+	}
+}
+
+// TestOrders checks the arm orders: the same seed gives the same orders,
+// another seed or another experiment gives others, every round holds
+// every arm once, and the rounds are not all alike.
+func TestOrders(t *testing.T) {
+	const rounds, arms = 22, 6
+	got := orders(7, 2, rounds, arms)
+	if again := orders(7, 2, rounds, arms); !reflect.DeepEqual(got, again) {
+		t.Errorf("seed 7 gave two different sets of orders")
+	}
+	if reflect.DeepEqual(got, orders(8, 2, rounds, arms)) || reflect.DeepEqual(got, orders(7, 3, rounds, arms)) {
+		t.Errorf("orders do not depend on the seed or on the experiment")
+	}
+	if len(got) != rounds {
+		t.Fatalf("%d rounds, want %d", len(got), rounds)
+	}
+	distinct := make(map[string]bool)
+	follows := make(map[[2]int]bool)
+	for i, order := range got {
+		sorted := slices.Clone(order)
+		slices.Sort(sorted)
+		for j, arm := range sorted {
+			if len(sorted) != arms || arm != j {
+				t.Fatalf("round %d runs %v: not every arm once", i, order)
+			}
+		}
+		distinct[fmt.Sprint(order)] = true
+		for j := 1; j < arms; j++ {
+			follows[[2]int{order[j-1], order[j]}] = true
+		}
+	}
+	// 22 draws from 720 orders: an alternating schedule has 2 distinct
+	// orders and 10 predecessor pairs; a random one has nearly 22 and
+	// most of the 30.
+	if len(distinct) < rounds/2 || len(follows) < 20 {
+		t.Errorf("%d distinct orders and %d predecessor pairs in %d rounds: the order is not drawn per round", len(distinct), len(follows), rounds)
+	}
+}
+
+func TestParseApps(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		out  string
+		n    int
+		mib  int64
+		bad  bool
+	}{
+		{"nothing", "", 0, 0, false},
+		{"only this process", "100, 412\n", 0, 0, false},
+		{"two others", "100, 412\n7, 1000\n8, 24\n", 2, 1024, false},
+		{"memory not reported", "7, [N/A]\n8, 24\n", 2, -1, false},
+		{"not a row", "No devices were found\n", -1, -1, true},
+	} {
+		n, mib, err := parseApps([]byte(tt.out), 100)
+		if n != tt.n || mib != tt.mib || (err != nil) != tt.bad {
+			t.Errorf("%s: %d apps, %d MiB, error %v; want %d, %d, error %v", tt.name, n, mib, err, tt.n, tt.mib, tt.bad)
+		}
+	}
+}
+
+// TestQuiet checks the one statement the collector makes about a run:
+// quiet only when both stamps show no other compute process, and never
+// when the list could not be read.
+func TestQuiet(t *testing.T) {
+	clear := stamp{Load: "0.10 0.20 0.30", OtherApps: 0, FreeMiB: 100, TotalMiB: 200}
+	busy := stamp{Load: "9.00 8.00 7.00", OtherApps: 2, OtherMiB: 512, FreeMiB: 50, TotalMiB: 200}
+	unread := stamp{OtherApps: -1, OtherMiB: -1, FreeMiB: -1, TotalMiB: -1}
+	for _, tt := range []struct {
+		name       string
+		start, end stamp
+		want       string
+	}{
+		{"clear at both ends", clear, clear, "quiet: yes"},
+		{"busy at the start", busy, clear, "quiet: no"},
+		{"busy at the end", clear, busy, "quiet: no"},
+		{"list not read", clear, unread, "quiet: no"},
+	} {
+		if got := (runState{start: tt.start, end: tt.end}).quiet(); !strings.HasPrefix(got, tt.want+" ") {
+			t.Errorf("%s: %q, want %s", tt.name, got, tt.want)
+		}
+	}
+	got := contentionText("lock held", runState{start: clear, end: busy})
+	want := "lock held; at the start: host load average 0.10 0.20 0.30, other compute apps on the device 0, device memory free 100 of 200 MiB; " +
+		"at the end: host load average 9.00 8.00 7.00, other compute apps on the device 2 holding 512 MiB, device memory free 50 of 200 MiB"
+	if got != want {
+		t.Errorf("contention:\n got %s\nwant %s", got, want)
+	}
+	if s := unread.String(); s != "host load average not read, other compute apps on the device not read, device memory free not read" {
+		t.Errorf("unread stamp prints %q", s)
+	}
+	if got := parseLoad([]byte("1.50 2.25 3.00 4/1234 5678\n")); got != "1.50 2.25 3.00" {
+		t.Errorf("load average %q", got)
+	}
+}
+
+// TestCodeBytes reads the text sizes of a hand-built ELF image: two
+// kernels' text sections count, a constant section does not.
+func TestCodeBytes(t *testing.T) {
+	img := elfImage(t, []section{{".text.alpha", 96}, {".nv.constant0.alpha", 40}, {".text.beta", 4096}})
+	got, err := codeBytes(img)
+	if want := map[string]int{"alpha": 96, "beta": 4096}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("code bytes %v, error %v; want %v", got, err, want)
+	}
+	if _, err := codeBytes([]byte("not an ELF image")); err == nil {
+		t.Error("no error for an image that is not ELF")
+	}
+}
+
+type section struct {
+	name string
+	size int
+}
+
+// elfImage returns a 64-bit little-endian ELF image holding the named
+// sections, each of the given size, and a section name table.
+func elfImage(t *testing.T, sections []section) []byte {
+	t.Helper()
+	names := []byte{0}
+	offsets := make([]uint32, len(sections))
+	for i, s := range sections {
+		offsets[i] = uint32(len(names))
+		names = append(names, s.name...)
+		names = append(names, 0)
+	}
+	strtab := uint32(len(names))
+	names = append(names, ".shstrtab\x00"...)
+	var body bytes.Buffer
+	body.Write(make([]byte, 64)) // header, filled in below
+	type shdr struct {
+		Name, Type         uint32
+		Flags, Addr, Off   uint64
+		Size               uint64
+		Link, Info         uint32
+		Addralign, Entsize uint64
+	}
+	hdrs := []shdr{{}}
+	for i, s := range sections {
+		hdrs = append(hdrs, shdr{Name: offsets[i], Type: 1, Off: uint64(body.Len()), Size: uint64(s.size)})
+		body.Write(make([]byte, s.size))
+	}
+	hdrs = append(hdrs, shdr{Name: strtab, Type: 3, Off: uint64(body.Len()), Size: uint64(len(names))})
+	body.Write(names)
+	shoff := body.Len()
+	if err := binary.Write(&body, binary.LittleEndian, hdrs); err != nil {
+		t.Fatal(err)
+	}
+	img := body.Bytes()
+	copy(img, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	le := binary.LittleEndian
+	le.PutUint16(img[16:], 1)                   // e_type: relocatable
+	le.PutUint16(img[18:], 190)                 // e_machine: CUDA
+	le.PutUint32(img[20:], 1)                   // e_version
+	le.PutUint64(img[40:], uint64(shoff))       // e_shoff
+	le.PutUint16(img[52:], 64)                  // e_ehsize
+	le.PutUint16(img[58:], 64)                  // e_shentsize
+	le.PutUint16(img[60:], uint16(len(hdrs)))   // e_shnum
+	le.PutUint16(img[62:], uint16(len(hdrs)-1)) // e_shstrndx
+	return img
 }
 
 // TestDecisionRefusesMissingResources checks that a kernel whose cubin
@@ -229,6 +412,11 @@ func TestDecisionRefusesMissingResources(t *testing.T) {
 	e := suite(48)[0]
 	if _, err := r.decision(e, kernelrank.KernelSpan, fakeTimes(e)); err == nil {
 		t.Error("decision built without compiled resources")
+	}
+	r = fakeRecord(t)
+	delete(r.units[1].code, "stream")
+	if _, err := r.decision(e, kernelrank.KernelSpan, fakeTimes(e)); err == nil {
+		t.Error("decision built without a text section")
 	}
 }
 
@@ -241,7 +429,7 @@ func TestCollectDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.Close()
-	ds, err := collect(raw, options{id: "test", samples: 10, contention: "not stated", rawName: raw.Name()})
+	ds, state, err := collect(raw, options{id: "test", samples: 10, seed: 1, contention: "not stated", rawName: raw.Name()})
 	if errors.Is(err, errNoDevice) {
 		t.Skipf("NOT RUN: %v; nothing was measured", err)
 	}
@@ -251,6 +439,7 @@ func TestCollectDevice(t *testing.T) {
 	if err := writeCorpus(filepath.Join(dir, "c.jsonl"), ds); err != nil {
 		t.Fatal(err)
 	}
+	t.Log(state.quiet())
 	back := readCorpus(t, filepath.Join(dir, "c.jsonl"))
 	if len(back) != len(ds) || len(ds) < 4 {
 		t.Fatalf("collected %d decisions, read back %d", len(ds), len(back))
