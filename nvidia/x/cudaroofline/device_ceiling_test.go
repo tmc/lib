@@ -108,3 +108,19 @@ func TestDeviceCeilingsAreMeasured(t *testing.T) {
 		}
 	}
 }
+
+// TestH200TensorPeakCitation keeps the H200 BF16 entry from reading as a
+// measurement: it is one unstamped timing.
+func TestH200TensorPeakCitation(t *testing.T) {
+	c, err := LookupDeviceCeiling("NVIDIA H200", DeviceResident)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk := c.PrecisionPeaks[BF16Tensor]
+	if pk.Provenance != Unverified {
+		t.Errorf("provenance = %q, want unverified", pk.Provenance)
+	}
+	if !strings.HasPrefix(pk.Citation, "one unstamped torch.mm timing") {
+		t.Errorf("citation = %q, want it to start %q", pk.Citation, "one unstamped torch.mm timing")
+	}
+}

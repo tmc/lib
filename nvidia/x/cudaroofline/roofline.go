@@ -328,7 +328,7 @@ func residenciesFor(arch string) []string {
 // BF16 torch.mm at about 778 TFLOP/s; that is a tensor-core figure and has no
 // place in the FP32 PeakTFLOPS below, which is the datasheet's 67 TFLOPS.
 // It is PrecisionPeaks[BF16Tensor] instead, marked Unverified: it is one
-// unsustained timing with no clock or power record, against a datasheet
+// unstamped torch.mm timing, with no clock or power record, against a datasheet
 // dense BF16 figure of 989.5 TFLOPS. PrecisionPeaks[FP8Tensor] is the
 // datasheet's dense FP8 figure (3958 TFLOPS with 2:4 sparsity, halved),
 // also Unverified. MaxSMClockMHz is the datasheet boost clock, 1980 MHz.
@@ -393,7 +393,7 @@ var knownDeviceCeilings = map[deviceKey]Ceiling{
 			BF16Tensor: {
 				PeakTFLOPS: 778.0,
 				Provenance: Unverified,
-				Citation:   "single 4096x4096x4096 BF16 torch.mm timing on NVIDIA H200, about 778 TFLOP/s, Open Kernel Challenge campaign 2026-10-22 (ATTENTION-CAMPAIGN.md), no clock or power record; NVIDIA H200 datasheet dense BF16 is 989.5 TFLOPS",
+				Citation:   "one unstamped torch.mm timing (4096x4096x4096 BF16) on NVIDIA H200, about 778 TFLOP/s, Open Kernel Challenge campaign 2026-10-22 (ATTENTION-CAMPAIGN.md), no clock or power record; NVIDIA H200 datasheet dense BF16 is 989.5 TFLOPS",
 			},
 			FP8Tensor: {
 				PeakTFLOPS: 1979.0,
