@@ -11,6 +11,61 @@
 //	cudadevicetable -update x/cudadevicetable/devices.json
 //	cudadevicetable -device 1 -host gpu-host -update path
 //	cudadevicetable -ptxas /usr/local/cuda/bin/ptxas -update path
+//	cudadevicetable -measure -o device.json          measure device 0 and write its record
+//
+// # Measuring a device
+//
+// With -measure the tool writes a cudadevicetable.Facts record instead of
+// a table record. This is the whole procedure for a device the table does
+// not list; nothing in this module needs to change for it.
+//
+//	cudadevicetable -measure -o device.json
+//	CUDADEVICETABLE_FACTS=device.json your-program
+//
+// Build the command for the device's host (it needs no cgo and no Go
+// toolchain there, only the CUDA driver and NVRTC libraries), and run it
+// with nothing else using the GPU: on a shared host, under that host's GPU
+// lock. A run takes a few seconds once it has the device, allocates -bytes
+// of device memory (4 GiB) and writes one -map-bytes file (1 GiB) under
+// -map-dir, which it removes before it exits, whatever happened. Use
+// -host to label the machine if its host name should not be recorded.
+//
+// The record holds:
+//
+//   - the device's name and compute capability, and each driver attribute
+//     in this file's probes table, the SM count among them, with the
+//     driver.DevAttr constant it was read through;
+//   - total memory, from cuDeviceTotalMem, and what cuMemGetInfo reported
+//     free before anything was allocated;
+//   - the streaming-read rate: x/cudaroofline/streamread's kernel reads a
+//     -bytes device allocation once per launch with __ldcs, in 10 launch
+//     geometries that keep 16 KiB to 512 KiB of loads in flight per SM, on
+//     every SM. Each geometry is timed -runs times with CUDA events on the
+//     device after one warmup launch that is not counted; a rate is bytes
+//     read over the event interval, in GB/s of 10⁹ bytes. The record keeps
+//     the median, minimum and maximum of every geometry, and its headline
+//     is the best median;
+//   - the host-mapping probe: the file is mapped PROT_READ with
+//     x/cudammap, and read from a kernel in two ways, registered with
+//     cuMemHostRegister through cudammap's Register, and with nothing
+//     registered through the mapping's host address where the device's
+//     pageableMemoryAccess attribute allows it. A way works only if a
+//     kernel's sum of every 32-bit word equals the sum the writer computed;
+//     then its streaming-read rate is timed as above. A way that fails is
+//     recorded with the stage it failed at and the driver's status. The
+//     file was written a moment earlier, so it is read from the page cache,
+//     not from disk;
+//   - the conditions: date, the commit of this command (-commit, or the
+//     binary's VCS stamp; without either it refuses to run), the CUDA
+//     driver, kernel module and NVRTC versions, and the host's load.
+//
+// What was not measured is absent from the record, never zero: -bytes 0
+// and -map-bytes 0 leave their sections out. After writing the record the
+// tool prints each measured value that differs from the built-in table's
+// for the same device. It does not change the table.
+//
+// The procedure has been run on the GB10 only; that record is
+// x/cudadevicetable/testdata/facts-gb10.json.
 //
 // With -ptxas the tool records instruction-set facts instead of device
 // attributes: it assembles the fixtures in x/cudadevicetable/ptxprobe for each
@@ -80,6 +135,13 @@ func main() {
 	host := flag.String("host", "", "host name to record in the probe (default: the system hostname)")
 	ptxas := flag.String("ptxas", "", "probe instruction-set features with this ptxas instead of reading a device")
 	targets := flag.String("targets", "sm_75,sm_80,sm_86,sm_87,sm_89,sm_90,sm_90a,sm_100,sm_100a,sm_103a,sm_107,sm_107a,sm_110a,sm_120,sm_120a,sm_121,sm_121a", "comma-separated PTX targets for -ptxas")
+	measureMode := flag.Bool("measure", false, "measure the device and write a cudadevicetable.Facts record instead of a table record")
+	out := flag.String("o", "", "with -measure: record file (default standard output)")
+	bytes := flag.Uint64("bytes", 4<<30, "with -measure: bytes of the device buffer the stream read reads per launch; 0 skips the stream read")
+	runs := flag.Int("runs", 5, "with -measure: timed launches per launch geometry")
+	mapBytes := flag.Uint64("map-bytes", 1<<30, "with -measure: size of the file the host-mapping probe maps; 0 skips the probe")
+	mapDir := flag.String("map-dir", "", "with -measure: directory to create the probe file's directory in (default the system temporary directory)")
+	commit := flag.String("commit", "", "with -measure: revision of the measuring code (default the binary's VCS stamp)")
 	flag.Parse()
 
 	// The two modes read different instruments and share only the output
@@ -87,6 +149,13 @@ func main() {
 	run := func() error { return run(*ordinal, *update, *host) }
 	if *ptxas != "" {
 		run = func() error { return runFeatures(*ptxas, *targets, *update, *host) }
+	}
+	if *measureMode {
+		run = func() error {
+			return runMeasure(*ordinal, *out, measureOptions{
+				Host: *host, Commit: *commit, Bytes: *bytes &^ 15, Runs: *runs, MapBytes: *mapBytes, MapDir: *mapDir,
+			})
+		}
 	}
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "cudadevicetable:", err)
