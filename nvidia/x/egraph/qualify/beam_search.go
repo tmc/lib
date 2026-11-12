@@ -23,6 +23,9 @@ import (
 // lowering, the canonical SHA-256 structural signature over the kernel sequence
 // and schedules, the analytical roofline latency estimate in nanoseconds, and
 // any profile-guided step schedule proposals.
+//
+// CodeBytes is the code size of the candidate's compiled source as
+// [RecordBeamCodeBytes] measured it, or zero when it was not measured.
 type StructuralBeamCandidate struct {
 	Name          string                  `json:"name"`
 	Expr          *egraph.Expr            `json:"-"`
@@ -32,6 +35,7 @@ type StructuralBeamCandidate struct {
 	EstimatedNs   float64                 `json:"estimated_ns"`
 	StepProposals []CandidateStepProposal `json:"step_proposals,omitempty"`
 	CostConfig    cudalower.CostConfig    `json:"-"`
+	CodeBytes     int                     `json:"code_bytes,omitempty"`
 
 	// Staging runs a region of Plan as a pipeline of segments on disjoint
 	// SM pools ([cudalower.Staging]). The zero value is the unstaged plan.
@@ -1164,7 +1168,9 @@ func stepToHopperVariant(k cudalower.PlanKernel) (cudalower.Variant, bool) {
 // FilterStructuralBeamByPTXAS filters a beam of structural plan candidates
 // against parsed ptxas -v reports for arch, pruning any candidate whose kernel
 // steps or persistent megakernel stages violate gate (register spills, WGMMA
-// serialization C7519, MaxRegisters, or MinCTAsPerSM occupancy).
+// serialization C7519, MaxRegisters, or MinCTAsPerSM occupancy), and, when
+// gate.MaxCodeBytes is set, any candidate whose CodeBytes exceeds it or was
+// not recorded.
 func FilterStructuralBeamByPTXAS(beam []StructuralBeamCandidate, reports map[string]ptxasinfo.Report, arch string, gate StaticGate) (kept []StructuralBeamCandidate, rejected []RejectedBeamCandidate) {
 	for _, cand := range beam {
 		variants := cand.Variants()
@@ -1172,6 +1178,13 @@ func FilterStructuralBeamByPTXAS(beam []StructuralBeamCandidate, reports map[str
 			rejected = append(rejected, RejectedBeamCandidate{
 				Candidate: cand,
 				Reasons:   []string{"candidate has no lowerable kernel variants"},
+			})
+			continue
+		}
+		if reason := gate.codeBytesRefusal(cand.CodeBytes); reason != "" {
+			rejected = append(rejected, RejectedBeamCandidate{
+				Candidate: cand,
+				Reasons:   []string{reason},
 			})
 			continue
 		}

@@ -93,6 +93,25 @@ type StaticGate struct {
 	// MinCTAsPerSM is the minimum resident CTAs per SM required on Hopper
 	// (0 defaults to 1).
 	MinCTAsPerSM int
+
+	// MaxCodeBytes, when positive, is the most code bytes
+	// ([StructuralBeamCandidate.CodeBytes]) a beam candidate's cubin may
+	// hold; a candidate with no recorded size is rejected too. Zero is no
+	// limit, and there is no default: the limit is a device's measured
+	// capacity, which the caller supplies.
+	//
+	// The quantity such a capacity bounds is the distinct code one group
+	// of SMs that share it executes in a step, kernels resident together
+	// included. CodeBytes is the whole compiled image of one candidate,
+	// which is at least what any one group executes of it and more when
+	// its stages land in different groups
+	// ([cudalower.Megakernel.StageGroups]); it does not count other
+	// kernels resident with it. So the gate never passes a candidate
+	// that alone is over the limit, and may reject one that fits.
+	//
+	// Only [FilterStructuralBeamByPTXAS] applies it: the per-variant
+	// filters see a ptxas report, which has no code size.
+	MaxCodeBytes int
 }
 
 // A RejectedVariant is a [Variant] rejected by [FilterVariantsByPTXAS] along
