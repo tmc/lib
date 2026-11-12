@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,7 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestRawArgs(t *testing.T) {
@@ -231,9 +231,7 @@ func rawRecordHelper(t *testing.T, dir string, exit int) *exec.Cmd {
 	if err := os.WriteFile(agent, []byte("not a library"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	t.Cleanup(cancel)
-	c := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRawRecordHelper$")
+	c := exec.CommandContext(testdeadline.Context(t), os.Args[0], "-test.run=^TestRawRecordHelper$")
 	c.Env = append(os.Environ(), "CUDAPROF_TEST_RAW_STAGE=launcher", "CUDAPROF_TEST_RAW_DIR="+dir,
 		"CUDAPROF_TEST_RAW_AGENT="+agent, "CUDAPROF_TEST_RAW_EXIT="+strconv.Itoa(exit),
 		"CUDAPROF_MODULES=1", "CUDAPROF_STREAM=/inherited", "CUDAPROF_WINDOW_MS=77", "CUDAPROF_API_RECORDS=all")

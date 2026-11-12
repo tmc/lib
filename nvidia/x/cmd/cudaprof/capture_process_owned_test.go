@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This helper only exercises OS process lifecycle. It imports no CUDA driver
@@ -66,6 +68,11 @@ func TestCaptureOwnedHelper(t *testing.T) {
 func TestCaptureOwnedProcess(t *testing.T) {
 	for _, mode := range []string{"exit7", "ignore", "stop", "group", "policy-ignore", "policy-nowait"} {
 		t.Run(mode, func(t *testing.T) {
+			// Every wait below ends with the test deadline. How long a
+			// fresh copy of the test binary takes to start, stop or
+			// release a pipe depends on what else the host is running.
+			bound := testdeadline.Context(t)
+			deadline, _ := bound.Deadline()
 			cmd := exec.Command(os.Args[0], "-test.run=^TestCaptureOwnedHelper$")
 			cmd.Env = []string{"CUDAPROF_OWNED_HELPER=" + mode, "PATH=/usr/bin:/bin", "GORACE=atexit_sleep_ms=0"}
 			if err := configureCaptureProcess(cmd, "new"); err != nil {
@@ -96,7 +103,7 @@ func TestCaptureOwnedProcess(t *testing.T) {
 				}
 			}()
 			if mode == "ignore" || mode == "stop" || mode == "group" {
-				_ = r.SetReadDeadline(time.Now().Add(3 * time.Second))
+				_ = r.SetReadDeadline(deadline)
 				reader := bufio.NewReader(r)
 				lines := 1
 				if mode == "group" {
@@ -116,7 +123,6 @@ func TestCaptureOwnedProcess(t *testing.T) {
 			}
 			if mode == "stop" {
 				// Wait for an observed owned-child stop (not just a sent signal).
-				deadline := time.Now().Add(time.Second)
 				for {
 					stopped, err := captureTestStopped(cmd.Process.Pid)
 					if err != nil {
@@ -125,8 +131,8 @@ func TestCaptureOwnedProcess(t *testing.T) {
 					if stopped {
 						break
 					}
-					if time.Now().After(deadline) {
-						t.Fatal("owned child stop not observed")
+					if bound.Err() != nil {
+						t.Fatalf("owned child stop not observed: %v", context.Cause(bound))
 					}
 					time.Sleep(time.Millisecond)
 				}
@@ -139,7 +145,7 @@ func TestCaptureOwnedProcess(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithCancel(bound)
 			defer cancel()
 			if mode == "ignore" || mode == "stop" || mode == "group" {
 				cancel()
@@ -158,7 +164,7 @@ func TestCaptureOwnedProcess(t *testing.T) {
 				if !cancelled || waitErr != nil || cmd.ProcessState.ExitCode() != 0 {
 					t.Fatalf("cooperative leader lost native status: %v %v", cancelled, waitErr)
 				}
-				_ = r.SetReadDeadline(time.Now().Add(time.Second))
+				_ = r.SetReadDeadline(deadline)
 				if _, err := io.ReadAll(r); err != nil {
 					t.Fatalf("owned group retained a pipe writer after kill: %v", err)
 				}
