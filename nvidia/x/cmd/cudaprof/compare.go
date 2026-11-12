@@ -22,6 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
 	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/cudaprof/window"
 )
 
 // Compare answers "why is target slower than base" for two captures of one
@@ -145,6 +146,10 @@ type compareOptions struct {
 
 	// iterations, when set, narrows each window to whole iterations.
 	iterations *iterationWindow
+
+	// window, when set, selects each capture's window by name; see
+	// windowRequest.
+	window *windowRequest
 }
 
 // runCompareCommand implements "cudaprof compare".
@@ -201,7 +206,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-phase i] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
+const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -230,6 +235,8 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.StringVar(&warmup.warmupUntil, "warmup-until", "", "start each window at its first kernel matching `RE`, as gaps does")
 	var iters iterationFlags
 	iters.register(fs)
+	var wf windowFlags
+	wf.register(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, compareUsage)
@@ -258,6 +265,12 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 		opts.warmup = &warmup
 	}
 	if opts.iterations, err = iters.window(set); err != nil {
+		return opts, nil, fmt.Errorf("compare: %w", err)
+	}
+	if wf.file != "" {
+		return opts, nil, errors.New("compare: -window-file holds one capture's timestamps; name windows both captures have, from profiler or NVTX ranges")
+	}
+	if opts.window, err = wf.request(true); err != nil {
 		return opts, nil, fmt.Errorf("compare: %w", err)
 	}
 	if set["max-records"] && opts.maxRecords <= 0 {
@@ -576,6 +589,11 @@ type CompareSide struct {
 	BusyNanos       int64 `json:"busy_ns"`
 	IdleNanos       int64 `json:"idle_ns"`
 	UnresolvedNanos int64 `json:"unresolved_ns"`
+
+	// Selection is the named windows the side was measured over, when
+	// -window chose them. The window is then their union, StartTimestamp
+	// and StopTimestamp its bounds, and WindowNanos the time it covers.
+	Selection *window.Selection `json:"selection,omitempty"`
 
 	// Exclusive time by class; they partition BusyNanos.
 	KernelNanos int64 `json:"kernel_exclusive_ns"`
@@ -1340,7 +1358,14 @@ func openCompareSide(cap *cudacapture.Capture, opts compareOptions) (*CompareSid
 	}
 	side.GraphTraceMode, _ = captureGraphTraceMode(status.Capability)
 	side.Memsets = captureMemsets(status.Capability)
-	if err := side.selectWindow(status.PhaseReceipt, opts.phase, records); err != nil {
+	if opts.window != nil {
+		if opts.phase >= 0 || opts.warmup != nil || opts.iterations != nil {
+			return nil, timeline.Records{}, errors.New("-window is exclusive with -phase, the warmup flags and the iteration flags")
+		}
+		if err := side.selectNamedWindow(status, records, *opts.window); err != nil {
+			return nil, timeline.Records{}, err
+		}
+	} else if err := side.selectWindow(status.PhaseReceipt, opts.phase, records); err != nil {
 		return nil, timeline.Records{}, err
 	}
 	if opts.warmup != nil {
@@ -1475,7 +1500,8 @@ type compareRecord struct {
 // measurePhase applies to the phase receipt.
 func (s *CompareSide) measure(records timeline.Records, rules opRules, stages stageBoundaries, opts compareOptions) error {
 	lo, hi := s.StartTimestamp, s.StopTimestamp
-	s.WindowNanos = hi - lo
+	sel := s.selection()
+	s.WindowNanos = sel.Nanos()
 	s.ops = make(map[string]*opTotals)
 	s.launches = make(map[string]*opLaunches)
 	s.kernels = make(map[string]map[string]*opTotals)
@@ -1493,8 +1519,8 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 		if class < 0 || a.End < a.Start {
 			continue
 		}
-		if a.Start < lo || a.End > hi {
-			if a.End > lo && a.Start < hi {
+		if p := sel.Place(a.Start, a.End); p != window.Inside {
+			if p == window.Straddler {
 				s.EdgeStraddlers++
 			}
 			continue
@@ -1627,8 +1653,8 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 	}
 	var replays []timeline.Interval
 	for _, g := range records.Graphs {
-		if l, h := max(g.Start, lo), min(g.End, hi); l < h {
-			replays = append(replays, timeline.Interval{Start: uint64(l), End: uint64(h)})
+		for _, p := range sel.Intersect(g.Start, g.End) {
+			replays = append(replays, timeline.Interval{Start: uint64(p.Start), End: uint64(p.End)})
 		}
 	}
 	covered := int64(timeline.Union(append(busy, replays...)))

@@ -96,6 +96,8 @@ Collection opens when `cudaProfilerStart` (or `cuProfilerStart`) returns
 and closes when `cudaProfilerStop` (or `cuProfilerStop`) is entered.
 Synchronize before the stop: the range closes at the call, not when queued
 work finishes. Start and stop may repeat; each pair becomes one phase.
+Name the phases and select one with `kernels -window` or `compare -window`;
+see Capture windows under Kernels.
 
 `--finalize=profiler-stop` publishes the capture at the first stop instead
 of at exit. A Go program leaves through `exit_group`, which runs neither the
@@ -649,12 +651,188 @@ in `testdata/kerneltime`.
 
 ```sh
 cudaprof kernels -grep 'LayerNorm' -phase 0 capture.pprof
+cudaprof kernels -window decode -per-step nvtx:decode capture.pprof
 ```
 
 Lists the kernels of one capture's window whose match key (the name
-compare joins by) matches `-grep`: launches, summed and exclusive ns,
-mean, median and p90 launch duration, and the launch configurations. It
-takes compare's window flags.
+compare joins by) matches `-grep`. Each row is one kernel:
+
+- `launches`, and `summed` and `exclusive` ns: summed adds up the launch
+  durations; exclusive charges each busy instant once, as compare does.
+- `mean`, `median`, `p90`, `min`, `max`: the duration of one launch. The
+  mean is summed/launches rounded toward zero. The median and p90 are
+  nearest-rank, so each is a duration some launch had; the median of an
+  even count is the lower middle value. Read the median for a fast kernel:
+  one preempted launch moves the mean more than most effects.
+- `regs`, `smem`, `blk/SM`: registers per thread, static+dynamic shared
+  memory in bytes, and the resident blocks per SM cudaoccupancy computes
+  from them (see Resources below).
+- `configs`: the launch configurations.
+
+Rows are ordered by summed time; `-sort launches` orders by launch count,
+and a note names the most launched kernel when it is not the first by time.
+A kernel launched thousands of times for microseconds each ranks low by
+time and is still where per-launch overhead is.
+
+It takes compare's window flags (`-phase`, `-warmup-until`, `-warmup-ms`)
+and the named windows below.
+
+### Capture windows
+
+Startup, compilation, graph capture and warm-up are in a capture unless
+something cuts them out, and they are not the same in two programs. A
+window is a named interval of the capture; `kernels` and `compare` measure
+only the device records that lie entirely inside it.
+
+```sh
+cudaprof kernels -windows capture.pprof            # list them
+cudaprof kernels -window decode capture.pprof
+cudaprof compare -window decode base.pprof target.pprof
+```
+
+A capture's windows come from three places:
+
+| Source | Made by | Named |
+|---|---|---|
+| `profiler` | each `cudaProfilerStart`/`Stop` pair of a capture made with `--capture-range=cudaProfilerApi` | `phase0`, `phase1`, ... in the order opened, or by `-name-windows startup,decode` |
+| `nvtx` | each NVTX range the target pushes (see NVTX under Compare) | the range's own name |
+| `supplied` | a controller, as lines of `-window-file` | in the file |
+
+`-window [source:]name[#i]` selects by exact name. A name that occurs more
+than once, such as an NVTX range pushed on every decode step, selects
+every occurrence, and the window is their union; `#i` picks occurrence i,
+counting from 0. Qualify the name with its source when two sources share
+it. A name that matches nothing is an error that lists the names the
+capture has. `-window` excludes `-phase`, the warmup flags and the
+iteration flags.
+
+A supplied window is for a target that cannot be instrumented. The file
+holds `name start_ns end_ns` lines, or the event form a controller appends
+to while the target runs:
+
+```sh
+cudaprof window-mark -o windows.txt decode start
+curl -s localhost:8000/generate -d @prompt.json >/dev/null
+cudaprof window-mark -o windows.txt decode stop
+cudaprof kernels -window decode -window-file windows.txt capture.pprof
+```
+
+`window-mark` stamps the monotonic clock. That is the clock the agent
+stamps device records with only when the capture's capability says
+`clocks_unified`; a supplied window is refused otherwise. The stamp is
+taken when `window-mark` runs, some milliseconds after the controller
+decided to mark, so use it for phases much longer than a process start.
+`compare` refuses `-window-file`: its timestamps belong to one capture.
+
+Rules that hold for every source:
+
+- A record is in the window when `start >= window start` and
+  `end <= window end`. A record that crosses an edge is in no window; the
+  report counts these as edge straddlers.
+- A window is a host statement. An NVTX range, a profiler stop and a
+  `window-mark` all close when the host says so, not when queued device
+  work finishes. Synchronize the stream before closing a window, or its
+  last kernels straddle the edge or land in the next one.
+- With `--capture-range=cudaProfilerApi` nothing outside a profiler range
+  is collected, so an NVTX or supplied window must lie inside one.
+- An NVTX range still open when the capture ended has no end and is not a
+  window; the report counts unpaired markers.
+
+### Step normalization
+
+`-per-step` divides each kernel's launches and summed ns by the number of
+workload steps in the window, and adds the columns `launches/step` and
+`ns/step`. The count comes from the workload:
+
+| Value | Steps counted |
+|---|---|
+| `N` | a count you supply, such as the tokens the run generated |
+| `replays` | CUDA graph replays inside the window, when one graph is replayed |
+| `replays:ID` | the replays of graph ID, when the window replays several |
+| `nvtx:NAME` | the NVTX ranges named NAME inside the window |
+| `kernel:RE` | the launches of a marker kernel that runs once a step |
+
+A window with no such step is an error, not a division by one. A kernel
+whose launch count is not a multiple of the step count is marked `*`: it
+did not run the same number of times in every step, and its per-step
+figures describe no step that ran. `iterations` measures each step on its
+own when that is what you need.
+
+### Graph replays
+
+When the window holds graph replays, a second table measures each graph's
+replays two ways. They are different quantities and the table labels both:
+
+- `span`: the device span of one replay, first node start to last node
+  end, or the envelope record when the capture has one.
+- `kernel sum`: the node durations added up. Nodes that overlap on the
+  device count once each, and idle between nodes is not counted, so the
+  sum is over the span when dependent launches overlap and under it when
+  the device waits between nodes. `busy` is the time at least one node ran.
+
+Node kernels are grouped into replays by the correlation id of the graph
+launch.
+
+### Coverage
+
+The report says what its table does not show:
+
+- A capture made with `--graph-trace=graph` records each replay as one
+  envelope "without giving visibility about the execution of its nodes"
+  (cupti_activity.h). Those replays have a span and no kernels: every
+  kernel inside them is missing from the table and from every total. The
+  note gives the count and the ns. Capture with `--graph-trace=node`.
+- Records crossing a window edge, and records outside a named window.
+- Memsets, when the agent did not collect them: a memset reads as idle.
+
+### Resources
+
+`regs` and `smem` are what the kernel's launch records carry, over all of
+its launches: `varies (max N)` when launches disagree and `unknown` when
+any record lacks the value. `-census FILE` reads a kernelbudget census
+(`kernelbudget/testdata/census.jsonl`) for the register count and source
+hash of a kernel the capture does not have them for; a launch record wins
+over the census.
+
+`blk/SM` is `unknown` unless every input is known: the capture's
+architecture, a device table a real device has confirmed
+(`cudaoccupancy.LookupProbedDevice`), one block size and one dynamic
+shared memory size over all launches, and the register count. A kernel
+that uses shared memory also needs its module image in the capture,
+because an SM is charged the image's `.nv.shared` size, which includes a
+reservation the launch record does not. On an architecture with Tensor
+Memory the value is an upper bound, printed `<=N`. JSON gives the reason
+for each unknown (`blocks_per_sm_unknown`). Nothing falls back to a
+default.
+
+### Ledger
+
+```sh
+cudaprof kernels -window decode -per-step nvtx:decode -ledger capture.pprof
+```
+
+`-ledger` writes one line per kernel and nothing else:
+
+```
+cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=... module_sha256=... source_sha256=... kernel="attn"
+```
+
+Every field is `key=value` with no spaces; the kernel name is quoted and
+last. `capture_sha256` is the SHA-256 of the capture file (`unknown` for a
+directory capture), `module_sha256` that of the module image the kernel
+ran from, and `source_sha256` that of its source, from the capture or the
+census. A hash the capture cannot establish, such as for a kernel symbol
+two modules define, is `unknown`.
+
+### Library
+
+The statistics are in packages other tools can use, over the records
+`timeline.Decode` returns:
+
+- `cudaprof/window`: `FromRanges`, `FromPairs`, `Parse`, `Set.Select`,
+  `Selection.Activities`.
+- `cudaprof/kernelstat`: `Kernels` (per-launch statistics),
+  `Stat.PerStep`, `Count`, `Replays` and `Graphs`.
 
 ## Qualify
 

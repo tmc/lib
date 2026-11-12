@@ -1,24 +1,34 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
 	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
+	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/cudaprof/window"
 )
 
-const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-census FILE] [-ledger] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // KernelStat is one kernel's launches inside a capture's window.
+//
+// SummedNanos adds up the launch durations. MeanNanos is SummedNanos /
+// Launches rounded toward zero; MedianNanos, P90Nanos, MinNanos and MaxNanos
+// are durations some launch had.
 type KernelStat struct {
 	Kernel            string              `json:"kernel"`
 	Launches          int                 `json:"launches"`
@@ -27,17 +37,41 @@ type KernelStat struct {
 	MeanNanos         int64               `json:"mean_ns"`
 	MedianNanos       int64               `json:"median_ns"`
 	P90Nanos          int64               `json:"p90_ns"`
+	MinNanos          int64               `json:"min_ns"`
+	MaxNanos          int64               `json:"max_ns"`
+	PerStep           *kernelstat.PerStep `json:"per_step,omitempty"`
+	Resources         KernelResources     `json:"resources"`
 	Configs           []LaunchConfigCount `json:"configs,omitempty"`
 	UnrecordedConfigs int                 `json:"unrecorded_configs,omitempty"`
 }
 
 // KernelReport is the output of "cudaprof kernels".
 type KernelReport struct {
-	Validity Validity     `json:"validity"`
-	Capture  string       `json:"capture"`
-	Side     *CompareSide `json:"window"`
-	Grep     string       `json:"grep,omitempty"`
-	Kernels  []KernelStat `json:"kernels"`
+	Validity Validity `json:"validity"`
+	Capture  string   `json:"capture"`
+	// CaptureSHA256 is the SHA-256 of the capture file, or empty for a
+	// capture read from a directory.
+	CaptureSHA256 string       `json:"capture_sha256,omitempty"`
+	Side          *CompareSide `json:"window"`
+	Grep          string       `json:"grep,omitempty"`
+	// Sort is the order of Kernels: "time", by summed time, or "launches".
+	Sort string `json:"sort"`
+	// Steps is the step count -per-step resolved, which each kernel's
+	// PerStep divides by.
+	Steps   *StepCount   `json:"steps,omitempty"`
+	Kernels []KernelStat `json:"kernels"`
+	// Graphs measures the window's CUDA graph replays; see
+	// kernelstat.Replay for why the device span and the kernel sum differ.
+	Graphs []kernelstat.Graph `json:"graph_replays,omitempty"`
+	// Coverage says what the table does not show.
+	Coverage []string `json:"coverage,omitempty"`
+}
+
+// kernelOptions are the options of "cudaprof kernels" compare does not share.
+type kernelOptions struct {
+	perStep string
+	sort    string
+	census  kernelCensus
 }
 
 // runKernelsCommand implements "cudaprof kernels".
@@ -47,18 +81,27 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 		return fmt.Errorf("kernels: %w", err)
 	}
 	opts := compareOptions{limits: limits, allowUnresolved: true}
-	var grep string
+	var kopts kernelOptions
+	var grep, censusPath string
+	var list, ledger bool
 	var warmup gapOptions
+	var wf windowFlags
 	fs := flag.NewFlagSet("kernels", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&grep, "grep", "", "list only kernels whose match key matches `RE`")
-	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase, required when the capture has several")
+	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase, required when the capture has several and -window names none")
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.BoolVar(&opts.templates, "templates", false, "keep template arguments in kernel names")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudacapture.MaxCaptureInputBytes))
 	fs.Float64Var(&warmup.warmupMS, "warmup-ms", 0, "start the window `N` ms after its first device activity, as gaps does")
 	fs.StringVar(&warmup.warmupUntil, "warmup-until", "", "start the window at its first kernel matching `RE`, as gaps does")
+	wf.register(fs)
+	fs.BoolVar(&list, "windows", false, "list the windows -window can name, and exit")
+	fs.StringVar(&kopts.perStep, "per-step", "", "also divide each kernel by the window's step count: `N`, replays, replays:ID (graph replays), nvtx:NAME (NVTX ranges) or kernel:RE (launches of a marker kernel)")
+	fs.StringVar(&kopts.sort, "sort", "time", "order kernels by summed `time` or by launches")
+	fs.StringVar(&censusPath, "census", "", "kernelbudget census `file` (census.jsonl) to read registers and source hashes from when the capture lacks them")
+	fs.BoolVar(&ledger, "ledger", false, "write one key=value line per kernel, with capture and source hashes")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, kernelsUsage)
@@ -98,6 +141,20 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	if set["journal-bytes"] && opts.journalBytes <= 0 {
 		return fmt.Errorf("kernels: invalid -journal-bytes %d", opts.journalBytes)
 	}
+	if kopts.sort != "time" && kopts.sort != "launches" {
+		return fmt.Errorf("kernels: -sort is time or launches, not %q", kopts.sort)
+	}
+	if ledger && opts.json {
+		return errors.New("kernels: -ledger and -json are exclusive")
+	}
+	if opts.window, err = wf.request(!list); err != nil {
+		return fmt.Errorf("kernels: %w", err)
+	}
+	if censusPath != "" {
+		if kopts.census, err = readCensus(censusPath); err != nil {
+			return fmt.Errorf("kernels: -census: %w", err)
+		}
+	}
 	path, err := filepath.Abs(fs.Arg(0))
 	if err != nil {
 		return err
@@ -106,72 +163,292 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("kernels: read capture %s: %w", path, err)
 	}
-	r, err := kernelReport(cap, re, opts)
+	if list {
+		l, err := listWindows(cap, opts)
+		if err != nil {
+			return fmt.Errorf("kernels: %w", err)
+		}
+		l.Capture = path
+		if opts.json {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(l)
+		}
+		return l.write(stdout)
+	}
+	r, err := kernelReport(cap, re, opts, kopts)
 	if err != nil {
 		return fmt.Errorf("kernels: %w", err)
 	}
 	r.Capture, r.Grep = path, grep
-	if opts.json {
+	if r.CaptureSHA256, err = captureSHA256(path); err != nil {
+		return fmt.Errorf("kernels: %w", err)
+	}
+	switch {
+	case opts.json:
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(r)
+	case ledger:
+		return r.writeLedger(stdout)
 	}
 	return r.write(stdout)
 }
 
+// captureSHA256 returns the SHA-256 of a capture file, or "" for a capture
+// read from a directory.
+func captureSHA256(path string) (string, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if fi.IsDir() {
+		return "", nil
+	}
+	return fileSHA256(path)
+}
+
 // kernelReport measures cap's window, as compare measures a side, and
-// returns the kernels whose match key re matches, most summed time first.
-func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptions) (*KernelReport, error) {
-	side, err := measureCompareSide(cap, nil, nil, opts)
+// returns the kernels whose match key re matches.
+//
+// The per-launch statistics come from package kernelstat over the records
+// inside the window; the exclusive time comes from the partition compare
+// makes. The two count launches and sum durations independently, and a
+// disagreement between them is an error rather than a row.
+func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptions, kopts kernelOptions) (*KernelReport, error) {
+	side, records, err := openCompareSide(cap, opts)
 	if err != nil {
 		return nil, err
 	}
-	r := &KernelReport{Validity: BuildValidity(cap), Side: side, Kernels: []KernelStat{}}
-	for key, t := range side.ops {
-		if !re.MatchString(key) {
+	if err := side.measure(records, nil, nil, opts); err != nil {
+		return nil, err
+	}
+	sel := side.selection()
+	inside, _, outside, err := sel.Activities(records.Activities)
+	if err != nil {
+		return nil, err
+	}
+	key := func(name string) string {
+		op, _ := opRules(nil).kernelOp(opKey(name, opts.templates))
+		return op
+	}
+	stats, err := kernelstat.Kernels(inside, key)
+	if err != nil {
+		return nil, err
+	}
+	if kopts.sort == "launches" {
+		kernelstat.ByLaunches(stats)
+	}
+	r := &KernelReport{Validity: BuildValidity(cap), Side: side, Sort: cmp.Or(kopts.sort, "time"), Kernels: []KernelStat{}}
+	if kopts.perStep != "" {
+		if r.Steps, err = countSteps(kopts.perStep, sel, inside, records); err != nil {
+			return nil, err
+		}
+	}
+	ids := identify(inside, key)
+	resolver := newResourceResolver(cap, kopts.census)
+	uneven := 0
+	for _, st := range stats {
+		t, l := side.ops[st.Kernel], side.launches[st.Kernel]
+		if t == nil || l == nil || t.launches != st.Launches || t.summed != st.SumNanos {
+			return nil, fmt.Errorf("kernel %s: per-launch statistics count %d launches and %d ns, the window partition another", st.Kernel, st.Launches, st.SumNanos)
+		}
+		if !re.MatchString(st.Kernel) {
 			continue
 		}
-		l := side.launches[key]
 		slices.Sort(l.durations)
-		r.Kernels = append(r.Kernels, KernelStat{
-			Kernel:            key,
-			Launches:          t.launches,
-			SummedNanos:       t.summed,
+		k := KernelStat{
+			Kernel:            st.Kernel,
+			Launches:          st.Launches,
+			SummedNanos:       st.SumNanos,
 			ExclusiveNanos:    t.exclusive,
 			MeanNanos:         t.mean(),
-			MedianNanos:       quantile.NearestRank(l.durations, 50),
+			MedianNanos:       st.MedianNanos,
 			P90Nanos:          quantile.NearestRank(l.durations, 90),
+			MinNanos:          st.MinNanos,
+			MaxNanos:          st.MaxNanos,
+			Resources:         resolver.resolve(st.Resources, ids[st.Kernel]),
 			Configs:           l.configCounts(),
 			UnrecordedConfigs: l.unrecorded,
-		})
-	}
-	sort.Slice(r.Kernels, func(i, j int) bool {
-		a, b := r.Kernels[i], r.Kernels[j]
-		if a.SummedNanos != b.SummedNanos {
-			return a.SummedNanos > b.SummedNanos
 		}
-		return a.Kernel < b.Kernel
-	})
+		if r.Steps != nil {
+			per, err := st.PerStep(r.Steps.Steps)
+			if err != nil {
+				return nil, err
+			}
+			k.PerStep = &per
+			if !per.Whole {
+				uneven++
+			}
+		}
+		r.Kernels = append(r.Kernels, k)
+	}
+	if len(stats) != len(side.ops) {
+		return nil, fmt.Errorf("per-launch statistics hold %d kernels, the window partition %d", len(stats), len(side.ops))
+	}
+	var envelopes []timeline.Activity
+	for _, g := range records.Graphs {
+		if sel.Place(g.Start, g.End) == window.Inside {
+			envelopes = append(envelopes, g)
+		}
+	}
+	replays, err := kernelstat.Replays(inside, envelopes)
+	switch {
+	case errors.Is(err, kernelstat.ErrUnseparated):
+		r.Coverage = append(r.Coverage, "graph replays are not listed: "+err.Error())
+	case err != nil:
+		return nil, err
+	default:
+		r.Graphs = kernelstat.Graphs(replays)
+	}
+	r.Coverage = append(r.Coverage, r.coverage(stats, outside, uneven, records)...)
 	return r, nil
+}
+
+// coverage says what the report's table does not show. stats is every
+// kernel of the window, whatever -grep kept.
+func (r *KernelReport) coverage(stats []kernelstat.Stat, outside, uneven int, records timeline.Records) []string {
+	var notes []string
+	s := r.Side
+	hidden, hiddenReplays := int64(0), 0
+	for _, g := range r.Graphs {
+		if n := g.Replays - g.Resolved; n > 0 {
+			hiddenReplays += n
+		}
+	}
+	hidden = s.UnresolvedNanos
+	if hidden > 0 || hiddenReplays > 0 {
+		notes = append(notes, fmt.Sprintf("%d graph replay(s) covering %d ns are known only by their envelope (graph trace mode %s): CUPTI reports such a replay as one record with no kernels, so every kernel inside it is missing from the table and from every total. Capture with --graph-trace=node to list them.",
+			hiddenReplays, hidden, s.graphTraceModeString()))
+	}
+	if s.EdgeStraddlers > 0 {
+		notes = append(notes, fmt.Sprintf("%d device record(s) cross a window edge and are counted in no window; synchronize before closing a window so its last kernels end inside it.", s.EdgeStraddlers))
+	}
+	if s.Selection != nil && outside > 0 {
+		notes = append(notes, fmt.Sprintf("%d device record(s) lie outside the selected window and are not counted.", outside))
+	}
+	if s.Memsets != nil && !*s.Memsets {
+		notes = append(notes, "memset activity was not collected; a memset reads as idle.")
+	}
+	if records.UnpairedMarkers > 0 && s.Selection != nil {
+		notes = append(notes, fmt.Sprintf("%d NVTX marker(s) found no partner; a range still open when the capture ended is not a window.", records.UnpairedMarkers))
+	}
+	if uneven > 0 {
+		notes = append(notes, fmt.Sprintf("%d kernel(s), marked *, have a launch count that is not a multiple of the %d steps: they did not run the same number of times in every step.", uneven, r.Steps.Steps))
+	}
+	if len(stats) > 1 {
+		byLaunches := slices.Clone(stats)
+		kernelstat.ByLaunches(byLaunches)
+		byTime := slices.Clone(stats)
+		slices.SortStableFunc(byTime, func(a, b kernelstat.Stat) int { return cmp.Compare(b.SumNanos, a.SumNanos) })
+		if top := byLaunches[0]; top.Kernel != byTime[0].Kernel {
+			rank := slices.IndexFunc(byTime, func(st kernelstat.Stat) bool { return st.Kernel == top.Kernel }) + 1
+			notes = append(notes, fmt.Sprintf("the most launched kernel, %s (%d launches), ranks %d of %d by summed time; -sort launches ranks by launch count.", top.Kernel, top.Launches, rank, len(stats)))
+		}
+	}
+	return notes
 }
 
 func (r *KernelReport) write(w io.Writer) error {
 	fmt.Fprintf(w, "capture %s\n        %s\n", r.Capture, r.Side.windowLine())
 	fmt.Fprintf(w, "Validity:\n%s", r.Validity.FormatLines("  "))
-	if r.Side.UnresolvedNanos > 0 {
-		fmt.Fprintf(w, "note: %d ns of graph replay is covered by no resolved record; kernels inside it are not listed\n", r.Side.UnresolvedNanos)
+	for _, note := range r.Coverage {
+		fmt.Fprintf(w, "note: %s\n", note)
 	}
 	fmt.Fprintln(w, "ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.")
+	fmt.Fprintln(w, "mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.")
+	fmt.Fprintln(w, "regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM; unknown is never a default.")
 	fmt.Fprintln(w, "configs: distinct launch configurations, the most launched first; - when not recorded.")
+	head := "launches\tsummed\texclusive\tmean\tmedian\tp90\tmin\tmax\t"
+	if r.Steps != nil {
+		fmt.Fprintf(w, "steps: %d (%s); /step columns divide launches and summed ns by it.\n", r.Steps.Steps, r.Steps.Source)
+		head += "launches/step\tns/step\t"
+	}
+	order := "summed time; -sort launches ranks by launch count"
+	if r.Sort == "launches" {
+		order = "launch count"
+	}
+	fmt.Fprintf(w, "order: %s\n", order)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "launches\tsummed\texclusive\tmean\tmedian\tp90\tconfigs\t  kernel")
+	fmt.Fprintln(tw, head+"regs\tsmem\tblk/SM\tconfigs\t  kernel")
 	for _, k := range r.Kernels {
 		configs := "-"
 		if len(k.Configs) > 0 {
 			configs = fmt.Sprintf("%d: %s", len(k.Configs), k.Configs[0].LaunchConfig)
 		}
-		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%d\t%d\t%s\t  %s\n", k.Launches, k.SummedNanos, k.ExclusiveNanos,
-			k.MeanNanos, k.MedianNanos, k.P90Nanos, configs, k.Kernel)
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t", k.Launches, k.SummedNanos, k.ExclusiveNanos,
+			k.MeanNanos, k.MedianNanos, k.P90Nanos, k.MinNanos, k.MaxNanos)
+		if p := k.PerStep; p != nil {
+			mark := ""
+			if !p.Whole {
+				mark = "*"
+			}
+			fmt.Fprintf(tw, "%s%s\t%s\t", strconv.FormatFloat(p.Launches, 'g', 6, 64), mark, strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t  %s\n", k.Resources.RegistersPerThread, k.Resources.sharedCell(), k.Resources.blocksCell(), configs, k.Kernel)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	return r.writeGraphs(w)
+}
+
+// writeGraphs prints the graph replay section.
+func (r *KernelReport) writeGraphs(w io.Writer) error {
+	if len(r.Graphs) == 0 {
+		return nil
+	}
+	fmt.Fprintln(w, "\ngraph replays. device span: first node start to last node end of one replay (or its envelope).")
+	fmt.Fprintln(w, "kernel sum: the node durations added up. Overlapping nodes count twice and idle between nodes not at all,")
+	fmt.Fprintln(w, "so the two differ; busy is the time at least one node ran. Kernel columns cover resolved replays only.")
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "graph\treplays\tresolved\tnodes\tspan sum\tspan median\tkernel sum\tkernel sum median\tbusy\t")
+	for _, g := range r.Graphs {
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t\n", g.GraphID, g.Replays, g.Resolved, g.Nodes,
+			g.SpanSumNanos, g.SpanMedianNanos, g.KernelSumNanos, g.KernelSumMedianNanos, g.KernelBusyNanos)
 	}
 	return tw.Flush()
+}
+
+// writeLedger writes one line per kernel, for a ledger that records what a
+// kernel cost in which capture of which source. Every value is key=value
+// with no spaces except the kernel name, which is quoted and last.
+func (r *KernelReport) writeLedger(w io.Writer) error {
+	unknown := func(s string) string {
+		if s == "" {
+			return "unknown"
+		}
+		return s
+	}
+	win := r.Side.Window
+	switch {
+	case r.Side.Selection != nil:
+		win = r.Side.Selection.Spec
+	case r.Side.PhaseIndex >= 0:
+		win = fmt.Sprintf("phase%d", r.Side.PhaseIndex)
+	}
+	win = strings.ReplaceAll(win, " ", "_")
+	for _, k := range r.Kernels {
+		var b strings.Builder
+		fmt.Fprintf(&b, "cudaprof-ledger window=%s launches=%d sum_ns=%d exclusive_ns=%d mean_ns=%d median_ns=%d min_ns=%d max_ns=%d",
+			win, k.Launches, k.SummedNanos, k.ExclusiveNanos, k.MeanNanos, k.MedianNanos, k.MinNanos, k.MaxNanos)
+		if p := k.PerStep; p != nil {
+			fmt.Fprintf(&b, " steps=%d launches_per_step=%s ns_per_step=%s", p.Steps,
+				strconv.FormatFloat(p.Launches, 'g', 6, 64), strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
+		}
+		res := k.Resources
+		field := func(r kernelstat.Resource) string {
+			if r.Known && r.Varies {
+				return "varies"
+			}
+			return r.String()
+		}
+		fmt.Fprintf(&b, " regs=%s smem_static=%s smem_dynamic=%s threads=%s blocks_per_sm=%s capture_sha256=%s module_sha256=%s source_sha256=%s kernel=%q",
+			field(res.RegistersPerThread), field(res.StaticSharedBytes), field(res.DynamicSharedBytes), field(res.ThreadsPerBlock),
+			res.blocksCell(), unknown(r.CaptureSHA256), unknown(res.ModuleSHA256), unknown(res.SourceSHA256), k.Kernel)
+		if _, err := fmt.Fprintln(w, b.String()); err != nil {
+			return err
+		}
+	}
+	return nil
 }

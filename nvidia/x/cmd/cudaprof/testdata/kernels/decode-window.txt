@@ -1,0 +1,28 @@
+capture decode.pprof
+        window: window decode [10000,13900)  device "synthetic" cc 12.1  graph trace node
+        4 nvtx window(s) covering 3600 ns
+Validity:
+  LivenessControls: 0 passed, 0 failed
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+note: 6 device record(s) lie outside the selected window and are not counted.
+note: 1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.
+note: the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count.
+ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
+mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.
+regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM; unknown is never a default.
+configs: distinct launch configurations, the most launched first; - when not recorded.
+steps: 4 (nvtx:decode); /step columns divide launches and summed ns by it.
+order: summed time; -sort launches ranks by launch count
+  launches  summed  exclusive  mean  median  p90  min  max  launches/step  ns/step     regs             smem   blk/SM                             configs  kernel
+         4     526        526   131      42  400   40  400              1    131.5       40              0+0        6  1: grid 4x1x1 block 256x1x1 smem 0  attn
+         8     200         84    25      20   30   20   30              2     50.0       32             64+0  unknown  1: grid 8x1x1 block 128x1x1 smem 0  mlp
+         3      30         30    10      10   10   10   10          0.75*      7.5  unknown  unknown+unknown  unknown                                   -  sampler
+         4      20         20     5       5    5    5    5              1      5.0  unknown  unknown+unknown  unknown                                   -  argmax
+
+graph replays. device span: first node start to last node end of one replay (or its envelope).
+kernel sum: the node durations added up. Overlapping nodes count twice and idle between nodes not at all,
+so the two differ; busy is the time at least one node ran. Kernel columns cover resolved replays only.
+  graph  replays  resolved  nodes  span sum  span median  kernel sum  kernel sum median  busy
+      5        4         4     12       730          110         726                 92   610

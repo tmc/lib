@@ -1,0 +1,8 @@
+capture decode.pprof
+profiler ranges: 2 qualified ranges; select one with -window or -phase
+  count  total ns  first start  window
+      1      5200          900  profiler:startup
+      1      4000         1000  nvtx:load
+      1      1000         5000  nvtx:warmup
+      1      4200         9900  profiler:serve
+      4      3600        10000  nvtx:decode

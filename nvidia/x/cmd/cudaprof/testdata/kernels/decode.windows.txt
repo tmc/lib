@@ -1,0 +1,10 @@
+# Supplied by a controller: steps 1 to 3 of the decode loop, and each step.
+steady 11000 13900
+step start 10000
+step stop 10900
+step start 11000
+step stop 11900
+step start 12000
+step stop 12900
+step start 13000
+step stop 13900

@@ -1,0 +1,301 @@
+{
+	"validity": {
+		"liveness_controls": {
+			"passed": 0,
+			"failed": 0,
+			"status": ""
+		},
+		"overhead": {
+			"mode": "",
+			"summary": ""
+		},
+		"contention": {
+			"status": "",
+			"summary": ""
+		},
+		"clock_throttle": {
+			"start_sm_clock_mhz": 0,
+			"end_sm_clock_mhz": 0,
+			"throttle_reasons_bitmask": 0,
+			"sw_power_cap": false,
+			"hw_thermal_slowdown": false,
+			"status": ""
+		}
+	},
+	"capture": "decode.pprof",
+	"capture_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+	"window": {
+		"capture": "",
+		"window": "window decode",
+		"window_note": "4 nvtx window(s) covering 3600 ns",
+		"phase_index": -1,
+		"device": "synthetic",
+		"compute_capability": "12.1",
+		"graph_trace_mode": "node",
+		"memsets": true,
+		"start_timestamp": 10000,
+		"stop_timestamp": 13900,
+		"window_ns": 3600,
+		"lead_in_ns": 10,
+		"tail_ns": 395,
+		"busy_ns": 660,
+		"idle_ns": 2940,
+		"unresolved_ns": 0,
+		"selection": {
+			"spec": "decode",
+			"windows": [
+				{
+					"name": "decode",
+					"source": "nvtx",
+					"index": 0,
+					"start_ns": 10000,
+					"end_ns": 10900
+				},
+				{
+					"name": "decode",
+					"source": "nvtx",
+					"index": 1,
+					"start_ns": 11000,
+					"end_ns": 11900
+				},
+				{
+					"name": "decode",
+					"source": "nvtx",
+					"index": 2,
+					"start_ns": 12000,
+					"end_ns": 12900
+				},
+				{
+					"name": "decode",
+					"source": "nvtx",
+					"index": 3,
+					"start_ns": 13000,
+					"end_ns": 13900
+				}
+			]
+		},
+		"kernel_exclusive_ns": 660,
+		"memcpy_exclusive_ns": 0,
+		"memset_exclusive_ns": 0,
+		"kernel_count": 19,
+		"memcpy_count": 0,
+		"memcpy_bytes": 0,
+		"memset_count": 0,
+		"edge_straddlers": 0,
+		"unrecorded_configs": 7,
+		"clocks": {
+			"not_recorded": "the window was selected by name"
+		}
+	},
+	"sort": "time",
+	"steps": {
+		"steps": 4,
+		"source": "nvtx:decode"
+	},
+	"kernels": [
+		{
+			"kernel": "attn",
+			"launches": 4,
+			"summed_ns": 526,
+			"exclusive_ns": 526,
+			"mean_ns": 131,
+			"median_ns": 42,
+			"p90_ns": 400,
+			"min_ns": 40,
+			"max_ns": 400,
+			"per_step": {
+				"steps": 4,
+				"launches": 1,
+				"sum_ns": 131.5,
+				"whole": true
+			},
+			"resources": {
+				"registers_per_thread": {
+					"value": 40,
+					"known": true
+				},
+				"static_shared_bytes": {
+					"value": 0,
+					"known": true
+				},
+				"dynamic_shared_bytes": {
+					"value": 0,
+					"known": true
+				},
+				"threads_per_block": {
+					"value": 256,
+					"known": true
+				},
+				"registers_basis": "launch records",
+				"blocks_per_sm": 6,
+				"blocks_per_sm_limit": "none",
+				"blocks_per_sm_basis": "launch records"
+			},
+			"configs": [
+				{
+					"grid": [
+						4,
+						1,
+						1
+					],
+					"block": [
+						256,
+						1,
+						1
+					],
+					"dynamic_shared_memory": 0,
+					"launches": 4
+				}
+			]
+		},
+		{
+			"kernel": "mlp",
+			"launches": 8,
+			"summed_ns": 200,
+			"exclusive_ns": 84,
+			"mean_ns": 25,
+			"median_ns": 20,
+			"p90_ns": 30,
+			"min_ns": 20,
+			"max_ns": 30,
+			"per_step": {
+				"steps": 4,
+				"launches": 2,
+				"sum_ns": 50,
+				"whole": true
+			},
+			"resources": {
+				"registers_per_thread": {
+					"value": 32,
+					"known": true
+				},
+				"static_shared_bytes": {
+					"value": 64,
+					"known": true
+				},
+				"dynamic_shared_bytes": {
+					"value": 0,
+					"known": true
+				},
+				"threads_per_block": {
+					"value": 128,
+					"known": true
+				},
+				"registers_basis": "launch records",
+				"blocks_per_sm": null,
+				"blocks_per_sm_unknown": "the shared memory an SM is charged is in the module image, which the capture does not hold"
+			},
+			"configs": [
+				{
+					"grid": [
+						8,
+						1,
+						1
+					],
+					"block": [
+						128,
+						1,
+						1
+					],
+					"dynamic_shared_memory": 0,
+					"launches": 8
+				}
+			]
+		},
+		{
+			"kernel": "sampler",
+			"launches": 3,
+			"summed_ns": 30,
+			"exclusive_ns": 30,
+			"mean_ns": 10,
+			"median_ns": 10,
+			"p90_ns": 10,
+			"min_ns": 10,
+			"max_ns": 10,
+			"per_step": {
+				"steps": 4,
+				"launches": 0.75,
+				"sum_ns": 7.5,
+				"whole": false
+			},
+			"resources": {
+				"registers_per_thread": {
+					"value": 0,
+					"known": false
+				},
+				"static_shared_bytes": {
+					"value": 0,
+					"known": false
+				},
+				"dynamic_shared_bytes": {
+					"value": 0,
+					"known": false
+				},
+				"threads_per_block": {
+					"value": 0,
+					"known": false
+				},
+				"blocks_per_sm": null,
+				"blocks_per_sm_unknown": "threads per block unknown"
+			},
+			"unrecorded_configs": 3
+		},
+		{
+			"kernel": "argmax",
+			"launches": 4,
+			"summed_ns": 20,
+			"exclusive_ns": 20,
+			"mean_ns": 5,
+			"median_ns": 5,
+			"p90_ns": 5,
+			"min_ns": 5,
+			"max_ns": 5,
+			"per_step": {
+				"steps": 4,
+				"launches": 1,
+				"sum_ns": 5,
+				"whole": true
+			},
+			"resources": {
+				"registers_per_thread": {
+					"value": 0,
+					"known": false
+				},
+				"static_shared_bytes": {
+					"value": 0,
+					"known": false
+				},
+				"dynamic_shared_bytes": {
+					"value": 0,
+					"known": false
+				},
+				"threads_per_block": {
+					"value": 0,
+					"known": false
+				},
+				"blocks_per_sm": null,
+				"blocks_per_sm_unknown": "threads per block unknown"
+			},
+			"unrecorded_configs": 4
+		}
+	],
+	"graph_replays": [
+		{
+			"journal": "capture.journal",
+			"graph_id": 5,
+			"replays": 4,
+			"resolved": 4,
+			"nodes": 12,
+			"device_span_sum_ns": 730,
+			"device_span_median_ns": 110,
+			"kernel_sum_ns": 726,
+			"kernel_sum_median_ns": 92,
+			"kernel_busy_ns": 610
+		}
+	],
+	"coverage": [
+		"6 device record(s) lie outside the selected window and are not counted.",
+		"1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.",
+		"the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count."
+	]
+}

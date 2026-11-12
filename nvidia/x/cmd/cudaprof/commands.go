@@ -109,8 +109,15 @@ To measure each iteration between launches of a marker kernel, with a gate and a
 To capture a base, a target and a repeated-base control back to back, and compare them:
   cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-- capture flags...]
 
-To list each kernel's launch count, mean, median and p90 time per launch and launch configurations in one capture:
-  cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-templates] [-json] capture.pprof
+To list each kernel's launches, time per launch (mean, median, min, max), resources and launch configurations in one capture:
+  cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays|nvtx:NAME|kernel:RE] [-sort time|launches] [-ledger] [-templates] [-json] capture.pprof
+
+To measure one named window of a capture (a profiler range, an NVTX range or a supplied window), so that
+startup, compilation, graph capture and warm-up stay out of the numbers:
+  cudaprof kernels -windows capture.pprof
+  cudaprof kernels -window NAME [-name-windows a,b] [-window-file FILE] [-per-step ...] capture.pprof
+  cudaprof compare -window NAME base.pprof target.pprof
+  cudaprof window-mark [-o FILE] NAME start|stop
 
 To tabulate the cuBLASLt calls of a capture made with --gemms, or join two by shape:
   cudaprof gemms [-phase i] [-warmup-until=RE | -warmup-ms=N] [-json] capture.pprof
@@ -262,6 +269,7 @@ func commands() []command {
 		{name: "iterations", usage: iterationsUsage, run: func(args []string) error { return runIterationsCommand(args[1:], os.Stdout) }},
 		{name: "ab", run: func(args []string) error { return runABCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},
+		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},

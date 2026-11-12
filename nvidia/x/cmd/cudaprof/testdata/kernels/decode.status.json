@@ -1,0 +1,31 @@
+{
+ "capture_success": true,
+ "run_completeness": "complete",
+ "dropped_records": 0,
+ "detailed_records": "per-record activity and API arrays are not embedded in this status",
+ "capability": {
+  "kind": "capability",
+  "capture_range": "cudaProfilerApi",
+  "clocks_unified": true,
+  "graph_trace_mode": "node",
+  "memsets": true
+ },
+ "phase_receipt": {
+  "status": "UNREAD",
+  "reason": "multiple_phases",
+  "phases": [
+   {
+    "status": "MEASURED",
+    "api": "cuProfilerStart",
+    "start_timestamp": 900,
+    "stop_timestamp": 6100
+   },
+   {
+    "status": "MEASURED",
+    "api": "cuProfilerStart",
+    "start_timestamp": 9900,
+    "stop_timestamp": 14100
+   }
+  ]
+ }
+}
