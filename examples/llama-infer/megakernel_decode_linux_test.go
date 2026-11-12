@@ -323,6 +323,12 @@ func TestServeMegakernelAbortNative(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := megaStep.mega
+	// The budget is a launch argument, so a graph captured before the
+	// change replays the old value: drop the step's graphs with it.
+	setBudget := func(ns uint64) {
+		m.syncBudgetNs = ns
+		megaStep.resetCapturedGraphs()
+	}
 	tests := []struct {
 		name  string
 		setup func()
@@ -330,7 +336,7 @@ func TestServeMegakernelAbortNative(t *testing.T) {
 		cause uint32
 	}{
 		{"host cause before launch", func() { m.abort.HostSlice()[0] = 42 }, func() {}, 42},
-		{"one-nanosecond sync budget", func() { m.syncBudgetNs = 1 }, func() { m.syncBudgetNs = serveMegaSyncBudget }, stepdesc.AbortDeadline},
+		{"one-nanosecond sync budget", func() { setBudget(1) }, func() { setBudget(serveMegaSyncBudget) }, stepdesc.AbortDeadline},
 	}
 	for pos, tt := range tests {
 		tt.setup()
