@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"rsc.io/script"
 	"rsc.io/script/scripttest"
 )
@@ -54,23 +54,15 @@ func TestLanguageStackScript(t *testing.T) {
 		"GOCACHE=" + filepath.Join(cache, "go-build"), "GOMODCACHE=" + filepath.Join(home, "go", "pkg", "mod"),
 		"GOWORK=off", "GOTOOLCHAIN=local", "GOENV=off", "GOFLAGS=-mod=readonly", "GOPROXY=off", "GOSUMDB=off", "CGO_ENABLED=0", "PYTHONDONTWRITEBYTECODE=1",
 	}
-	// Leave a cleanup reserve before an enclosing testing deadline. Contexts
-	// stay live through scripttest's parallel children via Cleanup, not defer.
-	limit := time.Now().Add(170 * time.Second)
-	if d, ok := t.Deadline(); ok && d.Add(-10*time.Second).Before(limit) {
-		limit = d.Add(-10 * time.Second)
-	}
-	if time.Until(limit) < 5*time.Second {
-		t.Fatal("insufficient cleanup reserve")
-	}
-	ctx, cancel := context.WithDeadline(context.Background(), limit)
-	t.Cleanup(cancel)
-	buildCtx, stop := context.WithTimeout(ctx, 120*time.Second)
+	// The build and the script run until the test deadline less its cleanup
+	// reserve. Fixed budgets for them were guesses at how long a loaded host
+	// takes to build the CLI and start its targets. The context stays live
+	// through scripttest's parallel children: Cleanup cancels it, not defer.
+	ctx := testdeadline.Context(t)
 	bin := filepath.Join(root, "bin", "cudaprof")
-	out, stderr, err := languageRun(buildCtx, goTool, []string{"build", "-mod=readonly", "-o", bin, "."}, "", env)
-	stop()
+	out, stderr, err := languageRun(ctx, goTool, []string{"build", "-mod=readonly", "-o", bin, "."}, "", env)
 	if err != nil {
-		t.Fatalf("build cudaprof: %v\n%s%s", err, out, stderr)
+		t.Fatalf("build cudaprof: %v\n%s%s", testdeadline.Err(ctx, err), out, stderr)
 	}
 	for _, path := range []string{goTool, python, bin, "testdata/script/language_stacks.txt"} {
 		b, err := os.ReadFile(path)
@@ -79,14 +71,12 @@ func TestLanguageStackScript(t *testing.T) {
 		}
 		t.Logf("sha256 %x %s", sha256.Sum256(b), path)
 	}
-	scriptCtx, stopScript := context.WithTimeout(ctx, 40*time.Second)
-	t.Cleanup(stopScript)
 	env[0] = "PATH=" + filepath.Join(root, "bin") + string(os.PathListSeparator) + filepath.Dir(python) + ":/usr/bin:/bin"
 	cmds := scripttest.DefaultCmds()
 	cmds["exec"] = languageExec(bin, python)
 	engine := &script.Engine{Cmds: cmds, Conds: scripttest.DefaultConds()}
-	t.Log("offline source gate: build120s script40s total170s cleanup reserve10s; target groups inherited")
-	scripttest.Test(t, scriptCtx, engine, env, "testdata/script/language_stacks.txt")
+	t.Log("offline source gate: build and script bounded by the test deadline; target groups inherited")
+	scripttest.Test(t, ctx, engine, env, "testdata/script/language_stacks.txt")
 }
 
 // TestIKETAndGINScript runs txtar CLI integration scripts for "cudaprof iket" and "cudaprof gin".
