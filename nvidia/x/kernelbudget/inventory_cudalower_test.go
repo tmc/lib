@@ -472,7 +472,9 @@ func cudalowerUnits() []unit {
 			if err != nil {
 				return emitted{}, err
 			}
-			p.UseSkinnyMMA(48)
+			if err := p.UseSkinnyMMA(48); err != nil {
+				return emitted{}, err
+			}
 			src, err := kernelsSource(p)
 			return emitted{src: src, declared: declaredOf(p), launcher: bind}, err
 		},

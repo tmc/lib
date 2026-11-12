@@ -73,7 +73,7 @@ func TestDecodeRows(t *testing.T) {
 		{64, Tile, counts{tile: 1}, tile, counts{tile: 1}},
 	}
 	for _, tt := range tests {
-		p, err := Decode(small, Options{Prefix: "llama", Rows: tt.rows, Target: "sm_89", Attn: true})
+		p, err := Decode(small, Options{Prefix: "llama", Rows: tt.rows, Target: "sm_89", Attn: true, SMs: 128})
 		if err != nil {
 			t.Fatalf("rows %d: %v", tt.rows, err)
 		}
@@ -175,7 +175,7 @@ residual llama_post_t1
 `},
 	}
 	for _, tt := range tests {
-		p, err := Decode(small, Options{Prefix: "llama", Rows: tt.rows, Target: "sm_89", Attn: true})
+		p, err := Decode(small, Options{Prefix: "llama", Rows: tt.rows, Target: "sm_89", Attn: true, SMs: 128})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestSignatureStable(t *testing.T) {
 	for _, rows := range []int{1, 2, 4, 8, 16, 24, 32, 48, 64} {
 		var sigs [2]string
 		for i := range sigs {
-			p, err := Decode(small, Options{Prefix: "llama", Rows: rows, Target: "sm_89", Attn: true})
+			p, err := Decode(small, Options{Prefix: "llama", Rows: rows, Target: "sm_89", Attn: true, SMs: 128})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,6 +258,7 @@ func TestDecodeErrors(t *testing.T) {
 		{"kv heads", bad, Options{Prefix: "llama"}},
 		{"no prefix", small, Options{}},
 		{"negative rows", small, Options{Prefix: "llama", Rows: -1}},
+		{"skinny mma without sms", small, Options{Prefix: "llama", Rows: 24, Target: "sm_89", Attn: true}},
 	}
 	for _, tt := range tests {
 		if _, err := Decode(tt.d, tt.opt); err == nil {

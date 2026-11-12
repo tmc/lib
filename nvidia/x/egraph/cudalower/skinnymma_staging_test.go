@@ -133,7 +133,7 @@ func TestSkinnyMMAStagingResources(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := SkinnyMMA{Name: "invalid_stage", N: 64, K: 512, MaxM: 32, Out: F32, StageWeights: true}
+			g := SkinnyMMA{Name: "invalid_stage", N: 64, K: 512, MaxM: 32, Out: F32, SMs: 48, StageWeights: true}
 			tt.edit(&g)
 			if _, err := g.CUDA(); err == nil {
 				t.Fatal("accepted invalid staging schedule")

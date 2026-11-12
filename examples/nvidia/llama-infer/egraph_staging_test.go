@@ -50,3 +50,37 @@ func TestPrefillWeightStaging(t *testing.T) {
 		}
 	}
 }
+
+// TestPrefillNarrowSMs checks that the narrow prefill plans split K over
+// the SM count the options give, or else over the profile's.
+func TestPrefillNarrowSMs(t *testing.T) {
+	tests := []struct {
+		name string
+		sms  int
+		want int
+	}{
+		{"profile", 0, 48}, // GB10
+		{"options", 20, 20},
+	}
+	for _, tt := range tests {
+		p, err := buildEgraphPlans(&llama3_8B, false, egraphOptions{Profile: mustProfile(t, "GB10"), Attn: true, PrefillRows: -1, SMs: tt.sms})
+		if err != nil {
+			t.Fatalf("%s: %v", tt.name, err)
+		}
+		n := 0
+		for _, plan := range []*cudalower.Plan{p.pf.narrowIn, p.pf.narrowPost} {
+			for _, k := range plan.Kernels {
+				if k.MMA == nil {
+					continue
+				}
+				n++
+				if k.MMA.SMs != tt.want {
+					t.Errorf("%s: %s splits K over %d SMs, want %d", tt.name, k.MMA.Name, k.MMA.SMs, tt.want)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no skinny mmas", tt.name)
+		}
+	}
+}

@@ -97,7 +97,7 @@ type egraphOptions struct {
 	AttnSplits int
 
 	// SMs is the device's multiprocessor count, which the prefill skinny
-	// mmas split K to fill; 0 means cudalower's default.
+	// mmas split K to fill; 0 means Profile's.
 	SMs int
 }
 
@@ -298,7 +298,11 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 			MaxPages: pf.cacheSlots / llamaegraph.PageSize,
 		}
 	}
-	if err := pf.planNarrow(cfg, qkvBias, opt.SMs, opt.StageWeights); err != nil {
+	sms := opt.SMs
+	if sms == 0 {
+		sms = int(prof.SMs.Value)
+	}
+	if err := pf.planNarrow(cfg, qkvBias, sms, opt.StageWeights); err != nil {
 		return nil, err
 	}
 	p.pf = &pf

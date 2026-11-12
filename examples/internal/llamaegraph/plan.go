@@ -95,8 +95,8 @@ type Options struct {
 	// and attention kernels ([Rope], [Attention]); otherwise in F32.
 	Attn bool
 
-	// SMs is the multiprocessor count [SkinnyMMA] GEMMs split K to fill;
-	// 0 means cudalower's default.
+	// SMs is the device's multiprocessor count, which [SkinnyMMA] GEMMs
+	// split K to fill. It is required when Rows makes the family SkinnyMMA.
 	SMs int
 }
 
@@ -143,8 +143,12 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 		return nil, err
 	}
 	if p.Family == SkinnyMMA {
-		p.AttnIn.UseSkinnyMMA(opt.SMs)
-		p.Post.UseSkinnyMMA(opt.SMs)
+		if err := p.AttnIn.UseSkinnyMMA(opt.SMs); err != nil {
+			return nil, fmt.Errorf("llama decode plans: %w", err)
+		}
+		if err := p.Post.UseSkinnyMMA(opt.SMs); err != nil {
+			return nil, fmt.Errorf("llama decode plans: %w", err)
+		}
 	}
 	if p.PostRes, err = normInput(p.Post); err != nil {
 		return nil, err
@@ -163,7 +167,9 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 		return nil, err
 	}
 	if p.Family == SkinnyMMA {
-		p.Head.UseSkinnyMMA(opt.SMs)
+		if err := p.Head.UseSkinnyMMA(opt.SMs); err != nil {
+			return nil, fmt.Errorf("llama decode plans: %w", err)
+		}
 	}
 	return &p, nil
 }

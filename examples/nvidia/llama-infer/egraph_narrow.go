@@ -13,8 +13,8 @@ const prefillNarrowRows = 32
 
 // planNarrow builds pf's narrow plans: a decoder layer over
 // prefillNarrowRows rows whose projections are [cudalower.SkinnyMMA]s, split
-// along K to fill sms multiprocessors (0 means cudalower's default), and
-// attention over groups of one row. pf.attn must be set.
+// along K to fill the device's sms multiprocessors, and attention over
+// groups of one row. pf.attn must be set.
 //
 // Each warp of an [cudalower.MTPPagedAttention] CTA walks its query rows in
 // turn, so a short chunk attends fastest one row per CTA: on GB10 a
@@ -26,8 +26,12 @@ func (pf *egraphPrefillPlans) planNarrow(cfg *ModelConfig, qkvBias bool, sms int
 	if pf.narrowIn, pf.narrowPost, err = llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: "llama_pfn", Rows: pf.narrow, Attn: true, AttnDType: cudalower.BF16}); err != nil {
 		return err
 	}
-	pf.narrowIn.UseSkinnyMMA(sms)
-	pf.narrowPost.UseSkinnyMMA(sms)
+	if err := pf.narrowIn.UseSkinnyMMA(sms); err != nil {
+		return err
+	}
+	if err := pf.narrowPost.UseSkinnyMMA(sms); err != nil {
+		return err
+	}
 	if stageWeights {
 		for _, p := range []*cudalower.Plan{pf.narrowIn, pf.narrowPost} {
 			for i := range p.Kernels {

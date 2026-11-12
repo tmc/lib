@@ -10,7 +10,8 @@ import (
 func Example() {
 	d := llamaegraph.Dims{Hidden: 256, Intermediate: 512, Heads: 4, KVHeads: 2, HeadDim: 64, Vocab: 512, MaxSeqLen: 128, Eps: 1e-5}
 	for _, rows := range []int{1, 24, 64} {
-		p, err := llamaegraph.Decode(d, llamaegraph.Options{Prefix: "llama", Rows: rows, Target: "sm_89", Attn: true})
+		// An sm_89 RTX 4090 has 128 SMs.
+		p, err := llamaegraph.Decode(d, llamaegraph.Options{Prefix: "llama", Rows: rows, Target: "sm_89", Attn: true, SMs: 128})
 		if err != nil {
 			log.Fatal(err)
 		}

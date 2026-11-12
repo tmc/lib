@@ -49,7 +49,9 @@ type SkinnyMMA struct {
 	// SplitK is the number of blocks along K; 0 chooses the fewest that
 	// give at least three blocks per multiprocessor.
 	SplitK int
-	SMs    int // multiprocessors to fill; 0 means 132
+	// SMs is the device's multiprocessor count, which a SplitK of 0 fills.
+	// It is required when SplitK is 0.
+	SMs int
 }
 
 // norm validates g and fills defaults.
@@ -87,10 +89,7 @@ func (g SkinnyMMA) norm() (SkinnyMMA, error) {
 	if g.Steps == 0 {
 		g.Steps = 2
 	}
-	if g.SMs == 0 {
-		g.SMs = 132
-	}
-	if g.Warps < 1 || g.Warps > 32 || g.Tiles < 1 || g.Chunks < 1 || g.Steps < 1 || g.SplitK < 0 || g.KChunk < 0 || g.SMs < 1 ||
+	if g.Warps < 1 || g.Warps > 32 || g.Tiles < 1 || g.Chunks < 1 || g.Steps < 1 || g.SplitK < 0 || g.KChunk < 0 || g.SMs < 0 ||
 		g.GLU && g.Tiles%2 != 0 {
 		return g, fmt.Errorf("skinny mma %s: bad schedule", g.Name)
 	}
@@ -126,6 +125,9 @@ func (g SkinnyMMA) norm() (SkinnyMMA, error) {
 		return g, fmt.Errorf("skinny mma %s: K %d not a multiple of %d", g.Name, g.K, unit)
 	}
 	if g.SplitK == 0 {
+		if g.SMs == 0 {
+			return g, fmt.Errorf("skinny mma %s: no SM count", g.Name)
+		}
 		// The fewest splits of K into whole units that give three blocks
 		// per multiprocessor, or one unit per block. On GB10 (48 SMs),
 		// 128 blocks of 4096 rows stream about 4% faster split two ways;
@@ -516,10 +518,13 @@ func (g SkinnyMMA) Reference(m int, x []uint16, w []uint16, extras [][]float32) 
 
 // UseSkinnyMMA replaces each tile gemm of p over at most 32 rows that a
 // [SkinnyMMA] computes (BF16 weights, not Grouped, Gather, SumSq or Stream-K)
-// with one scheduled for sms multiprocessors. Its arguments are unchanged;
-// a split-K kernel also takes a workspace of [SkinnyMMA.WorkspaceBytes]
-// after them.
-func (p *Plan) UseSkinnyMMA(sms int) {
+// with one scheduled for sms multiprocessors, the device's count. Its
+// arguments are unchanged; a split-K kernel also takes a workspace of
+// [SkinnyMMA.WorkspaceBytes] after them.
+func (p *Plan) UseSkinnyMMA(sms int) error {
+	if sms < 1 {
+		return fmt.Errorf("use skinny mma %s: no SM count", p.Name)
+	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]
 		t := k.Tile
@@ -531,4 +536,5 @@ func (p *Plan) UseSkinnyMMA(sms int) {
 			k.MMA, k.Tile = &g, nil
 		}
 	}
+	return nil
 }

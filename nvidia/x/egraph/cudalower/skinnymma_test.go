@@ -119,8 +119,8 @@ func TestSkinnyMMASchedule(t *testing.T) {
 		{"o_proj", SkinnyMMA{N: 4096, K: 4096, MaxM: 32, Out: F32, SMs: 48}, [3]int{128, 2, 1}, 512, 32 * 544 * 2, 4*2*32*4096 + 4*128},
 		{"down", SkinnyMMA{N: 4096, K: 14336, MaxM: 32, Out: F32, SMs: 48}, [3]int{128, 2, 1}, 512, 32 * 544 * 2, 4*2*32*4096 + 4*128},
 		// On 132 SMs they split K: o_proj 3 ways would not divide K.
-		{"o_proj_132", SkinnyMMA{N: 4096, K: 4096, MaxM: 32, Out: F32}, [3]int{128, 4, 1}, 512, 32 * 544 * 2, 4*4*32*4096 + 4*128},
-		{"down_132", SkinnyMMA{N: 4096, K: 14336, MaxM: 16, Out: F32}, [3]int{128, 4, 1}, 512, 16 * 544 * 2, 4*4*16*4096 + 4*128},
+		{"o_proj_132", SkinnyMMA{N: 4096, K: 4096, MaxM: 32, Out: F32, SMs: 132}, [3]int{128, 4, 1}, 512, 32 * 544 * 2, 4*4*32*4096 + 4*128},
+		{"down_132", SkinnyMMA{N: 4096, K: 14336, MaxM: 16, Out: F32, SMs: 132}, [3]int{128, 4, 1}, 512, 16 * 544 * 2, 4*4*16*4096 + 4*128},
 		{"kchunk", SkinnyMMA{N: 4096, K: 4096, MaxM: 32, Out: F32, SplitK: 16}, [3]int{128, 16, 1}, 256, 32 * 288 * 2, 4*16*32*4096 + 4*128},
 	}
 	for _, tt := range tests {
@@ -138,7 +138,7 @@ func TestSkinnyMMASchedule(t *testing.T) {
 }
 
 func TestSkinnyMMAErrors(t *testing.T) {
-	ok := SkinnyMMA{Name: "g", N: 128, K: 256, MaxM: 32, Out: BF16}
+	ok := SkinnyMMA{Name: "g", N: 128, K: 256, MaxM: 32, Out: BF16, SMs: 48}
 	tests := []struct {
 		name string
 		edit func(*SkinnyMMA)
@@ -153,6 +153,10 @@ func TestSkinnyMMAErrors(t *testing.T) {
 		{"glu_tiles", func(g *SkinnyMMA) { g.GLU, g.Tiles = true, 3 }},
 		{"arity", func(g *SkinnyMMA) { g.Epilogue = MustLambda("(add $0 $1)") }},
 		{"extra_name", func(g *SkinnyMMA) { g.Extras = []Operand{{"ws", F32, PerCol}} }},
+		// Split-K fills the device's SMs: with no count there is nothing
+		// to fill, and no other device's count stands in for it.
+		{"no_sms", func(g *SkinnyMMA) { g.SMs = 0 }},
+		{"negative_sms", func(g *SkinnyMMA) { g.SMs = -1 }},
 	}
 	if _, err := ok.CUDA(); err != nil {
 		t.Fatal(err)
@@ -206,7 +210,9 @@ func TestPlanUseSkinnyMMA(t *testing.T) {
 		}
 		gemms := 0
 		if use {
-			p.UseSkinnyMMA(1)
+			if err := p.UseSkinnyMMA(1); err != nil {
+				t.Fatal(err)
+			}
 			for _, k := range p.Kernels {
 				if k.Tile != nil {
 					t.Errorf("%s: tile gemm left after UseSkinnyMMA", k.Tile.Name)
@@ -257,6 +263,48 @@ func TestPlanUseSkinnyMMA(t *testing.T) {
 	}
 	if i, ok := closeTo(got, want, 1e-3, 1e-4); !ok {
 		t.Fatalf("out[%d] = %g with skinny mmas, %g with tile gemms (relL2 %g)", i, got[i], want[i], relL2(got, want))
+	}
+}
+
+// TestPlanUseSkinnyMMASMs checks that UseSkinnyMMA refuses a plan when it
+// has no SM count to split K over, rather than leaving its tile gemms.
+func TestPlanUseSkinnyMMASMs(t *testing.T) {
+	b := NewBuilder()
+	out := b.MatMul(b.Input("x", BF16, 21, 256), b.Input("w", BF16, 512, 256))
+	e, err := Optimize(b.G, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		sms     int
+		wantErr bool
+	}{
+		{-1, true},
+		{0, true},
+		{1, false},
+		{48, false},
+	}
+	for _, tt := range tests {
+		p, err := Compile(e, "proj", F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = p.UseSkinnyMMA(tt.sms)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("UseSkinnyMMA(%d) = %v, want error %v", tt.sms, err, tt.wantErr)
+		}
+		mmas := 0
+		for _, k := range p.Kernels {
+			if k.MMA != nil {
+				mmas++
+				if k.MMA.SMs != tt.sms {
+					t.Errorf("UseSkinnyMMA(%d): skinny mma %s has %d SMs", tt.sms, k.MMA.Name, k.MMA.SMs)
+				}
+			}
+		}
+		if want := map[bool]int{false: 1, true: 0}[tt.wantErr]; mmas != want {
+			t.Errorf("UseSkinnyMMA(%d) made %d skinny mmas, want %d", tt.sms, mmas, want)
+		}
 	}
 }
 
