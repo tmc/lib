@@ -10,7 +10,8 @@
 // -DNO_FENCE the counters work without either fence; whether that shows
 // stale words depends on the hardware, so ready_test.go only reports it.
 //
-// Exit status 77 means no device.
+// Exit status 77 means no device. Exit status 78 means the driver
+// rejected the kernel's PTX as built by a newer toolkit than it supports.
 #include <cstdio>
 #include <cuda_runtime.h>
 
@@ -86,7 +87,15 @@ int main() {
   check(cudaMemset(stale, 0, sizeof *stale));
   check(cudaMemset(payload, 0, pairs * WORDS * sizeof *payload));
   void* args[] = {&c, &payload, &stale};
-  check(cudaLaunchCooperativeKernel((void*)litmus, 2 * pairs, THREADS, args, 0, 0));
+  cudaError_t err = cudaLaunchCooperativeKernel((void*)litmus, 2 * pairs, THREADS, args, 0, 0);
+  if (err == cudaErrorUnsupportedPtxVersion) {
+    int drv = 0;
+    cudaDriverGetVersion(&drv);
+    fprintf(stderr, "toolchain mismatch: PTX from nvcc %d.%d, driver supports CUDA %d.%d\n",
+            __CUDACC_VER_MAJOR__, __CUDACC_VER_MINOR__, drv / 1000, drv % 1000 / 10);
+    return 78;
+  }
+  check(err);
   check(cudaDeviceSynchronize());
   unsigned long long bad = 0;
   check(cudaMemcpy(&bad, stale, sizeof bad, cudaMemcpyDeviceToHost));

@@ -87,13 +87,23 @@ func TestDeviceLitmus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			bin := filepath.Join(t.TempDir(), "ready_litmus")
-			// PTX for compute_80, which CUDA 12 and 13 both build,
-			// runs on any device since Ampere.
-			args := append([]string{"-std=c++17", "-O2", "-arch=compute_80", "-o", bin}, tt.flags...)
-			args = append(args, filepath.Join("testdata", "ready_litmus.cu"))
 			buildCtx := testdeadline.Context(t)
-			if out, err := testdeadline.Command(buildCtx, nvcc, args...).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc: %v\n%s", testdeadline.Err(buildCtx, err), out)
+			build := func(arch string) ([]byte, error) {
+				args := append([]string{"-std=c++17", "-O2", "-arch=" + arch, "-o", bin}, tt.flags...)
+				args = append(args, filepath.Join("testdata", "ready_litmus.cu"))
+				out, err := testdeadline.Command(buildCtx, nvcc, args...).CombinedOutput()
+				return out, testdeadline.Err(buildCtx, err)
+			}
+			// SASS for the device nvcc finds needs no PTX JIT, so a
+			// toolkit newer than the driver still works. Without a
+			// device at build time, fall back to PTX for compute_80,
+			// which CUDA 12 and 13 both build and any device since
+			// Ampere runs, if the driver is as new as nvcc.
+			if out, err := build("native"); err != nil {
+				t.Logf("nvcc -arch=native: %v\n%s", err, out)
+				if out, err := build("compute_80"); err != nil {
+					t.Fatalf("nvcc: %v\n%s", err, out)
+				}
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
@@ -104,6 +114,8 @@ func TestDeviceLitmus(t *testing.T) {
 				t.Fatalf("timed out: a wait never returned\n%s", out)
 			case errors.As(err, &exit) && exit.ExitCode() == 77:
 				t.Skipf("%s", out)
+			case errors.As(err, &exit) && exit.ExitCode() == 78:
+				t.Fatalf("driver cannot load %s output:\n%s", nvcc, out)
 			}
 			m := regexp.MustCompile(`(\d+) words checked, (\d+) stale`).FindSubmatch(out)
 			if m == nil {
