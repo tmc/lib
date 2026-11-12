@@ -12,6 +12,12 @@ import (
 // test binary's, for the test to stop its subprocess and report.
 const MaxMargin = 10 * time.Second
 
+// MinMargin is the least time [Context] leaves between its deadline and the
+// test binary's: a [Command]'s [WaitDelay] and a second to report. With less
+// than MinMargin left, the context returned is already done, so a test's
+// later subprocesses fail at once instead of outliving the binary.
+const MinMargin = WaitDelay + time.Second
+
 // A T is the part of *testing.T that Context uses.
 type T interface {
 	Helper()
@@ -22,7 +28,8 @@ type T interface {
 
 // Context returns a context derived from t.Context that is canceled when
 // the test ends and that times out before t's deadline: a tenth of the time
-// remaining before it, but no more than [MaxMargin]. If the test binary has
+// remaining before it, but no more than [MaxMargin] and no less than
+// [MinMargin]. If the test binary has
 // no deadline (go test -timeout 0), the context does not time out.
 func Context(t T) context.Context {
 	t.Helper()
@@ -30,7 +37,7 @@ func Context(t T) context.Context {
 	if !ok {
 		return t.Context()
 	}
-	margin := min(time.Until(dl)/10, MaxMargin)
+	margin := max(min(time.Until(dl)/10, MaxMargin), MinMargin)
 	ctx, cancel := context.WithDeadlineCause(t.Context(), dl.Add(-margin), &timeoutError{margin})
 	t.Cleanup(cancel)
 	return ctx

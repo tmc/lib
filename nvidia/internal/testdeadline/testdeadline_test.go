@@ -28,7 +28,8 @@ func TestContext(t *testing.T) {
 		noTime bool          // ctx has no deadline
 	}{
 		{name: "far deadline leaves MaxMargin", dl: now.Add(time.Hour), ok: true, want: MaxMargin},
-		{name: "near deadline leaves a tenth", dl: now.Add(20 * time.Second), ok: true, want: 2 * time.Second},
+		{name: "near deadline leaves a tenth", dl: now.Add(40 * time.Second), ok: true, want: 4 * time.Second},
+		{name: "nearer deadline leaves MinMargin", dl: now.Add(5 * time.Second), ok: true, want: MinMargin},
 		{name: "no deadline", noTime: true},
 	}
 	for _, tt := range tests {
@@ -48,6 +49,19 @@ func TestContext(t *testing.T) {
 				t.Fatalf("deadline %v before the test's, want %v", margin, tt.want)
 			}
 		})
+	}
+}
+
+// TestContextPastMinMargin checks that a test with less than MinMargin
+// left, such as a subtest after one that used up the time, gets a context
+// that is already done rather than one a Command would outlive.
+func TestContextPastMinMargin(t *testing.T) {
+	ctx := Context(fakeT{t, time.Now().Add(MinMargin / 2), true})
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("ctx.Err() = %v, want a deadline exceeded", ctx.Err())
+	}
+	if err := Err(ctx, errors.New("not started")); !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("Err = %v, want a timeout", err)
 	}
 }
 
@@ -83,7 +97,7 @@ func TestErrKilledExec(t *testing.T) {
 	if err != nil {
 		t.Skip("no sleep command")
 	}
-	ctx := Context(fakeT{t, time.Now().Add(time.Second), true})
+	ctx := Context(fakeT{t, time.Now().Add(MinMargin + time.Second), true})
 	runErr := exec.CommandContext(ctx, sleep, "30").Run()
 	if runErr == nil {
 		t.Fatal("sleep 30 finished before a 1s deadline")
@@ -105,7 +119,7 @@ func TestCommandChildHoldsOutput(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh command")
 	}
-	ctx := Context(fakeT{t, time.Now().Add(time.Second), true})
+	ctx := Context(fakeT{t, time.Now().Add(MinMargin + time.Second), true})
 	// The shell runs sleep as a child, not with exec, because a command
 	// follows it.
 	cmd := Command(ctx, sh, "-c", "sleep 60; echo done")
