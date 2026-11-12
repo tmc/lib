@@ -56,7 +56,34 @@ const (
 	ModeA    = 1 // run block A each pass
 	ModeB    = 2 // run block B each pass
 	ModeBoth = 3 // run A then B each pass
+	// The split modes run A on some SMs and B on the others, so the
+	// kernel holds both and no SM executes more than one. They differ in
+	// which SMs run B: those with an odd number, those whose number has
+	// bit 1 set, or the upper half.
+	ModeSplitOdd  = 4
+	ModeSplitBit1 = 5
+	ModeSplitHalf = 6
 )
+
+// SplitMode returns ModeA or ModeB, whichever SM number sm of sms runs
+// under the given mode, or mode itself if it is not a split mode.
+func SplitMode(mode, sm, sms int) int {
+	b := false
+	switch mode {
+	default:
+		return mode
+	case ModeSplitOdd:
+		b = sm&1 != 0
+	case ModeSplitBit1:
+		b = sm&2 != 0
+	case ModeSplitHalf:
+		b = sm >= sms/2
+	}
+	if b {
+		return ModeB
+	}
+	return ModeA
+}
 
 // OutWords is the number of 64-bit words the pair kernel writes per block.
 const OutWords = 4
@@ -74,7 +101,9 @@ const prelude = `
 //
 //	void icache_pair(unsigned long long* out, unsigned seed, int mode, int warm, int passes)
 //
-// Each thread runs warm+passes passes of the blocks mode selects. Thread 0
+// Each thread runs warm+passes passes of the blocks mode selects, which
+// under a split mode depends on the SM, taking the grid to have one block
+// per SM. Thread 0
 // of block x writes out[4x..4x+3]: the %globaltimer nanoseconds and
 // %clock64 cycles spent in the last passes passes, the SM number plus one,
 // and the final state, (v0^v1)<<32 | (v2^v3), which State predicts.
@@ -86,6 +115,10 @@ extern "C" __global__ void icache_pair(unsigned long long* out, unsigned seed, i
     unsigned v0 = seed + blockIdx.x * 0x9e3779b9u + threadIdx.x, v1 = seed ^ 0x85ebca6bu, v2 = seed + 0xc2b2ae35u, v3 = ~seed;
     unsigned long long t0 = 0, t1, c0 = 0, c1;
     unsigned sm;
+    if (mode >= 4) {
+        SMID(sm);
+        mode = 1 + (mode == 4 ? sm & 1 : mode == 5 ? (sm >> 1) & 1 : sm >= gridDim.x / 2);
+    }
 #pragma unroll 1
     for (int p = 0; p < warm + passes; ++p) {
         if (p == warm) { NOW(t0); CLK(c0); }
@@ -109,7 +142,7 @@ extern "C" __global__ void icache_pair(unsigned long long* out, unsigned seed, i
 }
 
 // State returns the final-state word thread 0 of the given block writes
-// after n passes of the pair kernel in the given mode.
+// after n passes of the pair kernel in mode ModeA, ModeB or ModeBoth.
 func State(a, b Block, seed uint32, block, mode, n int) uint64 {
 	v := [4]uint32{seed + uint32(block)*0x9e3779b9, seed ^ 0x85ebca6b, seed + 0xc2b2ae35, ^seed}
 	for range n {

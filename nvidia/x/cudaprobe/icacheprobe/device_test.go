@@ -151,6 +151,34 @@ func (r *rig) pair(fn driver.Function, mode, passes int) pass {
 	return r.timed(fn, 32**warpsFlag, passes, uint32(seed), int32(mode), int32(warmPasses), int32(passes))
 }
 
+// split runs the pair kernel in a split mode and returns, as ns, the sum
+// of the per-pass medians of the SMs that ran A and of those that ran B:
+// what one pass of each costs when no SM executes both. lo and hi are
+// the two medians. It checks each block's state against Go.
+func (r *rig) split(fn driver.Function, a, b icacheprobe.Block, mode, passes int) pass {
+	r.t.Helper()
+	w := r.launch(fn, r.sms, 32**warpsFlag, uint32(seed), int32(mode), int32(warmPasses), int32(passes))
+	var half [2][]float64
+	var p pass
+	seen := make(map[uint64]bool)
+	for blk := range r.sms {
+		m := icacheprobe.SplitMode(mode, int(w[4*blk+2])-1, r.sms)
+		half[m-icacheprobe.ModeA] = append(half[m-icacheprobe.ModeA], float64(w[4*blk])/float64(passes))
+		seen[w[4*blk+2]] = true
+		if want := icacheprobe.State(a, b, seed, blk, m, warmPasses+passes); w[4*blk+3] != want {
+			r.t.Fatalf("split mode %d: block %d on SM %d state %#x, want %#x", mode, blk, w[4*blk+2]-1, w[4*blk+3], want)
+		}
+	}
+	if len(seen) != r.sms || len(half[0]) != len(half[1]) {
+		r.t.Fatalf("split mode %d: %d blocks ran A and %d ran B on %d distinct SMs", mode, len(half[0]), len(half[1]), len(seen))
+	}
+	slices.Sort(half[0])
+	slices.Sort(half[1])
+	p.lo, p.hi = half[0][len(half[0])/2], half[1][len(half[1])/2]
+	p.ns, p.sms = p.lo+p.hi, len(seen)
+	return p
+}
+
 // An arm is one thing to time.
 type arm struct {
 	name  string
@@ -330,13 +358,28 @@ func TestSizeKnee(t *testing.T) {
 				},
 			}
 		}
+		// The split arms have the alternating arm's kernel and code
+		// bytes, but each SM executes only A or only B. Their sm_min_ns
+		// and sm_max_ns are the A SMs' and the B SMs' medians.
+		split := func(suffix string, mode int) arm {
+			return arm{
+				name: name + suffix, bytes: bytesA + bytesB, sha: sha, note: note,
+				run: func() pass { return r.split(fn, a, b, mode, passes) },
+			}
+		}
 		all = append(all, r.abba("P1", log, []arm{
 			mk("/soloA", icacheprobe.ModeA, bytesA, false),
 			mk("/soloB", icacheprobe.ModeB, bytesB, false),
 			mk("/alt", icacheprobe.ModeBoth, bytesA+bytesB, false),
+			split("/split-odd", icacheprobe.ModeSplitOdd),
+			split("/split-bit1", icacheprobe.ModeSplitBit1),
+			split("/split-half", icacheprobe.ModeSplitHalf),
 			mk("/null", icacheprobe.ModeA, bytesA, true),
 		}, *samplesFlag)...)
-		cmps = append(cmps, icacheprobe.Comparison{Arm: name + "/alt", Controls: []string{name + "/soloA", name + "/soloB"}, Null: name + "/null", NullOf: name + "/soloA"})
+		solos := []string{name + "/soloA", name + "/soloB"}
+		for _, arm := range []string{"/alt", "/split-odd", "/split-bit1", "/split-half"} {
+			cmps = append(cmps, icacheprobe.Comparison{Arm: name + arm, Controls: solos, Null: name + "/null", NullOf: name + "/soloA"})
+		}
 		rows = append(rows, row{name, bytesA, bytesB, [2]int{na, nb}})
 	}
 

@@ -45,9 +45,28 @@ func TestState(t *testing.T) {
 	}
 }
 
+func TestSplitMode(t *testing.T) {
+	tests := []struct {
+		mode, sm, want int
+	}{
+		{ModeBoth, 5, ModeBoth},
+		{ModeSplitOdd, 4, ModeA},
+		{ModeSplitOdd, 5, ModeB},
+		{ModeSplitBit1, 5, ModeA},
+		{ModeSplitBit1, 6, ModeB},
+		{ModeSplitHalf, 23, ModeA},
+		{ModeSplitHalf, 24, ModeB},
+	}
+	for _, tt := range tests {
+		if got := SplitMode(tt.mode, tt.sm, 48); got != tt.want {
+			t.Errorf("SplitMode(%d, %d, 48) = %d, want %d", tt.mode, tt.sm, got, tt.want)
+		}
+	}
+}
+
 func TestPairSource(t *testing.T) {
 	src := PairSource(NewBlock(1, 3), NewBlock(2, 5))
-	if n := strings.Count(src, " >> "); n != 8 {
+	if n := strings.Count(src, " ^ (v"); n != 8 {
 		t.Errorf("source has %d statements, want 8", n)
 	}
 	if strings.Count(src, "#pragma unroll 1") != 1 || !strings.Contains(src, PairKernel) {

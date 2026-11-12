@@ -1,6 +1,8 @@
 package icacheprobe_test
 
 import (
+	"bytes"
+	"debug/elf"
 	"flag"
 	"fmt"
 	"slices"
@@ -303,5 +305,24 @@ func TestCodeAddress(t *testing.T) {
 		if strings.Contains(line, "icache_callee") {
 			t.Logf("ptx: %s", strings.TrimSpace(line))
 		}
+	}
+	// What the CUBIN itself says about where code goes.
+	f, err := elf.NewFile(bytes.NewReader(c.CUBIN()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("cubin: type %v, entry %#x, %d program headers", f.Type, f.Entry, len(f.Progs))
+	for _, p := range f.Progs {
+		t.Logf("  segment %v vaddr %#x paddr %#x filesz %d memsz %d flags %v", p.Type, p.Vaddr, p.Paddr, p.Filesz, p.Memsz, p.Flags)
+	}
+	for i, s := range f.Sections {
+		t.Logf("  section %d %-40s type %v addr %#x size %d flags %v", i, s.Name, s.Type, s.Addr, s.Size, s.Flags)
+	}
+	syms, err := f.Symbols()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range syms {
+		t.Logf("  symbol %-28s value %#x size %d section %d info %#x", s.Name, s.Value, s.Size, s.Section, s.Info)
 	}
 }
