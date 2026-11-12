@@ -146,16 +146,13 @@ func setupPMHostConfig(t *testing.T, deviceIndex uint32, metric string) (uintptr
 		PChipName:                 uintptr(unsafe.Pointer(&chipBytes[0])),
 		PCounterAvailabilityImage: uintptr(unsafe.Pointer(&availability[0])),
 	}
-	// cupti_profiler_host.h appends pSinglePassMetricSetName at CUDA 13.2;
-	// see the table in x/cuptirange/layout.go.
-	layout, ok := cuptiversion.Admitted(v, cuptiversion.PMSampling)
-	if !ok {
+	if _, ok := cuptiversion.Admitted(v, cuptiversion.PMSampling); !ok {
 		t.Fatalf("CUPTI %d is not admitted for PM sampling", v)
 	}
-	init.StructSize = uint(unsafe.Offsetof(init.PHostObject) + unsafe.Sizeof(init.PHostObject))
-	if layout >= 130202 {
-		init.StructSize = uint(unsafe.Sizeof(init))
-	}
+	// The whole struct, as cupti_profiler_host.h has had it since CUDA 13.2
+	// appended pSinglePassMetricSetName. CUPTI 13.4 and 13.5 accept it; an
+	// older library has not been given it.
+	init.StructSize = uint(unsafe.Sizeof(init))
 	if err := cupti.ProfilerHostInitialize(&init); err != nil {
 		t.Fatalf("ProfilerHostInitialize: %v", err)
 	}
