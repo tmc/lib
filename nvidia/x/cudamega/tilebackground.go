@@ -31,7 +31,8 @@ type TileDevice interface {
 	// Yield sets the yield word of the running launch.
 	Yield() error
 	// Wait waits for the launch to finish and returns the blocks its
-	// CTAs ran and the abort word.
+	// CTAs ran and the abort word. It returns when ctx ends, whether or
+	// not the launch has, so that a caller's deadline always fires.
 	Wait(ctx context.Context) (blocks uint64, abort uint32, err error)
 }
 

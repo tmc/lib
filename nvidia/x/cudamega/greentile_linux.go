@@ -26,6 +26,7 @@ type GreenTile struct {
 	ctx    driver.Context
 	stream driver.Stream // the partition's stream
 	yield  driver.Stream // for the yield write
+	done   driver.Event  // recorded on stream by Wait
 	mod    driver.Module
 	fn     driver.Function
 	words  driver.DevicePtr // progress, yield, abort, accumulator sum
@@ -117,6 +118,9 @@ func OpenGreenTile(ctx context.Context, dev driver.Device, p *cudagreen.Partitio
 		if t.yield, err = driver.NewStream(driver.StreamNonBlocking); err != nil {
 			return err
 		}
+		if t.done, err = driver.NewEvent(driver.EventDisableTiming); err != nil {
+			return err
+		}
 		t.spread, err = p.Verify(i)
 		return err
 	})
@@ -188,18 +192,35 @@ func (t *GreenTile) Yield() error {
 	})
 }
 
-// Wait implements [TileDevice].
+// Wait implements [TileDevice]. It records an event on the partition's
+// stream and polls it rather than synchronize the stream, so that it
+// returns when ctx ends even if the launch never does, with an error
+// matching [ErrTileRunning]. The launch then still holds t's memory, and
+// [GreenTile.Close] blocks until it ends.
 func (t *GreenTile) Wait(ctx context.Context) (uint64, uint32, error) {
 	var w [4]uint32
-	err := t.do(func() error {
-		if err := ctx.Err(); err != nil {
+	if err := t.do(func() error { return t.done.Record(t.stream) }); err != nil {
+		return 0, 0, fmt.Errorf("cudamega: record tile event: %w", err)
+	}
+	err := pollDone(ctx, func() (bool, error) {
+		var ok bool
+		err := t.do(func() error {
+			err := t.done.Query()
+			ok = err == nil
+			if errors.Is(err, driver.ErrNotReady) {
+				err = nil
+			}
 			return err
+		})
+		if err != nil {
+			return false, fmt.Errorf("cudamega: query tile event: %w", err)
 		}
-		if err := t.stream.Synchronize(); err != nil {
-			return err
-		}
-		return t.words.CopyToHost(w[:])
+		return ok, nil
 	})
+	if err != nil {
+		return 0, 0, err
+	}
+	err = t.do(func() error { return t.words.CopyToHost(w[:]) })
 	return uint64(w[0]), w[2], err
 }
 
@@ -220,6 +241,9 @@ func (t *GreenTile) Background(budget uint64, window time.Duration) *TileBackgro
 func (t *GreenTile) Close() error {
 	return t.do(func() error {
 		var errs []error
+		if t.done != 0 {
+			errs = append(errs, t.done.Close())
+		}
 		if t.yield != 0 {
 			errs = append(errs, t.yield.Close())
 		}
