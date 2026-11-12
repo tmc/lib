@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaevidence"
 	"github.com/tmc/lib/nvidia/x/cudaprof/marker"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
@@ -69,7 +70,14 @@ func testCampaignOptions(t *testing.T) *campaignOptions {
 			t.Fatal(err)
 		}
 	}
-	o := &campaignOptions{domain: "driver", shapeGate: "nvtx", dir: filepath.Join(root, "runs"), commands: [2][]string{{"true"}, {"true"}}, blocks: 6, timeout: time.Second, marker: regexp.MustCompile("boundary"), expect: [2]int{3, 3}, skip: 0, expected: stamp, stamps: map[string]string{"source": stamp, "input": stamp},
+	// Each launch gets what the test's deadline leaves, at most the
+	// -timeout flag's hour. A fixed second errored the first profiled
+	// launch of a campaign on a loaded host.
+	timeout := time.Hour
+	if dl, ok := testdeadline.Context(t).Deadline(); ok {
+		timeout = min(timeout, time.Until(dl))
+	}
+	o := &campaignOptions{domain: "driver", shapeGate: "nvtx", dir: filepath.Join(root, "runs"), commands: [2][]string{{"true"}, {"true"}}, blocks: 6, timeout: timeout, marker: regexp.MustCompile("boundary"), expect: [2]int{3, 3}, skip: 0, expected: stamp, stamps: map[string]string{"source": stamp, "input": stamp},
 		agent: agent, self: self, flags: []string{"--inject", agent}}
 	o.harness = testHarness(t, agent, self, "true")
 	o.manifest = o.harness.manifest
