@@ -294,6 +294,10 @@ func projectionNotes(result captureResult) string {
 		fmt.Fprintf(&b, "  set aside %d kernel record(s) (%s) from the projection: %d launch(es) sampled for hardware counters and the launch either side of each; the attached journals still hold them, and metrics.set_aside.windows in the status names the intervals\n",
 			m.SetAside.Records, time.Duration(m.SetAside.Nanos), m.SetAside.Sampled)
 	}
+	if m := result.Metrics; m != nil && m.Sampled > 0 && m.FirstNanos > 0 {
+		fmt.Fprintf(&b, "  the first of %d sampled launch(es) held the target for %s while the profiler was set up; the later ones took %s together, and only they count against the sampling budget\n",
+			m.Sampled, time.Duration(m.FirstNanos).Round(time.Microsecond), time.Duration(m.SpentNanos-min(m.SpentNanos, m.FirstNanos)).Round(time.Microsecond))
+	}
 	if n := uncheckedModules(result.Modules); n > 0 {
 		fmt.Fprintf(&b, "  %d module load(s) arrived after the agent's table of seen modules was full and were kept without a duplicate check, so the module census may count one image more than once\n", n)
 	}

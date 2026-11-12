@@ -944,6 +944,35 @@ func TestCollectSetsSampledAside(t *testing.T) {
 	}
 }
 
+// TestProjectionNotesMetricsSetup checks that the headline reports what the
+// first sampled launch cost the target, apart from the samples the budget
+// counts, and says nothing when no launch was sampled.
+func TestProjectionNotesMetricsSetup(t *testing.T) {
+	tests := []struct {
+		name string
+		m    *captureMetrics
+		want string
+	}{
+		{"sampled", &captureMetrics{Sampled: 3, SpentNanos: 522_000_000, FirstNanos: 465_000_000},
+			"the first of 3 sampled launch(es) held the target for 465ms while the profiler was set up; the later ones took 57ms together"},
+		{"one sample", &captureMetrics{Sampled: 1, SpentNanos: 400_000_000, FirstNanos: 400_000_000},
+			"the first of 1 sampled launch(es) held the target for 400ms while the profiler was set up; the later ones took 0s together"},
+		{"none sampled", &captureMetrics{LaunchesSeen: 9}, ""},
+		{"off", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			note := projectionNotes(captureResult{Metrics: tt.m, ChildrenFollowed: true})
+			if tt.want == "" && strings.Contains(note, "profiler was set up") {
+				t.Errorf("note %q reports a setup cost for a capture that sampled nothing", note)
+			}
+			if !strings.Contains(note, tt.want) {
+				t.Errorf("note %q lacks %q", note, tt.want)
+			}
+		})
+	}
+}
+
 // TestCollectMetricsGraphReplay checks what a capture says of a target that
 // launches its kernels by CUDA graph replay, which the sampler never sees:
 // the reason names it, and the report carries the note.
