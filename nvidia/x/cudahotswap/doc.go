@@ -20,6 +20,7 @@
 // resolves to that generation's entry, and Module.Push publishes every entry
 // of a checked candidate together or leaves the previous generation serving.
 // ModuleCheck runs per-entry replay and a whole-step check before publication.
+// Module.SetWatchFiles makes Watch follow every file of the unit.
 //
 // Use Launch and Wait, or Pin and Release, to keep module ownership through
 // actual completion. RegisterGraph and LaunchGraph retain and patch graph

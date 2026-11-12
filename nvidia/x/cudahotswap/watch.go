@@ -122,6 +122,9 @@ func (s *Service) SetWatchPaths(name string, paths *WatchPaths, label string) (S
 	}
 	s.mutations.Lock()
 	defer s.mutations.Unlock()
+	if s.moduleNamed(name) != nil {
+		return State{}, errors.New("set watch paths: name is a module; use Module.SetWatchFiles")
+	}
 	if copy != nil {
 		s.mu.Lock()
 		input, ok := s.watch.inputs[name]
@@ -210,9 +213,33 @@ type watchedKernel struct {
 	paths WatchPaths
 	input watchInput
 	deps  []cudakernel.Dependency
+	// module and files are set for a watched module: files are the disk
+	// paths of its compile unit, in order, and paths.SourceFile is files[0].
+	module *Module
+	files  []string
+}
+
+// affected reports whether a change to path, or the initial scan signalled by
+// an empty path, concerns this kernel or module.
+func (k watchedKernel) affected(path string) bool {
+	if path == "" || path == k.paths.SourceFile {
+		return true
+	}
+	for _, file := range k.files {
+		if path == file {
+			return true
+		}
+	}
+	for _, dep := range k.deps {
+		if path == dep.Path {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) watchSnapshot() ([]watchedKernel, []string, <-chan struct{}, error) {
+	modules := s.moduleSnapshot() // Before Service.mu: the registry lock is never taken under it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -240,8 +267,15 @@ func (s *Service) watchSnapshot() ([]watchedKernel, []string, <-chan struct{}, e
 		}
 		paths := *settings.watch
 		paths.Directories = append([]string(nil), paths.Directories...)
-		kernels = append(kernels, watchedKernel{name, paths, input, deps})
+		kernel := watchedKernel{name: name, paths: paths, input: input, deps: deps}
+		if m := modules[name]; m != nil {
+			kernel.module, kernel.files = m, append([]string(nil), m.watchFiles...)
+		}
+		kernels = append(kernels, kernel)
 		dirs[filepath.Dir(paths.SourceFile)] = true
+		for _, file := range kernel.files {
+			dirs[filepath.Dir(file)] = true
+		}
 		for _, dir := range paths.Directories {
 			dirs[dir] = true
 		}
@@ -330,11 +364,7 @@ func (s *Service) Watch(ctx context.Context, config WatchConfig, notify func(str
 		go func() {
 			push := func(path string) error {
 				for _, kernel := range kernels {
-					affected := path == "" || path == kernel.paths.SourceFile
-					for _, dep := range kernel.deps {
-						affected = affected || path == dep.Path
-					}
-					if affected {
+					if kernel.affected(path) {
 						// Reconfiguration stops scans, but never cancels an in-flight
 						// request: only the caller's context does that.
 						if err := s.pushWatched(ctx, kernel, last, notify); err != nil {
@@ -365,6 +395,9 @@ func (s *Service) Watch(ctx context.Context, config WatchConfig, notify func(str
 }
 
 func (s *Service) pushWatched(ctx context.Context, kernel watchedKernel, last map[string][32]byte, notify func(string, *PushResult, error) error) error {
+	if kernel.module != nil {
+		return s.pushWatchedModule(ctx, kernel, last, notify)
+	}
 	s.mu.Lock()
 	paths := s.settings[kernel.name].watch
 	current := paths != nil && reflect.DeepEqual(*paths, kernel.paths) && !s.closed && s.poison == nil
