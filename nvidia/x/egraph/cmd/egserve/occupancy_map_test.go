@@ -45,7 +45,7 @@ func TestOccupancyMapCliffTableAndConstants(t *testing.T) {
 			},
 		},
 		{
-			arch: "sm_90a", product: "H200",
+			arch: "sm_90a", product: "", // the H100s and the H200 share per-SM limits
 			perSM: 233472, perCTA: 232448, warps: 64, ctas: 32,
 			cliffs: []OccupancyCliffStep{
 				{MaxRegsPerThread: 32, MaxSharedBytesCTA: 29184, ActiveCTAsPerSM: 8, ActiveWarpsPerSM: 64, OccupancyPct: 100.0, LimitingResource: "WARP_SLOTS"},

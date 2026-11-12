@@ -56,8 +56,8 @@ type CandidateOccupancyCoord struct {
 // cliff staircase, warp-specialization profiles, and candidate trajectory
 // coordinates for GET /v1/kernels/occupancy-map.
 //
-// The per-SM and per-CTA limits are the cudadevicetable profile of Arch,
-// named by Product. A CTA can use at most MaxSharedMemPerCTA, the opt-in
+// The per-SM and per-CTA limits are the cudadevicetable profile of Arch.
+// Product names its product when Arch has only one. A CTA can use at most MaxSharedMemPerCTA, the opt-in
 // limit, which is less than MaxSharedMemPerSM.
 type OccupancyPhaseSpaceReport struct {
 	Arch                 string                    `json:"arch"`

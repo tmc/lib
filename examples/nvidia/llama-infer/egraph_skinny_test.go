@@ -33,7 +33,7 @@ func TestEgraphTailCounters(t *testing.T) {
 		want   int // counters in the post plan
 	}{
 		{"sm_121a", 2}, // o_proj+residual→ffn norm, down+residual→next norm
-		{"sm_89", 2},
+		{"L40S", 2},    // sm_89; its products differ in SM count
 		{"sm_100a", 0}, // tcgen05 gemms, norms as launches of their own
 	} {
 		cfg := skinnyConfig

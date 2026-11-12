@@ -12,10 +12,10 @@ func ExampleLookupProfile() {
 		panic(err)
 	}
 	tcgen05, _ := p.Supports("tcgen05")
-	fmt.Println(p.Product, p.SMs.Value, p.SMs.Source)
+	fmt.Printf("%q %d %s\n", p.Product, p.SMs.Value, p.SMs.Source)
 	fmt.Println(p.SharedPerBlockOptin.Value, tcgen05)
 	// Output:
-	// GB300 160 unverified
+	// "" 160 unverified
 	// 232448 true
 }
 
@@ -26,12 +26,12 @@ func ExampleTargetName() {
 		if err != nil {
 			panic(err)
 		}
-		fmt.Println(target, p.Product)
+		fmt.Printf("%s %q %d\n", target, p.Product, p.SMs.Value)
 	}
 	// Output:
-	// sm_89 L40S
-	// sm_90a H200
-	// sm_121a GB10
+	// sm_89 "" 0
+	// sm_90a "" 0
+	// sm_121a "GB10" 48
 }
 
 func ExampleLookupDevice() {

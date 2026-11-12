@@ -6,6 +6,9 @@ import (
 	"testing"
 )
 
+// TestLookupProfile checks a product's own profile, and that a target's
+// profile holds only the values its products agree on: sm_90a's H100s and
+// H200 differ in SM count, so it has none, and no product.
 func TestLookupProfile(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -17,22 +20,22 @@ func TestLookupProfile(t *testing.T) {
 		wgmma     bool
 		probedSMs bool
 	}{
-		{"sm_90a", "sm_90a", "H200", 132, 227 << 10, false, true, false},
+		{"sm_90a", "sm_90a", "", 0, 227 << 10, false, true, false},
 		{"H100 SXM", "sm_90a", "H100 SXM", 132, 227 << 10, false, true, false},
-		{"sm_100a", "sm_100a", "B200", 148, 227 << 10, true, false, false},
-		{"sm_103a", "sm_103a", "GB300", 160, 227 << 10, true, false, false},
+		{"sm_100a", "sm_100a", "", 148, 227 << 10, true, false, false},
+		{"sm_103a", "sm_103a", "", 160, 227 << 10, true, false, false},
 		{"NVIDIA B300", "sm_103a", "B300", 160, 227 << 10, true, false, false},
-		{"sm_120a", "sm_120a", "RTX PRO 6000", 188, 99 << 10, false, false, false},
+		{"sm_120a", "sm_120a", "", 0, 99 << 10, false, false, false},
 		{"NVIDIA GeForce RTX 5090", "sm_120a", "RTX 5090", 170, 99 << 10, false, false, false},
 		{"sm_121a", "sm_121a", "GB10", 48, 99 << 10, false, false, true},
 		{"NVIDIA GB10", "sm_121a", "GB10", 48, 99 << 10, false, false, true},
 		{"sm_110a", "sm_110a", "Thor", 20, 227 << 10, true, false, false},
-		{"sm_89", "sm_89", "L40S", 142, 99 << 10, false, false, false},
+		{"sm_89", "sm_89", "", 0, 99 << 10, false, false, false},
 		{"NVIDIA L4", "sm_89", "L4", 58, 99 << 10, false, false, false},
 		{"Orin", "sm_87", "Orin", 16, 163 << 10, false, false, false},
 		{"NVIDIA A10", "sm_86", "A10", 72, 99 << 10, false, false, false},
 		{"NVIDIA H100 PCIe", "sm_90a", "H100 PCIe", 114, 227 << 10, false, true, false},
-		{"sm_80", "sm_80", "A100 SXM4 80GB", 108, 163 << 10, false, false, false},
+		{"sm_80", "sm_80", "", 108, 163 << 10, false, false, false},
 		{"sm_75", "sm_75", "T4", 40, 64 << 10, false, false, false},
 	}
 	for _, tt := range tests {
@@ -251,5 +254,25 @@ func TestLookupDeviceName(t *testing.T) {
 	// whether the probe replaced it.
 	if p, err := LookupDeviceName("NVIDIA GB10"); err != nil || p.SMs.Source != Probed {
 		t.Errorf("LookupDeviceName(%q) SMs source = %q, %v, want %q", "NVIDIA GB10", p.SMs.Source, err, Probed)
+	}
+}
+
+// TestValidateUnknownValue checks that a target's profile marks a value
+// its products differ on as unknown, with a note, which Validate accepts,
+// and that Validate refuses an unknown value that is not zero.
+func TestValidateUnknownValue(t *testing.T) {
+	p, err := LookupProfile("sm_90a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.SMs.Known() || p.SMs.Value != 0 || !strings.Contains(p.SMs.Note, "H200") {
+		t.Fatalf("sm_90a SMs = %+v, want unknown naming the products", p.SMs)
+	}
+	if err := p.Validate(); err != nil {
+		t.Errorf("Validate(sm_90a) = %v, want nil", err)
+	}
+	p.SMs.Value = 132
+	if err := p.Validate(); err == nil {
+		t.Error("Validate(unknown SMs 132) = nil, want an error")
 	}
 }

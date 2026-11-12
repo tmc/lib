@@ -51,6 +51,10 @@ func (p Profile) Supports(feature string) (bool, error) {
 func (p Profile) Validate() error {
 	for name, v := range p.values() {
 		switch v.Source {
+		case Unknown:
+			if v.Instrument != "" || v.Note == "" || v.Value != 0 {
+				return fmt.Errorf("%s/%s: %s is unknown and must have a note, no instrument and value 0", p.Target, p.Product, name)
+			}
 		case Probed:
 			if !knownInstrument(v.Instrument) {
 				return fmt.Errorf("%s/%s: %s is probed but names instrument %q", p.Target, p.Product, name, v.Instrument)
@@ -84,21 +88,52 @@ func (p *Profile) values() map[string]*Value {
 	}
 }
 
-// LookupProfile returns the profile named by name: a PTX target such as
-// "sm_103a", which selects that target's first listed product, or a
-// product such as "GB300" or "NVIDIA GB10", in any case. Where the table
-// holds a probe of that product (see [Lookup]), the probed values replace
-// the datasheet ones.
+// LookupProfile returns the profile named by name: a product such as
+// "GB300" or "NVIDIA GB10", in any case, or a PTX target such as
+// "sm_103a". Where the table holds a probe of that product (see [Lookup]),
+// the probed values replace the datasheet ones.
+//
+// A target's profile is its products': a value on which they disagree,
+// such as the SM count of sm_90a's H100 and H200, is [Unknown], and
+// Product is empty unless the target has one product. Look a
+// product up by name, or with [LookupDevice], for its own values.
 func LookupProfile(name string) (Profile, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	key = strings.TrimPrefix(key, "nvidia ")
 	key = strings.TrimPrefix(key, "geforce ")
 	for _, p := range datasheet {
-		if strings.EqualFold(p.Target, key) || strings.EqualFold(p.Product, key) {
+		if strings.EqualFold(p.Product, key) {
 			return withProbe(p), nil
 		}
 	}
+	if ps := TargetProfiles(key); len(ps) > 0 {
+		return commonProfile(ps), nil
+	}
 	return Profile{}, fmt.Errorf("cudadevicetable: no profile for %q (have %s)", name, strings.Join(ProfileNames(), ", "))
+}
+
+// commonProfile returns the values the profiles ps of one target agree on,
+// with an [Unknown] value for each on which they differ. Its Product is
+// ps's product only when there is one.
+func commonProfile(ps []Profile) Profile {
+	p := ps[0]
+	if len(ps) == 1 {
+		return p
+	}
+	var products []string
+	for _, q := range ps {
+		products = append(products, q.Product)
+	}
+	p.Product = ""
+	vs := p.values()
+	for _, q := range ps[1:] {
+		for name, v := range q.values() {
+			if vs[name].Known() && vs[name].Value != v.Value {
+				*vs[name] = Value{Source: Unknown, Note: fmt.Sprintf("%s products %s differ; look one up by name", p.Target, strings.Join(products, ", "))}
+			}
+		}
+	}
+	return p
 }
 
 // TargetName returns the PTX target [LookupProfile] lists a device of

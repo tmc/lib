@@ -28,6 +28,11 @@ const (
 	// Unverified means the value was hand-entered and no device has
 	// confirmed it. It may still be correct; nothing here says it is.
 	Unverified Source = "unverified"
+
+	// Unknown means no source states the value. Value is 0, which is not
+	// a reading: Note says what is missing. Only a datasheet [Profile]
+	// holds unknown values.
+	Unknown Source = "unknown"
 )
 
 // Value is one device fact together with how it was obtained.
@@ -51,6 +56,10 @@ type Value struct {
 	// probed. Required when Source is [Derived] or [Unverified].
 	Note string `json:"note,omitempty"`
 }
+
+// Known reports whether v holds a value, that is, whether its source is
+// anything but [Unknown].
+func (v Value) Known() bool { return v.Source != Unknown }
 
 // Probe identifies the device a record was read from. Without it a probed
 // value is unreproducible, which makes it indistinguishable from a datasheet

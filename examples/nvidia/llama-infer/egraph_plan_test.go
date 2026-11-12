@@ -107,22 +107,29 @@ func mustProfile(t *testing.T, name string) cudadevicetable.Profile {
 func TestEgraphPlansTarget(t *testing.T) {
 	small := llama3_8B
 	small.NumHiddenLayers = 1
+	// sm_90a and sm_120a are several products that differ in SM count, so
+	// those rows name one.
 	tests := []struct {
 		target  string
+		product string
 		splits  int // llama3_8B has 8 KV heads
 		bm      int
 		stages  int
 		maxSmem int
 	}{
-		{"sm_121a", 6, 128, 3, 99 << 10},
-		{"sm_103a", 20, 128, 3, 227 << 10},
-		{"sm_100a", 18, 128, 3, 227 << 10},
-		{"sm_90a", 16, 128, 3, 227 << 10},
-		{"sm_120a", 23, 128, 3, 99 << 10},
+		{"sm_121a", "", 6, 128, 3, 99 << 10},
+		{"sm_103a", "", 20, 128, 3, 227 << 10},
+		{"sm_100a", "", 18, 128, 3, 227 << 10},
+		{"sm_90a", "H200", 16, 128, 3, 227 << 10},
+		{"sm_120a", "RTX PRO 6000", 23, 128, 3, 99 << 10},
 	}
 	for _, tt := range tests {
 		t.Run(tt.target, func(t *testing.T) {
-			p, err := buildEgraphPlans(&small, false, egraphOptions{Profile: mustProfile(t, tt.target), Attn: true, PrefillRows: -1, AttnSplits: -1})
+			name := tt.target
+			if tt.product != "" {
+				name = tt.product
+			}
+			p, err := buildEgraphPlans(&small, false, egraphOptions{Profile: mustProfile(t, name), Attn: true, PrefillRows: -1, AttnSplits: -1})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -171,5 +178,18 @@ func TestEmitEgraph(t *testing.T) {
 	}
 	if !strings.Contains(string(src), "sm_103a register-accumulated") {
 		t.Error("attention is not emitted for sm_103a")
+	}
+}
+
+// TestEgraphPlansRefuseAmbiguousTarget checks that a target whose products
+// differ in SM count, such as sm_90a's H100s and H200, is refused rather
+// than planned with one product's SM count.
+func TestEgraphPlansRefuseAmbiguousTarget(t *testing.T) {
+	small := llama3_8B
+	small.NumHiddenLayers = 1
+	for _, target := range []string{"sm_89", "sm_90a", "sm_120a"} {
+		if _, err := buildEgraphPlans(&small, false, egraphOptions{Profile: mustProfile(t, target), Attn: true, PrefillRows: -1, AttnSplits: -1}); err == nil {
+			t.Errorf("buildEgraphPlans(%s) succeeded, want an error naming the missing SM count", target)
+		}
 	}
 }

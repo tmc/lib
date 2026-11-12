@@ -15,6 +15,7 @@
 //	Probed      read from a live device through a named driver attribute
 //	Derived     computed from probed values in the same record
 //	Unverified  hand-entered; no device has confirmed it
+//	Unknown     no source states it; the value is 0 and is not a reading
 //
 // The rule that makes the distinction hold is structural rather than
 // editorial: a [Value] may claim [Probed] only if it names the
