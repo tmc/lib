@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
 )
 
 // A testBatch is one answer to a read: one PC record of five samples if pc
@@ -83,7 +84,7 @@ func TestSessionCloseUnattributed(t *testing.T) {
 				t.Error("session left open")
 			}
 			if tt.unattributed {
-				for _, want := range []string{"CUPTI 130001 on CUDA driver 13050", "libnvperf_host "} {
+				for _, want := range []string{"CUPTI 130001 on CUDA driver 13050", "libnvperf_host ", "the known cause is a module loaded while", "module-profiled callback", "load modules before enabling it"} {
 					if !strings.Contains(err.Error(), want) {
 						t.Errorf("error %q does not contain %q", err, want)
 					}
@@ -213,5 +214,37 @@ func TestSessionInvalidBatchNotCounted(t *testing.T) {
 	}
 	if info := s.Info(); info.TotalSamples != 0 || info.NonUserSamples != 0 {
 		t.Errorf("Info counts an invalid batch: %d samples, %d non-user", info.TotalSamples, info.NonUserSamples)
+	}
+}
+
+// TestStartRefusesProfiledModule checks that Start refuses a context one of
+// whose modules loaded with the module-profiled callback enabled, before it
+// claims the device, and that Close reports one loaded during a session.
+func TestStartRefusesProfiledModule(t *testing.T) {
+	const profiledCtx, cleanCtx, lateCtx = 0x7101, 0x7102, 0x7103
+	cuptiowner.NoteModuleProfiled(profiledCtx)
+	s, err := startSession(profiledCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
+	if s != nil || !errors.Is(err, ErrModuleProfiled) {
+		t.Fatalf("startSession on a profiled context = %v, %v; want ErrModuleProfiled", s, err)
+	}
+	// The refusal held nothing: another context starts and closes cleanly.
+	s, err = startSession(cleanCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
+	if err != nil {
+		t.Fatalf("startSession after a refusal: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close on a clean context: %v", err)
+	}
+
+	s, err = startSession(lateCtx, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testPublicEmptyQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cuptiowner.NoteModuleProfiled(lateCtx)
+	if err := s.Close(); !errors.Is(err, ErrModuleProfiled) || errors.Is(err, ErrNoUserPCs) {
+		t.Fatalf("Close after a module was profiled mid-session = %v, want ErrModuleProfiled alone", err)
+	}
+	if !s.Info().Closed {
+		t.Error("session left open")
 	}
 }

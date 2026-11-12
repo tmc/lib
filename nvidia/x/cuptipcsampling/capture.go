@@ -9,6 +9,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/x/internal/cuptiowner"
 )
 
 // Config specifies PC sampling policy. There are no implicit memory limits:
@@ -171,6 +172,10 @@ type Session struct {
 // every external registrant. A nonnil Session returned with an
 // error retains cleanup ownership: call Close, retrying explicitly if native
 // teardown fails. Do not destroy the context or discard that Session first.
+//
+// Start fails with [ErrModuleProfiled] if a module of the context was loaded
+// with the CUPTI module-profiled callback enabled, and Close does if one is
+// during the session.
 func Start(ctx driver.Context, config Config) (*Session, error) {
 	if err := validateConfig(ctx, config); err != nil {
 		return nil, err
@@ -220,6 +225,9 @@ func startSession(ctx driver.Context, c Config, api samplingControlAPI, inventor
 	}
 	if !qualifiedSamplingVersion(version) {
 		return nil, fmt.Errorf("cuptipcsampling: unqualified sampling version %d", version)
+	}
+	if err := moduleProfiled(cuptiowner.ModulesProfiled(uintptr(ctx))); err != nil {
+		return nil, err
 	}
 	// Claim the collector before changing native state, so a start rejected for
 	// exclusivity leaves the context exactly as it found it.

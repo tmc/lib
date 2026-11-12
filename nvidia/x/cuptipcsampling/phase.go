@@ -81,11 +81,35 @@ type PhaseReport struct {
 // The totals are not a profile of the workload. CUPTI counts such samples
 // as non-user: it could not tie the code that ran to a module it knows. The
 // package documentation gives one measured cause, a module loaded while a
-// callback subscription had the module-profiled resource callback enabled.
+// callback subscription had the module-profiled resource callback enabled;
+// see [ErrModuleProfiled].
 //
 // [Session.Close] returns it, with the counts, for a session whose batches
 // hold samples and no PC record, so every reader of a session sees it.
 var ErrNoUserPCs = errors.New("cuptipcsampling: samples were taken but no PC was attributed to the sampled context")
+
+// ErrModuleProfiled reports that a module of the sampled context was loaded
+// while a CUPTI callback subscription had the module-profiled resource
+// callback enabled, which enabling the whole resource domain does. CUPTI
+// counts every sample of such a module as non-user, and unsubscribing
+// afterwards does not change that. Load the modules before enabling the
+// callback, or enable only the resource callbacks needed, such as
+// [cupti.CbidResourceModuleLoaded].
+//
+// The package sees only callbacks delivered through
+// [github.com/tmc/lib/nvidia/x/cupticallback]. A subscriber that calls
+// CUPTI directly is caught only afterwards, by [ErrNoUserPCs], and only if
+// no module of the context was attributed.
+var ErrModuleProfiled = errors.New("cuptipcsampling: module loaded with the CUPTI module-profiled callback enabled")
+
+// moduleProfiled returns an error wrapping [ErrModuleProfiled] for n
+// modules, and nil for none.
+func moduleProfiled(n uint64) error {
+	if n == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %d in the sampled context, whose samples CUPTI will count as non-user; load modules before enabling that callback or the resource domain, or enable only the callbacks needed", ErrModuleProfiled, n)
+}
 
 // unattributed returns an error wrapping [ErrNoUserPCs] for sample totals
 // with no PC record, and nil otherwise. No samples at all is not reported:
@@ -97,7 +121,9 @@ func unattributed(samples, nonUser, dropped, pcRecords uint64, cuptiVersion uint
 	if nvperfHost == "" {
 		nvperfHost = "unknown"
 	}
-	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d, libnvperf_host %s",
+	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d, libnvperf_host %s; "+
+		"the known cause is a module loaded while a CUPTI callback subscription had the resource domain, or its module-profiled callback, enabled, which unsubscribing afterwards does not undo: "+
+		"load modules before enabling it, or enable only the resource callbacks needed",
 		ErrNoUserPCs, samples, nonUser, dropped, cuptiVersion, driverVersion, nvperfHost)
 }
 

@@ -171,7 +171,9 @@ func (s *samplingSession) finish(sharingComplete bool) (samplingBatch, error) {
 	s.account(batch)
 	samples, nonUser, dropped, pcRecords := s.counts()
 	s.final, s.finalErr = batch, errors.Join(stopErr, copyErr, lossErr, consumerErr,
-		unattributed(samples, nonUser, dropped, pcRecords, s.control.version, s.driverVersion, s.nvperfHost))
+		unattributed(samples, nonUser, dropped, pcRecords, s.control.version, s.driverVersion, s.nvperfHost),
+		// Start admitted the context with none, so any are the session's.
+		moduleProfiled(cuptiowner.ModulesProfiled(uintptr(s.control.ctx))))
 	if s.control.failed && s.finalErr == nil {
 		s.finalErr = errors.New("cuptipcsampling: sampling session previously failed")
 	}

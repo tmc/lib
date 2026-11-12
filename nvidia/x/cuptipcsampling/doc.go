@@ -58,6 +58,16 @@
 // that wants the modules the driver loads can enable
 // [cupti.CbidResourceModuleLoaded] alone.
 //
+// Start refuses, with [ErrModuleProfiled], a context for which
+// [github.com/tmc/lib/nvidia/x/cupticallback] has delivered a
+// module-profiled callback, and Close reports one delivered during the
+// session. That is the check at the point of use, and it is partial: a
+// subscriber that calls CUPTI directly, or a profiler injected into the
+// process, is not seen, and its effect shows only as [ErrNoUserPCs] at
+// Close, and then only if no module of the context was attributed. The
+// native tests in hotloop_linux_test.go pin the behaviour, so a CUPTI
+// release that changes it fails them.
+//
 // Load every module a context will sample before PC sampling is first
 // configured on that context. This is observed behaviour on CUPTI 13.4 on a
 // GB10 (sm_121a), not a documented rule. Each session there enabled for its
