@@ -483,5 +483,63 @@ func TestPlanSMs(t *testing.T) {
 		if got := p.Kernels[0].GEMM.SMs; got != tt.want {
 			t.Errorf("%s: SMs %d, want %d", tt.name, got, tt.want)
 		}
+		if tt.name != "use_keeps" && tt.name != "select_keeps" && p.SMs != tt.want {
+			t.Errorf("%s: plan SMs %d, want %d", tt.name, p.SMs, tt.want)
+		}
+	}
+}
+
+// TestPlanSMsCarried checks that a plan's SM count reaches the skinny gemms
+// FuseCrossLayerPlans makes from its tcgen05 gemms, and the fused plan.
+func TestPlanSMsCarried(t *testing.T) {
+	b := NewBuilder()
+	e, err := Optimize(b.G, b.MatMul(b.Input("x", BF16, 4, 256), b.Input("w", BF16, 256, 256)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sms := range []int{0, 148} {
+		p, err := CompileFor(e, "proj", F32, "sm_100a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Kernels) != 1 || p.Kernels[0].UMMA == nil {
+			t.Fatalf("kernels = %+v, want one UMMAGEMM", p.Kernels)
+		}
+		if sms > 0 {
+			if err := p.UseSMs(sms); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if p.SMs != sms {
+			t.Errorf("SMs %d: plan has %d SMs", sms, p.SMs)
+		}
+		out := preparePlanForMegakernel(p)
+		if g := out.Kernels[0].GEMM; g == nil || g.SMs != sms || out.SMs != sms {
+			t.Errorf("SMs %d: prepared plan SMs %d, kernel %+v", sms, out.SMs, out.Kernels[0])
+		}
+	}
+
+	post, next := buildTestCrossLayerPlans(t, 1, 256, 256, 64, 256, true, false)
+	if err := next.UseSMs(48); err != nil {
+		t.Fatal(err)
+	}
+	fused, err := FuseCrossLayerPlans(post, next, CrossLayerGlue{BridgeInput: "xn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fused.SMs != 48 {
+		t.Errorf("fused plan has %d SMs, want next's 48", fused.SMs)
+	}
+	if err := post.UseSMs(20); err != nil {
+		t.Fatal(err)
+	}
+	if fused, err = FuseCrossLayerPlans(post, next, CrossLayerGlue{BridgeInput: "xn"}); err != nil {
+		t.Fatal(err)
+	}
+	if fused.SMs != 20 {
+		t.Errorf("fused plan has %d SMs, want post's 20", fused.SMs)
+	}
+	if c := clonePlan(post); c.SMs != 20 {
+		t.Errorf("clone has %d SMs, want 20", c.SMs)
 	}
 }

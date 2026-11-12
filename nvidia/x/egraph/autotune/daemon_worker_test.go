@@ -249,3 +249,30 @@ func TestSubprocessTuneRunnerIsolatedChildProcess(t *testing.T) {
 		}
 	}
 }
+
+// TestTuneJobSpecDeviceSMs checks that a spec without an SM count takes
+// its device's, and that one whose device the table lacks is refused
+// rather than given another product's.
+func TestTuneJobSpecDeviceSMs(t *testing.T) {
+	tests := []struct {
+		device  string
+		sms     int
+		want    int
+		wantErr bool
+	}{
+		{"", 0, 48, false}, // GB10
+		{"NVIDIA H200", 0, 132, false},
+		{"NVIDIA L4", 0, 58, false},
+		{"NVIDIA H200", 20, 20, false},
+		{"NVIDIA No Such GPU", 0, 0, true},
+	}
+	for _, tt := range tests {
+		spec := autotune.TuneJobSpec{Device: tt.device, DeviceSMs: tt.sms, BucketM: 1}
+		if got := spec.Norm().DeviceSMs; got != tt.want {
+			t.Errorf("%q, %d SMs: Norm DeviceSMs %d, want %d", tt.device, tt.sms, got, tt.want)
+		}
+		if err := spec.Validate(); (err != nil) != tt.wantErr {
+			t.Errorf("%q, %d SMs: Validate %v, want error %t", tt.device, tt.sms, err, tt.wantErr)
+		}
+	}
+}

@@ -219,7 +219,7 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 		MaxSeqLen:         16,
 	}
 
-	fusedPlan, mega, err := buildCrossLayerDecodeMegakernel(&cfg, true, 0, 1, 1, "sm_121a")
+	fusedPlan, mega, err := buildCrossLayerDecodeMegakernel(&cfg, true, 0, 1, 1, "sm_121a", 48)
 	if err != nil {
 		t.Fatalf("buildCrossLayerDecodeMegakernel: %v", err)
 	}
@@ -338,19 +338,19 @@ func TestCrossLayerDecodeMegakernel(t *testing.T) {
 
 func TestCrossLayerDecodeMegakernelErrors(t *testing.T) {
 	cfg := llama3_8B
-	if _, _, err := buildCrossLayerDecodeMegakernel(nil, false, 0, 1, 1, "sm_121a"); err == nil {
+	if _, _, err := buildCrossLayerDecodeMegakernel(nil, false, 0, 1, 1, "sm_121a", 48); err == nil {
 		t.Error("nil config: expected error")
 	}
-	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, -1, 1, 1, "sm_121a"); err == nil {
+	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, -1, 1, 1, "sm_121a", 48); err == nil {
 		t.Error("negative layerL: expected error")
 	}
-	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, 0, 1, "sm_121a"); err == nil {
+	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, 0, 1, "sm_121a", 48); err == nil {
 		t.Error("identical layers: expected error")
 	}
-	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, cfg.NumHiddenLayers, 1, "sm_121a"); err == nil {
+	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, cfg.NumHiddenLayers, 1, "sm_121a", 48); err == nil {
 		t.Error("out-of-range layerNext: expected error")
 	}
-	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, 1, 0, "sm_121a"); err == nil {
+	if _, _, err := buildCrossLayerDecodeMegakernel(&cfg, false, 0, 1, 0, "sm_121a", 48); err == nil {
 		t.Error("zero m: expected error")
 	}
 }

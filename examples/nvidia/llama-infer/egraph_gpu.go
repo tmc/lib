@@ -507,7 +507,7 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 			Buckets:   []int{1, 2, 4, 8},
 			Target:    opt.Profile.Target,
 			Device:    opt.Profile.Product,
-			DeviceSMs: int(opt.Profile.SMs.Value),
+			DeviceSMs: opt.SMs,
 			CacheDir:  opt.PGOCacheDir,
 		})
 		if err != nil {

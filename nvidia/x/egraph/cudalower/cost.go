@@ -210,6 +210,9 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 		return err
 	}
 	blackwell := cfg.isBlackwell()
+	if p.SMs == 0 {
+		p.SMs = cfg.SMs
+	}
 	for i := range p.Kernels {
 		k := &p.Kernels[i]
 		switch {

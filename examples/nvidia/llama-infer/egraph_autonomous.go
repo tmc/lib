@@ -29,7 +29,7 @@ type AutonomousDecodeConfig struct {
 	Buckets          []int
 	Target           string
 	Device           string
-	DeviceSMs        int
+	DeviceSMs        int // the device's multiprocessor count; required
 	DriverVersion    string
 	CUDAVersion      string
 	WeightDigest     string
@@ -78,6 +78,9 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 	if cfg.BatchM <= 0 {
 		cfg.BatchM = 1
 	}
+	if cfg.DeviceSMs < 1 {
+		return nil, errors.New("autonomous decode engine: no device SM count")
+	}
 	target := strings.TrimSpace(cfg.Target)
 	if target == "" {
 		target = "sm_121a"
@@ -101,7 +104,7 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 	}
 
 	crossPlan, crossMega, err := buildCrossLayerDecodeMegakernel(
-		cfg.Model, cfg.QKVBias, cfg.LayerL, cfg.LayerNext, cfg.BatchM, target,
+		cfg.Model, cfg.QKVBias, cfg.LayerL, cfg.LayerNext, cfg.BatchM, target, cfg.DeviceSMs,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine: %w", err)
@@ -121,7 +124,7 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 			continue
 		}
 		bPlan, bMega, err := buildCrossLayerDecodeMegakernel(
-			cfg.Model, cfg.QKVBias, cfg.LayerL, cfg.LayerNext, m, target,
+			cfg.Model, cfg.QKVBias, cfg.LayerL, cfg.LayerNext, m, target, cfg.DeviceSMs,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("autonomous decode engine bucket M=%d: %w", m, err)
@@ -132,11 +135,11 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 
 	prefixL := fmt.Sprintf("l%d", cfg.LayerL)
 	prefixNext := fmt.Sprintf("l%d", cfg.LayerNext)
-	_, postL, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true})
+	_, postL, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true, SMs: cfg.DeviceSMs})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine post plan: %w", err)
 	}
-	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true})
+	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg.Model, cfg.QKVBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: cfg.BatchM, AttnDType: cudalower.F32, Target: target, Chain: true, SMs: cfg.DeviceSMs})
 	if err != nil {
 		return nil, fmt.Errorf("autonomous decode engine next attnIn plan: %w", err)
 	}
@@ -415,7 +418,7 @@ func (e *AutonomousDecodeEngine) SelectBucketMegakernel(draftTokens int, accepta
 	if !okP || !okM || plan == nil {
 		var bErr error
 		plan, mega, bErr = buildCrossLayerDecodeMegakernel(
-			e.Config.Model, e.Config.QKVBias, e.Config.LayerL, e.Config.LayerNext, bucketM, e.Config.Target,
+			e.Config.Model, e.Config.QKVBias, e.Config.LayerL, e.Config.LayerNext, bucketM, e.Config.Target, e.Config.DeviceSMs,
 		)
 		if bErr != nil {
 			return 0, nil, cudalower.Megakernel{}, trans, bErr

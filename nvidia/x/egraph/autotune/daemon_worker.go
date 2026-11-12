@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
 // TuneJobSpec describes an isolated tuning and PGO cache qualification job
@@ -41,6 +43,9 @@ func (s TuneJobSpec) Validate() error {
 	if norm.Arch == "" {
 		return errors.New("tune job spec: empty arch")
 	}
+	if norm.DeviceSMs <= 0 {
+		return fmt.Errorf("tune job spec: no SM count for device %q", norm.Device)
+	}
 	if norm.BucketM <= 0 {
 		return fmt.Errorf("tune job spec: invalid bucket_m %d", s.BucketM)
 	}
@@ -60,7 +65,8 @@ func (s TuneJobSpec) Validate() error {
 }
 
 // Norm returns a copy of s with default hardware, version, and model shape
-// parameters populated when omitted.
+// parameters populated when omitted. An omitted DeviceSMs is Device's count
+// from [cudadevicetable], or 0 when the table has none for it.
 func (s TuneJobSpec) Norm() TuneJobSpec {
 	s.Arch = strings.TrimSpace(s.Arch)
 	if s.Arch == "" {
@@ -71,7 +77,11 @@ func (s TuneJobSpec) Norm() TuneJobSpec {
 		s.Device = "GB10"
 	}
 	if s.DeviceSMs <= 0 {
-		s.DeviceSMs = 48
+		// The device's own count, or none: no other product's.
+		s.DeviceSMs = 0
+		if p, err := cudadevicetable.LookupProfile(s.Device); err == nil && p.SMs.Known() {
+			s.DeviceSMs = int(p.SMs.Value)
+		}
 	}
 	s.DriverVersion = strings.TrimSpace(s.DriverVersion)
 	if s.DriverVersion == "" {

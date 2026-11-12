@@ -12,6 +12,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/egraph"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
@@ -810,4 +811,85 @@ func runPlan(t *testing.T, p *cudalower.Plan, env map[string]cudalower.Value) []
 		t.Fatalf("emulated kernel: %v", err)
 	}
 	return decodeTyped(p.Output.DType, res[p.Output.Name])
+}
+
+// TestRescalePlanBatchSMs checks that a tile gemm rescaled into a skinny
+// gemm takes the device's SM count, from which it chooses its rows per
+// block, rather than choosing without one.
+func TestRescalePlanBatchSMs(t *testing.T) {
+	tests := []struct {
+		sms  int
+		want int // RowsPerBlock
+	}{
+		{0, 1},
+		{48, 4},   // 1024 rows: 256 blocks of 4 cover 48 SMs twice
+		{132, 2},  // 256 blocks of 4 would not cover 132 twice
+		{1024, 1}, // nor 512 of 2 cover 1024
+	}
+	for _, tt := range tests {
+		b := cudalower.NewBuilder()
+		e, err := cudalower.Optimize(b.G, b.MatMul(b.Input("x", cudalower.BF16, 32, 1024), b.Input("w", cudalower.BF16, 1024, 1024)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := cudalower.Compile(e, "proj", cudalower.F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rescalePlanBatch(p, 32, 4, tt.sms)
+		if len(p.Kernels) != 1 || p.Kernels[0].GEMM == nil {
+			t.Fatalf("SMs %d: kernels %+v, want one skinny gemm", tt.sms, p.Kernels)
+		}
+		g := p.Kernels[0].GEMM
+		if g.SMs != tt.sms || g.RowsPerBlock != tt.want {
+			t.Errorf("SMs %d: skinny gemm SMs %d, RowsPerBlock %d; want %d, %d", tt.sms, g.SMs, g.RowsPerBlock, tt.sms, tt.want)
+		}
+	}
+}
+
+// TestCompileArchExprSMs checks that the skinny gemm compileArchExpr
+// rescales from a tile gemm takes the device's SM count, from
+// CompileWithCost's device. The second gemm's K of 192 is no skinny gemm's,
+// so the plan is lowered at 32 rows.
+func TestCompileArchExprSMs(t *testing.T) {
+	tests := []struct {
+		device string
+		sms    int
+		want   int // RowsPerBlock
+	}{
+		{"", 0, 1},
+		{"NVIDIA GB10", 48, 2},  // 96 blocks of 2 cover 48 SMs twice; 48 of 4 do not
+		{"NVIDIA H200", 132, 1}, // nor do 96 of 2 cover 132
+	}
+	for _, tt := range tests {
+		b := cudalower.NewBuilder()
+		h := b.Cast(cudalower.BF16, b.MatMul(b.Input("x", cudalower.BF16, 4, 1024), b.Input("w1", cudalower.BF16, 192, 1024)))
+		prog := &TermProgram{Builder: b, G: b.G, Root: b.MatMul(h, b.Input("w2", cudalower.BF16, 1024, 192)), BatchM: 4, SeqLen: 64}
+		var p *cudalower.Plan
+		var err error
+		if tt.device == "" {
+			var e *egraph.Expr
+			if e, err = prog.Optimize(); err != nil {
+				t.Fatal(err)
+			}
+			p, err = compileArchExpr(e, "p", cudalower.F32, 4, 0)
+		} else {
+			p, _, err = prog.CompileWithCost(tt.device)
+		}
+		if err != nil {
+			t.Fatalf("SMs %d: %v", tt.sms, err)
+		}
+		var gemms []*cudalower.SkinnyGEMM
+		for _, k := range p.Kernels {
+			if k.GEMM != nil {
+				gemms = append(gemms, k.GEMM)
+			}
+		}
+		if len(gemms) != 1 {
+			t.Fatalf("SMs %d: %d skinny gemms, want 1", tt.sms, len(gemms))
+		}
+		if g := gemms[0]; g.SMs != tt.sms || g.RowsPerBlock != tt.want {
+			t.Errorf("SMs %d: skinny gemm SMs %d, RowsPerBlock %d; want %d, %d", tt.sms, g.SMs, g.RowsPerBlock, tt.sms, tt.want)
+		}
+	}
 }

@@ -516,11 +516,15 @@ func (g SkinnyMMA) Reference(m int, x []uint16, w []uint16, extras [][]float32) 
 	return glu, nil
 }
 
-// UseSMs gives each [SkinnyGEMM] of p without an SM count the device's
-// count sms, from which it chooses its rows per block.
+// UseSMs gives p, and each [SkinnyGEMM] of p, the device's count sms
+// unless it already has one; a skinny gemm chooses its rows per block from
+// it.
 func (p *Plan) UseSMs(sms int) error {
 	if sms < 1 {
 		return fmt.Errorf("use SMs %s: %d SMs", p.Name, sms)
+	}
+	if p.SMs == 0 {
+		p.SMs = sms
 	}
 	for i := range p.Kernels {
 		if g := p.Kernels[i].GEMM; g != nil && g.SMs == 0 {

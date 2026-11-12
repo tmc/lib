@@ -49,6 +49,7 @@ func TestLlamaAOTBundleExportVerifyAndWarmLoad(t *testing.T) {
 		LayerNext:     1,
 		Buckets:       buckets,
 		Arch:          "sm_121a",
+		DeviceSMs:     48,
 		DriverVersion: "580.173.02",
 		CUDAVersion:   "13.0",
 		WeightDigest:  "llama3_8b_test_weights_v1",
@@ -184,6 +185,7 @@ func TestLlamaAOTBundleTamperRejection(t *testing.T) {
 		LayerNext:     1,
 		Buckets:       []int{1, 2, 4, 8},
 		Arch:          "sm_121a",
+		DeviceSMs:     48,
 		DriverVersion: "580.173.02",
 		CUDAVersion:   "13.0",
 		WeightDigest:  "llama_tamper_test",
@@ -257,6 +259,7 @@ func TestLlamaAOTBundleFullLayerExportAndLoad(t *testing.T) {
 		FullLayer: true,
 		Buckets:   buckets,
 		Arch:      "sm_121a",
+		DeviceSMs: 48,
 	}, bundlePath)
 	if err != nil {
 		t.Fatalf("BuildAndExportLlamaBundle (full-layer): %v", err)
@@ -371,6 +374,7 @@ func BenchmarkLoadVerifiedLlamaBundle(b *testing.B) {
 		FullLayer: true,
 		Buckets:   []int{1, 2, 4, 8},
 		Arch:      "sm_121a",
+		DeviceSMs: 48,
 	}, bundlePath); err != nil {
 		b.Fatal(err)
 	}
@@ -457,7 +461,7 @@ func TestLlamaBundleProjectionOrientation(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "orient.egbundle")
 			if _, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
 				Model: &cfg, Weights: w, LayerL: 0, LayerNext: 1, Buckets: []int{1},
-				Arch: "sm_121a", DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "orientation",
+				Arch: "sm_121a", DeviceSMs: 48, DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "orientation",
 			}, path); err != nil {
 				t.Fatalf("BuildAndExportLlamaBundle: %v", err)
 			}

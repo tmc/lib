@@ -94,6 +94,7 @@ type LlamaAOTBucketArtifact struct {
 type LlamaAOTBundleManifest struct {
 	FormatVersion  int                             `json:"format_version"`
 	Arch           string                          `json:"arch"`
+	SMs            int                             `json:"sms"`
 	DriverVersion  string                          `json:"driver_version"`
 	CUDAVersion    string                          `json:"cuda_version"`
 	WeightDigest   string                          `json:"weight_digest"`
@@ -115,16 +116,21 @@ type LlamaAOTBundleManifest struct {
 // LlamaAOTBundleConfig configures compilation and export of a deterministic,
 // self-verifying LLaMA .egbundle archive across shape buckets.
 type LlamaAOTBundleConfig struct {
-	Model         *ModelConfig
-	Weights       *ModelWeights
-	WeightSpecs   []LlamaAOTWeightSpec
-	QKVBias       bool
-	LayerL        int
-	LayerNext     int
-	FullLayer     bool
-	Buckets       []int
-	Arch          string
-	Target        string
+	Model       *ModelConfig
+	Weights     *ModelWeights
+	WeightSpecs []LlamaAOTWeightSpec
+	QKVBias     bool
+	LayerL      int
+	LayerNext   int
+	FullLayer   bool
+	Buckets     []int
+	Arch        string
+	Target      string
+	// DeviceSMs is the multiprocessor count of the product the bundle is
+	// for; it is required. Skinny gemms that the cross-layer fusion makes
+	// from tcgen05 gemms choose their rows per block from it, so a bundle
+	// is built per SM count, and its manifest records the count.
+	DeviceSMs     int
 	DriverVersion string
 	CUDAVersion   string
 	WeightDigest  string
@@ -375,7 +381,7 @@ func buildLlamaMultiBucketController(buckets []int) (*specdecode.AdaptiveBucketC
 	})
 }
 
-func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerNext int, fullLayer bool, arch string) specdecode.BucketPlanBuilder {
+func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerNext int, fullLayer bool, arch string, sms int) specdecode.BucketPlanBuilder {
 	return func(bucketM int, regime specdecode.BucketRegime) (*cudalower.Plan, cudalower.Megakernel, error) {
 		if fullLayer {
 			plan, mega, err := BuildLlamaFullLayerMegakernel(FullLayerMegakernelConfig{
@@ -398,11 +404,11 @@ func buildLlamaBucketBuilder(modelCfg *ModelConfig, qkvBias bool, layerL, layerN
 
 		prefixL := fmt.Sprintf("l%d", layerL)
 		prefixNext := fmt.Sprintf("l%d", layerNext)
-		_, postL, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true})
+		_, postL, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true, SMs: sms})
 		if err != nil {
 			return nil, cudalower.Megakernel{}, fmt.Errorf("llama bundle layer %d post M=%d: %w", layerL, bucketM, err)
 		}
-		attnInNext, _, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true})
+		attnInNext, _, err := llamaegraph.Layer(egraphDims(modelCfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: bucketM, AttnDType: cudalower.F32, Target: arch, Chain: true, SMs: sms})
 		if err != nil {
 			return nil, cudalower.Megakernel{}, fmt.Errorf("llama bundle layer %d attnIn M=%d: %w", layerNext, bucketM, err)
 		}
@@ -525,7 +531,10 @@ func BuildAndExportLlamaBundle(cfg LlamaAOTBundleConfig, bundlePath string) (*Ll
 	if err != nil {
 		return nil, err
 	}
-	builder := buildLlamaBucketBuilder(modelCfg, cfg.QKVBias, layerL, layerNext, cfg.FullLayer, arch)
+	if cfg.DeviceSMs < 1 {
+		return nil, errors.New("llama bundle export: no device SM count")
+	}
+	builder := buildLlamaBucketBuilder(modelCfg, cfg.QKVBias, layerL, layerNext, cfg.FullLayer, arch, cfg.DeviceSMs)
 
 	table, err := specdecode.NewMultiBucketMegakernelTable(specdecode.MultiBucketTableConfig{
 		Arch:          arch,
@@ -771,6 +780,7 @@ func BuildAndExportLlamaBundle(cfg LlamaAOTBundleConfig, bundlePath string) (*Ll
 		return &LlamaAOTBundleManifest{
 			FormatVersion:  llamaBundleFormatVersion,
 			Arch:           arch,
+			SMs:            cfg.DeviceSMs,
 			DriverVersion:  driverVer,
 			CUDAVersion:    cudaVer,
 			WeightDigest:   weightDigest,
@@ -853,6 +863,9 @@ func LoadVerifiedLlamaBundle(bundlePath string) (*LlamaAOTBundleManifest, map[in
 	}
 	if manifest.FormatVersion != llamaBundleFormatVersion {
 		return nil, nil, fmt.Errorf("llama bundle load: unsupported format_version %d", manifest.FormatVersion)
+	}
+	if manifest.SMs < 1 {
+		return nil, nil, errors.New("llama bundle load: manifest records no SM count")
 	}
 	if manifest.PageAlignment != LlamaBundlePageAlignment {
 		return nil, nil, fmt.Errorf("llama bundle load: page_alignment %d != %d", manifest.PageAlignment, LlamaBundlePageAlignment)

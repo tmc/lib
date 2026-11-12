@@ -19,7 +19,10 @@ import (
 // single persistent [cudalower.Megakernel] synchronizes the inter-layer boundary
 // with epoch-tagged device ready counters ([cudalower.ReadyPrelude]) rather than a
 // host stream launch boundary.
-func buildCrossLayerDecodeMegakernel(cfg *ModelConfig, qkvBias bool, layerL, layerNext int, m int, target string) (*cudalower.Plan, cudalower.Megakernel, error) {
+//
+// sms is the device's multiprocessor count, from which the skinny gemms
+// choose their rows per block.
+func buildCrossLayerDecodeMegakernel(cfg *ModelConfig, qkvBias bool, layerL, layerNext int, m int, target string, sms int) (*cudalower.Plan, cudalower.Megakernel, error) {
 	if cfg == nil {
 		return nil, cudalower.Megakernel{}, errors.New("cross-layer decode megakernel: nil model config")
 	}
@@ -33,15 +36,18 @@ func buildCrossLayerDecodeMegakernel(cfg *ModelConfig, qkvBias bool, layerL, lay
 	if m <= 0 {
 		return nil, cudalower.Megakernel{}, fmt.Errorf("cross-layer decode megakernel: row count m=%d must be positive", m)
 	}
+	if sms < 1 {
+		return nil, cudalower.Megakernel{}, fmt.Errorf("cross-layer decode megakernel: no SM count")
+	}
 
 	prefixL := fmt.Sprintf("l%d", layerL)
 	prefixNext := fmt.Sprintf("l%d", layerNext)
 
-	_, postL, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: m, AttnDType: cudalower.F32, Target: target, Chain: true})
+	_, postL, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixL, Rows: m, AttnDType: cudalower.F32, Target: target, Chain: true, SMs: sms})
 	if err != nil {
 		return nil, cudalower.Megakernel{}, fmt.Errorf("cross-layer decode megakernel layer %d post: %w", layerL, err)
 	}
-	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: m, AttnDType: cudalower.F32, Target: target, Chain: true})
+	attnInNext, _, err := llamaegraph.Layer(egraphDims(cfg, qkvBias), llamaegraph.LayerOptions{Prefix: prefixNext, Rows: m, AttnDType: cudalower.F32, Target: target, Chain: true, SMs: sms})
 	if err != nil {
 		return nil, cudalower.Megakernel{}, fmt.Errorf("cross-layer decode megakernel layer %d attnIn: %w", layerNext, err)
 	}

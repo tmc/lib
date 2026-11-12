@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 )
 
 var testWorkerSpecFlag = flag.String("worker-spec", "", "internal test flag for egtune subprocess helper")
@@ -177,6 +178,9 @@ func TestEGTuneErrors(t *testing.T) {
 		{"-beam", "0"},
 		{"-hidden", "0"},
 		{"-worker-spec", "{bad-json"},
+		{"-sms", "-1"},
+		{"-device", "NVIDIA No Such GPU"}, // no SM count to take
+
 		{"positional-arg"},
 	} {
 		var out, errBuf bytes.Buffer
@@ -193,5 +197,48 @@ func TestEGTuneDefaultDevice(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-buckets", "1", "-json"}, &out, &errOut); code != 0 {
 		t.Fatalf("run without -device: exit %d: %s", code, errOut.String())
+	}
+}
+
+// TestBuildBucketCrossLayerPlansSMs checks that the bucket plans' skinny
+// gemms take the spec's SM count, and that a spec without one is refused.
+func TestBuildBucketCrossLayerPlansSMs(t *testing.T) {
+	tests := []struct {
+		sms     int
+		wantErr bool
+	}{
+		{48, false},
+		{20, false},
+		{0, true},
+	}
+	for _, tt := range tests {
+		spec := autotune.TuneJobSpec{BucketM: 1}.Norm()
+		spec.DeviceSMs = tt.sms
+		_, _, post, next, err := buildBucketCrossLayerPlans(spec)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("SMs %d: error %v, want error %t", tt.sms, err, tt.wantErr)
+			continue
+		}
+		if err != nil {
+			continue
+		}
+		n := 0
+		for _, p := range []*cudalower.Plan{post, next} {
+			if p.SMs != tt.sms {
+				t.Errorf("SMs %d: plan %s has %d SMs", tt.sms, p.Name, p.SMs)
+			}
+			for _, k := range p.Kernels {
+				if k.GEMM == nil {
+					continue
+				}
+				n++
+				if k.GEMM.SMs != tt.sms {
+					t.Errorf("SMs %d: %s has %d SMs", tt.sms, k.GEMM.Name, k.GEMM.SMs)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("SMs %d: no skinny gemms", tt.sms)
+		}
 	}
 }

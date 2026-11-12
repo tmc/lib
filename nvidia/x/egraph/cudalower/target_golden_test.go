@@ -169,3 +169,59 @@ func TestTargetGoldens(t *testing.T) {
 	}
 	checkGolden(t, filepath.Join("target", "manifest.sha256"), manifest.String())
 }
+
+// productGoldenProducts are the products, with their SM counts, whose
+// targets in targetGoldenTargets have several products: a target's own
+// cost config has no SM count, so its goldens pin the choice made without
+// one, and these pin each product's.
+var productGoldenProducts = []string{
+	"L4",
+	"H100 SXM",
+	"H200",
+	"RTX 5090",
+}
+
+// TestProductGoldens pins the decode terms of targetGoldenCorpus lowered
+// and cost-scheduled for each product in productGoldenProducts.
+func TestProductGoldens(t *testing.T) {
+	for _, product := range productGoldenProducts {
+		prof, err := cudadevicetable.LookupProfile(product)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !prof.SMs.Known() || prof.SMs.Value < 1 {
+			t.Fatalf("%s: no SM count", product)
+		}
+		// The product's own SM count with its target's ceiling: the
+		// roofline tables lack some products.
+		cfg := CostConfig{Device: "NVIDIA " + product, Ceiling: targetCostConfig(prof.Target).Ceiling}
+		if c, err := cfg.norm(); err != nil || c.SMs != int(prof.SMs.Value) {
+			t.Fatalf("%s: cost config SMs %d, %v; want %d", product, c.SMs, err, prof.SMs.Value)
+		}
+		dir := strings.ReplaceAll(strings.ToLower(product), " ", "_")
+		for _, term := range targetGoldenCorpus() {
+			if !strings.HasPrefix(term.name, "llama_decode_") {
+				continue
+			}
+			t.Run(dir+"/"+term.name, func(t *testing.T) {
+				b, root := term.build()
+				expr, err := Optimize(b.G, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				plan, err := CompileFor(expr, term.name, term.out, prof.Target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := plan.SelectSchedules(cfg); err != nil {
+					t.Fatal(err)
+				}
+				src, err := plan.Source()
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkGolden(t, filepath.Join("product", dir, term.name+".cu"), src)
+			})
+		}
+	}
+}

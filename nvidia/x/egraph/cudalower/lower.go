@@ -21,6 +21,12 @@ type Plan struct {
 	// optimized, sorted ([OptimizeRewrites]). Compile leaves it nil; the
 	// caller that optimized the term sets it.
 	Rewrites []string
+
+	// SMs is the device's multiprocessor count that [Plan.UseSMs] or
+	// [Plan.SelectSchedules] gave p, or 0. A [SkinnyGEMM] that a later
+	// transformation of p creates, such as [FuseCrossLayerPlans] turning a
+	// UMMAGEMM back into one, takes it.
+	SMs int
 }
 
 // A PlanKernel is one launch of a Plan. Exactly one of GEMM, Tile, MMA,

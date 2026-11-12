@@ -196,7 +196,7 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan
 	if err != nil {
 		return nil, nil, err
 	}
-	plan, err := compileArchExpr(expr, name, outType, p.BatchM)
+	plan, err := compileArchExpr(expr, name, outType, p.BatchM, costCfg.SMs)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -210,7 +210,11 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan
 	return plan, est, nil
 }
 
-func compileArchExpr(expr *egraph.Expr, name string, out cudalower.DType, batchM int) (*cudalower.Plan, error) {
+// compileArchExpr lowers expr. A gemm of at most 16 rows that Compile
+// cannot lower as a skinny gemm is lowered at 32 rows and rescaled into
+// one, which chooses its rows per block from sms, the device's
+// multiprocessor count (0 if unknown).
+func compileArchExpr(expr *egraph.Expr, name string, out cudalower.DType, batchM, sms int) (*cudalower.Plan, error) {
 	plan, err := cudalower.Compile(expr, name, out)
 	if err == nil {
 		return plan, nil
@@ -224,7 +228,7 @@ func compileArchExpr(expr *egraph.Expr, name string, out cudalower.DType, batchM
 	if err != nil {
 		return nil, err
 	}
-	rescalePlanBatch(plan, inflatedM, batchM)
+	rescalePlanBatch(plan, inflatedM, batchM, sms)
 	return plan, nil
 }
 
@@ -272,7 +276,7 @@ func rescaleExprBatch(e *egraph.Expr, fromM, toM int, memo map[*egraph.Expr]*egr
 	return &cp
 }
 
-func rescalePlanBatch(p *cudalower.Plan, fromM, toM int) {
+func rescalePlanBatch(p *cudalower.Plan, fromM, toM, sms int) {
 	for i := range p.Inputs {
 		t := &p.Inputs[i]
 		if !isBatchInputTensor(t.Name) {
@@ -306,6 +310,7 @@ func rescalePlanBatch(p *cudalower.Plan, fromM, toM int) {
 				sg := cudalower.SkinnyGEMM{
 					Name: k.Tile.Name, N: k.Tile.N, K: k.Tile.K, MaxM: k.M,
 					Weight: k.Tile.Weight, Out: k.Tile.Out, Epilogue: k.Tile.Epilogue, Extras: k.Tile.Extras,
+					SMs: sms,
 				}
 				if normed, err := sg.Norm(); err == nil {
 					k.GEMM = &normed

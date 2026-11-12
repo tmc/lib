@@ -252,6 +252,10 @@ func FuseCrossLayerPlans(post, nextAttnIn *Plan, glue CrossLayerGlue) (*Plan, er
 
 	rewrites := slices.Concat(p0.Rewrites, p1.Rewrites)
 	slices.Sort(rewrites)
+	sms := p0.SMs
+	if sms == 0 {
+		sms = p1.SMs
+	}
 	return &Plan{
 		Name:     normGlue.Name,
 		Inputs:   inputs,
@@ -259,6 +263,7 @@ func FuseCrossLayerPlans(post, nextAttnIn *Plan, glue CrossLayerGlue) (*Plan, er
 		Output:   p1.Output,
 		Kernels:  kernels,
 		Rewrites: slices.Compact(rewrites),
+		SMs:      sms,
 	}, nil
 }
 
@@ -519,6 +524,7 @@ func clonePlan(p *Plan) *Plan {
 		Output:   cloneTensor(p.Output),
 		Kernels:  make([]PlanKernel, len(p.Kernels)),
 		Rewrites: slices.Clone(p.Rewrites),
+		SMs:      p.SMs,
 	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)
@@ -576,6 +582,7 @@ func preparePlanForMegakernel(p *Plan) *Plan {
 		Inputs:   make([]Tensor, len(p.Inputs)),
 		Output:   cloneTensor(p.Output),
 		Rewrites: slices.Clone(p.Rewrites),
+		SMs:      p.SMs,
 	}
 	for i, in := range p.Inputs {
 		out.Inputs[i] = cloneTensor(in)
@@ -597,6 +604,7 @@ func preparePlanForMegakernel(p *Plan) *Plan {
 					Epilogue: u.Epilogue,
 					Extras:   slices.Clone(u.Extras),
 					X:        BF16,
+					SMs:      p.SMs,
 				}
 				ck.UMMA = nil
 				ck.GEMM = &g

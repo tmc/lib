@@ -43,7 +43,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	arch := fs.String("arch", "sm_121a", "target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
 	device := fs.String("device", "NVIDIA GB10", "target GPU product name, as nvidia-smi reports it")
-	sms := fs.Int("sms", 48, "streaming multiprocessor count")
+	sms := fs.Int("sms", 0, "streaming multiprocessor count; 0 means -device's")
 	driverVer := fs.String("driver", "580.173.02", "CUDA driver version for PGO cache key")
 	cudaVer := fs.String("cuda", "13.4", "CUDA toolkit version for PGO cache key")
 	bucketsStr := fs.String("buckets", "1,2,4,8", "comma-separated M shape buckets")
@@ -103,7 +103,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "egtune: invalid -beam %d (must be > 0)\n", *beam)
 		return 2
 	}
-	if *hidden <= 0 || *inter <= 0 || *heads <= 0 || *kvHeads <= 0 || *sms <= 0 {
+	if *hidden <= 0 || *inter <= 0 || *heads <= 0 || *kvHeads <= 0 || *sms < 0 {
 		fmt.Fprintf(stderr, "egtune: invalid non-positive model/device dimension\n")
 		return 2
 	}
@@ -402,11 +402,9 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("compile nextAttnIn segment (M=%d): %w", m, err)
 	}
-	if spec.DeviceSMs > 0 {
-		for _, p := range []*cudalower.Plan{postPlan, nextAttnInPlan} {
-			if err := p.UseSMs(spec.DeviceSMs); err != nil {
-				return nil, 0, nil, nil, err
-			}
+	for _, p := range []*cudalower.Plan{postPlan, nextAttnInPlan} {
+		if err := p.UseSMs(spec.DeviceSMs); err != nil {
+			return nil, 0, nil, nil, err
 		}
 	}
 
