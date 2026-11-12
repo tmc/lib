@@ -27,6 +27,10 @@ type Sample struct {
 	Driver      string  `json:"driver"`
 	Toolkit     string  `json:"toolkit"`
 	Note        string  `json:"note"`
+	// SMID and Partner are set by probes that time one SM while one
+	// other SM runs something else; a Partner of -1 means none did.
+	SMID    *int `json:"smid,omitempty"`
+	Partner *int `json:"partner,omitempty"`
 }
 
 // A Log appends samples to a new JSONL file.
@@ -205,4 +209,26 @@ func Report(w io.Writer, samples []Sample, cmps []Comparison) error {
 		fmt.Fprintf(tw, "%s\t%s\t%.1f\t%.1f\t%.4f\t%.4f\t%s\t\n", r.Arm, strings.Join(r.Controls, "+"), r.ArmNS, r.ControlNS, r.Ratio, r.NullSpread, verdict)
 	}
 	return tw.Flush()
+}
+
+// Fit returns the least-squares line y = a + b*x through the points and
+// the root mean square of its residuals.
+func Fit(x, y []float64) (a, b, rms float64) {
+	n := float64(len(x))
+	var sx, sy, sxx, sxy float64
+	for i := range x {
+		sx += x[i]
+		sy += y[i]
+		sxx += x[i] * x[i]
+		sxy += x[i] * y[i]
+	}
+	if d := n*sxx - sx*sx; d != 0 {
+		b = (n*sxy - sx*sy) / d
+	}
+	a = (sy - b*sx) / n
+	for i := range x {
+		r := y[i] - a - b*x[i]
+		rms += r * r
+	}
+	return a, b, math.Sqrt(rms / n)
 }

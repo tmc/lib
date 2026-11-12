@@ -30,9 +30,10 @@ var (
 )
 
 const (
-	warmPasses   = 2
-	warmLaunches = 2
-	seed         = 0x1234567
+	maxBlocksPerSM = 4
+	warmPasses     = 2
+	warmLaunches   = 2
+	seed           = 0x1234567
 )
 
 // timerSource measures the step of %globaltimer: thread 0 reads it n times
@@ -80,7 +81,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { dev.WithContext(stream.Close) })
-	out, err := cudamem.Alloc[uint64](dev, sms*icacheprobe.OutWords)
+	out, err := cudamem.Alloc[uint64](dev, maxBlocksPerSM*sms*icacheprobe.OutWords)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,10 +136,10 @@ func (r *rig) timed(fn driver.Function, threads, passes int, args ...any) pass {
 	var p pass
 	seen := make(map[uint64]bool)
 	for b := range r.sms {
-		ns = append(ns, float64(w[4*b])/float64(passes))
-		aux = append(aux, float64(w[4*b+1])/float64(passes))
-		seen[w[4*b+2]] = true
-		p.states = append(p.states, w[4*b+3])
+		ns = append(ns, float64(w[icacheprobe.OutWords*b])/float64(passes))
+		aux = append(aux, float64(w[icacheprobe.OutWords*b+1])/float64(passes))
+		seen[w[icacheprobe.OutWords*b+2]] = true
+		p.states = append(p.states, w[icacheprobe.OutWords*b+3])
 	}
 	slices.Sort(ns)
 	slices.Sort(aux)
@@ -148,7 +149,7 @@ func (r *rig) timed(fn driver.Function, threads, passes int, args ...any) pass {
 
 func (r *rig) pair(fn driver.Function, mode, passes int) pass {
 	r.t.Helper()
-	return r.timed(fn, 32**warpsFlag, passes, uint32(seed), int32(mode), int32(warmPasses), int32(passes))
+	return r.timed(fn, 32**warpsFlag, passes, uint32(seed), int32(mode), int32(warmPasses), int32(passes), int32(0), int32(0), int32(0))
 }
 
 // split runs the pair kernel in a split mode and returns, as ns, the sum
@@ -157,16 +158,16 @@ func (r *rig) pair(fn driver.Function, mode, passes int) pass {
 // the two medians. It checks each block's state against Go.
 func (r *rig) split(fn driver.Function, a, b icacheprobe.Block, mode, passes int) pass {
 	r.t.Helper()
-	w := r.launch(fn, r.sms, 32**warpsFlag, uint32(seed), int32(mode), int32(warmPasses), int32(passes))
+	w := r.launch(fn, r.sms, 32**warpsFlag, uint32(seed), int32(mode), int32(warmPasses), int32(passes), int32(0), int32(0), int32(0))
 	var half [2][]float64
 	var p pass
 	seen := make(map[uint64]bool)
 	for blk := range r.sms {
-		m := icacheprobe.SplitMode(mode, int(w[4*blk+2])-1, r.sms)
-		half[m-icacheprobe.ModeA] = append(half[m-icacheprobe.ModeA], float64(w[4*blk])/float64(passes))
-		seen[w[4*blk+2]] = true
-		if want := icacheprobe.State(a, b, seed, blk, m, warmPasses+passes); w[4*blk+3] != want {
-			r.t.Fatalf("split mode %d: block %d on SM %d state %#x, want %#x", mode, blk, w[4*blk+2]-1, w[4*blk+3], want)
+		m := icacheprobe.SplitMode(mode, int(w[icacheprobe.OutWords*blk+2])-1, r.sms)
+		half[m-icacheprobe.ModeA] = append(half[m-icacheprobe.ModeA], float64(w[icacheprobe.OutWords*blk])/float64(passes))
+		seen[w[icacheprobe.OutWords*blk+2]] = true
+		if want := icacheprobe.State(a, b, seed, blk, m, warmPasses+passes); w[icacheprobe.OutWords*blk+3] != want {
+			r.t.Fatalf("split mode %d: block %d on SM %d state %#x, want %#x", mode, blk, w[icacheprobe.OutWords*blk+2]-1, w[icacheprobe.OutWords*blk+3], want)
 		}
 	}
 	if len(seen) != r.sms || len(half[0]) != len(half[1]) {

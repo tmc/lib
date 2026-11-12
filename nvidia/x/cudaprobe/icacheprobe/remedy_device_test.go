@@ -239,7 +239,7 @@ func TestFirstPass(t *testing.T) {
 				note: fmt.Sprintf("passes=1 warm=%d stmts=%d kernel_bytes=%d aux=cycles", warm, x.Len(), total),
 				run: func() pass {
 					prep()
-					return r.timed(fn, 32**warpsFlag, 1, uint32(seed), int32(icacheprobe.ModeA), int32(warm), int32(1))
+					return r.timed(fn, 32**warpsFlag, 1, uint32(seed), int32(icacheprobe.ModeA), int32(warm), int32(1), int32(0), int32(0), int32(0))
 				},
 				check: func(p pass) {
 					for blk, s := range p.states {

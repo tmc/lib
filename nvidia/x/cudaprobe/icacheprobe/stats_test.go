@@ -104,3 +104,13 @@ func TestLog(t *testing.T) {
 		t.Errorf("report of an arm against itself:\n%s", b.String())
 	}
 }
+
+func TestFit(t *testing.T) {
+	a, b, rms := Fit([]float64{1, 2, 4, 8}, []float64{5, 7, 11, 19})
+	if a != 3 || b != 2 || rms != 0 {
+		t.Errorf("Fit of y = 3 + 2x gave a = %v, b = %v, rms = %v", a, b, rms)
+	}
+	if _, b, rms := Fit([]float64{1, 2, 3}, []float64{1, 0, 1}); b != 0 || rms == 0 {
+		t.Errorf("Fit of a V gave slope %v and residual %v", b, rms)
+	}
+}

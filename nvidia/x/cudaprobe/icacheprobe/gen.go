@@ -63,7 +63,23 @@ const (
 	ModeSplitOdd  = 4
 	ModeSplitBit1 = 5
 	ModeSplitHalf = 6
+	// ModeMap runs A on SM t, B on SM u and the mode rest (which may be
+	// 0, nothing) on every other SM, t, u and rest being kernel arguments.
+	ModeMap = 7
+	// ModePDL is added to another mode.
+	ModePDL = 8
 )
+
+// MapMode returns the mode SM number sm runs under ModeMap.
+func MapMode(sm, t, u, rest int) int {
+	switch sm {
+	case t:
+		return ModeA
+	case u:
+		return ModeB
+	}
+	return rest
+}
 
 // SplitMode returns ModeA or ModeB, whichever SM number sm of sms runs
 // under the given mode, or mode itself if it is not a split mode.
@@ -86,7 +102,7 @@ func SplitMode(mode, sm, sms int) int {
 }
 
 // OutWords is the number of 64-bit words the pair kernel writes per block.
-const OutWords = 4
+const OutWords = 6
 
 // PairKernel is the name of the kernel in PairSource.
 const PairKernel = "icache_pair"
@@ -99,23 +115,33 @@ const prelude = `
 
 // PairSource returns the source of a kernel holding blocks a and b.
 //
-//	void icache_pair(unsigned long long* out, unsigned seed, int mode, int warm, int passes)
+//	void icache_pair(unsigned long long* out, unsigned seed, int mode, int warm, int passes, int t, int u, int rest)
 //
+// With ModePDL added to mode the kernel first releases a launch that
+// depends on it programmatically, so the two can be resident together.
 // Each thread runs warm+passes passes of the blocks mode selects, which
 // under a split mode depends on the SM, taking the grid to have one block
-// per SM. Thread 0
+// per SM; t, u and rest matter only under ModeMap. Thread 0
 // of block x writes out[4x..4x+3]: the %globaltimer nanoseconds and
 // %clock64 cycles spent in the last passes passes, the SM number plus one,
-// and the final state, (v0^v1)<<32 | (v2^v3), which State predicts.
+// the final state, (v0^v1)<<32 | (v2^v3), which State predicts, and the
+// %globaltimer readings at the start and end of those passes.
 func PairSource(a, b Block) string {
 	var w strings.Builder
 	w.WriteString(prelude)
 	w.WriteString(`
-extern "C" __global__ void icache_pair(unsigned long long* out, unsigned seed, int mode, int warm, int passes) {
+extern "C" __global__ void icache_pair(unsigned long long* out, unsigned seed, int mode, int warm, int passes, int t, int u, int rest) {
     unsigned v0 = seed + blockIdx.x * 0x9e3779b9u + threadIdx.x, v1 = seed ^ 0x85ebca6bu, v2 = seed + 0xc2b2ae35u, v3 = ~seed;
     unsigned long long t0 = 0, t1, c0 = 0, c1;
     unsigned sm;
-    if (mode >= 4) {
+    if (mode & 8) {
+        asm volatile("griddepcontrol.launch_dependents;");
+        mode &= 7;
+    }
+    if (mode == 7) {
+        SMID(sm);
+        mode = (int)sm == t ? 1 : (int)sm == u ? 2 : rest;
+    } else if (mode >= 4) {
         SMID(sm);
         mode = 1 + (mode == 4 ? sm & 1 : mode == 5 ? (sm >> 1) & 1 : sm >= gridDim.x / 2);
     }
@@ -131,10 +157,12 @@ extern "C" __global__ void icache_pair(unsigned long long* out, unsigned seed, i
     }
     NOW(t1); CLK(c1); SMID(sm);
     if (threadIdx.x == 0) {
-        out[blockIdx.x * 4 + 0] = t1 - t0;
-        out[blockIdx.x * 4 + 1] = c1 - c0;
-        out[blockIdx.x * 4 + 2] = sm + 1;
-        out[blockIdx.x * 4 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
+        out[blockIdx.x * 6 + 0] = t1 - t0;
+        out[blockIdx.x * 6 + 1] = c1 - c0;
+        out[blockIdx.x * 6 + 2] = sm + 1;
+        out[blockIdx.x * 6 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
+        out[blockIdx.x * 6 + 4] = t0;
+        out[blockIdx.x * 6 + 5] = t1;
     }
 }
 `)
@@ -226,10 +254,10 @@ extern "C" __global__ void icache_dry(unsigned long long* out, unsigned seed, in
     }
     SMID(sm);
     if (threadIdx.x == 0) {
-        out[blockIdx.x * 4 + 0] = ns;
-        out[blockIdx.x * 4 + 1] = t1 - begin;
-        out[blockIdx.x * 4 + 2] = sm + 1;
-        out[blockIdx.x * 4 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
+        out[blockIdx.x * 6 + 0] = ns;
+        out[blockIdx.x * 6 + 1] = t1 - begin;
+        out[blockIdx.x * 6 + 2] = sm + 1;
+        out[blockIdx.x * 6 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
     }
 }
 `)
@@ -299,10 +327,10 @@ extern "C" __global__ void icache_loop(unsigned long long* out, unsigned* data, 
     for (int i = 0; i < %[1]d; ++i)
         data[(blockIdx.x * %[1]d + i) * %[2]d + threadIdx.x] = buf[i * %[2]d + threadIdx.x];
     if (threadIdx.x == 0) {
-        out[blockIdx.x * 4 + 0] = t1 - t0;
-        out[blockIdx.x * 4 + 1] = c1 - c0;
-        out[blockIdx.x * 4 + 2] = sm + 1;
-        out[blockIdx.x * 4 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
+        out[blockIdx.x * 6 + 0] = t1 - t0;
+        out[blockIdx.x * 6 + 1] = c1 - c0;
+        out[blockIdx.x * 6 + 2] = sm + 1;
+        out[blockIdx.x * 6 + 3] = ((unsigned long long)(v0 ^ v1) << 32) | (v2 ^ v3);
     }
 }
 `, l.Iters, LoopThreads)
