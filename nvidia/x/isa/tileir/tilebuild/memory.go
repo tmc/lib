@@ -61,9 +61,14 @@ func (b *Builder) Store(ptrTile, val, tokIn string) string {
 
 // LoadMasked loads the lanes of ptrTile where mask is set and pad elsewhere.
 func (b *Builder) LoadMasked(ptrTile, mask, pad, tokIn string, shape []int64) (string, string) {
+	return b.LoadMaskedOf(tileir.Float32, ptrTile, mask, pad, tokIn, shape)
+}
+
+// LoadMaskedOf is like [Builder.LoadMasked] for a tile of elem.
+func (b *Builder) LoadMaskedOf(elem tileir.Type, ptrTile, mask, pad, tokIn string, shape []int64) (string, string) {
 	val := b.Name("ld")
 	tokOut := b.Name("tok")
-	ty := tileir.NewTile(shape, tileir.Float32)
+	ty := tileir.NewTile(shape, elem)
 	tupleTy := tileir.NewFunction(nil, []tileir.Type{ty, tileir.Token})
 	b.Emit([]string{val, tokOut}, "load_ptr_tko", []string{ptrTile, mask, pad, tokIn}, "{memory_ordering_semantics = weak}", tupleTy)
 	return val, tokOut
