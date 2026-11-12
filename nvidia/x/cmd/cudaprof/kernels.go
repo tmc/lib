@@ -362,6 +362,7 @@ func (r *KernelReport) coverage(stats []kernelstat.Stat, outside, uneven int, re
 		notes = append(notes, fmt.Sprintf("%d graph replay(s) covering %d ns are known only by their envelope (graph trace mode %s): CUPTI reports such a replay as one record with no kernels, so every kernel inside it is missing from the table and from every total. Capture with --graph-trace=node to list them.",
 			hiddenReplays, hidden, s.graphTraceModeString()))
 	}
+	notes = append(notes, s.SetAside.notes()...)
 	if s.EdgeStraddlers > 0 {
 		notes = append(notes, fmt.Sprintf("%d device record(s) cross a window edge and are counted in no window; synchronize before closing a window so its last kernels end inside it.", s.EdgeStraddlers))
 	}

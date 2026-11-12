@@ -1179,6 +1179,20 @@ The report says what its table does not show:
   kernel inside them is missing from the table and from every total. The
   note gives the count and the ns. Capture with `--graph-trace=node`.
 - Records crossing a window edge, and records outside a named window.
+- Launches sampled for hardware counters. A sampled launch runs with
+  the profiler armed: the profiler launches a kernel of its own under the
+  same correlation id and holds the host for milliseconds around it. The
+  capture's status lists the intervals this touched
+  (`metrics.set_aside.windows`), from the launch before a sampled one to
+  the launch after. `kernels` and `compare` drop every device record that
+  overlaps one, whatever its name, and take the intervals out of the
+  window's time, so the profiler's kernel is no row and its wait is no
+  idle time; a note gives the records, their kernel ns and the ns set
+  aside (JSON `set_aside`). The intervals are taken as time on the
+  capture's one timeline, so in a capture of several processes an
+  interval of one sets aside the records of all. A capture that sampled
+  launches and lists no intervals is refused. `compare` adds a note when
+  one capture sampled and the other did not.
 - Memsets, when the agent did not collect them: a memset reads as idle.
 
 ### Resources

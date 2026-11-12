@@ -623,6 +623,11 @@ type CompareSide struct {
 	// and StopTimestamp its bounds, and WindowNanos the time it covers.
 	Selection *window.Selection `json:"selection,omitempty"`
 
+	// SetAside is what sampling for hardware counters took out of the
+	// capture, or nil when it sampled nothing. WindowNanos leaves the
+	// intervals set aside out.
+	SetAside *SetAside `json:"set_aside,omitempty"`
+
 	// Exclusive time by class; they partition BusyNanos.
 	KernelNanos int64 `json:"kernel_exclusive_ns"`
 	MemcpyNanos int64 `json:"memcpy_exclusive_ns"`
@@ -978,6 +983,17 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 	}
 	c.Replacements = pairReplacements(b.kernels, t.kernels, rules != nil)
 	c.Registers = joinRegisters(b, t)
+	for _, s := range []struct {
+		name        string
+		side, other *CompareSide
+	}{{"base", b, t}, {"target", t, b}} {
+		for _, n := range s.side.SetAside.notes() {
+			c.Notes = append(c.Notes, s.name+": "+n)
+		}
+		if s.side.SetAside != nil && s.other.SetAside == nil {
+			c.Notes = append(c.Notes, fmt.Sprintf("only %s sampled launches for hardware counters: the two captures were not taken the same way. What %s set aside is out of its figures; any cost of sampling outside those intervals is in them and is not measured here.", s.name, s.name))
+		}
+	}
 	for _, s := range []struct {
 		name string
 		side *CompareSide
@@ -1472,6 +1488,9 @@ func openCompareSide(cap *cudacapture.Capture, opts compareOptions) (*CompareSid
 		return nil, timeline.Records{}, err
 	}
 	side := &CompareSide{PhaseIndex: -1, TargetEnd: targetEndNote(status)}
+	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities); err != nil {
+		return nil, timeline.Records{}, err
+	}
 	if data, ok := cap.Files["capture-provenance.json"]; ok {
 		var prov deviceProvenance
 		if json.Unmarshal(data, &prov) == nil {
@@ -1631,6 +1650,12 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 	lo, hi := s.StartTimestamp, s.StopTimestamp
 	sel := s.selection()
 	s.WindowNanos = sel.Nanos()
+	aside := s.SetAside.within(sel)
+	asideNanos := int64(timeline.Union(aside))
+	if s.SetAside != nil {
+		s.SetAside.WindowNanos = asideNanos
+		s.WindowNanos -= asideNanos
+	}
 	s.ops = make(map[string]*opTotals)
 	s.launches = make(map[string]*opLaunches)
 	s.kernels = make(map[string]map[string]*opTotals)
@@ -1786,7 +1811,10 @@ func (s *CompareSide) measure(records timeline.Records, rules opRules, stages st
 			replays = append(replays, timeline.Interval{Start: uint64(p.Start), End: uint64(p.End)})
 		}
 	}
-	covered := int64(timeline.Union(append(busy, replays...)))
+	// No record touches an interval set aside, so what the busy time and
+	// the replays cover outside those intervals is the union of all three
+	// less the intervals.
+	covered := int64(timeline.Union(append(append(busy, replays...), aside...))) - asideNanos
 	s.UnresolvedNanos = covered - s.BusyNanos
 	s.IdleNanos = s.WindowNanos - covered
 	s.LeadInNanos, s.TailNanos = first-lo, hi-last
