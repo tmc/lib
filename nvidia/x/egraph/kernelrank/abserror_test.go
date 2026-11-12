@@ -148,7 +148,7 @@ func TestScoreError(t *testing.T) {
 	}
 	r := kernelrank.ScoreError([]kernelrank.Decision{repeated, single, stated}, predict, nil)
 	t.Log(r)
-	// repeated: floor 2%; exact and inside are within it. single has no
+	// repeated: floor 2.2%; exact and inside are within it. single has no
 	// floor, so its exact prediction is not counted as within. stated
 	// carries a 5% floor from its source.
 	want := kernelrank.ErrorReport{Candidates: 10, Predicted: 6, Unknown: 2, Illegal: 1, NotRun: 1,
@@ -167,6 +167,14 @@ func TestScoreError(t *testing.T) {
 		if (row.Declined == "") != (row.Ratio > 0) {
 			t.Errorf("%s/%s: ratio %g with declined %q", row.Decision, row.Candidate, row.Ratio, row.Declined)
 		}
+	}
+	// A candidate with two groups of samples has no median to be near.
+	split := kernelrank.Decision{ID: "split", Candidates: []kernelrank.Candidate{
+		{Name: "exact", Samples: sample(900, 901, 902, 1098, 1099, 1100)},
+		{Name: "inside", Samples: sample(1000, 1001, 1002, 1003, 1004, 1005)},
+	}}
+	if sr := kernelrank.ScoreError([]kernelrank.Decision{split}, predict, nil); sr.Predicted != 2 || sr.NoFloor != 1 || sr.WithinFloor != 1 {
+		t.Errorf("bimodal candidate: %v; want it counted as having no floor and its sibling within", sr)
 	}
 	fit := repeated
 	fit.Candidates = slices.Clone(repeated.Candidates)

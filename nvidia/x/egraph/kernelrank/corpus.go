@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"sort"
 
@@ -94,7 +95,8 @@ type Boundary struct {
 }
 
 // A Control is a kernel that ran unchanged beside every candidate of a
-// decision: its spread is the decision's A/A floor.
+// decision. Its spread, and its gap to the candidate it repeats, enter
+// the decision's noise floor.
 type Control struct {
 	Kernel string `json:"kernel"`
 
@@ -420,25 +422,133 @@ func spread(ns []int64) float64 {
 	return float64(slices.Max(ns)-slices.Min(ns)) / median(ns)
 }
 
-// Floor returns the decision's relative noise floor: the widest relative
-// spread among its control kernel and its candidates' repeated samples.
-// A floor the source stated ([Noise]) counts too. A difference inside the
-// floor is a tie. Floor is 0 when nothing in the
-// decision was repeated, and then no pair of it can be called a tie or
-// an order; [Truth] reports that.
-func (d Decision) Floor() float64 {
-	var f float64
+// madScale turns a median absolute deviation into an estimate of the
+// standard deviation of normal samples: 1.4826 for many samples, times
+// the small-sample factor of Croux and Rousseeuw, "Time-efficient
+// algorithms for two highly robust estimators of scale" (1992).
+func madScale(n int) float64 {
+	small := [...]float64{2: 1.196, 3: 1.495, 4: 1.363, 5: 1.206, 6: 1.200, 7: 1.140, 8: 1.129, 9: 1.107}
+	if n < len(small) {
+		return 1.4826 * small[n]
+	}
+	return 1.4826 * float64(n) / (float64(n) - 0.8)
+}
+
+// robustSpread returns the scaled median absolute deviation of ns over
+// its median, or 0 for fewer than two values. Unlike [spread] it does not
+// grow with the number of samples, and fewer than half of them being slow
+// does not move it.
+func robustSpread(ns []int64) float64 {
+	if len(ns) < 2 {
+		return 0
+	}
+	m := median(ns)
+	dev := make([]float64, len(ns))
+	for i, v := range ns {
+		dev[i] = math.Abs(float64(v) - m)
+	}
+	return madScale(len(ns)) * medianOf(dev) / m
+}
+
+// Bimodal thresholds: the samples of one arm fall in two groups when the
+// widest gap between neighbours is at least bimodalGap of the median and
+// bimodalSeparation times the wider group, and each group holds a quarter
+// of the samples and at least two of them.
+const (
+	bimodalMinSamples = 6
+	bimodalGap        = 0.01
+	bimodalSeparation = 3
+)
+
+// bimodal reports whether ns falls in two separated groups, so that its
+// median describes neither.
+func bimodal(ns []int64) bool {
+	n := len(ns)
+	if n < bimodalMinSamples {
+		return false
+	}
+	s := slices.Clone(ns)
+	slices.Sort(s)
+	side := max(2, (n+3)/4)
+	cut, gap := 0, int64(0)
+	for i := side; i <= n-side; i++ {
+		if g := s[i] - s[i-1]; g > gap {
+			cut, gap = i, g
+		}
+	}
+	if cut == 0 {
+		return false
+	}
+	within := max(s[cut-1]-s[0], s[n-1]-s[cut])
+	return float64(gap) >= bimodalGap*median(ns) && gap >= bimodalSeparation*within
+}
+
+// Floors is a decision's noise floor and what it was taken from.
+type Floors struct {
+	// Floor is the relative difference between two medians that the
+	// decision cannot tell from no difference: the largest of the
+	// robust spread of the control and of each candidate, the A/A gap,
+	// and a floor the source stated.
+	Floor float64
+
+	// Range is the widest (max-min)/median of any arm. It grows with the
+	// number of samples and arms and one slow sample sets it; it is
+	// reported for comparison and decides nothing.
+	Range float64
+
+	// AA is the relative gap between the median of the control and the
+	// median of the candidate it repeats: a difference measured with no
+	// change made. It is 0 when the control names no candidate.
+	AA float64
+
+	// Repeated reports whether any arm ran more than once or the source
+	// stated a floor. Without it the decision has no floor at all, which
+	// is not the same as a floor of 0.
+	Repeated bool
+
+	// Bimodal names the candidates whose samples fall in two separated
+	// groups, and BimodalControl says the same of the control. A median
+	// describes neither group, so [Decision.Truth] calls no order for
+	// such a candidate, nor for any pair when the control is bimodal.
+	Bimodal        []string
+	BimodalControl bool
+}
+
+// Floors returns the decision's noise floor with its parts.
+func (d Decision) Floors() Floors {
+	var f Floors
+	arm := func(ns []int64) bool {
+		f.Floor = max(f.Floor, robustSpread(ns))
+		f.Range = max(f.Range, spread(ns))
+		f.Repeated = f.Repeated || len(ns) > 1
+		return bimodal(ns)
+	}
 	if d.Control != nil {
-		f = spread(d.Control.Ns)
+		f.BimodalControl = arm(d.Control.Ns)
 	}
 	for _, c := range d.Candidates {
-		f = max(f, spread(c.sampleNs()))
+		if arm(c.sampleNs()) {
+			f.Bimodal = append(f.Bimodal, c.Name)
+		}
+		if d.Control != nil && c.Name == d.Control.Candidate && len(c.Samples) > 0 && len(d.Control.Ns) > 0 {
+			ma, mb := c.MedianNs(), median(d.Control.Ns)
+			f.AA = (max(ma, mb) - min(ma, mb)) / min(ma, mb)
+			f.Repeated = true
+		}
 	}
+	f.Floor = max(f.Floor, f.AA)
 	if d.Noise != nil {
-		f = max(f, d.Noise.Relative)
+		f.Floor = max(f.Floor, d.Noise.Relative)
+		f.Repeated = true
 	}
 	return f
 }
+
+// Floor returns the decision's relative noise floor, [Floors.Floor]. A
+// difference inside the floor is a tie. Floor is 0 when nothing in the
+// decision was repeated, and then no pair of it can be called a tie or an
+// order; [Decision.Truth] reports that.
+func (d Decision) Floor() float64 { return d.Floors().Floor }
 
 // An Order is the measured relation between two candidates.
 type Order int
@@ -455,18 +565,20 @@ func (o Order) String() string {
 }
 
 // Truth returns the measured order of candidates a and b of d, and the
-// relative size of the difference.
+// relative size of the difference. The order is [Unresolved] when
+// the decision has no floor or the samples of a, b or the control are
+// bimodal.
 func (d Decision) Truth(a, b Candidate) (Order, float64) {
 	if len(a.Samples) == 0 || len(b.Samples) == 0 {
 		return Unresolved, 0
 	}
 	ma, mb := a.MedianNs(), b.MedianNs()
 	gap := (max(ma, mb) - min(ma, mb)) / min(ma, mb)
-	floor := d.Floor()
+	f := d.Floors()
 	switch {
-	case floor == 0:
+	case !f.Repeated || f.BimodalControl || slices.Contains(f.Bimodal, a.Name) || slices.Contains(f.Bimodal, b.Name):
 		return Unresolved, gap
-	case gap <= floor:
+	case gap <= f.Floor:
 		return Tie, gap
 	case ma < mb:
 		return FirstFaster, gap

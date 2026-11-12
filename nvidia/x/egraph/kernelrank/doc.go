@@ -8,6 +8,14 @@
 // [Calibrate] fits a [Model] on the candidates marked [Fit]. [Score] and
 // [LeaveOneOut] count how a [Ranker] orders pairs against the measurement.
 //
+// Two candidates are in a measured order only when their medians differ
+// by more than the decision's noise floor ([Decision.Floors]): the scaled
+// median absolute deviation of each arm, the gap between a control and
+// the candidate it repeats, and any floor the source stated. The range of
+// the samples is reported beside it and decides nothing, since one slow
+// sample sets it and it widens as samples are added. A candidate whose
+// samples fall in two groups is reported as bimodal and given no order.
+//
 // [ScoreError] compares a [Predictor]'s time for each candidate with the
 // measured median: how far off the model is on a device, not only whether
 // it orders pairs correctly. A candidate the predictor declines is counted

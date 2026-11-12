@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -106,7 +107,8 @@ type ErrorReport struct {
 
 	// WithinFloor counts predictions no farther from the measurement than
 	// the decision's noise floor: as right as the measurement can tell.
-	// NoFloor counts predictions in decisions that record no floor, where
+	// NoFloor counts predictions in decisions that record no floor, or of
+	// candidates whose samples are bimodal, where
 	// that question has no answer; they are never counted as within.
 	WithinFloor int
 	NoFloor     int
@@ -131,7 +133,8 @@ func ScoreError(ds []Decision, predict Predictor, use func(d Decision, c Candida
 	var r ErrorReport
 	var ratios []float64
 	for _, d := range ds {
-		floor := d.Floor()
+		fl := d.Floors()
+		floor := fl.Floor
 		for _, c := range d.Candidates {
 			if use != nil && !use(d, c) {
 				continue
@@ -163,7 +166,7 @@ func ScoreError(ds []Decision, predict Predictor, use func(d Decision, c Candida
 				row.PredictedNs, row.Ratio = ns, ns/row.MeasuredNs
 				ratios = append(ratios, row.Ratio)
 				switch {
-				case floor == 0:
+				case !fl.Repeated || fl.BimodalControl || slices.Contains(fl.Bimodal, c.Name):
 					r.NoFloor++
 				case math.Abs(row.Ratio-1) <= floor:
 					r.WithinFloor++

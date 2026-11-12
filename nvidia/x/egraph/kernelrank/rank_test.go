@@ -78,8 +78,8 @@ func TestStockBaseline(t *testing.T) {
 		rank kernelrank.Ranker
 		want kernelrank.Tally
 	}{
-		{"stepplan form", stockStepplan(), kernelrank.Tally{Pairs: 130, Correct: 67, Backwards: 3, Tied: 35, TieAgreed: 13, Overclaim: 12}},
-		{"cudalower form", stockCudalower(), kernelrank.Tally{Pairs: 130, Correct: 64, Backwards: 3, Tied: 38, TieAgreed: 13, Overclaim: 12}},
+		{"stepplan form", stockStepplan(), kernelrank.Tally{Pairs: 130, Correct: 68, Backwards: 6, Tied: 37, TieAgreed: 11, Overclaim: 8}},
+		{"cudalower form", stockCudalower(), kernelrank.Tally{Pairs: 130, Correct: 65, Backwards: 6, Tied: 40, TieAgreed: 11, Overclaim: 8}},
 	} {
 		got, rs := kernelrank.Score(ds, tt.rank, nil)
 		logResults(t, tt.name+", all pairs", got, rs)
@@ -133,7 +133,7 @@ func TestHeldOut(t *testing.T) {
 		t.Errorf("%d of %d fp16 tensor pairs declined for want of an fp16 rate; want all", tensorUnknown, tensorPairs)
 	}
 	t.Logf("benchmark these:\n%s", kernelrank.BenchmarkQueue(rs))
-	if want := (kernelrank.Tally{Pairs: 94, Correct: 30, TooClose: 29, TieAgreed: 18, Unknown: 17}); model != want {
+	if want := (kernelrank.Tally{Pairs: 94, Correct: 30, TooClose: 34, TieAgreed: 13, Unknown: 17}); model != want {
 		t.Errorf("structural model:\n got %v\nwant %v", model, want)
 	}
 	if model.Correct+model.Backwards == 0 || model.TieAgreed+model.Overclaim == 0 {
@@ -205,7 +205,7 @@ func TestLeaveOneExperimentOut(t *testing.T) {
 	// launch-overhead splits 0 against 1, 2 and 3 under a dram|l2 band of
 	// x3.77; two are uncoalesced-load strides under an l2|l2 band of x1.02.
 	// A band does not transfer across experiments on this corpus.
-	want := kernelrank.Tally{Pairs: 130, Correct: 26, Backwards: 3, TooClose: 23, TieAgreed: 23, Overclaim: 2, Unknown: 53}
+	want := kernelrank.Tally{Pairs: 130, Correct: 26, Backwards: 3, TooClose: 29, TieAgreed: 17, Overclaim: 2, Unknown: 53}
 	if got != want {
 		t.Errorf("leave one experiment out:\n got %v\nwant %v", got, want)
 	}

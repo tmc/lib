@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -362,8 +363,10 @@ func TestTruth(t *testing.T) {
 	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.FirstFaster {
 		t.Errorf("single samples with a stated floor: %v, want first faster", got)
 	}
-	d.Candidates[1].Samples = sample(100)
-	d.Candidates[0].Samples = sample(100, 101)
+	// Exact repeats have no spread of their own: only the stated floor
+	// can make this a tie.
+	d.Candidates[1].Samples = sample(1000)
+	d.Candidates[0].Samples = sample(1005, 1005)
 	d.Noise.Relative = 0.02
 	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.Tie {
 		t.Errorf("0.5%% apart under a stated 2%% floor: %v, want tie", got)
@@ -439,6 +442,112 @@ func TestDifferences(t *testing.T) {
 	} {
 		if got := strings.Join(kernelrank.Differences(kernelrank.DeviceFacts{}, base, tt.b), " "); got != tt.want {
 			t.Errorf("%s: %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestFloors checks the noise floor against the two ways a range-based
+// floor fails: one slow sample must not set it, and more samples must not
+// widen it.
+func TestFloors(t *testing.T) {
+	sample := func(ns ...int64) []kernelrank.Sample {
+		var out []kernelrank.Sample
+		for _, n := range ns {
+			out = append(out, kernelrank.Sample{Ns: n})
+		}
+		return out
+	}
+	pair := func(a, b []int64) kernelrank.Decision {
+		return kernelrank.Decision{Candidates: []kernelrank.Candidate{{Name: "a", Samples: sample(a...)}, {Name: "b", Samples: sample(b...)}}}
+	}
+	order := func(d kernelrank.Decision) kernelrank.Order {
+		o, _ := d.Truth(d.Candidates[0], d.Candidates[1])
+		return o
+	}
+
+	// b is 10% slower than a. One sample of a taking half again as long
+	// leaves that a clear order; a range floor would call it a tie.
+	d := pair([]int64{1000, 1001, 1002, 1003, 1500}, []int64{1100, 1101, 1102, 1103, 1104})
+	f := d.Floors()
+	if got := order(d); got != kernelrank.FirstFaster || f.Floor > 0.01 || f.Range < 0.49 || !f.Repeated {
+		t.Errorf("one slow sample: %v, floors %+v; want first faster, a floor under 1%% and a range near 50%%", got, f)
+	}
+
+	// The same spread sampled 4 and 40 times gives the same floor within
+	// the small-sample factor; the range of the longer run is no smaller.
+	var short, long []int64
+	for i := range 40 {
+		v := int64(1000 + (i*7)%10)
+		if long = append(long, v); i < 4 {
+			short = append(short, v)
+		}
+	}
+	fs, fl := pair(short, short).Floors(), pair(long, long).Floors()
+	if fl.Floor > 2*fs.Floor || fl.Floor <= 0 || fl.Range < fs.Range {
+		t.Errorf("4 samples: %+v; 40 samples: %+v; the floor must not grow with the sample count", fs, fl)
+	}
+
+	// Exact hand value: deviations from the median 1010 are 10, 0, 10,
+	// so the floor is 1.4826 * 1.495 * 10 / 1010.
+	if got, want := pair([]int64{1000, 1010, 1020}, []int64{1010}).Floor(), 1.4826*1.495*10/1010; math.Abs(got-want) > 1e-12 {
+		t.Errorf("three samples: floor %g, want %g", got, want)
+	}
+
+	// Ten samples: deviations from the median 1004.5 have median 2.5,
+	// and the factor is 1.4826 * 10 / 9.2.
+	if got, want := pair([]int64{1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009}, []int64{1004}).Floor(), 1.4826*10/9.2*2.5/1004.5; math.Abs(got-want) > 1e-12 {
+		t.Errorf("ten samples: floor %g, want %g", got, want)
+	}
+
+	// Samples that repeat exactly give a floor of 0, which is still a
+	// floor: any difference is an order.
+	d = pair([]int64{1000, 1000, 1000}, []int64{1001, 1001, 1001})
+	if f := d.Floors(); f.Floor != 0 || !f.Repeated || order(d) != kernelrank.FirstFaster {
+		t.Errorf("exact repeats: floors %+v, order %v; want a zero floor and first faster", f, order(d))
+	}
+	if f := pair([]int64{1000}, []int64{1001}).Floors(); f.Repeated || f.Floor != 0 {
+		t.Errorf("single samples: floors %+v, want none", f)
+	}
+
+	// A control that repeats a candidate adds the gap between their
+	// medians, a difference measured with nothing changed.
+	d = pair([]int64{1000, 1000, 1000}, []int64{1020, 1020, 1020})
+	d.Control = &kernelrank.Control{Kernel: "k", Candidate: "a", Ns: []int64{1030, 1030, 1030}}
+	if f := d.Floors(); f.AA != 0.03 || f.Floor != 0.03 || order(d) != kernelrank.Tie {
+		t.Errorf("A/A gap of 3%%: floors %+v, order %v; want a 3%% floor and a tie", f, order(d))
+	}
+	d.Control.Candidate = ""
+	if f := d.Floors(); f.AA != 0 || order(d) != kernelrank.FirstFaster {
+		t.Errorf("control repeating no candidate: floors %+v, order %v", f, order(d))
+	}
+
+	// Two groups of samples: the median describes neither, so the arm
+	// is named and no order is called for it.
+	two := []int64{1000, 1001, 1002, 1300, 1301, 1302}
+	d = pair(two, []int64{2000, 2001, 2002, 2003, 2004, 2005})
+	d.Candidates = append(d.Candidates, kernelrank.Candidate{Name: "c", Samples: sample(3000, 3001, 3002)})
+	if f := d.Floors(); !slices.Equal(f.Bimodal, []string{"a"}) || f.BimodalControl || order(d) != kernelrank.Unresolved {
+		t.Errorf("bimodal candidate: floors %+v, order %v; want a named and unresolved", f, order(d))
+	}
+	if o, _ := d.Truth(d.Candidates[1], d.Candidates[0]); o != kernelrank.Unresolved {
+		t.Errorf("bimodal candidate second: %v, want unresolved", o)
+	}
+	if o, _ := d.Truth(d.Candidates[1], d.Candidates[2]); o != kernelrank.FirstFaster {
+		t.Errorf("pair beside a bimodal candidate: %v, want first faster", o)
+	}
+	d.Control = &kernelrank.Control{Kernel: "k", Ns: two}
+	if o, _ := d.Truth(d.Candidates[1], d.Candidates[2]); o != kernelrank.Unresolved || !d.Floors().BimodalControl {
+		t.Errorf("bimodal control: %v, want every pair unresolved", o)
+	}
+	for name, ns := range map[string][]int64{
+		"one slow sample":       {1000, 1001, 1002, 1003, 1004, 1500},
+		"five samples":          {1000, 1001, 1300, 1301, 1302},
+		"groups 0.5% apart":     {1000, 1000, 1000, 1005, 1005, 1005},
+		"wide groups":           {1000, 1050, 1100, 1300, 1350, 1400},
+		"evenly spread samples": {1000, 1100, 1200, 1300, 1400, 1500},
+	} {
+		if f := pair(ns, ns).Floors(); len(f.Bimodal) != 0 {
+			t.Errorf("%s: called bimodal", name)
 		}
 	}
 }
