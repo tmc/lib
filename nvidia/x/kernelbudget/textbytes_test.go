@@ -275,3 +275,38 @@ func TestCheckStages(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckUnitNoTextBytes checks that a census row without text bytes is
+// an error, not a pass: the census in testdata has them for every row, so
+// only this test exercises the check.
+func TestCheckUnitNoTextBytes(t *testing.T) {
+	h, recs, err := readCensus(*censusPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name, arch = "cudamega/llama-decode", sm121a
+	i := slices.IndexFunc(units(), func(u unit) bool { return u.name == name })
+	if i < 0 {
+		t.Fatalf("no unit %s", name)
+	}
+	r := recs[name+"@"+arch]
+	if r == nil || len(r.Text) == 0 {
+		t.Fatalf("census has no text bytes for %s@%s to remove", name, arch)
+	}
+	stripped := *r
+	stripped.Text = nil
+	for _, tt := range []struct {
+		name string
+		r    *record
+		want bool
+	}{
+		{"with text bytes", r, false},
+		{"without text bytes", &stripped, true},
+	} {
+		errs := check(t, h, tt.r, units()[i], arch)
+		got := slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "census records no text bytes") })
+		if got != tt.want {
+			t.Errorf("%s: no-text-bytes error = %v, want %v; errors %q", tt.name, got, tt.want, errs)
+		}
+	}
+}
