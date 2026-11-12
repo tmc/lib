@@ -65,7 +65,8 @@
 // A code generator planning for hardware nobody here has attached still
 // needs SM counts and shared-memory limits, so the package also holds a
 // datasheet: one [Profile] per product (H200, B200, GB300, GB10, ...), in
-// which every value is [Unverified] and cites its source. [LookupProfile]
+// which every value is [Unverified] and cites its source, or is [Unknown]
+// where no source states it, as for Rubin's SM count. [LookupProfile]
 // replaces a product's datasheet values with probed ones wherever this
 // table holds a probe of that product, and answers feature questions from
 // the probed targets. The datasheet is the one hand-entered table here; a

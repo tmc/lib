@@ -65,7 +65,7 @@ func TestNewCampaignValidation(t *testing.T) {
 			cfg: cudaautotune.CampaignConfig{
 				EntryName:  "open_flapping_megakernel",
 				BasePTX:    testMegakernelPTX,
-				TargetArch: "sm_107a",
+				TargetArch: "sm_130a",
 				Candidates: validCand,
 			},
 			wantErr: true,

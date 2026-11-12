@@ -23,6 +23,9 @@ package cudadevicetable
 //	[a100]    NVIDIA A100 Tensor Core GPU datasheet, 40GB and 80GB, SXM
 //	          and PCIe: www.nvidia.com/en-us/data-center/a100/
 //	[product] the NVIDIA product page or datasheet for the named product
+//	[cudah]   CUDA 13.5 include/cuda.h: CU_TARGET_COMPUTE_107 is "Compute
+//	          device class 10.7", and its notes on cuMemMap name
+//	          "Rubin+ (SM_107+) GPUs"
 //
 // A note that says "uncertain" marks a figure the sources above do not
 // state directly.
@@ -76,7 +79,19 @@ var (
 	ampere   = preHopper("8.6", 99, 100, 1536, 16)
 	orin     = preHopper("8.7", 163, 164, 1536, 16)
 	ada      = preHopper("8.9", 99, 100, 1536, 24)
-	thor     = Profile{
+	// rubin is compute capability 10.7. [cc]'s 13.x guide gives its limits
+	// in the Device and SM Information and Memory Information tables.
+	rubin = Profile{
+		SharedPerBlock:      sheet(48<<10, "[cc] Memory Information note: above 48 KB a block needs dynamic shared memory and an opt-in"),
+		SharedPerBlockOptin: sheet(327<<10, "[cc] Memory Information: 327 KB per thread block at 10.7; the Shared Memory Capacity note says the 328 KB carveout also needs cudaSharedMemoryModeAllowOversizedSharedMemory, and no source states the limit without it"),
+		SharedPerSM:         sheet(328<<10, "[cc] Memory Information: 328 KB per SM at 10.7"),
+		ThreadsPerSM:        sheet(1024, "[cc] Device and SM Information: 1024 resident threads (32 warps) per SM at 10.7"),
+		BlocksPerSM:         sheet(16, "[cc] Device and SM Information: 16 resident blocks per SM at 10.7"),
+		TMEMPerSM:           unknown("[ptx] states the Tensor Memory shape (512 columns × 128 lanes × 32 bits) for sm_100a and sm_100f only; ptxas accepts tcgen05 for sm_107a, but no source states its size"),
+		ClusterSize:         sheet(8, "[cluster] the portable maximum"),
+		ClusterSizeOptin:    unknown("no source states a non-portable cluster size at 10.7"),
+	}
+	thor = Profile{
 		SharedPerBlock:      sheet(48<<10, "[cc] Table 31 note 3: above 48 KB a block needs dynamic shared memory and an opt-in"),
 		SharedPerBlockOptin: sheet(227<<10, "[cc] Table 31: 227 KB per thread block at 11.0"),
 		SharedPerSM:         sheet(228<<10, "[cc] Table 31: 228 KB per SM at 11.0"),
@@ -154,6 +169,12 @@ var datasheet = []Profile{
 		p.MemoryGBps = sheet(8000, "[ultra] 8 TB/s HBM3e per GPU")
 		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s)")
 		p.NVLinkGen = sheet(5, "[ultra] NVLink 5")
+	}),
+	product("sm_107a", "Rubin", rubin, func(p *Profile) {
+		p.SMs = unknown("[cudah] names the class Rubin; no source states an SM count for a Rubin product")
+		p.MemoryGBps = unknown("no source states a Rubin product's memory bandwidth")
+		p.NVLinkGBps = unknown("no source states a Rubin product's NVLink bandwidth")
+		p.NVLinkGen = unknown("no source states a Rubin product's NVLink generation")
 	}),
 	product("sm_120a", "RTX PRO 6000", blackwellEdge, func(p *Profile) {
 		p.SMs = sheet(188, "[product] RTX PRO 6000 Blackwell: 24064 CUDA cores, 128 per SM")

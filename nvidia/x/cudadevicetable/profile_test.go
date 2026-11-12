@@ -307,3 +307,72 @@ func TestNVLinkGeneration(t *testing.T) {
 		t.Errorf("sm_90a NVLinkGen = %+v, want unknown", p.NVLinkGen)
 	}
 }
+
+// TestRubinProfile checks the sm_107a profile: the compute capability 10.7
+// limits the programming guide states, and unknown values, not guesses or
+// another product's, where no source states them.
+func TestRubinProfile(t *testing.T) {
+	p, err := LookupProfile(TargetName(10, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Target != "sm_107a" || p.Product != "Rubin" {
+		t.Fatalf("LookupProfile(%q) = %s/%s, want sm_107a/Rubin", TargetName(10, 7), p.Target, p.Product)
+	}
+	known := []struct {
+		name string
+		v    Value
+		want int64
+	}{
+		{"SharedPerBlock", p.SharedPerBlock, 48 << 10},
+		{"SharedPerBlockOptin", p.SharedPerBlockOptin, 327 << 10},
+		{"SharedPerSM", p.SharedPerSM, 328 << 10},
+		{"ThreadsPerSM", p.ThreadsPerSM, 1024},
+		{"BlocksPerSM", p.BlocksPerSM, 16},
+		{"ClusterSize", p.ClusterSize, 8},
+	}
+	for _, k := range known {
+		if !k.v.Known() || k.v.Source != Unverified || k.v.Value != k.want {
+			t.Errorf("%s = %+v, want unverified %d", k.name, k.v, k.want)
+		}
+	}
+	unknownValues := map[string]Value{
+		"SMs":              p.SMs,
+		"MemoryGBps":       p.MemoryGBps,
+		"NVLinkGBps":       p.NVLinkGBps,
+		"NVLinkGen":        p.NVLinkGen,
+		"TMEMPerSM":        p.TMEMPerSM,
+		"ClusterSizeOptin": p.ClusterSizeOptin,
+	}
+	for name, v := range unknownValues {
+		if v.Known() || v.Value != 0 || v.Note == "" {
+			t.Errorf("%s = %+v, want unknown with a note", name, v)
+		}
+	}
+	if ok, err := p.Supports("tcgen05"); err != nil || !ok {
+		t.Errorf("Supports(tcgen05) = %v, %v; want true from the sm_107a probe", ok, err)
+	}
+}
+
+func TestValidateUnknown(t *testing.T) {
+	tests := []struct {
+		name string
+		v    Value
+		ok   bool
+	}{
+		{"unknown with note", Value{Source: Unknown, Note: "no source"}, true},
+		{"unknown without note", Value{Source: Unknown}, false},
+		{"unknown with a value", Value{Value: 132, Source: Unknown, Note: "no source"}, false},
+		{"unknown with instrument", Value{Source: Unknown, Note: "no source", Instrument: "DevAttrMultiprocessorCount"}, false},
+	}
+	for _, tt := range tests {
+		p, err := LookupProfile("sm_107a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SMs = tt.v
+		if err := p.Validate(); (err == nil) != tt.ok {
+			t.Errorf("%s: Validate() = %v, want ok %v", tt.name, err, tt.ok)
+		}
+	}
+}

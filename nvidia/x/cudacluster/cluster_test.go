@@ -635,7 +635,8 @@ func TestFixtureLimitsFromTable(t *testing.T) {
 		{target: "sm_121a", static: 48 << 10, dynamic: 99 << 10},
 		{target: "sm_90a", static: 48 << 10, dynamic: 227 << 10},
 		{target: "sm_100a", static: 48 << 10, dynamic: 227 << 10},
-		{target: "sm_107a", wantErr: true},
+		{target: "sm_107a", static: 48 << 10, dynamic: 327 << 10},
+		{target: "sm_130a", wantErr: true},
 		{target: "sm_90", wantErr: true},
 	}
 	for _, tt := range tests {

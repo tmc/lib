@@ -14,9 +14,10 @@ import (
 // Every number is a [Value] and keeps its provenance. A profile for a
 // probed device carries the probed values (see [LookupProfile]); every
 // other value is a datasheet figure, [Unverified], whose Note cites where
-// it came from. A generator that must not act on a datasheet figure can
-// check Source, and one that plans offline for hardware it cannot attach
-// can still plan.
+// it came from, or [Unknown] where no source states it. Check
+// [Value.Known] before using a value of a profile no device has probed. A
+// generator that must not act on a datasheet figure can check Source, and
+// one that plans offline for hardware it cannot attach can still plan.
 type Profile struct {
 	Target  string // PTX target the generator emits for, such as "sm_103a"
 	Product string // product the per-product values describe, such as "GB300"

@@ -51,13 +51,18 @@ func TestArchitectureLimits(t *testing.T) {
 
 // TestHandTableAgreesWithProfiles checks the per-SM limits here against the
 // datasheet profiles in cudadevicetable wherever both describe a target, so
-// the two tables cannot drift apart.
+// the two tables cannot drift apart. Every profile target must be here
+// except Rubin's, which this package refuses until its geometry is
+// measured (see TestUnmeasuredRubinIsNotGivenOccupancyGeometry).
 func TestHandTableAgreesWithProfiles(t *testing.T) {
 	compared := 0
 	for _, name := range cudadevicetable.ProfileNames() {
 		p, err := cudadevicetable.LookupProfile(name)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if p.Target == "sm_107a" {
+			continue
 		}
 		d, err := LookupDevice(p.Target)
 		if err != nil {
