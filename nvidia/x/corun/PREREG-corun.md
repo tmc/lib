@@ -368,3 +368,24 @@ again. Slow together steps again read fewer L2 sectors per sample
 traffic. M6 leans toward the tile's tensor work, not its residency,
 since sleep is resident and stays small, but three runs per arm do not
 decide it.
+
+## Where the partitions ran, 2026-11-12
+
+Runs r1 to r11 loaded the system libcuda (580.173.02, driver 13000).
+Under it cudagreen.Open with default flags splits GB10's 48 SMs into 4
+groups of 8 and leaves 16 SMs out. Group k holds SMs 2k, 2k+1, 2k+8,
+2k+9, 2k+16, 2k+17, 2k+24 and 2k+25. TestNativePartitionVerify confirmed
+group 3 as SMs 6 7 14 15 22 23 30 31. Decode (24 SMs, groups 0 to 2) and
+the tile (group 3) therefore ran in different instruction-cache classes
+(class = (smid>>1)&3, 12 SMs each; cudagreen testdata/icache.json), and
+SMs 32 to 47 ran nothing. This placement was an accident of the driver,
+not a choice: the channel list above omitted the instruction cache.
+
+The decode megakernel (Llama1BDecodeMegakernel, bf16) is 328,960 bytes
+of code; its layer body alone is about 204 KB, over the ~128 KB
+per-class knee. The compute tile is 2,560 bytes and the sleep (traffic)
+tile 8,960 bytes. The tile with more code has the smaller tail, so code
+capacity does not explain the compute arms' tail here. Under driver
+13050 (the cuda-13.5 compat libcuda) Open hands out contiguous runs of
+2-SM groups, which span every class, so these results do not carry over
+to that driver without a rerun.
