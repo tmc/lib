@@ -49,3 +49,13 @@ func ServedTokenSteps(p *PartitionedProgram, initWeights []float32, dataTokens, 
 
 // RequireNative is requireNative, the package's native-test gate.
 var RequireNative = requireNative
+
+// BlockTimeKernels returns the kernel digest of every recorded block
+// time, in order, with repeats.
+func BlockTimeKernels() []string {
+	ks := make([]string, len(blockTimes))
+	for i, b := range blockTimes {
+		ks[i] = b.Kernel
+	}
+	return ks
+}

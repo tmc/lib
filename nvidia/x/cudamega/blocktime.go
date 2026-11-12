@@ -69,9 +69,12 @@ var blockTimes = []BlockTime{
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 32768}, 394546 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 25600}, 308205 * time.Nanosecond},
 	{BlockKey{Kernel: gb10Tile, Arch: "sm_121", SMs: 48, Iters: 51200}, 615969 * time.Nanosecond},
-	// GB10, 2026-11-11, traffic sweep: the sleep tile only. The l2 tile
-	// failed its own control, and the dram tiles are held unreviewed.
-	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Traffic: TrafficSleep, SleepNs: 12000}, 12805 * time.Nanosecond},
+	// GB10, 2026-11-11, the sleep traffic tile only: the l2 tile failed
+	// its own control, and the dram tiles are held unreviewed. Five runs
+	// back to back read 12798 to 12806 ns; nvidia-smi read the SM clock at
+	// 208 MHz (idle) and 55 C before them, 2411 MHz and 56 C after. A
+	// sleep block is timed by %globaltimer, so the clock barely moves it.
+	{BlockKey{Kernel: gb10TrafficTile, Arch: "sm_121", SMs: 48, Traffic: TrafficSleep, SleepNs: 12000}, 12800 * time.Nanosecond},
 }
 
 // gb10Tile is the digest of the tile source the GB10 sweep of 2026-11-11
@@ -79,8 +82,8 @@ var blockTimes = []BlockTime{
 const gb10Tile = "05bc7728ba2541a2"
 
 // gb10TrafficTile is the digest of the traffic tile source the GB10
-// traffic sweep of 2026-11-11 measured.
-const gb10TrafficTile = "9115d73d9d77f6da"
+// sleep runs of 2026-11-11 measured.
+const gb10TrafficTile = "1ae8e2ab77abb85b"
 
 // ErrUnmeasured reports a background block that no device run measured.
 var ErrUnmeasured = errors.New("cudamega: background block time not measured")

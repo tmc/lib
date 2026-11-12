@@ -2,9 +2,12 @@ package cudamega_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,13 +15,66 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 )
 
-// TestBackgroundBlockTimesMeasured fails when the tile's source changes
-// without a new device measurement: OpenGreenTile refuses a tile whose
-// block time is not recorded for this source.
+// shippedTiles are the background tile sources the package launches, each
+// with the digest that keys its block times and the native test that
+// records them.
+var shippedTiles = []struct {
+	name   string
+	source func() string
+	digest func() string
+	rerun  string
+}{
+	{"background", cudamega.BackgroundKernelSource, cudamega.BackgroundKernelDigest, "TestNativeBackgroundBlockTime"},
+	{"traffic", cudamega.BackgroundTrafficKernelSource, cudamega.BackgroundTrafficKernelDigest, "TestNativeBackgroundTrafficBlockTime"},
+}
+
+// sourceDigest is the digest a tile source keys its block times by,
+// computed here rather than by the package.
+func sourceDigest(src string) string {
+	sum := sha256.Sum256([]byte(src))
+	return hex.EncodeToString(sum[:8])
+}
+
+// measured reports whether some block time is recorded for digest.
+func measured(digest string) bool {
+	return len(cudamega.BlockTimes(digest)) > 0
+}
+
+// TestBackgroundBlockTimesMeasured fails when a tile's source changes
+// without a new device measurement, which would make every lookup for
+// that tile return ErrUnmeasured, and when a recorded row is keyed to a
+// source no tile ships, which no lookup can reach.
 func TestBackgroundBlockTimesMeasured(t *testing.T) {
-	d := cudamega.BackgroundKernelDigest()
-	if len(cudamega.BlockTimes(d)) == 0 {
-		t.Errorf("no measured block times for background tile source %s: rerun TestNativeBackgroundBlockTime on each device and record them in blocktime.go", d)
+	shipped := make(map[string]bool)
+	for _, tile := range shippedTiles {
+		d := sourceDigest(tile.source())
+		if got := tile.digest(); got != d {
+			t.Errorf("%s tile: package digest %s, want %s", tile.name, got, d)
+		}
+		shipped[d] = true
+		if !measured(d) {
+			t.Errorf("%s tile: no measured block times for source %s: rerun %s on each device and record them in blocktime.go", tile.name, d, tile.rerun)
+		}
+	}
+	for _, k := range cudamega.BlockTimeKernels() {
+		if !shipped[k] {
+			t.Errorf("block time recorded for tile source %s, which no tile ships", k)
+			shipped[k] = true // report each once
+		}
+	}
+}
+
+// TestBackgroundBlockTimesMeasuredMutants checks that an edit to either
+// tile source, with no new measurement, leaves it unmeasured.
+func TestBackgroundBlockTimesMeasuredMutants(t *testing.T) {
+	for _, tile := range shippedTiles {
+		src := tile.source()
+		if d := sourceDigest(src + "\n"); measured(d) {
+			t.Errorf("%s tile with a newline appended: digest %s has recorded block times", tile.name, d)
+		}
+		if d := sourceDigest(strings.Replace(src, "__device__", "__device__ ", 1)); measured(d) {
+			t.Errorf("%s tile with one space added: digest %s has recorded block times", tile.name, d)
+		}
 	}
 }
 
