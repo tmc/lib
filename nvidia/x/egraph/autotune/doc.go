@@ -27,6 +27,12 @@
 // and [TuneCache] persists outcomes keyed by [HardwareTwin.Fingerprint] so
 // [Daemon.Warm] can skip exploration.
 //
+// [Daemon.Decision] returns what the daemon measured as a kernelrank
+// decision, so the live loop's samples can calibrate and score the cost
+// models of package kernelrank. The caller supplies the device, boundary
+// and each candidate's launches and work, which the daemon does not
+// record; the decision lists what the loop did not measure as waived.
+//
 // [NVRTCBuilder] compiles candidates with NVRTC to a cubin and counts STL
 // and LDL instructions in its SASS with nvdisasm ([CountSpills]); spilling
 // candidates are rejected before they run. [CUPTICollector] loads the cubin,

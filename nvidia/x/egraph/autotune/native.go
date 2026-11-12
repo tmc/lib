@@ -222,7 +222,7 @@ func (col *CUPTICollector) SampleKernel(ctx context.Context, v Variant, iters in
 		if err := col.Run(fn, v.Candidate); err != nil {
 			return err
 		}
-		if obs.MedianUS, err = col.time(fn, v.Candidate, iters); err != nil {
+		if obs.MedianUS, obs.SamplesUS, err = col.time(fn, v.Candidate, iters); err != nil {
 			return err
 		}
 		hist, _, err = col.samplePCs(ctx, fn, v, iters)
@@ -258,7 +258,7 @@ func (col *CUPTICollector) SampleKernelAttributed(ctx context.Context, v Variant
 		if err := col.Run(fn, v.Candidate); err != nil {
 			return err
 		}
-		if obs.MedianUS, err = col.time(fn, v.Candidate, iters); err != nil {
+		if obs.MedianUS, obs.SamplesUS, err = col.time(fn, v.Candidate, iters); err != nil {
 			return err
 		}
 		hist, pcs, err = col.samplePCs(ctx, fn, v, iters)
@@ -274,39 +274,40 @@ func (col *CUPTICollector) SampleKernelAttributed(ctx context.Context, v Variant
 	return obs, hist, regions, nil
 }
 
-func (col *CUPTICollector) time(fn driver.Function, c ScheduleCandidate, iters int) (us float64, err error) {
+func (col *CUPTICollector) time(fn driver.Function, c ScheduleCandidate, iters int) (us float64, each []float64, err error) {
 	start, err := driver.NewEvent(driver.EventDefault)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { err = errors.Join(err, start.Close()) }()
 	end, err := driver.NewEvent(driver.EventDefault)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { err = errors.Join(err, end.Close()) }()
 	ts := make([]float64, 0, iters)
 	for range max(iters, 1) {
 		if err := start.Record(0); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		if err := col.Run(fn, c); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		if err := end.Record(0); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		if err := end.Synchronize(); err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		ms, err := start.ElapsedTime(end)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		ts = append(ts, float64(ms)*1000)
 	}
+	each = slices.Clone(ts)
 	slices.Sort(ts)
-	return ts[len(ts)/2], nil
+	return ts[len(ts)/2], each, nil
 }
 
 // samplePCs runs iters launches under PC sampling and returns both the summed

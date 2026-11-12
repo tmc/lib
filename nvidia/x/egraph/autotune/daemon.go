@@ -56,8 +56,14 @@ type Variant struct {
 
 // ProfileObservation is one sampled run of a variant.
 type ProfileObservation struct {
-	MedianUS float64      // positive finite median; must be representable as nonzero uint64 nanoseconds
-	Metrics  RangeMetrics // register count and local-memory spill bytes
+	MedianUS float64 // positive finite median; must be representable as nonzero uint64 nanoseconds
+
+	// SamplesUS holds the launch times the median was taken over, in
+	// the order they ran, when the collector keeps them. A collector
+	// that reports only a median leaves it nil.
+	SamplesUS []float64
+
+	Metrics RangeMetrics // register count and local-memory spill bytes
 }
 
 // A Builder emits and compiles a variant for a schedule candidate.
@@ -154,9 +160,14 @@ type StepResult struct {
 
 type measurement struct {
 	variant Variant
-	obs     ProfileObservation
+	obs     ProfileObservation // of the latest trial
 	stalls  StallHistogram
 	err     error
+
+	// samples holds every launch time reported for the candidate, over
+	// all its trials, in microseconds; a trial that reports only a
+	// median contributes the median.
+	samples []float64
 }
 
 // A Daemon runs the closed loop: rank candidates by stall-directed
@@ -503,6 +514,9 @@ func (d *Daemon) trialWith(ctx context.Context, col LiveCollector, c ScheduleCan
 	}
 	t.Observation, t.Stalls = obs, h
 	m := &measurement{variant: v, obs: obs, stalls: h}
+	if prev := d.measured[c.Name]; prev != nil && prev.err == nil {
+		m.samples = prev.samples
+	}
 	ns := obs.MedianUS * 1000
 	validTiming := finite(obs.MedianUS) && ns >= 1 && ns < math.Ldexp(1, 64)
 	if obs.Metrics.LocalSpillLoadBytes > 0 || obs.Metrics.LocalSpillStoreBytes > 0 {
@@ -510,6 +524,13 @@ func (d *Daemon) trialWith(ctx context.Context, col LiveCollector, c ScheduleCan
 			obs.Metrics.LocalSpillStoreBytes, obs.Metrics.LocalSpillLoadBytes, ErrSpillDisqualified)
 	} else if !validTiming {
 		m.err = fmt.Errorf("%s: bad median %v us", c.Name, obs.MedianUS)
+	}
+	if m.err != nil {
+		m.samples = nil
+	} else if len(obs.SamplesUS) > 0 {
+		m.samples = append(slices.Clip(m.samples), obs.SamplesUS...)
+	} else {
+		m.samples = append(slices.Clip(m.samples), obs.MedianUS)
 	}
 	t.Err = m.err
 	d.measured[c.Name] = m
