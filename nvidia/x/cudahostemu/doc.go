@@ -98,6 +98,8 @@
 //	construct                                      status        tested by
 //	thread = host thread, blocks in sequence       modeled       TestWarpCollectives, TestBlockOrder
 //	blocks of a grid at once (Schedule.Concurrent) modeled       TestConcurrentGridBarrier, TestDynamicSharedPerBlock
+//	warp lanes as fibers (Schedule.Fibers)         modeled       TestFiberMatchesThreads, TestFiberEngine
+//	atomic spin on a lane of one warp, fibers      rejected      TestFiberAtomicSpin
 //	thread-block clusters                          modeled       TestCluster
 //	__syncthreads                                  modeled       TestDynamicSharedTwoSizes, TestPartialWarpsAndEarlyExit
 //	named barriers (bar.sync id, count)            modeled       TestNamedBarriers
@@ -158,6 +160,17 @@
 // atomics (not atomicOr or atomicAnd). [CheckHazards] reports a read of a
 // shared-memory byte that a thread of another warp wrote in the same
 // barrier interval, for shared arrays it can instrument.
+//
+// Under [Schedule.Fibers] on arm64 the lanes of a warp are fibers on one
+// host thread and switch only at warp and block synchronization, spin
+// waits (eg_emu_spin_until), mbarrier waits and __nanosleep; __syncthreads
+// is still a barrier for the whole block. Two lanes of one warp then never
+// interleave between those points, so a data race within a warp always
+// resolves the same way and is hidden; races between warps and between
+// blocks remain host-thread races. Atomics do not switch fibers: a lane
+// that spins on atomics alone, waiting for a lane of its own warp, fails
+// after EG_EMU_WAIT_TIMEOUT_MS (put __nanosleep in the loop, or use a
+// barrier or eg_emu_spin_until).
 //
 // Warps. The collectives exchange values through a per-warp buffer between
 // two barrier phases and honor the mask, including disjoint sub-warp masks.

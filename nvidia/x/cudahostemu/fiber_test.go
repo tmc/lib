@@ -2,12 +2,15 @@ package cudahostemu
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // fibers returns s on the fiber engine.
@@ -149,5 +152,69 @@ __global__ void k(unsigned* out) {
 	p.Schedule = Schedule{Fibers: true}
 	if got := u32s(run(t, p)["out"]); slices.ContainsFunc(got, func(v uint32) bool { return v != want }) {
 		t.Errorf("fiber engine: %v, want all %d", got, want)
+	}
+}
+
+// TestFiberAtomicSpin checks how the fiber engine treats a lane that spins
+// on atomics waiting for a lane of its own warp: with __nanosleep in the
+// loop the lanes switch and the wait ends, and without it the run fails,
+// naming the cause, after EG_EMU_WAIT_TIMEOUT_MS. The default engine runs
+// both.
+func TestFiberAtomicSpin(t *testing.T) {
+	t.Parallel()
+	const src = `
+__global__ void k(unsigned* flag, unsigned* ok) {
+    if (threadIdx.x == 0) {
+        while (atomicAdd(flag, 0u) == 0u) {
+#if NAP
+            __nanosleep(100);
+#endif
+        }
+        ok[0] = 1u;
+    }
+    if (threadIdx.x == 1) atomicExch(flag, 1u);
+}`
+	// CUDAHOSTEMU_FLAGS may select the fiber engine for every program.
+	allFibers := strings.Contains(os.Getenv("CUDAHOSTEMU_FLAGS"), "EG_EMU_FIBERS")
+	for _, tt := range []struct {
+		name   string
+		nap    bool
+		fibers bool
+	}{
+		{"nanosleep/default", true, false},
+		{"nanosleep/fibers", true, true},
+		{"atomics only/default", false, false},
+		{"atomics only/fibers", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			want := "" // error substring, or "" for success
+			if !tt.nap && (tt.fibers || allFibers) {
+				want = "with no fiber switch"
+			}
+			flags := []string{"-DNAP=0"}
+			if tt.nap {
+				flags[0] = "-DNAP=1"
+			}
+			ctx := testdeadline.Context(t)
+			out, err := Run(ctx, t.TempDir(), Program{Source: src, Flags: flags,
+				Launch:   `setenv("EG_EMU_WAIT_TIMEOUT_MS", "2000", 1); eg_emu_launch(dim3(1), dim3(32), 0, k, flag, ok)`,
+				Buffers:  []Buffer{{"flag", "unsigned", zeros(4)}, {"ok", "unsigned", zeros(4)}},
+				Schedule: Schedule{Fibers: tt.fibers}})
+			if errors.Is(err, ErrNoCompiler) {
+				t.Skip(err)
+			}
+			if want != "" {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("err = %v, want %q", testdeadline.Err(ctx, err), want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(testdeadline.Err(ctx, err))
+			}
+			if got := u32s(out["ok"])[0]; got != 1 {
+				t.Errorf("ok = %d, want 1", got)
+			}
+		})
 	}
 }

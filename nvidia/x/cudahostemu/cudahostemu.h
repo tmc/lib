@@ -204,6 +204,10 @@ struct eg_emu_warp {
 
     bool fiber_mode = false;
     int cur_fiber = -1;
+    // Schedule points the current lane has passed since the warp last
+    // switched fibers, and when it passed the 65536th (eg_emu_fiber_spin_check).
+    uint64_t unswitched = 0;
+    std::chrono::steady_clock::time_point unswitched_t0;
     int local_stalled = 0;
     // Lanes that have arrived at __syncthreads but are not yet in the
     // block's count, which the warp's last runnable lane adds them to.
@@ -244,6 +248,7 @@ struct eg_emu_warp {
         }
         eg_emu_swap_lane_tls(prev, next);
         cur_fiber = next;
+        unswitched = 0;
         if (next >= 0) {
             eg_emu_lane = next;
             threadIdx = lane_tidx[next];
@@ -654,7 +659,12 @@ inline uint64_t eg_emu_mix(uint64_t& s) {
 inline thread_local uint64_t eg_emu_sched_state;
 
 // eg_emu_sched_point is a schedule point (EG_EMU_SCHED_POINTS).
+inline void eg_emu_fiber_spin_check();
+
 inline void eg_emu_sched_point() {
+#if EG_EMU_FIBERS
+    eg_emu_fiber_spin_check();
+#endif
 #if EG_EMU_SCHED_POINTS
     const uint64_t r = eg_emu_mix(eg_emu_sched_state);
     if ((r & 3) == 0) {
@@ -734,6 +744,32 @@ inline std::chrono::milliseconds eg_emu_wait_timeout() {
         return std::chrono::milliseconds(ms > 0 ? ms : 120000);
     }();
     return d;
+}
+
+// eg_emu_fiber_spin_check fails a lane of the fiber engine that has run
+// through schedule points (atomics, mostly) for eg_emu_wait_timeout without
+// its warp switching fibers while another of its lanes could run. Atomics
+// do not switch fibers, so a lane that spins on atomics alone, waiting for
+// a lane of its own warp, would otherwise never return.
+inline void eg_emu_fiber_spin_check() {
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (!w || !w->fiber_mode || (++w->unswitched & 0xffff) != 0) return;
+    const auto t = std::chrono::steady_clock::now();
+    if (w->unswitched == 0x10000) {
+        w->unswitched_t0 = t;
+        return;
+    }
+    if (t - w->unswitched_t0 > eg_emu_wait_timeout() && (w->runnable_mask & ~(1u << eg_emu_lane)) != 0) {
+        std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread (%u,%u,%u) passed %llu schedule points over %lld ms "
+                     "with no fiber switch while other lanes of its warp could run: under EG_EMU_FIBERS a warp's lanes "
+                     "switch only at synchronization, spin waits (eg_emu_spin_until), mbarrier waits and __nanosleep, "
+                     "not at atomics\n",
+                     blockIdx.x, blockIdx.y, blockIdx.z, threadIdx.x, threadIdx.y, threadIdx.z,
+                     (unsigned long long)w->unswitched,
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t - w->unswitched_t0).count());
+        std::fflush(stderr);
+        std::_Exit(3);
+    }
 }
 
 // eg_emu_stuck reports whether no thread of the current cluster (the
@@ -1214,7 +1250,12 @@ template <typename T> T atomicAnd(T* p, T v) {
     std::lock_guard<std::mutex> lock(eg_emu_atomic_mu);
     return std::atomic_ref<T>(*p).fetch_and(v, std::memory_order_acq_rel);
 }
-inline void __nanosleep(unsigned) { std::this_thread::yield(); }
+// __nanosleep yields the host thread, and on the fiber engine first lets
+// the other runnable lanes of the warp run, as a spin-wait hint.
+inline void __nanosleep(unsigned) {
+    if (eg_emu_cur_warp) eg_emu_cur_warp->yield_runnable();
+    std::this_thread::yield();
+}
 
 // --- epoch-tagged ready counters -------------------------------------------
 
