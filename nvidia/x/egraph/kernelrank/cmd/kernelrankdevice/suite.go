@@ -42,6 +42,20 @@ type arm struct {
 	work kernelrank.Work
 }
 
+// launchWork returns the work of k of a's count launches. The launches
+// of an arm do equal shares of its work over disjoint slices, so the
+// shares of all of them sum to the arm's work.
+func (a arm) launchWork(k int) kernelrank.Work {
+	w, n := a.work, int64(a.count)
+	w.ReadBytes = w.ReadBytes / n * int64(k)
+	w.WriteBytes = w.WriteBytes / n * int64(k)
+	w.WorkingSetBytes = w.WorkingSetBytes / n * int64(k)
+	w.TensorFLOPs = w.TensorFLOPs / float64(n) * float64(k)
+	w.ScalarFLOPs = w.ScalarFLOPs / float64(n) * float64(k)
+	w.Derivation = fmt.Sprintf("%s; %d of the sample's %d launches, each over an equal slice of the elements", w.Derivation, k, a.count)
+	return w
+}
+
 // An experiment is a set of arms that compute the same thing. It becomes
 // one decision timed by its kernels' own spans, summed over a sample's
 // launches, and, with span set, a second timed from the first launch's

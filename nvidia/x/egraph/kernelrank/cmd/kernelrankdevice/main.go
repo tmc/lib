@@ -24,7 +24,10 @@
 // kernel_span boundary, each launch's own span summed, and at the
 // device_span boundary, from the first launch's entry to the last one's
 // exit, which includes the gaps between launches and so is not a kernel
-// span.
+// span. A candidate of several launches records the work of each launch
+// record beside its own. The suite has no launch triggered from inside
+// another and states no cache policy for any load, so no launch records
+// a trigger or a cache policy.
 //
 // Times are differences of %globaltimer read inside the kernels: the
 // latest block exit minus the earliest block entry. No host clock enters

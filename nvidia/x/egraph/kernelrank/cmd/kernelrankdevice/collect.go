@@ -548,8 +548,12 @@ func (r record) decision(e experiment, kind string, times [][]timing) (kernelran
 			// names. The first follows a host wait that lies outside
 			// every span the sample records, so its record does not
 			// say how it follows.
+			// Each record states its own share of the work, so the
+			// candidate can be priced launch by launch.
 			rest := first
 			rest.Count, rest.Follows = a.count-1, kernelrank.StreamQueued
+			one, others := a.launchWork(1), a.launchWork(a.count-1)
+			c.Launches[0].Work, rest.Work = &one, &others
 			c.Launches = append(c.Launches, rest)
 		}
 		if i%2 == 1 {

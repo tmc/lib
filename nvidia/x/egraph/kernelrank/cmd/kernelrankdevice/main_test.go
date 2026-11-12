@@ -152,6 +152,67 @@ func fakeTimes(e experiment) [][]timing {
 // TestDecision builds every decision of the suite from invented timings
 // and checks that the records are complete, say what they lack and
 // survive the corpus reader.
+// TestLaunchWork checks that the work recorded per launch sums to the
+// candidate's for every arm of more than one launch, and one share by
+// hand.
+func TestLaunchWork(t *testing.T) {
+	r := fakeRecord(t)
+	split := 0
+	for _, e := range suite(48) {
+		d, err := r.decision(e, kernelrank.KernelSpan, fakeTimes(e))
+		if err != nil {
+			t.Fatalf("%s: %v", e.id, err)
+		}
+		for i, c := range d.Candidates {
+			a := e.arms[i]
+			var sum kernelrank.Work
+			own := 0
+			for _, l := range c.Launches {
+				if l.Work == nil {
+					continue
+				}
+				own++
+				if !strings.HasPrefix(l.Work.Derivation, c.Work.Derivation) || l.Work.Derivation == c.Work.Derivation || l.Work.Access != c.Work.Access {
+					t.Errorf("%s/%s: launch derivation %q, access %q", e.id, c.Name, l.Work.Derivation, l.Work.Access)
+				}
+				sum.ReadBytes += l.Work.ReadBytes
+				sum.WriteBytes += l.Work.WriteBytes
+				sum.WorkingSetBytes += l.Work.WorkingSetBytes
+				sum.TensorFLOPs += l.Work.TensorFLOPs
+				sum.ScalarFLOPs += l.Work.ScalarFLOPs
+			}
+			if a.count == 1 {
+				if own != 0 {
+					t.Errorf("%s/%s: one launch records its own work", e.id, c.Name)
+				}
+				continue
+			}
+			split++
+			w := c.Work
+			if own != len(c.Launches) || sum.ReadBytes != w.ReadBytes || sum.WriteBytes != w.WriteBytes || sum.WorkingSetBytes != w.WorkingSetBytes ||
+				math.Abs(sum.ScalarFLOPs-w.ScalarFLOPs) > 1e-9*w.ScalarFLOPs || sum.TensorFLOPs != w.TensorFLOPs {
+				t.Errorf("%s/%s: %d of %d launches sum to read %d write %d set %d flops %.0f; candidate has %d %d %d %.0f",
+					e.id, c.Name, own, len(c.Launches), sum.ReadBytes, sum.WriteBytes, sum.WorkingSetBytes, sum.ScalarFLOPs,
+					w.ReadBytes, w.WriteBytes, w.WorkingSetBytes, w.ScalarFLOPs)
+			}
+			if c.Name != "launches=4" {
+				continue
+			}
+			// 16 Mi elements in four launches of 4 Mi: one launch reads
+			// 8 B, writes 4 B and does 3 FLOPs per element, and touches
+			// 12 B of each; the other three do three times that.
+			one, rest := c.Launches[0].Work, c.Launches[1].Work
+			if one.ReadBytes != 33554432 || one.WriteBytes != 16777216 || one.WorkingSetBytes != 50331648 || one.ScalarFLOPs != 12582912 ||
+				rest.ReadBytes != 100663296 || rest.WriteBytes != 50331648 || rest.WorkingSetBytes != 150994944 || rest.ScalarFLOPs != 37748736 {
+				t.Errorf("%s/%s: launch work %+v and %+v", e.id, c.Name, *one, *rest)
+			}
+		}
+	}
+	if split != 4 {
+		t.Errorf("%d arms of more than one launch, want 4", split)
+	}
+}
+
 func TestDecision(t *testing.T) {
 	r := fakeRecord(t)
 	var buf bytes.Buffer
