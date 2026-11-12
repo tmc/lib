@@ -1,6 +1,7 @@
 package nvl72
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -345,8 +346,12 @@ func (k NVL72WideEPPlan) norm() (NVL72WideEPPlan, error) {
 	return k, nil
 }
 
-// MaxSlotsPerRank returns the worst-case number of dispatched token slots a
-// destination rank can receive across all R ranks (R * S * K).
+// MaxSlotsPerRank returns the worst-case number of token slots one
+// destination rank receives: R * S * K. The bound is reached when every
+// route of every rank names an expert of the same rank, which the plan
+// allows (it does not reject repeated expert IDs within a token).
+// Each rank's receive buffer must hold this many rows; see
+// [NVL72WideEPDispatch.ReferenceInto].
 func (k NVL72WideEPPlan) MaxSlotsPerRank() int {
 	return k.Ranks * k.TokensPerRank * k.TopK
 }
@@ -741,7 +746,27 @@ func (k NVL72WideEPDispatch) Source() (string, error) {
 	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + NVL72WideEPHelpers() + "\n" + src + "\n" + l, nil
 }
 
-// Reference computes the Go float64 reference for NVL72WideEPDispatch.
+// ErrRecvBufferTooSmall reports a receive buffer with fewer rows than the
+// worst case a dispatch can deliver; see [NVL72WideEPPlan.MaxSlotsPerRank].
+var ErrRecvBufferTooSmall = errors.New("receive buffer smaller than the worst case")
+
+// MaxSlotsPerRank returns the worst-case number of rows one destination
+// rank receives, R * S * K; see [NVL72WideEPPlan.MaxSlotsPerRank].
+func (k NVL72WideEPDispatch) MaxSlotsPerRank() int {
+	return k.Ranks * k.TokensPerRank * k.TopK
+}
+
+// NVL72WideEPRecv holds the receive buffers of every rank for
+// [NVL72WideEPDispatch.ReferenceInto]. Each rank owns MaxSlotsPerRank
+// consecutive rows.
+type NVL72WideEPRecv struct {
+	X       []float64 // [R, MaxSlotsPerRank, H]
+	SrcInfo []int32   // [R, MaxSlotsPerRank]
+	Weights []float32 // [R, MaxSlotsPerRank]
+}
+
+// Reference computes the Go float64 reference for NVL72WideEPDispatch into
+// newly allocated receive buffers.
 func (k NVL72WideEPDispatch) Reference(
 	x []float64,
 	topkIDs []int32,
@@ -752,21 +777,52 @@ func (k NVL72WideEPDispatch) Reference(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	rows := k.Ranks * k.MaxSlotsPerRank()
+	recv := NVL72WideEPRecv{
+		X:       make([]float64, rows*k.HiddenSize),
+		SrcInfo: make([]int32, rows),
+		Weights: make([]float32, rows),
+	}
+	if err := k.ReferenceInto(recv, x, topkIDs, topkWeights, destSlots); err != nil {
+		return nil, nil, nil, err
+	}
+	return recv.X, recv.SrcInfo, recv.Weights, nil
+}
+
+// ReferenceInto computes the Go float64 reference for NVL72WideEPDispatch
+// into the caller's receive buffers, which it clears first: unfilled rows
+// have SrcInfo -1. Every buffer must hold exactly R * MaxSlotsPerRank rows;
+// a shorter one is rejected with an error wrapping [ErrRecvBufferTooSmall]
+// before anything is written, even when the routes at hand would fit.
+func (k NVL72WideEPDispatch) ReferenceInto(
+	recv NVL72WideEPRecv,
+	x []float64,
+	topkIDs []int32,
+	topkWeights []float32,
+	destSlots []int32,
+) error {
+	k, err := k.norm()
+	if err != nil {
+		return err
+	}
 	n := k.TokensPerRank * k.TopK
-	maxSlots := k.Ranks * n
+	maxSlots := k.MaxSlotsPerRank()
+	if err := k.checkRecv(recv); err != nil {
+		return err
+	}
 	if len(x) != k.Ranks*k.TokensPerRank*k.HiddenSize {
-		return nil, nil, nil, fmt.Errorf("nvl72 wide ep dispatch %s reference: x len %d != %d", k.Name, len(x), k.Ranks*k.TokensPerRank*k.HiddenSize)
+		return fmt.Errorf("nvl72 wide ep dispatch %s reference: x len %d != %d", k.Name, len(x), k.Ranks*k.TokensPerRank*k.HiddenSize)
 	}
 	if len(topkIDs) != k.Ranks*n || len(topkWeights) != k.Ranks*n || len(destSlots) != k.Ranks*n {
-		return nil, nil, nil, fmt.Errorf("nvl72 wide ep dispatch %s reference: route slice length mismatch", k.Name)
+		return fmt.Errorf("nvl72 wide ep dispatch %s reference: route slice length mismatch", k.Name)
 	}
 	epn := k.TotalExperts / k.Ranks
-	symRecvX = make([]float64, k.Ranks*maxSlots*k.HiddenSize)
-	srcInfo = make([]int32, k.Ranks*maxSlots)
+	symRecvX, srcInfo, recvWeights := recv.X, recv.SrcInfo, recv.Weights
+	clear(symRecvX)
+	clear(recvWeights)
 	for i := range srcInfo {
 		srcInfo[i] = -1
 	}
-	recvWeights = make([]float32, k.Ranks*maxSlots)
 
 	for r := 0; r < k.Ranks; r++ {
 		for s := 0; s < k.TokensPerRank; s++ {
@@ -789,7 +845,29 @@ func (k NVL72WideEPDispatch) Reference(
 			}
 		}
 	}
-	return symRecvX, srcInfo, recvWeights, nil
+	return nil
+}
+
+// checkRecv reports whether recv holds exactly the worst-case rows.
+func (k NVL72WideEPDispatch) checkRecv(recv NVL72WideEPRecv) error {
+	want := k.Ranks * k.MaxSlotsPerRank()
+	for _, b := range []struct {
+		name      string
+		len, cols int
+	}{
+		{"x", len(recv.X), k.HiddenSize},
+		{"src_info", len(recv.SrcInfo), 1},
+		{"weights", len(recv.Weights), 1},
+	} {
+		switch {
+		case b.len < want*b.cols:
+			return fmt.Errorf("nvl72 wide ep dispatch %s: recv %s holds %d rows, need %d (%d ranks x %d worst-case slots): %w",
+				k.Name, b.name, b.len/b.cols, want, k.Ranks, k.MaxSlotsPerRank(), ErrRecvBufferTooSmall)
+		case b.len != want*b.cols:
+			return fmt.Errorf("nvl72 wide ep dispatch %s: recv %s len %d, want exactly %d", k.Name, b.name, b.len, want*b.cols)
+		}
+	}
+	return nil
 }
 
 // NVL72WideEPExpertScale applies per-expert transformation on each rank's
