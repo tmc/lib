@@ -307,7 +307,7 @@ type servePlan struct {
 	splitK     bool
 	// candidates are the usable algorithms the heuristic proposed, best
 	// first; the step uses the first unless autotuning selects a faster one
-	// whose output agrees with the first's (see serveTuneTolerance).
+	// whose output agrees with the first's (see serveTuneMatch).
 	candidates []cublaslt.MatmulHeuristicResult
 }
 
@@ -1969,13 +1969,16 @@ func (s *serveStep) tuneCacheDir() string {
 //
 // A faster candidate is chosen, and a cached choice is used, only if on a
 // fixed pseudo-random input and the first layer's weights its output
-// agrees with the plan's default algorithm to within serveTuneTolerance.
+// agrees with the plan's default algorithm (see serveTuneMatch): bit for
+// bit, or to within serveTuneTolerance under
+// serve.cublaslt_autotune_tolerance.
 // Speed alone must not change what the step computes: an fp8 pick that
 // splits k at one row count makes a sequence's tokens depend on what it is
 // batched with. The caller holds the device context.
 func (s *serveStep) tunePlans() error {
 	host := s.tuneHost()
-	tol := serveTuneTolerance(s.fp8)
+	exact := s.runtimeSnapshot == nil || !s.runtimeSnapshot.Compiler.CUBLASLtAutotuneTolerance
+	match := serveTuneMatch(s.fp8, exact)
 	cacheDir := s.tuneCacheDir()
 
 	start, err := s.dev.NewEvent()
@@ -2065,11 +2068,11 @@ func (s *serveStep) tunePlans() error {
 				haveRef = true
 			}
 			ok, err := output(p, c, x, weights[0], d, got)
-			return ok && serveTuneAgrees(ref, got, tol), err
+			return ok && match(ref, got), err
 		}
 		use := func(c cublaslt.MatmulHeuristicResult) { p.algo, p.workspace = c.Algo, c.WorkspaceSize }
 
-		key := host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK)
+		key := host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK, exact)
 		if entry, ok := loadServeTuneCache(cacheDir, key); ok {
 			if i := slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == entry.AlgoData }); i >= 0 {
 				ok := i == 0

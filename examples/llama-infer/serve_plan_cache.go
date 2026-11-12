@@ -20,7 +20,8 @@ import (
 // heuristic's candidate list and to the choice among them: the device and
 // libraries, the operand types, the shape, whether the plan accumulates
 // into D, whether it may split k, the workspace limit, and the tolerance
-// a candidate must meet against the plan's default algorithm.
+// a candidate must meet against the plan's default algorithm, or whether
+// it must reproduce the default bit for bit.
 type serveTuneCacheKey struct {
 	DeviceName     string  `json:"device_name"`
 	DriverVersion  int     `json:"driver_version"`
@@ -33,6 +34,7 @@ type serveTuneCacheKey struct {
 	SplitK         bool    `json:"split_k"`
 	WorkspaceBytes uint64  `json:"workspace_bytes"`
 	Tolerance      float64 `json:"tolerance"`
+	Exact          bool    `json:"exact,omitempty"`
 }
 
 // serveTuneHost is the part of a tuning cache key that the device, the
@@ -45,8 +47,8 @@ type serveTuneHost struct {
 }
 
 // key returns the cache key of an m×n×k plan with fp8 or bfloat16
-// operands.
-func (h serveTuneHost) key(m, n, k int, fp8, accumulate, splitK bool) serveTuneCacheKey {
+// operands, tuned under serveTuneMatch(fp8, exact).
+func (h serveTuneHost) key(m, n, k int, fp8, accumulate, splitK, exact bool) serveTuneCacheKey {
 	dtype := "bf16"
 	if fp8 {
 		dtype = "fp8"
@@ -63,12 +65,13 @@ func (h serveTuneHost) key(m, n, k int, fp8, accumulate, splitK bool) serveTuneC
 		SplitK:         splitK,
 		WorkspaceBytes: h.WorkspaceBytes,
 		Tolerance:      serveTuneTolerance(fp8),
+		Exact:          exact,
 	}
 }
 
 // serveTuneTolerance returns the largest difference from the default
 // algorithm's output, relative to that output's largest magnitude, that
-// autotuning accepts in a candidate.
+// autotuning accepts in a candidate under serve.cublaslt_autotune_tolerance.
 //
 // For fp8 it is zero: a candidate must reproduce the default bit for bit.
 // A split-k pick at one row count but not another makes a sequence's
@@ -103,6 +106,34 @@ func serveTuneAgrees(ref, got []float32, tol float64) bool {
 	for i, v := range ref {
 		d := math.Abs(float64(got[i]) - float64(v))
 		if !(d <= bound) {
+			return false
+		}
+	}
+	return true
+}
+
+// serveTuneMatch returns the predicate autotuning uses to decide whether a
+// candidate's output got computes what the default's output ref does. With
+// exact set, the default, every float32 must have the default's bits, so
+// that a step computes the same bits whichever candidate it picked. Under
+// serve.cublaslt_autotune_tolerance exact is false, and outputs must agree
+// to within serveTuneTolerance(fp8) (see serveTuneAgrees).
+func serveTuneMatch(fp8, exact bool) func(ref, got []float32) bool {
+	if exact {
+		return serveTuneBitsEqual
+	}
+	tol := serveTuneTolerance(fp8)
+	return func(ref, got []float32) bool { return serveTuneAgrees(ref, got, tol) }
+}
+
+// serveTuneBitsEqual reports whether got and ref hold the same float32
+// bits, element by element.
+func serveTuneBitsEqual(ref, got []float32) bool {
+	if len(ref) != len(got) {
+		return false
+	}
+	for i, v := range ref {
+		if math.Float32bits(got[i]) != math.Float32bits(v) {
 			return false
 		}
 	}

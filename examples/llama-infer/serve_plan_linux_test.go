@@ -247,7 +247,7 @@ func TestServeFP8TuningKeepsOutput(t *testing.T) {
 				}
 				c := p.candidates[pick]
 				entry := serveTuneCacheEntry{
-					Key:           host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK),
+					Key:           host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.splitK, false),
 					AlgoData:      c.Algo.Data,
 					WorkspaceSize: c.WorkspaceSize,
 				}

@@ -606,6 +606,7 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"serve.tensor_parallel", 1},
 		{"trace.iket_ring_slots", 1},
 		{"serve.cublaslt_autotune", true},
+		{"serve.cublaslt_autotune_tolerance", false},
 		{"serve.pdl", false},
 		{"serve.megakernel", false},
 		{"serve.megakernel_head", false},

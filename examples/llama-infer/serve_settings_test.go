@@ -307,6 +307,7 @@ func TestDefaultServeSettingsMatchBaseline(t *testing.T) {
 		{"serve.weight_dtype", s.Model.WeightDType, "bf16"},
 		{"serve.tensor_parallel", s.Model.TensorParallel, 1},
 		{"serve.cublaslt_autotune", s.Compiler.CUBLASLtAutotune, true},
+		{"serve.cublaslt_autotune_tolerance", s.Compiler.CUBLASLtAutotuneTolerance, false},
 		{"serve.pdl", s.Compiler.PDL, false},
 		{"serve.megakernel", s.Compiler.Megakernel, false},
 		{"serve.megakernel_head", s.Compiler.MegakernelHead, false},

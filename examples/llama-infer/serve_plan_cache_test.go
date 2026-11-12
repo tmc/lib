@@ -3,12 +3,14 @@
 package main
 
 import (
+	"encoding/json"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,8 +157,9 @@ func TestServeTuneKeyComplete(t *testing.T) {
 		host                   serveTuneHost
 		m, n, k                int
 		fp8, accumulate, split bool
+		exact                  bool
 	}
-	base := plan{host, 16, 2048, 8192, true, false, true}
+	base := plan{host, 16, 2048, 8192, true, false, true, false}
 	tests := []struct {
 		name   string
 		change func(*plan)
@@ -171,8 +174,11 @@ func TestServeTuneKeyComplete(t *testing.T) {
 		{"dtype", func(p *plan) { p.fp8 = false }},
 		{"accumulate", func(p *plan) { p.accumulate = true }},
 		{"split k", func(p *plan) { p.split = false }},
+		{"exact", func(p *plan) { p.exact = true }},
 	}
-	key := func(p plan) serveTuneCacheKey { return p.host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.split) }
+	key := func(p plan) serveTuneCacheKey {
+		return p.host.key(p.m, p.n, p.k, p.fp8, p.accumulate, p.split, p.exact)
+	}
 	path := func(p plan) string {
 		s, err := serveTuneCachePath("dir", key(p))
 		if err != nil {
@@ -204,18 +210,18 @@ func TestServeTuneCacheRowCounts(t *testing.T) {
 	host := serveTuneHost{DeviceName: "NVIDIA L4", DriverVersion: 13000, CUDAVersion: 120900, WorkspaceBytes: 32 << 20}
 	widths := stepdesc.PadWidths(512)
 	for i, m := range widths {
-		e := serveTuneCacheEntry{Key: host.key(m, 2048, 8192, true, false, true), AlgoData: [8]uint64{uint64(m)}}
+		e := serveTuneCacheEntry{Key: host.key(m, 2048, 8192, true, false, true, false), AlgoData: [8]uint64{uint64(m)}}
 		if err := saveServeTuneCache(dir, e); err != nil {
 			t.Fatal(err)
 		}
 		for _, other := range widths[:i] {
-			got, ok := loadServeTuneCache(dir, host.key(other, 2048, 8192, true, false, true))
+			got, ok := loadServeTuneCache(dir, host.key(other, 2048, 8192, true, false, true, false))
 			if !ok || got.AlgoData[0] != uint64(other) || got.Key.M != other {
 				t.Fatalf("load at %d rows after saving %d rows: %+v, %v", other, m, got, ok)
 			}
 		}
 	}
-	if _, ok := loadServeTuneCache(dir, host.key(3, 2048, 8192, true, false, true)); ok {
+	if _, ok := loadServeTuneCache(dir, host.key(3, 2048, 8192, true, false, true, false)); ok {
 		t.Error("loaded a choice for 3 rows, a width nothing saved")
 	}
 }
@@ -247,6 +253,47 @@ func TestServeTuneAgrees(t *testing.T) {
 	}
 	if serveTuneTolerance(true) != 0 {
 		t.Errorf("fp8 tolerance %g, want 0", serveTuneTolerance(true))
+	}
+}
+
+// TestServeTuneMatch checks the predicate autotuning accepts a candidate
+// by: by default only output with the default's float32 bits, under
+// serve.cublaslt_autotune_tolerance output within serveTuneTolerance.
+func TestServeTuneMatch(t *testing.T) {
+	ref := []float32{1, -2, 4, 0}
+	nan := float32(math.NaN())
+	ulp := []float32{1, -2, math.Nextafter32(4, 5), 0}
+	negZero := []float32{1, -2, 4, float32(math.Copysign(0, -1))}
+	tests := []struct {
+		name       string
+		fp8, exact bool
+		ref, got   []float32
+		want       bool
+	}{
+		{"bf16 equal", false, false, ref, ref, true},
+		{"bf16 one ulp", false, false, ref, ulp, true},
+		{"bf16 negative zero", false, false, ref, negZero, true},
+		{"fp8 one ulp", true, false, ref, ulp, false},
+		{"fp8 negative zero", true, false, ref, negZero, true},
+		{"exact equal", false, true, ref, slices.Clone(ref), true},
+		{"exact one ulp", false, true, ref, ulp, false},
+		{"exact negative zero", false, true, ref, negZero, false},
+		{"exact fp8 negative zero", true, true, ref, negZero, false},
+		{"exact same NaN", false, true, []float32{1, nan}, []float32{1, nan}, true},
+		{"exact short", false, true, ref, ref[:3], false},
+	}
+	for _, tt := range tests {
+		if got := serveTuneMatch(tt.fp8, tt.exact)(tt.ref, tt.got); got != tt.want {
+			t.Errorf("%s: serveTuneMatch(%v, %v) = %v, want %v", tt.name, tt.fp8, tt.exact, got, tt.want)
+		}
+	}
+	// Tolerance-rule choices keep the paths they had before the exact rule.
+	b, err := json.Marshal(serveTuneHost{}.key(1, 2, 3, false, false, true, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "exact") {
+		t.Errorf("tolerance key %s names exact", b)
 	}
 }
 

@@ -341,6 +341,10 @@ type Compiler struct {
 	ServePhysicalLines bool   `json:"serve_physical_lines"`
 	IKETRingSlots      int    `json:"iket_ring_slots"`
 	CUBLASLtAutotune   bool   `json:"cublaslt_autotune"`
+	// CUBLASLtAutotuneTolerance, with CUBLASLtAutotune, accepts candidate
+	// algorithms whose output agrees with the default algorithm's within a
+	// tolerance. By default a candidate must reproduce the default's bits.
+	CUBLASLtAutotuneTolerance bool `json:"cublaslt_autotune_tolerance"`
 	// PDL launches the serve kernels with programmatic dependent launch
 	// (sm_90 and later), in graphs and eager steps.
 	PDL bool `json:"pdl"`
