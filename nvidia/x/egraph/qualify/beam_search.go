@@ -124,7 +124,9 @@ type StructuralBeamWinner struct {
 
 // ComputePlanSignature computes a deterministic SHA-256 hex digest of plan's
 // kernel sequence, step schedules, argument bindings, tail fusions, and
-// optional persistent megakernel stage topology.
+// optional persistent megakernel stage topology and implementation choices
+// ([cudalower.StageImpl], [cudalower.MegaImpl]). A megakernel that makes no
+// such choice has the signature it had before they existed.
 func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) string {
 	return ComputeStagedPlanSignature(plan, mega, cudalower.Staging{})
 }
@@ -165,6 +167,8 @@ func ComputeStagedPlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel
 		Shared     int    `json:"shared"`
 		WaitSlots  []int  `json:"wait_slots,omitempty"`
 		SignalSlot int    `json:"signal_slot"`
+
+		Impl cudalower.StageImpl `json:"impl,omitzero"`
 	}
 	type segmentSig struct {
 		Steps  []int `json:"steps"`
@@ -182,6 +186,8 @@ func ComputeStagedPlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel
 		Megakernel bool           `json:"megakernel"`
 		MegaStages []megaStageSig `json:"mega_stages,omitempty"`
 		Staging    *stagingSig    `json:"staging,omitempty"`
+
+		MegaImpl cudalower.MegaImpl `json:"mega_impl,omitzero"`
 	}
 
 	var sig planSig
@@ -273,6 +279,7 @@ func ComputeStagedPlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel
 	}
 	if mega != nil {
 		sig.Megakernel = true
+		sig.MegaImpl = mega.Impl
 		sig.MegaStages = make([]megaStageSig, len(mega.Stages))
 		for i, st := range mega.Stages {
 			sig.MegaStages[i] = megaStageSig{
@@ -283,6 +290,7 @@ func ComputeStagedPlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel
 				Shared:     st.Shared,
 				WaitSlots:  slices.Clone(st.WaitSlots),
 				SignalSlot: st.SignalSlot,
+				Impl:       st.Impl,
 			}
 		}
 	}
