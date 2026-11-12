@@ -18,7 +18,7 @@ Copy the binary to the host and run it there:
     gpu-lock -- ./cudamega.$ARCH.test -test.count=1 -test.v \
         -test.run 'TestGumbelHeaderCompiles|TestGumbelDeviceDistributionCUDA' 2>&1 | tee gumbel-$(hostname).log
 
-GB10 is `ssh dgx` (gpu-lock at ~/ml-explore/bin/gpu-lock; keep 60 GiB of
+GB10 is `ssh gpu-host` (gpu-lock at ~/ml-explore/bin/gpu-lock; keep 60 GiB of
 disk free). L4 is the VM lib-nccl-2xl4-20261106 (`gcloud compute ssh
 lib-nccl-2xl4-20261106 --zone us-west1-a`; gpu-lock on PATH).
 

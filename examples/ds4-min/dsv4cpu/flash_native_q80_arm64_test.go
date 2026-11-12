@@ -52,7 +52,7 @@ free(w);free(xq);free(scale);return 0;}`
 	if err != nil {
 		t.Fatal(err)
 	}
-	// These schedules are pinned to macOS clang and DGX GCC 13.3, respectively.
+	// These schedules are pinned to macOS clang and GB10-host GCC 13.3, respectively.
 	// A compiler that selects a different schedule requires renewed qualification.
 	ops := []string{"sdot", "fmla", "faddp"}
 	if runtime.GOOS == "linux" {

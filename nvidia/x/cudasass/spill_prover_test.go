@@ -203,7 +203,7 @@ func TestGoldenBuildsFor(t *testing.T) {
 var knownSpills = map[[2]string]string{
 	// moe8_qkv_gate<7> (egraph/cudalower testdata/golden/moe8_qkv_gate.cu)
 	// spills on sm_100a and sm_121a: 128 registers, 4 STL and 2 LDL
-	// (dgx run of a559ca864); on sm_90a it uses 144 registers and does not
+	// (GB10-host run of a559ca864); on sm_90a it uses 144 registers and does not
 	// spill. Nothing limits it to 128: the kernel's only bound is
 	// __launch_bounds__(256), which permits 255 registers per thread, and
 	// compiling for sm_121a with and without -Xptxas -maxrregcount=255

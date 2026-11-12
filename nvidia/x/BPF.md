@@ -26,7 +26,7 @@ bindings do not depend on these packages.
 
 The BPF CUDA host-probe backend implements Linux/amd64 System V and
 Linux/arm64 AAPCS64 register and stack contracts. ARM64 has compiled UAPI,
-argument-packing, decoder and assembler controls on DGX; privileged ARM64
+argument-packing, decoder and assembler controls on the GB10 host; privileged ARM64
 probe attachment remains unqualified. ELF architecture and byte order are
 validated before attachment. Other architectures are refused explicitly.
 
@@ -79,7 +79,7 @@ compatibility with every provider. See [workload contracts](nvtelemetry/WORKLOAD
 [managed sources](nvtelemetry/MANAGED.md) and
 [governed collection](nvtelemetry/operations.md).
 
-The native DGX NVML receipt compares a frozen sampler and health reader with
+The native GB10-host NVML receipt compares a frozen sampler and health reader with
 independent compiled C reads. Unsupported memory, ECC and remap fields remain
 unavailable. The two-L4 NCCL receipt independently checks normal and delayed
 AllReduce values and records actual RAS identities. Neither receipt establishes

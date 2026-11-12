@@ -65,22 +65,22 @@ passes under `gpu-lock` on GB10 at source `734274693`; receipt and hash are in
 dispatch or full-model parity.
 
 The isolated Q8_0 CUDA qualification is now PARTIAL: quantizer and matvec
-fixtures passed on DGX GB10 under `gpu-lock`, including mutation and shape
+fixtures passed on the GB10 host under `gpu-lock`, including mutation and shape
 coverage. This does not qualify IQ2_XXS/Q2_K production dispatch, the full
 model, or Metal.
 
-The IQ2/Q8_1 truncation control is also physically exercised: the DGX synthetic
+The IQ2/Q8_1 truncation control is also physically exercised: the GB10-host synthetic
 kernel test confirms the registered integer-toward-zero device result (+/-5)
 against the independent mathematical reference (+/-5.375). This is a
 targeted semantic control, not production IQ2/Q2_K dispatch or full-model
 parity.
 
 Q8_1 activation quantization and batched block quantization are now physically
-covered by synthetic DGX controls. The tests passed byte-exact fixtures and
+covered by synthetic GB10-host controls. The tests passed byte-exact fixtures and
 short-input/output/stride mutation cases, but this still does not qualify the
 production expert routes or full-model behavior.
 
-The registered full-model CUDA oracle trace was also rerun on DGX. It remains
+The registered full-model CUDA oracle trace was also rerun on the GB10 host. It remains
 FAIL: 1 of 10 teacher-forced selections disagreed, with 4/10 steps below the
 leader margin needed to trust agreement; the raw-logit comparison reported up
 to 4.61 absolute error. Receipt: `~/tmp/ds4-oracle-trace-20260930.txt`.
@@ -92,10 +92,10 @@ production full-model parity remains open.
 
 The analogous Q8_K expert route initially exposed the same fast-math rounding
 class. `4bf86d253` makes its reciprocal, product, and final scale use explicit
-round-to-nearest intrinsics; the DGX expert qualification then passed at one,
+round-to-nearest intrinsics; the GB10-host expert qualification then passed at one,
 multiple, and production input widths.
 
-The combined expert-dispatch, gather-differential, and SIMD-vs-scalar DGX
+The combined expert-dispatch, gather-differential, and SIMD-vs-scalar GB10-host
 receipt also passes, including odd-tail shapes, selected IQ2/Q2 routes,
 rotated-routing negative controls, and Q8_K byte identity. Receipt:
 `~/tmp/ds4-expert-dispatch-fixed-20260930.txt` (SHA-256
@@ -116,7 +116,7 @@ missing terminal payloads, and the speculative identity gate rejects traces
 without accepted drafts, complete margins, or an eligible pre-near-tie
 position. These are host contract gates, not physical backend qualification.
 
-The DGX deep-context decode self-qualification passes: 2048-token prefill ends
+The GB10-host deep-context decode self-qualification passes: 2048-token prefill ends
 with ratio-4 attention/indexer counts at 512, sixteen decode steps advance them
 to 516, and all measured phases retain positive residue. Median full-step time
 is 71.29 ms. Receipt: `~/tmp/ds4-deep-decode-20260930.txt` (SHA-256
@@ -140,7 +140,7 @@ physical CUDA/Metal state persistence remains unmeasured.
 
 Server requests now inherit upstream sampling defaults when omitted, with
 explicit zero temperature retaining greedy behavior (`6f4a28b76`,
-`2ccfaa0eb`). This closes the host default-policy drift; the DGX G1-G9 replay
+`2ccfaa0eb`). This closes the host default-policy drift; the GB10-host G1-G9 replay
 exists but remains unqualified because response and concurrency contracts differ.
 
 The runtime server entrypoint is now present as a narrow Linux-only `-server`
@@ -157,12 +157,12 @@ serializes compilation and restores the complete SIGINT/SIGTERM/SIGXFSZ
 `rt_sigaction` records, including Go's `SA_SIGINFO` and alternate-stack flags;
 the synthetic exact-restoration test and package checks pass. This removes the
 known compile-induced SIGTERM crash from the source path. Commit `e2100a99e`
-restores graceful SIGINT/SIGTERM shutdown on top of the guard. The DGX replay
+restores graceful SIGINT/SIGTERM shutdown on top of the guard. The GB10-host replay
 receipt exists, but it remains unqualified because the response and concurrency
 contracts still differ.
 
 The remaining server hold is runtime qualification: the branch-matched server
-has now been run on DGX against the finalized G1-G9 corpus, but the receipt is
+has now been run on the GB10 host against the finalized G1-G9 corpus, but the receipt is
 not qualified. Response contract, tool-history, concurrent graph isolation, and
 token-identity gaps remain; see the dated replay entry below.
 
@@ -199,7 +199,7 @@ still needs a version-qualified CUDA owner API, model/token provenance, graph
 invalidation, atomic rollback, and a fresh-process continuation receipt. The
 private DS4CSTAT loader must not autodetect the upstream envelope, and Metal
 precision prevents treating a CUDA-only experiment as full feature parity.
-Receipt: `/Users/tmc/tmp/ds4-lib-workflow/20261005-kvc-restore/REPORT.md`.
+Receipt: `~/tmp/ds4-lib-workflow/20261005-kvc-restore/REPORT.md`.
 
 The benchmark package now exposes a paired `Compare` helper that aligns rows by
 context and token workload and reports base, target, and paired deltas for
@@ -221,14 +221,14 @@ regular file before reading its fixed metadata (`9461d1f56`). Upstream payload
 restoration remains deliberately unsupported.
 The next server runtime slice remains separate from the host contract. The
 local `dsv4server` loader/set comparator and mutation tests are complete, and
-the finalized upstream G1-G9 corpus has been replayed on DGX. Its measured but
+the finalized upstream G1-G9 corpus has been replayed on the GB10 host. Its measured but
 unqualified receipt is retained at
-`/home/tmc/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`.
+`~/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`.
 
 The host-side G5 tool-history boundary fix is now in `acf5bbf96`: an empty
 leading `</think>` marker in a tool request is treated as ordinary final
 content, while strict marker validation remains in the ordinary thinking
-paths. Its DGX replay is pending, so this narrows the source change but does
+paths. Its GB10-host replay is pending, so this narrows the source change but does
 not change the runtime qualification status.
 
 A source audit found no safe host-side repair for the measured G9 concurrent
@@ -247,7 +247,7 @@ decoding.
 The 2026-10-05 speculative audit found no additional safe host slice. The
 remaining G1-G3 work is device-owned: DSpark/MTP drafter loading, fused or
 batched verifier parity, cross-implementation token identity, and production
-device gates. Receipt: `/Users/tmc/tmp/ds4-lib-workflow/20261005-speculative-audit/RECEIPT.md`.
+device gates. Receipt: `~/tmp/ds4-lib-workflow/20261005-speculative-audit/RECEIPT.md`.
 
 The Phase 2 G1-G3 audit found no remaining host-only gap: session persistence,
 split invariance, malformed/truncated input, and failed-load atomicity are
@@ -271,10 +271,10 @@ Backend restoration and cross-implementation logits remain UNMEASURED.
 
 ### 2026-10-05 server corpus replay: MEASURED, NOT QUALIFIED
 
-The finalized upstream G1-G9 corpus was replayed on DGX from `cb37e93c5` under
+The finalized upstream G1-G9 corpus was replayed on the GB10 host from `cb37e93c5` under
 `gpu-lock`. Binary SHA-256: `1ebbc5f5b6a3be9a85aa24702dae2a317ced76490a841d1259d4dd488c188b40`;
 `vcs.modified=false`; 32/32 server processes exited normally with zero SIGSEGVs.
-Receipt: `/home/tmc/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`.
+Receipt: `~/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`.
 Only the models listing and malformed-JSON cases matched exactly. Generated
 content/reasoning, SSE framing, usage fields, thinking-disabled behavior, and
 incomplete output still differ. Tool-call history returns 500, assistant/tool

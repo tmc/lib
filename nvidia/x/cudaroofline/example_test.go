@@ -160,7 +160,7 @@ func ExampleModel_EvaluatePrecision() {
 func ExampleNewHostModel() {
 	// With no record for this host, the model divides by the table's
 	// value for the part and says it is nominal.
-	m, err := cudaroofline.NewHostModel("spark-1", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, nil)
+	m, err := cudaroofline.NewHostModel("gpu-host", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -169,7 +169,7 @@ func ExampleNewHostModel() {
 	// A record measured on this host replaces it.
 	rec := cudaroofline.BandwidthRecord{
 		Version: cudaroofline.BandwidthRecordVersion,
-		Host:    "spark-1", Device: "NVIDIA GB10", Architecture: "sm_121",
+		Host:    "gpu-host", Device: "NVIDIA GB10", Architecture: "sm_121",
 		Residency: cudaroofline.DeviceResident, Driver: 13000,
 		Commit: "20b2486a8", Date: time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC),
 		Method:   "example record",
@@ -178,7 +178,7 @@ func ExampleNewHostModel() {
 			{SMs: 48, BytesInFlightPerSM: 65536, Runs: 5, MinGBps: 230.9, MedianGBps: 231.5, MaxGBps: 231.8},
 		},
 	}
-	m, err = cudaroofline.NewHostModel("spark-1", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, []cudaroofline.BandwidthRecord{rec})
+	m, err = cudaroofline.NewHostModel("gpu-host", "NVIDIA GB10", "sm_121", cudaroofline.DeviceResident, []cudaroofline.BandwidthRecord{rec})
 	if err != nil {
 		log.Fatal(err)
 	}

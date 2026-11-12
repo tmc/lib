@@ -95,7 +95,7 @@ func TestLiveGPUApplyBenchmarkOutput(t *testing.T) {
 			idx, it.Phase, lat, sp)
 	}
 
-	updated, meas, err := ApplyLiveGPUBenchmarkOutput(iters, stdout.String(), "live ssh:dgx gpu-lock")
+	updated, meas, err := ApplyLiveGPUBenchmarkOutput(iters, stdout.String(), "live ssh:gpu-host gpu-lock")
 	if err != nil {
 		t.Fatalf("ApplyLiveGPUBenchmarkOutput: %v", err)
 	}

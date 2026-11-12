@@ -165,7 +165,7 @@ func TestHierarchyBasis(t *testing.T) {
 		{
 			name: "measured ceiling share",
 			in: cudaoccupancy.HierarchyInput{Name: "k", Arch: "sm_121", Counters: counters,
-				MemoryCeiling: &cudaoccupancy.MemoryCeiling{GBps: 238, Source: "stream on dgx"}},
+				MemoryCeiling: &cudaoccupancy.MemoryCeiling{GBps: 238, Source: "stream on the GB10 host"}},
 			cell:  func(h *cudaoccupancy.Hierarchy) cudaoccupancy.Cell { return detail(t, h.Level(dram), "ceiling_pct") },
 			basis: cudaoccupancy.Measured, value: 64 * 32 / 1000.0 / 238 * 100,
 		},

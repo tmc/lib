@@ -8,7 +8,7 @@ import (
 	"github.com/tmc/lib/nvidia/driver"
 )
 
-// TestGB10Groups reproduces the GB10 failure seen on dgx: 48 SMs, granule
+// TestGB10Groups reproduces the GB10 failure seen on the GB10 host: 48 SMs, granule
 // 8, and a driver that makes only 4 groups. A plan that ignores the limit
 // needs 6 groups and fails as Open failed; a plan that models it fits.
 func TestGB10Groups(t *testing.T) {

@@ -28,7 +28,7 @@ func TestSpecificationFacts(t *testing.T) {
 		t.Fatalf("snapshot %+v", s)
 	}
 	n := s.Nodes["3"]
-	if n.Version == nil || *n.Version != "580.30" || n.Hostname == nil || *n.Hostname != "" || n.Host != "10.76.186.255" || n.Status != "READY" || !n.Changed || n.Connections["6"].Status != "CONNECTED" {
+	if n.Version == nil || *n.Version != "580.30" || n.Hostname == nil || *n.Hostname != "" || n.Host != "192.0.2.3" || n.Status != "READY" || !n.Changed || n.Connections["6"].Status != "CONNECTED" {
 		t.Fatalf("node %+v", n)
 	}
 	if _, ok := s.Nodes["6"]; ok {

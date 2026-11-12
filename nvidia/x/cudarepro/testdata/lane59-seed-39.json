@@ -11,10 +11,10 @@
     "ptx_sha256": "127b064525d96dd18595a7a574ba16212b2a49e4c42d1cc826cda65cc70c455f",
     "ptx_digest_source": "runner_receipt",
     "expected_ptx_sha256": "127b064525d96dd18595a7a574ba16212b2a49e4c42d1cc826cda65cc70c455f",
-    "ptx_path": "/home/tmc/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/module.ptx",
-    "stdout_path": "/home/tmc/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/stdout.txt",
-    "stderr_path": "/home/tmc/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/stderr.txt",
-    "replay_script_path": "/home/tmc/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/replay.sh"
+    "ptx_path": "~/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/module.ptx",
+    "stdout_path": "~/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/stdout.txt",
+    "stderr_path": "~/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/stderr.txt",
+    "replay_script_path": "~/tmp/lib-nvidia-gpu-validation-20261001/receipts-fc2eb5d9c/schedule-native-691652800/planted/cudaschedule-3238603726/variant/seed-39/variant-1/replay.sh"
   },
   "report": {
     "seed": 39,

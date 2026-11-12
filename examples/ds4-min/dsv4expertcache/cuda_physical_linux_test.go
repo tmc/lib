@@ -129,7 +129,7 @@ func TestCUDAUploadPhysicalTriplets(t *testing.T) {
 		t.Fatal(err)
 	}
 	if major != 12 || minor != 1 {
-		t.Fatalf("requires admitted DGX SM 12.1, got %d.%d", major, minor)
+		t.Fatalf("requires admitted GB10 SM 12.1, got %d.%d", major, minor)
 	}
 	version, err := driver.DriverGetVersion()
 	if err != nil {

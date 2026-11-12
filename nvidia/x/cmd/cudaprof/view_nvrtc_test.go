@@ -273,7 +273,7 @@ func TestAssumedOptions(t *testing.T) {
 }
 
 func TestMissingIncludeHint(t *testing.T) {
-	// The log NVRTC 13.0 writes on the DGX for a source including cuda_fp16.h
+	// The log NVRTC 13.0 writes on the GB10 host for a source including cuda_fp16.h
 	// with no include path. nvcc compiles the same source, because it knows its
 	// own toolkit include directory.
 	const log = `fp16.cu(1): catastrophic error: could not open source file "cuda_fp16.h" (no directories in search list)`

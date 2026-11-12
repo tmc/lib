@@ -1,4 +1,4 @@
-Host: dgx (linux/arm64)
+Host: gpu-host (linux/arm64)
 GPU: NVIDIA GB10 (sm_121a, compute capability 12.1)
 Driver: 580.173.02
 CUDA Toolkit: 13.4 (nvcc V13.4.59, Build cuda_13.4.r13.4/compiler.38657139_0)
@@ -11,15 +11,15 @@ Packages:
   cuda-bindings==13.5.0
 Date: 2026-11-06
 
-Commands (executed under /home/tmc/ml-explore/bin/gpu-lock with 0 foreign compute apps):
+Commands (executed under ~/ml-explore/bin/gpu-lock with 0 foreign compute apps):
   1. Full 2x1x1 grid capture:
-     /home/tmc/ml-explore/bin/gpu-lock run-iket \
+     ~/ml-explore/bin/gpu-lock run-iket \
        --output-dir ~/tmp/lib-wt-llama-megakernel/20261106-iket-fixture/out-all \
        --clobber profile --postprocess all \
        -- python cutlass_gb10_kernel.py
 
   2. Single-cluster (1,0,0) capture (committed as cutlass_gb10.trace.json):
-     /home/tmc/ml-explore/bin/gpu-lock run-iket \
+     ~/ml-explore/bin/gpu-lock run-iket \
        --output-dir ~/tmp/lib-wt-llama-megakernel/20261106-iket-fixture/out-cluster \
        --clobber profile --postprocess all --enabled-cluster 1,0,0 \
        -- python cutlass_gb10_kernel.py

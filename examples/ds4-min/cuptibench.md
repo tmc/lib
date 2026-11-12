@@ -35,7 +35,7 @@ GOOS=linux GOARCH=arm64 GOWORK=off go test -mod=readonly -c -o "$HOME/tmp/ds4-cu
 
 Copy the binary to an authorized Linux/ARM64 GPU host. Coordinate with the
 current GPU owner first; do not overlap the Pi provider's model or another
-GPU workload. Run GPU commands remotely through `ssh dgx` under the host's
+GPU workload. Run GPU commands remotely through `ssh gpu-host` under the host's
 `gpu-lock` wrapper. The benchmark requires `-ds4-cuptibench` and a nonempty
 `GPU_LOCK_HELD`; that variable is a guard, not proof of exclusive ownership.
 Do not set it manually to bypass the wrapper.
@@ -81,7 +81,7 @@ replay, export, and hardware-admission contracts.
 
 ## Validation status
 
-Linux/ARM64 cross-compilation and vet passed. CPU-only execution on DGX passed
+Linux/ARM64 cross-compilation and vet passed. CPU-only execution on the GB10 host passed
 the float-bit comparator controls and default benchmark skip; explicit opt-in
 without the lock marker failed before device creation, as intended. No GPU
 timings, counter captures, or profile round trips have been collected for this

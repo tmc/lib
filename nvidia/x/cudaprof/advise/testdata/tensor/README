@@ -1,4 +1,4 @@
-SASS and ptxas -v reports of single kernels, compiled compile-only on dgx
+SASS and ptxas -v reports of single kernels, compiled compile-only on the GB10 host
 with CUDA 13.4 (nvcc -cubin -arch=TARGET -O3 -Xptxas -v; cuobjdump -sass),
 2026-10-28. No kernel here ran on a device.
 

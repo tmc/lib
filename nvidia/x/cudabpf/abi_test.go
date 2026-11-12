@@ -136,7 +136,7 @@ func TestBTFTypeMismatchRejected(t *testing.T) {
 }
 
 // TestCapabilityDiscoveryReportsAbsentHooks is the expected result on every
-// ordinary kernel, including the authorized DGX: the generic struct_ops
+// ordinary kernel, including the authorized GB10 host: the generic struct_ops
 // infrastructure is there, the GPU policy tables are not, and discovery says
 // so without erroring.
 func TestCapabilityDiscoveryReportsAbsentHooks(t *testing.T) {

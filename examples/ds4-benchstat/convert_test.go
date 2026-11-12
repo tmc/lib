@@ -72,7 +72,7 @@ func TestParseCSV(t *testing.T) {
 }
 
 func TestParseReceipt(t *testing.T) {
-	qualified := `{"result":"QUALIFIED_SINGLE_REP","backend":"metal","host":"m4max.local M4 Max",
+	qualified := `{"result":"QUALIFIED_SINGLE_REP","backend":"metal","host":"mac.local M4 Max",
 	 "oracle":"b0a147a","model_sha256":"aa","ds4_c_sha256":"bb","binary_sha256":"cc",
 	 "csv":{"ctx_tokens":"2048","prefill_tokens":"2048","prefill_tps":"310.54",
 	        "gen_tokens":"128","gen_tps":"28.59","gen_first_ms":"34.049",
@@ -86,7 +86,7 @@ func TestParseReceipt(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 	want := []config{{"pkg", "ds4.c"}, {"result", "QUALIFIED_SINGLE_REP"}, {"backend", "metal"},
-		{"host", "m4max.local M4 Max"}, {"oracle", "b0a147a"},
+		{"host", "mac.local M4 Max"}, {"oracle", "b0a147a"},
 		{"model_sha256", "aa"}, {"ds4_c_sha256", "bb"}, {"binary_sha256", "cc"}}
 	if len(cfg) != len(want) {
 		t.Fatalf("config = %v, want %v", cfg, want)

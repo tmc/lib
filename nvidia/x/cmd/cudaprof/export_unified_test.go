@@ -106,8 +106,8 @@ func TestUnifiedPerfettoExport(t *testing.T) {
 
 	// 5. NCCL Inspector v4.1 JSONL trace (collective + channel events + p2p)
 	ncclJSONL := strings.Join([]string{
-		`{"header":{"id":"comm-0xabc","comm_name":"tp_group","rank":0,"n_ranks":8,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"deadbeef","rec_mechanism":"plugin","dump_timestamp_us":8,"hostname":"dgx","pid":4242},"coll_perf":{"coll":"AllReduce","coll_sn":1,"coll_msg_size_bytes":1048576,"coll_exec_time_us":2,"coll_timing_source":"gpu","coll_algobw_gbs":120.5,"coll_busbw_gbs":210.8,"event_trace_ts":{"coll_start_ts":6,"coll_stop_ts":8,"kernel_events":[{"channel_id":0,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8}]}}}`,
-		`{"header":{"id":"comm-0xabc","comm_name":"tp_group","rank":0,"n_ranks":8,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"deadbeef","rec_mechanism":"plugin","dump_timestamp_us":9,"hostname":"dgx","pid":4242},"p2p_perf":{"p2p":"Send","p2p_sn":1,"p2p_peer":1,"p2p_msg_size_bytes":65536,"p2p_exec_time_us":1,"p2p_timing_source":"gpu","p2p_algobw_gbs":65.0,"p2p_busbw_gbs":65.0}}`,
+		`{"header":{"id":"comm-0xabc","comm_name":"tp_group","rank":0,"n_ranks":8,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"deadbeef","rec_mechanism":"plugin","dump_timestamp_us":8,"hostname":"gpu-host","pid":4242},"coll_perf":{"coll":"AllReduce","coll_sn":1,"coll_msg_size_bytes":1048576,"coll_exec_time_us":2,"coll_timing_source":"gpu","coll_algobw_gbs":120.5,"coll_busbw_gbs":210.8,"event_trace_ts":{"coll_start_ts":6,"coll_stop_ts":8,"kernel_events":[{"channel_id":0,"kernel_start_ts":6,"kernel_stop_ts":8,"kernel_record_ts":8}]}}}`,
+		`{"header":{"id":"comm-0xabc","comm_name":"tp_group","rank":0,"n_ranks":8,"nnodes":1},"metadata":{"inspector_output_format_version":"v4.1","git_rev":"deadbeef","rec_mechanism":"plugin","dump_timestamp_us":9,"hostname":"gpu-host","pid":4242},"p2p_perf":{"p2p":"Send","p2p_sn":1,"p2p_peer":1,"p2p_msg_size_bytes":65536,"p2p_exec_time_us":1,"p2p_timing_source":"gpu","p2p_algobw_gbs":65.0,"p2p_busbw_gbs":65.0}}`,
 	}, "\n") + "\n"
 
 	files := map[string][]byte{

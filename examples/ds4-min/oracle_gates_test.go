@@ -67,7 +67,7 @@ var oracleGates = []oracleGate{
 	{"DS4_VISION_MATMUL_MUTANT", "same-site accumulator or BF16 conversion mutants in Flash vision controls"},
 	{"DS4_VISION_CUDA_INCLUDE", "the CUDA include directory used by the Flash vision NVRTC compile"},
 	{"DS4_VISION_NVRTC_BUILTINS", "the expected loaded NVRTC builtins file for tool provenance"},
-	{"DS4_VISION_LOCK_OWNER_FILE", "the shared DGX GPU lease owner file checked by Flash vision controls"},
+	{"DS4_VISION_LOCK_OWNER_FILE", "the shared GB10-host GPU lease owner file checked by Flash vision controls"},
 	{"DS4_VISION_LOCK_OWNER", "the exact sealed GPU lease owner text checked by Flash vision controls"},
 	{"DS4_VISION_LOCK_EXEC", "the expected GPU lease holder executable checked by Flash vision controls"},
 

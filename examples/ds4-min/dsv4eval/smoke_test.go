@@ -14,7 +14,7 @@ import (
 func smokeTrace(status, closeKind string, summary bool) string {
 	var b strings.Builder
 	b.WriteString("# ds4-eval trace\n")
-	b.WriteString("build: dgx@92069b8\nmodel_sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n")
+	b.WriteString("build: gpu-host@92069b8\nmodel_sha256: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n")
 	b.WriteString("suite: hard-smoke\nctx: 4096\ntemp: 0\nthink: HIGH\n")
 	cs := Cases()[:12]
 	for i, c := range cs {

@@ -50,7 +50,7 @@ or tolerance from those tests.
 
 Raw receipts are outside the repo at
 `~/tmp/ds4-min/20261007-q4-dispatch/` on the Mac and
-`~/tmp/ds4-lib-workflow/20261007-q4-dispatch/` on DGX.
+`~/tmp/ds4-lib-workflow/20261007-q4-dispatch/` on the GB10 host.
 
 ## Remaining gates
 
@@ -75,7 +75,7 @@ This matches the registered workload, not the registered build. The retained
 September 28 receipt names source `6e7151e870f90dd35e4153c15cdeadfd76d4c0c9`,
 clean overlay `9b71fc209436340f125d73268347f0c58f6ead69` and binary
 `e1a8dbfc29691fa72aebaab63c90974b51c69d65b0c673793a8d2f1541db99d1`.
-That overlay was recovered from DGX `~/tmp/ds4-state-f1-repo` and imported
+That overlay was recovered from `gpu-host:~/tmp/ds4-state-f1-repo` and imported
 from a scoped bundle, SHA256
 `41db6695ced109e091825ddba9ebc20d5146245440117a364d5060f3c98a24be`.
 The retained executable's full hash matches the old receipt, and its original
@@ -102,7 +102,7 @@ is not a new registered digest; admission needs an authoritative baseline
 for the newer source or a separately authorized causal control.
 
 Real Q2/Q4 model provenance, serving admission and full-model correctness and
-performance are open; DGX has insufficient disk space for the missing model.
+performance are open; the GB10 host has insufficient disk space for the missing model.
 Metal Q4 dispatch and physical qualification are separate work.
 Default Q2 digest and warm-prefill A/B regression gates remain required
 because adding a CUDA source fragment can change module code generation.

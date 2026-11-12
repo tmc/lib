@@ -69,7 +69,7 @@ func patchedBTF() *fakeBTF {
 
 // stockBTF returns a BTF describing an ordinary kernel: generic struct_ops
 // infrastructure, none of the GPU policy tables, types, or kfuncs. This is
-// what the authorized DGX actually reports.
+// what the authorized GB10 host actually reports.
 func stockBTF() *fakeBTF {
 	return &fakeBTF{
 		types:  map[string]cudabpf.TypeLayout{},

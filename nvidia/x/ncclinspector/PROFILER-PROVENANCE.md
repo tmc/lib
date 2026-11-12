@@ -38,7 +38,7 @@ the plugin build identity and the artifact SHA-256; none of these is inferred
 from a file name, process ID or event presence. Any other profile is refused.
 
 Source excerpts and hashes were read from
-`/Users/tmc/tmp/lib-wt-next/20261018-nccl-profiler-contract` (`CONTRACT.md`,
+`~/tmp/lib-wt-next/20261018-nccl-profiler-contract` (`CONTRACT.md`,
 `PINS.json`, `MANIFEST.json`) and rechecked against the two commits with
 `git show`. The contract directory is not part of this repository.
 

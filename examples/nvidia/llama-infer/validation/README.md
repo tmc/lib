@@ -14,15 +14,15 @@ phase; its logs remain and the script does not retry it.
 
 The following fragments illustrate the staged commands; GPU execution has
 not been verified in this source lane. Set CHECKPOINT to the local HF
-snapshot. Run them on dgx from the llama-infer package after reviewing the
+snapshot. Run them on the GB10 host from the llama-infer package after reviewing the
 checkpoint and source receipts:
 
 ```sh
-export PYTHON=/home/tmc/ml-explore/mm-ref-venv/bin/python
+export PYTHON=~/ml-explore/mm-ref-venv/bin/python
 export LD_LIBRARY_PATH=/usr/local/cuda-13.0/lib64
 out="$HOME/tmp/lib-wt-llama-megakernel/$(date +%Y%m%d)-hf-parity"
 GPU_LOCK_LABEL=hf-reference GPU_LOCK_EXPECT=1500 GPU_LOCK_LIMIT=1800 \
-    /home/tmc/ml-explore/bin/gpu-lock -- \
+    ~/ml-explore/bin/gpu-lock -- \
     validation/hf_parity.sh "$CHECKPOINT" "$out" reference
 ```
 
@@ -31,7 +31,7 @@ Then run one engine/chunk per hold. For example:
 ```sh
 LLAMA_HF_PARITY_GRAPH=1 \
 GPU_LOCK_LABEL=hf-egraph-4 GPU_LOCK_EXPECT=1500 GPU_LOCK_LIMIT=1800 \
-    /home/tmc/ml-explore/bin/gpu-lock -- \
+    ~/ml-explore/bin/gpu-lock -- \
     validation/hf_parity.sh "$CHECKPOINT" "$out" egraph 4
 ```
 

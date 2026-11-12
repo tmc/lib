@@ -80,7 +80,7 @@ zero spread and does not replace the HC rule.
 
 Raw log and continuation logits are retained at
 `~/tmp/ds4-kvc/20261007-restore/{corrected-gate.log,corrected-continuation.f32}`
-on DGX and mirrored in `~/tmp/ds4-lib-workflow/20261007-kvc-restore` on the Mac.
+on the GB10 host and mirrored in `~/tmp/ds4-lib-workflow/20261007-kvc-restore` on the Mac.
 The logit SHA-256 is
 `da84dcb26a141578a10ff93e43453a39c4a9b0aeb5fff3b48f8318bacc787433`.
 Device upload is measured; continuation parity is not closed. The next

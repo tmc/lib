@@ -8,7 +8,7 @@ catalog updates and a second workload's replay. A category is a heuristic;
 counter collection does not establish the causal value of its recommended rule.
 No speedup threshold or promotion is asserted.
 
-Run only after independent source/packet review on an authorized DGX. From the
+Run only after independent source/packet review on an authorized GB10 host. From the
 sealed worktree's `nvidia` directory, the coordinator sets absolute persistent
 receipt paths and the exact source manifest SHA256. The receipt directory must
 not exist. The test verifies every manifested deployed source file before opening
@@ -16,7 +16,7 @@ the device. Submit this payload through the coordinator's independently reviewed
 bounded watchdog, which must contain the whole nested gpu-lock process group:
 
 ```
-/home/tmc/ml-explore/bin/gpu-lock env GOWORK=off \
+~/ml-explore/bin/gpu-lock env GOWORK=off \
   CUDASEARCH_MEMORY_NATIVE=1 \
   CUDASEARCH_MEMORY_RECEIPTS="$receipt_dir" \
   CUDASEARCH_MEMORY_SOURCE_MANIFEST="$source_manifest" \

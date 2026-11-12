@@ -19,7 +19,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahotswap"
 )
 
-// This consumer runs on the Mac. The operator starts the demo on DGX and owns
+// This consumer runs on the Mac. The operator starts the demo on the GB10 host and owns
 // the SSH forward. A finite server launched under the real GPU-lock holder
 // inherits its verified holder PID and directory for nested request leases.
 // An unrelated outer holder without that inheritance would block the server.

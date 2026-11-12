@@ -83,7 +83,7 @@ This is an active implementation, not a claim of full nccl-tests equivalence.
 GPU validation of half, bfloat16, and FP8, traffic matrices/spread selection, and coverage of advanced graph, registration,
 device-kernel, RMA, MPI, and multi-thread modes remain to be assessed or implemented.
 
-The qualified DGX has one GB10 GPU. Its single-rank runs can check ABI calls,
+The qualified GB10 host has one GPU. Its single-rank runs can check ABI calls,
 local buffer semantics, arithmetic identity cases, and reporting conventions.
 They cannot prove inter-GPU reduction, peer routing, or network transport. CPU
 multi-rank oracle tests are separate evidence and do not fill that hardware gap.
@@ -138,7 +138,7 @@ Physical validation of this option remains pending.
 `-register` enables NCCL local registration for both allocated buffers (reference
 `-R 1`). Registrations are released before communicators and device memory,
 including when later setup fails. This option has not yet been exercised on
-the DGX; it does not claim symmetric registration or a performance benefit.
+the GB10 host; it does not claim symmetric registration or a performance benefit.
 
 The comparator atomically checkpoints `comparison.json` after each checked case.
 `RequestedWorkloads` and `FinishedWorkloads` count operation/reduction/size

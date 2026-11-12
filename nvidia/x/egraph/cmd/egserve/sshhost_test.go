@@ -14,16 +14,16 @@ func TestValidSSHHost(t *testing.T) {
 		host string
 		want bool
 	}{
-		{"bare", "dgx", true},
-		{"user", "tmc@dgx", true},
+		{"bare", "gpu-host", true},
+		{"user", "user@gpu-host", true},
 		{"fqdn", "gpu-01.example.com", true},
 		{"ipv4", "10.0.0.5", true},
 		{"empty", "", false},
 		{"option", "-V", false},
 		{"option with value", "-oProxyCommand=id", false},
-		{"space", "dgx id", false},
-		{"semicolon", "dgx;id", false},
-		{"slash", "dgx/x", false},
+		{"space", "gpu-host id", false},
+		{"semicolon", "gpu-host;id", false},
+		{"slash", "gpu-host/x", false},
 		{"two at", "a@b@c", false},
 		{"leading at", "@host", false},
 		{"trailing at", "host@", false},

@@ -2,7 +2,7 @@
 
 Every row ties a change to the capture that motivated it and the capture that
 judged it. Captures are large binaries and are never committed; they live on
-dgx under `~/tmp/richprof/` and are identified here by their cudaprof session
+the GB10 host under `~/tmp/richprof/` and are identified here by their cudaprof session
 id, which is printed in the capture's status JSON and is unique per run.
 
 Read this top to bottom for the narrative. Each entry states what was measured,
@@ -15,7 +15,7 @@ This section is the spine. Everything below it is chronological and much
 longer; this is what the campaign was about and how to read the rest.
 
 **What the campaign was asked to do.** Close the performance gap between
-ds4-min's CUDA path and the C reference on a DGX Blackwell GB10, without
+ds4-min's CUDA path and the C reference on a Blackwell GB10 host, without
 moving the output. The output constraints are in *Standing gates* below,
 and they held throughout: the decode digest `665ac935` and the two-token
 continuation `[15342, 201]` never moved.
@@ -222,7 +222,7 @@ Any change below is only admissible if all of these hold after it:
   oracle-anchored invariant here, and it is two tokens deep.** See the arm
   result below for what that fails to catch.
 - `go test -tags cuda -count=1 ./` green in the ds4-min package
-- every GPU run on dgx taken under `/home/tmc/ml-explore/bin/gpu-lock`, with
+- every GPU run on the GB10 host taken under `~/ml-explore/bin/gpu-lock`, with
   the lock label recorded in the row
 
 ## Measurement conventions
@@ -1650,11 +1650,11 @@ specifically, so it is available there but is not dead storage.
 ## Capture index
 
 Every measurement in this ledger, its lock label, where the artifact lives on
-`dgx`, and the script that produced it. Scripts are on the Mac under
-`~/tmp/claude-tmp/` and uploaded to `~/tmp/` on `dgx`. All GPU runs held
-`/home/tmc/ml-explore/bin/gpu-lock` (which takes no `--label`; it assigns one).
+the GB10 host, and the script that produced it. Scripts are on the Mac under
+`~/tmp/claude-tmp/` and uploaded to `~/tmp/` on the GB10 host. All GPU runs held
+`~/ml-explore/bin/gpu-lock` (which takes no `--label`; it assigns one).
 
-| label | script | artifact on dgx | what it established |
+| label | script | artifact on the GB10 host | what it established |
 |---|---|---|---|
 | 4016301 | -- | -- | baseline at commit `dc859655` |
 | 4027530 / 4029xxx | -- | -- | Go/C phase split |
@@ -3761,7 +3761,7 @@ The last row is what makes this an A/B rather than two builds: adding the
 `_store16` sibling entry point leaves the default kernel's machine code
 bit-identical, so the STORE32 arm *is* the shipped kernel and the comparison
 moves one thing. Artifacts and a `regen.sh` are at
-`dgx:/home/tmc/tmp/claude-d2r-sass-20260919/`; the compile driver reproduces
+`gpu-host:~/tmp/claude-d2r-sass-20260919/`; the compile driver reproduces
 `cudaMathFiles`/`cudaSourceChunk`/`cudaMathCompilationSource` and spells the
 flags out (`--gpu-architecture=sm_121 --generate-line-info
 --extra-device-vectorization --include-path=/usr/local/cuda/include`) rather
@@ -4032,7 +4032,7 @@ unchanged. The disclosure attached to it is the right one: this validates the
 snapshot and comparator wiring, **not** the ability to detect a device
 arithmetic mutation, and it is one position of one layer.
 
-Artifacts: `dgx:/home/tmc/tmp/ds4-C8332C52-baseline-20260919/`, with
+Artifacts: `gpu-host:~/tmp/ds4-C8332C52-baseline-20260919/`, with
 `context-run.log`, `stage-run.log`, the six `context-*` and five `stage-*`
 directories, and `stage-compare.py`. No production or reference-tree writes.
 
@@ -4236,7 +4236,7 @@ written *before* the data rather than after. Pre-registration does not protect
 a claim whose reasoning was never checked; it only fixes the time at which the
 unchecked claim is made.
 
-Raw evidence: `dgx:/home/tmc/tmp/ds4-C8332C52-baseline-20260919/attention-*`,
+Raw evidence: `gpu-host:~/tmp/ds4-C8332C52-baseline-20260919/attention-*`,
 with per-stage SHA256 for both implementations at both positions. All controls
 pass: three C arms reproduce all five historical states byte-for-byte, three Go
 arms reproduce all ten scalar logit payloads, exact file/count/shape checks
@@ -4525,7 +4525,7 @@ Two constraints on the way forward, stated before a window opens rather than
 after one closes:
 
 1. **The reference is read-only.** Any observer extension lives in a scratch
-   copy; `/home/tmc/go/src/github.com/antirez/ds4` is not written to.
+   copy; `~/go/src/github.com/antirez/ds4` is not written to.
 2. **An extraction hook can change the route it observes.** This campaign has
    already paid for that once: a C dump that disables fused norm/RoPE yields an
    unfused intermediate compared against Go's fused one, and endpoint
@@ -5154,7 +5154,7 @@ receipts above.
 ### Oracle receipt index
 
 The pinned renderer receipt uses the clean `11e8cad` oracle exported on the
-DGX. The hashes below are copied from the receipt, not shortened from memory:
+GB10 host. The hashes below are copied from the receipt, not shortened from memory:
 
 | item | value |
 |---|---|
@@ -5178,7 +5178,7 @@ full-model CUDA numerical or performance qualification.
 |---|---|---|---|
 | sampler and CLI sampling controls | PASS (host) | `294f40793`, `63f49a1a4`, `075595f3a`, `8d11e2f53` | independent float32 reference, 7x256 seeded replay grid, xorshift transition and no-draw mutation tests; no GPU seeded-decode oracle |
 | chat thinking/system modes | PASS (host) | `eb3f2492a`, `989b0b9f6`, `2559ed2ea`, `c6eaa82fd` | renderer/parser tests, fail-closed mode-specific stop boundaries (`-nothink` stops on reasoning markers), and provenance-bound corpus validation (ordinal, matching case IDs, rendered-input and token hashes); upstream default decision B2 remains open |
-| full renderer corpus against upstream | PASS | `11e8cad` (full hashes in the Oracle receipt index above) | Candidate `2dcc13fb3`, SHA `d4209b7d9bac47a17430611d13b703c8e14264605e45f53de5b73926f5e41719`, ran 288/288 exact, 0 mismatches, 0 skipped under one DGX `gpu-lock` lease. Punctuation mutation failed 60/96 and rendered-input mutation failed 12/12. Host/backend: DGX Spark / CUDA `sm_121`; numeric context is UNREAD. Receipt `~/tmp/agent-collab/ds4-min/20260927-C8332C52-renderer-gate-2dcc13fb3.md` |
+| full renderer corpus against upstream | PASS | `11e8cad` (full hashes in the Oracle receipt index above) | Candidate `2dcc13fb3`, SHA `d4209b7d9bac47a17430611d13b703c8e14264605e45f53de5b73926f5e41719`, ran 288/288 exact, 0 mismatches, 0 skipped under one GB10-host `gpu-lock` lease. Punctuation mutation failed 60/96 and rendered-input mutation failed 12/12. Host/backend: DGX Spark / CUDA `sm_121`; numeric context is UNREAD. Receipt `~/tmp/agent-collab/ds4-min/20260927-C8332C52-renderer-gate-2dcc13fb3.md` |
 | renderer corpus JSONL gate | PASS (host) | `401ff7324` | Versioned 24-case oracle/candidate schema with rendered-input and signed-int32 little-endian token hashes, bounded records/lines, and mutation tests; missing corpora return `UNMEASURED`, and the named upstream corpus comparison remains a separate runtime receipt |
 | renderer corpus gate CLI | PASS (host) | `888b1f1ca` | `ds4-renderer-gate` emits the deterministic receipt and exits 0 only for PASS, 1 for FAIL/UNMEASURED, and 2 for usage or malformed input; it does not fabricate a missing oracle corpus |
 | prefix files and raw token dump | PASS (host) | `c1faccc49`, `a60d9e7a1`, `0afb83883` | strict parser and byte-format tests; no local C token corpus |
@@ -5199,7 +5199,7 @@ full-model CUDA numerical or performance qualification.
 | versioned KV/session persistence seam | PARTIAL (host) | `90015e0c9`, `4ab756faf`, `069177da8`, `93bbb4e23`, `34e583f32`, `0a61cb5d4`, `d0aaceb87`, `935f082f5`, `0df849d47` | bounded private Session Save/Load and DSKV Q2/Q4 envelope; host prefix Store adds atomic files, longest-prefix lookup, filters, touch, and eviction; session continuation, save/load/save identity, aligned 2048-token split invariance, trailing-data and geometry mutation gates pass; a synchronized upstream KVC sample is now available and its payload header is named correctly (`HeadDim`/`IndexerHeadDim`), but payload restoration still requires a backend codec and runtime qualification; CUDA payload integration remains unmeasured |
 | GGUF config/support and inspect | PASS (host) | `ada211498`, `296f65a7d` | metadata-derived support and backend-free summary tests |
 | think-budget controller | PASS (host) | `cd1617f1c` | hard/soft/rank/queued-close mutation tests |
-| independent State/package split | PARTIAL (B3 resolved) | `c4fb160d1`, `77ec722ca`, `3e79e1cf2`, `ee8478b43`, `53288f751`, `482c2d3ec`, `6e7151e87` | nested package and lifecycle seam landed; CUDA/Metal request adapters own one request state and preserve batch evaluation; CUDA State bridge passes the registered F1 digest gate on DGX; Metal hardware F1 and multi-request runtime qualification remain open |
+| independent State/package split | PARTIAL (B3 resolved) | `c4fb160d1`, `77ec722ca`, `3e79e1cf2`, `ee8478b43`, `53288f751`, `482c2d3ec`, `6e7151e87` | nested package and lifecycle seam landed; CUDA/Metal request adapters own one request state and preserve batch evaluation; CUDA State bridge passes the registered F1 digest gate on the GB10 host; Metal hardware F1 and multi-request runtime qualification remain open |
 | server/KV persistence | PARTIAL (host) | `590ff02dc`, `90015e0c9`, `4ab756faf` | bounded server endpoints and private Session/DSKV persistence exist with mutation tests; full upstream API/tool semantics, CUDA payload integration, and upstream `.kv` interoperability remain unmeasured |
 | speculative decode | PARTIAL (host contract) | `9eadf0ecd`, `e9cb67256`, `fde99122f` | backend-independent drafter/verifier contract, snapshot rollback, greedy acceptance, exact verifier-row shape gate with restore-on-mismatch, and a seeded point-mass exact-sampling/replacement distribution gate; GPU kernels and cross-implementation gates remain unmeasured |
 | quant variants and cross-implementation gates | PARTIAL (host manifest) | `e4cf6093a`, `dd84bbc6b`, `fbc452cc6` | fail-closed registered ds4f-q2 profile, float64-reference Q8_1 activation validation, and strict 43-layer IQ2_XXS/Q2_K, Q4_K and MXFP4 layout validation, including required routed-expert dimensions; no CUDA/Metal dispatch or cross-implementation gate |
@@ -5291,7 +5291,7 @@ decisions. No synthetic corpus or host-only rerun can close that gate.
 ### Metal hardware F1 qualification hold (2026-09-28)
 
 The focused Metal runtime gates all skipped because the pinned GGUF and oracle
-state are available only on DGX, not on this Mac. No model execution occurred;
+state are available only on the GB10 host, not on this Mac. No model execution occurred;
 the zero test exit is therefore not a qualification. Receipt:
 `~/tmp/agent-collab/ds4-min/20260928-metal-f1-qualify-hold.md`.
 
@@ -5302,7 +5302,7 @@ kernel and dispatches speculative-width batches to it while retaining the
 existing prefill kernel for larger batches. Host differential tests cover
 batches 2--8 against the sequential oracle, and source/register guards fail
 closed if the kernel symbol or width contract drifts. Linux cross-compilation
-and `git diff --check` pass. This is an implementation slice only: no DGX
+and `git diff --check` pass. This is an implementation slice only: no GB10-host
 CUDA compilation or runtime qualification has been performed, and the
 IQ2_XXS/Q2_K speculative kernels and cross-implementation gates remain open.
 
@@ -5317,11 +5317,11 @@ multi-token weight layout or a complete speculative verifier. The differential
 test compares the adapter with sequential device calls and independent CPU
 dequantization for n=1,2,8. On this host the CUDA test is UNMEASURED because
 there is no runnable device; Linux cross-compilation and host contract tests
-pass. Commit and receipt are recorded with this entry; a DGX runtime receipt,
+pass. Commit and receipt are recorded with this entry; a GB10-host runtime receipt,
 speculative state/snapshot integration, and cross-implementation gate remain
 open.
 
-The bounded adapter now has a DGX runtime receipt. Source `cbf598097224af90ef6af9e5804782be78ce20eb`, test binary SHA
+The bounded adapter now has a GB10-host runtime receipt. Source `cbf598097224af90ef6af9e5804782be78ce20eb`, test binary SHA
 `83e30c80738742b38419d931c23e0273f06e27f22f3a9f78f1fbbb8fa732b20b`, and raw
 log SHA `94409211c6194a9b1ea064f12b9860ce9d114a919f3104cb08a51a1fed043076`
 were exercised on the GB10 host under gpu-lock. Batch widths 1, 2, and 8
@@ -5531,7 +5531,7 @@ fail-open defect without claiming an upstream golden corpus or runtime parity.
 The 2026-09-30 KVC restore audit (`~/tmp/agent-collab/ds4-min/20260930-
 C8332C52-kvc-restore-blocker.md`) confirms that upstream's payload ABI is
 specified, but ds4-min still lacks the synchronized device copies, logical
-ring mapping, atomic preflight/restore, graph invalidation/rebuild, and DGX
+ring mapping, atomic preflight/restore, graph invalidation/rebuild, and GB10-host
 continuation gate needed to implement it safely. `cudaRequestState` therefore
 continues to fail closed with `ErrUnimplemented`; the metadata inspector must
 not be promoted to payload loading.
@@ -5586,7 +5586,7 @@ transcript corpus, and the unresolved CLI default decision. It is a scope
 receipt, not a parity claim; each item names the missing authority or runtime
 evidence needed before implementation can be promoted.
 
-The Q8_0 CUDA dispatch slice is PARTIAL. On DGX GB10, the isolated
+The Q8_0 CUDA dispatch slice is PARTIAL. On the GB10 host, the isolated
 `TestCUDAQualificationQ80Quantization` and `TestCUDAQualificationQ80Matvec`
 suite passed under `gpu-lock`: quantizer fixtures were byte-exact, and matvec
 shapes 17x32, 17x96, 17x4096, and 17x8192 stayed within the registered 1e-4
@@ -5596,13 +5596,13 @@ tolerance with mutation/shape coverage. Receipt:
 This does not qualify IQ2_XXS/Q2_K production paths, Metal, or full-model
 cross-implementation parity.
 
-The targeted IQ2/Q8_1 truncation control also passed on DGX GB10 under
+The targeted IQ2/Q8_1 truncation control also passed on the GB10 host under
 `gpu-lock`: `TestCUDAQualificationIQ2Q81IntegerTruncation` observed device
 results +/-5 and the independent mathematical reference +/-5.375. Receipt:
 `~/tmp/ds4-iq2-q81-qualification-20260930.txt`, SHA-256
 `15c0778a7a8839a39ff78830789237703906043d3d162188c177d800c3ee8533`.
 
-The Q8_1 synthetic dispatch controls also passed under `gpu-lock` on DGX GB10:
+The Q8_1 synthetic dispatch controls also passed under `gpu-lock` on the GB10 host:
 `TestCUDAQualificationQ81Quantization` (all fixtures byte-exact),
 `TestCUDAQualificationQ81BatchQuantize` (batch widths 2 through 32 plus
 short-input/output/stride and zero-batch mutations), and
@@ -5660,7 +5660,7 @@ Error-contract cases may omit thinking metadata; generation cases still retain
 their explicit thinking mode for provenance comparison.
 Malformed request bodies are preserved for non-2xx error cases while successful
 cases remain canonical-JSON validated; the live G1 corpus cases were smoke-
-loaded from the DGX recording.
+loaded from the GB10-host recording.
 
 ### 2026-10-04 speculative identity margin validation: HOST PASS
 
@@ -5704,34 +5704,34 @@ gates. Receipt: `~/tmp/agent-collab/ds4-min/20261004-F7FA2607-f16-landing/receip
 
 The selected-expert Q8_1 gate was repaired by `e3ddbbdf6`: replacing fast-math
 division with `__fdiv_rn` removes deterministic half-step activation errors.
-The DGX rerun passed widths 256, 1024, and 4096 with source-reference deltas
+The GB10-host rerun passed widths 256, 1024, and 4096 with source-reference deltas
 within the registered tolerance. Receipt:
 `~/tmp/ds4-experts-q81-fdiv-rn-20260930.txt`, SHA-256
 `f4304004588a2731b859688efd05bc65ee6f745f6b992e4ed233df23954bc306`.
 
 The selected-expert Q8_1 gate remains FAIL/UNMEASURED for production use. After
 correcting its test helper to exercise the batched quantizer for multi-row
-inputs (`a504e87b8`), DGX runs fail deterministically in the activation byte
+inputs (`a504e87b8`), GB10-host runs fail deterministically in the activation byte
 check at widths 256, 1024, and 4096. Receipt:
 `~/tmp/ds4-experts-q81-fixed-test-20260930.txt` (SHA-256
 `02aaec556bbade40801de3e98767966ab9e1937c04e38fcc28182c96e799aacd`). This exposes a real device
 rounding/layout mismatch and must be fixed before expert dispatch is promoted.
 
 That failure was corrected by `e3ddbbdf6` and is superseded by a full-suite
-DGX receipt. Quantization, batch quantization, Q8_1 matvec (32 through 8192
+GB10-host receipt. Quantization, batch quantization, Q8_1 matvec (32 through 8192
 columns), selected-expert Q8_1 (256/1024/4096), and MMQ block byte identity all
 pass under one lock window. Receipt:
 `~/tmp/ds4-q81-full-fixed-20260930.txt`, SHA-256
 `58430a598007375bcabef1e73d38bc5bf09e045b5adacbb56f6ff10de0baee71`.
 
-The registered full-model CUDA oracle trace remains FAIL on DGX: the
+The registered full-model CUDA oracle trace remains FAIL on the GB10 host: the
 teacher-forced run disagreed on 1 of 10 selected tokens, with four steps below
 the leader-margin safety threshold and maximum logit error about 4.61. Receipt:
 `~/tmp/ds4-oracle-trace-20260930.txt`, SHA-256
 `ab6abb86a06171cb0e1966b0687c88a4ebc35e882769fa50509b808d67f05d41`.
 
 The Q8_K expert route was repaired by `4bf86d253`, using `__fdiv_rn` and
-`__fmul_rn` for the quantizer's scale and integer-code calculation. The DGX
+`__fmul_rn` for the quantizer's scale and integer-code calculation. The GB10 host
 rerun passed `TestCUDAQualificationExperts` for 256, 768, and 4096-column
 inputs, including IQ2/Q2 selected projections, Q8_K byte identity, invalid-ID
 poison checks, and output mutation controls. Receipt:
@@ -5739,7 +5739,7 @@ poison checks, and output mutation controls. Receipt:
 `64b979298929c7b8d777f798ad6ee37ab06e3897702460072fcec047a3fe264e`.
 
 The combined expert-dispatch, gather-differential, and SIMD-vs-scalar receipt
-also passes on the DGX under one lock window. It covers production and odd-tail
+also passes on the GB10 host under one lock window. It covers production and odd-tail
 SIMD shapes, IQ2/Q2 selected routes, rotated-routing negative controls, and
 Q8_K byte identity with invalid-ID checks. Receipt:
 `~/tmp/ds4-expert-dispatch-fixed-20260930.txt`, SHA-256
@@ -5789,7 +5789,7 @@ validating supplied schemas but excluding them from prompt construction; other
 unsupported policies fail closed. Focused server tests pass. Commit
 `94b744fb4`.
 
-The registered deep-context CUDA decode qualification passes on DGX. The
+The registered deep-context CUDA decode qualification passes on the GB10 host. The
 2048-token prefill reaches the expected ratio-4 state (`attn.n=indexer.n=512`),
 16 decode positions cross the 512-row boundary to 516, every measured phase
 retains positive unattributed residue, and the median full decode step is
@@ -5948,7 +5948,7 @@ the required save -> fresh process -> load -> continue gate cannot run until
 CUDA/Metal State codecs define synchronization, device-copy, and graph
 semantics. Receipt: `~/tmp/agent-collab/ds4-min/20260930-g4-upstream-kvc-hold.md`.
 
-A bounded CUDA smoke passed on DGX under `gpu-lock` for the existing Q8_1
+A bounded CUDA smoke passed on the GB10 host under `gpu-lock` for the existing Q8_1
 activation/batch quantization and matvec qualification tests plus the
 byte-equal block quantizer control. The speculative test pattern matched no
 tests in that older tree, so no speculative result is claimed. The run was on
@@ -5959,7 +5959,7 @@ for the bounded synthetic/device adapters only, not production speculative
 snapshot/restore or full-model quantized parity. Receipt:
 `~/tmp/agent-collab/ds4-min/20260930-cuda-bounded-qualification-receipt.md`.
 
-The current ds4-min source was then run in an isolated DGX worktree at commit
+The current ds4-min source was then run in an isolated GB10-host worktree at commit
 `3ad52de0c` under `gpu-lock`. Q8_1 scalar and batched quantization/matvec,
 `TestCUDAQuantMMQBlocksByteEqual`, and the bounded speculative batch and
 selected-small-batch kernels all passed on GB10 (`rc=0`, 10.804s). This still
@@ -5993,7 +5993,7 @@ or qualify fresh-process continuation.
 The CUDA request State now has an owner-bound device-resident snapshot and
 restore implementation. It synchronizes before copying mutable request
 buffers, preserves compressed-cache row counts, request position, and host
-logits, and rejects cross-runtime restores. The opt-in DGX GB10 gate passed at
+logits, and rejects cross-runtime restores. The opt-in GB10-host gate passed at
 commit `ccfe203ce` (`rc=0`, one `gpu-lock` lease): evaluate, snapshot, mutate,
 restore, replay, and byte-compare logits, plus foreign-state rejection. The
 first runtime attempt exposed zero-length optional-buffer allocation and was
@@ -6002,7 +6002,7 @@ Save/Load, Metal persistence, and graph interaction remain UNMEASURED.
 Receipt: `~/tmp/agent-collab/ds4-min/20260930-C8332C52-state-runtime-receipt.md`.
 
 The current branch's CUDA quantized/speculative synthetic qualification suite
-passed on DGX GB10 under one `gpu-lock` lease: Q8_0/Q8_1/Q8_K quantizers and
+passed on the GB10 host under one `gpu-lock` lease: Q8_0/Q8_1/Q8_K quantizers and
 matvecs, expert paths, Q8_1 batching, MMQ byte equality, QKV D2R, HC post, and
 small-batch speculative kernels (`rc=0`, 16.447 s). This is a device receipt,
 not full-model cross-implementation parity or a registered quant digest. The
@@ -6011,7 +6011,7 @@ separate raw-attention qualification still fails at capacity 128, positions
 `~/tmp/agent-collab/ds4-min/20260930-C8332C52-quant-physical-receipt.md`.
 
 The CUDA State now exposes a rollback-capable scalar `dsv4.SpeculativeVerifier`.
-Its DGX gate passed through the public `dsv4.NewSpeculator` path: a two-token
+Its GB10-host gate passed through the public `dsv4.NewSpeculator` path: a two-token
 proposal accepted one token, rejected the second, restored the frontier, and
 replayed the accepted prefix (`accepted=1 committed=1`, `rc=0`). Commit
 `383750814`; receipt:
@@ -6028,7 +6028,7 @@ fail-closed on matching model/context/temperature/seed provenance, contiguous
 steps, valid digests, and early token divergence (`27a5daad9`). It is a
 host-artifact gate only; no C-vs-Go GPU trace has been qualified.
 
-CUDA State serialization is now runtime-qualified. Under one DGX GB10
+CUDA State serialization is now runtime-qualified. Under one GB10-host
 `gpu-lock` lease, Save after two evaluations, mutate with a third evaluation,
 Load, and replay produced byte-identical logits (`rc=0`, payload 54,595,444
 bytes). Test commit `46b882e8d`, implementation `8e047eccf`; receipt:
@@ -6058,7 +6058,7 @@ or source-to-binary receipt exists; post-tokenizing rendered responses is not
 provenance-safe. Receipt:
 `~/tmp/agent-collab/ds4-min/20260930-server-golden-probe-2-hold.md`.
 
-The seeded decode artifact path is now exercised on the DGX with a pinned
+The seeded decode artifact path is now exercised on the GB10 host with a pinned
 candidate (`93a060e24`, numeric-gate commits `0f381a73b`/`7710256b0`) and the
 11e8cad CUDA oracle. Both arms emitted 16 raw per-step logit vectors for the
 same 2048-token stream under one GB10 `gpu-lock` lease. Top-1 tokens agree
@@ -6084,7 +6084,7 @@ implementation parity. The server G1-G9 audit likewise found no safe runtime
 implementation without the pinned upstream corpus; receipt:
 `~/tmp/agent-collab/ds4-min/20260930-server-g1-g9-audit-hold.md`.
 
-The current branch (`14bd24e04`) was rebuilt in an isolated DGX worktree
+The current branch (`14bd24e04`) was rebuilt in an isolated GB10-host worktree
 (`vcs.modified=false`, binary SHA-256
 `65f66f492cb7bec375cf159fab4a67b4ebf31696921470599a6d522bc217bcad`). Under
 separate `gpu-lock` leases, the focused CUDA State, speculative, and bounded
@@ -6148,7 +6148,7 @@ has no equivalent case runner, licensed payload corpus, grader, or strict
 trace writer. No comparison was made. Receipt:
 `~/tmp/agent-collab/ds4-min/20260930-eval-smoke-runtime-hold.md`.
 
-Raw-attention capacity-128 remains a narrow oracle HOLD. On DGX GB10,
+Raw-attention capacity-128 remains a narrow oracle HOLD. On the GB10 host,
 capacity 4 passes; positions 127-129 fail only chronological-score checks
 (`2.12e-5`, `2.26e-5`, and `4.53e-5` against their tolerances), while shape,
 cache-row, output, and fused-vs-scalar bit checks pass. A temporary
@@ -6187,7 +6187,7 @@ Metal hardware run, and batched speculative performance remain open. Receipt:
 The CUDA ballast pressure control is now exposed as the validated `-ballast-gib`
 CLI flag. It preserves `DS4_CUDA_BALLAST_GIB` when the flag is absent, rejects
 non-positive explicit values, and passes the full host test and vet suites. This
-is a reproducible host/CLI entry point for the existing DGX pressure control;
+is a reproducible host/CLI entry point for the existing GB10-host pressure control;
 it is not a new parity or performance result. Receipt:
 `~/tmp/agent-collab/ds4-min/20260930-C8332C52-ballast-cli-receipt.md`.
 
@@ -6207,7 +6207,7 @@ at device lifetime and graph semantics. Receipt:
 `~/tmp/agent-collab/ds4-min/20260930-state-contract-amend01-audit.md`.
 
 The current committed tree `c24cf7c4b` passed the registered CUDA State gates
-on DGX GB10 under `gpu-lock`: speculative verification accepted one token and
+on the GB10 host under `gpu-lock`: speculative verification accepted one token and
 committed one, snapshot/restore replayed bit-identical logits and rejected a
 foreign State, and serialized Save/Load replayed 129,280 logits bit-identically
 from a 54,595,444-byte payload. This strengthens the CUDA single-request
@@ -6215,7 +6215,7 @@ qualification but does not close Metal hardware/graph or full multi-request
 isolation. Receipt:
 `~/tmp/agent-collab/ds4-min/20261001-C8332C52-current-branch-state-gates.md`.
 
-The interleaved CUDA State gate now passes on DGX GB10 at commit `e863bdf59`:
+The interleaved CUDA State gate now passes on the GB10 host at commit `e863bdf59`:
 two request states evaluated alternating token/position sequences and matched
 serial reference states bit-for-bit across three positions. This strengthens
 single-process multi-request isolation for CUDA, but is not a concurrent,
@@ -6228,7 +6228,7 @@ relative tolerances, and first failure, with mutation tests and explicit CLI
 flags. This is a host evidence improvement; it does not create the missing
 upstream frontier corpus or a physical F7 receipt.
 
-A same-runtime batch-vs-serial split probe is explicitly HOLD. Its DGX run
+A same-runtime batch-vs-serial split probe is explicitly HOLD. Its GB10-host run
 found `max_abs=0.85561305` at logit 61784, so the result is not a rounding-
 level split difference and cannot qualify the BatchEvaluator contract. The
 probe was removed from the passing interleaving gate; route/position and
@@ -6252,7 +6252,7 @@ kernel and cross-implementation gates remain open.
 ### 2026-10-01 server G1-G9 corpus re-audit: HOLD
 
 The Phase 2 server surface was re-audited against the pinned upstream source
-at `11e8cad4473716a41baf4d62e92ed9764a00fce6` and the available DGX tree.
+at `11e8cad4473716a41baf4d62e92ed9764a00fce6` and the available GB10-host tree.
 The current `dsv4server` package still has the safe host-side seam and strict
 txtar comparator (`dsv4server/golden.go`, with mutation tests in
 `golden_test.go`). It does not have a cross-implementation transcript corpus.
@@ -6262,7 +6262,7 @@ integration tests, and model-local top-k vectors, but no `ds4srvgolden` helper,
 server request/response/token transcript corpus, or checked-in
 `cmd/ds4-server/testdata` matching spec 04. The upstream `local-golden.vec`
 files are model logit/top-k fixtures, not HTTP server transcripts and cannot
-prove G1-G9. A DGX search likewise found no retained server-golden or
+prove G1-G9. A GB10-host search likewise found no retained server-golden or
 transcript artifact. The pinned oracle binary and model alone are insufficient:
 recording still needs an owner-approved fixed request corpus and a reproducible
 trace/response receipt.
@@ -6318,7 +6318,7 @@ frontier evidence, seeded decode, KV/server runtime gates, speculative G1-G3,
 physical Q4_K/MXFP4 admission, and physical G7 execution. Receipt:
 `~/tmp/agent-collab/ds4-min/20261002-C8332C52-checklist-audit.md`.
 
-The physical-gap audit found no safe performance edit without a new DGX
+The physical-gap audit found no safe performance edit without a new GB10-host
 capture; the next evidence-bearing gate is a matched seeded-decode stage
 observer at position 9. The retained endpoint failure is real but does not
 localize normalized output, Q8_1 activation, output-head matvec, or another
@@ -6394,7 +6394,7 @@ pass. Receipt:
 ### 2026-10-01 State interleaved CUDA qualification
 
 The current State adapter passed the two-request interleaved isolation gate on
-DGX GB10. Each request's logits matched its serial reference while the
+the GB10 host. Each request's logits matched its serial reference while the
 requests were interleaved; the optimized legacy batch route remains outside
 the State contract. The locked run used source `6114095187fce7f523a6140e03c4655c765ba7cc`,
 State fix `8e782d7dd5b8378613016da44f1fccbc95df62de`, test binary
@@ -6492,7 +6492,7 @@ combination; benchmark package and CLI tests pass.
 
 ### 2026-10-03 physical quantized qualification repeat: PASS, scoped
 
-The locked DGX synthetic suite passed Q8_0, Q8_1, Q8_K, IQ2/Q2 expert,
+The locked GB10-host synthetic suite passed Q8_0, Q8_1, Q8_K, IQ2/Q2 expert,
 selected Q8_1, QKV D2R, HC post, MMQ byte-identity, aligned-bit, and bounded
 speculative-kernel fixtures (`rc=0`, 16.702s) on GB10 driver 580.173.02,
 source `6114095187fce7f523a6140e03c4655c765ba7cc`. This repeats existing
@@ -6513,7 +6513,7 @@ change promotes no additional parity claim.
 
 ### 2026-10-03 current-head CUDA State interleaving: PASS, scoped
 
-The current branch was synchronized into an isolated DGX checkout and the
+The current branch was synchronized into an isolated GB10-host checkout and the
 four-state interleaving gate passed under `gpu-lock` at commit
 `6bb56ff43f1b55b8e7e67bcd84244d95459b7ccc`. Two request states were evaluated
 in alternating token/position order and two independent serial references
@@ -6531,18 +6531,18 @@ existing CUDA diagnostics. Absent selectors preserve the registered rows;
 explicit non-negative positions reach the layer, QKV, attention, HC, and raw
 KV dump helpers needed for seeded first-difference localization. Malformed or
 negative values fail closed. The Linux parser gate passed under `gpu-lock` on
-the current synchronized DGX checkout. This is a diagnostic contract only;
+the current synchronized GB10-host checkout. This is a diagnostic contract only;
 it does not claim numerical parity or alter the default execution path.
 
 ### 2026-10-03 decode position-2049 layer-dump contract: PASS, diagnostic
 
 Commit `6c8a57200` removes the decode dump hook's hard-coded position-2048
-guard. With `DS4_DUMP_POSITION=2049`, the current DGX build emitted all 43
+guard. With `DS4_DUMP_POSITION=2049`, the current GB10-host build emitted all 43
 `hc_ffn_post` layer files for the two-token decode run under `gpu-lock`;
 before the change, the selector emitted only the L00/L01 raw-attention files.
 The run used binary SHA-256
 `55a8d4ffce51cd6602b275410060628e1c7c2d5897dcefc2e66e52c8249e9cff` and
-returned `rc=0`. The isolated DGX checkout reported
+returned `rc=0`. The isolated GB10-host checkout reported
 `vcs.revision=6bb56ff43f1b55b8e7e67bcd84244d95459b7ccc` and
 `vcs.modified=true`; the source change is pinned to the signed local commit
 above. This qualifies observability only. The C artifacts available for the
@@ -6571,7 +6571,7 @@ open. Receipt SHA-256:
 
 ### 2026-10-03 current-checkout CUDA State persistence: PASS, scoped
 
-On the same isolated current DGX checkout, both locked State persistence gates
+On the same isolated current GB10-host checkout, both locked State persistence gates
 passed: snapshot/restore in 100.74s and save/load in 100.13s (`rc=0`, total
 201.297s). Save/load serialized 54,595,444 bytes and restored 129,280 logits.
 This pins CUDA snapshot/restore and save/load behavior to the current checkout;
@@ -6581,7 +6581,7 @@ cross-implementation parity remain open. Receipt SHA-256:
 
 ### 2026-10-03 current-checkout CUDA State interleaving: PASS, scoped
 
-`TestCUDAStateInterleavedIsolationGate` also passed on the same current DGX
+`TestCUDAStateInterleavedIsolationGate` also passed on the same current GB10-host
 checkout under `gpu-lock` (`rc=0`, 107.015s). Two request-local states were
 evaluated in alternating token/position order and matched independent serial
 references. This closes the single-process CUDA isolation receipt for the
@@ -6592,7 +6592,7 @@ remain open. Receipt SHA-256:
 ### 2026-10-03 CUDA State graph replay: PASS, scoped
 
 Commit `a5dcbde42` adds the opt-in `TestCUDAStateGraphReplayGate`. On the
-current DGX checkout it captured the legacy runtime's graphs, reset the
+current GB10-host checkout it captured the legacy runtime's graphs, reset the
 backing state, replayed the same token, and compared logits byte-for-byte;
 the gate passed under `gpu-lock` (`rc=0`, 101.745s). This qualifies graph
 replay across reset for one CUDA runtime. Concurrent request-state graph
@@ -6627,7 +6627,7 @@ Receipt SHA-256:
 
 ### 2026-10-03 CUDA State interleaving rerun: PASS, scoped
 
-The current-checkout CUDA isolation gate was rerun on the DGX under
+The current-checkout CUDA isolation gate was rerun on the GB10 host under
 `gpu-lock` with `DS4_STATE_MULTI_REQUEST_GATE=1` and the pinned model. Two
 request-local states were evaluated in alternating order and matched their
 independent serial references (`rc=0`, 99.445s). This is a current-checkout
@@ -6652,7 +6652,7 @@ Receipt SHA-256:
 
 ### 2026-10-03 e-graph Q8_1 device gate: PASS, isolated
 
-The generated `q8_1_quantize` kernel passed on the DGX GB10 against the
+The generated `q8_1_quantize` kernel passed on the GB10 host against the
 independent Q8_1 value oracle. A source mutation replacing normalized division
 with raw rounding failed the oracle, as did the CPU mutation (`rc=0`, 1.050s
 under `gpu-lock`). This qualifies only the isolated generated quantizer
@@ -6680,7 +6680,7 @@ Receipt SHA-256: `71bb90d44f823aa89a52069b60fa6986341f355613902a9c605eed75f11ecc
 
 Commit `485091836` adds a slot-indexed selected-expert Q2_K x Q8_1 CUDA
 lowering, extraction and autotune coverage, plus an independent CPU oracle and
-device mutation gate. The generated kernel matched the oracle on the DGX GB10
+device mutation gate. The generated kernel matched the oracle on the GB10 host
 under `gpu-lock`; mutating expert selection from `ids[slot]` to `ids[row]`
 failed the oracle. The receipt also records and corrects the initial oracle
 defect that accumulated each four-subwindow reduction. This qualifies only
@@ -6695,7 +6695,7 @@ Receipt SHA-256:
 Commit `f96870eb9` adds a slot-indexed selected-expert IQ2_XXS x Q8_1 CUDA
 lowering, terminal extraction and autotune coverage, with a fixture oracle that
 uses independently fixed IQ2 codebook values and a device slot-index mutation.
-The generated kernel and mutation gate passed on the DGX GB10 under
+The generated kernel and mutation gate passed on the GB10 host under
 `gpu-lock`. This qualifies only the generated isolated operator; production
 dispatch, full-model parity, and performance remain open. Receipt:
 `~/tmp/ds4-lib-workflow/20261003-egraph-iq2-selected-device/receipt.txt`.
@@ -6707,7 +6707,7 @@ Receipt SHA-256:
 Commit `18929ba34` adds a packed Q4_K matvec lowering, terminal extraction and
 autotune coverage, with an independent packed-layout reference and a device
 low-nibble mutation gate. The generated kernel matched the reference on the
-DGX GB10 under `gpu-lock`, and the mutation failed as required. This qualifies
+GB10 host under `gpu-lock`, and the mutation failed as required. This qualifies
 only the generated isolated operator; production quantized dispatch,
 cross-implementation behavior, full-model parity, and performance remain
 open. Receipt:
@@ -6719,8 +6719,8 @@ Receipt SHA-256:
 
 Commit `088770f2a` adds an MXFP4 matvec lowering with E8M0 block scaling,
 terminal extraction and autotune coverage, plus an independent CPU value oracle
-and a device mutation gate. The generated kernel matched the oracle on the DGX
-GB10 under `gpu-lock`; mutating a packed nibble failed the oracle. This
+and a device mutation gate. The generated kernel matched the oracle on the GB10 host
+under `gpu-lock`; mutating a packed nibble failed the oracle. This
 qualifies only the generated isolated operator; production dispatch, full-model
 parity, and performance remain open. The follow-up oracle indexing correction
 is `44303e4b1`. Receipt:
@@ -6735,7 +6735,7 @@ snapshot or allocation for negative seeds, positions, and draft token IDs;
 `76292bf6b` validates restored CUDA attention/indexer layer counts against
 request-owned capacities before state mutation. Linux cross-build tests pass
 with `CGO_ENABLED=0`; physical State runtime and batched speculative parity
-remain open. The DGX CUDA State test reached initialization but timed out before
+remain open. The GB10-host CUDA State test reached initialization but timed out before
 the server hello, so no device qualification is claimed.
 Host receipt: `~/tmp/ds4-lib-workflow/20261003-contract-guards/receipt.txt`.
 Receipt SHA-256:
@@ -6760,7 +6760,7 @@ its QKV/FFN graphs, snapshot/restore must preserve the captured graph set and
 replay the rejected token with byte-identical logits. The gate is opt-in via
 `DS4_STATE_GRAPH_SNAPSHOT_GATE=1` and requires the pinned CUDA model plus
 `gpu-lock`; the Linux cross-build passes with `CGO_ENABLED=0`. The gate passed
-on the DGX under `gpu-lock` (`rc=0`, 111.616s) with the pinned model. This
+on the GB10 host under `gpu-lock` (`rc=0`, 111.616s) with the pinned model. This
 qualifies one request-local CUDA graph path only; concurrent request graph
 replay, Metal graphs, and C-vs-Go parity remain open. Receipt:
 `~/tmp/ds4-lib-workflow/20261004-state-graph-device/receipt.txt`.
@@ -6772,7 +6772,7 @@ Receipt SHA-256:
 Commit `5ae8d8343` adds an opt-in Linux gate that captures two request-local
 graph sets independently, replays both request streams concurrently, compares
 each result with its serial reference, and verifies graph counts remain stable.
-The gate passed on DGX under `gpu-lock` (`rc=0`, 102.511s) with the pinned
+The gate passed on the GB10 host under `gpu-lock` (`rc=0`, 102.511s) with the pinned
 model. This qualifies two independent request streams only; it does not claim
 same-request concurrency, Metal graph safety, or C-vs-Go parity. Receipt:
 `~/tmp/ds4-lib-workflow/20261004-concurrent-graph-device/receipt.txt`.
@@ -6813,8 +6813,8 @@ and verify the Q8_1 block load marker. `GOWORK=off go test -mod=mod
 only: production dispatch, CUDA compilation on the target toolkit, device
 oracle results, and ds4 decode parity remain unqualified.
 
-An isolated DGX compatibility receipt exercised the Q8_1 fusion tests against
-the remote CUDA API (`/Users/tmc/tmp/ds4-lib-workflow/20261004-q81-device/receipt.txt`).
+An isolated GB10-host compatibility receipt exercised the Q8_1 fusion tests against
+the remote CUDA API (`~/tmp/ds4-lib-workflow/20261004-q81-device/receipt.txt`).
 The focused RMS/SwiGLU/selected-matvec suites passed under `gpu-lock`, but the
 remote source was `6f598fee7` rather than this branch's `5953c249b`; the run
 therefore demonstrates API/device compatibility only, not branch-matched
@@ -6846,7 +6846,7 @@ spellings. Host tests cover terminal registration and all four selected Q8_1
 plans. This is an e-graph integration fix only; production dispatch, device
 qualification, and full-model decode parity remain open.
 
-The branch-matched Q8_1 device suite was then run in an isolated DGX worktree
+The branch-matched Q8_1 device suite was then run in an isolated GB10-host worktree
 at source `7342746933748ef29817e051c066ac89376e61f5` under `gpu-lock`.
 Generated quantization, RMS/SwiGLU fusion, selected Q2_K/IQ2_XXS, activation
 matvec compilation, aliases, and mutation tests all passed on GB10. Receipt:
@@ -6885,7 +6885,7 @@ bound through the root `think_mode_by_step` map, while SSE responses, missing
 GET request bodies, and intentionally malformed non-2xx requests are handled
 according to the corpus receipt. The loader and full package tests, Linux vet,
 and a checker against the 159-file corpus pass. Corpus receipts are external:
-`/Users/tmc/tmp/ds4-agent-kvc/20261004-server-corpus/corpus/RECEIPT.md`, with
+`~/tmp/ds4-agent-kvc/20261004-server-corpus/corpus/RECEIPT.md`, with
 `SHA256SUMS` `daed4c876e6a9770bfb59a82acd8cdaef14a6d60250eba3f5853e3601fa5a10e`
 `manifest.json` `be64076eacc72b6bb3d2e86edb1b8a635c57d6604e9c49e1ca11b2baf5c40017`,
 and `provenance.json`
@@ -6920,7 +6920,7 @@ This is a host denominator gate; no physical evaluator run was performed.
 Commit `3a30b23af` makes raw seeded-decode conversion validate build, model,
 context, temperature, seed, and MTP metadata before reading logits. Mutation
 tests cover each invalid field. This strengthens artifact provenance only; the
-existing cross-implementation seeded numeric gate still fails on DGX.
+existing cross-implementation seeded numeric gate still fails on the GB10 host.
 
 Commit `40b9fb399` adds direct regression coverage for heterogeneous corpus
 sampling provenance. The test exercises a `per-case` root with both `high` and
@@ -6955,28 +6955,28 @@ explicit unsupported error on non-Linux builds. Focused Linux tests, Darwin
 compile tests, Linux vet, and diff checks pass. No GPU workload was run for
 this slice. The finalized upstream G1-G9 corpus can now be exercised by a
 branch-matched server process, but numerical, KVC, transcript, and performance
-parity remain unmeasured until that DGX receipt is produced.
+parity remain unmeasured until that GB10-host receipt is produced.
 
 Commit `6e0bcbb62` narrows the server prompt adapter to the upstream transcript
 shape: omitted thinking uses the configured default, explicit system messages
 must precede turns, assistant history is preserved with completion markers, and
 the server no longer injects an implicit system prompt unless `-system` is
 provided. Focused Linux tests and vet pass. This remains a host rendering fix;
-the DGX G1-G9 runtime comparison is still pending.
+the GB10-host G1-G9 runtime comparison is still pending.
 
 The 2026-10-05 KVC restore audit found no safe host-only implementation to add.
 The upstream payload is fully bounded and mapped, but restoring it requires a
 version-qualified CUDA codec with explicit model/token provenance, synchronized
 uploads, graph invalidation, and atomic rollback; the existing private
 DS4CSTAT loader remains separate. Receipt:
-`/Users/tmc/tmp/ds4-lib-workflow/20261005-kvc-restore/REPORT.md`.
+`~/tmp/ds4-lib-workflow/20261005-kvc-restore/REPORT.md`.
 
 The 2026-10-05 speculative audit found the host `dsv4.Speculator` contract
 complete and fail-closed, with CUDA scalar rollback already bounded-tested. No
 safe host implementation remains for G1-G3; production drafter loading,
 batched verifier behavior, cross-implementation token identity, and device
 gates remain unmeasured. Receipt:
-`/Users/tmc/tmp/ds4-lib-workflow/20261005-speculative-audit/RECEIPT.md`.
+`~/tmp/ds4-lib-workflow/20261005-speculative-audit/RECEIPT.md`.
 
 Commit `c42c49461` closes a separate host failure path: if verification fails
 and compensating snapshot restore also fails, `Verify` now returns
@@ -6992,11 +6992,11 @@ checks pass. Commit `e2100a99e` restores graceful server shutdown on top of the
 guard. This is a source-level fix, not a runtime qualification receipt; the
 G1-G9 server corpus must be rerun from this exact tip under `gpu-lock`.
 
-The 2026-10-05 DGX replay of the finalized upstream G1-G9 corpus is measured but
+The 2026-10-05 GB10-host replay of the finalized upstream G1-G9 corpus is measured but
 not qualified. It used `cb37e93c5`, binary SHA-256
 `1ebbc5f5b6a3be9a85aa24702dae2a317ced76490a841d1259d4dd488c188b40`, and 32
 normal process exits with zero SIGSEGVs. Receipt and comparator:
-`/home/tmc/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`. Exact matches are
+`~/tmp/ds4-agent-kvc/20261005-server-runtime/rcb37/`. Exact matches are
 limited to G1 models and malformed JSON. Remaining diffs cover generated
 thinking/content placement, completion/SSE shape, usage/cache fields, disabled
 thinking, incomplete output, tool-call history (500), assistant/tool history
@@ -7006,10 +7006,10 @@ is present, but token identity is UNREAD; no server parity claim follows.
 Commit `ffe3c6e78` extends the host chat contract to accept assistant history
 messages and adds handler coverage. This addresses the observed G8 extension
 request-shape rejection without inventing a model-independent tool-result
-format. It is a host contract change only; a DGX replay is still required to
+format. It is a host contract change only; a GB10-host replay is still required to
 measure its effect on the upstream corpus.
 
-The targeted DGX G8 replay of `ffe3c6e78` used a clean binary
+The targeted GB10-host G8 replay of `ffe3c6e78` used a clean binary
 (`vcs.modified=false`, SHA-256
 `e65f377c9f3f02dfc4317a1b6c1eb1be3da208b2eff135c840bba257d0ae1387`). Both
 base and assistant-history extension requests returned HTTP 200, matched the
@@ -7019,7 +7019,7 @@ response fields: ds4-min puts the generated `1.` in `content` rather than
 leaving content empty, exposes it as `reasoning_content` instead of upstream
 reasoning placement, and omits `prompt_tokens_details`. This receipt is scoped
 to G8 only; the broader targeted replay of the default-thinking and usage
-changes remains pending. Receipt: `/home/tmc/tmp/ds4-agent-kvc/20261005-server-runtime/rffe3-g8/`
+changes remains pending. Receipt: `~/tmp/ds4-agent-kvc/20261005-server-runtime/rffe3-g8/`
 (`compare.json` SHA-256
 `81c179d7ceca1b45c589ebe9af8e694f45908df97f03afbee476f0598728dd91`).
 
@@ -7027,7 +7027,7 @@ Commit `acf5bbf96` adds a host-side G5 tool-history correction: when a tool
 request's generated response begins with the empty `</think>` boundary, the
 handler treats it as ordinary content rather than rejecting it as malformed
 thinking output. Ordinary and explicit thinking paths retain strict marker
-validation. The regression is host-only; a DGX replay is required before
+validation. The regression is host-only; a GB10-host replay is required before
 claiming that the G5 transcript now matches.
 
 The three-pass expert grouping optimization from historical commit `6d18b17a2`
@@ -7040,7 +7040,7 @@ Commit `942c0e7b0` adds a model-declared default-thinking capability to the
 server adapter. Unmarked generated text is classified as reasoning only for a
 model that declares a non-empty default thinking mode; explicit disable requests
 and plain models remain content. Host tests pass; the corpus response-field
-effect remains pending a DGX replay.
+effect remains pending a GB10-host replay.
 
 Commit `2ed499048` adds the cache and reasoning-token detail fields used by the
 upstream chat, completion, response, and messages usage objects. The values are
@@ -7062,7 +7062,7 @@ Host mode-forwarding, invalid-mode, context-ownership and example tests pass,
 and the Linux arm64 test binary compiles. The NVIDIA tests used a scoped
 temporary module file rather than modifying tracked module dependencies.
 
-On DGX GB10, `TestCUDAIndependentGraphConcurrencyGate` creates four fresh
+On the GB10 host, `TestCUDAIndependentGraphConcurrencyGate` creates four fresh
 request states and compares concurrent first capture and next-token replay
 against serial controls. The exact `51e00195d` archive test binary passed in
 117.72 seconds, rc 0. SHA-256:
@@ -7087,7 +7087,7 @@ Hardware: the GB10 host (GPU UUID withheld), driver 580.173.02,
 Go go1.27.1 linux/arm64. The fixture uses the registered chat-v2 IQ2XXS model,
 context 128 and two evaluations per state. Raw logs and the mutant patch are
 retained on both hosts beneath `~/tmp/ds4-lib-workflow/20261007-g9-graph`
-(DGX) and `~/tmp/ds4-min/20261007-g9-graph` (Mac). Raw-log SHA-256:
+(GB10-host) and `~/tmp/ds4-min/20261007-g9-graph` (Mac). Raw-log SHA-256:
 
 - base: `0a3c11f1ce96f909325f1f65833b0ad7199bd6e70fe6e5639498342789256b2d`
 - witness: `2c6f694ff4a4329c21d06b00989062fd1d50244acbeeba21b6705625f224b76d`
@@ -7106,7 +7106,7 @@ comes from draft i-1. `f13af28da` separately rejects nonfinite frontier logits.
 `DS4_CUDA_SPECULATIVE_GROUPED=1` admits this route; the default stays scalar.
 Accepted-prefix commit restores the frontier and replays only accepted tokens.
 
-On DGX GB10, the clean `04d9cd7378dc97c16703e1c6bb3193549c209d92`
+On the GB10 host, the clean `04d9cd7378dc97c16703e1c6bb3193549c209d92`
 test binary passed `TestCUDASpeculativeGroupedGate` under gpu-lock, rc 0,
 34.12 seconds. Batches of 2 and 8 covered all accepted prefix lengths 0..N:
 12 cases ran, zero skipped. Every predicted token matched ordered decode;
@@ -7129,7 +7129,7 @@ rc 1, 98.61 seconds. This is a comparator/readout-wiring control, not a
 device-arithmetic fault control. Both lock releases retain their workload rc.
 No performance, seeded distribution or cross-implementation claim is made.
 
-Artifacts are retained on the DGX beneath
+Artifacts are retained on the GB10 host beneath
 `~/tmp/ds4-lib-workflow/20261007-speculative-grouped/` and locally beneath
 `~/tmp/ds4-lib-workflow/20261007-speculative-batch/`. Raw-log SHA-256:
 
@@ -7138,7 +7138,7 @@ Artifacts are retained on the DGX beneath
 
 ### 2026-10-07 focused server response-contract replay: PASS, G9 open
 
-F7FA2607 ran clean `2021a664d` over `dgx-ts`, binary SHA-256
+F7FA2607 ran clean `2021a664d` over `gpu-host`, binary SHA-256
 `8591f6bf5602405d3f43809789782991866e0bee0df6008ff68afa0be2b829d2`,
 with `vcs.modified=false`. G3 streaming, G4 completions, both G6 messages
 modes, and G7 responses each MATCH the retained upstream corpus, with
@@ -7150,7 +7150,7 @@ The parent independently recomputed the remote comparison SHA-256:
 `626664f5b9f323ce8b4b45c99209aafad4f1b108d2ac642cad8497d839c83d65`.
 Raw SSE hashes differ in masked id/created fields; this is normalized-wire
 equality, not byte identity of raw HTTP. Each G3 stream has five data lines.
-Artifacts: DGX `~/tmp/ds4-agent-kvc/20261005-server-runtime/r2021/`;
+Artifacts: `gpu-host:~/tmp/ds4-agent-kvc/20261005-server-runtime/r2021/`;
 local comparison/log mirror `~/tmp/ds4-min/20261007-server-r2021/`.
 
 G9 serial/concurrent replay at `2b8e4caa9` remains a separate running gate.
@@ -7209,13 +7209,13 @@ historical where a newer retained corpus or codec exists.
 
 Retained receipts:
 
-- [CPU indexer integrated race log](/Users/tmc/tmp/ds4-min/20261007-cpu-foundation/indexquant-integrated-race.log).
-- [CPU integrated logs and C controls](/Users/tmc/tmp/ds4-min/20261007-cpu-foundation/).
-- [Clean CUDA child ownership](/Users/tmc/tmp/ds4-min/20261007-cuda-constructor-audit/CHILD-LANDING-RECEIPT.md).
-- [Tiny native Metal compensation](/Users/tmc/tmp/ds4-min/20261007-metal-state-qualification/SMALL-TERMINAL.md).
-- [Focused server comparison](/Users/tmc/tmp/ds4-min/20261007-server-r2021/).
-- [V4.1 scalar forward integrated race log](/Users/tmc/tmp/ds4-min/20261007-dsv41-runtime/forward-integrated-race.log).
-- [Vision attention integrated race log](/Users/tmc/tmp/ds4-min/20261007-dsv41-runtime/vision-integrated-race.log).
-- [Full A/B requirement audit and next ownership](/Users/tmc/tmp/ds4-min/20261008-completion-audit/MATRIX.md).
+- CPU indexer integrated race log: `~/tmp/ds4-min/20261007-cpu-foundation/indexquant-integrated-race.log`.
+- CPU integrated logs and C controls: `~/tmp/ds4-min/20261007-cpu-foundation/`.
+- Clean CUDA child ownership: `~/tmp/ds4-min/20261007-cuda-constructor-audit/CHILD-LANDING-RECEIPT.md`.
+- Tiny native Metal compensation: `~/tmp/ds4-min/20261007-metal-state-qualification/SMALL-TERMINAL.md`.
+- Focused server comparison: `~/tmp/ds4-min/20261007-server-r2021/`.
+- V4.1 scalar forward integrated race log: `~/tmp/ds4-min/20261007-dsv41-runtime/forward-integrated-race.log`.
+- Vision attention integrated race log: `~/tmp/ds4-min/20261007-dsv41-runtime/vision-integrated-race.log`.
+- Full A/B requirement audit and next ownership: `~/tmp/ds4-min/20261008-completion-audit/MATRIX.md`.
 
 No implementation or completion requirement is removed by this reconciliation.

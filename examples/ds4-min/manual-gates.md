@@ -177,7 +177,7 @@ vectorization. This compile-contract mismatch is a source-backed, untested
 fixture hypothesis, not an established explanation for the failures.
 
 Full receipt and verbose log are retained at
-`~/tmp/ds4-min/20261007-raw-attention-capacity-audit/` and on DGX at
+`~/tmp/ds4-min/20261007-raw-attention-capacity-audit/` and on the GB10 host at
 `~/tmp/ds4-lib-workflow/20261007-raw-capacity/`. Log SHA-256:
 `774de441cc1041f1f88df736662e0f799c419684faa36fe548a93fc552640a3c`.
 Binary SHA-256, checked before execution and after failure:

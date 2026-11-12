@@ -1,7 +1,7 @@
 # DS4 prefill parity campaign
 
 Objective: reduce the Go CUDA prefill time for the canonical 2,048-token,
-two-token workload on DGX GB10 while preserving the frozen output contract.
+two-token workload on the GB10 host while preserving the frozen output contract.
 
 Pinned workload:
 

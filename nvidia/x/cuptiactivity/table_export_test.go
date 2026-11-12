@@ -149,7 +149,7 @@ func sampleActivityJournalForTableExport() ActivityJournal {
 			},
 		},
 		SystemInfo: &SystemInfo{
-			Host:                   "dgx-spark-01",
+			Host:                   "gpu-host",
 			OS:                     "linux",
 			Arch:                   "arm64",
 			GPUIndex:               0,

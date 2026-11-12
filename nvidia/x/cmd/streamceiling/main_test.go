@@ -30,7 +30,7 @@ func TestFileName(t *testing.T) {
 	for _, tt := range []struct {
 		host, device, want string
 	}{
-		{"spark-1", "NVIDIA GB10", "spark-1-nvidia-gb10-device.json"},
+		{"gpu-host", "NVIDIA GB10", "gpu-host-nvidia-gb10-device.json"},
 		{"l4vm", "NVIDIA  L4", "l4vm-nvidia-l4-device.json"},
 		{"h", "NVIDIA A100-SXM4/40GB", "h-nvidia-a100-sxm4-40gb-device.json"},
 	} {

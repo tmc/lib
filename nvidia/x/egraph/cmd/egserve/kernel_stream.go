@@ -2691,7 +2691,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         <span class="scrubber-readout" id="scrubber-readout">#00 / #23</span>
       </div>
       <button id="live-compile-btn" title="Compile all 24 candidates live through nvcc --cubin -lineinfo -Xptxas -v and nvdisasm -c -g">Compile Live (nvcc/ptxas)</button>
-      <button id="live-gpu-btn" title="Run paired CUDA event timing &amp; numerical verification on GB10 (sm_121a) under gpu-lock">Benchmark GPU (dgx)</button>
+      <button id="live-gpu-btn" title="Run paired CUDA event timing &amp; numerical verification on GB10 (sm_121a) under gpu-lock">Benchmark GPU (GB10)</button>
       <button id="auto-synth-btn" title="Run autonomous multi-round E-Graph + UCB1 beam search synthesizer from #00">Auto-Synthesize (Beam)</button>
       <button id="toggle-sbdag-btn" title="Inspect SASS Scoreboard producer->consumer barrier dependency DAG &amp; warp issue cycles">Scoreboard DAG</button>
       <button id="toggle-quant-btn" title="Explore FP32 -> BF16 -> INT8 -> FP8 -> NVFP4 -> 2:4 Sparse NVFP4 Accuracy vs Latency Pareto frontier">Quant Pareto</button>

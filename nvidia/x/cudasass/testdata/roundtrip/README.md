@@ -16,7 +16,7 @@ below.
 | toolchain | CUDA 13.4, `nvcc`/`nvdisasm` V13.4.49, build `cuda_13.4.r13.4/compiler.38536908_0` |
 | date | 2026-09-18 |
 
-The `nvcc` first on the DGX's `PATH` reports 12.0 and rejects `sm_121a` with
+The `nvcc` first on the GB10 host's `PATH` reports 12.0 and rejects `sm_121a` with
 "Unsupported .target 'sm_121a'". Everything here used
 `/usr/local/cuda-13.4/bin` explicitly.
 
@@ -89,7 +89,7 @@ What this directory establishes is narrower: both `nvdisasm -c -hex` and
 `cuobjdump -sass` read the patched `.text.<kernel>` and print the mutated
 instruction, so the patch is coherent to the toolchain that produced the file.
 
-    # on the DGX, after writing the patched image
+    # on the GB10 host, after writing the patched image
     nvdisasm -c -hex patched.cubin | sed -n '/text.intmix/,/0x0030/p'
     cuobjdump -sass patched.cubin | grep -A3 S2R
     # /*0010*/  S2R R7, SR_TID.Y ;  /* 0x0000000000077919 */

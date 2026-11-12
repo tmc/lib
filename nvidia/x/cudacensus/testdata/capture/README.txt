@@ -1,7 +1,7 @@
 Trimmed capture fixture.
 
-Source: $TMPDIR/gputrace-perfetto-20260831/dgx/go-cold.gpucapture,
-an MLX CUDA inference run captured on the DGX on 2026-08-31.
+Source: $TMPDIR/gputrace-perfetto-20260831/gpu-host/go-cold.gpucapture,
+an MLX CUDA inference run captured on the GB10 host on 2026-08-31.
 
 Trimming, from the original events.jsonl.1745273.jsonl and
 events.app.1745263.jsonl:

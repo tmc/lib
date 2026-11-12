@@ -39,9 +39,9 @@ func TestRecordedGuardScriptPin(t *testing.T) {
 
 func TestRecordedGuardScriptOwner(t *testing.T) {
 	label := "work token=label-value epoch=2 pid=900 host=label-host"
-	body := recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid=4242")
+	body := recordedScriptFixture(42, "gpu-host", label, "gpu-host-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid=4242")
 	withPGID := func(pgid string) []byte {
-		return recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid="+pgid)
+		return recordedScriptFixture(42, "gpu-host", label, "gpu-host-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit pgid="+pgid)
 	}
 	for _, tc := range []struct {
 		name, host, label string
@@ -49,36 +49,36 @@ func TestRecordedGuardScriptOwner(t *testing.T) {
 		body              []byte
 		want              bool
 	}{
-		{"short local host", "dgx", label, 42, body, true},
-		{"full local hostname", "dgx.example", label, 42, body, true},
-		{"wrong pid", "dgx", label, 43, body, false},
+		{"short local host", "gpu-host", label, 42, body, true},
+		{"full local hostname", "gpu-host.example", label, 42, body, true},
+		{"wrong pid", "gpu-host", label, 43, body, false},
 		{"wrong host", "other.example", label, 42, body, false},
 		{"empty local host", "", label, 42, body, false},
-		{"full owner hostname", "dgx.example", label, 42, []byte(strings.Replace(string(body), "host=dgx ", "host=dgx.example ", 1)), false},
-		{"different label", "dgx", "work", 42, body, false},
-		{"empty token", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "", "lane=short"), false},
-		{"wrong token holder", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-43-1-12", "lane=short"), false},
-		{"token text", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-42-1-random", "lane=short"), false},
-		{"survivor", "dgx", label, 42, recordedScriptFixture(50, "dgx", label, "dgx-42-1-12", "orphan-of=42"), false},
-		{"orphan before permit", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-42-1-12", "orphan-of=42"), false},
-		{"duplicate lane", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" lane=batch\n")...), false},
-		{"unknown metadata", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" future=1\n")...), false},
-		{"before pgid published", "dgx", label, 42, recordedScriptFixture(42, "dgx", label, "dgx-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit"), true},
-		{"zero pgid", "dgx", label, 42, withPGID("0"), false},
-		{"negative pgid", "dgx", label, 42, withPGID("-4242"), false},
-		{"padded pgid", "dgx", label, 42, withPGID("04242"), false},
-		{"text pgid", "dgx", label, 42, withPGID("abc"), false},
-		{"duplicate pgid", "dgx", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" pgid=4243\n")...), false},
-		{"multiple lines", "dgx", label, 42, append(append([]byte(nil), body...), []byte("pid=50\n")...), false},
-		{"empty owner", "dgx", label, 42, nil, false},
-		{"oversized owner", "dgx", label, 42, []byte(strings.Repeat("x", 8193)), false},
+		{"full owner hostname", "gpu-host.example", label, 42, []byte(strings.Replace(string(body), "host=gpu-host ", "host=gpu-host.example ", 1)), false},
+		{"different label", "gpu-host", "work", 42, body, false},
+		{"empty token", "gpu-host", label, 42, recordedScriptFixture(42, "gpu-host", label, "", "lane=short"), false},
+		{"wrong token holder", "gpu-host", label, 42, recordedScriptFixture(42, "gpu-host", label, "gpu-host-43-1-12", "lane=short"), false},
+		{"token text", "gpu-host", label, 42, recordedScriptFixture(42, "gpu-host", label, "gpu-host-42-1-random", "lane=short"), false},
+		{"survivor", "gpu-host", label, 42, recordedScriptFixture(50, "gpu-host", label, "gpu-host-42-1-12", "orphan-of=42"), false},
+		{"orphan before permit", "gpu-host", label, 42, recordedScriptFixture(42, "gpu-host", label, "gpu-host-42-1-12", "orphan-of=42"), false},
+		{"duplicate lane", "gpu-host", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" lane=batch\n")...), false},
+		{"unknown metadata", "gpu-host", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" future=1\n")...), false},
+		{"before pgid published", "gpu-host", label, 42, recordedScriptFixture(42, "gpu-host", label, "gpu-host-42-1-0012", "lane=short expect=3 limit=11 limit_src=explicit"), true},
+		{"zero pgid", "gpu-host", label, 42, withPGID("0"), false},
+		{"negative pgid", "gpu-host", label, 42, withPGID("-4242"), false},
+		{"padded pgid", "gpu-host", label, 42, withPGID("04242"), false},
+		{"text pgid", "gpu-host", label, 42, withPGID("abc"), false},
+		{"duplicate pgid", "gpu-host", label, 42, append(append([]byte(nil), body[:len(body)-1]...), []byte(" pgid=4243\n")...), false},
+		{"multiple lines", "gpu-host", label, 42, append(append([]byte(nil), body...), []byte("pid=50\n")...), false},
+		{"empty owner", "gpu-host", label, 42, nil, false},
+		{"oversized owner", "gpu-host", label, 42, []byte(strings.Repeat("x", 8193)), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			owner, err := recordedScriptOwner(tc.body, tc.pid, tc.host, tc.label)
 			if (err == nil) != tc.want {
 				t.Fatalf("owner=%+v error=%v accepted=%v want=%v", owner, err, err == nil, tc.want)
 			}
-			if err == nil && (owner.token != "dgx-42-1-0012" || owner.label != label || owner.pid != 42 ||
+			if err == nil && (owner.token != "gpu-host-42-1-0012" || owner.label != label || owner.pid != 42 ||
 				(owner.pgid != 4242 && strings.Contains(string(tc.body), "pgid="))) {
 				t.Fatalf("label text supplied metadata: %+v", owner)
 			}
@@ -87,7 +87,7 @@ func TestRecordedGuardScriptOwner(t *testing.T) {
 }
 
 func TestRecordedGuardLeaseMatches(t *testing.T) {
-	owner, err := recordedScriptOwner(recordedScriptFixture(42, "dgx", "work", "dgx-42-1-12", "lane=short expect=3 limit=11 limit_src=explicit"), 42, "dgx", "work")
+	owner, err := recordedScriptOwner(recordedScriptFixture(42, "gpu-host", "work", "gpu-host-42-1-12", "lane=short expect=3 limit=11 limit_src=explicit"), 42, "gpu-host", "work")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestRecordedGuardLeaseMatches(t *testing.T) {
 	}{
 		{"initial observation", "", 3, 11, "explicit", true},
 		{"same retained token", owner.token, 3, 11, "explicit", true},
-		{"changed token", "dgx-42-1-13", 3, 11, "explicit", false},
+		{"changed token", "gpu-host-42-1-13", 3, 11, "explicit", false},
 		{"changed estimate", owner.token, 4, 11, "explicit", false},
 		{"changed limit", owner.token, 3, 12, "explicit", false},
 		{"default limit", owner.token, 3, 11, "default", false},
@@ -117,21 +117,21 @@ func TestRecordedGuardLeaseMatches(t *testing.T) {
 }
 
 func TestRecordedGuardLeaseRetirement(t *testing.T) {
-	const token = "dgx-42-1-12"
+	const token = "gpu-host-42-1-12"
 	for _, tc := range []struct {
 		name string
 		body []byte
 		want bool
 	}{
-		{"own holder", recordedScriptFixture(42, "dgx", "work", token, "lane=short"), false},
-		{"same token new pid", recordedScriptFixture(50, "dgx", "work", token, "lane=short"), false},
-		{"survivor", recordedScriptFixture(50, "dgx", "work", token, "orphan-of=42"), false},
-		{"orphan without observed token", recordedScriptFixture(50, "dgx", "work", "dgx-42-1-99", "orphan-of=42"), false},
-		{"new shell owner", recordedScriptFixture(50, "dgx", "other", "dgx-50-1-12", "lane=batch"), true},
-		{"own holder with pgid", recordedScriptFixture(42, "dgx", "work", token, "lane=short pgid=43"), false},
-		{"new shell owner with pgid", recordedScriptFixture(50, "dgx", "other", "dgx-50-1-12", "lane=batch pgid=51"), true},
-		{"new Go owner", []byte("pid=50 host=dgx label=other epoch=1 at=2026-10-15T00:00:00Z\n"), true},
-		{"Go label contains old token", []byte("pid=50 host=dgx label=other token=" + token + " orphan-of=42 epoch=1 at=2026-10-15T00:00:00Z\n"), true},
+		{"own holder", recordedScriptFixture(42, "gpu-host", "work", token, "lane=short"), false},
+		{"same token new pid", recordedScriptFixture(50, "gpu-host", "work", token, "lane=short"), false},
+		{"survivor", recordedScriptFixture(50, "gpu-host", "work", token, "orphan-of=42"), false},
+		{"orphan without observed token", recordedScriptFixture(50, "gpu-host", "work", "gpu-host-42-1-99", "orphan-of=42"), false},
+		{"new shell owner", recordedScriptFixture(50, "gpu-host", "other", "gpu-host-50-1-12", "lane=batch"), true},
+		{"own holder with pgid", recordedScriptFixture(42, "gpu-host", "work", token, "lane=short pgid=43"), false},
+		{"new shell owner with pgid", recordedScriptFixture(50, "gpu-host", "other", "gpu-host-50-1-12", "lane=batch pgid=51"), true},
+		{"new Go owner", []byte("pid=50 host=gpu-host label=other epoch=1 at=2026-10-15T00:00:00Z\n"), true},
+		{"Go label contains old token", []byte("pid=50 host=gpu-host label=other token=" + token + " orphan-of=42 epoch=1 at=2026-10-15T00:00:00Z\n"), true},
 		{"foreign newer owner", []byte("pid=50 host=other label=unrelated epoch=1 at=2026-10-15T00:00:00Z\n"), true},
 		{"empty present owner", nil, false},
 		{"malformed owner", []byte("not an owner\n"), false},

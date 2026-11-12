@@ -94,7 +94,7 @@ func TestOTLPSchemaAndIKETChildSpans(t *testing.T) {
 	l2Hit := 84.5
 	smThru := 61.2
 	sysInfo := SystemInfo{
-		Host:               "dgx-gb10",
+		Host:               "gpu-host",
 		GPUName:            "NVIDIA GB10",
 		SMArch:             "sm_121a",
 		SMCount:            80,

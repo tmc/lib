@@ -12,14 +12,14 @@ lease. Exact frozen candidate 577e21dd4 passed on GB10 sm_121a on 2026-10-10
 with CUDA13.0.88 and driver580.173.02. Original/candidate numerical comparison,
 partial/full warp counter and miss controls, and stub injection passed under
 canonical gpu-lock. See the coordinator receipt
-`/Users/tmc/tmp/lib-bpf/20261010-device/GB10-RECEIPT.md`.
+`~/tmp/lib-bpf/20261010-device/GB10-RECEIPT.md`.
 This receipt does not qualify H100 or performance: Ollama was present.
 
 After device ordinal, target, and workload authorization are granted, run only
 this command from the `nvidia/` module directory:
 
 ```sh
-GOWORK=off CUDABPFDEV_NATIVE=1 CUDABPFDEV_DEVICE=<authorized-ordinal> CUDABPFDEV_TARGET=<sm_100a-or-sm_121a> /home/tmc/ml-explore/bin/gpu-lock go test -count=1 ./x/cudabpfdev -run '^TestNativeInjection$'
+GOWORK=off CUDABPFDEV_NATIVE=1 CUDABPFDEV_DEVICE=<authorized-ordinal> CUDABPFDEV_TARGET=<sm_100a-or-sm_121a> ~/ml-explore/bin/gpu-lock go test -count=1 ./x/cudabpfdev -run '^TestNativeInjection$'
 ```
 
 ## Compiler gates

@@ -3,7 +3,9 @@
 `status.json` is the literal NCCL 2.29.1 JSON example from NVIDIA NCCL's
 `docs/userguide/source/troubleshooting/ras.rst`, commit
 `12df1a11afad322be5a204a2db890161cbf8131d` (repository version 2.32.3).
-Only documentation indentation was removed and a final newline retained.
+Only documentation indentation was removed, a final newline retained, and the
+rank host address replaced with the RFC 5737 documentation address
+198.51.100.1.
 It contains one responding rank and one unresponsive rank; it is documentation,
 not an observation from this host. Source SHA256:
 `5c8863d41777cc395ca30d79d5614939384752417ed52c76af9ff47e16d717d2`.

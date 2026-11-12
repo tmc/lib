@@ -15,7 +15,7 @@ import (
 // passes; only the target's own status says the run did not finish. A
 // capture of such a run was reported as outcome collected with
 // capture_success true, which is how a SIGSEGV under CUDA graphs read as a
-// good capture on dgx.
+// good capture on the GB10 host.
 func TestCaptureOfFailedTargetIsNotSuccessful(t *testing.T) {
 	target := stubAgentTarget(t)
 	for _, tt := range []struct {

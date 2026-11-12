@@ -64,7 +64,7 @@ func TestOfficialStatus(t *testing.T) {
 	}
 	r := s.Communicators[0].Ranks[0]
 	missing := s.Communicators[0].MissingRanks[0]
-	if r.Rank != 0 || r.Host != "172.16.64.245" || r.PID != 1524344 || r.Counts["AllReduce"] != 0 || missing.Rank != 1 || missing.PID != 1524345 || !missing.Status.Unresponsive || missing.Status.ConsideredDead {
+	if r.Rank != 0 || r.Host != "198.51.100.1" || r.PID != 1524344 || r.Counts["AllReduce"] != 0 || missing.Rank != 1 || missing.PID != 1524345 || !missing.Status.Unresponsive || missing.Status.ConsideredDead {
 		t.Fatalf("literal official rank observations: %+v %+v", r, missing)
 	}
 	if !bytes.Equal(s.Raw, b) {

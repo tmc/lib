@@ -14,7 +14,7 @@ import (
 // boundary. It corroborates the sealed owner line, holder PID/token/host and
 // process ancestry against the actual lock and /proc rather than env presence.
 func validateVisionLease() error {
-	// The reviewed DGX lock is the shared holder, not a caller-supplied owner
+	// The reviewed GB10-host lock is the shared holder, not a caller-supplied owner
 	// file which could corroborate an unrelated process.
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -22,7 +22,7 @@ func validateVisionLease() error {
 	}
 	ownerPath := filepath.Join(home, "ml-explore", ".gpu-lock", "lock", "owner")
 	if os.Getenv("DS4_VISION_LOCK_OWNER_FILE") != ownerPath {
-		return fmt.Errorf("vision lock owner path is not the shared DGX lock")
+		return fmt.Errorf("vision lock owner path is not the shared GB10-host lock")
 	}
 	owner, err := os.ReadFile(ownerPath)
 	if err != nil {

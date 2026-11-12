@@ -67,7 +67,7 @@
 //
 // Native qualification (CUDAPROFILE_NATIVE_TEST=1 under gpu-lock) verified:
 //
-//   - TestNativeIKETInstrumentValidation on NVIDIA GB10 (host dgx, sm_121a,
+//   - TestNativeIKETInstrumentValidation on NVIDIA GB10 (host gpu-host, sm_121a,
 //     48 SMs, driver 580.173.02, CUDA 13.0 / nvcc V13.4, 2026-11-08): measured
 //     %globaltimer tick resolution 32 ns (4,096 samples, min/GCD delta 32 ns);
 //     verified 4 known-duration %clock64 spin controls (2 µs, 50 µs, 500 µs,
@@ -98,7 +98,7 @@
 //     against an A/A noise floor of 0.0 ns (0.00%, p=0.5078); and confirmed
 //     constant-timestamp negative control rejection.
 //
-//   - TestNativeIKETInstrumentationOverhead on NVIDIA GB10 (host dgx, sm_121a,
+//   - TestNativeIKETInstrumentationOverhead on NVIDIA GB10 (host gpu-host, sm_121a,
 //     48 SMs, driver 580.173.02, CUDA 13.4 / nvcc V13.4.59, 2026-11-07): over
 //     N=32 ABBA-ordered pairs of a 1-CTA x 4-warp x 4-iteration x 4-stage
 //     workload (16 iket_range_push/pop ranges = 32 raw events plus

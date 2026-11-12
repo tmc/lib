@@ -58,7 +58,7 @@ applications supply named launch/fixture resources through `httpapi.Resources`.
 On the Mac, in a separate terminal:
 
 ```sh
-ssh -N -L 127.0.0.1:8713:127.0.0.1:8713 dgx
+ssh -N -L 127.0.0.1:8713:127.0.0.1:8713 gpu-host
 cudahotswap status -addr tcp:127.0.0.1:8713 -name saxpy
 cudahotswap push -addr tcp:127.0.0.1:8713 -name saxpy -entry saxpy -source saxpy.cu -label human
 cudahotswap tail -addr tcp:127.0.0.1:8713 -since 0

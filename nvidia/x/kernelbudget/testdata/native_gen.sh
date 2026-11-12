@@ -6,7 +6,7 @@
 #
 #	sh x/kernelbudget/testdata/native_gen.sh HOST REGEXP	# from nvidia/
 #
-# HOST names the kind of machine, such as dgx-gb10, not its hostname. The
+# HOST names the kind of machine, such as gb10, not its hostname. The
 # environment is cleared and the toolkit named by CUDA (default
 # /usr/local/cuda-13.5) is the only one on PATH, CUDA_HOME and
 # NVRTC_LIB_PATH, so a login environment or /usr/local/cuda pointing at

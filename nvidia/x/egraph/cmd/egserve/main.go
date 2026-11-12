@@ -968,7 +968,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	layers := fs.Int("layers", 4, "number of transformer layers")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "optional directory for VerifiedPGOCache")
 	liveNVCC := fs.Bool("live-nvcc", false, "compile and disassemble simple trajectory live with local nvcc/nvdisasm")
-	sshDGX := fs.String("ssh-dgx", "", "optional SSH host (e.g. dgx) for live nvcc/ptxas/nvdisasm compilation")
+	sshDGX := fs.String("ssh-dgx", "", "optional SSH host (e.g. gpu-host) for live nvcc/ptxas/nvdisasm compilation")
 	selfTest := fs.Bool("self-test", false, "run deterministic multi-turn request cycle and print JSON summary")
 	demoStream := fs.Bool("demo-stream", false, "print inline-annotated megakernel stream preview and inspector URLs")
 

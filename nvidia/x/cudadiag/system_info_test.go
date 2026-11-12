@@ -13,7 +13,7 @@ import (
 
 func completeFixtureSystemInfo() SystemInfo {
 	return SystemInfo{
-		Host:               "dgx-gb10",
+		Host:               "gpu-host",
 		OS:                 "linux",
 		Arch:               "arm64",
 		GPUIndex:           0,

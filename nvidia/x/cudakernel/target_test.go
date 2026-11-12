@@ -13,7 +13,7 @@ func TestGB10PhysicalArchBinding(t *testing.T) {
 		t.Fatalf("TargetSM sm_121a: %v", err)
 	}
 
-	// DGX GB10 hardware invariants:
+	// GB10 hardware invariants:
 	if info.MaxSharedMemoryBytes != 102400 {
 		t.Errorf("sm_121a MaxSharedMemoryBytes = %d, want 102400", info.MaxSharedMemoryBytes)
 	}

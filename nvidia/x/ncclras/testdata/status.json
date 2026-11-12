@@ -14,7 +14,7 @@
       "ranks": [
         {
           "rank": 0,
-          "host": "172.16.64.245",
+          "host": "198.51.100.1",
           "pid": 1524344,
           "cuda_dev": 0,
           "nvml_dev": 0,
@@ -37,7 +37,7 @@
       "missing_ranks": [
         {
           "rank": 1,
-          "host": "172.16.64.245",
+          "host": "198.51.100.1",
           "pid": 1524345,
           "cuda_dev": 1,
           "nvml_dev": 1,

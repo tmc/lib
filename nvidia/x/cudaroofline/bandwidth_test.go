@@ -14,7 +14,7 @@ import (
 func testBandwidthRecord() BandwidthRecord {
 	return BandwidthRecord{
 		Version:      BandwidthRecordVersion,
-		Host:         "spark-test",
+		Host:         "host-a",
 		Device:       "NVIDIA GB10",
 		Architecture: "sm_121",
 		Residency:    DeviceResident,
@@ -125,7 +125,7 @@ func TestReadBandwidthRecords(t *testing.T) {
 	old.Date = old.Date.AddDate(0, -1, 0)
 	old.Sweep[4].MinGBps, old.Sweep[4].MedianGBps, old.GBps = 175, 180, 195
 	other := testBandwidthRecord()
-	other.Host = "spark-other"
+	other.Host = "host-b"
 	other.Date = other.Date.AddDate(0, 1, 0)
 	for name, r := range map[string]BandwidthRecord{"old.json": old, "recent.json": recent, "other.json": other} {
 		data, err := r.Encode()
@@ -143,12 +143,12 @@ func TestReadBandwidthRecords(t *testing.T) {
 	if len(records) != 3 {
 		t.Fatalf("read %d records, want 3", len(records))
 	}
-	got, ok := SelectBandwidthRecord(records, "spark-test", "nvidia  gb10", DeviceResident)
-	if !ok || !got.Date.Equal(recent.Date) || got.Host != "spark-test" {
-		t.Fatalf("Select(spark-test) = %+v, %v, want the newest spark-test record", got, ok)
+	got, ok := SelectBandwidthRecord(records, "host-a", "nvidia  gb10", DeviceResident)
+	if !ok || !got.Date.Equal(recent.Date) || got.Host != "host-a" {
+		t.Fatalf("Select(host-a) = %+v, %v, want the newest host-a record", got, ok)
 	}
-	if got, ok := SelectBandwidthRecord(records, "", "NVIDIA GB10", DeviceResident); !ok || got.Host != "spark-other" {
-		t.Fatalf("Select(any host) = %q, %v, want spark-other", got.Host, ok)
+	if got, ok := SelectBandwidthRecord(records, "", "NVIDIA GB10", DeviceResident); !ok || got.Host != "host-b" {
+		t.Fatalf("Select(any host) = %q, %v, want host-b", got.Host, ok)
 	}
 	if _, ok := SelectBandwidthRecord(records, "", "NVIDIA GB10", HostPageTableResident); ok {
 		t.Fatal("selected a device-resident record for host-page-table residency")
@@ -174,9 +174,9 @@ func TestNewHostModelDividesByMeasured(t *testing.T) {
 		wantGB  float64
 		basis   CeilingBasis
 	}{
-		{"measured", []BandwidthRecord{r}, "spark-test", 200, HostMeasuredCeiling},
-		{"other host", []BandwidthRecord{r}, "spark-other", 239.6, NominalCeiling},
-		{"no records", nil, "spark-test", 239.6, NominalCeiling},
+		{"measured", []BandwidthRecord{r}, "host-a", 200, HostMeasuredCeiling},
+		{"other host", []BandwidthRecord{r}, "host-b", 239.6, NominalCeiling},
+		{"no records", nil, "host-a", 239.6, NominalCeiling},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := NewHostModel(tt.host, "NVIDIA GB10", "sm_121", DeviceResident, tt.records)
@@ -268,8 +268,8 @@ func TestMeasuredCeilingJSON(t *testing.T) {
 	if err := ValidateCeiling(got); err != nil {
 		t.Fatalf("decoded measured ceiling: %v", err)
 	}
-	if got.PeakMemoryGBps != 200 || got.MemoryBasis() != HostMeasuredCeiling || got.MemoryRecord.Host != "spark-test" {
-		t.Fatalf("decoded ceiling %v GB/s %s, want 200 host_measured from spark-test", got.PeakMemoryGBps, got.MemoryBasis())
+	if got.PeakMemoryGBps != 200 || got.MemoryBasis() != HostMeasuredCeiling || got.MemoryRecord.Host != "host-a" {
+		t.Fatalf("decoded ceiling %v GB/s %s, want 200 host_measured from host-a", got.PeakMemoryGBps, got.MemoryBasis())
 	}
 	// Editing the decoded peak away from its record must not validate.
 	got.PeakMemoryGBps = 273

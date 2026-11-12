@@ -101,7 +101,7 @@ func TestSummary(t *testing.T) {
 }
 
 func TestNewRecord(t *testing.T) {
-	h := Host{Name: "spark", Device: "NVIDIA GB10", Architecture: "sm_121", Driver: 13000, TotalSMs: 48, Commit: "20b2486a8"}
+	h := Host{Name: "gpu-host", Device: "NVIDIA GB10", Architecture: "sm_121", Driver: 13000, TotalSMs: 48, Commit: "20b2486a8"}
 	sw := Sweep{BufferBytes: 4 << 30, Runs: 5, Configs: DefaultConfigs()}
 	pts := []cudaroofline.BandwidthPoint{
 		{SMs: 8, BytesInFlightPerSM: 65536, Runs: 5, MinGBps: 90, MedianGBps: 95, MaxGBps: 96},

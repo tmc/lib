@@ -28,7 +28,7 @@ func TestExportBundleRenderStandaloneCUReproducer(t *testing.T) {
 	}
 
 	champ := iters[23]
-	cu := RenderStandaloneCUReproducer(champ, "sm_121a", "live ssh:dgx nvcc (V13.2.51, arch=sm_121a)")
+	cu := RenderStandaloneCUReproducer(champ, "sm_121a", "live ssh:gpu-host nvcc (V13.2.51, arch=sm_121a)")
 
 	wantSubstrings := []string{
 		"nvcc -O3 -arch=sm_121a -lineinfo -Xptxas -v reproducer_cand_23.cu -o reproducer_cand_23",

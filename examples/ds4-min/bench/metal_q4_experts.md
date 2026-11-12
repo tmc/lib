@@ -9,7 +9,7 @@ admitted without its independently qualified manifest.
 ## Bounded physical fixture
 
 `TestMetalQ4SelectedDeviceGate` passed on local Apple Metal, 2026-10-07,
-8.60 seconds, rc 0, under `/Users/tmc/ml-explore/bin/gpu-lock`, label
+8.60 seconds, rc 0, under `~/ml-explore/bin/gpu-lock`, label
 `D2546E0A-metal-q4-selected`, `GPU_LOCK_MAXHOLD=2147483647`.
 Memory admission before queuing: 128 GiB physical, 83% system free.
 No model load occurred.

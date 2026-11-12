@@ -13,7 +13,7 @@ import (
 )
 
 // probeStatus is the capture-status.json a real ds4-min capture produced on the
-// DGX: a run that finalized cleanly, self-reported success, and lost 28.5
+// GB10-host: a run that finalized cleanly, self-reported success, and lost 28.5
 // million records. A second capture of the same workload retained 33633 rather
 // than 50702, so two captures that both announced success were truncated to
 // wildly different fractions and any diff across them compares unlike samples.

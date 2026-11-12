@@ -10,7 +10,7 @@ linux/amd64, and its tests pass on darwin. One exception: the
 `TestProbe/healthy` case in x/gpuhealth timed out once under heavy machine
 load and passed when rerun alone.
 
-Evidence labels: EXECUTED-GB10 (ran on the dgx GB10), COMPILED (nvcc/ptxas
+Evidence labels: EXECUTED-GB10 (ran on the GB10 host), COMPILED (nvcc/ptxas
 for the named arch, no GPU), EMULATED (cudahostemu or a CPU reference),
 EMITTED (source generated only), MODELLED (cost model only).
 
@@ -56,7 +56,7 @@ against constructed facts (main_test.go), not against a real tray.
 | --- | --- | --- | --- |
 | Device discovery, compute capability | nvml, x/cudadevicetable | works (EXECUTED-GB10) | cudadevicetable has no measured sm_100/sm_103 rows |
 | NVLink 5 ports, version, remote type | nvml (`NvLinkState`, `NvLinkVersion`, `NvLinkRemoteDeviceType`), x/cmd/nvl72doctor | builds; on GB10, NVML returns Not Supported | untested on Blackwell. NVML documents the DL CRC, recovery and replay counters as unsupported on Blackwell+, so link error rates need the PRM counters, which nothing reads yet |
-| NVSwitch / fabric state | nvml `FabricInfo`, x/nvtelemetry `NVMLFabricReader`, fabricmanager | builds; FM library absent on dgx | untested on Blackwell. On NVL72 the switch trays manage the fabric (NMX), and no binding reads the NMX API |
+| NVSwitch / fabric state | nvml `FabricInfo`, x/nvtelemetry `NVMLFabricReader`, fabricmanager | builds; FM library absent on the GB10 host | untested on Blackwell. On NVL72 the switch trays manage the fabric (NMX), and no binding reads the NMX API |
 | MNNVL cluster / clique | nvml `GpuFabricInfoV`, x/cmd/nvl72doctor | builds | rack-wide membership needs every tray's capture merged. No aggregator exists: use `-save-facts` per tray |
 | IMEX channels, domain | x/imex (reads `nvidia-imex-ctl -N -j`), x/cmd/nvl72doctor | parser tested on DCGM's spec fixture | no real capture yet. Channel *allocation* (beyond channel0) and the IMEX daemon config are not modelled |
 | Fabric Manager | fabricmanager (libnvfm bindings) | builds, layout tests | never connected to a live FM |
@@ -68,7 +68,7 @@ against constructed facts (main_test.go), not against a real tray.
 | Per-kernel profiling | x/nsightcompute (CSV 2026.3), x/cuptipcsampling, x/cuptisass, cuptipmsampling | works on sm_121 | untested on sm_100/sm_103. cuptisass marks sm_100f `ErrHardwarePending` |
 | SASS analysis for tcgen05 | x/cudasass (`SummarizeSM100Function`, `AuditSM100Function`), x/sassequiv | parsers tested | SASS for sm_103a comes only from compile-only builds (COMPILED) |
 | Health, Xid, DCGM | x/gpuhealth, x/xidlog + x/xidcatalog (GB200 rows), dcgm, x/dcgmjson, x/nvtelemetry, x/cmd/cudadoctor `-health` | works on GB10 | xidcatalog has GB200 applicability but not GB300. gpuhealth expects exactly one GPU when no UUID is given |
-| Compile-only arch checks | x/ptxasinfo, x/cmd/cudacompilecheck, x/cudacensus, x/sassequiv, x/cmd/nvl72doctor suite | works (COMPILED sm_100a/sm_103a/sm_121a on dgx) | cudaroofline and egraph `CompileLayer` know no sm_100/sm_103 device ("unknown architecture NVIDIA GB300") |
+| Compile-only arch checks | x/ptxasinfo, x/cmd/cudacompilecheck, x/cudacensus, x/sassequiv, x/cmd/nvl72doctor suite | works (COMPILED sm_100a/sm_103a/sm_121a on the GB10 host) | cudaroofline and egraph `CompileLayer` know no sm_100/sm_103 device ("unknown architecture NVIDIA GB300") |
 | Host emulation | x/cudahostemu (tcgen05, TMEM, CLC, multi-rank) | works (EMULATED) | the semantics are a model, not hardware |
 | Paired timing statistics | x/pairedtiming, x/cmd/pairedtiming | works | arch-independent |
 | Target profiles for absent hardware | x/cudadevicetable `Profile` (work/nvl72-arch) | datasheet figures marked Unverified; GB10 probed | sm_103a figures are from documents, not a probe |
@@ -99,7 +99,7 @@ commit are given so a reader can check them with `git show`.
   `-model`'s config.json and target T (sm_103a, GB300, H200, ...), and a
   list of their name expressions, without a GPU. Then
   `x/cmd/cudacompilecheck` reports registers, spills and shared memory
-  for T. EMITTED, then COMPILED with nvcc 13.4 on dgx:
+  for T. EMITTED, then COMPILED with nvcc 13.4 on the GB10 host:
 
       llama-infer -model $M -egraph-emit out -egraph-target GB300
       cudacompilecheck -arch sm_103a -no-spill -sass \
@@ -126,7 +126,7 @@ commit are given so a reader can check them with `git show`.
   ExtractDAG grows superlinearly (about 300 s at 61 layers on an M4 Max);
   per-layer search picks the same launches in about 0.55 s.
 
-## Findings from the compile suite (COMPILED, nvcc 13.4 on dgx)
+## Findings from the compile suite (COMPILED, nvcc 13.4 on the GB10 host)
 
 - `nvl72.AllReduceResidualRMSNorm` with `DType: BF16` fails ptxas on
   sm_90a, sm_103a and sm_121a ("Arguments mismatch for instruction
