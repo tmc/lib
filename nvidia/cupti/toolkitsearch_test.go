@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // firstLibraryName returns the candidate the toolkit search tries first, and
@@ -42,9 +44,10 @@ func stubLibrary(t *testing.T, dir, name string) string {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, name)
-	cmd := exec.Command(cc, "-shared", "-fPIC", "-o", out, src)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-o", out, src)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("cc -shared: %v: %s", err, b)
+		t.Skipf("cc -shared: %v: %s", testdeadline.Err(ctx, err), b)
 	}
 	return out
 }

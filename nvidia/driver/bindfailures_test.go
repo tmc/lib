@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestBindFailuresFromNativeSymbols(t *testing.T) {
@@ -22,8 +24,9 @@ func TestBindFailuresFromNativeSymbols(t *testing.T) {
 	if err := os.WriteFile(source, []byte("void alpha(void) {}\nvoid zeta(void) {}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(cc, "-shared", "-fPIC", source, "-o", library).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v: %s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", source, "-o", library).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v: %s", testdeadline.Err(ctx, err), out)
 	}
 	if err := Close(); err != nil {
 		t.Fatal(err)

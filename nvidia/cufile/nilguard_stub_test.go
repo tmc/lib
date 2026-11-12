@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // stubEnv names the environment variable that marks the re-executed child
@@ -32,9 +34,10 @@ func TestMissingSymbolWithStubLibrary(t *testing.T) {
 		t.Skipf("no C compiler to build the stub: %v", err)
 	}
 	stub := filepath.Join(t.TempDir(), "libcufile_stub.so")
-	build := exec.Command(cc, "-shared", "-fPIC", "-o", stub, "testdata/stub.c")
+	ctx := testdeadline.Context(t)
+	build := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-o", stub, "testdata/stub.c")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Skipf("cannot build the stub library: %v\n%s", err, out)
+		t.Skipf("cannot build the stub library: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	self, err := os.Executable()
 	if err != nil {

@@ -77,7 +77,7 @@ func TestPolicyNotificationsStub(t *testing.T) {
 		args[0] = "-dynamiclib"
 	}
 	ctx := testdeadline.Context(t)
-	if output, err := exec.CommandContext(ctx, cc, args...).CombinedOutput(); err != nil {
+	if output, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
 		t.Fatalf("compile stub: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyNotificationsStubChild$", "-test.count=1")

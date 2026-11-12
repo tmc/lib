@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // stubDriver stands in for libcuda. Each function returns what its
@@ -134,8 +136,9 @@ func bindStub(t *testing.T, csrc string, syms map[string]*uintptr) {
 		}
 		args = append([]string{"-arch", arch}, args...)
 	}
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("cc: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("cc: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	h, err := openDynamicLibrary(path)
 	if err != nil {

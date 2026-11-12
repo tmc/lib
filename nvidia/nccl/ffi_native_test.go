@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This fixture checks the generated ABI, not NCCL's GPU behavior. Run it in a
@@ -31,8 +33,9 @@ func TestTeamFFI(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		shared = "-dynamiclib"
 	}
-	if out, err := exec.Command(cc, shared, "-fPIC", src, "-o", lib).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, shared, "-fPIC", src, "-o", lib).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	child := exec.Command(os.Args[0], "-test.run=^TestTeamFFI$", "-test.v")
 	child.Env = append(os.Environ(), "NCCL_FFI_TEST_LIBRARY="+lib)

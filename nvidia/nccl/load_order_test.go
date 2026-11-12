@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestLoadOrderNative(t *testing.T) {
@@ -71,8 +73,9 @@ func TestLoadOrderNative(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		flag = "-dynamiclib"
 	}
-	if b, err := exec.Command(cc, flag, "-fPIC", src, "-o", path).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v\n%s", err, b)
+	ctx := testdeadline.Context(t)
+	if b, err := testdeadline.Command(ctx, cc, flag, "-fPIC", src, "-o", path).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), b)
 	}
 	exe, err := os.Executable()
 	if err != nil {

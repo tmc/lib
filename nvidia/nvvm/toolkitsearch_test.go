@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // TestToolkitLibraryPathsFindsLibraryOffTheLinkerPath is the nvvm half of the
@@ -37,8 +39,9 @@ func TestToolkitLibraryPathsFindsLibraryOffTheLinkerPath(t *testing.T) {
 	// for. A real toolkit installs libnvvm.so.4 here and adds a libnvvm.so
 	// development symlink beside it, which the loader deliberately ignores.
 	stub := filepath.Join(libDir, "libnvvm.so.4")
-	if b, err := exec.Command(cc, "-shared", "-fPIC", "-o", stub, src).CombinedOutput(); err != nil {
-		t.Skipf("cc -shared: %v: %s", err, b)
+	ctx := testdeadline.Context(t)
+	if b, err := testdeadline.Command(ctx, cc, "-shared", "-fPIC", "-o", stub, src).CombinedOutput(); err != nil {
+		t.Skipf("cc -shared: %v: %s", testdeadline.Err(ctx, err), b)
 	}
 
 	t.Setenv("CUDA_HOME", root)

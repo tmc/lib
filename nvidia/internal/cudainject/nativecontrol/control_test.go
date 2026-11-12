@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 )
 
@@ -601,9 +602,10 @@ func controlBinary(t *testing.T, defines ...string) string {
 		filepath.Join(src, "testcupti", "stubcupti.c"),
 		filepath.Join(src, "cupti_agent_control.c"),
 		"-o", out, "-lpthread")
-	b, err := exec.Command(cc, args...).CombinedOutput()
+	ctx := testdeadline.Context(t)
+	b, err := testdeadline.Command(ctx, cc, args...).CombinedOutput()
 	if err != nil {
-		err = errors.New(string(b))
+		err = fmt.Errorf("%w\n%s", testdeadline.Err(ctx, err), b)
 		buildCache[key] = buildResult{err: err}
 		t.Fatalf("build producer control harness %v: %v", defines, err)
 	}

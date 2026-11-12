@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvjitlink"
 )
 
@@ -130,9 +131,10 @@ func reexecWithStub(t *testing.T, src string, args ...string) {
 		t.Skipf("no C compiler to build the stub: %v", err)
 	}
 	stub := filepath.Join(t.TempDir(), "libnvJitLink.so")
-	build := exec.Command(cc, append(append([]string{"-shared", "-fPIC", "-o", stub}, args...), src)...)
+	ctx := testdeadline.Context(t)
+	build := testdeadline.Command(ctx, cc, append(append([]string{"-shared", "-fPIC", "-o", stub}, args...), src)...)
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Skipf("cannot build the stub library: %v\n%s", err, out)
+		t.Skipf("cannot build the stub library: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	self, err := os.Executable()
 	if err != nil {
