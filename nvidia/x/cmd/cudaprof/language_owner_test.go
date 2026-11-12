@@ -199,7 +199,7 @@ func languageRun(ctx context.Context, path string, args []string, dir string, en
 			break
 		}
 	}
-	ownerErr := languageCleanup(captureProcessOps{group: true, ready: func() (bool, error) { return captureChildReady(cmd.Process.Pid) }, policy: captureReapingPolicy, signal: func(s syscall.Signal) error { return signalCaptureChild(cmd, s) }, reap: cmd.Wait})
+	ownerErr := languageCleanup(captureProcessOps{group: true, settle: captureSettle, ready: func() (bool, error) { return captureChildReady(cmd.Process.Pid) }, policy: captureReapingPolicy, signal: func(s syscall.Signal) error { return signalCaptureChild(cmd, s) }, reap: cmd.Wait})
 	if ownerErr != nil {
 		runErr = errors.Join(runErr, ownerErr)
 	}
