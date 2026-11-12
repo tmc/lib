@@ -29,8 +29,8 @@
 //   - [StreamLoader.PackTensor] repacks row-major checkpoint weights into
 //     tile-major TMA-swizzled BF16, FP8, NVFP4 scale_vec::4X, 2:4 sparse
 //     NVFP4 or Rubin 3-bit LUT layouts with matching cudatma descriptors;
-//     [UnpackTensorToFP32] inverts them on the host. [MapSafetensors] reads
-//     tensors in place from a read-only mapping, [PlanStream] schedules
+//     [UnpackTensorToFP32] inverts them on the host. [StreamLoader.PackMapped]
+//     packs tensors in place from a read-only mapping, [PlanStream] schedules
 //     copy/repack overlap on two streams as a host model, and
 //     [SwizzleRepackCUDA] emits the device repack kernel.
 //   - [PackAOTArtifact] checks a fatbin ([InspectFatbin]) against per-target

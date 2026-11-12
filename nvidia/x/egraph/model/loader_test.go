@@ -412,12 +412,12 @@ func TestPackMappedZeroCopy(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := MapSafetensors(path)
+	mapped, err := safetensors.Map(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mapped.Close()
-	view, err := ViewSafetensors(file)
+	view, err := safetensors.View(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestPackMappedZeroCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []*MappedSafetensors{view, mapped} {
+	for _, m := range []*safetensors.Mapped{view, mapped} {
 		got, err := l.PackMapped(m, "w")
 		if err != nil {
 			t.Fatal(err)

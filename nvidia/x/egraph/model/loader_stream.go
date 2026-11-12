@@ -1,78 +1,17 @@
 package model
 
 import (
-	"bytes"
-	"encoding/binary"
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
-// A MappedSafetensors is a safetensors file held as one byte slice, usually
-// a read-only memory mapping. [MappedSafetensors.TensorBytes] returns
-// subslices of it, so packing reads tensor bytes in place with no
-// intermediate heap copy.
-//
-// On Grace and Vera systems the same mapping, registered with
+// PackMapped packs the named rank-2 tensor of m directly from its bytes,
+// usually a read-only mapping from [safetensors.Map], with no intermediate
+// heap copy. On Grace and Vera systems the same mapping, registered with
 // cuMemHostRegister, is what [PackedTensorBundle.SourceTMADesc] can address
 // directly. This package does not register memory or touch the device.
-type MappedSafetensors struct {
-	*safetensors.File
-	data  []byte
-	base  int64
-	unmap func() error
-}
-
-// MapSafetensors maps the named file read-only. On Linux and Darwin it uses
-// mmap; elsewhere it reads the file into memory.
-func MapSafetensors(name string) (*MappedSafetensors, error) {
-	data, unmap, err := mapFile(name)
-	if err != nil {
-		return nil, fmt.Errorf("map safetensors: %w", err)
-	}
-	m, err := ViewSafetensors(data)
-	if err != nil {
-		unmap()
-		return nil, fmt.Errorf("map safetensors %s: %w", name, err)
-	}
-	m.unmap = unmap
-	return m, nil
-}
-
-// ViewSafetensors parses data, a complete safetensors file, without copying
-// it. data must not be modified while the view is in use.
-func ViewSafetensors(data []byte) (*MappedSafetensors, error) {
-	f, err := safetensors.NewFile(bytes.NewReader(data), int64(len(data)))
-	if err != nil {
-		return nil, err
-	}
-	base := 8 + int64(binary.LittleEndian.Uint64(data))
-	return &MappedSafetensors{File: f, data: data, base: base}, nil
-}
-
-// TensorBytes returns the named tensor's bytes as a subslice of the mapping.
-// The slice must not be written and is invalid after Close.
-func (m *MappedSafetensors) TensorBytes(name string) ([]byte, error) {
-	info, ok := m.Info(name)
-	if !ok {
-		return nil, fmt.Errorf("tensor bytes: no tensor %q", name)
-	}
-	start := m.base + info.Offset
-	return m.data[start : start+info.Size : start+info.Size], nil
-}
-
-// Close releases the mapping.
-func (m *MappedSafetensors) Close() error {
-	if m.unmap == nil {
-		return nil
-	}
-	u := m.unmap
-	m.unmap, m.data = nil, nil
-	return u()
-}
-
-// PackMapped packs the named rank-2 tensor of m directly from the mapping.
-func (l *StreamLoader) PackMapped(m *MappedSafetensors, name string) (PackedTensorBundle, error) {
+func (l *StreamLoader) PackMapped(m *safetensors.Mapped, name string) (PackedTensorBundle, error) {
 	info, ok := m.Info(name)
 	if !ok {
 		return PackedTensorBundle{}, fmt.Errorf("pack mapped: no tensor %q", name)
