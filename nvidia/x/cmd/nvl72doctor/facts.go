@@ -33,6 +33,11 @@ type Facts struct {
 
 	FabricManager FabricManager `json:"fabric_manager"`
 
+	// CUDA lists the devices the CUDA driver reports, in ordinal order.
+	// It is absent from schema 1 captures.
+	CUDA      []CUDADevice `json:"cuda,omitempty"`
+	CUDAError string       `json:"cuda_error,omitempty"`
+
 	NCCL      []Collective `json:"nccl,omitempty"`
 	NCCLError string       `json:"nccl_error,omitempty"`
 	Compile   []Compile    `json:"compile,omitempty"`
@@ -87,6 +92,24 @@ type Fabric struct {
 	Status        int      `json:"status"` // nvmlReturn_t of the fabric probe
 	HealthMask    uint32   `json:"health_mask"`
 	HealthSummary uint8    `json:"health_summary"`
+}
+
+// A CUDADevice is one device's fabric support as the CUDA driver reports
+// it. Multicast is CU_DEVICE_ATTRIBUTE_MULTICAST_SUPPORTED (multimem and
+// NVLS); FabricHandles is CU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED
+// (memory exported across trays through IMEX). LogicalEndpoints holds the
+// logical endpoint attributes package x/cudafabric reads, by driver
+// attribute name, and EndpointError why cudafabric reports them unusable.
+// Error lists the attributes that could not be read; their values are 0.
+type CUDADevice struct {
+	Ordinal          int              `json:"ordinal"`
+	BusID            string           `json:"bus_id,omitempty"`
+	Multicast        int32            `json:"multicast"`
+	FabricHandles    int32            `json:"fabric_handles"`
+	LogicalEndpoints map[string]int32 `json:"logical_endpoints,omitempty"`
+	Peers            int              `json:"peers"`
+	EndpointError    string           `json:"endpoint_error,omitempty"`
+	Error            string           `json:"error,omitempty"`
 }
 
 // IMEXDomain is the parsed nvidia-imex-ctl -N -j snapshot. Unconnected

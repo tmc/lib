@@ -13,18 +13,21 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/fabricmanager"
 	"github.com/tmc/lib/nvidia/nvml"
+	"github.com/tmc/lib/nvidia/x/cudafabric"
 	"github.com/tmc/lib/nvidia/x/imex"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
-// probeNode fills the facts that come from the driver, the toolkit and the
+// probeNode fills the facts that come from the drivers, the toolkit and the
 // IMEX and Fabric Manager services. It creates no CUDA context.
 func probeNode(ctx context.Context, f *Facts, nvccPath, root string) {
 	f.Host, _ = os.Hostname()
 	f.OS = runtime.GOOS + "/" + runtime.GOARCH
 	probeNVML(f)
+	f.CUDA, f.CUDAError = probeCUDA()
 	f.NVCC = probeNVCC(ctx, nvccPath)
 	f.IMEXChannels, f.IMEXChannelsError = imexChannels(root)
 	f.IMEXDomain, f.IMEXDomainError = imexDomain(ctx)
@@ -80,6 +83,53 @@ func probeNVML(f *Facts) {
 		}
 		f.GPUs = append(f.GPUs, g)
 	}
+}
+
+// probeCUDA reads each CUDA device's fabric attributes through the CUDA
+// driver, and its logical endpoint capability through package cudafabric.
+func probeCUDA() ([]CUDADevice, string) {
+	if err := driver.Init(0); err != nil {
+		return nil, err.Error()
+	}
+	n, err := driver.DeviceGetCount()
+	if err != nil {
+		return nil, fmt.Sprintf("device count: %v", err)
+	}
+	var ds []CUDADevice
+	for i := range n {
+		c := CUDADevice{Ordinal: i}
+		d, err := driver.DeviceGet(i)
+		if err != nil {
+			c.Error = err.Error()
+			ds = append(ds, c)
+			continue
+		}
+		var errs []string
+		read := func(a driver.DeviceAttribute) int32 {
+			v, err := d.Attribute(a)
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("%s: %v", a, err))
+			}
+			return v
+		}
+		c.BusID, _ = d.PCIBusId()
+		c.Multicast = read(driver.DevAttrMulticastSupported)
+		c.FabricHandles = read(driver.DevAttrHandleTypeFabricSupported)
+		capability, err := cudafabric.Probe(d)
+		if err != nil {
+			c.EndpointError = err.Error()
+		}
+		c.Peers = len(capability.Peers)
+		if len(capability.Attributes) > 0 {
+			c.LogicalEndpoints = map[string]int32{}
+			for a, v := range capability.Attributes {
+				c.LogicalEndpoints[a.String()] = v
+			}
+		}
+		c.Error = strings.Join(errs, "; ")
+		ds = append(ds, c)
+	}
+	return ds, ""
 }
 
 // probeLinks reads every NVLink port NVML will answer for. Ports past the

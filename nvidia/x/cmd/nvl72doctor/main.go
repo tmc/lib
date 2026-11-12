@@ -77,7 +77,7 @@ func run(args []string, out, errout io.Writer) int {
 		}
 	} else {
 		ctx := context.Background()
-		f.Schema = 1
+		f.Schema = 2
 		probeFacts(ctx, &f, *nvcc, *root)
 		if *doNCCL && f.NVMLError == "" {
 			var err error

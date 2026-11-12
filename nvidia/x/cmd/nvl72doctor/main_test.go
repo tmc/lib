@@ -29,6 +29,8 @@ func rackNode() Facts {
 			g.Links = append(g.Links, Link{Link: l, Active: true, Version: 7, Remote: "switch"})
 		}
 		f.GPUs = append(f.GPUs, g)
+		f.CUDA = append(f.CUDA, CUDADevice{Ordinal: i, Multicast: 1, FabricHandles: 1, Peers: 3,
+			EndpointError: "cudafabric: probe: driver CUDA version 13000 requires 13050"})
 	}
 	for _, op := range []string{"all_reduce", "alltoall"} {
 		f.NCCL = append(f.NCCL,
@@ -52,7 +54,7 @@ func TestEvaluateRackNode(t *testing.T) {
 	for _, c := range Evaluate(rackNode(), profiles["gb300-nvl72"]) {
 		want := "pass"
 		switch c.Name {
-		case "fabric manager":
+		case "fabric manager", "cuda logical endpoints":
 			want = "info"
 		case "nccl cross-tray":
 			want = "skip"
@@ -94,6 +96,10 @@ func TestEvaluateFaults(t *testing.T) {
 		{"imex node", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes["1"] = "UNAVAILABLE" }},
 		{"imex link", "imex domain", func(f *Facts) { f.IMEXDomain.Unconnected = []string{"0->1 DISCONNECTED"} }},
 		{"no imex", "imex domain", func(f *Facts) { f.IMEXDomain, f.IMEXDomainError = nil, "nvidia-imex-ctl not found" }},
+		{"no multicast", "cuda fabric dev1", func(f *Facts) { f.CUDA[1].Multicast = 0 }},
+		{"no fabric handles", "cuda fabric dev0", func(f *Facts) { f.CUDA[0].FabricHandles = 0 }},
+		{"cuda attribute error", "cuda fabric dev3", func(f *Facts) { f.CUDA[3].Error = "DevAttrMulticastSupported: invalid value" }},
+		{"no cuda driver", "cuda fabric", func(f *Facts) { f.CUDA, f.CUDAError = nil, "cannot open libcuda.so.1" }},
 		{"fm failures", "fabric manager", func(f *Facts) { f.FabricManager = FabricManager{FailedSwitches: 1} }},
 		{"nccl wrong", "nccl all_reduce", func(f *Facts) { f.NCCL[1].Wrong = 3 }},
 		{"nccl unchecked", "nccl alltoall", func(f *Facts) { f.NCCL[3].Comparisons = 0 }},
@@ -141,11 +147,26 @@ func TestEvaluateGB10(t *testing.T) {
 		"nvlink gpu0": "skip", "fabric gpu0": "skip", "mnnvl clique": "skip",
 		"imex channels": "skip", "imex domain": "skip", "fabric manager": "skip",
 		"nccl all_reduce": "pass", "nccl alltoall": "pass", "nccl cross-tray": "skip",
+		"cuda fabric": "skip",
 	}
 	for name, s := range want {
 		if got[name] != s {
 			t.Errorf("%s: %s, want %s", name, got[name], s)
 		}
+	}
+
+	// A GB10 reports no multicast or fabric handles, which is not a
+	// failure off the rack; nor is a missing CUDA driver.
+	f.CUDA = []CUDADevice{{Ordinal: 0, EndpointError: "cudafabric: probe: no accessible peer device"}}
+	got = statuses(Evaluate(f, profiles["gb300-nvl72"]))
+	for name, s := range map[string]string{"cuda fabric dev0": "info", "cuda logical endpoints": "info"} {
+		if got[name] != s {
+			t.Errorf("gb10 with cuda facts: %s: %s, want %s", name, got[name], s)
+		}
+	}
+	f.CUDA, f.CUDAError = nil, "cannot open libcuda.so.1"
+	if s := statuses(Evaluate(f, profiles["gb300-nvl72"]))["cuda fabric"]; s != "skip" {
+		t.Errorf("gb10 without a cuda driver: cuda fabric %s, want skip", s)
 	}
 	if s := statuses(Evaluate(rackNode(), profiles["gb200-nvl72"]))["gpus"]; s != "warn" {
 		t.Errorf("gb300 node under gb200 profile: gpus %s, want warn", s)

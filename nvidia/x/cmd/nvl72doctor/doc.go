@@ -9,14 +9,17 @@
 // It reads, through NVML, the driver and CUDA versions, each GPU's compute
 // capability, NVLink port state, version and remote device type, and the
 // GPU fabric probe (nvmlGpuFabricInfo_v3: MNNVL cluster UUID, clique ID,
-// state, health). It lists the IMEX channel nodes, parses nvidia-imex-ctl
-// -N -j, and asks a local Fabric Manager, if one answers, for partitions
-// and NVLink training failures. It then runs an NCCL all-reduce and
-// all-to-all sweep over the local GPUs in a child process, each size
-// checked against a host oracle (package nccltest), and compiles the
-// e-graph tile GEMMs, the tcgen05 block-scaled GEMM and the NVL72 multimem
-// collectives with nvcc for the node's architecture and the profile's,
-// reading registers, spills and shared memory from ptxas -v.
+// state, health), and, through the CUDA driver, each device's switch
+// multicast and fabric memory handle support and its logical endpoint
+// capability (package cudafabric). It lists the IMEX channel nodes,
+// parses nvidia-imex-ctl -N -j, and asks a local Fabric Manager, if one
+// answers, for partitions and NVLink training failures. It then runs an
+// NCCL all-reduce and all-to-all sweep over the local GPUs in a child
+// process, each size checked against a host oracle (package nccltest),
+// and compiles the e-graph tile GEMMs, the tcgen05 block-scaled GEMM and
+// the NVL72 multimem collectives with nvcc for the node's architecture
+// and the profile's, reading registers, spills and shared memory from
+// ptxas -v.
 //
 // A node whose GPUs are not the profile's architecture, such as a GB10
 // (sm_121) development box, is not a rack node: checks only a rack node

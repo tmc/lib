@@ -27,6 +27,7 @@ func plantedNode(t *testing.T) Facts {
 	for i := range f.GPUs {
 		f.GPUs[i].UUID = "GPU-00000000-0000-4000-8000-00000000000" + string(rune('0'+i))
 		f.GPUs[i].BusID = "00000009:01:00.0"
+		f.CUDA[i].BusID = "0009:01:00.0" // cuDeviceGetPCIBusId spelling
 	}
 	return f
 }
@@ -36,7 +37,7 @@ func leaked(t *testing.T, data []byte) []string {
 	host, _ := os.Hostname()
 	host, _, _ = strings.Cut(host, ".")
 	var bad []string
-	for _, v := range []string{"gpu-node-17", "10.20.30.40", "alice", "4000-8000", "00000009:01", "0a0b0c0d", host} {
+	for _, v := range []string{"gpu-node-17", "10.20.30.40", "alice", "4000-8000", "00000009:01", "0009:01:00", "0a0b0c0d", host} {
 		if bytes.Contains(data, []byte(v)) {
 			bad = append(bad, v)
 		}

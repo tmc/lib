@@ -186,6 +186,8 @@ func Evaluate(f Facts, p Profile) []Check {
 		}
 	}
 
+	cs = append(cs, cudaChecks(f, skip)...)
+
 	switch fm := f.FabricManager; {
 	case fm.Error != "" && skip != "":
 		add("fabric manager", "skip", "observed", "%s; %s", fm.Error, skip)
@@ -214,6 +216,58 @@ func Evaluate(f Facts, p Profile) []Check {
 		default:
 			add(name, "pass", "compiled", "%d entries, max %d registers, no spills, shared %d static + %d dynamic of %d, %.1fs", c.Entries, c.MaxRegisters, c.StaticShared, c.DynamicShared, limit, c.Seconds)
 		}
+	}
+	return cs
+}
+
+// cudaChecks evaluates the CUDA driver's fabric facts. A rack node's
+// devices must support switch multicast and fabric memory handles.
+// Logical endpoints (CUDA 13.5) are reported, never required.
+func cudaChecks(f Facts, skip string) []Check {
+	var cs []Check
+	add := func(name, status, format string, args ...any) {
+		cs = append(cs, Check{Name: name, Status: status, Evidence: "observed", Detail: fmt.Sprintf(format, args...)})
+	}
+	switch {
+	case f.CUDA == nil && f.CUDAError == "":
+		add("cuda fabric", "skip", "the facts have no CUDA driver probe (schema %d)", f.Schema)
+		return cs
+	case f.CUDAError != "" && skip != "":
+		add("cuda fabric", "skip", "%s; %s", f.CUDAError, skip)
+		return cs
+	case f.CUDAError != "":
+		add("cuda fabric", "fail", "cuda driver: %s", f.CUDAError)
+		return cs
+	}
+	var endpoints []string
+	for _, d := range f.CUDA {
+		name := fmt.Sprintf("cuda fabric dev%d", d.Ordinal)
+		var missing []string
+		if d.Multicast == 0 {
+			missing = append(missing, "switch multicast (multimem, NVLS)")
+		}
+		if d.FabricHandles == 0 {
+			missing = append(missing, "fabric memory handles (cross-tray export through IMEX)")
+		}
+		switch {
+		case skip != "":
+			add(name, "info", "multicast %d, fabric handles %d; not checked against the profile: %s", d.Multicast, d.FabricHandles, skip)
+		case d.Error != "":
+			add(name, "fail", "%s", d.Error)
+		case missing != nil:
+			add(name, "fail", "no %s", strings.Join(missing, ", no "))
+		default:
+			add(name, "pass", "switch multicast and fabric memory handles supported")
+		}
+		e := fmt.Sprintf("dev%d: unicast %d, multicast %d, %d peers", d.Ordinal,
+			d.LogicalEndpoints["DevAttrLogicalEndpointUnicastSupported"], d.LogicalEndpoints["DevAttrLogicalEndpointMulticastSupported"], d.Peers)
+		if d.EndpointError != "" {
+			e += " (" + d.EndpointError + ")"
+		}
+		endpoints = append(endpoints, e)
+	}
+	if endpoints != nil {
+		add("cuda logical endpoints", "info", "%s; package cudafabric needs a CUDA 13.5 driver and an accessible peer", strings.Join(endpoints, "; "))
 	}
 	return cs
 }
