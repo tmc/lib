@@ -639,7 +639,8 @@ type captureResult struct {
 	InjectMode string `json:"inject_mode,omitempty"`
 	// ExcludedPatterns, ExcludedRecords and ExcludedNanos report what --exclude
 	// removed from the projection. The totals above stay journal totals, so
-	// activity_samples == activity_records - excluded_records.
+	// activity_samples == activity_records - excluded_records, less the
+	// records of Metrics.SetAside when counters were sampled.
 	ExcludedPatterns []string `json:"excluded_patterns,omitempty"`
 	ExcludedRecords  uint64   `json:"excluded_records,omitempty"`
 	ExcludedNanos    uint64   `json:"excluded_nanos,omitempty"`
@@ -2077,7 +2078,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		observe.goTarget = result.Target.Executable
 	}
 	result = observeCaptureSession(result, dir, session, observe)
-	result.Metrics.collect(result.Activities)
+	result.Activities = result.Metrics.collect(result.Activities)
 	if isolationObserver != nil {
 		isolationObserver.finish(&result)
 	}

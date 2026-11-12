@@ -194,9 +194,11 @@ type captureMetrics struct {
 	FirstNanos uint64 `json:"first_ns,omitempty"`
 	// KernelNanos is the summed duration of every valid kernel record in
 	// the capture, the denominator of each kernel's share.
-	KernelNanos uint64           `json:"kernel_ns,omitempty"`
-	Processes   []metricsProcess `json:"processes,omitempty"`
-	Kernels     []kernelMetrics  `json:"kernels,omitempty"`
+	KernelNanos uint64 `json:"kernel_ns,omitempty"`
+	// SetAside is what sampling removed from the capture's projection.
+	SetAside  *metricsSetAside `json:"set_aside,omitempty"`
+	Processes []metricsProcess `json:"processes,omitempty"`
+	Kernels   []kernelMetrics  `json:"kernels,omitempty"`
 
 	dir  string
 	plan metricsPlan
@@ -374,12 +376,148 @@ type agentMetrics struct {
 	Truncated bool     `json:"sampled_ids_truncated"`
 }
 
-// collect reads what the agents wrote, evaluates the counter images and
-// joins the kernels to the capture's activity records. It releases the
-// plan. A request that was never sent to an agent is left as it is.
-func (m *captureMetrics) collect(activities []captureActivity) {
+// A metricsSetAside is what a capture left out of its projection because
+// the sampler profiled it. A sampled launch runs between two
+// synchronizations with the profiler armed, which on a GB10 costs about
+// 8 ms of host time around a kernel of microseconds, and the profiler
+// launches a kernel of its own, WaitNs, in the target's context under the
+// same correlation id. The launches either side start or end against that,
+// so none of these records is a timing of the workload.
+//
+// The journals attached to the capture still hold every record. A reader
+// of the journals sets the same launches aside by Windows, or by each
+// process's SampledCorrelationIDs.
+type metricsSetAside struct {
+	// Records and Nanos count the kernel records removed: every record
+	// carrying a sampled launch's correlation id, and the kernel launch
+	// before and after them in the process. Sampled is how many sampled
+	// launches had a record, and ProfilerRecords how many further records
+	// carried their ids: the profiler's own kernels.
+	Records         uint64 `json:"records"`
+	Nanos           uint64 `json:"nanos"`
+	Sampled         uint64 `json:"sampled"`
+	ProfilerRecords uint64 `json:"profiler_records,omitempty"`
+	// Unmatched counts sampled launches with no kernel record to remove.
+	Unmatched uint64 `json:"unmatched,omitempty"`
+	// Incomplete reports that an agent's list of sampled launches was
+	// cut short, so sampled launches remain in the projection.
+	Incomplete bool `json:"incomplete,omitempty"`
+	// Windows are the device intervals set aside, from the start of the
+	// launch before a sampled one to the latest end among it, the
+	// profiler's kernel and the launch after, merged where they overlap
+	// and ordered by process and start.
+	Windows []metricsWindow `json:"windows,omitempty"`
+}
+
+// A metricsWindow is an interval of one process's device timeline.
+type metricsWindow struct {
+	Process uint64 `json:"process"`
+	Start   uint64 `json:"start"`
+	End     uint64 `json:"end"`
+}
+
+// setAside removes the sampled launches of m.Processes and their
+// neighbours from activities, records what it removed and returns the
+// rest. It leaves activities itself as it was.
+func (m *captureMetrics) setAside(activities []captureActivity) []captureActivity {
+	// sampled holds each process's sampled correlation ids, true once a
+	// record with the id has been found.
+	sampled := map[uint64]map[uint32]bool{}
+	var total int
+	var incomplete bool
+	for _, p := range m.Processes {
+		incomplete = incomplete || p.SampledIDsTruncated
+		for _, id := range p.SampledCorrelationIDs {
+			if sampled[p.PID] == nil {
+				sampled[p.PID] = map[uint32]bool{}
+			}
+			if _, ok := sampled[p.PID][uint32(id)]; !ok {
+				sampled[p.PID][uint32(id)] = false
+				total++
+			}
+		}
+	}
+	if total == 0 && !incomplete {
+		return activities
+	}
+	aside := &metricsSetAside{Incomplete: incomplete}
+	m.SetAside = aside
+	kernels := map[uint64][]int{}
+	for i, a := range activities {
+		if a.Subtype == "kernel" && sampled[a.Process] != nil {
+			kernels[a.Process] = append(kernels[a.Process], i)
+		}
+	}
+	drop := map[int]bool{}
+	for pid, index := range kernels {
+		sort.SliceStable(index, func(i, j int) bool { return activities[index[i]].Start < activities[index[j]].Start })
+		// seen reports whether the record at index[j] carries a sampled
+		// id, and counts it.
+		seen := func(j int) bool {
+			id := activities[index[j]].Correlation
+			found, ok := sampled[pid][id]
+			if !ok {
+				return false
+			}
+			if found {
+				aside.ProfilerRecords++
+			} else {
+				aside.Sampled++
+				sampled[pid][id] = true
+			}
+			return true
+		}
+		for j := 0; j < len(index); j++ {
+			if !seen(j) {
+				continue
+			}
+			lo, hi := max(j-1, 0), min(j+1, len(index)-1)
+			w := metricsWindow{Process: pid, Start: activities[index[lo]].Start}
+			for _, k := range index[lo : hi+1] {
+				drop[k] = true
+				w.End = max(w.End, activities[k].End)
+			}
+			aside.Windows = append(aside.Windows, w)
+		}
+	}
+	aside.Unmatched = uint64(total) - aside.Sampled
+	sort.Slice(aside.Windows, func(i, j int) bool {
+		a, b := aside.Windows[i], aside.Windows[j]
+		if a.Process != b.Process {
+			return a.Process < b.Process
+		}
+		return a.Start < b.Start
+	})
+	merged := aside.Windows[:0]
+	for _, w := range aside.Windows {
+		if n := len(merged); n > 0 && merged[n-1].Process == w.Process && w.Start <= merged[n-1].End {
+			merged[n-1].End = max(merged[n-1].End, w.End)
+			continue
+		}
+		merged = append(merged, w)
+	}
+	aside.Windows = merged
+	kept := make([]captureActivity, 0, len(activities)-len(drop))
+	for i, a := range activities {
+		if !drop[i] {
+			kept = append(kept, a)
+			continue
+		}
+		aside.Records++
+		if a.Valid && a.End >= a.Start {
+			aside.Nanos += a.End - a.Start
+		}
+	}
+	return kept
+}
+
+// collect reads what the agents wrote, evaluates the counter images, sets
+// the sampled launches aside and joins the kernels to the capture's
+// remaining activity records, which it returns. It releases the plan. A
+// request that was never sent to an agent is left as it is.
+func (m *captureMetrics) collect(activities []captureActivity) []captureActivity {
 	if m == nil || m.plan == nil {
-		return
+		return activities
 	}
 	defer func() {
 		_ = m.plan.Close()
@@ -446,6 +584,7 @@ func (m *captureMetrics) collect(activities []captureActivity) {
 		skips += a.BudgetSkips
 		m.Processes = append(m.Processes, p)
 	}
+	activities = m.setAside(activities)
 	modules := map[string]map[string]bool{}
 	for _, a := range activities {
 		if a.Subtype != "kernel" || !a.Valid || a.End < a.Start {
@@ -496,6 +635,7 @@ func (m *captureMetrics) collect(activities []captureActivity) {
 	case m.Sets == 0:
 		m.Reason = "no kernel was launched often enough to sample"
 	}
+	return activities
 }
 
 // evaluate reads one counter image and returns its values, or why not.

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -324,6 +325,22 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 			if m.Reason != tt.reason || m.Sampled != tt.sampled || m.Resets != tt.resets {
 				t.Errorf("reason %q, sampled %d, resets %d; want %q, %d, %d", m.Reason, m.Sampled, m.Resets, tt.reason, tt.sampled, tt.resets)
 			}
+			// No sampled launch is left in what the capture projects.
+			kernelRecords := 0
+			for _, a := range result.Activities {
+				if a.Subtype != "kernel" {
+					continue
+				}
+				kernelRecords++
+				for _, p := range m.Processes {
+					for _, id := range p.SampledCorrelationIDs {
+						if a.Process == p.PID && uint64(a.Correlation) == id {
+							t.Errorf("sampled launch %d of process %d is still in the capture's records", id, p.PID)
+						}
+					}
+				}
+			}
+			t.Logf("%d kernel records kept, set aside %+v", kernelRecords, m.SetAside)
 			var seen uint64
 			for _, k := range tt.kernels {
 				seen += k.launches
@@ -470,6 +487,9 @@ func TestCollectMetrics(t *testing.T) {
 	}
 	want := &captureMetrics{
 		Names: plan.names, LaunchesSeen: 23, Sampled: 6, Sets: 6, Resets: 1, SpentNanos: 950, FirstNanos: 400, KernelNanos: 610,
+		// The records below carry no process or correlation id, so
+		// neither sampled launch has a record to set aside.
+		SetAside: &metricsSetAside{Unmatched: 2},
 		Processes: []metricsProcess{
 			{PID: 100, Generation: 7, Launches: 20, Sampled: 5, Sets: 5, BudgetSkips: 2, SampledCorrelationIDs: []uint64{5, 9}},
 			{PID: 200, Generation: 7, Launches: 3, Sampled: 1, Sets: 1},
@@ -782,5 +802,135 @@ func TestCaptureMetricsFlags(t *testing.T) {
 		if !strings.Contains(help, name) {
 			t.Errorf("capture help does not mention %s", name)
 		}
+	}
+}
+
+// TestMetricsSetAside plants a capture in which one launch of k0 was
+// sampled and took 9000 ns where the others take 10: left in, it and the
+// launches beside it would move the kernel's mean and, with few launches,
+// its median, and the profiler's own kernel would appear as a kernel of
+// the workload. It checks that exactly the records carrying a sampled
+// launch's id and the kernel launch either side of them leave the
+// projection.
+func TestMetricsSetAside(t *testing.T) {
+	kernel := func(pid uint64, corr uint32, start, end uint64) captureActivity {
+		return captureActivity{Process: pid, Subtype: "kernel", Name: "k0", Valid: true, Correlation: corr, Start: start, End: end}
+	}
+	base := []captureActivity{
+		kernel(10, 1, 100, 110),
+		kernel(10, 2, 200, 210),
+		kernel(10, 3, 300, 9300), // sampled
+		// The profiler's own kernel, on another stream under the sampled
+		// launch's correlation id.
+		{Process: 10, Subtype: "kernel", Name: "WaitNs", Valid: true, Correlation: 3, Stream: 6, Start: 9350, End: 9390},
+		{Process: 10, Subtype: "kernel", Name: "k0", Correlation: 4, Start: 9400, End: 9425}, // not valid: no time
+		kernel(10, 5, 9500, 9510),
+		kernel(10, 6, 9600, 9720), // ends after the launch that follows it
+		kernel(10, 7, 9700, 9710),
+		// Not kernels of process 10: a copy with a sampled launch's
+		// correlation id, and another process's launch with the same id.
+		{Process: 10, Subtype: "memcpy", Valid: true, Correlation: 3, Start: 9300, End: 9390},
+		kernel(11, 3, 300, 310),
+	}
+	corrs := func(as []captureActivity) string {
+		var b strings.Builder
+		for _, a := range as {
+			fmt.Fprintf(&b, "%d/%s%d ", a.Process, a.Subtype[:1], a.Correlation)
+		}
+		return strings.TrimSpace(b.String())
+	}
+	for _, tt := range []struct {
+		name      string
+		processes []metricsProcess
+		kept      string
+		aside     *metricsSetAside
+	}{
+		{name: "nothing sampled", processes: []metricsProcess{{PID: 10}},
+			kept: "10/k1 10/k2 10/k3 10/k3 10/k4 10/k5 10/k6 10/k7 10/m3 11/k3"},
+		{name: "one in the middle", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{3}}},
+			kept:  "10/k1 10/k5 10/k6 10/k7 10/m3 11/k3",
+			aside: &metricsSetAside{Records: 4, Nanos: 10 + 9000 + 40, Sampled: 1, ProfilerRecords: 1, Windows: []metricsWindow{{10, 200, 9425}}}},
+		{name: "both processes at once", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{3}}, {PID: 11, SampledCorrelationIDs: []uint64{3}}},
+			kept:  "10/k1 10/k5 10/k6 10/k7 10/m3",
+			aside: &metricsSetAside{Records: 5, Nanos: 10 + 9000 + 40 + 10, Sampled: 2, ProfilerRecords: 1, Windows: []metricsWindow{{10, 200, 9425}, {11, 300, 310}}}},
+		{name: "first and last have one neighbour", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{7, 1}}},
+			kept:  "10/k3 10/k3 10/k4 10/k5 10/m3 11/k3",
+			aside: &metricsSetAside{Records: 4, Nanos: 10 + 10 + 120 + 10, Sampled: 2, Windows: []metricsWindow{{10, 100, 210}, {10, 9600, 9720}}}},
+		{name: "adjacent samples merge", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{3, 4}}},
+			kept:  "10/k1 10/k6 10/k7 10/m3 11/k3",
+			aside: &metricsSetAside{Records: 5, Nanos: 10 + 9000 + 40 + 10, Sampled: 2, ProfilerRecords: 1, Windows: []metricsWindow{{10, 200, 9510}}}},
+		{name: "two generations of one process, one id twice", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{3}}, {PID: 10, Generation: 2, SampledCorrelationIDs: []uint64{3, 6}}},
+			kept:  "10/k1 10/m3 11/k3",
+			aside: &metricsSetAside{Records: 7, Nanos: 10 + 9000 + 40 + 10 + 120 + 10, Sampled: 2, ProfilerRecords: 1, Windows: []metricsWindow{{10, 200, 9425}, {10, 9500, 9720}}}},
+		{name: "the other process", processes: []metricsProcess{{PID: 11, SampledCorrelationIDs: []uint64{3}}},
+			kept:  "10/k1 10/k2 10/k3 10/k3 10/k4 10/k5 10/k6 10/k7 10/m3",
+			aside: &metricsSetAside{Records: 1, Nanos: 10, Sampled: 1, Windows: []metricsWindow{{11, 300, 310}}}},
+		{name: "a sampled launch with no record", processes: []metricsProcess{{PID: 10, SampledCorrelationIDs: []uint64{99, 5}}},
+			kept:  "10/k1 10/k2 10/k3 10/k3 10/k7 10/m3 11/k3",
+			aside: &metricsSetAside{Records: 3, Nanos: 10 + 120, Sampled: 1, Unmatched: 1, Windows: []metricsWindow{{10, 9400, 9720}}}},
+		{name: "a truncated list", processes: []metricsProcess{{PID: 10, SampledIDsTruncated: true}},
+			kept:  "10/k1 10/k2 10/k3 10/k3 10/k4 10/k5 10/k6 10/k7 10/m3 11/k3",
+			aside: &metricsSetAside{Incomplete: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			// Out of start order, as a capture's records can be.
+			activities := append(append([]captureActivity{}, base[5:]...), base[:5]...)
+			before := corrs(activities)
+			m := &captureMetrics{Processes: tt.processes}
+			kept := append([]captureActivity{}, m.setAside(activities)...)
+			sort.SliceStable(kept, func(i, j int) bool {
+				a, b := kept[i], kept[j]
+				if a.Process != b.Process {
+					return a.Process < b.Process
+				}
+				if a.Subtype != b.Subtype {
+					return a.Subtype < b.Subtype
+				}
+				return a.Correlation < b.Correlation
+			})
+			if got := corrs(kept); got != tt.kept {
+				t.Errorf("kept %s, want %s", got, tt.kept)
+			}
+			if !reflect.DeepEqual(m.SetAside, tt.aside) {
+				t.Errorf("set aside %+v, want %+v", m.SetAside, tt.aside)
+			}
+			if got := corrs(activities); got != before {
+				t.Errorf("the caller's records were rewritten: %s", got)
+			}
+		})
+	}
+}
+
+// TestCollectSetsSampledAside checks that collect returns the records left
+// after the sampled launches are set aside, and joins kernel time from
+// those alone.
+func TestCollectSetsSampledAside(t *testing.T) {
+	dir := t.TempDir()
+	m := &captureMetrics{dir: dir, plan: &stubPlan{names: []string{"a"}}, Names: []string{"a"}}
+	writeAgentMetrics(t, dir, 10, map[string]any{
+		"launches": 5, "starts": 1, "sampled_correlation_ids": []uint64{3},
+		"kernels": []map[string]any{{"index": 0, "name": "k0", "launches": 5, "state": "ok"}},
+		"sets":    []map[string]any{{"image": 0, "kernel": 0, "ranges": 1, "ns": 9000}},
+	}, map[int][]byte{0: stubImage(7)})
+	var activities []captureActivity
+	for i, d := range []uint64{10, 10, 9000, 25, 10} {
+		activities = append(activities, captureActivity{Process: 10, Subtype: "kernel", Name: "k0", Valid: true, Correlation: uint32(i + 1), Start: uint64(i) * 10000, End: uint64(i)*10000 + d})
+	}
+	kept := m.collect(activities)
+	if len(kept) != 2 || kept[0].Correlation != 1 || kept[1].Correlation != 5 {
+		t.Fatalf("collect kept %+v, want launches 1 and 5", kept)
+	}
+	if m.SetAside == nil || m.SetAside.Records != 3 || m.KernelNanos != 20 || len(m.Kernels) != 1 || m.Kernels[0].Nanos != 20 || m.Kernels[0].Records != 2 {
+		t.Errorf("set aside %+v, kernel ns %d, kernels %+v; want 3 records aside and 20 ns over 2 records left", m.SetAside, m.KernelNanos, m.Kernels)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"set_aside":{"records":3,"nanos":9035,"sampled":1,"windows":[{"process":10,"start":10000,"end":30025}]}`; !strings.Contains(string(data), want) {
+		t.Errorf("status %s lacks %s", data, want)
+	}
+	if note := projectionNotes(captureResult{Metrics: m}); !strings.Contains(note, "set aside 3 kernel record(s) (9.035µs)") || !strings.Contains(note, "1 launch(es) sampled") {
+		t.Errorf("projection note %q does not report the records set aside", note)
 	}
 }
