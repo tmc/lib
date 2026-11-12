@@ -14,13 +14,14 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | Command | Needs |
 | --- | --- |
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
-| `gaps`, `compare`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
+| `gaps`, `compare`, `processes`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
 Where the capture runs there may be no Go toolchain and no checkout; see
 [Building the agent without Go](#building-the-agent-without-go). To find
 which command reports a figure, see [Time by kernel](#time-by-kernel).
 
-`probe` additionally needs native CUDA/CUPTI for its controlled workload. Run
+`finalize` runs beside a `capture` in progress, on the same host. `probe`
+additionally needs native CUDA/CUPTI for its controlled workload. Run
 `probe` and `campaign` inside an existing shared GPU lock.
 
 A capture is one `.pprof` file: a pprof profile of device time that also
@@ -151,6 +152,153 @@ From Python, call the driver entry points through
 `ctypes.CDLL("libcuda.so.1")` on a thread with a current context, and check
 the return: a nonzero result means the edge was recorded but the driver
 refused the call.
+
+### Capturing a target that starts other processes
+
+Every process that loads the agent writes its own journal; the capture is
+all of them. A process is one *generation* (a pid, and a number that
+changes if the pid execs again). `cudaprof processes run.pprof` lists them:
+
+	process completeness: NOT complete: pid 45 killed-with-records (2 record(s) flushed, no finalized record)
+	run_completeness failed, outcome not-finalized, selection all
+	finalized 1, killed-after-finalize 0, killed-with-records 1, empty 2, failed 0, unselected 0
+	ROLE    PID  STATE                SELECTED  TRIGGER     RECORDS  ACTIVITY  END             COMMAND
+	target  41   empty                yes       -           2        0         signal SIGKILL  -
+	child   42   finalized            yes       controller  7        3         -               -
+	child   45   killed-with-records  yes       -           5        2         -               -
+	child   46   empty                yes       -           2        0         -               -
+
+COMMAND is filled on linux, and elsewhere under `--processes=cmd:`.
+
+| State | Journal | Qualifies |
+|---|---|---|
+| `finalized` | ends in a finalized record | yes |
+| `killed-after-finalize` | finalized, and the target then died by SIGKILL | yes |
+| `empty` | no finalized record, and the process ran no CUDA | yes |
+| `killed-with-records` | no finalized record (or cut mid-record), and the process had device work | no |
+| `failed` | the agent failed to load, reported a failure, or the journal is not this capture's | no |
+
+One selected generation that does not qualify makes `run_completeness`
+`partial` (`failed` when the target ran no CUDA and the generation was
+one of its collectors), and `compare`, `gaps`, `iterations`, `qualify`,
+`correlate`, `dependency`, `memory`, `advise`, `campaign` and the export
+comparisons refuse the capture, naming the pid and its state. There is no
+flag that makes them read it: the lost records are the ones CUPTI held when
+the process died, and nothing says how many there were.
+
+`empty` is proved, not assumed. The agent writes a `device_active` note
+the first time CUPTI asks it for a buffer; a journal with no such note,
+from an agent whose capability record says it writes one, ran no CUDA. A
+launcher, a tokenizer or a shell killed with SIGKILL is `empty` and costs
+nothing, however many there are. A process that initialized CUDA and was
+then killed is `killed-with-records` even if it launched no kernel: CUPTI
+held its API records.
+
+The status carries the same account as `process_completeness` (schema 1:
+the six counts, `complete`, `reason`, and `generations` with `process`,
+`generation`, `role`, `command`, `state`, `selected`, `disposition`,
+`finalize_trigger`, `records`, `activity_records`, `device_active`, `end`,
+`failure`). `cudaprof processes -json` prints it, and derives it from
+`worker_generations` for a capture written before the block existed.
+
+Three flags decide which processes are in the capture:
+
+- `--inject-mode=cuda-injection` loads the agent only in a process that
+  calls `cuInit`. A process that never does has no generation at all.
+- `--processes=target` or `--processes=cmd:REGEXP` selects generations.
+  The target is always selected; `cmd:` adds each child whose command line
+  matches. An unselected generation is listed with `selected: false` and
+  its journal stays attached, but its records are in no total, `compare`,
+  `gaps` and `iterations` skip its journal, and how it ended costs nothing.
+  The controller reads the command line while the process runs, so a child
+  that exits within 20 ms of starting matches no pattern.
+- `--follow-children=false` leaves children's records out of the totals
+  but still requires each of them to qualify.
+
+A child that forks without exec is not profiled and has no generation: the
+agent disowns itself in the fork child.
+
+### Finalizing before a kill
+
+A process finalizes its journal on its own when it exits through libc,
+receives a SIGTERM it has not rehandled, or reaches the trigger
+`--finalize` names. A framework that ends its workers with SIGKILL gives
+it none of those, and SIGKILL cannot be handled. `--finalize-request`
+makes the finalize the controller's:
+
+```sh
+cudaprof capture --finalize-request=/run/bench/finalize \
+	--summary-file=/run/bench/summary.json -o serve.pprof -- ./launch_server &
+
+run_benchmark                              # the measured work
+cudaprof finalize /run/bench/finalize      # every process finalizes; exits 0 or 2
+kill -KILL -- -"$server_pgid"              # now costs nothing
+wait
+```
+
+1. `cudaprof finalize PATH` creates PATH. Sending the controller SIGUSR1
+   does the same.
+2. Every agent of the capture sees the request within 20 ms, flushes CUPTI
+   and closes its journal with finalize trigger `controller`. The processes
+   keep running.
+3. The controller waits, up to `--drain-timeout`, until every running
+   process has acknowledged, then writes its receipt to `PATH.done`:
+   `{"schema":1,"source":"file","finalized":[...],"pending":[...],"ended_unfinalized":[...],"complete":true}`.
+   `cudaprof finalize` waits for the receipt, prints it, and exits 2 when
+   `pending` is not empty or no controller answered within `-timeout`.
+
+A capture whose receipt is complete is whole whatever happens to its
+processes afterwards: the target's SIGKILL is reported, `capture_success`
+stays true, the target is `killed-after-finalize`, and `capture` exits 0.
+Without the request the same kill leaves each process with device work
+`killed-with-records` and the capture refused.
+
+What it does not do:
+
+- Collection ends at the request. Work after it is not in the capture, and
+  a process that starts after it finalizes at once and records nothing. To
+  keep collecting and bound the loss instead, use `--flush-interval` with
+  `--recover-unfinalized`.
+- A process in `pending` did not answer: it is stopped, its agent predates
+  the request (capability `finalize_request` absent), or it is inside a
+  CUPTI call longer than the timeout. Do not kill yet; ask again or raise
+  `--drain-timeout`.
+- A process that died before the request is in `ended_unfinalized`, and
+  what that cost is in `process_completeness`.
+- PATH must not exist when the capture starts; `capture` refuses rather
+  than finalize at the first CUDA call.
+
+SIGKILL after any finalize is accepted the same way, not only after a
+controller one: a target that finalized at `cudaProfilerStop` and was
+killed later is `killed-after-finalize`. Without a complete receipt, any
+other end (SIGSEGV, SIGABRT, a nonzero exit) is still refused: under
+`--finalize=exit-group` the crash is what reached the finalizer, and the
+capture covers the run only until then.
+
+### The controller summary
+
+`--summary-file=PATH` moves the controller's own output off the terminal.
+While the target runs, stdout and stderr carry only the target's bytes;
+when the capture ends PATH holds one JSON document:
+
+| Field | Meaning |
+|---|---|
+| `schema`, `version` | `cudaprof.capture-summary`, 1. Fields are added without a version change; a field removed or redefined changes it |
+| `exit_code`, `error` | the status `capture` exits with and the message it exits on |
+| `ran` | false when the target was never started; `target` is then absent |
+| `outcome`, `capture_success`, `run_completeness`, `capture_error` | as in the status |
+| `target` | `pid`, `exit_code`, `signal` |
+| `activity_records`, `dropped_records`, `finalize_trigger` | as in the status |
+| `finalize_request` | the receipt, when a request was raised |
+| `process_completeness` | as above |
+| `messages` | each line the controller would have written to stderr, in order, without the `cudaprof: ` prefix |
+| `status` | the whole capture status, as `capture-status.json` holds it |
+| `output` | the `-o` path |
+
+The file is created empty before the target starts, so an unwritable path
+is refused then, and replaced atomically at the end: a reader sees either
+nothing or the whole document. The one line still written to stderr is the
+error `capture` exits on.
 
 ### capture-status.json
 
@@ -1049,6 +1197,14 @@ cudaprof help compare       # one command's flags
 - A Go target without `--finalize=profiler-stop` or `--finalize=exit-group`
   is never finalized and its journal is empty: the agent's exit handler
   never runs.
+- A process killed with SIGKILL before it finalized loses what CUPTI still
+  held, and the capture is refused. Finalize first with
+  `--finalize-request`, or leave the process out with `--processes`.
+- CPython installs its own SIGTERM handler, which replaces the agent's: a
+  Python worker finalizes when it exits normally, and not when it is
+  terminated and then killed.
+- `capture_success` and a status line reading "complete" are true of a
+  capture with zero records. Read `outcome` and `activity_records`.
 - Ops join by kernel name. When the two sides split the same work into
   different kernels, a fused kernel on one side and three on the other are
   separate rows that each read as a regression or a win. Group them with

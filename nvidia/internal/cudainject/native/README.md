@@ -83,8 +83,23 @@ capture is finalized and -1 when this process has no initialized agent to
 finalize, which is an unconfigured run or a forked child. A caller that
 returns from it and then calls `exit_group` loses nothing.
 
+`CUDAPROF_FINALIZE_REQUEST=<path>` is the one trigger the target does not
+reach itself. A detached thread calls `access(2)` on the path every 20 ms and,
+when the file exists and the journal is open, runs the same ordered sequence
+with trigger `controller`, then creates `finalize.done` in the process's
+transport directory. The process keeps running; its later CUDA work is not
+recorded. The thread makes no CUPTI call until the request arrives, so an
+armed and unasked run costs one failed `access` per 20 ms. `0` or unset is
+off, and the capability record's `finalize_request` says whether the thread
+started. `cudaprof capture --finalize-request` sets the variable to a file
+in the capture's transport directory and creates that file when asked, so
+one request reaches every process of the capture; see
+[the cudaprof README](../../../x/cmd/cudaprof/README.md#finalizing-before-a-kill).
+A forked child inherits no threads and so no watcher: it stays inert.
+
 Two cases remain unfinalized by construction. `SIGKILL` cannot be handled at
-all. A target that installs its own `SIGTERM` handler after load -- CPython
+all, so a process must be finalized before it arrives: by the request above,
+or by any other trigger. A target that installs its own `SIGTERM` handler after load -- CPython
 does -- replaces the producer's handler; such a target still finalizes through
 `atexit` when it winds down normally, but not if it is then force-killed. A
 target that runs no libc exit path and asks for neither of the other two
