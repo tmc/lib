@@ -154,6 +154,17 @@ func TestNewFileRejects(t *testing.T) {
 		{"trailing garbage", file(`{} x`, 0), "trailing"},
 		{"bad metadata", file(`{"__metadata__":{"a":1}}`, 0), "metadata"},
 		{"header too long", binary.LittleEndian.AppendUint64(nil, 100), "header length"},
+		{"out of range", file(`{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}`, 4), "cover 8 of 4"},
+		{"end before start", file(`{"a":{"dtype":"F32","shape":[0],"data_offsets":[4,0]}}`, 4), "do not hold"},
+		{"negative offset", file(`{"a":{"dtype":"F32","shape":[1],"data_offsets":[-4,0]}}`, 0), "do not hold"},
+		{"negative dimension", file(`{"a":{"dtype":"F32","shape":[-1],"data_offsets":[0,0]}}`, 0), "negative dimension"},
+		{"shape overflow", file(`{"a":{"dtype":"F64","shape":[4294967296,4294967296],"data_offsets":[0,0]}}`, 0), "overflows"},
+		{"lowercase dtype", file(`{"a":{"dtype":"f32","shape":[1],"data_offsets":[0,4]}}`, 4), "unknown dtype"},
+		{"missing shape", file(`{"a":{"dtype":"F32","data_offsets":[0,4]}}`, 4), "missing"},
+		{"three offsets", file(`{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4,8]}}`, 4), "missing"},
+		{"header past end", binary.LittleEndian.AppendUint64(nil, 1), "header length"},
+		{"short length", []byte{1, 0, 0}, "header length"},
+		{"empty header", binary.LittleEndian.AppendUint64(nil, 0), "header"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

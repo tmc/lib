@@ -96,14 +96,15 @@ func byteSize(name string, dtype Dtype, shape []int) (int64, error) {
 // length does not match its shape. A nil or empty metadata map writes no
 // "__metadata__" entry.
 func Write(w io.Writer, tensors []Tensor, metadata map[string]string) error {
-	header, err := encodeHeader(tensors, metadata)
-	if err != nil {
-		return fmt.Errorf("safetensors: %w", err)
+	infos := make([]TensorInfo, len(tensors))
+	var offset int64
+	for i, t := range tensors {
+		infos[i] = TensorInfo{Name: t.Name, Dtype: t.Dtype, Shape: t.Shape, Offset: offset, Size: int64(len(t.Data))}
+		offset += int64(len(t.Data))
 	}
-	var n [8]byte
-	binary.LittleEndian.PutUint64(n[:], uint64(len(header)))
-	if _, err := w.Write(n[:]); err != nil {
-		return fmt.Errorf("safetensors: write header length: %w", err)
+	header, err := EncodeHeader(infos, metadata, 8)
+	if err != nil {
+		return err
 	}
 	if _, err := w.Write(header); err != nil {
 		return fmt.Errorf("safetensors: write header: %w", err)
@@ -116,13 +117,28 @@ func Write(w io.Writer, tensors []Tensor, metadata map[string]string) error {
 	return nil
 }
 
-func encodeHeader(tensors []Tensor, metadata map[string]string) ([]byte, error) {
+// EncodeHeader returns the bytes that precede the data section of a file
+// holding tensors in the order given: the 8-byte header length and the JSON
+// header, padded with spaces so that the data section starts at a multiple
+// of align bytes from the beginning of the file. It is for writers that
+// stream tensor data rather than hold it, which [Write] requires.
+//
+// The tensors must tile the data section as [NewFile] requires: the first
+// starts at Offset 0 and each of the others where the one before it ends.
+// Each Size must be the byte size of its Dtype and Shape. EncodeHeader
+// rejects the names [Write] rejects. align must be a positive multiple of 8,
+// which the format requires of the data section.
+func EncodeHeader(tensors []TensorInfo, metadata map[string]string, align int) ([]byte, error) {
+	if align <= 0 || align%8 != 0 {
+		return nil, fmt.Errorf("safetensors: alignment %d is not a positive multiple of 8", align)
+	}
 	var b bytes.Buffer
+	b.Write(make([]byte, 8))
 	b.WriteByte('{')
 	if len(metadata) > 0 {
 		m, err := json.Marshal(metadata)
 		if err != nil {
-			return nil, fmt.Errorf("encode metadata: %w", err)
+			return nil, fmt.Errorf("safetensors: encode metadata: %w", err)
 		}
 		b.WriteString(`"` + metadataKey + `":`)
 		b.Write(m)
@@ -132,26 +148,29 @@ func encodeHeader(tensors []Tensor, metadata map[string]string) ([]byte, error) 
 	for i, t := range tensors {
 		switch {
 		case t.Name == "":
-			return nil, fmt.Errorf("tensor %d has an empty name", i)
+			return nil, fmt.Errorf("safetensors: tensor %d has an empty name", i)
 		case t.Name == metadataKey:
-			return nil, fmt.Errorf("tensor name %q is reserved", t.Name)
+			return nil, fmt.Errorf("safetensors: tensor name %q is reserved", t.Name)
 		case seen[t.Name]:
-			return nil, fmt.Errorf("duplicate tensor name %q", t.Name)
+			return nil, fmt.Errorf("safetensors: duplicate tensor name %q", t.Name)
 		}
 		seen[t.Name] = true
 		size, err := byteSize(t.Name, t.Dtype, t.Shape)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("safetensors: %w", err)
 		}
-		if int64(len(t.Data)) != size {
-			return nil, fmt.Errorf("tensor %q: %d data bytes, want %d for %s%v", t.Name, len(t.Data), size, t.Dtype, t.Shape)
+		if t.Size != size {
+			return nil, fmt.Errorf("safetensors: tensor %q: %d data bytes, want %d for %s%v", t.Name, t.Size, size, t.Dtype, t.Shape)
 		}
-		if b.Len() > 1 {
+		if t.Offset != offset {
+			return nil, fmt.Errorf("safetensors: tensor %q starts at %d, want %d: data is not contiguous", t.Name, t.Offset, offset)
+		}
+		if b.Len() > 9 {
 			b.WriteByte(',')
 		}
 		name, err := json.Marshal(t.Name)
 		if err != nil {
-			return nil, fmt.Errorf("encode tensor name: %w", err)
+			return nil, fmt.Errorf("safetensors: encode tensor name: %w", err)
 		}
 		b.Write(name)
 		b.WriteString(`:{"dtype":"` + string(t.Dtype) + `","shape":[`)
@@ -165,10 +184,12 @@ func encodeHeader(tensors []Tensor, metadata map[string]string) ([]byte, error) 
 		offset += size
 	}
 	b.WriteByte('}')
-	for (8+b.Len())%8 != 0 {
+	for b.Len()%align != 0 {
 		b.WriteByte(' ')
 	}
-	return b.Bytes(), nil
+	header := b.Bytes()
+	binary.LittleEndian.PutUint64(header, uint64(len(header)-8))
+	return header, nil
 }
 
 // WriteFile writes tensors and metadata to the named file, as [Write] does.
@@ -357,6 +378,10 @@ func (f *File) checkLayout(dataSize int64) error {
 	}
 	return nil
 }
+
+// DataOffset returns the file offset of the data section, which follows the
+// header. A tensor's bytes start at DataOffset plus its Offset.
+func (f *File) DataOffset() int64 { return f.base }
 
 // Info describes the named tensor without reading its data.
 func (f *File) Info(name string) (TensorInfo, bool) {

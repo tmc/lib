@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/tmc/lib/nvidia/x/safetensors"
 )
@@ -80,4 +82,79 @@ func ExampleFile_TensorReader() {
 	// Output:
 	// [1 2]
 	// [3 4]
+}
+
+func ExampleMap() {
+	dir, err := os.MkdirTemp("", "safetensors")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	name := filepath.Join(dir, "model.safetensors")
+	w := safetensors.Tensor{Name: "w", Dtype: safetensors.U8, Shape: []int{4}, Data: []byte{1, 2, 3, 4}}
+	if err := safetensors.WriteFile(name, []safetensors.Tensor{w}, nil); err != nil {
+		log.Fatal(err)
+	}
+
+	m, err := safetensors.Map(name)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer m.Close()
+	b, err := m.TensorBytes("w") // a subslice of the mapping, valid until Close
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(b)
+	// Output: [1 2 3 4]
+}
+
+func ExampleWriteAligned() {
+	dir, err := os.MkdirTemp("", "safetensors")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+
+	// A 6-byte tensor ahead of a 512-byte one leaves the second misaligned.
+	err = safetensors.WriteFile(filepath.Join(dir, "model.safetensors"), []safetensors.Tensor{
+		{Name: "bias", Dtype: safetensors.BF16, Shape: []int{3}, Data: make([]byte, 6)},
+		{Name: "weight", Dtype: safetensors.BF16, Shape: []int{256}, Data: make([]byte, 512)},
+	}, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	src, err := safetensors.OpenSharded(dir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer src.Close()
+
+	var buf bytes.Buffer
+	if err := safetensors.WriteAligned(&buf, src, nil, 256); err != nil {
+		log.Fatal(err)
+	}
+	m, err := safetensors.View(buf.Bytes())
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, t := range m.Tensors {
+		fmt.Printf("%s offset%%256=%d\n", t.Name, (m.DataOffset()+t.Offset)%256)
+	}
+	// Output:
+	// weight offset%256=0
+	// bias offset%256=0
+}
+
+func ExampleEncodeHeader() {
+	// A writer that streams tensor bytes encodes the header from sizes alone.
+	infos := []safetensors.TensorInfo{
+		{Name: "w", Dtype: safetensors.F16, Shape: []int{1024, 1024}, Offset: 0, Size: 2 << 20},
+	}
+	h, err := safetensors.EncodeHeader(infos, nil, 64)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(h), len(h)%64)
+	// Output: 128 0
 }

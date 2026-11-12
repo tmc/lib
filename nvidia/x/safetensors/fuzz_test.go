@@ -109,3 +109,32 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		filepath.Join("testdata", "bitsweep_mutations.json"): "mutation specs for nvidia/x/cmd/mutate, not a safetensors file",
 	})
 }
+
+// FuzzView checks that View accepts exactly the files NewFile accepts and
+// that TensorBytes agrees with Tensor on each of them.
+func FuzzView(f *testing.F) {
+	f.Add(readTorchFixture(f))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		nf, nerr := NewFile(bytes.NewReader(data), int64(len(data)))
+		m, verr := View(data)
+		if (nerr == nil) != (verr == nil) {
+			t.Fatalf("NewFile error %v, View error %v", nerr, verr)
+		}
+		if nerr != nil {
+			return
+		}
+		for _, info := range nf.Tensors {
+			want, err := nf.Tensor(info.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := m.TensorBytes(info.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want.Data) {
+				t.Fatalf("TensorBytes(%q) = %x, Tensor = %x", info.Name, got, want.Data)
+			}
+		}
+	})
+}

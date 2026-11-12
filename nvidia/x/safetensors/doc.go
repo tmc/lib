@@ -7,7 +7,11 @@
 // [Open] and [NewFile] read them back without converting or copying tensor
 // bytes, so a frozen F16 weight can be copied from one file to another
 // byte for byte. [OpenSharded] opens a checkpoint split across several files
-// by a model.safetensors.index.json weight map.
+// by a model.safetensors.index.json weight map. [Map] maps a file read-only
+// and [Mapped.TensorBytes] returns tensor bytes in place. [EncodeHeader]
+// encodes a header for writers that stream tensor data, and [WriteAligned]
+// rewrites a checkpoint so its tensors can be read in place at a given
+// alignment.
 //
 // The package does not touch the GPU. [EncodeFloat32] and the Float16 and
 // BFloat16 conversions turn float32 host data into F16 or BF16 bytes with
