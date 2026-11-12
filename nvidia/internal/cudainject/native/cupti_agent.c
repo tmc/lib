@@ -1230,6 +1230,21 @@ static void stop_flush_worker(void) {
 	flush_started = 0;
 }
 
+static const char *cupti_library_path(void) {
+	Dl_info info;
+	/* dladdr takes an object pointer, which ISO C does not let a function
+	   pointer convert to directly. On every ELF platform this producer builds
+	   for the two are the same width and the union carries the value without
+	   the diagnostic, which keeps the controls buildable under gcc -pedantic
+	   as well as clang. */
+	union {
+		CUptiResult (*fn)(CUpti_ActivityKind);
+		void *obj;
+	} symbol = {cuptiActivityEnable};
+	if (dladdr(symbol.obj, &info) != 0 && info.dli_fname != NULL) return info.dli_fname;
+	return "unknown";
+}
+
 /* Finalize on request. The exit, SIGTERM and profiler-stop routes all need
    something of the target: a libc exit path, a signal it lets through, a call
    it makes. A serving framework that ends its workers with SIGKILL gives none
@@ -1283,21 +1298,6 @@ static void publish_finalize_done(void) {
 	if (snprintf(path, sizeof(path), "%s/finalize.done", worker_dir) >= (int)sizeof(path)) return;
 	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
 	if (fd >= 0) (void)close(fd);
-}
-
-static const char *cupti_library_path(void) {
-	Dl_info info;
-	/* dladdr takes an object pointer, which ISO C does not let a function
-	   pointer convert to directly. On every ELF platform this producer builds
-	   for the two are the same width and the union carries the value without
-	   the diagnostic, which keeps the controls buildable under gcc -pedantic
-	   as well as clang. */
-	union {
-		CUptiResult (*fn)(CUpti_ActivityKind);
-		void *obj;
-	} symbol = {cuptiActivityEnable};
-	if (dladdr(symbol.obj, &info) != 0 && info.dli_fname != NULL) return info.dli_fname;
-	return "unknown";
 }
 
 /* NVTX loads the library NVTX_INJECTION64_PATH names, at the target's first
