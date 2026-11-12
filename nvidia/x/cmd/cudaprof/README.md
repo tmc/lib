@@ -402,12 +402,24 @@ cudaprof icache run.pprof
 `--metrics` takes named sets (`icache`, `icache-l2`), counter names, `on`
 or `off`. Without the flag the agent collects `icache` and spends at most
 1% of the time since the first launch on it, after a one-time profiler
-start of about 0.4 s on a GB10. A run of under a second therefore gets no
-counters; its status says so and names `--metrics=on`, which samples three
-sets of every kernel, starting with each kernel's second launch. `--metrics-exclude RE` never
-samples a kernel whose name matches. Sampling never fails a capture: a
-counter the chip lacks, a profiler that will not start, or a run too short
-is recorded under `metrics` in the status with its reason.
+start. A run of under a second therefore gets no counters and starts no
+profiler; its status says so and names `--metrics=on`, which samples three
+sets of every kernel, starting with each kernel's second launch.
+`--metrics-exclude RE` never samples a kernel whose name matches. Sampling
+never fails a capture: a counter the chip lacks, a profiler that will not
+start, or a run too short is recorded under `metrics` in the status with
+its reason.
+
+Counters are a fixed cost, not a share of the run. On a GB10 on 2026-11-12
+the default added 0.64-0.77 s to a 16 s capture of 180,000 launches and
+sampled three of them: 0.12 s before the target starts, configuring the
+counters for every chip the loaded CUPTI lists (the controller starts no
+CUDA to ask which chip it has; the agent reads that at its first sample),
+0.46 s holding the target at the first sample while the profiler is set
+up, and about 0.05 s after it. Kernel medians, device busy time and the
+target's output did not move. The capture prints what it paid, and
+`metrics` in the status carries the parts as `prepare_ns`, `first_ns` and
+`spent_ns`. Use `--metrics=off` for a capture taken for its wall time.
 
 `cudaprof icache` prints one row per kernel:
 
@@ -446,8 +458,11 @@ spends about 8 ms of host time and runs a kernel of its own, `WaitNs`,
 about 81 us on another stream, under the sampled launch's correlation id.
 The capture removes every record with a sampled correlation id, and the
 kernel launch before and after, from its profile, and lists them under
-`metrics.set_aside` with the device intervals removed. The journals keep
-them, as they do for `--exclude`.
+`metrics.set_aside` with the device intervals removed. The profiler's
+setup falls inside the first of those intervals: over twelve captures the
+idle time counters added to the device window was 445.4 ms and the
+intervals covered 445.2 ms. The journals keep the records, as they do for
+`--exclude`.
 
 A CUPTI callback subscriber with the resource domain enabled before the
 module loads, which leaves PC sampling with no attributed samples, did
@@ -760,12 +775,15 @@ gpu-lock -- cudaprof ab -o ab -control -manifest manifest.json \
 	-base 'env DATA=long-train ./train-main' -target 'env DATA=long-train ./train-new' \
 	-quiet 'wait_quiet.sh quiet.log 120' \
 	-compare '-warmup-until=rms_norm -ops ops.txt' \
-	-- --inject cupti_agent.so --capture-range=cudaProfilerApi --finalize=profiler-stop
+	-- --inject cupti_agent.so --metrics=off --capture-range=cudaProfilerApi --finalize=profiler-stop
 ```
 
 Captures the base and the target back to back with the same capture flags
 (everything after `--`), and with `-control` the base again, then compares
-base with target and base with control. `-order` sets the run order
+base with target and base with control. `--metrics=off` keeps the counter
+sampler out of a capture taken for its timing: sampling holds the target
+for about half a second at its first sample (see
+[Hardware counters](#hardware-counters)). `-order` sets the run order
 (default `base,target,control`). The directory gets each arm's capture and
 log, `base-target.txt` and `base-control.txt` (compare's text, with `.json`
 beside them), and the summary in `ab.txt` and `ab.json`:
