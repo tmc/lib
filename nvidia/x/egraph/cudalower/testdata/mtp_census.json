@@ -63,7 +63,7 @@
 				"-std=c++20",
 				"-O3"
 			],
-			"source_sha256": "cbf64c8cdb1928dc46bae00bffcb7209228520c78250a106aa5bab5edea9393b",
+			"source_sha256": "8834bbc2db6481678fae72565dd36b883109dc0130e8355c53e7282eb3845039",
 			"dynamic_shared_mem": 49152,
 			"ptxas": [
 				"ptxas info    : 0 bytes gmem",
@@ -81,7 +81,7 @@
 				"-std=c++20",
 				"-O3"
 			],
-			"source_sha256": "15dc344412dfa08ee318bce8f1977b2ea837c02e21cc466ef7b9e91091493d17",
+			"source_sha256": "048d35b866bdfe03e426b8a74dc6a0dae5690fb062113c221bd49f736386dd17",
 			"dynamic_shared_mem": 49152,
 			"ptxas": [
 				"ptxas info    : 0 bytes gmem",
