@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -257,6 +258,11 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if fa.ColdLaunches != fb.ColdLaunches {
 		class += "|cold"
 	}
+	if !slices.Equal(fa.Policy, fb.Policy) {
+		// No rate prices a cache policy, so the predicted ratio leaves
+		// it out; the band of such pairs is learned from such pairs.
+		class += "|policy"
+	}
 	if fa.Depth != fb.Depth {
 		// The rates price work, not how many warps share an SM while
 		// doing it. The pair is set apart so its band is learned from
@@ -290,6 +296,12 @@ func sameWork(b Boundary, x, y Features) bool {
 		return false
 	}
 	if x.Code != y.Code || x.Code == CodeOver || x.ColdLaunches != y.ColdLaunches {
+		return false
+	}
+	if !slices.Equal(x.Policy, y.Policy) {
+		// A load that treats the caches differently is a different
+		// kernel. That holds when only one record states a policy:
+		// silence is not a statement that the loads are ordinary.
 		return false
 	}
 	if len(x.Parts) != len(y.Parts) || x.LaunchN != y.LaunchN {

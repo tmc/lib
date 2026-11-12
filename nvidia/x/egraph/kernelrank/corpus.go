@@ -194,6 +194,93 @@ type Launch struct {
 	// [Triggers]. Empty means the record says no more than Follows
 	// does.
 	Trigger string `json:"trigger,omitempty"`
+
+	// CachePolicy says how the kernel's global loads treat the caches,
+	// one entry for each load the record tells apart. Empty means the
+	// record does not say.
+	CachePolicy []CachePolicy `json:"cache_policy,omitempty"`
+}
+
+// A CachePolicy is how one global load of a kernel treats the caches. It
+// is an attribute of the load as emitted, and carries no rate: what a
+// policy costs or saves depends on what else the kernel and its
+// neighbours touch. Two candidates that differ in it are not the same
+// kernel, whatever their work, and the model sets such a pair apart.
+//
+// A change of policy can change the code around the load. Registers,
+// frame and code bytes are recorded for the kernel as built, so the
+// legality checks see the kernel the policy produced.
+type CachePolicy struct {
+	Load     string `json:"load"`               // what is loaded, in the record's words; unique in the launch
+	L1       string `json:"l1,omitempty"`       // one of L1Policies
+	L2       string `json:"l2,omitempty"`       // one of L2Policies
+	Coherent *bool  `json:"coherent,omitempty"` // false: the load may read a stale value
+}
+
+// Cache policies of a load.
+const (
+	L1Allocate = "allocate" // the line is kept in L1
+	L1Bypass   = "bypass"   // the load does not allocate in L1
+
+	L2Normal     = "normal"
+	L2EvictFirst = "evict_first" // the line is the first to go
+	L2EvictLast  = "evict_last"  // the line is the last to go
+)
+
+// L1Policies and L2Policies list the policies of each cache.
+var (
+	L1Policies = []string{L1Allocate, L1Bypass}
+	L2Policies = []string{L2Normal, L2EvictFirst, L2EvictLast}
+)
+
+func (p CachePolicy) String() string {
+	s := p.Load + ":"
+	if p.L1 != "" {
+		s += " l1=" + p.L1
+	}
+	if p.L2 != "" {
+		s += " l2=" + p.L2
+	}
+	if p.Coherent != nil {
+		s += fmt.Sprintf(" coherent=%t", *p.Coherent)
+	}
+	return s
+}
+
+// policy returns the cache policies of c's loads, each named by its
+// kernel, in a fixed order.
+func (c Candidate) policy() []string {
+	var out []string
+	for _, l := range c.Launches {
+		for _, p := range l.CachePolicy {
+			if s := l.Kernel + "/" + p.String(); !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// checkPolicy checks the cache policies of one launch.
+func (l Launch) checkPolicy() error {
+	seen := make(map[string]bool)
+	for _, p := range l.CachePolicy {
+		switch {
+		case p.Load == "":
+			return fmt.Errorf("launch %s: cache policy names no load", l.Kernel)
+		case seen[p.Load]:
+			return fmt.Errorf("launch %s: two cache policies for load %q", l.Kernel, p.Load)
+		case p.L1 == "" && p.L2 == "" && p.Coherent == nil:
+			return fmt.Errorf("launch %s: cache policy of load %q states nothing", l.Kernel, p.Load)
+		case p.L1 != "" && !slices.Contains(L1Policies, p.L1):
+			return fmt.Errorf("launch %s: load %q: unknown L1 policy %q", l.Kernel, p.Load, p.L1)
+		case p.L2 != "" && !slices.Contains(L2Policies, p.L2):
+			return fmt.Errorf("launch %s: load %q: unknown L2 policy %q", l.Kernel, p.Load, p.L2)
+		}
+		seen[p.Load] = true
+	}
+	return nil
 }
 
 // How a launch follows the work before it. The device idles for a
@@ -461,6 +548,9 @@ func (d Decision) Validate() error {
 			}
 			if l.Follows != "" && !slices.Contains(Follows, l.Follows) {
 				return fail("candidate %q: unknown launch boundary %q", c.Name, l.Follows)
+			}
+			if err := l.checkPolicy(); err != nil {
+				return fail("candidate %q: %v", c.Name, err)
 			}
 			switch {
 			case l.Trigger == "":

@@ -118,6 +118,9 @@ func Differences(dev DeviceFacts, a, b Candidate) []string {
 		slices.Sort(ts)
 		return ts
 	}
+	if pa, pb := a.policy(), b.policy(); len(pa) > 0 && len(pb) > 0 {
+		add("cache_policy", !slices.Equal(pa, pb))
+	}
 	if ta, tb := triggers(a), triggers(b); len(ta) > 0 && len(tb) > 0 {
 		add("pdl_trigger", !slices.Equal(ta, tb))
 	}

@@ -78,6 +78,10 @@ type Features struct {
 	BoundaryMissing string
 	BodyTriggers    int
 
+	// Policy lists how the candidate's loads treat the caches, where
+	// its record says. Nothing prices it; it tells kernels apart.
+	Policy []string
+
 	// Code says where the candidate's kernel text stands against the
 	// device's instruction-cache knee: one of the Code constants. It is
 	// empty when the device has no record of a knee. CodeBytes is the
@@ -191,6 +195,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 	}
 	f.Code, f.CodeBytes, f.CodeExact = codeState(dev, c, allowUnverified)
+	f.Policy = c.policy()
 	w := c.Work
 	if usable(dev.MemoryBytes.Basis, allowUnverified) {
 		if float64(w.WorkingSetBytes) > dev.MemoryBytes.Value {
