@@ -156,3 +156,27 @@ func TestCheckFrame(t *testing.T) {
 		})
 	}
 }
+
+// TestCannotJIT checks the answers TestLoad does not: logs and errors that
+// resemble the 580 driver's but come from a driver rejecting the bytecode.
+func TestCannotJIT(t *testing.T) {
+	const log580 = "error   : Binary format for key='0', ident='' is not recognized"
+	tests := []struct {
+		name     string
+		err      error
+		errorLog string
+	}{
+		{"format log, other complaint", driver.ErrInvalidImage, "error   : Binary format for key='0', ident='' is malformed"},
+		{"other thing not recognized", driver.ErrInvalidImage, "error   : option '-arch' is not recognized"},
+		{"bare invalid image", driver.ErrInvalidImage, ""},
+		{"580 log, other error", driver.ErrInvalidPtx, log580},
+		{"580 log, no error", nil, log580},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if cannotJIT(tt.err, tt.errorLog) {
+				t.Errorf("cannotJIT(%v, %q) = true, want false", tt.err, tt.errorLog)
+			}
+		})
+	}
+}
