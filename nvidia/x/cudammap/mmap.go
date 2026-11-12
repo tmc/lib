@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
@@ -25,7 +26,7 @@ type Format string
 const (
 	// FormatSafetensors identifies a Hugging Face .safetensors container.
 	FormatSafetensors Format = "safetensors"
-	// FormatGGUF identifies a GGML Universal Format (.gguf) v2 or v3 container.
+	// FormatGGUF identifies a GGML Universal Format (.gguf) version 3 container.
 	FormatGGUF Format = "gguf"
 )
 
@@ -45,10 +46,7 @@ const (
 
 const (
 	ggufMagic             = "GGUF"
-	ggufDefaultAlignment  = 32
 	maxSafetensorsHdrSize = 100 << 20 // 100 MiB sanity cap
-	maxGGUFCount          = 1 << 20   // 1M entries sanity cap
-	maxGGUFDims           = 16
 )
 
 // TensorSpan describes the byte layout and host page alignment of a single
@@ -86,8 +84,10 @@ func (r *LayoutReport) Tensor(name string) (TensorSpan, bool) {
 	return TensorSpan{}, false
 }
 
-// InspectLayout parses the header of a .safetensors or .gguf (v2/v3) model file
-// and returns its verified tensor layout without retaining a mapping.
+// InspectLayout parses the header of a .safetensors or .gguf model file and
+// returns its verified tensor layout without retaining a mapping. A GGUF file
+// is read by [gguf.Read], which accepts only version 3; any other version is
+// an error wrapping both [gguf.ErrVersion] and [cudaerrors.ErrUnsupported].
 func InspectLayout(path string) (*LayoutReport, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -480,333 +480,42 @@ func inspectSafetensors(r io.ReaderAt, path string, fileSize int64, pageSize int
 	}, nil
 }
 
-// GGUF binary parser state.
-type ggufCursor struct {
-	r        io.ReaderAt
-	fileSize int64
-	pos      int64
-}
-
-func (c *ggufCursor) readBytes(n int64) ([]byte, error) {
-	if n < 0 || c.pos+n > c.fileSize {
-		return nil, fmt.Errorf("truncated GGUF stream at offset %d (need %d bytes, file size %d)",
-			c.pos, n, c.fileSize)
-	}
-	buf := make([]byte, int(n))
-	if _, err := c.r.ReadAt(buf, c.pos); err != nil {
-		return nil, err
-	}
-	c.pos += n
-	return buf, nil
-}
-
-func (c *ggufCursor) skip(n int64) error {
-	if n < 0 || c.pos+n > c.fileSize {
-		return fmt.Errorf("truncated GGUF stream at offset %d (skip %d bytes exceeds file size %d)",
-			c.pos, n, c.fileSize)
-	}
-	c.pos += n
-	return nil
-}
-
-func (c *ggufCursor) readU32() (uint32, error) {
-	b, err := c.readBytes(4)
-	if err != nil {
-		return 0, err
-	}
-	return binary.LittleEndian.Uint32(b), nil
-}
-
-func (c *ggufCursor) readU64() (uint64, error) {
-	b, err := c.readBytes(8)
-	if err != nil {
-		return 0, err
-	}
-	return binary.LittleEndian.Uint64(b), nil
-}
-
-func (c *ggufCursor) readString() (string, error) {
-	length, err := c.readU64()
-	if err != nil {
-		return "", err
-	}
-	if length > uint64(c.fileSize-c.pos) {
-		return "", fmt.Errorf("truncated GGUF string of length %d at offset %d (file size %d)",
-			length, c.pos, c.fileSize)
-	}
-	b, err := c.readBytes(int64(length))
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
-}
-
 func inspectGGUF(r io.ReaderAt, path string, fileSize int64, pageSize int) (*LayoutReport, error) {
-	cur := &ggufCursor{r: r, fileSize: fileSize}
-	magic, err := cur.readBytes(4)
-	if err != nil || string(magic) != ggufMagic {
-		return nil, fmt.Errorf("cudammap: invalid GGUF magic in %s: %w", path, cudaerrors.ErrUnsupported)
+	g, err := gguf.Read(r, fileSize)
+	if errors.Is(err, gguf.ErrUnsupported) {
+		return nil, fmt.Errorf("cudammap: %s: %w: %w", path, err, cudaerrors.ErrUnsupported)
 	}
-
-	version, err := cur.readU32()
 	if err != nil {
-		return nil, fmt.Errorf("cudammap: read GGUF version in %s: %w", path, err)
+		return nil, fmt.Errorf("cudammap: %s: %w", path, err)
 	}
-	if version != 2 && version != 3 {
-		return nil, fmt.Errorf("cudammap: unsupported GGUF version %d in %s (want v2 or v3): %w",
-			version, path, cudaerrors.ErrUnsupported)
-	}
-
-	tensorCount, err := cur.readU64()
-	if err != nil {
-		return nil, fmt.Errorf("cudammap: truncated GGUF header (tensor_count) in %s: %w", path, err)
-	}
-	kvCount, err := cur.readU64()
-	if err != nil {
-		return nil, fmt.Errorf("cudammap: truncated GGUF header (metadata_kv_count) in %s: %w", path, err)
-	}
-	if tensorCount > maxGGUFCount || kvCount > maxGGUFCount {
-		return nil, fmt.Errorf("cudammap: GGUF count overflow (tensors=%d, kv=%d) in %s",
-			tensorCount, kvCount, path)
-	}
-
-	alignment := int64(ggufDefaultAlignment)
-	for i := uint64(0); i < kvCount; i++ {
-		key, err := cur.readString()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF metadata key %d in %s: %w", i, path, err)
-		}
-		valType, err := cur.readU32()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF metadata type for %q in %s: %w", key, path, err)
-		}
-		if key == "general.alignment" {
-			switch valType {
-			case 4: // UINT32
-				v, err := cur.readU32()
-				if err != nil {
-					return nil, fmt.Errorf("cudammap: read general.alignment in %s: %w", path, err)
-				}
-				if v == 0 || (v&(v-1)) != 0 {
-					return nil, fmt.Errorf("cudammap: invalid GGUF general.alignment %d in %s", v, path)
-				}
-				alignment = int64(v)
-			case 10: // UINT64
-				v, err := cur.readU64()
-				if err != nil {
-					return nil, fmt.Errorf("cudammap: read general.alignment in %s: %w", path, err)
-				}
-				if v == 0 || (v&(v-1)) != 0 || v > 1<<20 {
-					return nil, fmt.Errorf("cudammap: invalid GGUF general.alignment %d in %s", v, path)
-				}
-				alignment = int64(v)
-			default:
-				return nil, fmt.Errorf("cudammap: general.alignment has unexpected GGUF type %d in %s", valType, path)
-			}
-			continue
-		}
-		if err := skipGGUFValue(cur, valType); err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF metadata %q in %s: %w", key, path, err)
-		}
-	}
-
-	type rawGGUFTensor struct {
-		name      string
-		dtype     string
-		shape     []int
-		relOffset int64
-		byteLen   int64
-	}
-	rawTensors := make([]rawGGUFTensor, 0, int(tensorCount))
-
-	for i := uint64(0); i < tensorCount; i++ {
-		name, err := cur.readString()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF tensor %d name in %s: %w", i, path, err)
-		}
-		if name == "" {
-			return nil, fmt.Errorf("cudammap: empty GGUF tensor name at index %d in %s", i, path)
-		}
-		nDims, err := cur.readU32()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF tensor %q ndims in %s: %w", name, path, err)
-		}
-		if nDims > maxGGUFDims {
-			return nil, fmt.Errorf("cudammap: GGUF tensor %q has %d dimensions (max %d) in %s",
-				name, nDims, maxGGUFDims, path)
-		}
-		shape := make([]int, int(nDims))
-		numElems := int64(1)
-		if nDims == 0 {
-			numElems = 0
-		}
-		for d := uint32(0); d < nDims; d++ {
-			dim, err := cur.readU64()
-			if err != nil {
-				return nil, fmt.Errorf("cudammap: read GGUF tensor %q dim %d in %s: %w", name, d, path, err)
-			}
-			if dim > 1<<40 {
-				return nil, fmt.Errorf("cudammap: GGUF tensor %q dim %d overflow (%d) in %s", name, d, dim, path)
-			}
-			shape[d] = int(dim)
-			numElems *= int64(dim)
-		}
-		ggmlType, err := cur.readU32()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF tensor %q type in %s: %w", name, path, err)
-		}
-		relOffset, err := cur.readU64()
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: read GGUF tensor %q offset in %s: %w", name, path, err)
-		}
-
-		dtypeName, blockElems, blockBytes, ok := ggmlTypeInfo(ggmlType)
-		if !ok {
-			return nil, fmt.Errorf("cudammap: GGUF tensor %q has unsupported ggml_type %d in %s: %w",
-				name, ggmlType, path, cudaerrors.ErrUnsupported)
-		}
-		if numElems%blockElems != 0 {
-			return nil, fmt.Errorf("cudammap: GGUF tensor %q element count %d not divisible by %s block size %d",
-				name, numElems, dtypeName, blockElems)
-		}
-		byteLen := (numElems / blockElems) * blockBytes
-		rawTensors = append(rawTensors, rawGGUFTensor{
-			name:      name,
-			dtype:     dtypeName,
-			shape:     shape,
-			relOffset: int64(relOffset),
-			byteLen:   byteLen,
-		})
-	}
-
-	dataSectionOffset := alignUp(cur.pos, alignment)
-	if dataSectionOffset > fileSize {
-		return nil, fmt.Errorf("cudammap: GGUF data section offset %d exceeds file size %d in %s",
-			dataSectionOffset, fileSize, path)
-	}
-
 	ps := int64(pageSize)
-	spans := make([]TensorSpan, len(rawTensors))
-	for i, rt := range rawTensors {
-		if rt.relOffset < 0 {
-			return nil, fmt.Errorf("cudammap: GGUF tensor %q has negative offset %d", rt.name, rt.relOffset)
+	spans := make([]TensorSpan, len(g.Tensors))
+	for i, t := range g.Tensors {
+		n, err := t.Bytes() // Read has checked it
+		if err != nil {
+			return nil, fmt.Errorf("cudammap: %s: %w", path, err)
 		}
-		absOffset := dataSectionOffset + rt.relOffset
-		if absOffset+rt.byteLen > fileSize {
-			return nil, fmt.Errorf("cudammap: GGUF tensor %q span [%d:%d] exceeds file size %d in %s",
-				rt.name, absOffset, absOffset+rt.byteLen, fileSize, path)
+		shape := make([]int, len(t.Dimensions))
+		for j, d := range t.Dimensions {
+			shape[j] = int(d)
 		}
-		aligned := (absOffset / ps) * ps
+		abs := int64(g.DataOffset + t.Offset)
+		aligned := abs / ps * ps
 		spans[i] = TensorSpan{
-			Name:              rt.name,
-			DType:             rt.dtype,
-			Shape:             rt.shape,
-			FileOffset:        absOffset,
-			ByteLen:           rt.byteLen,
+			Name:              t.Name,
+			DType:             gguf.TypeName(t.TypeID),
+			Shape:             shape,
+			FileOffset:        abs,
+			ByteLen:           int64(n),
 			PageAlignedOffset: aligned,
-			PageHeadPad:       absOffset - aligned,
+			PageHeadPad:       abs - aligned,
 		}
 	}
-
 	return &LayoutReport{
 		Format:            FormatGGUF,
 		FileSize:          fileSize,
-		DataSectionOffset: dataSectionOffset,
+		DataSectionOffset: int64(g.DataOffset),
 		PageSize:          pageSize,
 		Tensors:           spans,
 	}, nil
-}
-
-func skipGGUFValue(cur *ggufCursor, valType uint32) error {
-	switch valType {
-	case 0, 1, 7: // UINT8, INT8, BOOL
-		return cur.skip(1)
-	case 2, 3: // UINT16, INT16
-		return cur.skip(2)
-	case 4, 5, 6: // UINT32, INT32, FLOAT32
-		return cur.skip(4)
-	case 8: // STRING
-		_, err := cur.readString()
-		return err
-	case 9: // ARRAY
-		elemType, err := cur.readU32()
-		if err != nil {
-			return err
-		}
-		count, err := cur.readU64()
-		if err != nil {
-			return err
-		}
-		if count > maxGGUFCount {
-			return fmt.Errorf("GGUF metadata array length %d exceeds limit", count)
-		}
-		for i := uint64(0); i < count; i++ {
-			if err := skipGGUFValue(cur, elemType); err != nil {
-				return err
-			}
-		}
-		return nil
-	case 10, 11, 12: // UINT64, INT64, FLOAT64
-		return cur.skip(8)
-	default:
-		return fmt.Errorf("unsupported GGUF metadata value type %d: %w", valType, cudaerrors.ErrUnsupported)
-	}
-}
-
-func ggmlTypeInfo(ggmlType uint32) (name string, blockElems int64, blockBytes int64, ok bool) {
-	switch ggmlType {
-	case 0:
-		return "F32", 1, 4, true
-	case 1:
-		return "F16", 1, 2, true
-	case 2:
-		return "Q4_0", 32, 18, true
-	case 3:
-		return "Q4_1", 32, 20, true
-	case 6:
-		return "Q5_0", 32, 22, true
-	case 7:
-		return "Q5_1", 32, 24, true
-	case 8:
-		return "Q8_0", 32, 34, true
-	case 9:
-		return "Q8_1", 32, 36, true
-	case 10:
-		return "Q2_K", 256, 84, true
-	case 11:
-		return "Q3_K", 256, 110, true
-	case 12:
-		return "Q4_K", 256, 144, true
-	case 13:
-		return "Q5_K", 256, 176, true
-	case 14:
-		return "Q6_K", 256, 210, true
-	case 15:
-		return "Q8_K", 256, 292, true
-	case 24:
-		return "I8", 1, 1, true
-	case 25:
-		return "I16", 1, 2, true
-	case 26:
-		return "I32", 1, 4, true
-	case 27:
-		return "I64", 1, 8, true
-	case 28:
-		return "F64", 1, 8, true
-	case 30:
-		return "BF16", 1, 2, true
-	default:
-		return "", 0, 0, false
-	}
-}
-
-func alignUp(offset, alignment int64) int64 {
-	if alignment <= 1 {
-		return offset
-	}
-	rem := offset % alignment
-	if rem == 0 {
-		return offset
-	}
-	return offset + (alignment - rem)
 }

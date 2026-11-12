@@ -6,7 +6,9 @@
 // [MapReadOnly] maps a file read-only with
 // [github.com/tmc/lib/nvidia/x/filemap] and validates its layout. A
 // safetensors header is read by [github.com/tmc/lib/nvidia/x/safetensors],
-// which accepts only files whose tensors exactly tile the data section.
+// which accepts only files whose tensors exactly tile the data section, and a
+// GGUF header by [github.com/tmc/lib/gguf], which accepts only version 3 with
+// aligned, in-order, non-overlapping tensors.
 // [MappedFile.Register] then registers the mapping with a live device using
 // CU_MEMHOSTREGISTER_DEVICEMAP (and CU_MEMHOSTREGISTER_READ_ONLY where the
 // device requires it), so kernels read tensor bytes through

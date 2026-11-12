@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
+	"github.com/tmc/lib/gguf"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 )
@@ -161,7 +165,10 @@ func TestMapReadOnlyAndInspectLayout(t *testing.T) {
 		},
 	}
 	ggufV3Path := writeSyntheticGGUF(t, dir, "weights_v3.gguf", 3, 32, ggufSpecs)
-	ggufV2Path := writeSyntheticGGUF(t, dir, "weights_v2.gguf", 2, 64, ggufSpecs)
+	// At alignment 64 the second tensor starts at the next multiple of 64.
+	align64Specs := slices.Clone(ggufSpecs)
+	align64Specs[1].relOffset = 64
+	ggufV3Align64Path := writeSyntheticGGUF(t, dir, "weights_v3_64.gguf", 3, 64, align64Specs)
 
 	tests := []struct {
 		name       string
@@ -179,8 +186,8 @@ func TestMapReadOnlyAndInspectLayout(t *testing.T) {
 			wantFormat: FormatGGUF,
 		},
 		{
-			name:       "GGUFv2F32AndBF16Align64",
-			path:       ggufV2Path,
+			name:       "GGUFv3F32AndBF16Align64",
+			path:       ggufV3Align64Path,
 			wantFormat: FormatGGUF,
 		},
 	}
@@ -531,5 +538,60 @@ func TestInspectLayoutOrdersZeroLengthTensorsByName(t *testing.T) {
 	}
 	if want := []string{"a", "w", "z"}; !reflect.DeepEqual(names, want) {
 		t.Errorf("tensor order %v, want %v", names, want)
+	}
+}
+
+// TestInspectLayoutRejectsGGUFVersions checks that a GGUF file of any
+// version but 3, version 2 included, is refused with gguf.ErrVersion.
+func TestInspectLayoutRejectsGGUFVersions(t *testing.T) {
+	dir := t.TempDir()
+	specs := []synthTensorSpec{{name: "w", ggmlType: 0, shape: []int{8}, payload: make([]byte, 32)}}
+	for _, v := range []uint32{1, 2, 4} {
+		path := writeSyntheticGGUF(t, dir, fmt.Sprintf("v%d.gguf", v), v, 32, specs)
+		for _, f := range []func(string) error{
+			func(p string) error { _, err := InspectLayout(p); return err },
+			func(p string) error { _, err := MapReadOnly(p); return err },
+		} {
+			err := f(path)
+			if !errors.Is(err, gguf.ErrVersion) || !errors.Is(err, cudaerrors.ErrUnsupported) {
+				t.Errorf("version %d: error %v, want gguf.ErrVersion and cudaerrors.ErrUnsupported", v, err)
+			}
+		}
+	}
+	// The control: the same file at version 3 is accepted.
+	path := writeSyntheticGGUF(t, dir, "v3.gguf", 3, 32, specs)
+	layout, err := InspectLayout(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := layout.Tensors[0]; s.DType != "F32" || s.ByteLen != 32 || s.FileOffset != layout.DataSectionOffset {
+		t.Errorf("version 3 span %+v", s)
+	}
+}
+
+// TestInspectLayoutRejectsGGUFLayout checks rejections cudammap's former GGUF
+// reader did not make: overlapping, out-of-order and misaligned tensors.
+func TestInspectLayoutRejectsGGUFLayout(t *testing.T) {
+	f32 := func(name string, off int64) synthTensorSpec {
+		return synthTensorSpec{name: name, ggmlType: 0, shape: []int{8}, payload: make([]byte, 32), relOffset: off}
+	}
+	tests := []struct {
+		name  string
+		specs []synthTensorSpec
+	}{
+		{"overlap", []synthTensorSpec{f32("a", 0), f32("b", 0)}},
+		{"out of order", []synthTensorSpec{f32("a", 32), f32("b", 0)}},
+		{"misaligned", []synthTensorSpec{f32("a", 0), f32("b", 40)}},
+		{"gap", []synthTensorSpec{f32("a", 0), f32("b", 64)}},
+	}
+	dir := t.TempDir()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeSyntheticGGUF(t, dir, strings.ReplaceAll(tt.name, " ", "_")+".gguf", 3, 32, tt.specs)
+			_, err := InspectLayout(path)
+			if !errors.Is(err, gguf.ErrInvalid) {
+				t.Fatalf("InspectLayout error = %v, want gguf.ErrInvalid", err)
+			}
+		})
 	}
 }
