@@ -38,6 +38,7 @@ type TraceOptions struct {
 	ConfigPath     string  `json:"config_path,omitempty"`
 	Preset         string  `json:"preset,omitempty"`
 	TargetArch     string  `json:"target_arch"`
+	Device         string  `json:"device,omitempty"` // as NVML names it; needed when TargetArch's products differ
 	Steps          int     `json:"steps"`
 	SpecK          int     `json:"spec_k"`
 	EPDegree       int     `json:"ep_degree"`
@@ -51,9 +52,6 @@ type TraceOptions struct {
 
 // Normalize populates default fields on TraceOptions.
 func (o *TraceOptions) Normalize() {
-	if strings.TrimSpace(o.TargetArch) == "" {
-		o.TargetArch = "sm_103a"
-	}
 	if o.Steps <= 0 {
 		o.Steps = 4
 	}
@@ -197,6 +195,7 @@ func GenerateTraceDocument(topo *Topology, opts TraceOptions) (*TraceDocument, e
 
 	hw := HardwareRooflineParams{
 		Arch:      opts.TargetArch,
+		Device:    opts.Device,
 		HBMGBs:    opts.HBMGBs,
 		NVLinkGBs: opts.NVLinkGBs,
 		TFLOPS:    opts.TFLOPS,
@@ -1093,6 +1092,7 @@ func runTraceCmd(args []string, stdout, stderr io.Writer) error {
 	specK := fs.Int("spec-k", 4, "number of speculative draft tokens K per verify step")
 	epDegree := fs.Int("ep", 4, "expert parallel degree")
 	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
 	targetAlias := fs.String("target", "", "alias for -arch")
 	format := fs.String("format", "summary", "output format: summary, chrome, or jsonl")
 	outPath := fs.String("out", "", "optional file path to write trace output (defaults to stdout)")
@@ -1123,6 +1123,7 @@ func runTraceCmd(args []string, stdout, stderr io.Writer) error {
 		ConfigPath:     *configPath,
 		Preset:         *preset,
 		TargetArch:     targetArch,
+		Device:         *device,
 		Steps:          *steps,
 		SpecK:          *specK,
 		EPDegree:       *epDegree,

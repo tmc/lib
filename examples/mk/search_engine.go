@@ -28,15 +28,29 @@ type SearchCostModelConfig struct {
 	SharedStagingL2HitDiscount float64 `json:"shared_staging_l2_hit_discount"`
 }
 
-// DefaultSearchCostModelConfig returns the default analytical cost model
-// parameters for the given target SM architecture.
-func DefaultSearchCostModelConfig(arch string) SearchCostModelConfig {
-	if arch == "" {
-		arch = "sm_90a"
+// SearchCostModelConfigFor returns the analytical cost model for device,
+// as NVML names it, of architecture arch, with the device table's memory
+// bandwidth (see lookupDeviceCeilings). device may be empty when arch's
+// products agree on bandwidth; otherwise, or when the tables hold no
+// bandwidth for it, it is an error.
+func SearchCostModelConfigFor(device, arch string) (SearchCostModelConfig, error) {
+	d, err := lookupDeviceCeilings(device, arch)
+	if err != nil {
+		return SearchCostModelConfig{}, fmt.Errorf("search cost model: %w", err)
 	}
+	if d.MemBandwidthGBs <= 0 {
+		return SearchCostModelConfig{}, fmt.Errorf("search cost model: no memory bandwidth for %s %s", device, arch)
+	}
+	c := defaultSearchCostKnobs()
+	c.TargetArch = arch
+	c.PeakHBMGBs = d.MemBandwidthGBs
+	return c, nil
+}
+
+// defaultSearchCostKnobs returns the cost model's launch, barrier and L2
+// constants, with no architecture or bandwidth.
+func defaultSearchCostKnobs() SearchCostModelConfig {
 	return SearchCostModelConfig{
-		TargetArch:                 arch,
-		PeakHBMGBs:                 273.0,
 		PerLaunchOverheadUs:        2.0,
 		StandaloneNormBarrierUs:    1.0,
 		SharedStagingL2HitDiscount: 0.45,
@@ -112,6 +126,7 @@ func EstimateCTAOccupancy(blockThreads, rowsPerCTA int) float64 {
 
 // ScoreCandidateAnalytical computes the Stage 1 analytical memory traffic,
 // coalescing efficiency, occupancy estimate, and roofline latency for cand.
+// cfg.PeakHBMGBs must be positive; with none it returns the zero cost.
 func ScoreCandidateAnalytical(
 	cand *SearchCandidate,
 	w *SyntheticSearchWorkload,
@@ -121,7 +136,7 @@ func ScoreCandidateAnalytical(
 		return AnalyticalCandidateCost{}
 	}
 	if cfg.PeakHBMGBs <= 0 {
-		cfg = DefaultSearchCostModelConfig("sm_90a")
+		return AnalyticalCandidateCost{}
 	}
 
 	h := int64(w.HiddenSize)
@@ -238,7 +253,10 @@ func PruneSearchCandidates(
 	cfg SearchCostModelConfig,
 	keepTop int,
 	includeMutantsForGateTest bool,
-) (allCosts []AnalyticalCandidateCost, verificationCohort []SearchCandidate) {
+) (allCosts []AnalyticalCandidateCost, verificationCohort []SearchCandidate, err error) {
+	if cfg.PeakHBMGBs <= 0 {
+		return nil, nil, errors.New("prune search candidates: cost model has no memory bandwidth")
+	}
 	if keepTop <= 0 {
 		keepTop = len(candidates)
 	}
@@ -303,7 +321,7 @@ func PruneSearchCandidates(
 		allCosts = append(allCosts, p.cost)
 	}
 
-	return allCosts, verificationCohort
+	return allCosts, verificationCohort, nil
 }
 
 // CandidatePTXCompiler is a pluggable callback that lowers generated CUDA C++
@@ -1294,6 +1312,7 @@ type SearchPipelineConfig struct {
 	InterSize                 int                            `json:"inter_size"`
 	Seed                      uint64                         `json:"seed"`
 	TargetArch                string                         `json:"target_arch"`
+	Device                    string                         `json:"device,omitempty"` // as NVML names it; needed when TargetArch's products differ
 	KeepTopAnalytical         int                            `json:"keep_top_analytical"`
 	IncludeMutantsForGateTest bool                           `json:"include_mutants_for_gate_test"`
 	ReplaySteps               int                            `json:"replay_steps"`
@@ -1307,18 +1326,18 @@ type SearchPipelineConfig struct {
 
 // DefaultSearchPipelineConfig returns the standard end-to-end search configuration
 // (HiddenSize=256, InterSize=512, KeepTopAnalytical=8, IncludeMutantsForGateTest=true, ReplaySteps=4).
+// It names no target: the caller sets TargetArch, and Device when the
+// architecture's products differ in bandwidth.
 func DefaultSearchPipelineConfig() SearchPipelineConfig {
-	arch := "sm_90a"
 	return SearchPipelineConfig{
 		HiddenSize:                256,
 		InterSize:                 512,
 		Seed:                      0x20261101,
-		TargetArch:                arch,
 		KeepTopAnalytical:         8,
 		IncludeMutantsForGateTest: true,
 		ReplaySteps:               4,
 		NumericalContract:         DefaultSearchNumericalContract(),
-		CostModel:                 DefaultSearchCostModelConfig(arch),
+		CostModel:                 defaultSearchCostKnobs(),
 	}
 }
 
@@ -1372,17 +1391,14 @@ func RunEndToEndSearch(cfg SearchPipelineConfig) (repOut *SearchPipelineReport, 
 	if cfg.Seed == 0 {
 		cfg.Seed = 0x20261101
 	}
-	if cfg.TargetArch == "" {
-		cfg.TargetArch = "sm_90a"
+	if cfg.TargetArch == "" && !cfg.Native {
+		return nil, errors.New("run end-to-end search: no target architecture")
 	}
 	if cfg.KeepTopAnalytical <= 0 {
 		cfg.KeepTopAnalytical = 8
 	}
 	if cfg.ReplaySteps <= 0 {
 		cfg.ReplaySteps = 4
-	}
-	if cfg.CostModel.PeakHBMGBs <= 0 {
-		cfg.CostModel = DefaultSearchCostModelConfig(cfg.TargetArch)
 	}
 	if cfg.NumericalContract.MaxAbsErr == 0 && !cfg.NumericalContract.BitExact {
 		cfg.NumericalContract = DefaultSearchNumericalContract()
@@ -1400,7 +1416,12 @@ func RunEndToEndSearch(cfg SearchPipelineConfig) (repOut *SearchPipelineReport, 
 			}
 		}()
 		cfg.TargetArch = sess.TargetArch
-		cfg.CostModel = DefaultSearchCostModelConfig(cfg.TargetArch)
+		name, err := sess.Device.Name()
+		if err != nil {
+			return nil, fmt.Errorf("run end-to-end search (-native): %w", err)
+		}
+		cfg.Device = name
+		cfg.CostModel.PeakHBMGBs = 0
 		nativeRunner = NewNativeCandidateRunner(sess.Major, sess.Minor, sess.Stream, sess.WithContext)
 		nativeRunner.Contract = cfg.NumericalContract
 		if cfg.PTXCompiler == nil {
@@ -1411,6 +1432,13 @@ func RunEndToEndSearch(cfg SearchPipelineConfig) (repOut *SearchPipelineReport, 
 		}
 	} else if cfg.Runner == nil {
 		cfg.Runner = HostCandidateRunner{}
+	}
+	if cfg.CostModel.PeakHBMGBs <= 0 {
+		c, err := SearchCostModelConfigFor(cfg.Device, cfg.TargetArch)
+		if err != nil {
+			return nil, fmt.Errorf("run end-to-end search: %w", err)
+		}
+		cfg.CostModel.TargetArch, cfg.CostModel.PeakHBMGBs = c.TargetArch, c.PeakHBMGBs
 	}
 
 	workload, err := NewSyntheticGatedMLPWorkload(cfg.HiddenSize, cfg.InterSize, cfg.Seed)
@@ -1446,13 +1474,16 @@ func RunEndToEndSearch(cfg SearchPipelineConfig) (repOut *SearchPipelineReport, 
 	}
 
 	// Stage 1: Analytical roofline scoring and pruning.
-	allCosts, cohort := PruneSearchCandidates(
+	allCosts, cohort, err := PruneSearchCandidates(
 		candidates,
 		workload,
 		cfg.CostModel,
 		cfg.KeepTopAnalytical,
 		cfg.IncludeMutantsForGateTest,
 	)
+	if err != nil {
+		return nil, err
+	}
 
 	costByID := make(map[string]AnalyticalCandidateCost, len(allCosts))
 	prunedCount := 0
@@ -1675,7 +1706,8 @@ func runSearchCmd(args []string, stdout, stderr io.Writer) error {
 	keepTop := fs.Int("keep-top", 8, "number of top analytical non-mutant candidates to keep before verification")
 	replaySteps := fs.Int("replay-steps", 4, "number of verification replay steps for the promoted winner")
 	seed := fs.Uint64("seed", 0x20261101, "deterministic RNG seed for synthetic workload")
-	arch := fs.String("arch", "sm_90a", "target CUDA SM architecture for codegen and analytical roofline")
+	arch := fs.String("arch", "", "target CUDA SM architecture for codegen and analytical roofline (required without -native)")
+	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
 	native := fs.Bool("native", false, "require live GPU compilation, execution, event measurement, and CUgraphExec replay")
 	sim := fs.Bool("sim", false, "run in explicit host-verified simulation mode")
 	jsonOut := fs.Bool("json", false, "emit structured JSON search pipeline report")
@@ -1694,8 +1726,8 @@ func runSearchCmd(args []string, stdout, stderr io.Writer) error {
 	cfg.ReplaySteps = *replaySteps
 	cfg.Seed = *seed
 	cfg.TargetArch = *arch
+	cfg.Device = *device
 	cfg.Native = *native
-	cfg.CostModel = DefaultSearchCostModelConfig(*arch)
 
 	rep, err := RunEndToEndSearch(cfg)
 	if err != nil {

@@ -212,7 +212,8 @@ func TestEGBundleRoundTripAndHotSwapRollback(t *testing.T) {
 		t.Fatalf("ApplyMegakernelRewrites V1: %v", err)
 	}
 	schedV1, err := SynthesizeOptimalSchedule(legV1, HardwareRooflineParams{
-		Arch:      "sm_103a",
+		Arch:      "sm_90a",
+		Device:    "NVIDIA H200",
 		BatchSize: 1,
 		EPDegree:  2,
 		BeamWidth: 4,
@@ -256,7 +257,8 @@ func TestEGBundleRoundTripAndHotSwapRollback(t *testing.T) {
 		t.Fatalf("ApplyMegakernelRewrites V2: %v", err)
 	}
 	schedV2, err := SynthesizeOptimalSchedule(legV2, HardwareRooflineParams{
-		Arch:      "sm_103a",
+		Arch:      "sm_90a",
+		Device:    "NVIDIA H200",
 		BatchSize: 4,
 		EPDegree:  4,
 		BeamWidth: 8,
@@ -321,7 +323,8 @@ func TestOptimizeCLI(t *testing.T) {
 	code := run([]string{
 		"optimize",
 		"-preset", "extended",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-beam", "8",
 		"-ep", "4",
 		"-out", outFile,
@@ -332,7 +335,7 @@ func TestOptimizeCLI(t *testing.T) {
 
 	text := stdout.String()
 	for _, want := range []string{
-		"E-Graph Megakernel Optimization (arch=sm_103a, beam=8, ep=4",
+		"E-Graph Megakernel Optimization (arch=sm_90a, beam=8, ep=4",
 		OpFusedRMSNormQKV,
 		OpFusedGateUpSwiGLU,
 		OpDualStreamOverlapMoEDispatch,
@@ -353,7 +356,8 @@ func TestOptimizeCLI(t *testing.T) {
 	code = run([]string{
 		"optimize",
 		"-preset", "extended",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-beam", "8",
 		"-ep", "4",
 		"-json",

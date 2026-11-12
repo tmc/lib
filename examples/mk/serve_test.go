@@ -314,7 +314,7 @@ func TestUnequalConcurrencyLoopEndToEnd(t *testing.T) {
 	}
 
 	specs := DefaultUnequalRequestSpecs()
-	rep, err := RunUnequalConcurrencyLoop(context.Background(), topo, specs)
+	rep, err := RunUnequalConcurrencyLoop(context.Background(), "sm_90a", "NVIDIA H200", topo, specs)
 	if err != nil {
 		t.Fatalf("RunUnequalConcurrencyLoop: %v", err)
 	}
@@ -370,7 +370,7 @@ func TestServeDeterministicTokenMathAndMidFlightCancellation(t *testing.T) {
 
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestBatchEngineNativeModeNoSilentSimulation(t *testing.T) {
 
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}

@@ -61,6 +61,7 @@ func ExampleTopology_EstimateFootprint() {
 
 func ExampleRunEndToEndSearch() {
 	cfg := DefaultSearchPipelineConfig()
+	cfg.TargetArch = "sm_121a" // GB10, the only sm_121 product
 	rep, err := RunEndToEndSearch(cfg)
 	if err != nil {
 		fmt.Println("error:", err)

@@ -2311,6 +2311,7 @@ func DefaultUnequalRequestSpecs() []UnequalRequestSpec {
 //     records BucketTransitions and ObservedBuckets, and verifies zero leaked pages or active sequences.
 func RunUnequalConcurrencyLoop(
 	ctx context.Context,
+	arch, device string,
 	topo *Topology,
 	specs []UnequalRequestSpec,
 ) (*UnequalConcurrencyReport, error) {
@@ -2334,7 +2335,7 @@ func RunUnequalConcurrencyLoop(
 	// 1. Layer 1 implementation search.
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, arch, device, 1, cond, contract)
 	if err != nil {
 		return nil, fmt.Errorf("unequal concurrency loop layer1 init: %w", err)
 	}

@@ -17,7 +17,8 @@ func TestTraceGenerationAndDualStreamOverlap(t *testing.T) {
 
 	doc, err := GenerateTraceDocument(topo, TraceOptions{
 		Preset:         "small",
-		TargetArch:     "sm_103a",
+		TargetArch:     "sm_90a",
+		Device:         "NVIDIA H200",
 		Steps:          4,
 		SpecK:          4,
 		EPDegree:       4,
@@ -125,7 +126,8 @@ func TestChromeTraceJSONAndEngineStepJSONLRoundTrip(t *testing.T) {
 
 	doc, err := GenerateTraceDocument(topo, TraceOptions{
 		Preset:         "small",
-		TargetArch:     "sm_103a",
+		TargetArch:     "sm_90a",
+		Device:         "NVIDIA H200",
 		Steps:          3,
 		SpecK:          4,
 		EPDegree:       4,
@@ -248,7 +250,8 @@ func TestTraceCLI(t *testing.T) {
 		"-steps", "4",
 		"-spec-k", "4",
 		"-ep", "4",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-format", "summary",
 	}, &sumOut, &sumErr)
 	if code != 0 {
@@ -267,7 +270,8 @@ func TestTraceCLI(t *testing.T) {
 		"-steps", "4",
 		"-spec-k", "4",
 		"-ep", "4",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-format", "chrome",
 		"-out", chromePath,
 	}, &chrOut, &chrErr)
@@ -282,7 +286,8 @@ func TestTraceCLI(t *testing.T) {
 		"-steps", "2",
 		"-spec-k", "4",
 		"-ep", "4",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-format", "chrome",
 	}, &chrOut, &chrErr)
 	if code != 0 {
@@ -304,7 +309,8 @@ func TestTraceCLI(t *testing.T) {
 		"-steps", "4",
 		"-spec-k", "4",
 		"-ep", "4",
-		"-arch", "sm_103a",
+		"-arch", "sm_90a",
+		"-device", "NVIDIA H200",
 		"-format", "jsonl",
 	}, &jsonlOut, &jsonlErr)
 	if code != 0 {

@@ -1377,6 +1377,7 @@ func ApplyConditionalMegakernelRewrites(leg *LoweredEGraph, cond EquivalenceCond
 // HardwareRooflineParams specifies hardware bandwidth and compute parameters for beam-search extraction.
 type HardwareRooflineParams struct {
 	Arch      string  `json:"arch"`
+	Device    string  `json:"device,omitempty"` // as NVML names it; needed when Arch's products differ
 	HBMGBs    float64 `json:"hbm_gbs"`
 	NVLinkGBs float64 `json:"nvlink_gbs"`
 	TFLOPS    float64 `json:"tflops"`
@@ -1386,33 +1387,37 @@ type HardwareRooflineParams struct {
 	BeamWidth int     `json:"beam_width"`
 }
 
-// Normalize fills in architecture defaults when bandwidth, compute, or beam width fields are zero.
+// Normalize fills the bandwidth, NVLink bandwidth and FP8 peak left zero
+// from the device tables for Device and Arch (see lookupDeviceCeilings),
+// and the search knobs left zero from their defaults. A bandwidth or peak
+// the tables do not hold is an error, as is an NVLink bandwidth with
+// EPDegree above 1 on a part that has no NVLink, such as GB10.
 func (p *HardwareRooflineParams) Normalize() error {
 	if strings.TrimSpace(p.Arch) == "" {
-		p.Arch = "sm_103a"
+		return errors.New("hardware roofline params: no architecture")
 	}
-	snap, err := SyntheticHardwareSnapshot(p.Arch, 0, p.NVLinkGBs, maxInt(p.EPDegree, 1), true)
-	if err != nil {
-		return err
-	}
-	if p.HBMGBs <= 0 {
-		p.HBMGBs = snap.MemBandwidthGBs
-	}
-	if p.NVLinkGBs <= 0 {
-		switch p.Arch {
-		case "sm_100a", "sm_103a":
-			p.NVLinkGBs = 1800.0
-		case "sm_90a", "sm_121a":
-			p.NVLinkGBs = 900.0
-		default:
-			p.NVLinkGBs = 600.0
+	if p.HBMGBs <= 0 || p.TFLOPS <= 0 || p.NVLinkGBs <= 0 && p.EPDegree > 1 {
+		d, err := lookupDeviceCeilings(p.Device, p.Arch)
+		if err != nil {
+			return fmt.Errorf("hardware roofline params: %w", err)
 		}
-	}
-	if p.TFLOPS <= 0 {
-		p.TFLOPS = snap.PeakFP8TFLOPS
-	}
-	if p.TFLOPS <= 0 {
-		return fmt.Errorf("hardware roofline params: no FP8 peak for %s", p.Arch)
+		if p.HBMGBs <= 0 {
+			p.HBMGBs = d.MemBandwidthGBs
+		}
+		if p.NVLinkGBs <= 0 {
+			p.NVLinkGBs = d.NVLinkGBs
+		}
+		if p.TFLOPS <= 0 {
+			p.TFLOPS = d.PeakFP8TFLOPS
+		}
+		switch {
+		case p.HBMGBs <= 0:
+			return fmt.Errorf("hardware roofline params: no memory bandwidth for %s", p.Arch)
+		case p.TFLOPS <= 0:
+			return fmt.Errorf("hardware roofline params: %s", d.FP8Unknown)
+		case p.NVLinkGBs <= 0 && p.EPDegree > 1:
+			return fmt.Errorf("hardware roofline params: no NVLink bandwidth for %s at EP=%d", p.Arch, p.EPDegree)
+		}
 	}
 	if p.BatchSize <= 0 {
 		p.BatchSize = 1
@@ -2202,13 +2207,14 @@ func runOptimizeCmd(args []string, stdout, stderr io.Writer) error {
 	configPath := fs.String("config", "", "optional path to topology JSON or model config.json")
 	preset := fs.String("preset", "small", "built-in topology preset (small, medium, extended)")
 	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
 	targetAlias := fs.String("target", "", "alias for -arch")
 	beamWidth := fs.Int("beam", 8, "beam search width W for e-graph extraction")
 	epDegree := fs.Int("ep", 1, "expert parallel degree")
 	batchSize := fs.Int("batch", 1, "active token batch / verify size M")
-	hbmGBs := fs.Float64("hbm-gbs", 0, "override HBM bandwidth in GB/s (0 uses arch default)")
-	nvlinkGBs := fs.Float64("nvlink-gbs", 0, "override NVLink bandwidth in GB/s (0 uses arch default)")
-	tflops := fs.Float64("tflops", 0, "override peak FP8 compute TFLOPS (0 uses arch default)")
+	hbmGBs := fs.Float64("hbm-gbs", 0, "override HBM bandwidth in GB/s (0 uses the device table)")
+	nvlinkGBs := fs.Float64("nvlink-gbs", 0, "override NVLink bandwidth in GB/s (0 uses the device table)")
+	tflops := fs.Float64("tflops", 0, "override peak FP8 compute TFLOPS (0 uses the device table)")
 	outPath := fs.String("out", "", "optional output path to write .egbundle file")
 	jsonOut := fs.Bool("json", false, "emit structured JSON report")
 
@@ -2238,6 +2244,7 @@ func runOptimizeCmd(args []string, stdout, stderr io.Writer) error {
 
 	hw := HardwareRooflineParams{
 		Arch:      targetArch,
+		Device:    *device,
 		HBMGBs:    *hbmGBs,
 		NVLinkGBs: *nvlinkGBs,
 		TFLOPS:    *tflops,

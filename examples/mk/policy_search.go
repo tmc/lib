@@ -65,15 +65,18 @@ var ErrNoValidExecutionPolicy = errors.New("outer policy search: no candidate po
 type ImplementationSearchLayer struct {
 	Topology        *Topology
 	Arch            string
+	Device          string // as NVML names it; needed when Arch's products differ
 	EPDegree        int
 	EquivalenceCond EquivalenceCondition
 	Contract        NumericalContract
 }
 
-// NewImplementationSearchLayer constructs a Layer 1 implementation search engine.
+// NewImplementationSearchLayer constructs a Layer 1 implementation search
+// engine for device, as NVML names it, of architecture arch. device may be
+// empty when the device tables can resolve arch alone.
 func NewImplementationSearchLayer(
 	topo *Topology,
-	arch string,
+	arch, device string,
 	epDegree int,
 	cond EquivalenceCondition,
 	contract NumericalContract,
@@ -88,7 +91,7 @@ func NewImplementationSearchLayer(
 		return nil, fmt.Errorf("implementation search layer validate topology: %w", err)
 	}
 	if arch == "" {
-		arch = "sm_90a"
+		return nil, errors.New("implementation search layer: no architecture")
 	}
 	if epDegree <= 0 {
 		epDegree = 1
@@ -99,6 +102,7 @@ func NewImplementationSearchLayer(
 	return &ImplementationSearchLayer{
 		Topology:        topo,
 		Arch:            arch,
+		Device:          device,
 		EPDegree:        epDegree,
 		EquivalenceCond: cond,
 		Contract:        contract,
@@ -138,6 +142,7 @@ func (l *ImplementationSearchLayer) SearchBucketWinners(
 
 		hw := HardwareRooflineParams{
 			Arch:      l.Arch,
+			Device:    l.Device,
 			BatchSize: repBatch,
 			EPDegree:  l.EPDegree,
 			BeamWidth: 8,

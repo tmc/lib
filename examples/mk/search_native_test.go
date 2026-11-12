@@ -116,6 +116,7 @@ func TestSearchNativeClosedGateControl(t *testing.T) {
 	}
 
 	cfg := DefaultSearchPipelineConfig()
+	cfg.TargetArch = "sm_121a"
 	rep, err := RunEndToEndSearch(cfg)
 	if err != nil {
 		t.Fatalf("RunEndToEndSearch(host mode): %v", err)
@@ -607,7 +608,7 @@ func TestSearchNativeEndToEndMilestone(t *testing.T) {
 		cfg.IncludeMutantsForGateTest = true
 		cfg.ReplaySteps = 4
 		cfg.NumericalContract = contract
-		cfg.CostModel = DefaultSearchCostModelConfig(smArch)
+		cfg.Device = gpuName
 		cfg.PTXCompiler = ptxCompiler
 		cfg.Runner = gpuRunner
 

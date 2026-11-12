@@ -10,6 +10,7 @@ import (
 
 func TestEndToEndSyntheticSearchMilestone(t *testing.T) {
 	cfg := DefaultSearchPipelineConfig()
+	cfg.TargetArch = "sm_121a"
 	cfg.HiddenSize = 256
 	cfg.InterSize = 512
 	cfg.KeepTopAnalytical = 8
@@ -299,6 +300,7 @@ func TestSearchCLISubcommand(t *testing.T) {
 	// 1. Verify human-readable table output.
 	var stdout, stderr bytes.Buffer
 	err := runSearchCmd([]string{
+		"-arch", "sm_121a",
 		"-dim-h", "256",
 		"-dim-inter", "512",
 		"-keep-top", "8",
@@ -309,7 +311,7 @@ func TestSearchCLISubcommand(t *testing.T) {
 
 	out := stdout.String()
 	requiredSections := []string{
-		"=== Megakernel Search & Verification Pipeline (H=256, Inter=512, Arch=sm_90a) ===",
+		"=== Megakernel Search & Verification Pipeline (H=256, Inter=512, Arch=sm_121a) ===",
 		"--- Stage 1: Analytical Cost Model & Pruning ---",
 		"--- Stage 3: Rejected Candidates & Transactional Sandbox Rollback ---",
 		"--- Stage 4: Verified Survivor Leaderboard ---",
@@ -332,6 +334,7 @@ func TestSearchCLISubcommand(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	err = runSearchCmd([]string{
+		"-arch", "sm_121a",
 		"-dim-h", "256",
 		"-dim-inter", "512",
 		"-keep-top", "8",

@@ -1,11 +1,14 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// TestArchDefaultsRefuseUnknown checks that a GPU whose architecture is not
-// recognized gets no other part's bandwidth or FP8 peak (an A100's 2039 GB/s
-// and 624 TFLOPS, or an H100's 3350 and 1979), and that an A100 gets no FP8
-// peak, which it does not have.
+// TestArchDefaultsRefuseUnknown checks that a snapshot takes only the device
+// tables' figures for its own product: a GPU whose architecture is not
+// recognized gets nothing, an A100 or H100 gets its datasheet bandwidth and
+// no FP8 peak (no table cites one), and an H200 gets cudaroofline's entry.
 func TestArchDefaultsRefuseUnknown(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -17,7 +20,9 @@ func TestArchDefaultsRefuseUnknown(t *testing.T) {
 		{"unknown gpu", "NVIDIA RTX 9999", "", 0, 0},
 		{"empty name", "", "", 0, 0},
 		{"a100", "NVIDIA A100-SXM4-80GB", "sm_80", 2039, 0},
-		{"h100", "NVIDIA H100 SXM", "sm_90a", 3350, 1979},
+		{"h100", "NVIDIA H100 SXM", "sm_90a", 3350, 0},
+		{"h200", "NVIDIA H200", "sm_90a", 2740.48, 1979},
+		{"gb10", "NVIDIA GB10", "sm_121a", 239.6, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -36,15 +41,97 @@ func TestArchDefaultsRefuseUnknown(t *testing.T) {
 	}
 }
 
-// TestHardwareRooflineParamsNoFP8Peak checks that Normalize refuses an
-// architecture with no FP8 peak instead of planning with zero or a guess.
+// TestHardwareRooflineParamsNoFP8Peak checks that Normalize fills only
+// what the device tables hold for the named device, and refuses an
+// architecture whose products differ, a part with no FP8 peak, and EP over
+// NVLink on GB10, which has none, instead of planning with another part's
+// figures.
 func TestHardwareRooflineParamsNoFP8Peak(t *testing.T) {
-	p := HardwareRooflineParams{Arch: "sm_80"}
-	if err := p.Normalize(); err == nil {
-		t.Fatalf("Normalize(sm_80) = %+v, want error", p)
+	for _, tt := range []struct {
+		p       HardwareRooflineParams
+		wantErr string
+	}{
+		{HardwareRooflineParams{}, "no architecture"},
+		{HardwareRooflineParams{Arch: "sm_80"}, "differ in bandwidth"},
+		{HardwareRooflineParams{Arch: "sm_90a"}, "differ in bandwidth"},
+		{HardwareRooflineParams{Arch: "sm_90a", Device: "NVIDIA H100 SXM"}, "no FP8 peak"},
+		{HardwareRooflineParams{Arch: "sm_103a"}, "no FP8 peak"},
+		{HardwareRooflineParams{Arch: "sm_121a"}, "no FP8 peak"},
+		{HardwareRooflineParams{Arch: "sm_121a", TFLOPS: 100, EPDegree: 2}, "no NVLink"},
+	} {
+		if err := tt.p.Normalize(); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("Normalize(%+v) = %v, want error containing %q", tt.p, err, tt.wantErr)
+		}
 	}
-	p = HardwareRooflineParams{Arch: "sm_90a"}
-	if err := p.Normalize(); err != nil || p.TFLOPS != 1979 {
-		t.Fatalf("Normalize(sm_90a) = %v, TFLOPS %v, want 1979", err, p.TFLOPS)
+	p := HardwareRooflineParams{Arch: "sm_90a", Device: "NVIDIA H200", EPDegree: 2}
+	if err := p.Normalize(); err != nil || p.TFLOPS != 1979 || p.HBMGBs != 2740.48 || p.NVLinkGBs != 900 {
+		t.Fatalf("Normalize(H200) = %v, %+v; want 1979 TFLOPS, 2740.48 GB/s, 900 GB/s NVLink", err, p)
+	}
+	// EP over NVLink takes the table's NVLink even when the bandwidth and
+	// peak are given.
+	p = HardwareRooflineParams{Arch: "sm_90a", Device: "NVIDIA H200", HBMGBs: 1, TFLOPS: 1, EPDegree: 2}
+	if err := p.Normalize(); err != nil || p.NVLinkGBs != 900 {
+		t.Fatalf("Normalize(H200 given, EP=2) = %v, NVLink %v; want nil, 900", err, p.NVLinkGBs)
+	}
+	// Caller-given figures need no table.
+	p = HardwareRooflineParams{Arch: "sm_121a", HBMGBs: 239.6, TFLOPS: 100}
+	if err := p.Normalize(); err != nil || p.NVLinkGBs != 0 {
+		t.Fatalf("Normalize(GB10 given) = %v, NVLink %v; want nil, 0", err, p.NVLinkGBs)
+	}
+}
+
+// TestSearchAndTraceNeedATarget checks that the search and trace refuse a
+// missing or ambiguous target instead of costing it as sm_90a or sm_103a.
+func TestSearchAndTraceNeedATarget(t *testing.T) {
+	for _, tt := range []struct {
+		arch, device, wantErr string
+	}{
+		{"", "", "no target architecture"},
+		{"sm_90a", "", "differ in bandwidth"},
+	} {
+		cfg := DefaultSearchPipelineConfig()
+		cfg.TargetArch, cfg.Device = tt.arch, tt.device
+		if _, err := RunEndToEndSearch(cfg); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("RunEndToEndSearch(%q, %q) = %v, want error containing %q", tt.arch, tt.device, err, tt.wantErr)
+		}
+	}
+	c, err := SearchCostModelConfigFor("NVIDIA H200", "sm_90a")
+	if err != nil || c.PeakHBMGBs != 2740.48 {
+		t.Errorf("SearchCostModelConfigFor(H200) = %+v, %v; want 2740.48 GB/s", c, err)
+	}
+	c, err = SearchCostModelConfigFor("", "sm_103a")
+	if err != nil || c.PeakHBMGBs != 8000 {
+		t.Errorf("SearchCostModelConfigFor(sm_103a) = %+v, %v; want the B300 and GB300 8000 GB/s", c, err)
+	}
+
+	topo, err := PresetTopology("small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"", "sm_103a"} {
+		if _, err := GenerateTraceDocument(topo, TraceOptions{TargetArch: arch, EPDegree: 4}); err == nil {
+			t.Errorf("GenerateTraceDocument(%q) succeeded, want an error", arch)
+		}
+	}
+	// Given every ceiling, a trace still needs an architecture.
+	given := TraceOptions{EPDegree: 4, HBMGBs: 1000, NVLinkGBs: 900, TFLOPS: 1000}
+	if _, err := GenerateTraceDocument(topo, given); err == nil || !strings.Contains(err.Error(), "no architecture") {
+		t.Errorf("GenerateTraceDocument(no arch, ceilings given) = %v, want a no-architecture error", err)
+	}
+}
+
+// TestSnapshotNVLinkFromTable checks that an NV18 topology takes the NVLink
+// bandwidth from the device table (900 GB/s for an H200), not 1800 GB/s
+// for any NV18 part.
+func TestSnapshotNVLinkFromTable(t *testing.T) {
+	snap, err := ParseHardwareSnapshot(RawHardwareInputs{
+		NvidiaSmiQ: "Attached GPUs : 8\n    Product Name : NVIDIA H200\n",
+		TopoM:      "GPU0\tX\tNV18\tNV18",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.NVLinkBandwidthGBs != 900 {
+		t.Errorf("NVLink bandwidth %v, want 900", snap.NVLinkBandwidthGBs)
 	}
 }

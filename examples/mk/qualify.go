@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
 func init() {
@@ -47,7 +47,8 @@ type HardwareSnapshot struct {
 	MemBandwidthGBs    float64 `json:"mem_bandwidth_gbs"`
 	PeakFP8TFLOPS      float64 `json:"peak_fp8_tflops"`
 	PeakBF16TFLOPS     float64 `json:"peak_bf16_tflops,omitempty"`
-	CeilingSource      string  `json:"ceiling_source,omitempty"` // cudaroofline device entry the ceilings came from, if any
+	CeilingSource      string  `json:"ceiling_source,omitempty"`  // device table the ceilings came from, if any
+	CeilingUnknown     string  `json:"ceiling_unknown,omitempty"` // why a ceiling the tables lack is zero
 	NVLinkGen          int     `json:"nvlink_gen"`
 	NVLinkActiveLinks  int     `json:"nvlink_active_links"`
 	NVLinkBandwidthGBs float64 `json:"nvlink_bandwidth_gbs"`
@@ -125,16 +126,12 @@ func ParseHardwareSnapshot(inputs RawHardwareInputs) (*HardwareSnapshot, error) 
 		}
 	}
 
+	// The link count says the generation, not the bandwidth, which comes
+	// from the measured links or the device table.
 	if strings.Contains(inputs.TopoM, "NV18") && snap.NVLinkGen == 0 {
 		snap.NVLinkGen = 5
-		if snap.NVLinkBandwidthGBs == 0 {
-			snap.NVLinkBandwidthGBs = 1800.0
-		}
 	} else if strings.Contains(inputs.TopoM, "NV12") && snap.NVLinkGen == 0 {
 		snap.NVLinkGen = 4
-		if snap.NVLinkBandwidthGBs == 0 {
-			snap.NVLinkBandwidthGBs = 900.0
-		}
 	}
 
 	if m := reCudaRelease.FindStringSubmatch(inputs.NvccVersion); len(m) == 2 {
@@ -164,8 +161,8 @@ func ParseHardwareSnapshot(inputs RawHardwareInputs) (*HardwareSnapshot, error) 
 }
 
 func inferArchFromName(gpuName, raw string) string {
-	if p, ok := productCeilings[normalizeProduct(gpuName)]; ok {
-		return p.arch
+	if p, err := cudadevicetable.LookupDeviceName(gpuName); err == nil {
+		return p.Target
 	}
 	combined := strings.ToUpper(gpuName + " " + raw)
 	switch {
@@ -202,131 +199,38 @@ func inferNVLinkGen(links int, totalBW float64) int {
 	}
 }
 
-// productCeilings maps a product name, as normalizeProduct folds it, to
-// its architecture and cudaroofline device entry. A product listed here
-// takes its ceilings from that entry, not from its architecture's nominal
-// values: an L4 is sm_89, but the sm_89 defaults are the L40S's.
-var productCeilings = map[string]struct{ arch, device string }{
-	"nvidia l4": {"sm_89", "NVIDIA L4"},
-}
-
-func normalizeProduct(name string) string {
-	return strings.ToLower(strings.Join(strings.Fields(name), " "))
-}
-
-// applyProductCeiling fills snap's bandwidth and BF16 peak from the
-// cudaroofline entry for its product, and reports whether it had one. A
-// peak the entry lacks, such as the L4's FP8, stays zero.
-func applyProductCeiling(snap *HardwareSnapshot) bool {
-	p, ok := productCeilings[normalizeProduct(snap.GPUName)]
-	if !ok {
-		return false
-	}
-	c, err := cudaroofline.LookupDeviceCeiling(p.device, cudaroofline.DeviceResident)
-	if err != nil {
-		return false
-	}
-	if snap.MemBandwidthGBs == 0 {
-		snap.MemBandwidthGBs = c.PeakMemoryGBps
-	}
-	if snap.PeakBF16TFLOPS == 0 {
-		if pk, _, err := cudaroofline.NewModelWithCeiling(c).PeakTFLOPSFor(cudaroofline.BF16Tensor); err == nil {
-			snap.PeakBF16TFLOPS = pk
-		}
-	}
-	snap.CeilingSource = "cudaroofline " + c.Device
-	return true
-}
-
+// applyArchDefaults fills the bandwidth, NVLink bandwidth and peaks the
+// snapshot lacks from the device tables, for its GPU name and arch (see
+// lookupDeviceCeilings). A GPU the tables cannot resolve gets nothing, and
+// CeilingUnknown says why; a peak they do not hold stays zero, and so does
+// a part's NVLink bandwidth when it has none. CalibrateRoofline refuses a
+// zero bandwidth or peak rather than using another part's.
 func applyArchDefaults(snap *HardwareSnapshot) {
-	if applyProductCeiling(snap) {
+	d, err := lookupDeviceCeilings(snap.GPUName, snap.Arch)
+	if err != nil {
+		snap.CeilingUnknown = err.Error()
 		return
 	}
-	switch snap.Arch {
-	case "sm_103a":
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA B300 SXM"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 288
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 8000
-		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 4500
-		}
-	case "sm_100a":
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA B200 SXM"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 192
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 8000
-		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 4500
-		}
-	case "sm_121a":
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA GB10"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 128
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 273
-		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 500
-		}
-	case "sm_90a":
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA H100 SXM"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 80
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 3350
-		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 1979
-		}
-	case "sm_89":
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA L40S"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 48
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 864
-		}
-		if snap.PeakFP8TFLOPS == 0 {
-			snap.PeakFP8TFLOPS = 733
-		}
-	case "sm_80":
-		// Ampere has no FP8 tensor cores, so PeakFP8TFLOPS stays zero.
-		if snap.GPUName == "" {
-			snap.GPUName = "NVIDIA A100 SXM"
-		}
-		if snap.HBMGiB == 0 {
-			snap.HBMGiB = 80
-		}
-		if snap.MemBandwidthGBs == 0 {
-			snap.MemBandwidthGBs = 2039
-		}
+	if snap.MemBandwidthGBs == 0 {
+		snap.MemBandwidthGBs = d.MemBandwidthGBs
 	}
-	// Any other architecture, or none, gets no defaults: its bandwidth and
-	// peak stay zero, which CalibrateRoofline refuses, rather than another
-	// part's.
+	if snap.NVLinkBandwidthGBs == 0 {
+		snap.NVLinkBandwidthGBs = d.NVLinkGBs
+	}
+	if snap.PeakBF16TFLOPS == 0 {
+		snap.PeakBF16TFLOPS = d.PeakBF16TFLOPS
+	}
+	if snap.PeakFP8TFLOPS == 0 {
+		snap.PeakFP8TFLOPS = d.PeakFP8TFLOPS
+		snap.CeilingUnknown = d.FP8Unknown
+	}
+	snap.CeilingSource = d.Source
 }
 
-// SyntheticHardwareSnapshot constructs a HardwareSnapshot directly from CLI/test parameters.
-func SyntheticHardwareSnapshot(arch string, hbmGiB, nvlinkGBs float64, gpuCount int, imexReady bool) (*HardwareSnapshot, error) {
+// SyntheticHardwareSnapshot constructs a HardwareSnapshot directly from
+// CLI/test parameters. device, as NVML names it, may be empty when arch's
+// products agree on bandwidth; a zero nvlinkGBs takes the device table's.
+func SyntheticHardwareSnapshot(arch, device string, hbmGiB, nvlinkGBs float64, gpuCount int, imexReady bool) (*HardwareSnapshot, error) {
 	switch arch {
 	case "sm_80", "sm_89", "sm_90a", "sm_100a", "sm_103a", "sm_121a":
 	default:
@@ -337,6 +241,7 @@ func SyntheticHardwareSnapshot(arch string, hbmGiB, nvlinkGBs float64, gpuCount 
 	}
 	snap := &HardwareSnapshot{
 		Arch:               arch,
+		GPUName:            device,
 		GPUCount:           gpuCount,
 		HBMGiB:             hbmGiB,
 		NVLinkBandwidthGBs: nvlinkGBs,
@@ -829,6 +734,7 @@ type QualificationSuiteReport struct {
 	Capabilities        []CapabilityEntry     `json:"capabilities"`
 	Numerical           *NumericalQualReport  `json:"numerical"`
 	Roofline            *RooflineCalibration  `json:"roofline"`
+	RooflineUnknown     string                `json:"roofline_unknown,omitempty"` // why Roofline is nil
 	SearchQualification *SearchPipelineReport `json:"search_qualification,omitempty"`
 }
 
@@ -839,8 +745,9 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
 	preset := fs.String("preset", "", "optional structural topology preset name")
 	configPath := fs.String("config", "", "optional topology config path")
+	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
 	hbmGiB := fs.Float64("hbm-gib", 0, "override HBM capacity in GiB")
-	nvlinkGBs := fs.Float64("nvlink-gbs", 1800, "unidirectional NVLink bandwidth per GPU in GB/s")
+	nvlinkGBs := fs.Float64("nvlink-gbs", 0, "unidirectional NVLink bandwidth per GPU in GB/s (0 uses the device table)")
 	gpus := fs.Int("gpus", 8, "number of GPUs in domain")
 	imex := fs.Bool("imex", true, "whether IMEX channels are provisioned")
 	snapshotPath := fs.String("snapshot", "", "optional path to JSON RawHardwareInputs snapshot")
@@ -869,7 +776,7 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	} else {
 		var err error
-		snap, err = SyntheticHardwareSnapshot(*arch, *hbmGiB, *nvlinkGBs, *gpus, *imex)
+		snap, err = SyntheticHardwareSnapshot(*arch, *device, *hbmGiB, *nvlinkGBs, *gpus, *imex)
 		if err != nil {
 			return err
 		}
@@ -880,13 +787,17 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var rooflineUnknown string
 	roofline, err := CalibrateRoofline(snap, 18.5, 37e9, 512, []int{1, 4, 8, 16})
 	if err != nil {
-		return err
+		rooflineUnknown = err.Error()
+		if snap.CeilingUnknown != "" {
+			rooflineUnknown = snap.CeilingUnknown
+		}
 	}
 	searchCfg := DefaultSearchPipelineConfig()
 	searchCfg.TargetArch = snap.Arch
-	searchCfg.CostModel = DefaultSearchCostModelConfig(snap.Arch)
+	searchCfg.Device = snap.GPUName
 	searchRep, err := RunEndToEndSearch(searchCfg)
 	if err != nil {
 		return fmt.Errorf("search qualification gate: %w", err)
@@ -897,6 +808,7 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 		Capabilities:        caps,
 		Numerical:           numReport,
 		Roofline:            roofline,
+		RooflineUnknown:     rooflineUnknown,
 		SearchQualification: searchRep,
 	}
 
@@ -927,10 +839,14 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if _, err := fmt.Fprintf(stdout, "\n=== Roofline & Speed-of-Light Calibration (Ridge=%.1f FLOP/B) ===\n", roofline.RidgePointFLOPByte); err != nil {
+	if roofline == nil {
+		if _, err := fmt.Fprintf(stdout, "\n=== Roofline & Speed-of-Light Calibration ===\n  roofline unknown: %s\n", rooflineUnknown); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(stdout, "\n=== Roofline & Speed-of-Light Calibration (Ridge=%.1f FLOP/B) ===\n", roofline.RidgePointFLOPByte); err != nil {
 		return err
 	}
-	for _, pt := range roofline.Points {
+	for _, pt := range rooflinePoints(roofline) {
 		if _, err := fmt.Fprintf(stdout, "  B=%-2d | AI=%6.2f FLOP/B | %-16s | SOL=%5.1f%% | TPOT=%6.2f ms | TTFT=%6.2f ms | Throughput=%8.1f tok/s\n",
 			pt.BatchSize, pt.ArithmeticIntensity, pt.Bottleneck, pt.AchievedSOLPct, pt.CalibratedTPOTMs, pt.CalibratedTTFTMs, pt.AggregateTokPerSec); err != nil {
 			return err
@@ -960,4 +876,12 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 	}
 
 	return nil
+}
+
+// rooflinePoints returns c's points, or none when c is nil.
+func rooflinePoints(c *RooflineCalibration) []BatchRooflinePoint {
+	if c == nil {
+		return nil
+	}
+	return c.Points
 }

@@ -138,7 +138,7 @@ func TestLayer2OuterPolicySearchResourceBudgets(t *testing.T) {
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
 
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestLayer3LivePolicyRuntimeDispatchAndRollback(t *testing.T) {
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
 
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
@@ -348,7 +348,7 @@ func TestPolicyMultiSequenceIsolationAndCloseCleanup(t *testing.T) {
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
 
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestLivePolicyRuntimeNativeModeFailsWithoutGPU(t *testing.T) {
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
 
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
@@ -594,7 +594,7 @@ func TestLivePolicyRuntimeBucketGraphPoolCaptureAndReplay(t *testing.T) {
 	cond := DefaultEquivalenceCondition()
 	contract := DefaultNumericalContract()
 
-	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", 1, cond, contract)
+	layer1, err := NewImplementationSearchLayer(topo, "sm_90a", "NVIDIA H200", 1, cond, contract)
 	if err != nil {
 		t.Fatalf("NewImplementationSearchLayer: %v", err)
 	}
