@@ -181,26 +181,35 @@ func exMegakernelSource() (string, error) {
 }
 
 // exMegakernelExceptions are the serve megakernel's frame and spills.
-// __launch_bounds__(256, 3) (megakernel_decode_source.go:745) caps it at
+// __launch_bounds__(256, 3) (megakernel_decode_source.go:817) caps it at
 // 65536/(256*3) rounded down to 80 registers, and ptxas uses all 80 on every
 // target. The SASS's STL and LDL are of [R1+imm], live values spilled
 // across the 16 inlined row-count instantiations, except one runtime
-// index: the sincosf of the RoPE store (megakernel_decode_source.go:589),
+// index: the sincosf of the RoPE store (megakernel_decode_source.go:661),
 // whose Payne-Hanek slow path reads its reduction words back at
 // [Rn+0x10..0x18] next to the 2/pi constant 0x3bf921fb54442d19. The same
 // source with __launch_bounds__(256, 1) uses 251, 186 and 188 registers
 // on sm_90a, sm_100a and sm_121a, spills nothing and keeps a 32-byte
 // frame, that table.
+//
+// f50932024 added the barrier record to serve_mega_grid_sync, which is
+// inlined at all 176 grid barriers: the barrier count each CTA stores,
+// and the slot, number and arrivals the timing-out CTA stores. That moved
+// the spills at the 80-register cap: sm_100a from 1216/2028 to 1124/1840
+// bytes stored/loaded, sm_121a from 1096/1800 to 1272/2016, sm_90a
+// unchanged. The same source with only that hunk reverted gives the old
+// numbers on all three targets, compiled with nvcc 13.5.
 func exMegakernelExceptions() map[string]exception {
 	why := "register cap: __launch_bounds__(256, 3) caps it at 80 registers, all used; STL/LDL of [R1+imm] " +
 		"spill live values of the 16 inlined row-count instantiations, and 32 bytes of the frame are sincosf's " +
 		"Payne-Hanek reduction array, read back at a run-time index; with __launch_bounds__(256, 1) it spills nothing " +
-		"and keeps the 32-byte frame; known, not fixed in this lane"
+		"and keeps the 32-byte frame; the sm_100a and sm_121a spill sizes are those after f50932024's barrier record " +
+		"in serve_mega_grid_sync; known, not fixed in this lane"
 	const fn = "ServePersistentDecodeMegakernel"
 	return mergeExceptions(
 		exceptionsOn([]string{sm90a}, exception{frame: 576, stores: 4650, loads: 12692, why: why}, fn),
-		exceptionsOn([]string{sm100a}, exception{frame: 72, stores: 1216, loads: 2028, why: why}, fn),
-		exceptionsOn([]string{sm121a}, exception{frame: 96, stores: 1096, loads: 1800, why: why}, fn),
+		exceptionsOn([]string{sm100a}, exception{frame: 72, stores: 1124, loads: 1840, why: why}, fn),
+		exceptionsOn([]string{sm121a}, exception{frame: 96, stores: 1272, loads: 2016, why: why}, fn),
 	)
 }
 
