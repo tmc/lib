@@ -859,12 +859,20 @@ func runCampaignJob(ctx context.Context, job campaignJob) error {
 		return err
 	}
 	opts.Stdout, opts.Stderr, opts.Log, opts.Timeout = out, stderr, log, job.Timeout
+	opts.scratch = new(captureScratch)
 	result, runErr := runCapture(ctx, opts)
 	budget := captureArtifactBudget{FileBytes: opts.CaptureFileBytes, TotalBytes: opts.CaptureTotalBytes}
 	result.recordLimits(opts.MaxJournalRecords, budget)
+	result.keepScratch = opts.KeepScratch
 	if _, err := writeCapture(job.Capture, result, budget); err != nil {
+		opts.scratch.release(log, "the capture output was not written")
 		return err
 	}
+	keep := ""
+	if opts.KeepScratch {
+		keep = "--keep-scratch"
+	}
+	opts.scratch.release(log, keep)
 	if runErr != nil {
 		return runErr
 	}

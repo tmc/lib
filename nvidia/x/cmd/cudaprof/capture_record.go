@@ -88,6 +88,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	digestBefore := statOutputDigest(digestPath)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	opts.scratch = new(captureScratch)
 	result, runErr := runCaptureWithPlan(ctx, opts, runCapture)
 	stampOutputDigest(&result, digestPath, digestBefore)
 	stampCaptureIKETRequest(&result, iketSpec, iketFromFlag)
@@ -106,9 +107,13 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		}
 	}
 	result.recordLimits(maxJournalRecords, budget)
+	result.keepScratch = opts.KeepScratch
 	if opts.Output != "" {
 		omitted, err := writeCapture(opts.Output, result, budget)
 		if err != nil {
+			// The session directories now hold the only copy of what the
+			// target recorded.
+			opts.scratch.release(stderr, "the capture output was not written")
 			if result.planBudget != nil {
 				result.CapturePlanError = err.Error()
 				result.CaptureSuccess = false
@@ -122,6 +127,14 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 			return published, fmt.Errorf("write capture: %w", err)
 		}
 		result.OmittedFiles = omitted
+	}
+	keep := ""
+	if opts.KeepScratch {
+		keep = "--keep-scratch"
+	}
+	if opts.scratch.release(stderr, keep) {
+		// The status must not name a directory that is gone.
+		result.ScratchDir = ""
 	}
 	status := compactCaptureStatus(result)
 	published = &status
@@ -969,10 +982,16 @@ func writeCapture(path string, result captureResult, budget captureArtifactBudge
 	var metadata []byte
 	for {
 		result.OmittedFiles = sortedOmissions(omitted)
+		status := compactCaptureStatus(result)
+		if !result.keepScratch {
+			// The session directory is removed once this is written; a
+			// published capture must not name it.
+			status.ScratchDir = ""
+		}
 		var err error
 		metadata, err = json.Marshal(struct {
 			Status captureStatus `json:"status"`
-		}{Status: compactCaptureStatus(result)})
+		}{Status: status})
 		if err != nil {
 			return nil, err
 		}
@@ -1267,6 +1286,12 @@ Options:
   --observe-isolation         sample GPU residency under an existing live gpu-lock; never acquire one
   --isolation-receipt FILE      retain a bounded parent observer v1 receipt; unbound stays unchecked
   --require-isolation          require sampled clear after retaining the capture
+  --keep-scratch                keep the session directory the target's processes wrote into,
+                                and name it on stderr. Without it the directory is removed
+                                once the output is written, or kept and named when writing
+                                the output failed. Sessions are created in the directory
+                                CUDAPROF_CAPTURE_SCRATCH names, by default
+                                ~/tmp/cudaprof-capture
   --allow-partial               exit zero for a capture that omitted an attachment over the
                                 budget or holds a journal over --max-records. Without it
                                 the capture is still written, and the command exits 2

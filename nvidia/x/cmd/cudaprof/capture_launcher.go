@@ -406,6 +406,12 @@ type captureOptions struct {
 	RequireIsolation bool
 	NoInject         bool
 	JSON             bool
+	// KeepScratch leaves the session directories in place after the command
+	// has published or failed, and names them on stderr.
+	KeepScratch bool
+	// scratch, when set, is told each session directory this capture
+	// creates, so that the command that owns it can remove them.
+	scratch *captureScratch
 	// LaunchManifest enables the bounded, metadata-only launch manifest in the
 	// capture status. It never enables parameter decoding by itself.
 	LaunchManifest bool
@@ -551,6 +557,9 @@ type captureResult struct {
 	IsolationBinding    isolation.Binding `json:"isolation_binding"`
 	isolationRaw        []byte
 	planBudget          *cudaprof.CaptureBudget
+	// keepScratch says the session directory outlives the command, so a
+	// written capture may name it.
+	keepScratch bool
 
 	CapturePlanManifest json.RawMessage `json:"capture_plan_manifest,omitempty"`
 	CapturePlanError    string          `json:"capture_plan_error,omitempty"`
@@ -1230,6 +1239,8 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			o.NoInject = true
 		case "--json":
 			o.JSON = true
+		case "--keep-scratch":
+			o.KeepScratch = true
 		case "--capture-plan-cooperative":
 			o.CapturePlanCooperative = true
 		case "--capture-plan":
@@ -1382,12 +1393,67 @@ func captureValue(args []string, i int, value string, hasValue bool) (string, in
 	return value, i, nil
 }
 
-func newCaptureSession() (string, string, error) {
+// captureScratchEnv names the directory session directories are created in.
+const captureScratchEnv = "CUDAPROF_CAPTURE_SCRATCH"
+
+// captureScratchRoot returns the directory session directories are created
+// in: the one captureScratchEnv names, or tmp/cudaprof-capture under the home
+// directory.
+func captureScratchRoot() (string, error) {
+	if root := os.Getenv(captureScratchEnv); root != "" {
+		return root, nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", fmt.Errorf("find home directory: %w", err)
+		return "", fmt.Errorf("find home directory: %w", err)
 	}
-	root := filepath.Join(home, "tmp", "cudaprof-capture")
+	return filepath.Join(home, "tmp", "cudaprof-capture"), nil
+}
+
+// A captureScratch records the session directories one command created. A
+// session directory holds what the target's processes wrote while they ran;
+// once the command has written its output from them, or has none to write,
+// nothing reads them again, and a directory left for every capture is tens
+// of thousands of them within weeks. A capture plan runs one session per
+// pass, so there can be several.
+type captureScratch struct {
+	dirs []string
+}
+
+func (s *captureScratch) add(dir string) {
+	if s != nil {
+		s.dirs = append(s.dirs, dir)
+	}
+}
+
+// release removes the session directories. A non-empty keep is the reason
+// they are wanted instead: they are left in place and named on w with it.
+// It reports whether the directories were removed.
+func (s *captureScratch) release(w io.Writer, keep string) bool {
+	if s == nil {
+		return false
+	}
+	dirs := s.dirs
+	s.dirs = nil
+	if keep != "" {
+		for _, dir := range dirs {
+			fmt.Fprintf(w, "cudaprof: kept capture scratch %s: %s\n", dir, keep)
+		}
+		return false
+	}
+	for _, dir := range dirs {
+		if err := os.RemoveAll(dir); err != nil {
+			fmt.Fprintf(w, "cudaprof: remove capture scratch: %v\n", err)
+		}
+	}
+	return true
+}
+
+func newCaptureSession() (string, string, error) {
+	root, err := captureScratchRoot()
+	if err != nil {
+		return "", "", err
+	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", "", fmt.Errorf("create capture scratch: %w", err)
 	}
@@ -1757,6 +1823,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	if err != nil {
 		return captureResult{}, err
 	}
+	o.scratch.add(dir)
 	outcome := captureOutcomeNoCUDA
 	if o.Inject != "" {
 		outcome = captureOutcomeInjection
