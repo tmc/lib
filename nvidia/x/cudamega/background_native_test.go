@@ -130,14 +130,7 @@ func openNativeBackground(t *testing.T, src, entry string) nativeBackground {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target := os.Getenv("CUDA_MEGA_NATIVE_ARCH")
-	if target == "" {
-		major, minor, err := dev.ComputeCapability()
-		if err != nil {
-			t.Fatal(err)
-		}
-		target = fmt.Sprintf("sm_%d%d", major, minor)
-	}
+	target := nativeArch(t, dev)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	cm, err := compilePartitionedKernel(ctx, src, target)
@@ -309,8 +302,6 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 	}
 }
 
-// requireNative skips t unless the native tests are opted into, and
-// fails it if they are but the GPU lock is not held.
 // requireNative skips t unless CUDAMEGA_NATIVE_TEST=1, the package's one
 // opt-in for tests that need a device, and fails it outside the GPU lock.
 func requireNative(t *testing.T) {
@@ -322,4 +313,19 @@ func requireNative(t *testing.T) {
 	if os.Getenv("GPU_LOCK_HELD") == "" {
 		t.Fatal("CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
 	}
+}
+
+// nativeArch returns the target to compile for dev:
+// CUDA_MEGA_NATIVE_ARCH if set, else dev's sm_XY, the target that keys
+// the block times.
+func nativeArch(t *testing.T, dev *cuda.Device) string {
+	t.Helper()
+	if target := os.Getenv("CUDA_MEGA_NATIVE_ARCH"); target != "" {
+		return target
+	}
+	major, minor, err := dev.ComputeCapability()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("sm_%d%d", major, minor)
 }

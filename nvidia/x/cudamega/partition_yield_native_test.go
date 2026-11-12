@@ -77,14 +77,7 @@ func TestNativePartitionedYield(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	target := os.Getenv("CUDA_MEGA_NATIVE_ARCH")
-	if target == "" {
-		major, minor, err := dev.ComputeCapability()
-		if err != nil {
-			t.Fatal(err)
-		}
-		target = fmt.Sprintf("sm_%d%d", major, minor)
-	}
+	target := nativeArch(t, dev)
 
 	split := RoleSplit{TrainSMs: 8, ServeSMs: 2, SimSMs: 1, BackgroundSMs: 1, BlocksPerSM: 1, ThreadsPerCTA: 128}
 	prog, err := DefaultPartitionedProgram(split, steps, 16, 12)

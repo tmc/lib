@@ -272,7 +272,7 @@ func TestCompileProgramSource(t *testing.T) {
 // correct fixtures never spin long enough to reach it -- so without this the
 // bound is installed and unexercised.
 //
-// It carries its own opt-in beyond CUDA_MEGA_NATIVE because it is the one
+// It carries its own opt-in beyond CUDAMEGA_NATIVE_TEST because it is the one
 // launch here whose failure mode is a resident grid on a device that drives a
 // display. Run it last, over ssh, with a second session already open.
 func TestNativeSpinBoundReleasesAGridThatWouldHang(t *testing.T) {
