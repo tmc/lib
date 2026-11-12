@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Header names, as written by WriteHeaders.
@@ -153,7 +154,11 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 	args = append(args, p.Flags...)
 	args = append(args, strings.Fields(os.Getenv("CUDAHOSTEMU_FLAGS"))...)
 	args = append(args, cc)
-	if out, err := exec.CommandContext(ctx, cxx, args...).CombinedOutput(); err != nil {
+	compile := exec.CommandContext(ctx, cxx, args...)
+	// The compiler driver's children (cc1plus, as, ld) hold its output
+	// open after it is killed; stop waiting for them soon after.
+	compile.WaitDelay = time.Second
+	if out, err := compile.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("compile: %v\n%s", err, out)
 	}
 	var out bytes.Buffer
