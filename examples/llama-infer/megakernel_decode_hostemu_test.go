@@ -4,7 +4,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -51,12 +50,11 @@ const serveMegaEmuLaunch = `
 `
 
 type serveMegaEmuRun struct {
-	ctas     int
-	cluster  bool
-	budget   time.Duration
-	abort    uint32 // the abort word before the launch
-	host     string // C++ run on a host thread during the launch
-	deadline time.Duration
+	ctas    int
+	cluster bool
+	budget  time.Duration
+	abort   uint32 // the abort word before the launch
+	host    string // C++ run on a host thread during the launch
 }
 
 type serveMegaEmuResult struct {
@@ -76,8 +74,10 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 	if r.cluster {
 		launch = fmt.Sprintf("run([](dim3 g, dim3 b, size_t s, auto k, auto... a) { eg_emu_launch_cluster(g, b, s, %d, k, a...); });", r.ctas)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), r.deadline)
-	defer cancel()
+	// The compile alone takes minutes on a loaded host. Bound compile and
+	// run by the test's deadline: the waits under test end on their own
+	// budgets, which the result's abort word and elapsed time check.
+	ctx := testDeadlineContext(t)
 	abort := binary.LittleEndian.AppendUint32(make([]byte, 0, 4*(serveMegaAbortCTA0+r.ctas)), r.abort)[:4*(serveMegaAbortCTA0+r.ctas)]
 	out, err := cudahostemu.Run(ctx, t.TempDir(), cudahostemu.Program{
 		Source: "#include <thread>\n" + serveMegakernelSource,
@@ -89,8 +89,11 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 			{Name: "norm_x", CType: "unsigned short", Data: cudahostemu.Poison(64 * 2)},
 		},
 	})
+	if ctx.Err() != nil {
+		t.Fatalf("host emulation timed out before the go test deadline: %v", err)
+	}
 	if err != nil {
-		t.Fatalf("host emulation (limit %v): %v", r.deadline, err)
+		t.Fatalf("host emulation: %v", err)
 	}
 	words := make([]uint32, len(out["abort_word"])/4)
 	for i := range words {
@@ -108,11 +111,22 @@ func runServeMegaEmu(t *testing.T, r serveMegaEmuRun) serveMegaEmuResult {
 // TestServeMegakernelHostEmuStalledPeer runs two CTAs one after another, so
 // CTA 0 waits at its first barrier for a CTA that is not running. It must
 // give up after its budget with AbortDeadline, and CTA 1, finding the word
-// set, must stop without arriving.
+// set, must stop without arriving. A host thread bounds the run itself,
+// not its compile: if no abort is stored within a minute of the launch,
+// the wait ignored its budget, and the program exits naming that.
 func TestServeMegakernelHostEmuStalledPeer(t *testing.T) {
 	t.Parallel()
 	const budget = 50 * time.Millisecond
-	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: budget, deadline: time.Minute})
+	host := `
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+        while (std::atomic_ref<unsigned>(*abort_word).load() == 0u) {
+            if (std::chrono::steady_clock::now() > limit) {
+                std::fprintf(stderr, "stalled peer: no abort within 1m of the launch\n");
+                std::_Exit(3);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }`
+	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: budget, host: host})
 	if got.abort != stepdesc.AbortDeadline {
 		t.Fatalf("abort word %d, want AbortDeadline (%d)", got.abort, stepdesc.AbortDeadline)
 	}
@@ -132,7 +146,7 @@ func TestServeMegakernelHostEmuStalledPeer(t *testing.T) {
 // TestServeMegakernelHostEmuAbortMidRun stores AbortHostRequest while CTA 0
 // waits at its first barrier for a peer that is not running. The budget is
 // an hour, so a barrier that ignored the abort word would hold the run past
-// the test's limit instead of exiting with the host's cause.
+// the test's deadline instead of exiting with the host's cause.
 func TestServeMegakernelHostEmuAbortMidRun(t *testing.T) {
 	t.Parallel()
 	host := `
@@ -140,7 +154,7 @@ func TestServeMegakernelHostEmuAbortMidRun(t *testing.T) {
         while ((r.load() & 0xffffffffull) == 0) std::this_thread::yield();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         std::atomic_ref<unsigned>(*abort_word).store(1u);`
-	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: time.Hour, host: host, deadline: time.Minute})
+	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, budget: time.Hour, host: host})
 	if got.abort != stepdesc.AbortHostRequest {
 		t.Fatalf("abort word %d, want AbortHostRequest (%d)", got.abort, stepdesc.AbortHostRequest)
 	}
@@ -153,7 +167,7 @@ func TestServeMegakernelHostEmuAbortMidRun(t *testing.T) {
 // launch: no CTA may do any work or arrive at a barrier.
 func TestServeMegakernelHostEmuAbortBeforeLaunch(t *testing.T) {
 	t.Parallel()
-	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, cluster: true, budget: time.Hour, abort: 42, deadline: 2 * time.Minute})
+	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, cluster: true, budget: time.Hour, abort: 42})
 	if got.abort != 42 || got.ready != 0 {
 		t.Fatalf("abort word %d, ready %#x; want 42 and 0", got.abort, got.ready)
 	}
@@ -164,7 +178,7 @@ func TestServeMegakernelHostEmuAbortBeforeLaunch(t *testing.T) {
 // bounded wait does not fire on a run whose peers arrive.
 func TestServeMegakernelHostEmuHealthy(t *testing.T) {
 	t.Parallel()
-	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, cluster: true, budget: 30 * time.Second, deadline: 2 * time.Minute})
+	got := runServeMegaEmu(t, serveMegaEmuRun{ctas: 2, cluster: true, budget: 30 * time.Second})
 	if got.abort != 0 {
 		t.Fatalf("abort word %d, want 0", got.abort)
 	}
