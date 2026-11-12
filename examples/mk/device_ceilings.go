@@ -14,6 +14,7 @@ import (
 type deviceCeilings struct {
 	MemBandwidthGBs float64
 	NVLinkGBs       float64
+	NVLinkGen       int // 0 without NVLink, or unknown
 	PeakBF16TFLOPS  float64
 	PeakFP8TFLOPS   float64
 	Source          string // "cudaroofline NVIDIA L4" or "cudadevicetable B300 GB300"
@@ -37,7 +38,8 @@ func archCapability(arch string) (major, minor int, err error) {
 // product when it has one and the product is named or is arch's only one;
 // otherwise the bandwidth and NVLink are cudadevicetable's datasheet
 // figures and the peaks are unknown. GB10 has no NVLink, so its NVLinkGBs
-// is zero.
+// and NVLinkGen are zero; NVLinkGen is also zero where the table does not
+// state the generation.
 func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 	major, minor, err := archCapability(arch)
 	if err != nil {
@@ -49,6 +51,14 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 	}
 	d := deviceCeilings{NVLinkGBs: float64(p.NVLinkGBps.Value)}
 	products := cudadevicetable.TargetProfiles(p.Target)
+	// Unnamed, the generation is the one arch's products share, if any.
+	gen := p.NVLinkGen
+	if device == "" {
+		if tp, err := cudadevicetable.LookupProfile(p.Target); err == nil {
+			gen = tp.NVLinkGen
+		}
+	}
+	d.NVLinkGen = int(gen.Value)
 	if device != "" || len(products) == 1 {
 		if c, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident); err == nil {
 			m := cudaroofline.NewModelWithCeiling(c)

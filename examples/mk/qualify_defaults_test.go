@@ -121,8 +121,8 @@ func TestSearchAndTraceNeedATarget(t *testing.T) {
 }
 
 // TestSnapshotNVLinkFromTable checks that an NV18 topology takes the NVLink
-// bandwidth from the device table (900 GB/s for an H200), not 1800 GB/s
-// for any NV18 part.
+// bandwidth and generation from the device table (900 GB/s and NVLink 4
+// for an H200), not 1800 GB/s and NVLink 5 for any NV18 part.
 func TestSnapshotNVLinkFromTable(t *testing.T) {
 	snap, err := ParseHardwareSnapshot(RawHardwareInputs{
 		NvidiaSmiQ: "Attached GPUs : 8\n    Product Name : NVIDIA H200\n",
@@ -131,7 +131,19 @@ func TestSnapshotNVLinkFromTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.NVLinkBandwidthGBs != 900 {
-		t.Errorf("NVLink bandwidth %v, want 900", snap.NVLinkBandwidthGBs)
+	if snap.NVLinkBandwidthGBs != 900 || snap.NVLinkGen != 4 {
+		t.Errorf("NVLink bandwidth %v, generation %d; want 900 and 4", snap.NVLinkBandwidthGBs, snap.NVLinkGen)
+	}
+	// The table does not state an H100 PCIe bridge's generation, so it is
+	// unknown, whatever the topology shows.
+	snap, err = ParseHardwareSnapshot(RawHardwareInputs{
+		NvidiaSmiQ: "Attached GPUs : 2\n    Product Name : NVIDIA H100 PCIe\n",
+		TopoM:      "GPU0\tX\tNV12",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.NVLinkGen != 0 {
+		t.Errorf("H100 PCIe NVLink generation %d, want 0 (unknown)", snap.NVLinkGen)
 	}
 }

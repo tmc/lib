@@ -122,16 +122,7 @@ func ParseHardwareSnapshot(inputs RawHardwareInputs) (*HardwareSnapshot, error) 
 		if len(matches) > 0 {
 			snap.NVLinkActiveLinks = len(matches)
 			snap.NVLinkBandwidthGBs = totalBW
-			snap.NVLinkGen = inferNVLinkGen(len(matches), totalBW)
 		}
-	}
-
-	// The link count says the generation, not the bandwidth, which comes
-	// from the measured links or the device table.
-	if strings.Contains(inputs.TopoM, "NV18") && snap.NVLinkGen == 0 {
-		snap.NVLinkGen = 5
-	} else if strings.Contains(inputs.TopoM, "NV12") && snap.NVLinkGen == 0 {
-		snap.NVLinkGen = 4
 	}
 
 	if m := reCudaRelease.FindStringSubmatch(inputs.NvccVersion); len(m) == 2 {
@@ -185,22 +176,9 @@ func inferArchFromName(gpuName, raw string) string {
 	}
 }
 
-func inferNVLinkGen(links int, totalBW float64) int {
-	perLink := totalBW / float64(links)
-	switch {
-	case perLink >= 90.0 || totalBW >= 1400.0:
-		return 5
-	case perLink >= 45.0 || totalBW >= 750.0:
-		return 4
-	case totalBW > 0:
-		return 3
-	default:
-		return 0
-	}
-}
-
-// applyArchDefaults fills the bandwidth, NVLink bandwidth and peaks the
-// snapshot lacks from the device tables, for its GPU name and arch (see
+// applyArchDefaults fills the bandwidth, NVLink bandwidth and generation,
+// and peaks the snapshot lacks from the device tables, for its GPU name
+// and arch (see
 // lookupDeviceCeilings). A GPU the tables cannot resolve gets nothing, and
 // CeilingUnknown says why; a peak they do not hold stays zero, and so does
 // a part's NVLink bandwidth when it has none. CalibrateRoofline refuses a
@@ -216,6 +194,9 @@ func applyArchDefaults(snap *HardwareSnapshot) {
 	}
 	if snap.NVLinkBandwidthGBs == 0 {
 		snap.NVLinkBandwidthGBs = d.NVLinkGBs
+	}
+	if snap.NVLinkGen == 0 {
+		snap.NVLinkGen = d.NVLinkGen
 	}
 	if snap.PeakBF16TFLOPS == 0 {
 		snap.PeakBF16TFLOPS = d.PeakBF16TFLOPS
@@ -250,10 +231,6 @@ func SyntheticHardwareSnapshot(arch, device string, hbmGiB, nvlinkGBs float64, g
 		LiveMeasured:       false,
 	}
 	applyArchDefaults(snap)
-	if nvlinkGBs > 0 {
-		snap.NVLinkActiveLinks = 18
-		snap.NVLinkGen = inferNVLinkGen(18, nvlinkGBs)
-	}
 	if imexReady {
 		snap.IMEXChannelCount = 4
 	}
