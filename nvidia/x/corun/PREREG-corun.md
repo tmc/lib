@@ -312,3 +312,59 @@ Instrument checks:
   step. Slow together steps read 4190 sectors per µs (134 GB/s). That
   is about the alone rate times the time ratio, so a slow step moves the
   same bytes more slowly: a stall, not added traffic.
+
+## Hang counts and tail replication, 2026-11-11 afternoon
+
+All runs on GB10, decode on its 24-SM green partition. Every run held
+gpu-lock for its whole duration, and its sampler (every 5 s) listed
+only its own corun.test among nvidia-smi compute processes.
+
+| set | tip | test | runs | barrier timeouts | hangs (exit 3) | kills |
+|---|---|---|---|---|---|---|
+| r7 | 816f339a0 | TestNativeDecodeAlone, 4000 steps | 24 | 0 | 0 | 0 |
+| r8 | 816f339a0 + c234dabe4 (bounded barrier) | same | 24 | 0 | 0 | 0 |
+| r9 | 2ef57517a | TestNativeCorunTail, amendment 6 arms | 1 | 0 | 0 | 0 |
+| r10 | 2ef57517a | same | 1 | 0 | 0 | 0 |
+| r11 | 816f339a0 + 321c599f1 (bounded barrier) | TestNativeCorun, partitioned, probe on | 46 | 0 | 0 | 0 |
+
+r7 and r8 ran interleaved from 14:17 to 15:07. Alone p50 was 12.7 to
+13.2 ms in 45 of 48 runs (16.3 ms at most) and p99 17.6 to 18.5 ms. With
+0 hangs in 48 decode-alone runs and 0 in 46 co-run runs, the earlier
+rate of one hang in 8 runs is not reproduced. At that rate, 94 runs with
+no hang would happen with probability below 1e-5. Whatever hung run 5 of
+amendment 3 is no longer present at these tips, or it depended on state
+these runs did not reproduce. No run produced a barrier timeout, so the
+named-error path is not exercised by these runs. cudalayer's
+TestNativeBarrierTimeout and TestLlamaDecodeMegakernelHostEmuAbort
+exercise it.
+
+r11's batch script counted a stall whenever "barrier" appeared in a log.
+The gpu-lock queue lines of runs 1 and 46 named a peer label
+coop-launch-barrier-cost, so the script counted 2 stalls and stopped at
+46 runs instead of 48. Both runs passed. Partitioned attainment over the
+46 runs was 0.984 to 0.993 for both arms. The SM clock read 2411 MHz in
+813 of 829 samples. Each of the other 16 (208 to 2340 MHz) was its
+run's first sample, taken before the decode started. Host load1 peaked at 8.45, in
+run 31, which passed.
+
+r9 and r10 repeat amendment 6's tail run (p99 change, A/A floor in
+parentheses):
+
+| arm | r9 | r10 |
+|---|---|---|
+| compute | +15.1% (4.4%) | +8.1% (3.9%) |
+| compute+pm | +18.5% (7.4%) | +16.3% (5.5%) |
+| long+pm | +26.2% (5.5%) | +16.9% (3.0%) |
+| sleep+pm | +3.1% (4.1%) | +5.2% (4.4%) |
+| compute | +5.9% (5.7%) | +22.3% (5.7%) |
+
+Over the three tail runs (12:09, r9, r10), sleep's p99 change is 1.6%,
+3.1% and 5.2%, within or near its floor each time. The six compute
+arms range from 2.6% to 22.3%. The SM clock of slow together steps was
+2.411 to 2.412 GHz in every PM arm, as in the first tail run, so M5
+stays refuted. lts__d_sectors_fill_device.sum read 0 in every arm
+again. Slow together steps again read fewer L2 sectors per sample
+(3739 to 4422 against 6024 to 6308), a stall rather than added
+traffic. M6 leans toward the tile's tensor work, not its residency,
+since sleep is resident and stays small, but three runs per arm do not
+decide it.
