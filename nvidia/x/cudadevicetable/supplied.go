@@ -222,12 +222,16 @@ func (f Facts) overlay(p *Profile) {
 		}
 	}
 	if s := f.StreamRead; s != nil && s.Residency == "device" {
+		where := ""
+		if f.Conditions.Host != "" {
+			where = " on " + f.Conditions.Host
+		}
 		p.MemoryGBps = Value{
 			Value:      int64(math.Round(s.GBps)),
 			Source:     Probed,
 			Instrument: streamInstrument,
-			Note: fmt.Sprintf("%.1f GB/s, the best full-device median of a %d MiB streaming read, measured %s on %s; rounded",
-				s.GBps, s.BufferBytes>>20, f.Conditions.Date.Format("2006-01-02"), f.Conditions.Host),
+			Note: fmt.Sprintf("%.1f GB/s, the best full-device median of a %d MiB streaming read, measured %s%s; rounded",
+				s.GBps, s.BufferBytes>>20, f.Conditions.Date.Format("2006-01-02"), where),
 		}
 	}
 }

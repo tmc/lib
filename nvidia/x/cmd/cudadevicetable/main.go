@@ -27,8 +27,9 @@
 // with nothing else using the GPU: on a shared host, under that host's GPU
 // lock. A run takes a few seconds once it has the device, allocates -bytes
 // of device memory (4 GiB) and writes one -map-bytes file (1 GiB) under
-// -map-dir, which it removes before it exits, whatever happened. Use
-// -host to label the machine if its host name should not be recorded.
+// -map-dir, which it removes before it exits, whatever happened. The
+// record carries no host name: -host sets a label for the machine, and
+// without it the record has none.
 //
 // The record holds:
 //
@@ -132,7 +133,7 @@ var owned = func() map[string]bool {
 func main() {
 	ordinal := flag.Int("device", 0, "CUDA device ordinal to probe")
 	update := flag.String("update", "", "devices.json to update in place; empty prints to stdout")
-	host := flag.String("host", "", "host name to record in the probe (default: the system hostname)")
+	host := flag.String("host", "", "label for the machine: with -ptxas, recorded in the probe (default the system host name); with -measure, recorded in the record (default none)")
 	ptxas := flag.String("ptxas", "", "probe instruction-set features with this ptxas instead of reading a device")
 	targets := flag.String("targets", "sm_75,sm_80,sm_86,sm_87,sm_89,sm_90,sm_90a,sm_100,sm_100a,sm_103a,sm_107,sm_107a,sm_110a,sm_120,sm_120a,sm_121,sm_121a", "comma-separated PTX targets for -ptxas")
 	measureMode := flag.Bool("measure", false, "measure the device and write a cudadevicetable.Facts record instead of a table record")

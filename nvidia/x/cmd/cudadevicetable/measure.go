@@ -82,8 +82,8 @@ func measure(m meter, opt measureOptions) (cudadevicetable.Facts, error) {
 	if opt.Runs <= 0 {
 		return zero, fmt.Errorf("measure: %d runs", opt.Runs)
 	}
-	if opt.Host == "" || opt.Commit == "" {
-		return zero, errors.New("measure: a record needs a host label and the commit of the measuring code")
+	if opt.Commit == "" {
+		return zero, errors.New("measure: a record needs the commit of the measuring code")
 	}
 	name, major, minor, err := m.Identity()
 	if err != nil {
@@ -321,9 +321,6 @@ func runMeasure(ordinal int, out string, opt measureOptions) error {
 	}
 	if opt.Commit == "" {
 		return errors.New("no -commit and no VCS stamp in the binary: a record must name the revision of the code that measured it")
-	}
-	if opt.Host == "" {
-		opt.Host, _ = os.Hostname()
 	}
 	opt.Date, opt.Log = time.Now(), os.Stderr
 	m, err := openMeter(ordinal)

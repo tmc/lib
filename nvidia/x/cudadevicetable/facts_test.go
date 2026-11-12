@@ -142,7 +142,7 @@ func TestDecodeFactsRejects(t *testing.T) {
 		{"no device name", func(m map[string]any) { sub(m, "device")["name"] = " " }, "no device name"},
 		{"architecture of another capability", func(m map[string]any) { sub(m, "device")["architecture"] = "sm_120" }, "is not compute capability 12.1"},
 		{"a malformed capability", func(m map[string]any) { sub(m, "device")["compute_capability"] = "12" }, "compute capability"},
-		{"no host", func(m map[string]any) { delete(sub(m, "conditions"), "host") }, "no host"},
+		{"no tool", func(m map[string]any) { delete(sub(m, "conditions"), "tool") }, "no tool"},
 		{"no date", func(m map[string]any) { sub(m, "conditions")["date"] = "0001-01-01T00:00:00Z" }, "no date"},
 		{"a timing with no commit", func(m map[string]any) { delete(sub(m, "conditions"), "commit") }, "needs the commit"},
 		{"a timing with no driver version", func(m map[string]any) { delete(sub(m, "conditions"), "cuda_driver") }, "needs the commit"},
@@ -688,5 +688,26 @@ func TestProfileValidateUnknown(t *testing.T) {
 		if err := withProbe(q).Validate(); err != nil {
 			t.Errorf("built-in product %s: %v", q.Product, err)
 		}
+	}
+}
+
+// TestFactsHostLabelOptional checks that a record need not name its
+// machine.
+func TestFactsHostLabelOptional(t *testing.T) {
+	fs, err := ReadFacts("testdata/facts-gb10.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := fs[0]
+	f.Conditions.Host = ""
+	if err := f.Validate(); err != nil {
+		t.Errorf("a record with no host label: %v", err)
+	}
+	p, err := f.Profile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := p.MemoryGBps.Note; !strings.HasSuffix(n, "measured 2026-11-12; rounded") {
+		t.Errorf("bandwidth note = %q, want no host named", n)
 	}
 }

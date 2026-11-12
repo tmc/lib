@@ -127,3 +127,14 @@ func TestFactsDoNotMakeACeiling(t *testing.T) {
 		t.Errorf("ceiling = %v GB/s (%s)", c.PeakMemoryGBps, c.MemoryProvenance)
 	}
 }
+
+// TestFactsBandwidthRecordsNeedAHostLabel checks that a record with no host
+// label, which is how -measure writes one by default, is refused rather
+// than filed under an empty host.
+func TestFactsBandwidthRecordsNeedAHostLabel(t *testing.T) {
+	f := gb10Facts(t)
+	f.Conditions.Host = ""
+	if _, err := FactsBandwidthRecords(f); err == nil || !strings.Contains(err.Error(), "no host label") {
+		t.Fatalf("FactsBandwidthRecords with no host label: err = %v", err)
+	}
+}

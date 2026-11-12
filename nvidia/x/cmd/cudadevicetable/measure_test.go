@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -293,5 +294,29 @@ func TestParseKernelDriver(t *testing.T) {
 		if got := parseKernelDriver(tt.text); got != tt.want {
 			t.Errorf("parseKernelDriver(%q) = %q, want %q", tt.text, got, tt.want)
 		}
+	}
+}
+
+// TestMeasureRecordsNoHostName checks that a record carries only the label
+// its caller gives, never the machine's host name.
+func TestMeasureRecordsNoHostName(t *testing.T) {
+	opt := testOptions(t)
+	opt.Host = ""
+	f, err := measure(newFake(), opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Conditions.Host != "" {
+		t.Errorf("record host = %q, want none", f.Conditions.Host)
+	}
+	if err := f.Validate(); err != nil {
+		t.Errorf("a record with no host label: %v", err)
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, err := os.Hostname(); err == nil && name != "" && strings.Contains(string(b), name) {
+		t.Errorf("record names the host %q", name)
 	}
 }

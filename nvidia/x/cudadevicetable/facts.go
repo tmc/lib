@@ -57,7 +57,10 @@ type Identity struct {
 // Conditions records what a measurement was taken with and under, so a
 // reader can tell whether it still applies.
 type Conditions struct {
-	Host string    `json:"host"` // a label for the machine; it need not be a host name
+	// Host is a label the measurer chose for the machine, or empty. It is
+	// never filled in from the host name: a record is committed and
+	// shared, and the name of the machine it came from is not its to say.
+	Host string    `json:"host,omitempty"`
 	Date time.Time `json:"date"`
 	Tool string    `json:"tool"` // the command that measured, such as "cmd/cudadevicetable -measure"
 
@@ -213,10 +216,8 @@ func (f Facts) Validate() error {
 		return fail("architecture %q is not compute capability %s (%s)", f.Device.Architecture, f.Device.ComputeCapability, want)
 	}
 	c := f.Conditions
-	for _, s := range []struct{ name, v string }{{"host", c.Host}, {"tool", c.Tool}} {
-		if strings.TrimSpace(s.v) == "" {
-			return fail("no %s", s.name)
-		}
+	if strings.TrimSpace(c.Tool) == "" {
+		return fail("no tool")
 	}
 	if c.Date.IsZero() {
 		return fail("no date")

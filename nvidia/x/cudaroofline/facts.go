@@ -21,6 +21,9 @@ func FactsBandwidthRecords(f cudadevicetable.Facts) ([]BandwidthRecord, error) {
 	if err := f.Validate(); err != nil {
 		return nil, fmt.Errorf("cudaroofline: %w", err)
 	}
+	if f.Conditions.Host == "" {
+		return nil, fmt.Errorf("cudaroofline: record of %s has no host label, and bandwidth records are kept per host", f.Device.Name)
+	}
 	base := BandwidthRecord{
 		Version:      BandwidthRecordVersion,
 		Host:         f.Conditions.Host,
