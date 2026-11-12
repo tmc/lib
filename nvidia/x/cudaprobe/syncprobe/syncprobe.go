@@ -134,10 +134,14 @@ func Fprint(w io.Writer, rows []Row) error {
 // 4096, which costs the same per repetition; under a load it is the same
 // op on an idle SM; otherwise it is the empty loop. A P5 arm is "proto/slot/k/load" and its control
 // is the fenced protocol A with the same buffer and load; the control of
-// a "proto.reset" arm is "A.reset". Other arms have no control.
+// a "proto.reset" arm is "A.reset". A neighbour arm is
+// "nb/work/poll/where/n" and its control is the same work with no
+// pollers. Other arms have no control.
 func Control(arm string) string {
 	f := strings.Split(arm, "/")
 	switch {
+	case len(f) == 5 && f[0] == "nb":
+		return "nb/" + f[1] + "/none/none/0"
 	case len(f) == 3 && f[2] == "8192":
 		return f[0] + "/" + f[1] + "/4096"
 	case len(f) == 3 && f[1] != "idle":

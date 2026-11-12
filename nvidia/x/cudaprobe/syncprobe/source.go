@@ -143,62 +143,120 @@ static __device__ void stream(Stream* s, unsigned char* dst, const unsigned char
     }
 }
 
-// stream_start waits, for at most maxspin polls, until the stream has
-// completed two rounds. It reports whether it gave up.
-static __device__ __forceinline__ u32 stream_start(Stream* s, u32 maxspin) {
-    u32 spin = 0;
-    while (s->rounds < 2 && !s->timeout && spin < maxspin) spin++;
-    return s->rounds < 2;
+enum { STREAMS = 8 };  // most warps of a block that stream
+
+// streams_init readies the block's streams. One thread calls it, before a
+// barrier.
+static __device__ void streams_init(Stream* s) {
+    for (u32 w = 0; w < STREAMS; w++) {
+        s[w].rounds = 0;
+        s[w].stop = 0;
+        s[w].timeout = 0;
+        asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(smem(&s[w].mbar)) : "memory");
+    }
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+}
+
+// streams_run runs a stream in lane 0 of each of warps 1 to n: each has
+// its own part of shared memory and of the source.
+static __device__ void streams_run(Stream* s, u32 n, unsigned char* dyn, const unsigned char* src,
+                                   u64 srcbytes, u32 chunk, u32 inflight, u32 maxspin) {
+    const u32 w = threadIdx.x / 32;
+    if (threadIdx.x % 32 != 0 || w < 1 || w > n) return;
+    const u64 part = (srcbytes / n) & ~(u64)4095;
+    stream(s + w - 1, dyn + (w - 1) * chunk * inflight, src + (w - 1) * part, part, chunk, inflight,
+           1u << 24, maxspin);
+}
+
+// streams_rounds returns the rounds the n streams have completed.
+static __device__ u32 streams_rounds(Stream* s, u32 n) {
+    u32 sum = 0;
+    for (u32 w = 0; w < n; w++) sum += s[w].rounds;
+    return sum;
+}
+
+static __device__ u32 streams_timeout(Stream* s, u32 n) {
+    u32 any = 0;
+    for (u32 w = 0; w < n; w++) any |= s[w].timeout;
+    return any;
+}
+
+static __device__ void streams_stop(Stream* s) {
+    for (u32 w = 0; w < STREAMS; w++) s[w].stop = 1;
+}
+
+// streams_start waits, for at most maxspin polls, until each of the n
+// streams has completed two rounds. It reports whether it gave up.
+static __device__ u32 streams_start(Stream* s, u32 n, u32 maxspin) {
+    u32 slow = n;
+    for (u32 spin = 0; slow && !streams_timeout(s, n) && spin < maxspin; spin++) {
+        slow = 0;
+        for (u32 w = 0; w < n; w++) slow += s[w].rounds < 2;
+    }
+    return slow != 0;
+}
+
+static __device__ __forceinline__ u32 ld_acquire(const u32* p) {
+    u32 v;
+    asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
+
+static __device__ __forceinline__ u32 ld_relaxed(const u32* p) {
+    u32 v;
+    asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+    return v;
+}
+
+static __device__ __forceinline__ void st_word(u32* p, u32 v) {
+    asm volatile("st.relaxed.gpu.global.u32 [%0], %1;" :: "l"(p), "r"(v) : "memory");
 }
 `
 
 // p4 is the P4 kernel: thread 0 times reps repetitions of BODY while
-// warp 1 is idle or streams bulk loads into the same SM.
+// warps 1 to streams of its block stream bulk loads into the same SM.
+// The block has ten warps.
 //
 // out: 0 device ns, 1 acc, 2 failed waits, 3 stream rounds in the timed
 // window, 4 stream did not start, 5 stream timed out, 6 SM id.
 const p4 = `
 extern "C" __global__ void p4(u64* out, u32* flag, const unsigned char* src, u64 srcbytes,
-                              u32 reps, u32 load, u32 chunk, u32 inflight, u32 maxspin) {
-    __shared__ Stream s;
+                              u32 reps, u32 streams, u32 chunk, u32 inflight, u32 maxspin) {
+    __shared__ Stream s[STREAMS];
     __shared__ u64 bar[2];
     extern __shared__ __align__(16) unsigned char dyn[];
     const u32 mb0 = smem(&bar[0]), mb1 = smem(&bar[1]);
     if (threadIdx.x == 0) {
-        s.rounds = 0;
-        s.stop = 0;
-        s.timeout = 0;
-        asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(smem(&s.mbar)) : "memory");
         asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(mb0) : "memory");
         asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(mb1) : "memory");
-        asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+        streams_init(s);
     }
     __syncthreads();
-    if (threadIdx.x == 32 && load) stream(&s, dyn, src, srcbytes, chunk, inflight, 1u << 24, maxspin);
-    if (threadIdx.x == 64 && PEER) {
+    streams_run(s, streams, dyn, src, srcbytes, chunk, inflight, maxspin);
+    if (threadIdx.x == 288 && PEER) {
         for (u32 i = 0; i < reps; i++) {
             if (!mbar_wait(mb0, i & 1, maxspin)) break;
             asm volatile("mbarrier.arrive.shared::cta.b64 _, [%0];" :: "r"(mb1) : "memory");
         }
     }
     if (threadIdx.x != 0) return;
-    u32 late = load ? stream_start(&s, maxspin) : 0;
+    u32 late = streams_start(s, streams, maxspin);
     u32 acc = 0, fail = 0;
     SETUP
-    u32 r0 = s.rounds;
+    u32 r0 = streams_rounds(s, streams);
     u64 t0 = now();
     for (u32 i = 0; i < reps; i++) {
         BODY
     }
     u64 t1 = now();
-    u32 r1 = s.rounds;
-    s.stop = 1;
+    u32 r1 = streams_rounds(s, streams);
+    streams_stop(s);
     out[0] = t1 - t0;
     out[1] = acc;
     out[2] = fail;
     out[3] = r1 - r0;
     out[4] = late;
-    out[5] = s.timeout;
+    out[5] = streams_timeout(s, streams);
     out[6] = smid();
 }
 `
@@ -246,35 +304,27 @@ const (
 	ProtoRelaxed  = 6 // A; the consumer polls with ld.relaxed.gpu, then fence.acquire.gpu
 )
 
-// p5 is the P5 kernel. Block 0 produces and block 1 consumes; each uses
-// its warp 0, one slot in 32 per lane. Warp 1 of the producer's block is
-// idle or streams bulk loads.
+// p5 is the P5 kernel. One block produces and one consumes; each uses its
+// warp 0, one slot in 32 per lane. Warps 1 to streams of the producer's
+// block stream bulk loads. With psm ANYSM, block 0 produces and block 1
+// consumes; otherwise the first block to find itself on SM psm produces,
+// the first on SM csm consumes, and the grid has a block or more per SM.
 //
 // ctl words are 64 bytes apart: 0 is the consumer's "ready for round r",
-// 1 the producer's flag. Round r of n is r = 1..n.
+// 1 the producer's flag, 2 and 3 the claims of the two roles. Round r of
+// n is r = 1..n.
 //
 // out: 0 producer SM id, 1 consumer SM id, 2 stream rounds, 3 mismatched
 // slots, 4 timed-out waits, 5 stream did not start, 6 stream timed out,
 // 7 sum of the producer's clock reads, which keeps them alive, 8 mismatched
 // slots that held the round before's value, 9 mask of lanes that saw a
-// mismatch.
+// mismatch, 10 device ns the producer spent on all rounds.
 const p5 = `
 typedef CTYPE slot_t;
+static const u32 ANYSM = 0xffffffffu;
 
 static __device__ __forceinline__ u32 hash(u32 n) { return n * 2654435761u; }
 static __device__ __forceinline__ slot_t enc(u32 n) { return (slot_t)ENCODE; }
-
-static __device__ __forceinline__ u32 ld_acquire(const u32* p) {
-    u32 v;
-    asm volatile("ld.acquire.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
-    return v;
-}
-
-static __device__ __forceinline__ u32 ld_relaxed(const u32* p) {
-    u32 v;
-    asm volatile("ld.relaxed.gpu.global.u32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
-    return v;
-}
 
 static __device__ __forceinline__ u32 ld_poll(const slot_t* p) {
     u32 v;
@@ -292,35 +342,42 @@ static __device__ __forceinline__ void st_plain(slot_t* p, u32 v) {
     asm volatile("st.weak.global.PTXT [%0], %1;" :: "l"(p), "r"(v) : "memory");
 }
 
-static __device__ __forceinline__ void st_word(u32* p, u32 v) {
-    asm volatile("st.relaxed.gpu.global.u32 [%0], %1;" :: "l"(p), "r"(v) : "memory");
-}
-
 extern "C" __global__ void p5(u64* out, slot_t* buf, u32* ctl, u64* t0s, u64* t1s, u64* resets,
                               const unsigned char* src, u64 srcbytes,
                               u32 k, u32 rounds, u32 proto, u32 nobarrier, u32 delay, u32 resetfence,
-                              u32 load, u32 chunk, u32 inflight, u32 maxspin) {
-    __shared__ Stream s;
+                              u32 streams, u32 chunk, u32 inflight, u32 maxspin, u32 psm, u32 csm) {
+    __shared__ Stream s[STREAMS];
+    __shared__ u32 role;  // 0 produces, 1 consumes, 2 leaves
     extern __shared__ __align__(16) unsigned char dyn[];
     u32* ready = ctl;
     u32* flag = ctl + 16;
     const u32 lane = threadIdx.x;
     if (lane == 0) {
-        s.rounds = 0;
-        s.stop = 0;
-        s.timeout = 0;
-        asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" :: "r"(smem(&s.mbar)) : "memory");
-        asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+        role = 2;
+        if (psm == ANYSM) {
+            if (blockIdx.x < 2) role = blockIdx.x;
+        } else if (smid() == psm) {
+            if (atomicCAS(ctl + 32, 0u, 1u) == 0u) role = 0;
+        } else if (smid() == csm) {
+            if (atomicCAS(ctl + 48, 0u, 1u) == 0u) role = 1;
+        }
+        streams_init(s);
     }
     __syncthreads();
-    if (blockIdx.x == 0 && lane == 32 && load)
-        stream(&s, dyn, src, srcbytes, chunk, inflight, 1u << 24, maxspin);
+    if (role == 2) return;
+    if (role == 0) streams_run(s, streams, dyn, src, srcbytes, chunk, inflight, maxspin);
     if (lane >= 32) return;
 
-    if (blockIdx.x == 0) {
+    if (role == 0) {
         // Producer.
         u32 late = 0, dead = 0, sink = 0;
-        if (lane == 0 && load) late = stream_start(&s, maxspin);
+        u64 begin = 0;
+        u32 r0 = 0;
+        if (lane == 0) {
+            late = streams_start(s, streams, maxspin);
+            r0 = streams_rounds(s, streams);
+            begin = now();
+        }
         for (u32 r = 1; r <= rounds; r++) {
             u64 t0 = 0;
             if (lane == 0) {
@@ -346,12 +403,13 @@ extern "C" __global__ void p5(u64* out, slot_t* buf, u32* ctl, u64* t0s, u64* t1
             if (lane == 0) t0s[r - 1] = t0;
         }
         if (lane == 0) {
-            out[2] = s.rounds;
-            s.stop = 1;
+            out[10] = now() - begin;
+            out[2] = streams_rounds(s, streams) - r0;
+            streams_stop(s);
             out[0] = smid();
             out[7] = sink;
             out[5] = late;
-            out[6] = s.timeout;
+            out[6] = streams_timeout(s, streams);
             if (dead) atomicAdd(out + 4, 1ull);
         }
         return;

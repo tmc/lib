@@ -2,8 +2,10 @@ package syncprobe_test
 
 import (
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,6 +94,8 @@ func TestControl(t *testing.T) {
 		{"B/bf16/32/bulk", "A/bf16/32/bulk"},
 		{"A+d256/bf16/32/idle", "A/bf16/32/idle"},
 		{"B.reset/bf16/32/idle", "A.reset/bf16/32/idle"},
+		{"nb/bulk/acquire/same/4", "nb/bulk/none/none/0"},
+		{"B/bf16/32/sm0-47", "A/bf16/32/sm0-47"},
 		{"timer", ""},
 	}
 	for _, tt := range tests {
@@ -132,6 +136,9 @@ func TestSourcesBounded(t *testing.T) {
 		if !strings.Contains(src, op.Body) || strings.Contains(src, "BODY") || strings.Contains(src, "PEER") {
 			t.Errorf("%s: body not substituted", op.Name)
 		}
+	}
+	if err := stepwait.CheckWaits(syncprobe.NeighbourSource()); err != nil {
+		t.Errorf("neighbour: %v", err)
 	}
 	for _, slot := range syncprobe.Slots {
 		src := syncprobe.P5Source(slot)
@@ -180,10 +187,7 @@ func TestAnalyze(t *testing.T) {
 			by[s.Probe] = append(by[s.Probe], s)
 		}
 	}
-	for _, probe := range []string{"P4", "P5"} {
-		if len(by[probe]) == 0 {
-			continue
-		}
+	for _, probe := range slices.Sorted(maps.Keys(by)) {
 		var b strings.Builder
 		if err := syncprobe.Fprint(&b, syncprobe.Summarize(by[probe], syncprobe.Control)); err != nil {
 			t.Fatal(err)
