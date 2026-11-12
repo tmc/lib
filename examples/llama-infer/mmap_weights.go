@@ -150,7 +150,7 @@ var mmapPackFiles = []string{
 
 // writeAlignedCheckpoint rewrites the checkpoint in srcDir as one
 // model.safetensors in dstDir whose tensors can be read in place, using
-// cudammap.WriteAlignedSafetensors, and copies the files beside it. A stock
+// safetensors.WriteAligned, and copies the files beside it. A stock
 // Hugging Face checkpoint pads its header only to 8 bytes, so none of its
 // tensors is mmapWeightAlign-aligned. Tensor bytes and dtypes are unchanged.
 func writeAlignedCheckpoint(srcDir, dstDir string) (err error) {
@@ -177,7 +177,7 @@ func writeAlignedCheckpoint(srcDir, dstDir string) (err error) {
 			os.Remove(f.Name())
 		}
 	}()
-	if err := cudammap.WriteAlignedSafetensors(f, sw, map[string]string{"format": "pt"}, mmapWeightAlign); err != nil {
+	if err := safetensors.WriteAligned(f, sw, map[string]string{"format": "pt"}, mmapWeightAlign); err != nil {
 		return err
 	}
 	if err := f.Chmod(0o644); err != nil {
