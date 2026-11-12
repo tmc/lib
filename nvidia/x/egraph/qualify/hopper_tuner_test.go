@@ -249,7 +249,10 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ranked := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, cfg)
+		ranked, err := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(ranked) == 0 {
 			t.Fatal("no ranked variants")
 		}
@@ -293,7 +296,10 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		ranked := RankHopperVariants([]cudalower.Variant{dp, sk}, TuningShape{M: 1408}, cfg)
+		ranked, err := RankHopperVariants([]cudalower.Variant{dp, sk}, TuningShape{M: 1408}, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if ranked[0].Variant.Name != "gemm_sk" {
 			t.Fatalf("winner = %s (%.1f ns), want gemm_sk over gemm_dp (%.1f ns)",
 				ranked[0].Variant.Name, ranked[0].EstimatedNs, ranked[1].EstimatedNs)
@@ -321,7 +327,10 @@ func TestRankHopperVariantsWaveQuantized(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ranked := RankHopperVariants([]cudalower.Variant{noCluster, cluster}, TuningShape{Batch: 2, MaxKeys: 4096}, cfg)
+		ranked, err := RankHopperVariants([]cudalower.Variant{noCluster, cluster}, TuningShape{Batch: 2, MaxKeys: 4096}, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if ranked[0].Variant.Name != "attn_cluster" {
 			t.Errorf("winner = %s, want attn_cluster", ranked[0].Variant.Name)
 		}
@@ -578,7 +587,11 @@ func ExampleRankHopperVariants() {
 		Name: "attn", Hq: 16, Hkv: 2, QLen: 1, Page: 1,
 		Q: cudalower.E4M3, Out: cudalower.BF16, QKFP8: true, Swizzle: true,
 	})
-	ranked := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, cudalower.CostConfig{Device: "NVIDIA H200"})
+	ranked, err := RankHopperVariants(vs, TuningShape{Batch: 1, MaxKeys: 80000}, cudalower.CostConfig{Device: "NVIDIA H200"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
 	fmt.Println(ranked[0].Variant.Name, ranked[0].Waves, ranked[0].NumCTAs)
 	// Output: attn_kv320 1 500
 }

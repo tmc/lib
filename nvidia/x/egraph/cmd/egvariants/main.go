@@ -305,7 +305,10 @@ func writeWithOptions(opts variantOptions) error {
 			} else {
 				dispName = ""
 			}
-			repRanked := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: shapes[len(shapes)-1], Batch: shapes[0], MaxKeys: 80000}, cfg)
+			repRanked, err := qualify.RankHopperVariants(gvs, qualify.TuningShape{M: shapes[len(shapes)-1], Batch: shapes[0], MaxKeys: 80000}, cfg)
+			if err != nil {
+				return fmt.Errorf("rank %s: %w", key, err)
+			}
 			groups = append(groups, rankedGroup{
 				Key:        key,
 				Dispatcher: dispName,
@@ -342,7 +345,11 @@ func writeWithOptions(opts variantOptions) error {
 		for _, r := range d.Routes {
 			v, ok := byName[r.Variant]
 			if !ok && opts.rankDevice != "" {
-				v, ok = bestMatchingPrefix(vs, r.Variant, max(r.Max, 128), cfg)
+				var err error
+				v, ok, err = bestMatchingPrefix(vs, r.Variant, max(r.Max, 128), cfg)
+				if err != nil {
+					return fmt.Errorf("dispatch %s: %w", d.Name, err)
+				}
 			}
 			if !ok {
 				return fmt.Errorf("dispatch %s: no variant %q", d.Name, r.Variant)
@@ -382,7 +389,11 @@ func rankShapes(vs []cudalower.Variant, shapes []int, cfg cudalower.CostConfig) 
 			return nil, fmt.Errorf("no variant launches every m routed to shape %d", sh)
 		}
 		m := max(sh, 1)
-		winners[sh] = qualify.RankHopperVariants(fit, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)[0].Variant
+		ranked, err := qualify.RankHopperVariants(fit, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
+		if err != nil {
+			return nil, fmt.Errorf("rank shape %d: %w", sh, err)
+		}
+		winners[sh] = ranked[0].Variant
 	}
 	return winners, nil
 }
@@ -564,7 +575,7 @@ func resolveRankDevice(dev string) (string, error) {
 	return "", fmt.Errorf("unknown rank device %q", dev)
 }
 
-func bestMatchingPrefix(vs []cudalower.Variant, prefix string, m int, cfg cudalower.CostConfig) (cudalower.Variant, bool) {
+func bestMatchingPrefix(vs []cudalower.Variant, prefix string, m int, cfg cudalower.CostConfig) (cudalower.Variant, bool, error) {
 	var cands []cudalower.Variant
 	for _, v := range vs {
 		if v.Name == prefix || strings.HasPrefix(v.Name, prefix+"_") {
@@ -572,10 +583,13 @@ func bestMatchingPrefix(vs []cudalower.Variant, prefix string, m int, cfg cudalo
 		}
 	}
 	if len(cands) == 0 {
-		return cudalower.Variant{}, false
+		return cudalower.Variant{}, false, nil
 	}
-	rk := qualify.RankHopperVariants(cands, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
-	return rk[0].Variant, true
+	rk, err := qualify.RankHopperVariants(cands, qualify.TuningShape{M: m, Batch: m, MaxKeys: 80000}, cfg)
+	if err != nil {
+		return cudalower.Variant{}, false, fmt.Errorf("rank %s: %w", prefix, err)
+	}
+	return rk[0].Variant, true, nil
 }
 
 func variantsWithBases(s spec, sweep bool) ([]cudalower.Variant, map[string]string, error) {

@@ -98,7 +98,10 @@ func TestRankVariantsAndSelectByPairedTiming(t *testing.T) {
 		Key:    "paged_attention/Hq=16/Hkv=2/qlen=1/window=0/page=1/q=e4m3/out=bf16/qkfp8/gate=2304:1280:1e-05",
 		Launch: Launch{Block: 128, Warps: 4, Stages: 4, SplitKV: 320, KVDepth: 1, Swizzle: true},
 	}
-	ranked := RankVariants([]Variant{v256, v320}, TuningShape{Batch: 1, MaxKeys: 80000}, cfg)
+	ranked, err := RankVariants([]Variant{v256, v320}, TuningShape{Batch: 1, MaxKeys: 80000}, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ranked) != 2 || ranked[0].Variant.Name != "attn_kv320" {
 		t.Fatalf("ranked = %+v, want attn_kv320 first", ranked)
 	}

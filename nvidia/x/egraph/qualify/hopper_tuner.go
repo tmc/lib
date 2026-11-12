@@ -77,8 +77,11 @@ func ResidentHopperCTAsPerSM(v cudalower.Variant, regs, staticShared int) int {
 // RankHopperVariants ranks cudalower variants for shape under cfg using a
 // wave-quantized analytical model and returns them sorted from lowest
 // EstimatedNs to highest.
-func RankHopperVariants(variants []cudalower.Variant, shape TuningShape, cfg cudalower.CostConfig) []RankedHopperVariant {
-	qRanked := RankVariants(ToQualifyVariants(variants), shape, ToQualifyCost(cfg))
+func RankHopperVariants(variants []cudalower.Variant, shape TuningShape, cfg cudalower.CostConfig) ([]RankedHopperVariant, error) {
+	qRanked, err := RankVariants(ToQualifyVariants(variants), shape, ToQualifyCost(cfg))
+	if err != nil {
+		return nil, err
+	}
 	out := make([]RankedHopperVariant, len(qRanked))
 	for i, qr := range qRanked {
 		out[i] = RankedHopperVariant{
@@ -93,7 +96,7 @@ func RankHopperVariants(variants []cudalower.Variant, shape TuningShape, cfg cud
 			WorkloadFLOPs:     qr.WorkloadFLOPs,
 		}
 	}
-	return out
+	return out, nil
 }
 
 // SelectHopperByPairedTiming evaluates ABBA paired timing blocks for candidate
@@ -134,7 +137,7 @@ func (t HopperTuner) Filter(variants []cudalower.Variant, report ptxasinfo.Repor
 }
 
 // Rank runs [RankHopperVariants] with t.Cost.
-func (t HopperTuner) Rank(variants []cudalower.Variant, shape TuningShape) []RankedHopperVariant {
+func (t HopperTuner) Rank(variants []cudalower.Variant, shape TuningShape) ([]RankedHopperVariant, error) {
 	return RankHopperVariants(variants, shape, t.Cost)
 }
 

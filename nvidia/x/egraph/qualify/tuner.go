@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -312,55 +313,34 @@ type CostConfig struct {
 	MaxKeys      int
 }
 
-func (c CostConfig) isHopper() bool {
-	return c.Ceiling.Architecture == "sm_90" ||
-		strings.Contains(strings.ToLower(c.Device), "h200") ||
-		strings.Contains(strings.ToLower(c.Ceiling.Device), "h200")
-}
+// errNoTensorPeak reports a tensor variant ranked on a device with no tensor peak.
+var errNoTensorPeak = errors.New("no tensor peak; set CostConfig.TensorTFLOPS or use a ceiling that has one")
 
+// norm fills c's defaults with [cudalower.CostConfig.Norm]. Ranking needs
+// a memory ceiling, an FP32 peak and an SM count; a device that lacks one
+// is an error, not priced as another device.
 func (c CostConfig) norm() (CostConfig, error) {
-	if c.Residency == "" {
-		c.Residency = cudaroofline.DeviceResident
+	n, err := cudalower.CostConfig{
+		Device:       c.Device,
+		Residency:    c.Residency,
+		Ceiling:      c.Ceiling,
+		TensorTFLOPS: c.TensorTFLOPS,
+		SMs:          c.SMs,
+		LaunchNs:     c.LaunchNs,
+		MaxKeys:      c.MaxKeys,
+	}.Norm()
+	if err != nil {
+		return c, err
 	}
-	if c.Ceiling.PeakMemoryGBps <= 0 {
-		dev := strings.TrimSpace(c.Device)
-		if dev == "" {
-			dev = "NVIDIA H200"
-		}
-		ceil, err := cudaroofline.LookupDeviceCeiling(dev, c.Residency)
-		if err != nil {
-			ceil, err = cudaroofline.LookupCeiling(dev, c.Residency)
-			if err != nil {
-				return c, err
-			}
-		}
-		c.Ceiling = ceil
+	out := ToQualifyCost(n)
+	name := cmp.Or(out.Device, out.Ceiling.Device, out.Ceiling.Architecture)
+	if out.Ceiling.PeakTFLOPS <= 0 {
+		return c, fmt.Errorf("no FP32 peak for %s", name)
 	}
-	if c.Ceiling.PeakTFLOPS <= 0 {
-		c.Ceiling.PeakTFLOPS = 67.0
+	if out.SMs <= 0 {
+		return c, fmt.Errorf("no SM count for %s; set CostConfig.SMs", name)
 	}
-	isHopper := c.isHopper()
-	if c.TensorTFLOPS <= 0 {
-		if isHopper {
-			c.TensorTFLOPS = 778.0
-		} else {
-			c.TensorTFLOPS = c.Ceiling.PeakTFLOPS
-		}
-	}
-	if c.SMs <= 0 {
-		switch {
-		case isHopper:
-			c.SMs = 132
-		case strings.HasPrefix(c.Ceiling.Architecture, "sm_121"):
-			c.SMs = 48
-		default:
-			c.SMs = 132
-		}
-	}
-	if c.LaunchNs <= 0 {
-		c.LaunchNs = 2000.0
-	}
-	return c, nil
+	return out, nil
 }
 
 // A RankedVariant is a [Variant] scored by [RankVariants] for a concrete
@@ -382,16 +362,10 @@ type VariantMetrics = RankedVariant
 
 // RankVariants ranks variants for shape under cfg using a wave-quantized
 // analytical model and returns them sorted from lowest EstimatedNs to highest.
-func RankVariants(variants []Variant, shape TuningShape, cfg CostConfig) []RankedVariant {
+func RankVariants(variants []Variant, shape TuningShape, cfg CostConfig) ([]RankedVariant, error) {
 	normCfg, err := cfg.norm()
 	if err != nil {
-		normCfg = CostConfig{
-			TensorTFLOPS: 778.0,
-			SMs:          132,
-			LaunchNs:     2000.0,
-		}
-		normCfg.Ceiling.PeakTFLOPS = 67.0
-		normCfg.Ceiling.PeakMemoryGBps = 2740.48
+		return nil, fmt.Errorf("rank variants: %w", err)
 	}
 	if shape.MaxKeys <= 0 && normCfg.MaxKeys > 0 {
 		shape.MaxKeys = normCfg.MaxKeys
@@ -399,7 +373,11 @@ func RankVariants(variants []Variant, shape TuningShape, cfg CostConfig) []Ranke
 
 	ranked := make([]RankedVariant, len(variants))
 	for i, v := range variants {
-		ranked[i] = scoreVariant(v, shape, normCfg)
+		rv, err := scoreVariant(v, shape, normCfg)
+		if err != nil {
+			return nil, fmt.Errorf("rank variants: %s: %w", v.Name, err)
+		}
+		ranked[i] = rv
 	}
 	slices.SortFunc(ranked, func(a, b RankedVariant) int {
 		if a.EstimatedNs < b.EstimatedNs {
@@ -410,7 +388,7 @@ func RankVariants(variants []Variant, shape TuningShape, cfg CostConfig) []Ranke
 		}
 		return strings.Compare(a.Variant.Name, b.Variant.Name)
 	})
-	return ranked
+	return ranked, nil
 }
 
 const (
@@ -419,7 +397,7 @@ const (
 	attnGroup   = 16
 )
 
-func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
+func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, error) {
 	regs := v.Launch.Registers
 	staticShared := v.Launch.PTXASShared
 	if regs <= 0 {
@@ -468,7 +446,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 		if maxM > 0 && m > maxM {
 			rv.EstimatedNs += 1e12
 		}
-		return rv
+		return rv, nil
 
 	case "tile_gemm":
 		meta := parseGEMMKey(v.Key)
@@ -525,6 +503,9 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 		rv.WorkloadFLOPs = uint64(2*paddedM*meta.n*meta.k + m*nout*epiFlops)
 
 		tflops = cfg.TensorTFLOPS
+		if tflops <= 0 {
+			return rv, errNoTensorPeak
+		}
 		if v.Launch.MMA != "wgmma" {
 			tflops *= 0.65
 		}
@@ -549,7 +530,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 		}
 		combineNs := float64(rv.CombineBytes) / bw
 		rv.EstimatedNs = workNs*waveFactor + combineNs + cfg.LaunchNs
-		return rv
+		return rv, nil
 
 	case "paged_attention":
 		a, _ := reconstructPagedAttention(v)
@@ -596,6 +577,9 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 		}
 
 		tflops = cfg.TensorTFLOPS
+		if tflops <= 0 {
+			return rv, errNoTensorPeak
+		}
 		if v.Launch.Swizzle {
 			bw *= 1.10
 		}
@@ -610,14 +594,14 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) RankedVariant {
 		waveFactor := float64(rv.Waves) / rv.FractionalWaves
 		combineNs := float64(rv.CombineBytes) / bw
 		rv.EstimatedNs = workNs*waveFactor + combineNs + cfg.LaunchNs
-		return rv
+		return rv, nil
 	}
 
 	rv.NumCTAs = 1
 	rv.Waves = 1
 	rv.FractionalWaves = 1.0 / float64(slots)
 	rv.EstimatedNs = cfg.LaunchNs
-	return rv
+	return rv, nil
 }
 
 func defaultVariantRegisters(v Variant) int {
@@ -1241,7 +1225,7 @@ func (t Tuner) Filter(variants []Variant, report ptxasinfo.Report) ([]Variant, [
 }
 
 // Rank runs [RankVariants] with t.Cost.
-func (t Tuner) Rank(variants []Variant, shape TuningShape) []RankedVariant {
+func (t Tuner) Rank(variants []Variant, shape TuningShape) ([]RankedVariant, error) {
 	return RankVariants(variants, shape, t.Cost)
 }
 
@@ -1289,7 +1273,10 @@ func (t Tuner) TuneShapes(funcName string, variants []Variant, report ptxasinfo.
 				fit = append(fit, v)
 			}
 		}
-		ranked := t.Rank(fit, TuningShape{M: m, Batch: m})
+		ranked, err := t.Rank(fit, TuningShape{M: m, Batch: m})
+		if err != nil {
+			return "", nil, rejected, fmt.Errorf("tune shapes %s: %w", funcName, err)
+		}
 		if len(ranked) == 0 {
 			return "", nil, rejected, fmt.Errorf("tune shapes %s: no surviving variant launches %s for shape %d", funcName, boundString(bound), s)
 		}
