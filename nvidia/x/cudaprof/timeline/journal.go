@@ -169,6 +169,14 @@ type Journal struct {
 	// no CUDA: it contributes nothing to the timeline, and it is listed so
 	// that nothing was set aside silently.
 	NoCUDA bool `json:"no_cuda,omitempty"`
+	// Process and Generation are the process generation that wrote the
+	// journal, from the identity its records carry: the pid, and the
+	// agent's count of loads into that pid. They are what a capture's
+	// status calls a generation's process and generation, and they map an
+	// [Activity]'s Journal to the process it ran in. Both are zero for a
+	// journal whose records do not all carry one identity.
+	Process    uint64 `json:"process,omitempty"`
+	Generation uint64 `json:"generation,omitempty"`
 }
 
 // Records is everything [Decode] reads out of the journals.
@@ -724,6 +732,14 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 	}
 	d := wire.NewDecoder(reader, wire.Limits{MaxRecords: limitsMaxRecords})
 	first, finalized := true, false
+	// mixed reports records of more than one process generation, which no
+	// one process and generation can describe.
+	mixed := false
+	defer func() {
+		if mixed {
+			summary.Process, summary.Generation = 0, 0
+		}
+	}()
 	var noCUDA NoCUDA
 	// API records are held until the journal is admitted: a journal set
 	// aside as having run no CUDA must leave nothing behind.
@@ -785,7 +801,11 @@ func decodeJournal(name string, reader io.Reader, maxRecords int64, out *Records
 		}
 		if first {
 			d.ExpectSession(r.Session)
+			summary.Process, summary.Generation = r.Process, r.Generation
 			first = false
+		}
+		if r.Process != summary.Process || r.Generation != summary.Generation {
+			mixed = true
 		}
 		summary.Records++
 		var payload recordPayload

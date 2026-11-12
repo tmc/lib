@@ -17,6 +17,7 @@ type Builder struct {
 	buf      bytes.Buffer
 	sequence uint64
 	session  [16]byte
+	id       wire.Identity
 }
 
 // New returns a Builder that has written a bootstrap and a capability record.
@@ -24,10 +25,21 @@ func New() *Builder {
 	return NewWithCapability(map[string]any{"kind": "capability"})
 }
 
+// NewProcess is like [New] but writes the journal of the given process
+// generation rather than of process 4242, generation 1.
+func NewProcess(process, generation uint64) *Builder {
+	return newBuilder(process, generation, map[string]any{"kind": "capability"})
+}
+
 // NewWithCapability is like [New] but writes the given capability payload.
 func NewWithCapability(capability map[string]any) *Builder {
+	return newBuilder(4242, 1, capability)
+}
+
+func newBuilder(process, generation uint64, capability map[string]any) *Builder {
 	b := &Builder{}
 	b.session[0] = 0x42
+	b.id = wire.Identity{Session: b.session, Process: process, Generation: generation}
 	b.Append(wire.KindBootstrap, map[string]any{"kind": "bootstrap"})
 	b.Append(wire.KindCapability, capability)
 	return b
@@ -42,7 +54,7 @@ func (b *Builder) Append(kind uint16, payload map[string]any) *Builder {
 	b.sequence++
 	rec := wire.Record{
 		Kind:     kind,
-		Identity: wire.Identity{Session: b.session, Process: 4242, Generation: 1},
+		Identity: b.id,
 		Sequence: b.sequence,
 		Payload:  data,
 	}
