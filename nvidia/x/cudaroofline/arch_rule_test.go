@@ -83,3 +83,33 @@ type fakeTB struct {
 func (f *fakeTB) Helper()               {}
 func (f *fakeTB) Errorf(string, ...any) { f.failed = true }
 func (f *fakeTB) Fatal(...any)          { f.failed = true }
+
+// TestFP8PeaksAreDenseDatasheet pins the FP8 tensor peaks the device table
+// holds: dense datasheet figures, unverified, each citing its source. GB10
+// has none: NVIDIA publishes only a sparse FP4 figure for it.
+func TestFP8PeaksAreDenseDatasheet(t *testing.T) {
+	for _, tt := range []struct {
+		device string
+		want   float64 // 0 for none
+		cite   string
+	}{
+		{"NVIDIA H200", 1979, "1979 dense"},
+		{"NVIDIA L4", 242.5, "without sparsity"},
+		{"NVIDIA GB10", 0, ""},
+	} {
+		c, err := LookupDeviceCeiling(tt.device, DeviceResident)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pk, ok := c.PrecisionPeaks[FP8Tensor]
+		if tt.want == 0 {
+			if ok {
+				t.Errorf("%s: FP8 peak %+v, want none", tt.device, pk)
+			}
+			continue
+		}
+		if !ok || pk.PeakTFLOPS != tt.want || pk.Provenance != Unverified || !strings.Contains(pk.Citation, tt.cite) {
+			t.Errorf("%s: FP8 peak %+v, want %v unverified citing %q", tt.device, pk, tt.want, tt.cite)
+		}
+	}
+}

@@ -386,6 +386,11 @@ var knownDeviceCeilings = map[deviceKey]Ceiling{
 				Provenance: Measured,
 				Citation:   "sustained cublasGemmEx 4096x4096x4096 BF16->FP32 CUBLAS_COMPUTE_32F on NVIDIA L4: 2014 iters in 3.46s after 4.36s warmup, clocks.sm 1455->1425 MHz, power.draw 71.86->71.84 W, clocks_event_reasons.active=0x4 (SwPowerCap) under gpu-lock, 2026-11-06",
 			},
+			FP8Tensor: {
+				PeakTFLOPS: 242.5,
+				Provenance: Unverified,
+				Citation:   "NVIDIA L4 product page specifications table (https://www.nvidia.com/en-us/data-center/l4/): FP8 Tensor Core 485 TFLOPS shown with sparsity, footnoted \"one-half lower without sparsity\"; dense 242.5",
+			},
 		},
 	},
 	{"nvidia gb10", DeviceResident}: {

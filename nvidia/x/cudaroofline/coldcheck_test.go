@@ -124,9 +124,9 @@ func TestEvaluatePrecision(t *testing.T) {
 		t.Errorf("EvaluatePrecision(BF16Tensor burst) Classification = %q, want %q", ptBurst.Classification, ClassAboveCeiling)
 	}
 
-	// Missing precision on L4 (e.g. FP8Tensor not populated) must fail closed.
-	if _, err := m.EvaluatePrecision("gemm_fp8", FP8Tensor, 1000, 1000, 100); err == nil {
-		t.Fatal("EvaluatePrecision(FP8Tensor) succeeded without FP8Tensor entry")
+	// Missing precision on L4 (e.g. FP16Tensor not populated) must fail closed.
+	if _, err := m.EvaluatePrecision("gemm_fp16", FP16Tensor, 1000, 1000, 100); err == nil {
+		t.Fatal("EvaluatePrecision(FP16Tensor) succeeded without FP16Tensor entry")
 	}
 }
 
