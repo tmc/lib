@@ -645,7 +645,7 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 	case m.Sets == 0 && skips > 0:
 		m.Reason = "no kernel was sampled within the request's budget"
 		if m.Source == "default" {
-			m.Reason += "; --metrics=" + metricsOn + " samples from the first launch"
+			m.Reason += "; --metrics=" + metricsOn + " samples without waiting for it"
 		}
 	case m.Sets == 0:
 		m.Reason = "no kernel was launched often enough to sample"

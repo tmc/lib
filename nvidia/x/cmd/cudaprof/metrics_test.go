@@ -266,7 +266,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		{name: "profiler will not initialize", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=initialize"},
 			reason: "cuptiProfilerInitialize: stub", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
 		{name: "default waits for its budget", steps: []string{"k0*50"},
-			reason: "no kernel was sampled within the request's budget; --metrics=on samples from the first launch", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
+			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
 			check: func(t *testing.T, m *captureMetrics) {
 				if m.Source != "default" || m.Processes[0].BudgetSkips != 49 {
 					t.Errorf("source %q, %d launches declined by the budget; want default and 49", m.Source, m.Processes[0].BudgetSkips)
@@ -275,7 +275,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// A two-pass set needs 20 ms unspent before it starts, which 1% of
 		// 1.2 s is not.
 		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2,
-			reason: "no kernel was sampled within the request's budget; --metrics=on samples from the first launch", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
+			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
 		// The same short run with --metrics=on is sampled from its second
 		// launch: on is the default set without the default's budget.
 		{name: "on does not wait", steps: []string{"k0*50"}, spec: "on", sampled: 3,
