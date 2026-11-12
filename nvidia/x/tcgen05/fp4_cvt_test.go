@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/bitsweep"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
@@ -210,8 +210,9 @@ extern "C" __global__ void fp4_cvt(const float* in, const uint32_t* bf, uint32_t
 				t.Fatal(err)
 			}
 			ptx := filepath.Join(dir, "fp4.ptx")
-			if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+tt.target, "-ptx", "-o", ptx, cu).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc -arch=%s -ptx: %v\n%s", tt.target, err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, nvcc, "-arch="+tt.target, "-ptx", "-o", ptx, cu).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc -arch=%s -ptx: %v\n%s", tt.target, testdeadline.Err(ctx, err), out)
 			}
 			text, err := os.ReadFile(ptx)
 			if err != nil {
@@ -223,8 +224,8 @@ extern "C" __global__ void fp4_cvt(const float* in, const uint32_t* bf, uint32_t
 				}
 			}
 			cubin := filepath.Join(dir, "fp4.cubin")
-			if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+tt.target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc -arch=%s -cubin: %v\n%s", tt.target, err, out)
+			if out, err := testdeadline.Command(ctx, nvcc, "-arch="+tt.target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc -arch=%s -cubin: %v\n%s", tt.target, testdeadline.Err(ctx, err), out)
 			}
 			bin, err := os.ReadFile(cubin)
 			if err != nil {

@@ -401,7 +401,7 @@ func TestTMNativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, "sm_100a") {
 		cubin := filepath.Join(dir, "recurrent_kernels_sm100a.cubin")
 		ctx := testdeadline.Context(t)
-		if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", kernCU, "-o", cubin).CombinedOutput(); err != nil {
+		if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", kernCU, "-o", cubin).CombinedOutput(); err != nil {
 			t.Fatalf("nvcc sm_100a cubin (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
 		inspectCubinWithNVDisasm(t, cubin, "sm_100a")
@@ -419,7 +419,7 @@ func TestTMNativeQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	buildCtx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(buildCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, harnessCU, "-o", harnessBin).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 	runCtx, runCancel := context.WithTimeout(t.Context(), 10*time.Minute)

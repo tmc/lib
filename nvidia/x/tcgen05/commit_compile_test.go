@@ -2,10 +2,10 @@ package tcgen05
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
@@ -41,8 +41,9 @@ extern "C" __global__ void commit_cta2(int which) {
 		t.Fatal(err)
 	}
 	cubin := filepath.Join(dir, "commit.cubin")
-	if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc -arch=%s: %v\n%s", target, err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, "-arch="+target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc -arch=%s: %v\n%s", target, testdeadline.Err(ctx, err), out)
 	}
 	bin, err := os.ReadFile(cubin)
 	if err != nil {
@@ -93,8 +94,9 @@ extern "C" __global__ void clc_probe(uint32_t* out) {
 				t.Fatal(err)
 			}
 			cubin := filepath.Join(dir, "clc.cubin")
-			if out, err := exec.CommandContext(t.Context(), nvcc, "-arch="+target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc -arch=%s: %v\n%s", target, err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, nvcc, "-arch="+target, "-cubin", "-o", cubin, cu).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc -arch=%s: %v\n%s", target, testdeadline.Err(ctx, err), out)
 			}
 			bin, err := os.ReadFile(cubin)
 			if err != nil {

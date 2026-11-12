@@ -297,7 +297,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, "sm_100a") {
 		ptxPath := filepath.Join(dir, "tcgen05_gemm_sm100a.ptx")
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", gemmCU, "-o", ptxPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", gemmCU, "-o", ptxPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=sm_100a -ptx TCGen05GEMM (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -312,7 +312,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		}
 		cubinPath := filepath.Join(dir, "tcgen05_gemm_sm100a.cubin")
 		ctxCubin := testdeadline.Context(t)
-		cubinOut, cubinErr := exec.CommandContext(ctxCubin, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", gemmCU, "-o", cubinPath).CombinedOutput()
+		cubinOut, cubinErr := testdeadline.Command(ctxCubin, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", gemmCU, "-o", cubinPath).CombinedOutput()
 		if cubinErr == nil {
 			inspectCubinWithNVDisasm(t, cubinPath, "sm_100a")
 		} else {
@@ -338,7 +338,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, "sm_103a") {
 		ptxPath := filepath.Join(dir, "tcgen05_scale_vec_4x_sm103a.ptx")
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_103a", "-ptx", sv4xCU, "-o", ptxPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_103a", "-ptx", sv4xCU, "-o", ptxPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=sm_103a -ptx TCGen05ScaleVec4XGEMM (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -353,7 +353,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		}
 		cubinPath := filepath.Join(dir, "tcgen05_scale_vec_4x_sm103a.cubin")
 		ctxCubin := testdeadline.Context(t)
-		cubinOut, cubinErr := exec.CommandContext(ctxCubin, nvcc, "-std=c++17", "-arch=sm_103a", "-cubin", sv4xCU, "-o", cubinPath).CombinedOutput()
+		cubinOut, cubinErr := testdeadline.Command(ctxCubin, nvcc, "-std=c++17", "-arch=sm_103a", "-cubin", sv4xCU, "-o", cubinPath).CombinedOutput()
 		if cubinErr == nil {
 			inspectCubinWithNVDisasm(t, cubinPath, "sm_103a")
 		} else {
@@ -396,7 +396,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, "sm_100a") {
 		ptxPath := filepath.Join(dir, "tcgen05_sparse_gemm_sm100a.ptx")
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", sparse100CU, "-o", ptxPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", sparse100CU, "-o", ptxPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=sm_100a -ptx TCGen05SparseGEMM (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -411,7 +411,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		}
 		cubinPath := filepath.Join(dir, "tcgen05_sparse_gemm_sm100a.cubin")
 		ctxCubin := testdeadline.Context(t)
-		cubinOut, cubinErr := exec.CommandContext(ctxCubin, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", sparse100CU, "-o", cubinPath).CombinedOutput()
+		cubinOut, cubinErr := testdeadline.Command(ctxCubin, nvcc, "-std=c++17", "-arch=sm_100a", "-cubin", sparse100CU, "-o", cubinPath).CombinedOutput()
 		if cubinErr == nil {
 			inspectCubinWithNVDisasm(t, cubinPath, "sm_100a")
 		} else {
@@ -441,7 +441,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, "sm_103a") {
 		ptxPath := filepath.Join(dir, "tcgen05_sparse_gemm_sm103a.ptx")
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_103a", "-ptx", sparse103CU, "-o", ptxPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_103a", "-ptx", sparse103CU, "-o", ptxPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=sm_103a -ptx TCGen05SparseGEMM (CUDA %s): %v\n%s", cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -500,7 +500,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 	if nvccSupportsTarget(t, nvcc, fa4PTXArch) {
 		ptxPath := filepath.Join(dir, "tcgen05_fa4_native.ptx")
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+fa4PTXArch, "-ptx", fa4CU, "-o", ptxPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+fa4PTXArch, "-ptx", fa4CU, "-o", ptxPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=%s -ptx TCGen05PagedAttention/MLA (CUDA %s): %v\n%s", fa4PTXArch, cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -527,7 +527,7 @@ func TestTCGen05NativeQualification(t *testing.T) {
 		devArch = detectDeviceArchFlag(t, nvcc)
 	}
 	buildCtx := testdeadline.Context(t)
-	buildCmd := exec.CommandContext(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-o", harnessBin})...)
+	buildCmd := testdeadline.Command(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-o", harnessBin})...)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc device harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
@@ -1135,7 +1135,7 @@ func probeNVCCSupportsSM107A(t *testing.T, nvcc, dir, sampleTU string) bool {
 		t.Fatalf("write %s: %v", probeCU, err)
 	}
 	ctx := testdeadline.Context(t)
-	if err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_107a", "-cubin", probeCU, "-o", probeCubin).Run(); err != nil {
+	if err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_107a", "-cubin", probeCU, "-o", probeCubin).Run(); err != nil {
 		return false
 	}
 	return true
@@ -1166,7 +1166,7 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 			t.Fatalf("write %s: %v", cuPath, err)
 		}
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+devArch, "-cubin", cuPath, "-o", cubinPath).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+devArch, "-cubin", cuPath, "-o", cubinPath).CombinedOutput()
 		if err != nil {
 			t.Fatalf("nvcc -arch=%s -cubin %s (CUDA %s): %v\n%s", devArch, name, cudaVer, testdeadline.Err(ctx, err), out)
 		}
@@ -1175,7 +1175,7 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 		if sm107Supported {
 			sm107Cubin := filepath.Join(dir, name+".sm_107a.cubin")
 			ctx107 := testdeadline.Context(t)
-			out107, err107 := exec.CommandContext(ctx107, nvcc, "-std=c++17", "-arch=sm_107a", "-cubin", cuPath, "-o", sm107Cubin).CombinedOutput()
+			out107, err107 := testdeadline.Command(ctx107, nvcc, "-std=c++17", "-arch=sm_107a", "-cubin", cuPath, "-o", sm107Cubin).CombinedOutput()
 			if err107 != nil {
 				t.Errorf("nvcc -arch=sm_107a -cubin %s (CUDA %s): %v\n%s", name, cudaVer, testdeadline.Err(ctx107, err107), out107)
 				continue
@@ -1194,12 +1194,12 @@ func qualifyTCGen05Wave12And13Rubin(t *testing.T, nvcc string, cudaVer cudatool.
 	}
 
 	cubinCtx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(cubinCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, "-cubin", harnessCU, "-o", harnessCubin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(cubinCtx, nvcc, "-std=c++17", "-O2", "-arch="+devArch, "-cubin", harnessCU, "-o", harnessCubin).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc Wave 12/13 cubin (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(cubinCtx, err), out)
 	}
 
 	buildCtx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-lcuda", "-o", harnessBin})...).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(buildCtx, nvcc, slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(devArch), []string{harnessCU, "-lcuda", "-o", harnessBin})...).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc Wave 12/13 harness (%s, CUDA %s): %v\n%s", devArch, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
 
@@ -1261,7 +1261,7 @@ func inspectCubinWithNVDisasm(t *testing.T, cubinPath, target string) {
 		return
 	}
 	ctx := testdeadline.Context(t)
-	out, err := exec.CommandContext(ctx, nvdisasm, cubinPath).CombinedOutput()
+	out, err := testdeadline.Command(ctx, nvdisasm, cubinPath).CombinedOutput()
 	if err != nil {
 		t.Fatalf("nvdisasm %s (%s): %v\n%s", cubinPath, target, testdeadline.Err(ctx, err), out)
 	}
@@ -1307,8 +1307,9 @@ func TestTCGen05DeviceHarnessBuilds(t *testing.T) {
 				t.Skipf("nvcc does not support %s", arch)
 			}
 			args := slices.Concat([]string{"-std=c++17", "-O2"}, nvccArchFlags(arch), []string{cu, "-o", filepath.Join(dir, arch)})
-			if out, err := exec.CommandContext(t.Context(), nvcc, args...).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc %s: %v\n%.4000s", strings.Join(args, " "), err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc %s: %v\n%.4000s", strings.Join(args, " "), testdeadline.Err(ctx, err), out)
 			}
 		})
 	}

@@ -384,7 +384,7 @@ func TestTCGen05DecodeNativeQualification(t *testing.T) {
 	}
 	nvccRun := func(args ...string) ([]byte, error) {
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, nvcc, args...).CombinedOutput()
+		out, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput()
 		return out, testdeadline.Err(ctx, err)
 	}
 	for name, src := range fx.tuFiles {
