@@ -46,6 +46,19 @@ type CostConfig struct {
 	// MaxKeys overrides the sequence length used to price and schedule
 	// PagedAttention when > 0.
 	MaxKeys int
+
+	// Replay prices the plan as one pass of many: the bytes a pass
+	// touches are still in L2 from the pass before when all of them fit
+	// there. It needs L2Bytes and L2GBps. Unset, every byte is priced at
+	// the memory bandwidth, as a first pass is.
+	Replay bool
+
+	// L2Bytes is the capacity of the device's L2 cache and L2GBps the
+	// rate at which bytes resident in it are served. Neither has a
+	// default and neither is looked up: the caller supplies a capacity
+	// and a rate measured on the device. They are used only with Replay.
+	L2Bytes uint64
+	L2GBps  float64
 }
 
 // maxPrefetchWeightBytes is the upper bound on weight bytes for SkinnyGEMM
@@ -149,6 +162,12 @@ func (c CostConfig) norm() (CostConfig, error) {
 	}
 	if c.LaunchNs <= 0 {
 		c.LaunchNs = 2000.0
+	}
+	if c.L2GBps < 0 {
+		return c, fmt.Errorf("cudalower: negative L2 rate %g GB/s", c.L2GBps)
+	}
+	if c.Replay && (c.L2Bytes == 0 || c.L2GBps == 0) {
+		return c, errors.New("cudalower: cost config prices a replayed plan without an L2 capacity and rate")
 	}
 	return c, nil
 }
@@ -338,25 +357,84 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 //
 //	Σ_step (max(bytes / BW, FLOPs / TFLOPS) + LaunchNs)
 //
+// BW is the device's memory bandwidth unless cfg prices a replayed plan
+// whose bytes fit in L2; see [Plan.EstimateKernels], which says for each
+// step which it was.
+//
 // It is an error if cfg does not resolve to a ceiling, or if a step does
 // FLOPs at a precision cfg has no peak for.
 func (p *Plan) EstimateNs(cfg CostConfig) (float64, error) {
-	normed, err := cfg.norm()
+	ks, err := p.EstimateKernels(cfg)
 	if err != nil {
-		return 0, fmt.Errorf("estimate %s: %w", p.Name, err)
+		return 0, err
 	}
 	var totalNs float64
-	for _, k := range p.Kernels {
-		ns, err := k.estimateStepNs(normed)
-		if err != nil {
-			return 0, fmt.Errorf("estimate %s: %w", p.Name, err)
-		}
-		totalNs += ns
+	for _, k := range ks {
+		totalNs += k.Ns
 	}
 	return totalNs, nil
 }
 
-func (k PlanKernel) estimateStepNs(cfg CostConfig) (float64, error) {
+// The memory levels a kernel's bytes are priced at.
+const (
+	LevelDRAM = "dram" // at the device's memory bandwidth
+	LevelL2   = "l2"   // at CostConfig.L2GBps
+)
+
+// A KernelEstimate is the estimate of one kernel of a plan.
+type KernelEstimate struct {
+	Ns    float64 // estimated time, launch included
+	Bytes uint64  // bytes the kernel touches
+	FLOPs uint64
+
+	// Level is the memory level the bytes were priced at, and Reason
+	// says why.
+	Level  string
+	Reason string
+}
+
+// EstimateKernels returns the estimate of each kernel of p, in order. Their
+// times sum to [Plan.EstimateNs].
+//
+// Bytes are priced at the L2 rate only when cfg sets Replay and the bytes
+// of every kernel of the plan together fit in cfg.L2Bytes. The plan does
+// not say which buffers its kernels share, so the sum of their bytes is
+// the most one pass can put between two uses of a buffer; a plan over the
+// capacity is priced at the memory bandwidth throughout, though part of
+// it may stay resident.
+func (p *Plan) EstimateKernels(cfg CostConfig) ([]KernelEstimate, error) {
+	normed, err := cfg.norm()
+	if err != nil {
+		return nil, fmt.Errorf("estimate %s: %w", p.Name, err)
+	}
+	var pass uint64
+	for _, k := range p.Kernels {
+		bytes, _ := k.Workload(normed)
+		pass += bytes
+	}
+	level, reason := LevelDRAM, "not priced as a replayed plan"
+	switch {
+	case !normed.Replay && normed.L2Bytes == 0 && normed.L2GBps == 0:
+		reason = "no L2 capacity and rate configured"
+	case !normed.Replay:
+	case pass > normed.L2Bytes:
+		reason = fmt.Sprintf("a pass touches %d bytes, over the L2 capacity of %d", pass, normed.L2Bytes)
+	default:
+		level, reason = LevelL2, fmt.Sprintf("a pass touches %d bytes, within the L2 capacity of %d", pass, normed.L2Bytes)
+	}
+	out := make([]KernelEstimate, 0, len(p.Kernels))
+	for _, k := range p.Kernels {
+		e := KernelEstimate{Level: level, Reason: reason}
+		e.Bytes, e.FLOPs = k.Workload(normed)
+		if e.Ns, err = k.estimateStepNs(normed, level); err != nil {
+			return nil, fmt.Errorf("estimate %s: %w", p.Name, err)
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (k PlanKernel) estimateStepNs(cfg CostConfig, level string) (float64, error) {
 	bytes, flops := k.Workload(cfg)
 	bw := cfg.Ceiling.PeakMemoryGBps
 	tflops := cfg.Ceiling.PeakTFLOPS
@@ -395,6 +473,11 @@ func (k PlanKernel) estimateStepNs(cfg CostConfig) (float64, error) {
 		if k.Attention.TableAhead >= 2 {
 			bw *= 1.05
 		}
+	}
+	if level == LevelL2 {
+		// The schedule factors above describe how well a kernel uses
+		// the memory bandwidth; none was fitted to bytes served by L2.
+		bw = cfg.L2GBps
 	}
 	if bw <= 0 {
 		return 0, fmt.Errorf("cudalower: no memory bandwidth for %s", cfg.deviceName())

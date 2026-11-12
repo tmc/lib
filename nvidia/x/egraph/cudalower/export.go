@@ -72,8 +72,13 @@ func (c CostConfig) IsHopper() bool { return c.isHopper() }
 // IsBlackwell reports whether c targets an sm_100a/sm_120a/sm_121a Blackwell device.
 func (c CostConfig) IsBlackwell() bool { return c.isBlackwell() }
 
-// EstimateStepNs returns the analytical latency estimate in nanoseconds for k under cfg.
-func (k PlanKernel) EstimateStepNs(cfg CostConfig) (float64, error) { return k.estimateStepNs(cfg) }
+// EstimateStepNs returns the analytical latency estimate in nanoseconds for k
+// under cfg, with its bytes priced at the memory bandwidth. It prices k
+// alone and so cannot tell whether a pass of its plan fits in L2; see
+// [Plan.EstimateKernels].
+func (k PlanKernel) EstimateStepNs(cfg CostConfig) (float64, error) {
+	return k.estimateStepNs(cfg, LevelDRAM)
+}
 
 // PTXASSharedBytes returns the static shared-memory byte count recorded from ptxas.
 func (l Launch) PTXASSharedBytes() int { return l.ptxasShared }
