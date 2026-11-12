@@ -95,6 +95,7 @@ func TestEvaluateFaults(t *testing.T) {
 		{"imex degraded", "imex domain", func(f *Facts) { f.IMEXDomain.Status = "DEGRADED" }},
 		{"imex node", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes["1"] = "UNAVAILABLE" }},
 		{"imex link", "imex domain", func(f *Facts) { f.IMEXDomain.Unconnected = []string{"0->1 DISCONNECTED"} }},
+		{"imex domain without nodes", "imex domain", func(f *Facts) { f.IMEXDomain.Nodes = map[string]string{} }},
 		{"no imex", "imex domain", func(f *Facts) { f.IMEXDomain, f.IMEXDomainError = nil, "nvidia-imex-ctl not found" }},
 		{"no multicast", "cuda fabric dev1", func(f *Facts) { f.CUDA[1].Multicast = 0 }},
 		{"no fabric handles", "cuda fabric dev0", func(f *Facts) { f.CUDA[0].FabricHandles = 0 }},
@@ -184,6 +185,16 @@ func TestParseIMEX(t *testing.T) {
 	}
 	if d.Status != "DEGRADED" || d.Nodes["1"] != "READY" || d.Nodes["3"] != "READY" || len(d.Unconnected) != 0 {
 		t.Errorf("parseIMEX = %+v", d)
+	}
+	// A domain that reports UP with no nodes parses, and fails the check.
+	d, msg = parseIMEX([]byte(`{"nodes":{},"timestamp":"5/22/2025 19:46:40.891","status":"UP"}`))
+	if d == nil {
+		t.Fatal(msg)
+	}
+	f := rackNode()
+	f.IMEXDomain = d
+	if s := statuses(Evaluate(f, profiles["gb300-nvl72"]))["imex domain"]; s != "fail" {
+		t.Errorf("UP domain with no nodes: imex domain %s, want fail", s)
 	}
 	if d, _ := parseIMEX([]byte("{}")); d != nil {
 		t.Errorf("parseIMEX accepted an empty object: %+v", d)

@@ -17,7 +17,7 @@ nvl72doctor -facts tray.json        # re-evaluate a capture without hardware
 | `fabric gpuN` | `nvmlGpuFabricInfo_v3` | probe completed with success; zero health mask (else warn) |
 | `mnnvl clique` | same | every local GPU has the same nonzero cluster UUID and clique ID |
 | `imex channels` | `/dev/nvidia-caps-imex-channels` | at least one channel node |
-| `imex domain` | `nvidia-imex-ctl -N -j` | domain UP, every node READY, every connection CONNECTED |
+| `imex domain` | `nvidia-imex-ctl -N -j` | domain UP with at least one node, every node READY, every connection CONNECTED |
 | `cuda fabric devN` | CUDA driver attributes `MULTICAST_SUPPORTED`, `HANDLE_TYPE_FABRIC_SUPPORTED` | both nonzero: switch multicast for the multimem kernels and NVLS, fabric memory handles for cross-tray export through IMEX |
 | `cuda logical endpoints` | x/cudafabric `Probe` | always info: logical endpoint support and accessible peers, or why cudafabric cannot use them (it needs a CUDA 13.5 driver) |
 | `fabric manager` | libnvfm at 127.0.0.1:6666 | no NVLink training failures. If unreachable, the check reports info, because NVL72 compute trays do not run FM |

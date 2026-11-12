@@ -171,6 +171,8 @@ func Evaluate(f Facts, p Profile) []Check {
 		add("imex domain", "skip", "observed", "%s; %s", f.IMEXDomainError, skip)
 	case d == nil:
 		add("imex domain", "fail", "observed", "%s", f.IMEXDomainError)
+	case len(d.Nodes) == 0:
+		add("imex domain", "fail", "observed", "domain %s lists no nodes; this node is not in an IMEX domain", d.Status)
 	default:
 		var notReady []string
 		for _, id := range keys(d.Nodes) {
