@@ -9,6 +9,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 	"unsafe"
@@ -190,14 +191,23 @@ func TestNativeCoopDecode(t *testing.T) {
 	grid, maxGrid, rsms := r.Residency()
 	t.Logf("COOP %s: grid %d CTAs x %d threads on %d SMs (device query %d), at most %d resident", mode, grid, r.cfg.ThreadsPerCTA, rsms, sms, maxGrid)
 	tok := int32(1)
+	// COOP_STEP_LOG names a file for each step's wall time in nanoseconds.
+	var log strings.Builder
 	t0 := time.Now()
 	for i := range n {
+		ts := time.Now()
 		// Positions wrap inside MaxSeqLen, so a long run keeps stepping.
 		if tok, err = step(t, r, tok, i%(r.cfg.MaxSeqLen-1)); err != nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
+		fmt.Fprintf(&log, "%d\t%d\n", i, time.Since(ts))
 	}
 	t.Logf("COOP %s: %d steps in %v, last token %d", mode, n, time.Since(t0), tok)
+	if path := os.Getenv("COOP_STEP_LOG"); path != "" {
+		if err := os.WriteFile(path, []byte(log.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
