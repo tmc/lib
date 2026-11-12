@@ -62,6 +62,8 @@ type PhaseReport struct {
 	Info           Info    // Diagnostic and session metadata
 	Batches        []Batch // All drained batches, including those delivered to Consumer
 	TotalSamples   uint64  // Sum of all valid PC total samples observed
+	NonUserSamples uint64  // Sum of valid samples CUPTI attributed to kernels outside the sampled context
+	PCRecords      uint64  // Sum of PC records in valid batches
 	DroppedSamples uint64  // Sum of dropped samples reported by hardware or buffers
 	RemainingPCs   uint64  // Sum of PC record counts reported remaining after Stop and by the final batch
 	BatchesDrained uint    // Total batches successfully drained
@@ -72,6 +74,24 @@ type PhaseReport struct {
 	WorkloadErr    error   // Error returned by the workload execution function
 	Canceled       bool    // True if the phase context was canceled
 	HardwareFull   bool    // True if hardware buffer overflow was reported
+}
+
+// ErrNoUserPCs reports a phase in which CUPTI counted samples and returned
+// no PC record: nothing was attributed to a kernel of the sampled context.
+// The totals are not a profile of the workload. Every such sample is
+// normally counted as non-user, which means the kernels ran in another
+// context or process, or CUPTI could not tie them to this one.
+var ErrNoUserPCs = errors.New("cuptipcsampling: samples were taken but no PC was attributed to the sampled context")
+
+// Unattributed returns an error wrapping [ErrNoUserPCs] when the phase
+// counted samples and holds no PC record, and nil otherwise. A phase with no
+// samples at all is not reported: the workload may be shorter than a period.
+func (r PhaseReport) Unattributed() error {
+	if r.TotalSamples == 0 || r.PCRecords != 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d",
+		ErrNoUserPCs, r.TotalSamples, r.NonUserSamples, r.DroppedSamples, r.Info.CUPTIVersion, r.Info.DriverVersion)
 }
 
 // Loss reports whether samples were dropped, hardware buffer overflow
@@ -136,6 +156,8 @@ func (c *phaseController) recordBatch(b Batch) error {
 	}
 	if b.Valid {
 		c.report.TotalSamples += b.TotalSamples
+		c.report.NonUserSamples += b.NonUserSamples
+		c.report.PCRecords += uint64(len(b.PCs))
 	}
 
 	c.batches = append(c.batches, clonePhaseBatch(b))
@@ -162,6 +184,9 @@ func (c *phaseController) recordBatch(b Batch) error {
 //
 // Resources are strictly preserved while native collection or drain consumers
 // are active; cleanup retries if disable fails.
+//
+// A phase that counts samples and returns no PC record fails with
+// [ErrNoUserPCs]; the report still carries its totals.
 //
 // Remaining PC records, dropped samples, consumer failure, and cancellation
 // are reported separately in the returned [PhaseReport].
@@ -369,6 +394,8 @@ func capturePhase(
 		}
 		if finalBatch.Valid {
 			pc.report.TotalSamples += finalBatch.TotalSamples
+			pc.report.NonUserSamples += finalBatch.NonUserSamples
+			pc.report.PCRecords += uint64(len(finalBatch.PCs))
 		}
 		// A final batch may carry a decode failure. Preserve that evidence too;
 		// validity controls sample accounting, not retention or delivery.
@@ -406,6 +433,12 @@ func capturePhase(
 	}
 	if closeErr != nil {
 		combinedErr = errors.Join(combinedErr, fmt.Errorf("close session: %w", closeErr))
+	}
+
+	// A phase that failed some other way already says so; one that otherwise
+	// succeeded must not hand back unattributed totals as a capture.
+	if combinedErr == nil {
+		combinedErr = pc.report.Unattributed()
 	}
 
 	return pc.report, errors.Join(combinedErr, pc.report.MetadataErr)

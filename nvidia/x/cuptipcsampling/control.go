@@ -12,6 +12,7 @@ import (
 type samplingControlAPI struct {
 	device   func(driver.Context) (uint32, error)
 	version  func() (uint32, error)
+	driver   func() (int, error) // CUDA version of the loaded libcuda; may be nil
 	set, get func(*cupti.PCSamplingConfigurationInfoParams) error
 	enable   func(*cupti.PCSamplingEnableParams) error
 	start    func(*cupti.PCSamplingStartParams) error
@@ -23,6 +24,7 @@ func nativeSamplingControlAPI() samplingControlAPI {
 	return samplingControlAPI{
 		device:  cupti.GetDeviceId,
 		version: cupti.GetVersion,
+		driver:  driver.DriverGetVersion,
 		set:     cupti.PCSamplingSetConfigurationAttribute,
 		get:     cupti.PCSamplingGetConfigurationAttribute,
 		enable:  enableNative,

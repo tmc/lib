@@ -126,7 +126,11 @@ type Batch struct {
 // remain diagnostic unless Verified is true. Closed indicates storage release,
 // not collection success. Failed is sticky across successful cleanup retries.
 type Info struct {
-	CUPTIVersion             uint32
+	CUPTIVersion uint32
+	// DriverVersion is the CUDA version the loaded libcuda reports, as
+	// 1000*major + 10*minor, or 0 when it could not be read. It need not
+	// match CUPTIVersion; it is recorded so a capture names both.
+	DriverVersion            int
 	Context                  driver.Context
 	Config                   Config
 	Inventory                ReasonInventory
@@ -140,10 +144,11 @@ type Info struct {
 // Session owns an exclusively coordinated PC collector. Its zero value is not
 // usable. Serialize method calls and keep the CUDA context alive through Close.
 type Session struct {
-	pending   func() error
-	core      *samplingSession
-	config    Config
-	inventory ReasonInventory
+	pending       func() error
+	core          *samplingSession
+	config        Config
+	inventory     ReasonInventory
+	driverVersion int
 }
 
 // Start configures, verifies, enables and starts an explicit sampling range.
@@ -314,6 +319,10 @@ func startSession(ctx driver.Context, c Config, api samplingControlAPI, inventor
 	control := &samplingControl{ctx: ctx, config: cfg, api: api, enabled: true, touched: true}
 	core := &samplingSession{control: control, drain: drain, ring: ring, names: names, query: query, maxReads: c.MaxReads}
 	s := &Session{core: core, config: c, inventory: inventory}
+	if api.driver != nil {
+		// Diagnostic only: a failed query leaves it zero.
+		s.driverVersion, _ = api.driver()
+	}
 	adopt(core)
 	if err := core.begin(); err != nil {
 		if !core.control.touched {
@@ -507,7 +516,7 @@ func (s *Session) Info() Info {
 		ringStats = s.core.ring.Stats()
 	}
 	_, consumerErr, _ := s.core.consumerState()
-	return Info{CUPTIVersion: inventory.CUPTIVersion, Context: c.ctx, Config: config, Inventory: inventory, Effective: slices.Clone(c.config.effective), Verified: c.config.verified, Failed: c.failed || consumerErr != nil, Closed: s.core.closed, Reads: s.core.reads, Starts: c.starts, Stops: c.stops, RingStats: ringStats}
+	return Info{CUPTIVersion: inventory.CUPTIVersion, DriverVersion: s.driverVersion, Context: c.ctx, Config: config, Inventory: inventory, Effective: slices.Clone(c.config.effective), Verified: c.config.verified, Failed: c.failed || consumerErr != nil, Closed: s.core.closed, Reads: s.core.reads, Starts: c.starts, Stops: c.stops, RingStats: ringStats}
 }
 
 func (s *Session) batch(b samplingBatch) Batch {

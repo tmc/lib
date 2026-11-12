@@ -3,6 +3,7 @@ package cuptipcsampling
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -600,5 +601,97 @@ func TestPhaseCaptureNoPrematureTeardown(t *testing.T) {
 	}
 	if !report.Info.Closed {
 		t.Fatal("expected report.Info.Closed = true")
+	}
+}
+
+// TestPhaseCaptureUnattributed is the capture a peer lane reported as a
+// success: CUPTI counted 297,527 samples, called every one non-user, and
+// returned no PC. The phase must fail, and still carry the totals.
+func TestPhaseCaptureUnattributed(t *testing.T) {
+	nonUser := func(total, nonUser uint64) func(*cupti.PCSamplingGetDataParams) error {
+		first := true
+		return func(p *cupti.PCSamplingGetDataParams) error {
+			if !first {
+				return nil
+			}
+			first = false
+			d := (*cupti.PCSamplingData)(nativePointer(p.PcSamplingData))
+			d.TotalSamples, d.NonUsrKernelsTotalSamples = total, nonUser
+			return nil
+		}
+	}
+	for _, tt := range []struct {
+		name                     string
+		query                    func(*cupti.PCSamplingGetDataParams) error
+		total, nonUserN, records uint64
+		unattributed             bool
+	}{
+		{"all non-user", nonUser(297527, 297527), 297527, 297527, 0, true},
+		{"samples, no PCs, none marked non-user", nonUser(12, 0), 12, 0, 0, true},
+		{"no samples", testPublicEmptyQuery, 0, 0, 0, false},
+		{"one PC", testPublicOnePC, 0, 0, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := testPublicControlAPI()
+			api.driver = func() (int, error) { return 13050, nil }
+			starter := func(ctx driver.Context, cfg Config) (*Session, error) {
+				return startSession(ctx, cfg, api, testPublicInventory, testPublicNames, tt.query)
+			}
+			report, err := capturePhase(context.Background(), 5, testPhaseConfig(), starter, func() error { return nil }, func(context.Context) error { return nil })
+			if errors.Is(err, ErrNoUserPCs) != tt.unattributed || (err != nil) != tt.unattributed {
+				t.Fatalf("capturePhase error = %v, want unattributed %v", err, tt.unattributed)
+			}
+			if (report.Unattributed() != nil) != tt.unattributed {
+				t.Errorf("Unattributed = %v, want %v", report.Unattributed(), tt.unattributed)
+			}
+			if !tt.unattributed {
+				if report.TotalSamples != 0 && report.PCRecords == 0 {
+					t.Errorf("accepted %d samples with no PC records", report.TotalSamples)
+				}
+				return
+			}
+			if report.TotalSamples != tt.total || report.NonUserSamples != tt.nonUserN || report.PCRecords != tt.records {
+				t.Errorf("report totals = %d samples, %d non-user, %d PC records; want %d, %d, %d",
+					report.TotalSamples, report.NonUserSamples, report.PCRecords, tt.total, tt.nonUserN, tt.records)
+			}
+			// The error names the sample count and both loaded versions.
+			for _, want := range []string{fmt.Sprint(tt.total) + " samples", fmt.Sprintf("CUPTI %d on CUDA driver 13050", report.Info.CUPTIVersion)} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+			if report.Info.DriverVersion != 13050 || report.Info.CUPTIVersion == 0 {
+				t.Errorf("Info versions = CUPTI %d, driver %d", report.Info.CUPTIVersion, report.Info.DriverVersion)
+			}
+			if !report.Info.Closed {
+				t.Error("session left open")
+			}
+		})
+	}
+}
+
+// TestPhaseCaptureUnattributedKeepsFirstFailure checks that the unattributed
+// error does not replace a workload failure, and that the report still says
+// the samples were unattributed.
+func TestPhaseCaptureUnattributedKeepsFirstFailure(t *testing.T) {
+	first := true
+	query := func(p *cupti.PCSamplingGetDataParams) error {
+		if first {
+			first = false
+			d := (*cupti.PCSamplingData)(nativePointer(p.PcSamplingData))
+			d.TotalSamples, d.NonUsrKernelsTotalSamples = 9, 9
+		}
+		return nil
+	}
+	starter := func(ctx driver.Context, cfg Config) (*Session, error) {
+		return startSession(ctx, cfg, testPublicControlAPI(), testPublicInventory, testPublicNames, query)
+	}
+	failed := errors.New("workload failed")
+	report, err := capturePhase(context.Background(), 5, testPhaseConfig(), starter, func() error { return nil }, func(context.Context) error { return failed })
+	if !errors.Is(err, failed) || errors.Is(err, ErrNoUserPCs) {
+		t.Fatalf("capturePhase error = %v, want only the workload failure", err)
+	}
+	if !errors.Is(report.Unattributed(), ErrNoUserPCs) {
+		t.Errorf("Unattributed = %v, want ErrNoUserPCs", report.Unattributed())
 	}
 }
