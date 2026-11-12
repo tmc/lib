@@ -128,9 +128,11 @@ var defaultMetricsRequest = metricsRequest{Sets: 2, Skip: 1, BudgetPPM: 10000, G
 // by the sets taken per kernel.
 var flagMetricsRequest = metricsRequest{Sets: 3, Skip: 1, BudgetPPM: 1000000, Gap: 4096}
 
-func (r metricsRequest) text(passes uint) string {
+// text is the request as the agent reads it. The pass count is not in it:
+// it depends on the chip, and each chip's directory carries its own.
+func (r metricsRequest) text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "passes %d\nsets %d\nskip %d\nbudget_ppm %d\ngap %d\n", passes, r.Sets, r.Skip, r.BudgetPPM, r.Gap)
+	fmt.Fprintf(&b, "sets %d\nskip %d\nbudget_ppm %d\ngap %d\n", r.Sets, r.Skip, r.BudgetPPM, r.Gap)
 	if r.Exclude != "" {
 		fmt.Fprintf(&b, "exclude %s\n", r.Exclude)
 	}
@@ -147,13 +149,23 @@ type metricsPlan interface {
 	Close() error
 }
 
-// A metricsBackend builds plans. The real one asks the loaded CUPTI about
-// device 0; tests supply their own.
+// A metricsBackend builds plans. The real one asks the loaded CUPTI; tests
+// supply their own.
 type metricsBackend interface {
-	// Chip names device 0's chip.
-	Chip() (string, error)
+	// Chips names every chip a plan can be built for.
+	Chips() ([]string, error)
 	// Plan configures names for chip.
 	Plan(chip string, names []string) (metricsPlan, error)
+}
+
+// chipMetrics is the request as one chip can meet it, or reason says why
+// it cannot and there is no plan.
+type chipMetrics struct {
+	names       []string
+	unavailable []metricUnavailable
+	passes      uint
+	plan        metricsPlan
+	reason      string
 }
 
 // metricUnavailable is a requested counter the chip does not offer.
@@ -170,7 +182,12 @@ type captureMetrics struct {
 	// Source is "flag" or "default".
 	Source string `json:"source"`
 	Reason string `json:"reason,omitempty"`
-	Chip   string `json:"chip,omitempty"`
+	// Chip is the chip the target's agent sampled on, and Names, Passes
+	// and Unavailable are the request as that chip met it. They are
+	// absent until an agent names its chip, which it does at its first
+	// sample: the controller configures every chip it can before the
+	// target starts and does not ask the device.
+	Chip string `json:"chip,omitempty"`
 	// Names are the counters collected, in the order of every Values.
 	Names []string `json:"names,omitempty"`
 	// Unavailable are requested counters left out. They have no values;
@@ -188,10 +205,15 @@ type captureMetrics struct {
 	// Resets counts half-collected sets abandoned by restarting the
 	// profiler.
 	Resets uint64 `json:"resets,omitempty"`
-	// SpentNanos is the time inside sampled launches, start to stop, and
-	// FirstNanos the first of them, which pays for profiler setup.
+	// SpentNanos is the time the target was held for sampling: profiler
+	// setup and every sampled launch, start to stop. FirstNanos is the
+	// setup and the first sampled launch, the part the budget does not
+	// count.
 	SpentNanos uint64 `json:"spent_ns"`
 	FirstNanos uint64 `json:"first_ns,omitempty"`
+	// PrepareNanos is the time the controller took to configure the
+	// counters before it started the target.
+	PrepareNanos uint64 `json:"prepare_ns,omitempty"`
 	// KernelNanos is the summed duration of every valid kernel record in
 	// the capture, the denominator of each kernel's share.
 	KernelNanos uint64 `json:"kernel_ns,omitempty"`
@@ -207,8 +229,9 @@ type captureMetrics struct {
 	Processes []metricsProcess `json:"processes,omitempty"`
 	Kernels   []kernelMetrics  `json:"kernels,omitempty"`
 
-	dir  string
-	plan metricsPlan
+	dir   string
+	plan  metricsPlan             // the plan of Chip
+	chips map[string]*chipMetrics // every chip configured, by name
 }
 
 // metricsProcess is one agent generation's account of its sampling.
@@ -265,9 +288,12 @@ type metricSet struct {
 }
 
 // prepareMetrics resolves a capture's counter request and writes it to a
-// directory under dir for the agent. It never fails the capture: a request
-// that cannot be met is returned with its Reason and no directory.
-// spec is the --metrics value, empty for the default.
+// directory under dir for the agent: request.txt, and for every chip the
+// backend can configure a directory named for the chip holding config.bin,
+// names.txt and its own request.txt with the pass count. The agent picks
+// its chip's. It never fails the capture: a request that cannot be met is
+// returned with its Reason and no directory. spec is the --metrics value,
+// empty for the default.
 func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*captureMetrics, string) {
 	m := &captureMetrics{Requested: spec, Source: "flag"}
 	request := flagMetricsRequest
@@ -292,12 +318,94 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 		m.Reason = "no counter backend"
 		return m, ""
 	}
-	chip, err := backend.Chip()
+	chips, err := backend.Chips()
+	if err == nil && len(chips) == 0 {
+		err = errors.New("the backend configures no chip")
+	}
 	if err != nil {
 		m.Reason = "no chip to configure counters for: " + firstLine(err)
 		return m, ""
 	}
-	m.Chip = chip
+	m.chips = map[string]*chipMetrics{}
+	planned := 0
+	for _, chip := range chips {
+		if !chipDirName(chip) {
+			continue
+		}
+		c := planChip(backend, chip, names)
+		m.chips[chip] = c
+		if c.plan != nil {
+			planned++
+		}
+	}
+	if planned == 0 {
+		// No chip can be sampled, so say why of the first.
+		if first := m.chips[chips[0]]; first != nil {
+			m.Reason, m.Unavailable = first.reason, first.unavailable
+			if len(chips) > 1 {
+				m.Reason = fmt.Sprintf("none of the %d chips this CUPTI knows can be sampled as asked; for one: %s", len(chips), first.reason)
+			}
+		} else {
+			m.Reason = fmt.Sprintf("no chip to configure counters for: chip name %q cannot name a directory", chips[0])
+		}
+		m.chips = nil
+		return m, ""
+	}
+	m.Request = &request
+	out := filepath.Join(dir, "metrics")
+	err = os.Mkdir(out, 0o700)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(out, "request.txt"), []byte(request.text()), 0o600)
+	}
+	for chip, c := range m.chips {
+		if err != nil {
+			break
+		}
+		if c.plan == nil {
+			continue
+		}
+		sub := filepath.Join(out, chip)
+		config, _ := c.plan.Configuration()
+		if err = os.Mkdir(sub, 0o700); err != nil {
+			break
+		}
+		if err = os.WriteFile(filepath.Join(sub, "config.bin"), config, 0o600); err != nil {
+			break
+		}
+		if err = os.WriteFile(filepath.Join(sub, "names.txt"), []byte(strings.Join(c.names, "\n")+"\n"), 0o600); err != nil {
+			break
+		}
+		err = os.WriteFile(filepath.Join(sub, "request.txt"), []byte(fmt.Sprintf("passes %d\n", c.passes)), 0o600)
+	}
+	if err != nil {
+		m.Reason = "write counter request: " + err.Error()
+		m.closePlans()
+		_ = os.RemoveAll(out)
+		return m, ""
+	}
+	m.dir = out
+	return m, out
+}
+
+// chipDirName reports whether chip can name a directory the agent will
+// open: the agent accepts letters, digits and underscores.
+func chipDirName(chip string) bool {
+	if chip == "" || len(chip) > 31 {
+		return false
+	}
+	for _, r := range chip {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// planChip configures names for chip, leaving out the counters the chip
+// does not offer. A chip that cannot be sampled comes back with its reason
+// and no plan.
+func planChip(backend metricsBackend, chip string, names []string) *chipMetrics {
+	c := &chipMetrics{names: names}
 	plan, err := backend.Plan(chip, names)
 	if err != nil {
 		// One counter the chip lacks refuses the whole configuration, so
@@ -306,46 +414,58 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 		for _, n := range names {
 			p, e := backend.Plan(chip, []string{n})
 			if e != nil {
-				m.Unavailable = append(m.Unavailable, metricUnavailable{Name: n, Error: firstLine(e)})
+				c.unavailable = append(c.unavailable, metricUnavailable{Name: n, Error: firstLine(e)})
 				continue
 			}
 			_ = p.Close()
 			kept = append(kept, n)
 		}
+		c.names = nil
 		if len(kept) == 0 {
-			m.Reason = fmt.Sprintf("%s offers none of the requested counters", chip)
-			return m, ""
+			c.reason = fmt.Sprintf("%s offers none of the requested counters", chip)
+			return c
 		}
 		if len(kept) == len(names) {
-			m.Reason = "counters do not configure together: " + firstLine(err)
-			return m, ""
+			c.reason = "counters do not configure together: " + firstLine(err)
+			return c
 		}
-		names = kept
-		if plan, err = backend.Plan(chip, names); err != nil {
-			m.Reason = "available counters do not configure together: " + firstLine(err)
-			return m, ""
+		if plan, err = backend.Plan(chip, kept); err != nil {
+			c.reason = "available counters do not configure together: " + firstLine(err)
+			return c
+		}
+		c.names = kept
+	}
+	c.plan = plan
+	_, c.passes = plan.Configuration()
+	return c
+}
+
+// use makes chip the capture's: the status reports the request as that
+// chip met it, and counter images are evaluated with its plan. It returns
+// why the chip has no plan, when it has none.
+func (m *captureMetrics) use(chip string) string {
+	m.Chip = chip
+	c := m.chips[chip]
+	if c == nil {
+		return fmt.Sprintf("the loaded CUPTI did not list the target's chip, %s, so nothing was configured for it", chip)
+	}
+	m.Names, m.Unavailable, m.Passes, m.plan = c.names, c.unavailable, c.passes, c.plan
+	return c.reason
+}
+
+// closePlans releases every plan the request holds.
+func (m *captureMetrics) closePlans() {
+	closed := false
+	for _, c := range m.chips {
+		if c.plan != nil {
+			_ = c.plan.Close()
+			closed = closed || c.plan == m.plan
 		}
 	}
-	config, passes := plan.Configuration()
-	m.Names, m.Passes, m.Request = names, passes, &request
-	out := filepath.Join(dir, "metrics")
-	err = os.Mkdir(out, 0o700)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(out, "config.bin"), config, 0o600)
+	if m.plan != nil && !closed {
+		_ = m.plan.Close()
 	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(out, "names.txt"), []byte(strings.Join(names, "\n")+"\n"), 0o600)
-	}
-	if err == nil {
-		err = os.WriteFile(filepath.Join(out, "request.txt"), []byte(request.text(passes)), 0o600)
-	}
-	if err != nil {
-		m.Reason = "write counter request: " + err.Error()
-		_ = plan.Close()
-		return m, ""
-	}
-	m.dir, m.plan = out, plan
-	return m, out
+	m.plan, m.chips = nil, nil
 }
 
 // agentMetrics is the agent's metrics-PID-GENERATION.json.
@@ -354,6 +474,7 @@ type agentMetrics struct {
 	PID          uint64 `json:"pid"`
 	Generation   uint64 `json:"generation"`
 	Reason       string `json:"reason"`
+	Chip         string `json:"chip"`
 	Launches     uint64 `json:"launches"`
 	Starts       uint64 `json:"starts"`
 	Resets       uint64 `json:"resets"`
@@ -523,13 +644,10 @@ func (m *captureMetrics) setAside(activities []captureActivity) []captureActivit
 // remaining activity records, which it returns. It releases the plan. A
 // request that was never sent to an agent is left as it is.
 func (m *captureMetrics) collect(activities []captureActivity) []captureActivity {
-	if m == nil || m.plan == nil {
+	if m == nil || m.plan == nil && m.chips == nil {
 		return activities
 	}
-	defer func() {
-		_ = m.plan.Close()
-		m.plan = nil
-	}()
+	defer m.closePlans()
 	files, _ := filepath.Glob(filepath.Join(m.dir, "metrics-*.json"))
 	sort.Strings(files)
 	byName := map[string]*kernelMetrics{}
@@ -550,6 +668,19 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
 		if a.Reason != "" {
 			reasons = append(reasons, a.Reason)
+		}
+		// The first agent to name a chip names the capture's. One that
+		// sampled on another chip has counters under another
+		// configuration, which this report has no place for.
+		var foreign string
+		switch {
+		case a.Chip == "" || a.Chip == m.Chip:
+		case m.Chip == "" && m.chips != nil:
+			if foreign = m.use(a.Chip); foreign != "" {
+				reasons = append([]string{foreign}, reasons...)
+			}
+		default:
+			foreign = fmt.Sprintf("sampled on chip %s; this capture reports the counters of %s", a.Chip, m.Chip)
 		}
 		index := map[uint32]*kernelMetrics{}
 		for _, k := range a.Kernels {
@@ -576,7 +707,9 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 				continue
 			}
 			set := metricSet{PID: a.PID, Nanos: s.Nanos}
-			set.Values, set.Error = m.evaluate(fmt.Sprintf("%s-%d.cdi", strings.TrimSuffix(path, ".json"), s.Image), s.Ranges)
+			if set.Error = foreign; foreign == "" {
+				set.Values, set.Error = m.evaluate(fmt.Sprintf("%s-%d.cdi", strings.TrimSuffix(path, ".json"), s.Image), s.Ranges)
+			}
 			km.Sets = append(km.Sets, set)
 			p.Sets++
 		}
@@ -662,6 +795,9 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 	if err != nil {
 		return nil, firstLine(err)
 	}
+	if m.plan == nil {
+		return nil, "no agent named the chip the image was collected on"
+	}
 	v, err := m.plan.Evaluate(image, 0)
 	if err != nil {
 		return nil, firstLine(err)
@@ -677,13 +813,12 @@ func (m *captureMetrics) evaluate(path string, ranges uint64) ([]float64, string
 	return v, ""
 }
 
-// abandon releases the plan of a request no agent will answer.
+// abandon releases the plans of a request no agent will answer.
 func (m *captureMetrics) abandon(reason string) {
-	if m == nil || m.plan == nil {
+	if m == nil || m.plan == nil && m.chips == nil {
 		return
 	}
-	_ = m.plan.Close()
-	m.plan = nil
+	m.closePlans()
 	if m.Reason == "" {
 		m.Reason = reason
 	}

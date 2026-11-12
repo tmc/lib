@@ -1928,9 +1928,17 @@ int cudaprof_test_offer_graph_kernel(uint32_t correlation, uint32_t graph, uint6
 
 /* The emulated range profiler; cupti_range_profiler.h says what it models.
    CUDAPROF_TEST_METRICS_REFUSE names a symbol whose samples Start refuses,
-   and CUDAPROF_TEST_METRICS_FAIL an entry point (initialize, enable, size)
+   and CUDAPROF_TEST_METRICS_FAIL an entry point (initialize, chip, enable, size)
    that fails, or "position" for an object that starts one pass ahead of
-   where it is told. */
+   where it is told. CUDAPROF_TEST_METRICS_INIT_MS makes initialization take
+   that long. */
+struct cudaprof_test_chip_params {
+	size_t structSize;
+	void *pPriv;
+	size_t deviceIndex;
+	const char *pChipName;
+};
+
 static struct {
 	int enabled;
 	int fresh;   /* no SetConfig since Enable */
@@ -1957,6 +1965,26 @@ static uint32_t range_hash(const char *s) {
 
 CUptiResult cuptiProfilerInitialize(CUpti_Profiler_Initialize_Params *pParams) {
 	if (pParams == NULL || range_fails("initialize")) return CUPTI_ERROR_UNKNOWN;
+	const char *ms = getenv("CUDAPROF_TEST_METRICS_INIT_MS");
+	if (ms != NULL) {
+		struct timespec wait = {0, atol(ms) * 1000000L};
+		(void)nanosleep(&wait, NULL);
+	}
+	return CUPTI_SUCCESS;
+}
+
+int cuCtxGetDevice(int *device) {
+	if (device == NULL) return 1;
+	*device = 0;
+	return 0;
+}
+
+/* cuptiDeviceGetChipName names the emulated chip, STUB, or the one
+   CUDAPROF_TEST_METRICS_CHIP names. */
+CUptiResult cuptiDeviceGetChipName(struct cudaprof_test_chip_params *pParams) {
+	if (pParams == NULL || pParams->structSize != sizeof *pParams || range_fails("chip")) return CUPTI_ERROR_INVALID_PARAMETER;
+	const char *chip = getenv("CUDAPROF_TEST_METRICS_CHIP");
+	pParams->pChipName = chip != NULL ? chip : "STUB";
 	return CUPTI_SUCCESS;
 }
 

@@ -1918,7 +1918,11 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		if backend == nil && o.Metrics != metricsOff {
 			backend = cuptiMetrics{}
 		}
+		begin := time.Now()
 		result.Metrics, o.metricsDir = prepareMetrics(backend, dir, o.Metrics, o.MetricsExclude)
+		if backend != nil && result.Metrics.Reason != "off" {
+			result.Metrics.PrepareNanos = uint64(time.Since(begin))
+		}
 		defer result.Metrics.abandon("the capture ended before the agent's counter report was read")
 	}
 	cmd := exec.Command(o.command[0], o.command[1:]...)

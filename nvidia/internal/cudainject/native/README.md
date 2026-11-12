@@ -620,11 +620,16 @@ aggregation remain separate dispositions. Queue loss is reported by origin
 
 `CUDAPROF_METRICS` names a directory holding a hardware-counter request, or
 is unset, empty, `0` or `off` for none. `cudaprof capture` fills the directory
-with `config.bin` (a range-profiler configuration image), `names.txt` (the
-counter names, one a line) and `request.txt` (lines of `key value`: `passes`,
-`sets`, `skip`, `budget_ppm`, `gap`, `exclude`; an unknown key refuses the
-request). The agent enables CUPTI's range profiler on the context of the first
-launch worth sampling and starts it around single launches, at most `sets`
+before the target starts, without asking the device what it is: `request.txt`
+(lines of `key value`: `sets`, `skip`, `budget_ppm`, `gap`, `exclude`; an
+unknown key refuses the request) and, for each chip the loaded CUPTI can
+configure the counters for, a directory named for the chip holding
+`config.bin` (a range-profiler configuration image), `names.txt` (the counter
+names, one a line) and a `request.txt` of its own with `passes`. At the first
+launch worth sampling the agent asks CUPTI for the chip of that launch's
+context, takes that chip's directory, and names the chip in its report. It
+then enables CUPTI's range profiler on the context and starts it around single
+launches, at most `sets`
 complete sets of values per kernel symbol and `budget_ppm` of the time since
 the first launch; see the comment at the top of `cupti_metrics.h` for what a
 sample costs and why a multi-pass set takes consecutive samples of one kernel.

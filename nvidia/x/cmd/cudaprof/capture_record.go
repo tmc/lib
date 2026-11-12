@@ -278,6 +278,12 @@ func wrapperNote(result captureResult) string {
 	return ""
 }
 
+// metricsDuration prints a cost to the millisecond: the parts are measured
+// on different clocks and their sum is an estimate.
+func metricsDuration(ns uint64) time.Duration {
+	return time.Duration(ns).Round(time.Millisecond)
+}
+
 // projectionNotes says how the projection differs from the journal totals the
 // headline just printed. Both differences are the caller's own policy, and
 // both are silent in every count above them: an excluded kernel and an
@@ -294,9 +300,14 @@ func projectionNotes(result captureResult) string {
 		fmt.Fprintf(&b, "  set aside %d kernel record(s) (%s) from the projection: %d launch(es) sampled for hardware counters and the launch either side of each; the attached journals still hold them, and metrics.set_aside.windows in the status names the intervals\n",
 			m.SetAside.Records, time.Duration(m.SetAside.Nanos), m.SetAside.Sampled)
 	}
-	if m := result.Metrics; m != nil && m.Sampled > 0 && m.FirstNanos > 0 {
-		fmt.Fprintf(&b, "  the first of %d sampled launch(es) held the target for %s while the profiler was set up; the later ones took %s together, and only they count against the sampling budget\n",
-			m.Sampled, time.Duration(m.FirstNanos).Round(time.Microsecond), time.Duration(m.SpentNanos-min(m.SpentNanos, m.FirstNanos)).Round(time.Microsecond))
+	if m := result.Metrics; m != nil && m.PrepareNanos+m.SpentNanos > 0 {
+		fmt.Fprintf(&b, "  hardware counters added about %s to this capture: %s configuring them before the target started",
+			metricsDuration(m.PrepareNanos+m.SpentNanos), metricsDuration(m.PrepareNanos))
+		if m.Sampled > 0 {
+			fmt.Fprintf(&b, ", %s holding the target while the profiler was set up and the first of %d launch(es) sampled, %s for the later ones, which alone count against the sampling budget",
+				metricsDuration(m.FirstNanos), m.Sampled, metricsDuration(m.SpentNanos-min(m.SpentNanos, m.FirstNanos)))
+		}
+		b.WriteString("; --metrics=off captures without them\n")
 	}
 	if n := uncheckedModules(result.Modules); n > 0 {
 		fmt.Fprintf(&b, "  %d module load(s) arrived after the agent's table of seen modules was full and were kept without a duplicate check, so the module census may count one image more than once\n", n)

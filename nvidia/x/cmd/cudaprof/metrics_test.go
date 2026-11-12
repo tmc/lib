@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -24,17 +25,24 @@ import (
 // stubMetrics is the counter backend of the stub agent's emulated range
 // profiler (internal/cudainject/native/testcupti/cupti_range_profiler.h).
 type stubMetrics struct {
+	chips   []string // the chips known; STUB alone when empty
 	chipErr error
-	lacks   map[string]bool // counters the chip does not offer
+	lacks   map[string]bool // counters the chip lacksOn, or every chip, does not offer
+	lacksOn string
 	passes  uint32
 	clash   bool // every counter configures alone, no two together
 }
 
-func (b stubMetrics) Chip() (string, error) { return "STUB", b.chipErr }
+func (b stubMetrics) Chips() ([]string, error) {
+	if b.chips != nil {
+		return b.chips, b.chipErr
+	}
+	return []string{"STUB"}, b.chipErr
+}
 
 func (b stubMetrics) Plan(chip string, names []string) (metricsPlan, error) {
 	for _, n := range names {
-		if b.lacks[n] {
+		if b.lacks[n] && (b.lacksOn == "" || b.lacksOn == chip) {
 			return nil, errors.New("add metrics: CUPTI_ERROR_INVALID_PARAMETER\nsecond line")
 		}
 	}
@@ -126,23 +134,38 @@ func TestPrepareMetrics(t *testing.T) {
 		exclude     string
 		source      string
 		reason      string
+		chip        string // the chip the agent turns out to have; STUB when empty
 		names       []string
 		unavailable []string
 		request     string
+		passes      string
+		dirs        []string // the chip directories written; STUB alone when nil
 	}{
 		{name: "default", backend: stubMetrics{}, source: "default", names: icache,
-			request: "passes 1\nsets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
 		{name: "flag", backend: stubMetrics{passes: 2}, spec: "icache-l2", exclude: "^k[0-9]+$", source: "flag", names: metricSets["icache-l2"],
-			request: "passes 2\nsets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\nexclude ^k[0-9]+$\n"},
+			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\nexclude ^k[0-9]+$\n", passes: "passes 2\n"},
+		// Every chip gets its own directory, and a chip that lacks a
+		// counter gets the rest of them; a chip whose name could not be a
+		// directory gets none.
+		{name: "two chips", backend: stubMetrics{chips: []string{"A1", "B_2", "../C"}, lacks: map[string]bool{metricIDCMisses: true}, lacksOn: "B_2"}, source: "default",
+			chip: "B_2", names: append(append([]string{}, icache[:3]...), icache[4:]...), unavailable: []string{metricIDCMisses},
+			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n", dirs: []string{"A1", "B_2"}},
+		{name: "one chip of two", backend: stubMetrics{chips: []string{"A1", "B_2"}, lacks: map[string]bool{metricInstructions: true}, lacksOn: "A1"}, spec: metricInstructions, source: "flag",
+			chip: "B_2", names: []string{metricInstructions},
+			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n", dirs: []string{"B_2"}},
+		{name: "no chip of two", backend: stubMetrics{chips: []string{"A1", "B_2"}, lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
+			reason: "none of the 2 chips this CUPTI knows can be sampled as asked; for one: A1 offers none of the requested counters", unavailable: []string{metricInstructions}},
+		{name: "no chips", backend: stubMetrics{chips: []string{}}, source: "default", reason: "no chip to configure counters for: the backend configures no chip"},
 		{name: "off", backend: stubMetrics{}, spec: "off", source: "flag", reason: "off"},
 		{name: "on", backend: stubMetrics{}, spec: "on", source: "flag", names: icache,
-			request: "passes 1\nsets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n"},
+			request: "sets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n"},
 		{name: "bad spec", backend: stubMetrics{}, spec: "nonesuch", source: "flag", reason: `"nonesuch" is neither a named set (icache, icache-l2) nor a counter name`},
 		{name: "no backend", source: "default", reason: "no counter backend"},
 		{name: "no chip", backend: stubMetrics{chipErr: errors.New("cuda: no device\ndetail")}, source: "default", reason: "no chip to configure counters for: cuda: no device"},
 		{name: "one unavailable", backend: stubMetrics{lacks: map[string]bool{metricIDCMisses: true}}, source: "default",
 			names: append(append([]string{}, icache[:3]...), icache[4:]...), unavailable: []string{metricIDCMisses},
-			request: "passes 1\nsets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
+			request: "sets 2\nskip 1\nbudget_ppm 10000\ngap 4096\n"},
 		{name: "none available", backend: stubMetrics{lacks: map[string]bool{metricInstructions: true}}, spec: metricInstructions, source: "flag",
 			reason: "STUB offers none of the requested counters", unavailable: []string{metricInstructions}},
 		{name: "clash", backend: stubMetrics{clash: true}, source: "default", reason: "counters do not configure together: too many passes"},
@@ -151,6 +174,16 @@ func TestPrepareMetrics(t *testing.T) {
 			dir := t.TempDir()
 			m, out := prepareMetrics(tt.backend, dir, tt.spec, tt.exclude)
 			defer m.abandon("")
+			// Until an agent names its chip the request reports none.
+			if m.Chip != "" || m.Names != nil || m.plan != nil {
+				t.Errorf("chip %q, names %q before any agent reported", m.Chip, m.Names)
+			}
+			chip := cmp.Or(tt.chip, "STUB")
+			if out != "" {
+				if why := m.use(chip); why != "" {
+					t.Fatalf("chip %s has no plan: %s", chip, why)
+				}
+			}
 			if m.Source != tt.source || m.Reason != tt.reason || !reflect.DeepEqual(m.Names, tt.names) {
 				t.Fatalf("source %q reason %q names %q; want %q, %q, %q", m.Source, m.Reason, m.Names, tt.source, tt.reason, tt.names)
 			}
@@ -173,13 +206,30 @@ func TestPrepareMetrics(t *testing.T) {
 				}
 				return
 			}
-			for name, want := range map[string]string{"names.txt": strings.Join(tt.names, "\n") + "\n", "request.txt": tt.request} {
+			for name, want := range map[string]string{"request.txt": tt.request, chip + "/names.txt": strings.Join(tt.names, "\n") + "\n", chip + "/request.txt": cmp.Or(tt.passes, "passes 1\n")} {
 				got, err := os.ReadFile(filepath.Join(out, name))
 				if err != nil || string(got) != want {
 					t.Errorf("%s = %q, %v; want %q", name, got, err, want)
 				}
 			}
-			config, err := os.ReadFile(filepath.Join(out, "config.bin"))
+			if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+				t.Errorf("the request wrote %d entries beside its own directory", len(entries)-1)
+			}
+			var dirs []string
+			entries, _ := os.ReadDir(out)
+			for _, e := range entries {
+				if e.IsDir() {
+					dirs = append(dirs, e.Name())
+				}
+			}
+			want := tt.dirs
+			if want == nil {
+				want = []string{"STUB"}
+			}
+			if !reflect.DeepEqual(dirs, want) {
+				t.Errorf("chip directories %q, want %q", dirs, want)
+			}
+			config, err := os.ReadFile(filepath.Join(out, chip, "config.bin"))
 			if want, _ := m.plan.Configuration(); err != nil || !bytes.Equal(config, want) {
 				t.Errorf("config.bin = %x, %v; want %x", config, err, want)
 			}
@@ -205,6 +255,8 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		spec    string
 		exclude string
 		env     []string
+		chips   []string
+		chip    string // the chip reported; STUB when a launch was sampled
 		reason  string
 		sampled uint64
 		resets  uint64
@@ -265,6 +317,31 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// is the first it tried to sample.
 		{name: "profiler will not initialize", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=initialize"},
 			reason: "cuptiProfilerInitialize: stub", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		// The agent cannot learn its chip, so it has no configuration to
+		// take.
+		{name: "chip name refused", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=chip"},
+			reason: "cuptiDeviceGetChipName: stub", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		// The target's chip is one the controller's CUPTI did not list.
+		{name: "chip not listed", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_CHIP=OTHER"}, chip: "OTHER",
+			reason:  "the loaded CUPTI did not list the target's chip, OTHER, so nothing was configured for it; the controller wrote no configuration for this chip",
+			kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		// A chip name that would leave the request directory is not used
+		// as one.
+		{name: "chip name is a path", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_CHIP=../STUB"},
+			reason: "chip name is not letters, digits and underscores", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
+		// The agent takes the directory of the chip it finds, not the
+		// first one written.
+		{name: "second of two chips", steps: []string{"k0*5"}, spec: spec, chips: []string{"STUB", "OTHER"}, env: []string{"CUDAPROF_TEST_METRICS_CHIP=OTHER"}, chip: "OTHER", sampled: 3,
+			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}}},
+		// What the profiler's setup costs is counted with the first
+		// sample, not with the later ones the budget is charged.
+		{name: "setup is the first sample's", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_INIT_MS=40"}, sampled: 3,
+			kernels: map[string]kernel{"k0": {5, 3, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if m.FirstNanos < 40e6 || m.SpentNanos < m.FirstNanos || m.SpentNanos-m.FirstNanos >= 40e6 {
+					t.Errorf("first %v of %v spent; want the 40 ms of setup in the first and not in the rest", time.Duration(m.FirstNanos), time.Duration(m.SpentNanos))
+				}
+			}},
 		{name: "default waits for its budget", steps: []string{"k0*50"},
 			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
 			check: func(t *testing.T, m *captureMetrics) {
@@ -273,8 +350,9 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 				}
 			}},
 		// A two-pass set needs 20 ms unspent before it starts, which 1% of
-		// 1.2 s is not.
-		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2,
+		// 1.2 s is not. The agent learns the pass count with its chip, at
+		// the first launch one pass would have fitted, and declines then.
+		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2, chip: "STUB",
 			reason: "no kernel was sampled within the request's budget; --metrics=on samples without waiting for it", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
 		// The same short run with --metrics=on is sampled from its second
 		// launch: on is the default set without the default's budget.
@@ -297,7 +375,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 			}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			backend := stubMetrics{passes: tt.passes}
+			backend := stubMetrics{passes: tt.passes, chips: tt.chips}
 			result, err := runCapture(t.Context(), captureOptions{
 				command:        append([]string{target, "metrics"}, tt.steps...),
 				Env:            append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...),
@@ -319,8 +397,15 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 			if m == nil {
 				t.Fatal("no metrics in the result")
 			}
-			if m.plan != nil {
-				t.Error("the plan was not released")
+			if m.plan != nil || m.chips != nil {
+				t.Error("the plans were not released")
+			}
+			wantChip := tt.chip
+			if wantChip == "" && tt.sampled > 0 {
+				wantChip = "STUB"
+			}
+			if wantNames := wantChip == "STUB" || wantChip != "" && tt.sampled > 0; m.Chip != wantChip || wantNames != (len(m.Names) > 0) {
+				t.Errorf("chip %q with names %q, want chip %q and names exactly when it is one the backend configured", m.Chip, m.Names, wantChip)
 			}
 			if m.Reason != tt.reason || m.Sampled != tt.sampled || m.Resets != tt.resets {
 				t.Errorf("reason %q, sampled %d, resets %d; want %q, %d, %d", m.Reason, m.Sampled, m.Resets, tt.reason, tt.sampled, tt.resets)
@@ -442,6 +527,68 @@ func stubImage(values ...float64) []byte {
 		binary.LittleEndian.PutUint64(image[24+8*i:], math.Float64bits(v))
 	}
 	return image
+}
+
+// TestCollectMetricsChips checks that the capture reports the chip its
+// first agent names, with that chip's counters, and gives no values to a
+// process that sampled on another chip or on one the controller could not
+// configure.
+func TestCollectMetricsChips(t *testing.T) {
+	// An agent has a set only if it found its chip's configuration.
+	report := func(chip string, sampled bool) map[string]any {
+		r := map[string]any{"chip": chip, "launches": 4, "kernels": []map[string]any{{"index": 1, "name": "k0", "launches": 4, "state": "ok"}}}
+		switch {
+		case sampled:
+			r["starts"], r["sets"] = 1, []map[string]any{{"image": 0, "kernel": 1, "ranges": 1, "ns": 100}}
+		case chip != "":
+			r["reason"] = "the controller wrote no configuration for this chip"
+		}
+		return r
+	}
+	backend := stubMetrics{chips: []string{"A1", "B_2", "C3"}, lacks: map[string]bool{metricInstructions: true}, lacksOn: "C3"}
+	for _, tt := range []struct {
+		name        string
+		chips       []string // one process each, in pid order
+		chip        string
+		names       int
+		unavailable int
+		errors      []string // one for each process that has a set
+		reason      string
+	}{
+		{name: "one chip", chips: []string{"B_2"}, chip: "B_2", names: 1, errors: []string{""}},
+		{name: "process without a sample first", chips: []string{"", "B_2"}, chip: "B_2", names: 1, errors: []string{""}},
+		{name: "two chips", chips: []string{"A1", "B_2", "A1"}, chip: "A1", names: 1,
+			errors: []string{"", "sampled on chip B_2; this capture reports the counters of A1", ""}},
+		{name: "chip the request does not configure", chips: []string{"C3"}, chip: "C3", unavailable: 1,
+			reason: "C3 offers none of the requested counters; the controller wrote no configuration for this chip"},
+		{name: "chip not listed", chips: []string{"Z9"}, chip: "Z9",
+			reason: "the loaded CUPTI did not list the target's chip, Z9, so nothing was configured for it; the controller wrote no configuration for this chip"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, out := prepareMetrics(backend, t.TempDir(), metricInstructions, "")
+			if out == "" {
+				t.Fatalf("no request: %s", m.Reason)
+			}
+			for i, chip := range tt.chips {
+				writeAgentMetrics(t, out, 100+i, report(chip, m.chips[chip] != nil && m.chips[chip].plan != nil), map[int][]byte{0: stubImage(float64(100 + i))})
+			}
+			m.collect(nil)
+			if m.Chip != tt.chip || len(m.Names) != tt.names || len(m.Unavailable) != tt.unavailable || m.Reason != tt.reason {
+				t.Errorf("chip %q, names %q, unavailable %v, reason %q; want %q, %d names, %d unavailable, %q", m.Chip, m.Names, m.Unavailable, m.Reason, tt.chip, tt.names, tt.unavailable, tt.reason)
+			}
+			if len(m.Kernels) != 1 || len(m.Kernels[0].Sets) != len(tt.errors) {
+				t.Fatalf("kernels %+v, want k0 with %d sets", m.Kernels, len(tt.errors))
+			}
+			for i, set := range m.Kernels[0].Sets {
+				if set.Error != tt.errors[i] || (set.Error == "") != reflect.DeepEqual(set.Values, []float64{float64(set.PID)}) {
+					t.Errorf("set %d = %v, error %q; want error %q and the process's value exactly without one", i, set.Values, set.Error, tt.errors[i])
+				}
+			}
+			if m.plan != nil || m.chips != nil {
+				t.Error("the plans were not released")
+			}
+		})
+	}
 }
 
 // TestCollectMetrics reads two processes' reports and joins them to the
@@ -944,27 +1091,31 @@ func TestCollectSetsSampledAside(t *testing.T) {
 	}
 }
 
-// TestProjectionNotesMetricsSetup checks that the headline reports what the
-// first sampled launch cost the target, apart from the samples the budget
-// counts, and says nothing when no launch was sampled.
-func TestProjectionNotesMetricsSetup(t *testing.T) {
+// TestProjectionNotesMetricsCost checks that the headline reports what
+// counters cost the capture, in total and by part, whether or not a launch
+// was sampled, and says nothing when they were off.
+func TestProjectionNotesMetricsCost(t *testing.T) {
 	tests := []struct {
 		name string
 		m    *captureMetrics
 		want string
 	}{
-		{"sampled", &captureMetrics{Sampled: 3, SpentNanos: 522_000_000, FirstNanos: 465_000_000},
-			"the first of 3 sampled launch(es) held the target for 465ms while the profiler was set up; the later ones took 57ms together"},
-		{"one sample", &captureMetrics{Sampled: 1, SpentNanos: 400_000_000, FirstNanos: 400_000_000},
-			"the first of 1 sampled launch(es) held the target for 400ms while the profiler was set up; the later ones took 0s together"},
-		{"none sampled", &captureMetrics{LaunchesSeen: 9}, ""},
-		{"off", nil, ""},
+		{"sampled", &captureMetrics{Sampled: 3, SpentNanos: 522_000_000, FirstNanos: 465_000_000, PrepareNanos: 150_000_000},
+			"hardware counters added about 672ms to this capture: 150ms configuring them before the target started, 465ms holding the target while the profiler was set up and the first of 3 launch(es) sampled, 57ms for the later ones, which alone count against the sampling budget; --metrics=off captures without them\n"},
+		{"one sample", &captureMetrics{Sampled: 1, SpentNanos: 400_000_000, FirstNanos: 400_000_000, PrepareNanos: 100_000_000},
+			"added about 500ms to this capture: 100ms configuring them before the target started, 400ms holding the target while the profiler was set up and the first of 1 launch(es) sampled, 0s for the later ones"},
+		{"none sampled", &captureMetrics{LaunchesSeen: 9, PrepareNanos: 150_000_000},
+			"hardware counters added about 150ms to this capture: 150ms configuring them before the target started; --metrics=off captures without them\n"},
+		{"setup without a sample", &captureMetrics{LaunchesSeen: 9, SpentNanos: 30_000_000, FirstNanos: 30_000_000, PrepareNanos: 150_000_000},
+			"hardware counters added about 180ms to this capture: 150ms configuring them before the target started; --metrics=off"},
+		{"off", &captureMetrics{Reason: "off"}, ""},
+		{"no request", nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			note := projectionNotes(captureResult{Metrics: tt.m, ChildrenFollowed: true})
-			if tt.want == "" && strings.Contains(note, "profiler was set up") {
-				t.Errorf("note %q reports a setup cost for a capture that sampled nothing", note)
+			if tt.want == "" && note != "" {
+				t.Errorf("note %q for a capture that asked for no counters", note)
 			}
 			if !strings.Contains(note, tt.want) {
 				t.Errorf("note %q lacks %q", note, tt.want)
