@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -265,7 +266,18 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	for i := len(arms) - 1; i >= 0; i-- {
 		order = append(order, i)
 	}
-	for _, m := range []int{1, 2, 3, 4, 8, 16} {
+	// LLAMA_MEGAKERNEL_AB_ROWS lists the decode row counts,
+	// comma-separated. Prefill chunks run as attention tiles, which the
+	// megakernel does not serve, so only decode rows share its grid.
+	shapes := []string{"1", "2", "3", "4", "8", "16"}
+	if v := os.Getenv("LLAMA_MEGAKERNEL_AB_ROWS"); v != "" {
+		shapes = strings.Split(v, ",")
+	}
+	for _, shape := range shapes {
+		m, err := strconv.Atoi(shape)
+		if err != nil || m < 1 || m > serveMegaMaxRows {
+			t.Fatalf("LLAMA_MEGAKERNEL_AB_ROWS: bad row count %q", shape)
+		}
 		// Bit identity, and warm-up.
 		var refToks []int32
 		var refKeys []uint64
@@ -279,11 +291,11 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("read smid: %v", err)
 			}
-			t.Logf("AB_SMID m=%d %s %v", m, a.name, sms)
+			t.Logf("AB_SMID m=%s %s %v", shape, a.name, sms)
 			if i == 0 {
 				refSMs = sms
 			} else {
-				t.Logf("AB_PLACEMENT m=%d %s_vs_LB1 ctas=%d/%d equal=%v", m, a.name, len(sms), len(refSMs), slices.Equal(sms, refSMs))
+				t.Logf("AB_PLACEMENT m=%s %s_vs_LB1 ctas=%d/%d equal=%v", shape, a.name, len(sms), len(refSMs), slices.Equal(sms, refSMs))
 			}
 			if i == 0 {
 				refToks, refKeys, refNorms = toks, keys, norms
@@ -292,7 +304,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			tokEq := slices.Equal(toks, refToks)
 			keyEq := slices.Equal(keys, refKeys)
 			normEq := slices.Equal(norms, refNorms)
-			t.Logf("AB_IDENTITY m=%d %s_vs_LB1 tokens_equal=%v head_keys_equal=%v keys=%d final_norm_bits_equal=%v", m, a.name, tokEq, keyEq, len(keys), normEq)
+			t.Logf("AB_IDENTITY m=%s %s_vs_LB1 tokens_equal=%v head_keys_equal=%v keys=%d final_norm_bits_equal=%v", shape, a.name, tokEq, keyEq, len(keys), normEq)
 		}
 
 		mega := make([][]float64, len(arms))  // per arm, per rep: mean of two legs' median launch ns
@@ -358,7 +370,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 				}
 			}
 			if len(megaIdx) != len(order)*steps {
-				t.Fatalf("m=%d rep %d: %d %s records, want %d", m, rep, len(megaIdx), kernel, len(order)*steps)
+				t.Fatalf("m=%s rep %d: %d %s records, want %d", shape, rep, len(megaIdx), kernel, len(order)*steps)
 			}
 			legMed := make([]float64, len(order))
 			legSum := make([]float64, len(order))
@@ -382,7 +394,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 					legSum[l] += float64(recs[i].End - recs[i].Start)
 				}
 				if legSum[l] > spans[l] || legSum[l] < 0.5*spans[l] {
-					t.Errorf("m=%d rep %d leg %d: kernel sum %.0f ns outside (50%%, 100%%] of event span %.0f ns", m, rep, l, legSum[l], spans[l])
+					t.Errorf("m=%s rep %d leg %d: kernel sum %.0f ns outside (50%%, 100%%] of event span %.0f ns", shape, rep, l, legSum[l], spans[l])
 				}
 				legSum[l] /= steps
 			}
@@ -400,9 +412,19 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			}
 		}
 		for ai, a := range arms {
-			t.Logf("AB_RAW m=%d %s mega_ns=%v", m, a.name, mega[ai])
+			t.Logf("AB_RAW m=%s %s mega_ns=%v", shape, a.name, mega[ai])
 		}
 		base := mega[0]
+		// The A/A arm's median delta is the floor every other arm's delta
+		// is read against.
+		aaFloor := math.NaN()
+		if ib := slices.IndexFunc(arms, func(a arm) bool { return a.name == "LB1b" }); ib >= 0 {
+			rel := make([]float64, reps)
+			for r := range rel {
+				rel[r] = (mega[ib][r] - base[r]) / base[r]
+			}
+			aaFloor = 100 * medianOf(rel)
+		}
 		for ai, a := range arms {
 			rel := make([]float64, reps)
 			faster, slower := 0, 0
@@ -419,9 +441,9 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			for r := range relTot {
 				relTot[r] = (total[ai][r] - total[0][r]) / total[0][r]
 			}
-			t.Logf("AB_RESULT m=%d %s mega_med_us=%.2f us_per_row=%.3f delta_vs_LB1=%+.3f%% faster=%d slower=%d p_sign=%.4g step_kernels_us=%.2f step_delta=%+.3f%% aa_noise=%.3f%%",
-				m, a.name, medianOf(mega[ai])/1e3, medianOf(mega[ai])/1e3/float64(m), 100*medianOf(rel), faster, slower, signTestP(faster, slower),
-				medianOf(total[ai])/1e3, 100*medianOf(relTot), 100*medianOf(noise[ai]))
+			t.Logf("AB_RESULT m=%s %s mega_med_us=%.2f us_per_row=%.3f delta_vs_LB1=%+.3f%% faster=%d slower=%d p_sign=%.4g step_kernels_us=%.2f step_delta=%+.3f%% aa_noise=%.3f%% aa_floor=%+.3f%%",
+				shape, a.name, medianOf(mega[ai])/1e3, medianOf(mega[ai])/1e3/float64(m), 100*medianOf(rel), faster, slower, signTestP(faster, slower),
+				medianOf(total[ai])/1e3, 100*medianOf(relTot), 100*medianOf(noise[ai]), aaFloor)
 		}
 	}
 }
