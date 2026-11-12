@@ -70,10 +70,13 @@ type Features struct {
 	// the work before them, and BoundaryNs is the device time those
 	// boundaries cost by the device's record. BoundaryMissing names a
 	// kind the device has no usable record for; a model that prices
-	// boundaries declines such a candidate.
+	// boundaries declines such a candidate. BodyTriggers counts the
+	// launches released part way through the kernel before them, which
+	// no record prices.
 	BoundaryN       int
 	BoundaryNs      float64
 	BoundaryMissing string
+	BodyTriggers    int
 
 	// Code says where the candidate's kernel text stands against the
 	// device's instruction-cache knee: one of the Code constants. It is
@@ -162,7 +165,14 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.LaunchN += l.Count
 		if l.Follows != "" {
 			f.BoundaryN += l.Count
-			if fact := dev.LaunchNs[l.Follows]; usable(fact.Basis, allowUnverified) {
+			if l.Trigger == TriggerBody {
+				// Between the two recorded ends, at a place the
+				// record does not give.
+				f.BodyTriggers += l.Count
+				if f.BoundaryMissing == "" {
+					f.BoundaryMissing = l.Follows + " triggered in the kernel body"
+				}
+			} else if fact := dev.LaunchNs[l.Follows]; usable(fact.Basis, allowUnverified) {
 				f.BoundaryNs += float64(l.Count) * fact.Value
 			} else if f.BoundaryMissing == "" {
 				f.BoundaryMissing = l.Follows

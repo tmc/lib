@@ -106,6 +106,21 @@ func Differences(dev DeviceFacts, a, b Candidate) []string {
 		return g
 	}
 	add("geometry", !slices.Equal(geometry(a), geometry(b)))
+	// The sites at which a candidate's dependent launches are
+	// released; how many launches use each is launch_count's business.
+	triggers := func(c Candidate) []string {
+		var ts []string
+		for _, l := range c.Launches {
+			if t := l.trigger(); t != "" && !slices.Contains(ts, t) {
+				ts = append(ts, t)
+			}
+		}
+		slices.Sort(ts)
+		return ts
+	}
+	if ta, tb := triggers(a), triggers(b); len(ta) > 0 && len(tb) > 0 {
+		add("pdl_trigger", !slices.Equal(ta, tb))
+	}
 	if fa, err := Extract(dev, a, true); err == nil {
 		if fb, err := Extract(dev, b, true); err == nil {
 			waves := func(f Features) []float64 {

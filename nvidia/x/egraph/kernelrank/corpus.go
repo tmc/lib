@@ -188,6 +188,12 @@ type Launch struct {
 	// Follows says how this launch reaches the device after the work
 	// before it: one of [Follows]. Empty means the record does not say.
 	Follows string `json:"follows,omitempty"`
+
+	// Trigger says where the kernel before this one released it, for a
+	// launch on a programmatic dependent launch edge: one of
+	// [Triggers]. Empty means the record says no more than Follows
+	// does.
+	Trigger string `json:"trigger,omitempty"`
 }
 
 // How a launch follows the work before it. The device idles for a
@@ -205,6 +211,34 @@ const (
 
 // Follows lists the launch boundary kinds.
 var Follows = []string{StreamQueued, GraphReplay, GraphPDL, GraphPDLEarly, Persistent, PersistentBarrier, HostWait}
+
+// Where the kernel before a dependent launch releases it. The two ends
+// are what [GraphPDLEarly] and [GraphPDL] already say. A trigger in the
+// body is neither: the dependent kernel starts while the rest of the
+// body runs, and how long the device idles depends on where in the body
+// the trigger sits, which no device record here measures.
+const (
+	TriggerEntry = "entry" // before any of the kernel's work
+	TriggerBody  = "body"  // part way through the kernel's work
+	TriggerEnd   = "end"   // after all of it, or never, so the kernel's exit releases the launch
+)
+
+// Triggers lists the trigger sites.
+var Triggers = []string{TriggerEntry, TriggerBody, TriggerEnd}
+
+// trigger returns where the launch was released, as recorded or as its
+// boundary kind implies, and "" for a launch on no dependent edge.
+func (l Launch) trigger() string {
+	switch {
+	case l.Trigger != "":
+		return l.Trigger
+	case l.Follows == GraphPDLEarly:
+		return TriggerEntry
+	case l.Follows == GraphPDL:
+		return TriggerEnd
+	}
+	return ""
+}
 
 // Work is the modelled work of one sample of a candidate, derived from the
 // kernel source and launch parameters. It is arithmetic, not measurement.
@@ -427,6 +461,15 @@ func (d Decision) Validate() error {
 			}
 			if l.Follows != "" && !slices.Contains(Follows, l.Follows) {
 				return fail("candidate %q: unknown launch boundary %q", c.Name, l.Follows)
+			}
+			switch {
+			case l.Trigger == "":
+			case !slices.Contains(Triggers, l.Trigger):
+				return fail("candidate %q: unknown trigger site %q", c.Name, l.Trigger)
+			case l.Follows != GraphPDL && l.Follows != GraphPDLEarly:
+				return fail("candidate %q: launch %s records a trigger but follows by %q, not a dependent launch edge", c.Name, l.Kernel, l.Follows)
+			case (l.Trigger == TriggerEntry) != (l.Follows == GraphPDLEarly):
+				return fail("candidate %q: launch %s is triggered at the %s but follows by %s", c.Name, l.Kernel, l.Trigger, l.Follows)
 			}
 		}
 		for _, s := range c.Samples {

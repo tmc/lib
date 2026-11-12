@@ -285,6 +285,10 @@ func sameWork(b Boundary, x, y Features) bool {
 	if b.SubmitGaps && (x.BoundaryN != y.BoundaryN || x.BoundaryNs != y.BoundaryNs || x.BoundaryMissing != y.BoundaryMissing) {
 		return false
 	}
+	if b.SubmitGaps && x.BodyTriggers+y.BodyTriggers > 0 {
+		// Two triggers in a body need not sit at the same place.
+		return false
+	}
 	if x.Code != y.Code || x.Code == CodeOver || x.ColdLaunches != y.ColdLaunches {
 		return false
 	}
