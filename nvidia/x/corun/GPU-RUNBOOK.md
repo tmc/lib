@@ -4,9 +4,8 @@ Host work is done; these steps need a device. Run every command under
 gpu-lock (which sets GPU_LOCK_HELD) and let it queue. The preregistration
 of step 3 is PREREG-corun.md, next to this file.
 
-Worktree: ~/tmp/lib-wt-llama-megakernel/wt-gpuos-corun (copy or check out
-branch work/gpuos-corun on the GPU host). All commands run from `nvidia/`
-with `GOWORK=off`.
+Check out branch work/gpuos-corun on the GPU host. All commands run
+from `nvidia/` with `GOWORK=off`.
 
 ## 1. Background block time (block 5): the ~20 µs limit
 
@@ -202,5 +201,5 @@ accepts).
   nvidia/cuda:13.5.0-devel-ubuntu24.04@sha256:d3fa71793540a2b76ab227ee00016e754da2758b7a51b49bc8a72543af5a8bc2:
   the partitioned kernel with a background role and the work-steal helpers
   compile for sm_89, sm_90a, sm_100a and sm_121a, with HMMA in the SASS.
-  Script and log: ~/tmp/lib-wt-llama-megakernel/20261111-gpuos-bg/nvcc.sh,
-  nvcc.log.
+  The check is not checked in: it wrote cudamega's generated sources to
+  .cu files and compiled each with `nvcc -std=c++17 -arch=<sm> -cubin`.
