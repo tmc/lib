@@ -13,7 +13,6 @@ func TestTargetMemoryGBps(t *testing.T) {
 		{"sm_100a", 8000},
 		{"sm_100f", 8000},
 		{"sm_103a", 8000},
-		{"sm_107a", 22000},
 		{"sm_120a", 1792},
 		{"sm_121a", 273},
 	}
@@ -26,6 +25,14 @@ func TestTargetMemoryGBps(t *testing.T) {
 		if err != nil || got != tt.want {
 			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
 		}
+	}
+	// Rubin has no profile, so it has no bandwidth to divide by.
+	spec, err := LookupArchTarget("sm_107a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := targetMemoryGBps(spec); err == nil {
+		t.Errorf("targetMemoryGBps(sm_107a) = %v, want an error", got)
 	}
 }
 

@@ -1,0 +1,63 @@
+package model
+
+import (
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
+)
+
+// TestEstimateTargetLatencyUsesProductCeiling checks that each target's
+// latency divides by its own product's bandwidth and BF16 tensor peak, and
+// that a target whose product has no tensor peak is left unknown rather
+// than priced at another product's.
+func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
+	cfg := ArchConfig{
+		HiddenSize:        4096,
+		IntermediateSize:  14336,
+		NumAttentionHeads: 32,
+		NumKeyValueHeads:  8,
+		HeadDim:           128,
+		WeightDType:       cudadtype.BF16,
+		KVDType:           cudadtype.BF16,
+	}
+	bytes, flops, err := layerTraffic(cfg, 1, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		target  string
+		gbps    float64 // cudadevicetable bandwidth; 0 for unknown
+		tflops  float64 // cudaroofline BF16 tensor peak
+		unknown string  // substring of the error when unknown
+	}{
+		{target: "sm_90a", gbps: 4800, tflops: 778},
+		{target: "sm_121a", gbps: 273, tflops: 88.46},
+		{target: "sm_100a", unknown: "no measured ceiling"},
+		{target: "sm_103a", unknown: "no measured ceiling"},
+		{target: "sm_107a", unknown: "no profile"},
+		{target: "sm_120a", unknown: "no measured ceiling"},
+	}
+	bundle, err := BuildMultiArchBundle("layer", cfg, []string{"sm_90a", "sm_121a", "sm_100a", "sm_103a", "sm_107a", "sm_120a"})
+	if err != nil {
+		t.Fatalf("BuildMultiArchBundle: %v", err)
+	}
+	for i, tt := range tests {
+		u := bundle.Units[i]
+		if u.Spec.Target != tt.target {
+			t.Fatalf("Units[%d].Spec.Target = %s, want %s", i, u.Spec.Target, tt.target)
+		}
+		if tt.unknown != "" {
+			if u.EstimatedLatencyUs != 0 || !strings.Contains(u.LatencyUnknown, tt.unknown) {
+				t.Errorf("%s: latency %v, unknown %q; want 0 and an error containing %q",
+					tt.target, u.EstimatedLatencyUs, u.LatencyUnknown, tt.unknown)
+			}
+			continue
+		}
+		want := max(float64(bytes)/(tt.gbps*1e3), float64(flops)/(tt.tflops*1e6)) + 2
+		if u.LatencyUnknown != "" || math.Abs(u.EstimatedLatencyUs-want) > 1e-9*want {
+			t.Errorf("%s: latency %v (%s), want %v", tt.target, u.EstimatedLatencyUs, u.LatencyUnknown, want)
+		}
+	}
+}

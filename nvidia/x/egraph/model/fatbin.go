@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 // ArchFamily identifies a Hopper or Blackwell hardware capability family.
@@ -226,7 +227,8 @@ type MultiArchTargetUnit struct {
 	Spec               ArchTargetSpec
 	EntrySymbol        string
 	CUDASource         string
-	EstimatedLatencyUs float64
+	EstimatedLatencyUs float64 // zero when LatencyUnknown is set
+	LatencyUnknown     string  // why no latency could be estimated, if none was
 }
 
 // MultiArchBundle packages per-target specialized CUDA kernel units and a
@@ -265,56 +267,63 @@ func (b *MultiArchBundle) NVCCFlags() [][]string {
 	return flags
 }
 
+// estimateTargetLatencyUs returns a roofline latency, in microseconds, for
+// one batch-1, 1024-token pass of cfg's layer on spec's product: the layer's
+// bytes over the product's memory bandwidth or its FLOPs over the product's
+// BF16 tensor peak, whichever is longer, plus 2 us of launch. It is an error
+// when the product has no listed bandwidth or no BF16 tensor peak; it never
+// borrows another product's.
 func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (float64, error) {
-	var peakTFLOPS float64
-	switch spec.Family {
-	case FamilyRubin_SM107:
-		peakTFLOPS = 25000.0
-	case FamilyBlackwellUltra_SM103:
-		peakTFLOPS = 4500.0
-	case FamilyBlackwellDC_SM100:
-		peakTFLOPS = 2250.0
-	case FamilyHopperSM90:
-		peakTFLOPS = 989.0
-	case FamilyBlackwellEdge_SM120:
-		if spec.ComputeMinor == 1 {
-			peakTFLOPS = 500.0
-		} else {
-			peakTFLOPS = 1600.0
-		}
-	default:
-		peakTFLOPS = 989.0
+	bytes, flops, err := layerTraffic(cfg, 1, 1024)
+	if err != nil {
+		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
+	}
+	if bytes == 0 {
+		return 0, fmt.Errorf("estimate %s latency: layer moves no bytes", spec.Target)
 	}
 	bwGBps, err := targetMemoryGBps(spec)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
 	}
-	breakdown, err := EstimateLayerCost(cfg, 1, 1024, "NVIDIA H200")
-	if err != nil || breakdown.TotalBytes == 0 {
-		return 10.0, nil
+	tflops, err := targetTensorTFLOPS(spec)
+	if err != nil {
+		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
 	}
-	memUs := float64(breakdown.TotalBytes) / (bwGBps * 1e3)
-	compUs := float64(breakdown.TotalFLOPs) / (peakTFLOPS * 1e6)
-	if compUs > memUs {
-		return compUs + 2.0, nil
-	}
-	return memUs + 2.0, nil
+	memUs := float64(bytes) / (bwGBps * 1e3)
+	compUs := float64(flops) / (tflops * 1e6)
+	return max(memUs, compUs) + 2.0, nil
 }
 
 // targetMemoryGBps returns the device memory bandwidth of spec's product,
 // or of its architecture's products when they agree, as cudadevicetable
-// lists it. Rubin has no profile and is costed at 22000 GB/s; any other
-// architecture without one, or whose products differ with no product
-// named, such as sm_89's L4 and L40S, is an error.
+// lists it. An architecture without a profile, such as Rubin's sm_107, or
+// whose products differ with no product named, such as sm_89's L4 and L40S,
+// is an error.
 func targetMemoryGBps(spec ArchTargetSpec) (float64, error) {
-	if spec.Family == FamilyRubin_SM107 {
-		return 22000.0, nil
-	}
 	p, err := cudadevicetable.LookupDevice(spec.Product, spec.ComputeMajor, spec.ComputeMinor)
 	if err != nil {
 		return 0, fmt.Errorf("target memory bandwidth: %w", err)
 	}
 	return float64(p.MemoryGBps.Value), nil
+}
+
+// targetTensorTFLOPS returns the BF16 tensor peak cudaroofline holds for
+// spec's product. A product with no device ceiling, or one without a BF16
+// tensor peak, is an error.
+func targetTensorTFLOPS(spec ArchTargetSpec) (float64, error) {
+	p, err := cudadevicetable.LookupDevice(spec.Product, spec.ComputeMajor, spec.ComputeMinor)
+	if err != nil {
+		return 0, fmt.Errorf("target tensor peak: %w", err)
+	}
+	ceil, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident)
+	if err != nil {
+		return 0, fmt.Errorf("target tensor peak: %w", err)
+	}
+	tflops, _, err := cudaroofline.NewModelWithCeiling(ceil).PeakTFLOPSFor(cudaroofline.BF16Tensor)
+	if err != nil {
+		return 0, fmt.Errorf("target tensor peak: %w", err)
+	}
+	return tflops, nil
 }
 
 func emitTargetUnitCUDA(layerName string, cfg ArchConfig, spec ArchTargetSpec) (entry string, src string) {
@@ -452,16 +461,16 @@ func BuildMultiArchBundle(layerName string, cfg ArchConfig, targets []string) (*
 			continue
 		}
 		seen[spec.Target] = true
-		latency, err := estimateTargetLatencyUs(cfg, spec)
-		if err != nil {
-			return nil, fmt.Errorf("build multi-arch bundle: %w", err)
-		}
 		entry, cudaSrc := emitTargetUnitCUDA(cleanName, cfg, spec)
 		u := MultiArchTargetUnit{
-			Spec:               spec,
-			EntrySymbol:        entry,
-			CUDASource:         cudaSrc,
-			EstimatedLatencyUs: latency,
+			Spec:        spec,
+			EntrySymbol: entry,
+			CUDASource:  cudaSrc,
+		}
+		if latency, err := estimateTargetLatencyUs(cfg, spec); err != nil {
+			u.LatencyUnknown = err.Error()
+		} else {
+			u.EstimatedLatencyUs = latency
 		}
 		units = append(units, u)
 		launcher := fmt.Sprintf("launch_%s_%s", cleanName, spec.Target)

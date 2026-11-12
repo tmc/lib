@@ -473,21 +473,7 @@ func EstimateLayerCost(cfg ArchConfig, batchM, seqLen int, device string) (*Laye
 		totalNs    float64
 	)
 	for _, op := range prog.Ops {
-		var b, f uint64
-		switch op.Kind {
-		case OpQProj, OpGateProj, OpOProj, OpGateUpProj, OpDownProj, OpMoEGroupedGateUp, OpMoEGroupedDown:
-			wBytes := uint64(op.N * op.K * wBits / 8)
-			xBytes := uint64(op.M * op.K * 2)
-			outBytes := uint64(op.M * op.N * 2)
-			b = wBytes + xBytes + outBytes
-			f = uint64(2 * op.M * op.N * op.K)
-		case OpPagedAttention, OpGatedPagedAttention:
-			b = uint64(op.M * op.K * prog.Config.NumKeyValueHeads * 64 * 2)
-			f = uint64(op.M * prog.Config.NumAttentionHeads * op.K * 4 * 64)
-		default:
-			b = uint64(op.M * max(op.K, 64) * 4)
-			f = uint64(op.M * max(op.K, 64) * 4)
-		}
+		b, f := opTraffic(prog.Config, op, wBits)
 		ns := float64(b) / bw
 		if tflops > 0 {
 			ns = math.Max(ns, float64(f)/(tflops*1000.0))
@@ -520,6 +506,39 @@ func EstimateLayerCost(cfg ArchConfig, batchM, seqLen int, device string) (*Laye
 		TotalNs:        totalNs,
 		ArithmeticI:    ai,
 	}, nil
+}
+
+// opTraffic returns the bytes op moves and the FLOPs it performs, with
+// weights wBits wide. It depends on no device.
+func opTraffic(cfg ArchConfig, op LayerOp, wBits int) (bytes, flops uint64) {
+	switch op.Kind {
+	case OpQProj, OpGateProj, OpOProj, OpGateUpProj, OpDownProj, OpMoEGroupedGateUp, OpMoEGroupedDown:
+		wBytes := uint64(op.N * op.K * wBits / 8)
+		xBytes := uint64(op.M * op.K * 2)
+		outBytes := uint64(op.M * op.N * 2)
+		return wBytes + xBytes + outBytes, uint64(2 * op.M * op.N * op.K)
+	case OpPagedAttention, OpGatedPagedAttention:
+		return uint64(op.M * op.K * cfg.NumKeyValueHeads * 64 * 2),
+			uint64(op.M * cfg.NumAttentionHeads * op.K * 4 * 64)
+	default:
+		return uint64(op.M * max(op.K, 64) * 4), uint64(op.M * max(op.K, 64) * 4)
+	}
+}
+
+// layerTraffic returns the bytes and FLOPs of one pass of cfg's layer at
+// batchM and seqLen, as [EstimateLayerCost] counts them.
+func layerTraffic(cfg ArchConfig, batchM, seqLen int) (bytes, flops uint64, err error) {
+	prog, err := BuildLayerProgram(cfg, batchM, seqLen)
+	if err != nil {
+		return 0, 0, err
+	}
+	wBits := max(prog.Config.WeightDType.Bits(), 4)
+	for _, op := range prog.Ops {
+		b, f := opTraffic(prog.Config, op, wBits)
+		bytes += b
+		flops += f
+	}
+	return bytes, flops, nil
 }
 
 // MultiBucketConfig configures multi-bucket M compilation.
