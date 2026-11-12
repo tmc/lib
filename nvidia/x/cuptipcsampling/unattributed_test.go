@@ -1,0 +1,144 @@
+package cuptipcsampling
+
+import (
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/cupti"
+)
+
+// A testBatch is one answer to a read: one PC record of five samples if pc
+// is set, and otherwise total samples, nonUser of them not of the user.
+type testBatch struct {
+	pc             bool
+	total, nonUser uint64
+}
+
+// testBatches returns a query that answers successive reads with batches.
+func testBatches(batches ...testBatch) func(*cupti.PCSamplingGetDataParams) error {
+	var mu sync.Mutex
+	return func(p *cupti.PCSamplingGetDataParams) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(batches) == 0 {
+			return nil
+		}
+		b := batches[0]
+		batches = batches[1:]
+		if b.pc {
+			return testPublicOnePC(p)
+		}
+		d := (*cupti.PCSamplingData)(nativePointer(p.PcSamplingData))
+		d.TotalSamples, d.NonUsrKernelsTotalSamples = b.total, b.nonUser
+		return nil
+	}
+}
+
+// TestSessionCloseUnattributed checks the guard at the level every reader
+// shares: a session read directly, with no phase around it, fails at Close
+// when its batches hold samples and no PC record.
+func TestSessionCloseUnattributed(t *testing.T) {
+	for _, tt := range []struct {
+		name                        string
+		batches                     []testBatch
+		reads                       int
+		samples, nonUser, pcRecords uint64
+		unattributed                bool
+	}{
+		{"all non-user", []testBatch{{total: 297527, nonUser: 297527}}, 1, 297527, 297527, 0, true},
+		{"two reads, all non-user", []testBatch{{total: 4, nonUser: 4}, {total: 6, nonUser: 6}}, 2, 10, 10, 0, true},
+		{"samples, none marked non-user", []testBatch{{total: 12}}, 1, 12, 0, 0, true},
+		{"no samples", nil, 2, 0, 0, 0, false},
+		{"never read", []testBatch{{total: 9, nonUser: 9}}, 0, 0, 0, 0, false},
+		{"PC then non-user", []testBatch{{pc: true}, {total: 9, nonUser: 9}}, 2, 14, 9, 1, false},
+		{"non-user then PC", []testBatch{{total: 9, nonUser: 9}, {pc: true}}, 2, 14, 9, 1, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := testPublicControlAPI()
+			api.driver = func() (int, error) { return 13050, nil }
+			s, err := startSession(5, testPublicConfig(), api, testPublicInventory, testPublicNames, testBatches(tt.batches...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < tt.reads; i++ {
+				if _, err := s.Read(); err != nil {
+					t.Fatalf("Read %d: %v", i, err)
+				}
+			}
+			if err := s.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			err = s.Close()
+			if errors.Is(err, ErrNoUserPCs) != tt.unattributed || (err != nil) != tt.unattributed {
+				t.Fatalf("Close = %v, want unattributed %v", err, tt.unattributed)
+			}
+			info := s.Info()
+			if info.TotalSamples != tt.samples || info.NonUserSamples != tt.nonUser || info.PCRecords != tt.pcRecords {
+				t.Errorf("Info totals = %d samples, %d non-user, %d PC records; want %d, %d, %d",
+					info.TotalSamples, info.NonUserSamples, info.PCRecords, tt.samples, tt.nonUser, tt.pcRecords)
+			}
+			if !info.Closed {
+				t.Error("session left open")
+			}
+			if tt.unattributed {
+				for _, want := range []string{"CUPTI 130001 on CUDA driver 13050", "libnvperf_host "} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("error %q does not contain %q", err, want)
+					}
+				}
+			}
+			// The verdict is the session's: a second Close repeats it.
+			if again := s.Close(); errors.Is(again, ErrNoUserPCs) != tt.unattributed {
+				t.Errorf("second Close = %v, want unattributed %v", again, tt.unattributed)
+			}
+		})
+	}
+}
+
+// TestSessionCloseUnattributedHandoff checks that batches delivered through
+// the ring to a concurrent consumer are counted too.
+func TestSessionCloseUnattributedHandoff(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		batches      []testBatch
+		samples      uint64
+		unattributed bool
+	}{
+		{"all non-user", []testBatch{{total: 7, nonUser: 7}, {total: 8, nonUser: 8}}, 15, true},
+		{"one PC", []testBatch{{total: 7, nonUser: 7}, {pc: true}}, 12, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testPublicConfig()
+			cfg.BufferCount, cfg.MaxOutputBytes, cfg.MaxReads, cfg.MaxNames = 3, 608, 10, 10
+			s, err := startSession(5, cfg, testPublicControlAPI(), testPublicInventory, testPublicNames, testBatches(tt.batches...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got int
+			stop, err := s.DrainConcurrent(func(Batch) error { got++; return nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range tt.batches {
+				if err := s.Handoff(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := stop(); err != nil {
+				t.Fatal(err)
+			}
+			if got != len(tt.batches) {
+				t.Fatalf("consumer saw %d batches, want %d", got, len(tt.batches))
+			}
+			err = s.Close()
+			if errors.Is(err, ErrNoUserPCs) != tt.unattributed || (err != nil) != tt.unattributed {
+				t.Fatalf("Close = %v, want unattributed %v", err, tt.unattributed)
+			}
+			if info := s.Info(); info.TotalSamples != tt.samples {
+				t.Errorf("Info.TotalSamples = %d, want %d", info.TotalSamples, tt.samples)
+			}
+		})
+	}
+}

@@ -42,6 +42,16 @@ func bindNVPerf() error {
 	return nil
 }
 
+// loadedLibraries returns the mapped libcupti and libnvperf_host.so.
+func loadedLibraries() (cupti, nvperf string) {
+	maps, err := os.ReadFile("/proc/self/maps")
+	if err != nil {
+		return "", ""
+	}
+	s := readNVPerfState(string(maps))
+	return s.cupti, s.mapped
+}
+
 func sameFile(a, b string) (bool, error) {
 	ai, err := os.Stat(a)
 	if err != nil {

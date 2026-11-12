@@ -76,22 +76,33 @@ type PhaseReport struct {
 	HardwareFull   bool    // True if hardware buffer overflow was reported
 }
 
-// ErrNoUserPCs reports a phase in which CUPTI counted samples and returned
+// ErrNoUserPCs reports a capture in which CUPTI counted samples and returned
 // no PC record: nothing was attributed to a kernel of the sampled context.
-// The totals are not a profile of the workload. Every such sample is
-// normally counted as non-user, which means the kernels ran in another
-// context or process, or CUPTI could not tie them to this one.
+// The totals are not a profile of the workload. CUPTI counts such samples
+// as non-user: it could not tie the code that ran to a module it knows.
+//
+// [Session.Close] returns it, with the counts, for a session whose batches
+// hold samples and no PC record, so every reader of a session sees it.
 var ErrNoUserPCs = errors.New("cuptipcsampling: samples were taken but no PC was attributed to the sampled context")
 
-// Unattributed returns an error wrapping [ErrNoUserPCs] when the phase
-// counted samples and holds no PC record, and nil otherwise. A phase with no
-// samples at all is not reported: the workload may be shorter than a period.
-func (r PhaseReport) Unattributed() error {
-	if r.TotalSamples == 0 || r.PCRecords != 0 {
+// unattributed returns an error wrapping [ErrNoUserPCs] for sample totals
+// with no PC record, and nil otherwise. No samples at all is not reported:
+// the workload may be shorter than a period.
+func unattributed(samples, nonUser, dropped, pcRecords uint64, cuptiVersion uint32, driverVersion int, nvperfHost string) error {
+	if samples == 0 || pcRecords != 0 {
 		return nil
 	}
-	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d",
-		ErrNoUserPCs, r.TotalSamples, r.NonUserSamples, r.DroppedSamples, r.Info.CUPTIVersion, r.Info.DriverVersion)
+	if nvperfHost == "" {
+		nvperfHost = "unknown"
+	}
+	return fmt.Errorf("%w: %d samples, %d non-user, %d dropped, CUPTI %d on CUDA driver %d, libnvperf_host %s",
+		ErrNoUserPCs, samples, nonUser, dropped, cuptiVersion, driverVersion, nvperfHost)
+}
+
+// Unattributed returns an error wrapping [ErrNoUserPCs] when the phase
+// counted samples and holds no PC record, and nil otherwise.
+func (r PhaseReport) Unattributed() error {
+	return unattributed(r.TotalSamples, r.NonUserSamples, r.DroppedSamples, r.PCRecords, r.Info.CUPTIVersion, r.Info.DriverVersion, r.Info.NVPerfHostLibrary)
 }
 
 // Loss reports whether samples were dropped, hardware buffer overflow
@@ -186,7 +197,8 @@ func (c *phaseController) recordBatch(b Batch) error {
 // are active; cleanup retries if disable fails.
 //
 // A phase that counts samples and returns no PC record fails with
-// [ErrNoUserPCs]; the report still carries its totals.
+// [ErrNoUserPCs], from the session's Close; the report still carries its
+// totals.
 //
 // Remaining PC records, dropped samples, consumer failure, and cancellation
 // are reported separately in the returned [PhaseReport].
@@ -433,12 +445,6 @@ func capturePhase(
 	}
 	if closeErr != nil {
 		combinedErr = errors.Join(combinedErr, fmt.Errorf("close session: %w", closeErr))
-	}
-
-	// A phase that failed some other way already says so; one that otherwise
-	// succeeded must not hand back unattributed totals as a capture.
-	if combinedErr == nil {
-		combinedErr = pc.report.Unattributed()
 	}
 
 	return pc.report, errors.Join(combinedErr, pc.report.MetadataErr)

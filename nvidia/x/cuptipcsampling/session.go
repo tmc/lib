@@ -14,6 +14,9 @@ import (
 // range/process/module identity. It does not synchronize or replay a workload.
 type samplingSession struct {
 	device          uint32
+	driverVersion   int
+	cuptiLibrary    string
+	nvperfHost      string
 	lease           *cuptiowner.Lease
 	control         *samplingControl
 	drain           *samplingBuffer
@@ -30,6 +33,32 @@ type samplingSession struct {
 	lossObserved    bool
 	final           samplingBatch
 	finalErr        error
+
+	// Totals over every valid batch the session has produced, by Read, by
+	// a concurrent drain, and as the final batch.
+	countMu                     sync.Mutex
+	samples, nonUser, pcRecords uint64
+	droppedTotal                uint64
+}
+
+// account adds a produced batch to the session totals.
+func (s *samplingSession) account(b samplingBatch) {
+	if !b.valid {
+		return
+	}
+	s.countMu.Lock()
+	defer s.countMu.Unlock()
+	s.samples += b.total
+	s.nonUser += b.nonUser
+	s.droppedTotal += b.dropped
+	s.pcRecords += uint64(len(b.pcs))
+}
+
+// counts returns the session totals.
+func (s *samplingSession) counts() (samples, nonUser, dropped, pcRecords uint64) {
+	s.countMu.Lock()
+	defer s.countMu.Unlock()
+	return s.samples, s.nonUser, s.droppedTotal, s.pcRecords
 }
 
 func (s *samplingSession) begin() error {
@@ -110,6 +139,7 @@ func (s *samplingSession) read() (samplingBatch, error) {
 	if err != nil {
 		s.control.failed = true
 	}
+	s.account(batch)
 	return batch, err
 }
 
@@ -138,7 +168,10 @@ func (s *samplingSession) finish(sharingComplete bool) (samplingBatch, error) {
 		lossErr = fmt.Errorf("cuptipcsampling: final sampling output has loss or remaining PCs: remaining %d, dropped %d, hardware buffer full %d, earlier read loss %v, consumer loss %v",
 			batch.remaining, batch.dropped, batch.hardwareFull, s.lossObserved, consumerLoss)
 	}
-	s.final, s.finalErr = batch, errors.Join(stopErr, copyErr, lossErr, consumerErr)
+	s.account(batch)
+	samples, nonUser, dropped, pcRecords := s.counts()
+	s.final, s.finalErr = batch, errors.Join(stopErr, copyErr, lossErr, consumerErr,
+		unattributed(samples, nonUser, dropped, pcRecords, s.control.version, s.driverVersion, s.nvperfHost))
 	if s.control.failed && s.finalErr == nil {
 		s.finalErr = errors.New("cuptipcsampling: sampling session previously failed")
 	}

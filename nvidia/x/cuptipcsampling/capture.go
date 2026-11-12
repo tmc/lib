@@ -130,7 +130,15 @@ type Info struct {
 	// DriverVersion is the CUDA version the loaded libcuda reports, as
 	// 1000*major + 10*minor, or 0 when it could not be read. It need not
 	// match CUPTIVersion; it is recorded so a capture names both.
-	DriverVersion            int
+	DriverVersion int
+	// CUPTILibrary and NVPerfHostLibrary are the libcupti and
+	// libnvperf_host.so files the process had mapped when the session
+	// started, or "" where that cannot be read.
+	CUPTILibrary, NVPerfHostLibrary string
+	// TotalSamples, NonUserSamples, DroppedSamples and PCRecords are sums
+	// over every valid batch the session has produced so far.
+	TotalSamples, NonUserSamples, DroppedSamples, PCRecords uint64
+
 	Context                  driver.Context
 	Config                   Config
 	Inventory                ReasonInventory
@@ -144,11 +152,10 @@ type Info struct {
 // Session owns an exclusively coordinated PC collector. Its zero value is not
 // usable. Serialize method calls and keep the CUDA context alive through Close.
 type Session struct {
-	pending       func() error
-	core          *samplingSession
-	config        Config
-	inventory     ReasonInventory
-	driverVersion int
+	pending   func() error
+	core      *samplingSession
+	config    Config
+	inventory ReasonInventory
 }
 
 // Start configures, verifies, enables and starts an explicit sampling range.
@@ -321,8 +328,9 @@ func startSession(ctx driver.Context, c Config, api samplingControlAPI, inventor
 	s := &Session{core: core, config: c, inventory: inventory}
 	if api.driver != nil {
 		// Diagnostic only: a failed query leaves it zero.
-		s.driverVersion, _ = api.driver()
+		core.driverVersion, _ = api.driver()
 	}
+	core.cuptiLibrary, core.nvperfHost = loadedLibraries()
 	adopt(core)
 	if err := core.begin(); err != nil {
 		if !core.control.touched {
@@ -358,8 +366,10 @@ func (s *Session) Stop() error {
 // The caller must first reach its workload boundary and finish all consumers
 // sharing native names, including queued ring batches. A failed disable retains
 // ownership for explicit retry.
-// Prior failures/loss remain errors even after successful cleanup. Close does
-// not destroy the CUDA context. Final remains available after storage release.
+// Prior failures/loss remain errors even after successful cleanup, and so
+// does [ErrNoUserPCs] for a session that counted samples and no PC record.
+// Close does not destroy the CUDA context. Final remains available after
+// storage release.
 func (s *Session) Close() error {
 	if s != nil && s.pending != nil {
 		return s.pending()
@@ -430,6 +440,7 @@ func (s *Session) DrainConcurrent(consumer func(Batch) error) (stop func() error
 			s.core.nameMu.Lock()
 			batch, snapErr := slot.SnapshotOwned(s.core.names)
 			s.core.nameMu.Unlock()
+			s.core.account(batch)
 			s.core.ring.Release(slot)
 
 			if snapErr != nil && firstErr == nil {
@@ -516,7 +527,9 @@ func (s *Session) Info() Info {
 		ringStats = s.core.ring.Stats()
 	}
 	_, consumerErr, _ := s.core.consumerState()
-	return Info{CUPTIVersion: inventory.CUPTIVersion, DriverVersion: s.driverVersion, Context: c.ctx, Config: config, Inventory: inventory, Effective: slices.Clone(c.config.effective), Verified: c.config.verified, Failed: c.failed || consumerErr != nil, Closed: s.core.closed, Reads: s.core.reads, Starts: c.starts, Stops: c.stops, RingStats: ringStats}
+	samples, nonUser, dropped, pcRecords := s.core.counts()
+	return Info{CUPTIVersion: inventory.CUPTIVersion, DriverVersion: s.core.driverVersion, CUPTILibrary: s.core.cuptiLibrary, NVPerfHostLibrary: s.core.nvperfHost,
+		TotalSamples: samples, NonUserSamples: nonUser, DroppedSamples: dropped, PCRecords: pcRecords, Context: c.ctx, Config: config, Inventory: inventory, Effective: slices.Clone(c.config.effective), Verified: c.config.verified, Failed: c.failed || consumerErr != nil, Closed: s.core.closed, Reads: s.core.reads, Starts: c.starts, Stops: c.stops, RingStats: ringStats}
 }
 
 func (s *Session) batch(b samplingBatch) Batch {

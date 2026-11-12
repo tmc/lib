@@ -670,10 +670,9 @@ func TestPhaseCaptureUnattributed(t *testing.T) {
 	}
 }
 
-// TestPhaseCaptureUnattributedKeepsFirstFailure checks that the unattributed
-// error does not replace a workload failure, and that the report still says
-// the samples were unattributed.
-func TestPhaseCaptureUnattributedKeepsFirstFailure(t *testing.T) {
+// TestPhaseCaptureUnattributedJoinsWorkloadFailure checks that the
+// unattributed error joins a workload failure and does not replace it.
+func TestPhaseCaptureUnattributedJoinsWorkloadFailure(t *testing.T) {
 	first := true
 	query := func(p *cupti.PCSamplingGetDataParams) error {
 		if first {
@@ -688,8 +687,8 @@ func TestPhaseCaptureUnattributedKeepsFirstFailure(t *testing.T) {
 	}
 	failed := errors.New("workload failed")
 	report, err := capturePhase(context.Background(), 5, testPhaseConfig(), starter, func() error { return nil }, func(context.Context) error { return failed })
-	if !errors.Is(err, failed) || errors.Is(err, ErrNoUserPCs) {
-		t.Fatalf("capturePhase error = %v, want only the workload failure", err)
+	if !errors.Is(err, failed) || !errors.Is(err, ErrNoUserPCs) {
+		t.Fatalf("capturePhase error = %v, want the workload failure and ErrNoUserPCs", err)
 	}
 	if !errors.Is(report.Unattributed(), ErrNoUserPCs) {
 		t.Errorf("Unattributed = %v, want ErrNoUserPCs", report.Unattributed())

@@ -41,9 +41,10 @@
 // [ErrNoStallReasons] on an empty inventory.
 //
 // A capture that counts samples and attributes none is not a profile.
-// CapturePhase fails with [ErrNoUserPCs] when a phase holds samples and no
-// PC record. Sampling a context while the work runs in another context or
-// process is quieter still: on the GB10 it counts no samples at all.
+// [Session.Close], and so CapturePhase, fails with [ErrNoUserPCs] when the
+// session's batches hold samples and no PC record. Sampling a context while
+// the work runs in another context or process is quieter still: on the
+// GB10 it counts no samples at all.
 //
 // Load every module a context will sample before PC sampling is first
 // configured on that context. This is observed behaviour on CUPTI 13.4 on a

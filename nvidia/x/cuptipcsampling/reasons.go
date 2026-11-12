@@ -73,7 +73,11 @@ func StallReasons(ctx driver.Context, maxReasons int) (ReasonInventory, error) {
 	if err != nil {
 		return ReasonInventory{}, err
 	}
-	return reasonInventory(inv, cupti.Path())
+	path := cupti.Path()
+	if _, nvperf := loadedLibraries(); nvperf != "" {
+		path += ", libnvperf_host " + nvperf
+	}
+	return reasonInventory(inv, path)
 }
 
 // reasonInventory converts a native inventory queried from the libcupti at
