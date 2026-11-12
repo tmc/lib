@@ -15,10 +15,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
+	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/nvidia/cupti"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/nvrtc"
@@ -220,12 +223,15 @@ func TestNativeHotLoopShortPeriod(t *testing.T) {
 // when its capture came back with every sample non-user. Of the domain's
 // callbacks, the module-profiled one alone has that effect.
 //
-// The subscriber tests log what CUPTI attributes and fail only if samples
-// with no PC record come back without [cuptipcsampling.ErrNoUserPCs]. Run
-// each in its own process. The package documentation records what they
-// measured.
+// The subscriber tests record what CUPTI 13.4 and 13.5 do on a GB10, so a
+// release that changes it is noticed: a module loaded with that callback
+// enabled must come back with samples, no PC record and
+// [cuptipcsampling.ErrNoUserPCs], and any other arrangement must be
+// attributed. They subscribe to CUPTI directly, because the package refuses
+// a context it has seen so treated; [TestNativeHotLoopRefusesProfiledModule]
+// covers that. Run each in its own process.
 func TestNativeHotLoopWithSubscriber(t *testing.T) {
-	testHotLoopSubscriber(t, subscriber{resource: true})
+	testHotLoopSubscriber(t, subscriber{resource: true, unattributed: true})
 }
 
 // TestNativeHotLoopWithIdleSubscriber is [TestNativeHotLoopWithSubscriber]
@@ -238,7 +244,7 @@ func TestNativeHotLoopWithIdleSubscriber(t *testing.T) {
 // with the subscription closed once the module has loaded, before sampling
 // is configured.
 func TestNativeHotLoopAfterSubscriber(t *testing.T) {
-	testHotLoopSubscriber(t, subscriber{resource: true, closeAfterLoad: true})
+	testHotLoopSubscriber(t, subscriber{resource: true, closeAfterLoad: true, unattributed: true})
 }
 
 // TestNativeHotLoopBeforeSubscriber is [TestNativeHotLoopWithSubscriber]
@@ -251,7 +257,7 @@ func TestNativeHotLoopBeforeSubscriber(t *testing.T) {
 // [TestNativeHotLoopWithSubscriber] with the subscription opened after the
 // context is retained and before the module loads.
 func TestNativeHotLoopSubscriberAfterContext(t *testing.T) {
-	testHotLoopSubscriber(t, subscriber{resource: true, openAfterContext: true})
+	testHotLoopSubscriber(t, subscriber{resource: true, openAfterContext: true, unattributed: true})
 }
 
 // TestNativeHotLoopWithModuleCallback is [TestNativeHotLoopWithSubscriber]
@@ -261,13 +267,22 @@ func TestNativeHotLoopWithModuleCallback(t *testing.T) {
 	testHotLoopSubscriber(t, subscriber{callbacks: []uint32{uint32(cupti.CbidResourceModuleLoaded)}})
 }
 
+// TestNativeHotLoopWithModuleProfiledCallback is
+// [TestNativeHotLoopWithSubscriber] with the module-profiled callback
+// enabled alone.
+func TestNativeHotLoopWithModuleProfiledCallback(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{callbacks: []uint32{uint32(cupti.CbidResourceModuleProfiled)}, unattributed: true})
+}
+
 // hotLoopCallbacksEnv names the resource callback ids, separated by
 // commas, that [TestNativeHotLoopWithResourceCallbacks] enables.
 const hotLoopCallbacksEnv = "CUPTI_PC_HOTLOOP_CBIDS"
 
 // TestNativeHotLoopWithResourceCallbacks is
 // [TestNativeHotLoopWithSubscriber] with only the resource callbacks named
-// in CUPTI_PC_HOTLOOP_CBIDS enabled, to find which of them it takes.
+// in CUPTI_PC_HOTLOOP_CBIDS enabled, to find which of them it takes. It
+// expects the samples unattributed exactly when the module-profiled
+// callback is among them.
 func TestNativeHotLoopWithResourceCallbacks(t *testing.T) {
 	var ids []uint32
 	for _, f := range strings.Split(os.Getenv(hotLoopCallbacksEnv), ",") {
@@ -283,17 +298,32 @@ func TestNativeHotLoopWithResourceCallbacks(t *testing.T) {
 	if len(ids) == 0 {
 		t.Skipf("%s names no resource callback ids", hotLoopCallbacksEnv)
 	}
-	testHotLoopSubscriber(t, subscriber{callbacks: ids})
+	testHotLoopSubscriber(t, subscriber{callbacks: ids, unattributed: slices.Contains(ids, uint32(cupti.CbidResourceModuleProfiled))})
 }
 
-// A subscriber says how a test holds its CUPTI callback subscription.
+// A subscriber says how a test holds its CUPTI callback subscription, and
+// what the test expects of the samples.
 type subscriber struct {
 	resource         bool     // enable the resource callback domain
 	callbacks        []uint32 // enable these resource callbacks alone
 	openAfterContext bool     // subscribe after the context is retained, not before
 	openAfterLoad    bool     // subscribe after the module loads, not before
 	closeAfterLoad   bool     // unsubscribe after the module loads, before sampling
+	unattributed     bool     // expect samples, no PC record and ErrNoUserPCs
 }
+
+// The callback of the subscriber tests counts the module loads it is told
+// of. purego never frees a callback, so the tests share one.
+var (
+	subscriberModules  atomic.Int64
+	subscriberCallback = sync.OnceValue(func() uintptr {
+		return purego.NewCallback(func(_ uintptr, domain cupti.CallbackDomain, cbid uint32, _ unsafe.Pointer) {
+			if domain == cupti.CbDomainResource && cbid == uint32(cupti.CbidResourceModuleLoaded) {
+				subscriberModules.Add(1)
+			}
+		})
+	})
+)
 
 func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 	if os.Getenv(hotLoopEnv) != "1" {
@@ -302,38 +332,31 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 	if _, err := cudalock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
 	}
-	var (
-		modules atomic.Int64
-		sub     *cupticallback.Subscription
-	)
+	subscriberModules.Store(0)
+	var sub cupti.Subscriber
 	subscribe := func() error {
 		var err error
-		sub, err = cupticallback.SubscribeFunc(func(evt *cupticallback.Event) {
-			if evt.Domain == cupti.CbDomainResource && evt.ID == uint32(cupti.CbidResourceModuleLoaded) {
-				modules.Add(1)
-			}
-		})
-		if err != nil {
+		if sub, err = cupti.Subscribe(subscriberCallback(), 0); err != nil {
 			return fmt.Errorf("subscribe: %w", err)
 		}
 		if mode.resource {
-			if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
+			if err := sub.EnableDomain(1, cupti.CbDomainResource); err != nil {
 				return fmt.Errorf("enable resource domain: %w", err)
 			}
 		}
 		for _, id := range mode.callbacks {
-			if err := sub.EnableCallback(cupti.CbDomainResource, id, true); err != nil {
+			if err := sub.EnableCallback(1, cupti.CbDomainResource, id); err != nil {
 				return fmt.Errorf("enable resource callback %d: %w", id, err)
 			}
 		}
 		return nil
 	}
 	unsubscribe := func() error {
-		if sub == nil {
+		if sub == 0 {
 			return nil
 		}
 		s := sub
-		sub = nil
+		sub = 0
 		return s.Unsubscribe()
 	}
 	defer func() {
@@ -364,22 +387,68 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 		},
 	})
 	if data, jerr := json.Marshal(report); jerr == nil {
-		t.Logf("hot loop report with subscriber %+v, open while sampling %v, that saw %d module loads: %s", mode, sub != nil, modules.Load(), data)
+		t.Logf("hot loop report with subscriber %+v, open while sampling %v, that saw %d module loads: %s", mode, sub != 0, subscriberModules.Load(), data)
 	}
 	if len(report.Arms) != 1 {
 		t.Fatalf("the arm did not run: %v", err)
 	}
-	if (mode.resource || slices.Contains(mode.callbacks, uint32(cupti.CbidResourceModuleLoaded))) && !mode.openAfterLoad && modules.Load() == 0 {
+	if (mode.resource || slices.Contains(mode.callbacks, uint32(cupti.CbidResourceModuleLoaded))) && !mode.openAfterLoad && subscriberModules.Load() == 0 {
 		t.Error("the subscriber saw no module load")
 	}
 	a := report.Arms[0]
-	switch {
-	case errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) && a.PCRecords == 0 && a.Total != 0:
-		t.Logf("unattributed: %v", a.err)
-	case a.err != nil:
+	if a.Total == 0 || a.Dropped != 0 || a.Full != 0 {
+		t.Fatalf("total=%d dropped=%d hardware buffer full=%d: %v", a.Total, a.Dropped, a.Full, a.err)
+	}
+	if mode.unattributed {
+		if !errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) || a.PCRecords != 0 || a.NonUser != a.Total {
+			t.Fatalf("total=%d non-user=%d pc records=%d err=%v; want every sample non-user, no PC record and ErrNoUserPCs: CUPTI now attributes a module loaded with the module-profiled callback enabled, or stopped saying so",
+				a.Total, a.NonUser, a.PCRecords, a.err)
+		}
+		return
+	}
+	if a.err != nil {
 		t.Fatal(a.err)
-	case a.Total != 0 && a.PCRecords == 0:
-		t.Fatalf("%d samples with no PC records and no error", a.Total)
+	}
+	if a.Named == 0 || a.NonUser*10 > a.Total {
+		t.Fatalf("total=%d non-user=%d samples in %s=%d pc records=%d; want the samples attributed", a.Total, a.NonUser, hotLoopKernel, a.Named, a.PCRecords)
+	}
+}
+
+// TestNativeHotLoopRefusesProfiledModule holds the subscription the way a
+// caller of this module would, through cupticallback with the resource
+// domain enabled, and loads the module under it. Start must then refuse the
+// context with [cuptipcsampling.ErrModuleProfiled] instead of sampling it.
+func TestNativeHotLoopRefusesProfiledModule(t *testing.T) {
+	if os.Getenv(hotLoopEnv) != "1" {
+		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
+	}
+	var profiled atomic.Int64
+	sub, err := cupticallback.SubscribeFunc(func(evt *cupticallback.Event) {
+		if evt.Domain == cupti.CbDomainResource && evt.ID == uint32(cupti.CbidResourceModuleProfiled) {
+			profiled.Add(1)
+		}
+	})
+	if err != nil {
+		t.Fatalf("subscribe: %v", err)
+	}
+	defer func() {
+		if err := sub.Unsubscribe(); err != nil {
+			t.Error(err)
+		}
+	}()
+	if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
+		t.Fatalf("enable resource domain: %v", err)
+	}
+	report, err := runHotLoop(nvrtcx.OutputCUBIN, []hotLoopArm{{Iters: hotLoopIters, Period: hotLoopPeriod}}, hotLoopHooks{})
+	t.Logf("handler saw %d module-profiled callbacks; err=%v", profiled.Load(), err)
+	if len(report.Arms) != 1 {
+		t.Fatalf("the arm did not run: %v", err)
+	}
+	if a := report.Arms[0]; !errors.Is(a.err, cuptipcsampling.ErrModuleProfiled) || a.Total != 0 {
+		t.Fatalf("total=%d err=%v; want Start to refuse with ErrModuleProfiled", a.Total, a.err)
 	}
 }
 
