@@ -31,6 +31,24 @@ type Megakernel struct {
 	Output Tensor
 	Stages []MegaStage
 	Impl   MegaImpl // launch-wide implementation choices
+
+	// MaxL2PreloadBytes, when positive, is the most bytes the stages may
+	// preload to the L2 cache between them ([Preload] to [LoadL2] or
+	// [LoadRingAndL2]), counting each tensor once. Zero means no bound
+	// was supplied, and there is no default: the bound is the measured L2
+	// capacity of the device the megakernel will run on, which only the
+	// caller knows. Staging into L2 helps while what is staged fits
+	// there and costs time when it does not.
+	//
+	// It is a field of the megakernel, though it describes a device,
+	// because the legality rules read only the megakernel:
+	// [Megakernel.ImplRefusals] and [Megakernel.ImplVariants] then refuse
+	// an oversized preload wherever a megakernel is checked, without
+	// each caller passing the bound again. It is not an implementation
+	// choice and not part of what a plan signature signs. Code that
+	// builds a megakernel anew, as [Plan.Megakernel] does, starts
+	// without a bound and must set it.
+	MaxL2PreloadBytes int64
 }
 
 // A MegaStage describes one stage inside a [Megakernel].

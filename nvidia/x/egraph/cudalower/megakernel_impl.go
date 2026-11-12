@@ -184,7 +184,9 @@ func (r ImplRefusal) String() string {
 //     else. Only row kernel stages are known to.
 //   - A Preload needs a stage that waits and reads the tensor, a tensor no
 //     stage of the megakernel writes, and addresses that no tensor the
-//     stage waits for decides.
+//     stage waits for decides. Preloads to L2 must also fit, between
+//     them, in [Megakernel.MaxL2PreloadBytes] when the caller supplied
+//     it.
 //   - HandoffSentinel needs each output to declare a value its producer
 //     never stores. Outputs cannot declare one, so it is refused.
 //   - A hint needs a tensor no stage may write during the launch, and a
@@ -284,7 +286,32 @@ func (m Megakernel) preloadRefusal(i int, p Preload) string {
 			}
 		}
 	}
+	if p.Place == LoadL2 || p.Place == LoadRingAndL2 {
+		if n := m.l2PreloadBytes(p.Tensor); m.MaxL2PreloadBytes > 0 && n > m.MaxL2PreloadBytes {
+			return fmt.Sprintf("the megakernel's L2 preloads come to %d bytes with %s, over the bound of %d", n, p.Tensor, m.MaxL2PreloadBytes)
+		}
+	}
 	return ""
+}
+
+// l2PreloadBytes returns the bytes of the tensors the stages of m preload
+// to L2, and of the input named name, each counted once.
+func (m Megakernel) l2PreloadBytes(name string) int64 {
+	names := []string{name}
+	for _, st := range m.Stages {
+		for _, p := range st.Impl.Preload {
+			if (p.Place == LoadL2 || p.Place == LoadRingAndL2) && !slices.Contains(names, p.Tensor) {
+				names = append(names, p.Tensor)
+			}
+		}
+	}
+	var n int64
+	for _, t := range m.Inputs {
+		if slices.Contains(names, t.Name) {
+			n += tensorByteSize(t)
+		}
+	}
+	return n
 }
 
 // writer returns the index of the first stage that writes the tensor named

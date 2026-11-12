@@ -340,3 +340,84 @@ func TestPreloadNVCC(t *testing.T) {
 		})
 	}
 }
+
+// TestPreloadBound checks that preloads to L2 are held to the caller's
+// bound on what they stage between them, that a megakernel without a
+// bound is held to none, and that the emitter refuses what the rule does.
+func TestPreloadBound(t *testing.T) {
+	// The gemm of rg reads w, 32 by 256 bf16, 16384 bytes, and bias, 32
+	// f32, 128 bytes. The bounds below are sizes for this test, not any
+	// device's.
+	const wBytes, biasBytes = 32 * 256 * 2, 32 * 4
+	w, bias := Preload{"w", LoadL2}, Preload{"bias", LoadL2}
+	preload := func(p ...Preload) func(m *Megakernel) {
+		return func(m *Megakernel) { m.Stages[1].Impl.Preload = p }
+	}
+	bounded := func(n int64) Megakernel {
+		m := implRowGEMM(t)
+		m.MaxL2PreloadBytes = n
+		return m
+	}
+	over := func(n, bound int, tensor string) string {
+		return fmt.Sprintf("the megakernel's L2 preloads come to %d bytes with %s, over the bound of %d", n, tensor, bound)
+	}
+	checkImpl(t, "no bound", bounded(0), preload(w, bias), 1, "", "")
+	checkImpl(t, "negative is no bound", bounded(-1), preload(w, bias), 1, "", "")
+	checkImpl(t, "at the bound", bounded(wBytes), preload(w), 1, "", "")
+	checkImpl(t, "both at the bound", bounded(wBytes+biasBytes), preload(w, bias), 1, "", "")
+	checkImpl(t, "one byte over", bounded(wBytes-1), preload(w), 1, w.String(), over(wBytes, wBytes-1, "w"))
+	checkImpl(t, "small tensor under", bounded(wBytes-1), preload(bias), 1, "", "")
+	checkImpl(t, "ring and L2 counts", bounded(wBytes-1), preload(Preload{"w", LoadRingAndL2}), 1, "Preload w ring_l2", over(wBytes, wBytes-1, "w"))
+	checkImpl(t, "ring alone does not", bounded(1), preload(Preload{"w", LoadRing}), 1, "", "")
+
+	// Together over a bound each is under: both are refused.
+	m := bounded(wBytes + biasBytes - 1)
+	preload(w, bias)(&m)
+	refused := m.ImplRefusals()
+	if len(refused) != 2 || refused[0].Reason != over(wBytes+biasBytes, wBytes+biasBytes-1, "w") || refused[1].Reason != over(wBytes+biasBytes, wBytes+biasBytes-1, "bias") {
+		t.Errorf("together over the bound: refusals %v, want both preloads", refused)
+	}
+	if _, err := m.CUDA(); err == nil || !strings.Contains(err.Error(), "stage 1: Preload w l2: "+over(wBytes+biasBytes, wBytes+biasBytes-1, "w")) {
+		t.Errorf("CUDA over the bound: error %v", err)
+	}
+
+	// What another preload stages in L2 counts whether or not it also
+	// loads through the ring; what it loads through the ring alone does
+	// not.
+	m = bounded(wBytes + biasBytes - 1)
+	preload(bias, Preload{"w", LoadRingAndL2})(&m)
+	if refused := m.ImplRefusals(); len(refused) != 2 || refused[0].Reason != over(wBytes+biasBytes, wBytes+biasBytes-1, "bias") {
+		t.Errorf("beside ring and L2: refusals %v, want both preloads", refused)
+	}
+	checkImpl(t, "beside ring alone", bounded(wBytes+biasBytes-1), preload(bias, Preload{"w", LoadRing}), 1, "", "")
+
+	// ImplVariants offers the preload that fits and refuses the other,
+	// and from a megakernel that already preloads, only what still fits.
+	count := func(m Megakernel) (variants []string, refusals int) {
+		vs, refused := m.ImplVariants(ImplAxes{Preload: []LoadPlace{LoadL2}})
+		for _, v := range vs[1:] {
+			for _, p := range v.Stages[1].Impl.Preload {
+				if !slices.ContainsFunc(m.Stages[1].Impl.Preload, func(q Preload) bool { return q == p }) {
+					variants = append(variants, p.Tensor)
+				}
+			}
+		}
+		for _, r := range refused {
+			if strings.Contains(r.Reason, "over the bound") {
+				refusals++
+			}
+		}
+		return variants, refusals
+	}
+	if v, n := count(bounded(wBytes - 1)); !slices.Equal(v, []string{"bias"}) || n != 1 {
+		t.Errorf("under a bound below w: variants preload %v with %d bound refusals, want bias and 1", v, n)
+	}
+	if v, n := count(bounded(0)); !slices.Equal(v, []string{"w", "bias"}) || n != 0 {
+		t.Errorf("without a bound: variants preload %v with %d bound refusals, want w, bias and 0", v, n)
+	}
+	withW := bounded(wBytes + biasBytes - 1)
+	preload(w)(&withW)
+	if v, n := count(withW); len(v) != 0 || n != 1 {
+		t.Errorf("w preloaded, bias one byte too many: variants preload %v with %d bound refusals, want none and 1", v, n)
+	}
+}
