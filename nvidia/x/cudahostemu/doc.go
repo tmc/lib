@@ -42,6 +42,43 @@
 // on small inputs. It does not model timing, memory ordering beyond
 // barriers, or the GPU's floating-point contraction choices.
 //
+// # Dynamic shared memory
+//
+// A kernel declares dynamic shared memory as it does for a device,
+//
+//	extern __shared__ float s[];
+//
+// and the launch gives its size in bytes: the third argument of
+// eg_emu_launch(grid, block, bytes, kernel, args...), the position it has in
+// kernel<<<grid, block, bytes>>> and the value that
+// [github.com/tmc/lib/nvidia/x/cudalaunch.Launcher.SharedMem] takes. No
+// host-only macro or fixed size is needed. [Run] rewrites the declaration
+// with [RewriteExternShared], because C++ cannot spell it.
+//
+// Each block has its own region, filled with 0xff bytes (zeros under
+// EG_EMU_ZERO_SMEM) when the block starts and 1024-byte aligned whatever
+// alignment the declaration asks for. Every extern __shared__ array names
+// the region's first byte, so two of them alias and a kernel divides the
+// region by hand. Static __shared__ arrays are separate storage: the
+// emulator does not place the dynamic region directly after them as a
+// device does (16 bytes after the start of a 12-byte static array on the
+// one device tried, an NVIDIA GB10, where the region was therefore not
+// 1024-byte aligned), so a kernel that runs off the end of a static array
+// into dynamic memory, or that depends on the region's address, behaves
+// differently here. TestDynamicSharedOnDevice prints both layouts and runs
+// one kernel with two sizes on a device and on the emulator; on a device
+// not listed here the kernel's results are expected to match and the layout
+// is unknown.
+//
+// The emulator cannot check an index, because the kernel reaches the region
+// through ordinary pointers. Instead 1024 bytes of 0xff follow the region:
+// a read past the end reads 0xff, and a write past the end fails the run
+// when the block finishes, naming the byte and the launch's size. That
+// holds for a launch of zero bytes too, where every access is past the end.
+// A write more than 1024 bytes past the end is not detected. Launches made
+// by [CheckHazards] and [RunWithTMEM] allocate at least 65536 bytes, so
+// they detect only writes past that.
+//
 // Timing is estimated separately, without running kernel source:
 // [SimulateTimeline] schedules a [TimelineProgram], each warp's TMA,
 // mbarrier, MMA and tensor-memory instructions, against a fixed latency

@@ -73,6 +73,12 @@ type Buffer struct {
 func Poison(n int) []byte { return bytes.Repeat([]byte{0xff}, n) }
 
 // A Program is kernel source and the statement that launches it.
+//
+// Source may declare dynamic shared memory as CUDA does, with
+// "extern __shared__ T name[];": Run passes it through
+// [RewriteExternShared]. The region's size in bytes is the third argument
+// of eg_emu_launch in Launch, as it is the third launch parameter of
+// kernel<<<grid, block, bytes>>>.
 type Program struct {
 	Source  string   // kernels and launchers, compiled after the headers
 	Launch  string   // C++ statements run in main once buffers are bound
@@ -106,7 +112,7 @@ func Run(ctx context.Context, dir string, p Program) (map[string][]byte, error) 
 		main.WriteString("#include \"" + SGLangMock + "\"\n")
 	}
 	main.WriteString("#line 1 \"source\"\n")
-	main.WriteString(p.Source)
+	main.WriteString(RewriteExternShared(p.Source))
 	main.WriteString("\n#line 1 \"main\"\nint main() {\n")
 	for _, b := range p.Buffers {
 		in := filepath.Join(dir, b.Name+".bin")

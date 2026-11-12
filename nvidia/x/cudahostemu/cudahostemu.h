@@ -248,6 +248,71 @@ struct eg_emu_bulk {
     std::vector<unsigned char> data;
 };
 
+// --- dynamic shared memory -------------------------------------------------
+
+// An eg_emu_smem_buf is one block's dynamic shared memory: size() bytes at
+// a 1024-byte aligned address, followed by eg_emu_smem_guard bytes of 0xff.
+// A read past the end therefore reads 0xff bytes, and a write past the end
+// (within the guard) fails the run when the block is destroyed: the
+// emulation cannot check an index, since kernels reach the memory through
+// plain pointers, but it does not let such a write pass silently.
+//
+// Launchers call assign with the launch's size plus eg_emu_smem_slack, the
+// 16 bytes of slack they allocated before the guard existed; assign takes
+// it off, so that size() is the launch's size and the launch code (which
+// other packages' tests patch by its text) is unchanged.
+constexpr size_t eg_emu_smem_align = 1024, eg_emu_smem_guard = 1024, eg_emu_smem_slack = 16;
+struct eg_emu_smem_buf {
+    std::vector<unsigned char> raw;
+    size_t off = 0, n = 0;
+
+    void assign(size_t bytes, unsigned char fill) {
+        n = bytes < eg_emu_smem_slack ? 0 : bytes - eg_emu_smem_slack;
+        raw.assign(n + eg_emu_smem_guard + eg_emu_smem_align, 0xff);
+        off = (eg_emu_smem_align - (uintptr_t)raw.data() % eg_emu_smem_align) % eg_emu_smem_align;
+        std::memset(data(), fill, n);
+    }
+    unsigned char* data() { return raw.data() + off; }
+    const unsigned char* data() const { return raw.data() + off; }
+    size_t size() const { return n; }
+    bool empty() const { return n == 0; }
+    ~eg_emu_smem_buf() {
+        for (size_t i = 0; i < eg_emu_smem_guard && !raw.empty(); ++i) {
+            if (data()[n + i] == 0xff) continue;
+            std::fprintf(stderr, "cudahostemu: a block wrote byte %zu of its dynamic shared memory, past the launch's %zu bytes\n", n + i, n);
+            std::fflush(stderr);
+            std::_Exit(3);
+        }
+    }
+};
+
+inline unsigned char* eg_emu_dynamic_smem();
+
+// Dynamic shared memory declared the CUDA way. C++ has no spelling for
+// "extern __shared__ T name[];", so cudahostemu.RewriteExternShared (which
+// cudahostemu.Run applies) turns each such declaration into one of the two
+// forms below. Either way every declaration names the start of the current
+// block's dynamic shared memory, whose size is the launch's smem argument,
+// so several declarations alias one region, as they do on a GPU, and static
+// __shared__ arrays are separate storage.
+//
+// In a function body the name becomes a reference to an array of unknown
+// bound, "T (&name)[] = eg_emu_dynamic_shared_array<T[]>();", which behaves
+// as the array does in every expression.
+template <class A> A& eg_emu_dynamic_shared_array() {
+    return *reinterpret_cast<A*>(eg_emu_dynamic_smem());
+}
+
+// At namespace scope there is no per-block object to bind a reference to,
+// so the name becomes an eg_emu_dynamic_shared<T>, which converts to T* on
+// each use: name[i], name + n, a C-style cast and passing it as a T* work;
+// reinterpret_cast<U*>(name) and deducing a template argument from name do
+// not compile (write &name[0]).
+template <class T> struct eg_emu_dynamic_shared {
+    operator T*() const { return reinterpret_cast<T*>(eg_emu_dynamic_smem()); }
+    template <class U> explicit operator U*() const { return (U*)eg_emu_dynamic_smem(); }
+};
+
 struct eg_emu_block {
     int nthreads;
     std::mutex bar_mu;
@@ -269,7 +334,7 @@ struct eg_emu_block {
     std::map<uint64_t*, eg_emu_mbar> mbars;
     std::map<unsigned char*, eg_emu_bulk> bulk;  // by destination
     std::vector<std::unique_ptr<eg_emu_warp>> warps;
-    std::vector<unsigned char> smem;  // dynamic shared memory
+    eg_emu_smem_buf smem;  // dynamic shared memory
 
     // Keyed per-block shared memory (MOE8_SHARED / EG_EMU_SHARED).
     std::mutex mu;
