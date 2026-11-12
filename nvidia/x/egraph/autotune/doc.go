@@ -59,9 +59,11 @@
 // compiles [KnobPreamble] output with NVRTC for sm_121a and sm_90a.
 //
 // Not included: the spec's gate of at least 5% lower median latency than
-// the analytical model on a 4-layer Llama block within 8 trials. It needs a
-// tuning budget this package does not spend. Stall thresholds and penalties
-// are heuristics, not measured.
+// the analytical model on a 4-layer Llama block within 8 trials. This
+// package has no Llama block to tune, and the SGEMM does not stand in for
+// one: on GB10 the candidate its analytical costs rank first was also the
+// fastest measured, so the search had nothing to gain. Stall thresholds and
+// penalties are heuristics, not measured.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia.
