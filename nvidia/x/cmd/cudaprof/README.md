@@ -160,49 +160,64 @@ all of them. A process is one *generation* (a pid, and a number that
 changes if the pid execs again). `cudaprof processes run.pprof` lists them:
 
 	process completeness: NOT complete: pid 45 killed-with-records (2 record(s) flushed, no finalized record)
-	run_completeness failed, outcome not-finalized, selection all
+	run_completeness partial, outcome not-finalized, selection all
 	finalized 1, killed-after-finalize 0, killed-with-records 1, empty 2, failed 0, unselected 0
 	ROLE    PID  STATE                SELECTED  TRIGGER     RECORDS  ACTIVITY  END             COMMAND
-	target  41   empty                yes       -           2        0         signal SIGKILL  -
+	target  41   empty                yes       controller  6        0         signal SIGKILL  -
 	child   42   finalized            yes       controller  7        3         -               -
+	child   44   empty                yes       -           2        0         -               -
 	child   45   killed-with-records  yes       -           5        2         -               -
-	child   46   empty                yes       -           2        0         -               -
 
 COMMAND is filled on linux, and elsewhere under `--processes=cmd:`.
 
 | State | Journal | Qualifies |
 |---|---|---|
-| `finalized` | ends in a finalized record | yes |
+| `finalized` | ends in a finalized record and holds device work | yes |
 | `killed-after-finalize` | finalized, and the target then died by SIGKILL | yes |
-| `empty` | no finalized record, and the process ran no CUDA | yes |
+| `empty` | no device work: finalized without a kernel, copy or set record, or no finalized record and the process ran no CUDA | yes |
 | `killed-with-records` | no finalized record (or cut mid-record), and the process had device work | no |
 | `failed` | the agent failed to load, reported a failure, or the journal is not this capture's | no |
 
 One selected generation that does not qualify makes `run_completeness`
-`partial` (`failed` when the target ran no CUDA and the generation was
-one of its collectors), and `compare`, `gaps`, `iterations`, `qualify`,
+`partial`: the records of the generations that finalized stay in the
+capture and its totals, and the one that did not is named. That holds
+whichever process it was, the target included. The run is `failed` only
+when no generation finalized at all. `compare`, `gaps`, `iterations`, `qualify`,
 `correlate`, `dependency`, `memory`, `advise`, `campaign` and the export
 comparisons refuse the capture, naming the pid and its state. There is no
 flag that makes them read it: the lost records are the ones CUPTI held when
 the process died, and nothing says how many there were.
 
-`empty` is proved, not assumed. The agent writes a `device_active` note
-the first time CUPTI asks it for a buffer; a journal with no such note,
-from an agent whose capability record says it writes one, ran no CUDA. A
-launcher, a tokenizer or a shell killed with SIGKILL is `empty` and costs
-nothing, however many there are. A process that initialized CUDA and was
-then killed is `killed-with-records` even if it launched no kernel: CUPTI
-held its API records.
+`empty` is proved, not assumed, and there are two proofs. A generation
+that finalized says what it held: with no kernel, copy or set record it
+initialized CUDA, or did not, and launched nothing (`no_device_work` in
+`worker_generations`; its disposition is still `finalized`). A generation
+that did not finalize is empty only by the agent's `device_active` note,
+written the first time CUPTI asks for a buffer: a journal with no such
+note, from an agent whose capability record says it writes one, ran no
+CUDA. A launcher, a tokenizer or a shell killed with SIGKILL is `empty`
+and costs nothing, however many there are, and so is a process that
+finalized with nothing to show. Neither is ever a failure of the capture.
+
+A process that initialized CUDA and was killed without finalizing is
+`killed-with-records` even when its journal holds no activity record:
+CUPTI delivers records when it flushes, so nothing flushed is not nothing
+recorded. On GB10 two workers killed this way had 0 records in their
+journals and had each launched about 3000 kernels.
 
 Under the default preload injection every process the target starts is a
 generation, a shell's `dirname` and `sleep` included. One that exits
-normally is `finalized` with no activity; one that is killed is `empty`.
+normally or is killed is `empty`.
 
 The status carries the same account as `process_completeness` (schema 1:
-the six counts, `complete`, `reason`, and `generations` with `process`,
-`generation`, `role`, `command`, `state`, `selected`, `disposition`,
-`finalize_trigger`, `records`, `activity_records`, `device_active`, `end`,
-`failure`). `cudaprof processes -json` prints it, and derives it from
+the six counts, `complete`, `reason`, `target_end_monotonic_nanos`, and
+`generations` with `process`, `generation`, `role`, `command`, `state`,
+`selected`, `disposition`, `finalize_trigger`,
+`finalize_monotonic_nanos`, `records`, `activity_records`,
+`device_active`, `end`, `failure`). The two times are on one clock,
+CLOCK_MONOTONIC: the stamp of each generation's finalized record, taken
+after CUPTI was flushed, and the moment the controller's wait for the
+target returned, which is an upper bound on when the target ended. `cudaprof processes -json` prints it, and derives it from
 `worker_generations` for a capture written before the block existed.
 
 Three flags decide which processes are in the capture:
@@ -232,7 +247,7 @@ makes the finalize the controller's:
 
 ```sh
 cudaprof capture --finalize-request=/run/bench/finalize \
-	--summary-file=/run/bench/summary.json -o serve.pprof -- ./launch_server &
+	--summary=/run/bench/summary.json -o serve.pprof -- ./launch_server &
 
 run_benchmark                              # the measured work
 cudaprof finalize /run/bench/finalize      # every process finalizes; exits 0 or 2
@@ -241,7 +256,8 @@ wait
 ```
 
 1. `cudaprof finalize PATH` creates PATH. Sending the controller SIGUSR1
-   does the same.
+   does the same, and so does `--finalize-after=DURATION`, by itself,
+   that long after the target starts.
 2. Every agent of the capture sees the request within 20 ms, flushes CUPTI
    and closes its journal with finalize trigger `controller`. The processes
    keep running.
@@ -250,6 +266,15 @@ wait
    `{"schema":1,"source":"file","finalized":[...],"pending":[...],"ended_unfinalized":[...],"complete":true}`.
    `cudaprof finalize` waits for the receipt, prints it, and exits 2 when
    `pending` is not empty or no controller answered within `-timeout`.
+
+The three triggers are one mechanism with three sources, named in the
+receipt: `file`, `signal`, `timer`. None of them can be pre-empted by the
+target, because none passes through it. `--finalize-after` needs no path
+and no caller: `cudaprof capture --finalize-after=60s -o serve.pprof --
+./launch_server` captures the server's first minute and is whole when the
+server is killed an hour later. Its receipt is in the status as
+`finalize_request`, and in `PATH.done` as well when `--finalize-request`
+is also given.
 
 A capture whose receipt is complete is whole whatever happens to its
 processes afterwards: the target's SIGKILL is reported, `capture_success`
@@ -273,18 +298,50 @@ What it does not do:
 - PATH must not exist when the capture starts; `capture` refuses rather
   than finalize at the first CUDA call.
 
-SIGKILL after any finalize is accepted the same way, not only after a
-controller one: a target that finalized at `cudaProfilerStop` and was
-killed later is `killed-after-finalize`. Without a complete receipt, any
-other end (SIGSEGV, SIGABRT, a nonzero exit) is still refused: under
-`--finalize=exit-group` the crash is what reached the finalizer, and the
-capture covers the run only until then.
+The rule for how a target ended is per process. A capture is refused
+when a generation that had device work ended without finalizing. The end
+of a process that held none of the capture, and of any process after every
+generation finalized, is recorded and refuses nothing:
+
+| The target | Its own generation | Capture | `capture` exits |
+|---|---|---|---|
+| exited 0 | any | whole | 0 |
+| died by SIGKILL after every selected generation finalized | finalized or empty | whole | 0 |
+| ended any way after a complete controller receipt | finalized or empty | whole | 0 |
+| died by SIGTERM, which finalized it | finalized | whole | 0 |
+| crashed or exited nonzero | none, or empty | whole | the target's status |
+| crashed or exited nonzero | finalized with records | refused: `target-failed` | the target's status |
+| ended any way | killed-with-records, or any selected generation is | refused, naming the pid | 128 or 2 |
+
+SIGKILL cannot be caught, so a finalized record beside it was written
+first, whichever trigger wrote it. A crash is different: under
+`--finalize=exit-group` the crash is what reached the finalizer, so a
+target that held records and crashed covers its run only until then. A
+launcher that held nothing and crashed lost nothing; it is still a failed
+command, so `capture` exits as it did and the capture stays `collected`.
+
+`compare` says which of these it accepted beside the side it read, as
+`target_end` in its JSON:
+
+	target died by SIGKILL after all generations finalized (the last finalized 1.02s before the target's end was observed)
+
+The interval is `target_end_monotonic_nanos` less the latest
+`finalize_monotonic_nanos` of a selected generation. It is evidence, not
+the rule: a process that finalizes on its way out of a crash also
+finalizes before it ends.
 
 ### The controller summary
 
-`--summary-file=PATH` moves the controller's own output off the terminal.
-While the target runs, stdout and stderr carry only the target's bytes;
-when the capture ends PATH holds one JSON document:
+stdout belongs to the target. `capture` adds its status to it only under
+`--json`, and its one-line headline only when stdout is a terminal; a pipe
+or a file receives the target's bytes and nothing else, so a target whose
+stdout is parsed can be captured in place.
+
+The controller's account goes to a file instead. With `-o OUT` it is
+written to `OUT.status.json` when the capture ends, and the controller's
+warnings stay on stderr. `--summary=PATH` names the file and also takes the
+controller off stderr: while the target runs, both streams carry only the
+target's bytes. Either way the file holds one JSON document:
 
 | Field | Meaning |
 |---|---|
@@ -296,14 +353,16 @@ when the capture ends PATH holds one JSON document:
 | `activity_records`, `dropped_records`, `finalize_trigger` | as in the status |
 | `finalize_request` | the receipt, when a request was raised |
 | `process_completeness` | as above |
-| `messages` | each line the controller would have written to stderr, in order, without the `cudaprof: ` prefix |
-| `status` | the whole capture status, as `capture-status.json` holds it |
+| `messages` | each message the controller wrote, or would have written, to stderr, in order, without the `cudaprof: ` prefix; a message of several lines is one string |
+| `status` | the whole capture status: the object `capture-status.json` holds under `status` |
 | `output` | the `-o` path |
 
-The file is created empty before the target starts, so an unwritable path
-is refused then, and replaced atomically at the end: a reader sees either
-nothing or the whole document. The one line still written to stderr is the
-error `capture` exits on.
+A `--summary` file is created empty before the target starts, so an
+unwritable path is refused then, and replaced atomically at the end: a
+reader sees either nothing or the whole document. The one line still
+written to stderr is the error `capture` exits on. `OUT.status.json` is
+written only by a capture that wrote OUT, so a capture that was refused
+or failed before publishing leaves the summary of an earlier OUT alone.
 
 ### capture-status.json
 
