@@ -97,6 +97,9 @@ type BytecodeModule struct {
 	// ASTDecodeError records unsupported module metadata. Such a module cannot
 	// be converted to an AST or re-encoded by this bounded codec.
 	ASTDecodeError error
+
+	debug        *debugTable // Debug section of an encoded AST
+	debugSection []byte      // Debug section as decoded
 }
 
 // BytecodeFunction represents a decoded function record from the function table.
@@ -108,7 +111,8 @@ type BytecodeFunction struct {
 	IsEntry        bool
 	IsPrivate      bool
 	HasOptHints    bool
-	LocIndex       int
+	LocIndex       int      // index of the function's list in the Debug section, or 0
+	Loc            Location // source location, if LocIndex is not 0
 	BodyBytes      []byte
 	Operations     []*Operation
 	// BodyDecodeError is nonnil when the body is preserved as opaque bytes.
@@ -216,7 +220,7 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 		if _, exists := payloads[secID]; exists {
 			return nil, errors.New("duplicate bytecode section")
 		}
-		if secID == SectionDebug || secID == SectionGlobal || secID > SectionProducer {
+		if secID == SectionGlobal || secID > SectionProducer {
 			bm.ASTDecodeError = astUnsupported("module section %d", secID)
 		}
 		payloads[secID] = data[offset : offset+int(length)]
@@ -271,6 +275,24 @@ func DecodeBytecodeBytes(data []byte) (*BytecodeModule, error) {
 		bm.Functions = fns
 	}
 
+	// 6. Debug Section (optional)
+	debug, ok := payloads[SectionDebug]
+	if ok {
+		bm.debugSection = debug
+		if err := parseDebugSection(debug, bm); errors.Is(err, ErrUnsupportedASTEncoding) {
+			if bm.ASTDecodeError == nil {
+				bm.ASTDecodeError = err
+			}
+		} else if err != nil {
+			return nil, fmt.Errorf("parsing debug section: %w", err)
+		}
+	}
+	for _, fn := range bm.Functions {
+		if fn.LocIndex != 0 && !ok {
+			return nil, fmt.Errorf("function %s has a location and the module no debug section", fn.Name)
+		}
+	}
+
 	return bm, nil
 }
 
@@ -295,6 +317,7 @@ func (bm *BytecodeModule) ToModule() *Module {
 			Name:       bfn.Name,
 			Entry:      bfn.IsEntry,
 			Operations: bfn.Operations,
+			Loc:        bfn.Loc,
 		}
 
 		// Reconstruct signature
@@ -662,8 +685,8 @@ func parseFunctionSection(payload []byte, strTable []string, typeTable []Type, c
 		}
 		if !astVersion(version) {
 			bfn.BodyDecodeError = astUnsupported("body version %s", version)
-		} else if bfn.IsPrivate || location != 0 {
-			bfn.BodyDecodeError = astUnsupported("private function or debug location")
+		} else if bfn.IsPrivate {
+			bfn.BodyDecodeError = astUnsupported("private function")
 		} else {
 			bfn.Operations, bfn.BodyDecodeError = decodeASTBody(body, typeTable, constants, sig, version)
 			if bfn.BodyDecodeError == nil && hasMemoryOps(bfn.Operations) && !bfn.IsEntry {
@@ -773,6 +796,14 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 	if len(bm.Constants) > 0 {
 		constPayload := encodeConstantSection(bm.Constants)
 		writeSection(SectionConstant, constPayload)
+	}
+
+	// Debug section (SectionDebug = 0x03)
+	switch {
+	case bm.debug != nil:
+		writeSection(SectionDebug, bm.debug.encode())
+	case bm.debugSection != nil:
+		writeSection(SectionDebug, bm.debugSection)
 	}
 
 	// 5. Type section (SectionType = 0x05)
@@ -1081,8 +1112,8 @@ func encodeFunctionSection(fns []*BytecodeFunction, strTable []string, typeTable
 		if fn.EntryFlag&FuncKindKernel != 0 && len(signature.Results) != 0 {
 			return nil, fmt.Errorf("tileir: kernel function %s cannot return values", fn.Name)
 		}
-		if fn.EntryFlag&^byte(3) != 0 || fn.LocIndex != 0 {
-			return nil, astUnsupported("function flags or location for %s", fn.Name)
+		if fn.EntryFlag&^byte(3) != 0 {
+			return nil, astUnsupported("function flags for %s", fn.Name)
 		}
 		payload = appendVarInt(payload, uint64(nameIdx))
 		payload = appendVarInt(payload, uint64(fn.SignatureIndex))
@@ -1179,8 +1210,9 @@ var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 // numeric tiles, at DefaultBytecodeVersion. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
 // constructs outside this subset, including other region operations,
-// attention, globals, debug locations and unknown attributes. Module names, comments and SSA spelling
-// are not wire identities.
+// attention, globals, location references and unknown attributes. It writes
+// the locations in Function.Loc and Operation.Loc as a debug section. Module
+// names, comments and SSA spelling are not wire identities.
 //
 // It first checks m with [Module.CheckOpTableVersion]; a module that fails
 // that check is refused with an error matching both ErrUnsupportedASTEncoding

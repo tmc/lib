@@ -319,8 +319,8 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, astUnsupported("nil, unnamed, or duplicate function")
 		}
 		names[fn.Name] = true
-		if fn.OptHints != "" || fn.LocRef != "" || fn.Loc != (Location{}) {
-			return nil, astUnsupported("function optimization hints or debug location")
+		if fn.OptHints != "" || fn.LocRef != "" {
+			return nil, astUnsupported("function optimization hints or location reference")
 		}
 		if len(fn.Blocks) > 1 {
 			return nil, astUnsupported("multiple function blocks")
@@ -337,6 +337,17 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			}
 		}
 		e := &astEncoder{bm: bm, version: version, values: make(map[string]int), tokenUses: make(map[string]int)}
+		locIndex := 0
+		if fn.Loc != (Location{}) {
+			if bm.debug == nil {
+				bm.debug = new(debugTable)
+			}
+			var err error
+			if e.subprogram, err = bm.debug.function(bm, fn); err != nil {
+				return nil, err
+			}
+			locIndex = len(bm.debug.funcs)
+		}
 		var inputs []Type
 		for _, p := range fn.Params {
 			if p == nil || !strings.HasPrefix(p.Name, "%") {
@@ -370,7 +381,7 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 			return nil, astUnsupported("kernel entry cannot return values")
 		}
 		sig := NewFunction(inputs, returns)
-		bfn := &BytecodeFunction{Name: fn.Name, Signature: sig, SignatureIndex: registerType(&bm.Types, sig), IsEntry: fn.Entry}
+		bfn := &BytecodeFunction{Name: fn.Name, Signature: sig, SignatureIndex: registerType(&bm.Types, sig), IsEntry: fn.Entry, LocIndex: locIndex, Loc: fn.Loc}
 		if fn.Entry {
 			bfn.EntryFlag = FuncKindKernel
 		}
@@ -398,6 +409,15 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 		if err != nil {
 			return nil, err
 		}
+		if locIndex != 0 {
+			src, dst := fn.AllOperations(), (&Function{Operations: bfn.Operations}).AllOperations()
+			if len(src) != len(dst) || len(src) != len(bm.debug.funcs[locIndex-1])-1 {
+				return nil, fmt.Errorf("tileir: function %s: %d operations, %d encoded, %d locations", fn.Name, len(src), len(dst), len(bm.debug.funcs[locIndex-1])-1)
+			}
+			for i, op := range src {
+				dst[i].Loc = op.Loc
+			}
+		}
 		bm.Functions = append(bm.Functions, bfn)
 	}
 	return bm, nil
@@ -415,8 +435,9 @@ type astEncoder struct {
 	scope      []string // names in values, in definition order
 	tokenUses  map[string]int
 	returns    []Type
-	depth      int // number of enclosing regions
-	reduces    int // number of enclosing reduce regions
+	depth      int    // number of enclosing regions
+	subprogram uint64 // debug attribute of the function, or 0 if it has no location
+	reduces    int    // number of enclosing reduce regions
 }
 
 func (e *astEncoder) define(name string, t Type) {
@@ -429,8 +450,11 @@ func (e *astEncoder) define(name string, t Type) {
 // and defines its results.
 func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	bm, version, values := e.bm, e.version, e.values
-	if op == nil || op.LocRef != "" || op.Loc != (Location{}) {
-		return nil, astUnsupported("nil operation or debug location")
+	if op == nil {
+		return nil, astUnsupported("nil operation")
+	}
+	if err := e.loc(op); err != nil {
+		return nil, err
 	}
 	name := strings.TrimPrefix(op.OpCode, "cuda_tile.")
 	if spec, ok := opSpecs[op.OpCode]; ok && spec.NumRegions > 0 {

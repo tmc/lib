@@ -189,8 +189,11 @@ func (e *astEncoder) region(body []byte, op *Operation, r astRegionOp, args, car
 	if t == nil || t.OpCode != term {
 		return nil, astUnsupported("%s block must end in %s", op.OpCode, term)
 	}
-	if len(t.Results) != 0 || t.Type != "" || t.TypeVal != nil || t.Attributes != "" || t.LocRef != "" || t.Loc != (Location{}) {
-		return nil, astUnsupported("%s has results, attributes or a location", term)
+	if len(t.Results) != 0 || t.Type != "" || t.TypeVal != nil || t.Attributes != "" {
+		return nil, astUnsupported("%s has results or attributes", term)
+	}
+	if err := e.loc(t); err != nil {
+		return nil, err
 	}
 	// A terminator has a variadic operand: a zero result count, then an
 	// operand count, then the operands (BytecodeGen.cpp:558, 618-627).
