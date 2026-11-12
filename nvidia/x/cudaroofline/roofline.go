@@ -337,6 +337,9 @@ func residenciesFor(arch string) []string {
 //     (b8b4a47a2) without naming its instruments, and servebench's GB10
 //     nvidia-smi fixture gives clocks.max.sm 3003. It is a reported limit,
 //     not a clock the GPU sustained: the BF16 runs below held 2528-2548 MHz.
+//     The driver's DevAttrClockRate is a third figure, 2418 MHz, in the
+//     measured record x/cudadevicetable/testdata/facts-gb10.json; it is not
+//     the field calibration reads, so it does not replace 3003 here.
 //   - PeakMemoryGBps: 239.6 GB/s (DeviceResident) is the current authoritative
 //     ceiling (best of the 32-geometry sweep over a 4 GiB float4 buffer
 //     documented on knownCeilings; the 236.2 GB/s figure from a single
