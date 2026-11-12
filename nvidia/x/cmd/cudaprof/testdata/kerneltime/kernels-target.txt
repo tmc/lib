@@ -1,0 +1,13 @@
+capture DIR/target.pprof
+        window: phase 0 [1000,9000)  graph trace UNREAD
+Validity:
+  LivenessControls: 1 passed, 0 failed (zero_record_drops)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
+configs: distinct launch configurations, the most launched first; - when not recorded.
+  launches  summed  exclusive  mean  median  p90  configs  kernel
+         6    1800       1800   300     300  300        -  gemv
+         5     500        500   100      80  180        -  saxpy
+         2      80         80    40      40   40        -  scale

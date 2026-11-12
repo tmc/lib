@@ -1,0 +1,16 @@
+# base: saxpy has one slow launch; reduce_sum runs here only.
+# One record per line: window START STOP, in device ns, then
+# kernel NAME START END. kerneltime_golden_test.go turns this into a
+# capture file and runs cudaprof kernels and cudaprof compare on it.
+window 1000 9000
+kernel saxpy 1200 1300
+kernel gemv 1400 1700
+kernel saxpy 1800 1900
+kernel gemv 2000 2300
+kernel saxpy 2400 2500
+kernel gemv 2600 2900
+kernel saxpy 3000 3600
+kernel gemv 3700 4000
+kernel saxpy 4100 4200
+kernel reduce_sum 4300 4350
+kernel reduce_sum 4450 4500

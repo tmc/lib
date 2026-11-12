@@ -1,0 +1,18 @@
+# target: saxpy is faster per launch but for one slow launch, gemv runs two more times, scale replaces reduce_sum.
+# One record per line: window START STOP, in device ns, then
+# kernel NAME START END. kerneltime_golden_test.go turns this into a
+# capture file and runs cudaprof kernels and cudaprof compare on it.
+window 1000 9000
+kernel saxpy 1200 1280
+kernel gemv 1380 1680
+kernel saxpy 1780 1860
+kernel gemv 1960 2260
+kernel saxpy 2360 2440
+kernel gemv 2540 2840
+kernel saxpy 2940 3020
+kernel gemv 3120 3420
+kernel saxpy 3520 3700
+kernel gemv 3800 4100
+kernel gemv 4200 4500
+kernel scale 4600 4640
+kernel scale 4740 4780

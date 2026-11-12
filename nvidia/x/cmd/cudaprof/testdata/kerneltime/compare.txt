@@ -1,0 +1,69 @@
+base isolation:
+GPU isolation: unchecked
+  no bound observation receipt
+target isolation:
+GPU isolation: unchecked
+  no bound observation receipt
+base    DIR/base.pprof
+        window: phase 0 [1000,9000)  graph trace UNREAD
+target  DIR/target.pprof
+        window: phase 0 [1000,9000)  graph trace UNREAD
+gpu at range edges (NVML, read after each edge):
+        base: not recorded: the phase receipt holds no edges for the window
+        target: not recorded: the phase receipt holds no edges for the window
+note: base: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
+note: target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
+note: no -ops file: every kernel is its own op, so kernels that differ in name between the captures do not join
+Validity:
+  LivenessControls: 1 passed, 0 failed (zero_record_drops)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+
+                           ns  base  target  delta
+                       window  8000    8000     +0
+  lead-in (to first activity)   200     200     +0
+   tail (after last activity)  4500    4220   -280
+                         busy  2300    2380    +80
+           kernel (exclusive)  2300    2380    +80
+           memcpy (exclusive)     0       0     +0
+           memset (exclusive)     0       0     +0
+                         idle  5700    5620    -80
+                   unresolved     0       0     +0
+
+memcpy: count 0 -> 0, bytes 0 -> 0, kinds none -> none
+memcpy synchronous/pageable/legacy-stream: UNREAD (records carry copy kind and stream id only)
+memset: count 0 -> 0
+
+identity: Δwindow = ΣΔop + Δunmatched + Δmemcpy + Δmemset + Δidle + Δunresolved
+          +0 = +80 +0 +0 +0 -80 +0 (exact)
+coverage: (unmatched) is 0.0% of Σ|Δ| over the identity's terms
+
+per op, ns. exclusive: each busy instant charged once (kernel > memcpy > memset, then earliest start); it sums to busy.
+Δ split: Δ exclusive = count (launches gained or lost at the base's exclusive per launch) + per-launch (the rest).
+mean, median: raw launch duration; summed: raw durations added up, so overlapping launches count more than once.
+config: launch configuration (grid, block, dynamic shared memory) SAME, CHANGED, UNREAD (not recorded) or ONE_SIDED.
+  launches          exclusive                Δ split              mean                median          summed           
+      base  target       base  target     Δ    count  per-launch  base  target     Δ    base  target       Δ     config  op
+         4       6       1200    1800  +600     +600          +0   300     300    +0     300     300    +600     UNREAD  gemv
+         5       5       1000     500  -500       +0        -500   200     100  -100     100      80    -500     UNREAD  saxpy
+         2       0        100       0  -100     -100          +0    50       0   -50      50       0    -100  ONE_SIDED  reduce_sum
+         0       2          0      80   +80      +80          +0     0      40   +40       0      40     +80  ONE_SIDED  scale
+
+launch configuration: 0 ops SAME, 0 CHANGED, 2 UNREAD (not recorded), 2 ONE_SIDED
+
+launch count changes, largest |Δ from count| first. * marks a ratio >= 1.5, or an op that ran on one side only.
+from count: Δ exclusive ns the count change alone explains; per-launch: the rest.
+  base  target   Δ  ratio  from count  per-launch     op
+     4       6  +2  1.50x        +600          +0  *  gemv
+     2       0  -2      -        -100          +0  *  reduce_sum
+     0       2  +2      -         +80          +0  *  scale
+
+per-launch exclusive ns, nearest rank, for the 4 ops of largest |Δ exclusive|:
+Overlap and launch order affect exclusive charges; these are not launch durations or a critical path.
+  base            target          
+   p10  p50  p90     p10  p50  p90  op
+   300  300  300     300  300  300  gemv
+   100  100  600      80   80  180  saxpy
+    50   50   50       -    -    -  reduce_sum
+     -    -    -      40   40   40  scale

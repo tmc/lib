@@ -13,7 +13,7 @@ const usage = `Usage: cudaprof [pprof flags] capture.pprof
 
   -http=127.0.0.1:8087  open interactive pprof
   -no_browser          serve without opening a browser
-  -top                 show kernel totals
+  -top                 show kernel totals (device time only; launch counts and time per launch: cudaprof kernels)
   -allow_unknown_coverage  rank a profile that carries no device time
   -list=compute        show annotated source
   -disasm=compute      show PTX and SASS
@@ -40,7 +40,7 @@ To view 5-tier pipeline (Go -> CUDA C++ -> Tile IR -> PTX -> SASS):
 To explain a PTX instruction, directive, register, or modifier:
   cudaprof explain <ptx-statement-or-keyword>
 
-To diff SASS disassembly between captures or assembly files:
+To diff SASS disassembly between captures or assembly files (code, not time; cudaprof compare compares time):
   cudaprof diff [flags] <base.pprof|base.sass> <target.pprof|target.sass>
 
 To embed an existing capture's files:
@@ -90,7 +90,8 @@ To inspect retained memory evidence:
 To inspect retained device-to-submission links:
   cudaprof correlate [-domain driver|runtime] capture.pprof
 
-To decompose why target took longer than base, per op or stage, in exact nanoseconds:
+To compare the device time of two captures by kernel (or, with -ops or -stages, by op or stage),
+each delta split into its launch-count and per-launch parts, in exact nanoseconds:
   cudaprof compare [-phase i] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
 
 To compare per-step decode and prefill op waterfalls across two or more engines or runs:
@@ -104,7 +105,7 @@ To measure each iteration between launches of a marker kernel, with a gate and a
 To capture a base, a target and a repeated-base control back to back, and compare them:
   cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-- capture flags...]
 
-To list each kernel's launches, time per launch and launch configurations in one capture:
+To list each kernel's launch count, mean, median and p90 time per launch and launch configurations in one capture:
   cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-templates] [-json] capture.pprof
 
 To tabulate the cuBLASLt calls of a capture made with --gemms, or join two by shape:

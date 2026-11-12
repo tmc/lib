@@ -16,6 +16,9 @@ go generate ./x/cmd/cudaprof   # Linux with CUDA only: builds cupti_agent.so int
 | `capture`, `ab`, `campaign` | Linux, an NVIDIA driver, and `cupti_agent.so` built against the CUDA toolkit's CUPTI (CUDA 13.4 validated; CUDA 12 build limits are recorded below; the agent refuses a runtime of another major version). Tested on an NVIDIA GB10 (arm64, SM 12.1) with CUPTI 13.0. Follow-up native controls used CUPTI 13.4 and driver 580.173.02; see [validation limits](evidence-validation.md). |
 | `gaps`, `compare`, `shape-compare`, `comparison-summary`, `counter-receipt`, `correlate`, `overview`, `dependency`, `memory`, `iterations`, `qualify`, `export`, `export-compare`, `view`, `-top`, `-http`, `version`, `help` | Any OS. No GPU, no CUDA. |
 
+To find which command reports a figure, see
+[Time by kernel](#time-by-kernel).
+
 `probe` additionally needs native CUDA/CUPTI for its controlled workload. Run
 `probe` and `campaign` inside an existing shared GPU lock.
 
@@ -579,6 +582,26 @@ A checker that scans an output directory can allowlist these by name.
 
 campaign and ab parse their capture flags against a `preflight.pprof` path
 in the directory but write no such file.
+
+## Time by kernel
+
+| Question | Command |
+| --- | --- |
+| Each kernel's launch count, and mean, median and p90 device time per launch, in one capture | `cudaprof kernels capture.pprof` |
+| How each kernel's device time changed between two captures, and how much of the change is launch count and how much is time per launch | `cudaprof compare base.pprof target.pprof` |
+| Whether the code of a kernel changed | `cudaprof diff base.pprof target.pprof` |
+
+`-top` gives each kernel's total only, and `diff` compares SASS, not time.
+`compare` with no `-ops` file makes every kernel its own row, joined by
+name; its columns are described under [Compare](#compare). All times are
+device nanoseconds from CUPTI activity records. `mean` is a kernel's
+summed launch durations over its launches and `median` is the nearest-rank
+median of the same durations, so medians do not add up to a total. When a
+kernel's launch count differs between the captures, `compare` prices the
+launches gained or lost in the `count` column and lists the kernel under
+`launch count changes`; only the `per-launch` column and the mean and
+median then compare like with like. The reports for two small captures are
+in `testdata/kerneltime`.
 
 ## Kernels
 

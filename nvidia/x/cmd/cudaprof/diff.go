@@ -16,7 +16,9 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
 
-const diffUsage = "usage: cudaprof diff [--web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>"
+const diffUsage = "usage: cudaprof diff [--web] [-http=addr] [--html=file] [--no-color] [--explain] [--kernel=name | --base-kernel=name --target-kernel=name] <base.pprof|base.sass> <target.pprof|target.sass>\n" +
+	"  diff compares SASS disassembly, not time. To compare device time by kernel,\n" +
+	"  with launch counts and time per launch: cudaprof compare base.pprof target.pprof"
 
 func runDiffCommand(args []string) error {
 	return runDiff(os.Stdout, args)
