@@ -1,0 +1,263 @@
+	.target	sm_121a
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.fixture_cases       --------------------------
+	.section	.text.fixture_cases,"ax",@progbits
+	.align	128
+        .global         fixture_cases
+        .type           fixture_cases,@function
+        .size           fixture_cases,(.L_x_12 - fixture_cases)
+        .other          fixture_cases,@"STO_CUDA_ENTRY STV_DEFAULT"
+fixture_cases:
+.text.fixture_cases:
+	//## File "fixture.cu", line 24
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+	//## File "fixture.cu", line 26
+        /*0010*/                   LDC R2, c[0x0][0x388] ;
+	//## File "fixture.cu", line 25
+        /*0020*/                   S2R R3, SR_TID.X ;
+        /*0030*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0040*/                   S2UR UR6, SR_CTAID.X ;
+        /*0050*/                   LDC R0, c[0x0][0x360] ;
+	//## File "fixture.cu", line 26
+        /*0060*/                   ISETP.NE.U32.AND P0, PT, R2, 0x4, PT ;
+	//## File "fixture.cu", line 25
+        /*0070*/                   IMAD R0, R0, UR6, R3 ;
+	//## File "fixture.cu", line 26
+        /*0080*/              @!P0 BRA `(.L_x_0) ;
+        /*0090*/                   ISETP.NE.U32.AND P0, PT, R2, 0x2, PT ;
+.L_x_7:
+        /*00a0*/               @P0 EXIT ;
+	//## File "fixture.cu", line 19 inlined at "fixture.cu", line 28
+	//## File "fixture.cu", line 28
+        /*00b0*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*00c0*/                   SHF.L.U32 R5, R0, 0x1, RZ ;
+        /*00d0*/                   IMAD.WIDE R2, R5, 0x4, R2 ;
+        /*00e0*/                   LDG.E R0, desc[UR4][R2.64+0x4] ;
+        /*00f0*/                   FADD R5, R0, R0 ;
+        /*0100*/                   STG.E desc[UR4][R2.64+0x4], R5 ;
+.L_x_8:
+	//## File "fixture.cu", line 32
+        /*0110*/                   EXIT ;
+.L_x_0:
+	//## File "fixture.cu", line 19 inlined at "fixture.cu", line 29
+	//## File "fixture.cu", line 29
+        /*0120*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0130*/                   SHF.L.U32 R5, R0, 0x2, RZ ;
+        /*0140*/                   IMAD.WIDE R2, R5, 0x4, R2 ;
+        /*0150*/                   LDG.E R0, desc[UR4][R2.64+0x4] ;
+        /*0160*/                   LDG.E R4, desc[UR4][R2.64+0x8] ;
+        /*0170*/                   LDG.E R6, desc[UR4][R2.64+0xc] ;
+        /*0180*/                   FADD R5, R0, R0 ;
+        /*0190*/                   FMUL R7, R4, 3 ;
+        /*01a0*/                   STG.E desc[UR4][R2.64+0x4], R5 ;
+        /*01b0*/                   FMUL R9, R6, 4 ;
+        /*01c0*/                   STG.E desc[UR4][R2.64+0x8], R7 ;
+        /*01d0*/                   STG.E desc[UR4][R2.64+0xc], R9 ;
+.L_x_9:
+	//## File "fixture.cu", line 32
+        /*01e0*/                   EXIT ;
+.L_x_1:
+        /*01f0*/                   BRA `(.L_x_1);
+        /*0200*/                   NOP;
+        /*0210*/                   NOP;
+        /*0220*/                   NOP;
+        /*0230*/                   NOP;
+        /*0240*/                   NOP;
+        /*0250*/                   NOP;
+        /*0260*/                   NOP;
+        /*0270*/                   NOP;
+.L_x_12:
+
+
+//--------------------- .text.fixture_stages      --------------------------
+	.section	.text.fixture_stages,"ax",@progbits
+	.align	128
+        .global         fixture_stages
+        .type           fixture_stages,@function
+        .size           fixture_stages,(.L_x_13 - fixture_stages)
+        .other          fixture_stages,@"STO_CUDA_ENTRY STV_DEFAULT"
+fixture_stages:
+.text.fixture_stages:
+	//## File "fixture.cu", line 7
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+	//## File "fixture.cu", line 8
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   S2UR UR4, SR_CTAID.X ;
+	//## File "fixture.cu", line 9
+        /*0030*/                   LDCU UR5, c[0x0][0x390] ;
+	//## File "fixture.cu", line 8
+        /*0040*/                   LDC R5, c[0x0][0x360] ;
+        /*0050*/                   IMAD R5, R5, UR4, R0 ;
+	//## File "fixture.cu", line 9
+        /*0060*/                   ISETP.GE.AND P0, PT, R5, UR5, PT ;
+.L_x_10:
+        /*0070*/               @P0 EXIT ;
+	//## File "fixture.cu", line 11
+        /*0080*/                   LDC.64 R6, c[0x0][0x388] ;
+        /*0090*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*00a0*/                   IMAD.WIDE R6, R5, 0x4, R6 ;
+        /*00b0*/                   LDG.E R4, desc[UR4][R6.64] ;
+	//## File "fixture.cu", line 4 inlined at "fixture.cu", line 11
+	//## File "fixture.cu", line 11
+        /*00c0*/                   HFMA2 R3, -RZ, RZ, 2, 0 ;
+	//## File "fixture.cu", line 13
+        /*00d0*/                   BSSY.RECONVERGENT B0, `(.L_x_2) ;
+	//## File "fixture.cu", line 4 inlined at "fixture.cu", line 11
+	//## File "fixture.cu", line 11
+        /*00e0*/                   FFMA R4, R4, R3, 1 ;
+	//## File "fixture.cu", line 11
+        /*00f0*/                   LDC.64 R2, c[0x0][0x380] ;
+	//## File "fixture.cu", line 13
+        /*0100*/                   FMUL R0, R4.reuse, 0.63661974668502807617 ;
+        /*0110*/                   FSETP.GE.AND P0, PT, |R4|, 105615, PT ;
+        /*0120*/                   F2I.NTZ R0, R0 ;
+        /*0130*/                   I2FP.F32.S32 R9, R0 ;
+	//## File "fixture.cu", line 11
+        /*0140*/                   IMAD.WIDE R2, R5, 0x4, R2 ;
+	//## File "fixture.cu", line 13
+        /*0150*/                   FFMA R8, R9, -1.5707962512969970703, R4 ;
+        /*0160*/                   FFMA R8, R9, -7.5497894158615963534e-08, R8 ;
+        /*0170*/                   FFMA R8, R9, -5.3903029534742383927e-15, R8 ;
+        /*0180*/              @!P0 BRA `(.L_x_3) ;
+        /*0190*/                   FSETP.NEU.AND P0, PT, |R4|, +INF , PT ;
+        /*01a0*/              @!P0 FMUL R8, RZ, R4 ;
+        /*01b0*/              @!P0 MOV R0, RZ ;
+        /*01c0*/              @!P0 BRA `(.L_x_3) ;
+        /*01d0*/                   SHF.R.U32.HI R0, RZ, 0x17, R4 ;
+        /*01e0*/                   HFMA2 R9, -RZ, RZ, 0, 0 ;
+        /*01f0*/                   BSSY.RECONVERGENT B1, `(.L_x_4) ;
+        /*0200*/                   HFMA2 R11, -RZ, RZ, 0, 0 ;
+        /*0210*/                   LOP3.LUT R5, R0.reuse, 0xe0, RZ, 0xc0, !PT ;
+        /*0220*/                   HFMA2 R13, -RZ, RZ, 0, 0 ;
+        /*0230*/                   LOP3.LUT P5, R0, R0, 0x1f, RZ, 0xc0, !PT ;
+        /*0240*/                   HFMA2 R15, -RZ, RZ, 0, 0 ;
+        /*0250*/                   IADD R5, R5, -0x80 ;
+        /*0260*/                   HFMA2 R17, -RZ, RZ, 0, 0 ;
+        /*0270*/                   SHF.R.U32.HI R5, RZ, 0x5, R5 ;
+        /*0280*/                   IMAD.WIDE.U32 R6, R5, 0x4, RZ ;
+        /*0290*/                   IMAD.SHL.U32 R5, R4, 0x100, RZ ;
+        /*02a0*/                   IADD.64 R6, -R6, RZ ;
+        /*02b0*/                   LOP3.LUT R5, R5, 0x80000000, RZ, 0xfc, !PT ;
+        /*02c0*/                   MOV R20, R6 ;
+        /*02d0*/                   IMAD.WIDE.U32 R6, R5.reuse, 0x3c439041, RZ ;
+        /*02e0*/                   ISETP.EQ.AND P2, PT, R20.reuse, -0x18, PT ;
+        /*02f0*/                   ISETP.EQ.AND P3, PT, R20.reuse, -0x14, PT ;
+        /*0300*/                   ISETP.EQ.AND P1, PT, R20.reuse, -0x10, PT ;
+        /*0310*/                   MOV R8, R7 ;
+        /*0320*/                   ISETP.EQ.AND P0, PT, R20.reuse, -0xc, PT ;
+        /*0330*/                   ISETP.EQ.AND P6, PT, R20.reuse, -0x4, PT ;
+        /*0340*/                   ISETP.EQ.AND P4, PT, R20, RZ, PT ;
+        /*0350*/                   IMAD.WIDE.U32 R8, R5, -0x249d6a67, R8 ;
+        /*0360*/                   MOV R10, R9 ;
+        /*0370*/               @P2 MOV R18, R6.reuse ;
+        /*0380*/                   ISETP.EQ.AND P2, PT, R20.reuse, -0x8, PT ;
+        /*0390*/               @P3 MOV R19, R6 ;
+        /*03a0*/               @P3 MOV R18, R8.reuse ;
+        /*03b0*/                   IMAD.WIDE.U32 R10, R5, -0xacb2240, R10 ;
+        /*03c0*/                   ISETP.EQ.AND P3, PT, R20, 0x4, PT ;
+        /*03d0*/               @P1 MOV R19, R8 ;
+        /*03e0*/                   MOV R12, R11 ;
+        /*03f0*/               @P1 MOV R18, R10.reuse ;
+        /*0400*/               @P0 MOV R19, R10 ;
+        /*0410*/                   IMAD.WIDE.U32 R12, R5, -0x3d8a82f, R12 ;
+        /*0420*/                   MOV R14, R13 ;
+        /*0430*/               @P0 MOV R18, R12.reuse ;
+        /*0440*/               @P2 MOV R19, R12 ;
+        /*0450*/                   IMAD.WIDE.U32 R14, R5, 0x4e441529, R14 ;
+        /*0460*/                   MOV R16, R15 ;
+        /*0470*/               @P2 MOV R18, R14.reuse ;
+        /*0480*/               @P6 MOV R19, R14 ;
+        /*0490*/                   IMAD.WIDE.U32 R16, R5, -0x5d067c92, R16 ;
+        /*04a0*/               @P6 MOV R18, R16.reuse ;
+        /*04b0*/               @P4 MOV R19, R16 ;
+        /*04c0*/               @P4 MOV R18, R17.reuse ;
+        /*04d0*/               @P3 MOV R19, R17 ;
+        /*04e0*/              @!P5 BRA `(.L_x_5) ;
+        /*04f0*/               @P0 MOV R6, R8 ;
+        /*0500*/                   ISETP.EQ.AND P0, PT, R20, 0x8, PT ;
+        /*0510*/               @P2 MOV R6, R10 ;
+        /*0520*/               @P6 MOV R6, R12 ;
+        /*0530*/               @P4 MOV R6, R14 ;
+        /*0540*/               @P3 MOV R6, R16 ;
+        /*0550*/                   SHF.L.W.U32.HI R18, R19, R0, R18 ;
+        /*0560*/               @P0 MOV R6, R17 ;
+        /*0570*/                   SHF.L.W.U32.HI R19, R6, R0, R19 ;
+.L_x_5:
+        /*0580*/                   NOP ;
+        /*0590*/                   BSYNC.RECONVERGENT B1 ;
+.L_x_4:
+        /*05a0*/                   SHF.L.W.U32.HI R5, R19.reuse, 0x2, R18 ;
+        /*05b0*/                   IMAD.SHL.U32 R8, R19, 0x4, RZ ;
+        /*05c0*/                   ISETP.GE.AND P0, PT, R4, RZ, PT ;
+        /*05d0*/                   UMOV.64 UR6, 0x3bf921fb54442d19 ;
+        /*05e0*/                   SHF.R.S32.HI R0, RZ, 0x1f, R5 ;
+        /*05f0*/                   LOP3.LUT R10, R5, R4, RZ, 0x3c, !PT ;
+        /*0600*/                   LOP3.LUT R8, R0.reuse, R8, RZ, 0x3c, !PT ;
+        /*0610*/                   LOP3.LUT R9, R0, R5, RZ, 0x3c, !PT ;
+        /*0620*/                   SHF.R.U32.HI R0, RZ, 0x1e, R18 ;
+        /*0630*/                   I2F.F64.S64 R6, R8 ;
+        /*0640*/                   ISETP.GE.AND P1, PT, R10, RZ, PT ;
+        /*0650*/                   LEA.HI R0, R5, R0, RZ, 0x1 ;
+        /*0660*/                   IADD R5, -R0, RZ ;
+        /*0670*/              @!P0 MOV R0, R5 ;
+        /*0680*/                   DMUL R6, R6, UR6 ;
+        /*0690*/                   F2F.F32.F64 R6, R6 ;
+        /*06a0*/                   FSEL R8, -R6, R6, !P1 ;
+.L_x_3:
+        /*06b0*/                   NOP ;
+        /*06c0*/                   BSYNC.RECONVERGENT B0 ;
+.L_x_2:
+        /*06d0*/                   HFMA2 R6, -RZ, RZ, 0.487060546875, -0.0625 ;
+        /*06e0*/                   FMUL R5, R8, R8 ;
+        /*06f0*/                   R2P PR, R0, 0x3 ;
+        /*0700*/                   MOV R10, 0x3d2aaabb ;
+        /*0710*/                   FFMA R0, R5, R6, -0.0013887860113754868507 ;
+        /*0720*/                   MOV R9, 0x3effffff ;
+        /*0730*/                   FSEL R10, R10, 0.0083327032625675201416, P0 ;
+        /*0740*/                   FSEL R6, R0, -0.00019574658654164522886, P0 ;
+        /*0750*/                   FSEL R0, R8, 1, !P0 ;
+        /*0760*/                   FSEL R9, -R9, -0.16666662693023681641, P0 ;
+        /*0770*/                   FFMA R6, R5.reuse, R6, R10 ;
+        /*0780*/                   FFMA R7, R5, R0, RZ ;
+        /*0790*/                   FFMA R6, R5, R6, R9 ;
+	//## File "fixture.cu", line 4 inlined at "fixture.cu", line 13
+	//## File "fixture.cu", line 13
+        /*07a0*/                   HFMA2 R5, -RZ, RZ, 2.125, 0 ;
+	//## File "fixture.cu", line 13
+        /*07b0*/                   FFMA R0, R7, R6, R0 ;
+	//## File "fixture.cu", line 4 inlined at "fixture.cu", line 13
+	//## File "fixture.cu", line 13
+        /*07c0*/                   FFMA R5, R4, R5, 1 ;
+	//## File "fixture.cu", line 13
+        /*07d0*/               @P1 FADD R0, RZ, -R0 ;
+        /*07e0*/                   FADD R5, R0, R5 ;
+        /*07f0*/                   STG.E desc[UR4][R2.64], R5 ;
+.L_x_11:
+	//## File "fixture.cu", line 14
+        /*0800*/                   EXIT ;
+.L_x_6:
+        /*0810*/                   BRA `(.L_x_6);
+        /*0820*/                   NOP;
+        /*0830*/                   NOP;
+        /*0840*/                   NOP;
+        /*0850*/                   NOP;
+        /*0860*/                   NOP;
+        /*0870*/                   NOP;
+        /*0880*/                   NOP;
+        /*0890*/                   NOP;
+        /*08a0*/                   NOP;
+        /*08b0*/                   NOP;
+        /*08c0*/                   NOP;
+        /*08d0*/                   NOP;
+        /*08e0*/                   NOP;
+        /*08f0*/                   NOP;
+.L_x_13:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

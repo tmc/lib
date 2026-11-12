@@ -1,0 +1,7 @@
+{
+	"toolkit": "Cuda compilation tools, release 13.5, V13.5.37",
+	"text": {
+		"fixture_cases": 640,
+		"fixture_stages": 2304
+	}
+}
