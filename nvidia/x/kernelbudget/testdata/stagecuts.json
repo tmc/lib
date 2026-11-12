@@ -1,0 +1,266 @@
+[
+	{
+		"unit": "cudalower/llama1b-mega",
+		"arch": "sm_121a",
+		"entry": "_Z15llama_post_megaPKfPKtS0_S0_S2_S2_S0_PfPtS4_S3_PiS5_S4_Pyj",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void __launch_bounds__\\(256\\) llama_post_mega\\("
+			},
+			{
+				"stage": "stage0 llama_post_t4",
+				"at": "if \\(eg_bid < 512\\)",
+				"first": 0,
+				"blocks": 512
+			},
+			{
+				"stage": "stage1 llama_post_t2",
+				"at": "if \\(eg_bid < 4608\\)",
+				"first": 512,
+				"blocks": 4096
+			},
+			{
+				"stage": "stage2 llama_post_t1+out",
+				"at": "if \\(eg_bid < 5120\\)",
+				"first": 4608,
+				"blocks": 512
+			},
+			{
+				"stage": "kernel closing brace",
+				"at": "^}"
+			}
+		]
+	},
+	{
+		"unit": "cudalower/llama1b-mega-traced",
+		"arch": "sm_121a",
+		"entry": "_Z15llama_post_megaPKfPKtS0_S0_S2_S2_S0_PfPtS4_S3_PiS5_S4_PyjPh",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void __launch_bounds__\\(256\\) llama_post_mega\\("
+			},
+			{
+				"stage": "stage0 llama_post_t4",
+				"at": "if \\(eg_bid < 512\\)",
+				"first": 0,
+				"blocks": 512
+			},
+			{
+				"stage": "stage1 llama_post_t2",
+				"at": "if \\(eg_bid < 4608\\)",
+				"first": 512,
+				"blocks": 4096
+			},
+			{
+				"stage": "stage2 llama_post_t1+out",
+				"at": "if \\(eg_bid < 5120\\)",
+				"first": 4608,
+				"blocks": 512
+			},
+			{
+				"stage": "kernel closing brace",
+				"at": "^}"
+			}
+		]
+	},
+	{
+		"unit": "cudamega/llama-decode",
+		"arch": "sm_121a",
+		"entry": "cudamega_llama_decode",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void cudamega_llama_decode\\("
+			},
+			{
+				"stage": "layer_head",
+				"at": "for \\(int l = 0; l < LAYERS; \\+\\+l\\) \\{"
+			},
+			{
+				"stage": "attn_rmsnorm",
+				"at": "// Stage 1:"
+			},
+			{
+				"stage": "qkv_proj",
+				"at": "// Stage 2:"
+			},
+			{
+				"stage": "rope_kv_append",
+				"at": "// Stage 3:"
+			},
+			{
+				"stage": "gqa_attn",
+				"at": "// Stage 4:"
+			},
+			{
+				"stage": "o_proj_residual",
+				"at": "// Stage 5:"
+			},
+			{
+				"stage": "ffn_rmsnorm",
+				"at": "// Stage 6:"
+			},
+			{
+				"stage": "swiglu_mlp",
+				"at": "// Stage 7:"
+			},
+			{
+				"stage": "final_rmsnorm",
+				"at": "// Stage 8:"
+			},
+			{
+				"stage": "lm_head_argmax (without the sampling score call)",
+				"at": "// Stage 9:",
+				"lines": [
+					{
+						"stage": "lm_head_argmax sampling score call (runs only when sample_rows != nullptr)",
+						"at": "cudamega_gumbel_score\\("
+					}
+				]
+			}
+		]
+	},
+	{
+		"unit": "cudalayer/llama1b-bf16",
+		"arch": "sm_121a",
+		"entry": "Llama1BDecodeMegakernel",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void Llama1BDecodeMegakernel\\("
+			},
+			{
+				"stage": "embed",
+				"at": "// Step 0: Embedding lookup"
+			},
+			{
+				"stage": "layer_head",
+				"at": "for \\(int l = 0; l < LAYERS; \\+\\+l\\)"
+			},
+			{
+				"stage": "layer rmsnorm_qkv",
+				"at": "// Stage 1: rmsnorm_qkv"
+			},
+			{
+				"stage": "layer rope",
+				"at": "// Stage 2: rope"
+			},
+			{
+				"stage": "layer attn",
+				"at": "// Stage 3: attn"
+			},
+			{
+				"stage": "layer o_proj",
+				"at": "// Stage 4: o_proj"
+			},
+			{
+				"stage": "layer mlp",
+				"at": "// Stage 5: mlp"
+			},
+			{
+				"stage": "tail final_rmsnorm+lm_head+argmax+verify",
+				"at": "// Final RMSNorm \\+ LM Head"
+			}
+		]
+	},
+	{
+		"unit": "cudalayer/llama1b-fp8",
+		"arch": "sm_121a",
+		"entry": "llama1b_decode_megakernel_fp8",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void llama1b_decode_megakernel_fp8\\("
+			},
+			{
+				"stage": "embed",
+				"at": "// Step 0: Embedding lookup"
+			},
+			{
+				"stage": "layer_head",
+				"at": "for \\(int l = 0; l < LAYERS; \\+\\+l\\)"
+			},
+			{
+				"stage": "layer rmsnorm_qkv",
+				"at": "// Stage 1: rmsnorm_qkv"
+			},
+			{
+				"stage": "layer rope",
+				"at": "// Stage 2: rope"
+			},
+			{
+				"stage": "layer attn",
+				"at": "// Stage 3: attn"
+			},
+			{
+				"stage": "layer o_proj",
+				"at": "// Stage 4: o_proj"
+			},
+			{
+				"stage": "layer mlp",
+				"at": "// Stage 5: mlp"
+			},
+			{
+				"stage": "tail final_rmsnorm+lm_head+argmax+verify",
+				"at": "// Final RMSNorm \\+ LM Head"
+			}
+		]
+	},
+	{
+		"unit": "cudalayer/iket-decoder",
+		"arch": "sm_121a",
+		"entry": "InstrumentedDecoderLayer",
+		"cuts": [
+			{
+				"stage": "entry",
+				"at": "__global__ void InstrumentedDecoderLayer\\("
+			},
+			{
+				"stage": "rmsnorm",
+				"at": "// Stage 1: rmsnorm"
+			},
+			{
+				"stage": "qkv",
+				"at": "// Stage 2: qkv"
+			},
+			{
+				"stage": "rope without the cosf and sinf lines",
+				"at": "// Stage 3: rope",
+				"lines": [
+					{
+						"stage": "rope cosf line",
+						"at": "= cosf\\("
+					},
+					{
+						"stage": "rope sinf line",
+						"at": "= sinf\\("
+					}
+				]
+			},
+			{
+				"stage": "attn",
+				"at": "// Stage 4: attn"
+			},
+			{
+				"stage": "o_proj",
+				"at": "// Stage 5: o_proj"
+			},
+			{
+				"stage": "mlp and exit",
+				"at": "// Stage 6: mlp"
+			}
+		]
+	},
+	{
+		"unit": "ex-llama-infer/serve-megakernel",
+		"arch": "sm_121a",
+		"entry": "ServePersistentDecodeMegakernel",
+		"cases": {
+			"match": "SERVE_MEGA_CASE\\((\\d+)\\)",
+			"variant": "m=%s",
+			"shared": "shared"
+		}
+	}
+]

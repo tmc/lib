@@ -39,10 +39,15 @@
 // testdata/stages.json holds stage rows: the text bytes each part of a
 // kernel executes per step on one target, with the block range it runs
 // on, the variant it belongs to when only one of several bodies runs in a
-// step (the serve megakernel's row count m), and its source. A row is
-// derived, an upper bound from line info that counts untaken branches,
-// or measured; a function with any measured row is judged by those
-// alone. A cooperative unit, whose every block runs every stage, takes
+// step (the serve megakernel's row count m), and its source. The derived
+// rows are x/cmd/stagetext's, cut at the lines testdata/stagecuts.json
+// names; after census_gen.sh records a cut kernel's new source, rerun
+//
+//	sh x/kernelbudget/testdata/stages_gen.sh	# from nvidia/
+//
+// A row is derived, an upper bound from line info that counts untaken
+// branches, or measured; a function with any measured row is judged by
+// those alone. A cooperative unit, whose every block runs every stage, takes
 // rows without block ranges. testdata/smtopology.json stands in for the
 // device topology record the smtopology probe writes, holding the fields
 // the budget reads with the record's names: for each measured device,
