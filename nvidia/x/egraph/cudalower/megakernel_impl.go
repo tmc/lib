@@ -9,7 +9,8 @@ import (
 // the same bytes. The zero value is the stage as emitted without one.
 //
 // The plain source ([Megakernel.CUDA], [Megakernel.Source] and their line
-// info forms) implements Hints. No emitter implements another choice, and
+// info forms) implements Hints and a Preload to [LoadL2]. No emitter
+// implements another choice, and
 // the other emitters implement none: a megakernel that makes a choice its
 // emitter does not implement is refused, so that no caller takes the plain
 // source for a variant.
@@ -27,7 +28,8 @@ func (s StageImpl) IsZero() bool {
 }
 
 // choices returns the name of each choice s makes, leaving out those the
-// plain emitter implements, the load hints, if plain is true.
+// plain emitter implements, the load hints and the preloads to L2, if
+// plain is true.
 func (s StageImpl) choices(plain bool) []string {
 	var c []string
 	if !plain {
@@ -42,7 +44,9 @@ func (s StageImpl) choices(plain bool) []string {
 		c = append(c, "DryPass")
 	}
 	for _, p := range s.Preload {
-		c = append(c, p.String())
+		if !plain || p.Place != LoadL2 {
+			c = append(c, p.String())
+		}
 	}
 	if s.Handoff != HandoffCounter {
 		c = append(c, s.Handoff.String())
@@ -138,7 +142,7 @@ func (i MegaImpl) choices() []string {
 
 // implErr returns an error naming the first implementation choice of m
 // that its emitter does not implement. The plain emitter implements load
-// hints; the others implement nothing.
+// hints and preloads to L2; the others implement nothing.
 func (m Megakernel) implErr(plain bool) error {
 	if c := m.Impl.choices(); len(c) > 0 {
 		return fmt.Errorf("megakernel %s: %s is not implemented", m.Name, c[0])

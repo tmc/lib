@@ -154,7 +154,8 @@ func TestMegakernelImplNotEmitted(t *testing.T) {
 	}{
 		{"stage 1: Rolled", func(m *Megakernel) { m.Stages[1].Impl.Rolled = true }},
 		{"stage 1: DryPass", func(m *Megakernel) { m.Stages[1].Impl.DryPass = true }},
-		{"stage 1: Preload gain l2", func(m *Megakernel) { m.Stages[1].Impl.Preload = []Preload{{"gain", LoadL2}} }},
+		{"stage 1: Preload gain ring", func(m *Megakernel) { m.Stages[1].Impl.Preload = []Preload{{"gain", LoadRing}} }},
+		{"stage 1: Preload gain ring_l2", func(m *Megakernel) { m.Stages[1].Impl.Preload = []Preload{{"gain", LoadRingAndL2}} }},
 		{"stage 0: Handoff sentinel", func(m *Megakernel) { m.Stages[0].Impl.Handoff = HandoffSentinel }},
 		{"gr_mega: WarmCodeBlocks 1", func(m *Megakernel) { m.Impl.WarmCodeBlocks = 1 }},
 		{"gr_mega: ExpertPrefetch 8", func(m *Megakernel) { m.Impl.ExpertPrefetch = 8 }},

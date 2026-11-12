@@ -1,0 +1,250 @@
+package cudalower
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudatma"
+)
+
+// stageBranch returns the branch of the megakernel's entry that runs the
+// stage whose blocks end before end.
+func stageBranch(t *testing.T, src string, st MegaStage) string {
+	t.Helper()
+	e := entry(t, src)
+	open := fmt.Sprintf("    if (eg_bid < %d) {\n", st.BlockBase+st.Blocks)
+	start := strings.Index(e, open)
+	if start < 0 {
+		t.Fatalf("entry has no branch %q", strings.TrimSpace(open))
+	}
+	end := strings.Index(e[start:], "        return;\n    }\n")
+	if end < 0 {
+		t.Fatalf("branch of stage %s does not return", st.Name)
+	}
+	return e[start : start+end]
+}
+
+// TestPreloadSource checks that a preload to L2 issues the tensor prefetch
+// before its stage's wait and nowhere else, that the entry gains the
+// tensor map it reads and that the launcher encodes it.
+func TestPreloadSource(t *testing.T) {
+	base := implRowGEMM(t) // stage 1 is a gemm that waits and reads the input w [32, 256] bf16
+	plain, err := base.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"eg_preload", "eg_pl_", "cp.async.bulk.prefetch", "EG_PL_TMAP"} {
+		if strings.Contains(plain, s) {
+			t.Fatalf("the plain source contains %q", s)
+		}
+	}
+	m := base
+	m.Stages = slices.Clone(base.Stages)
+	m.Stages[1].Impl.Preload = []Preload{{"w", LoadL2}}
+	src, err := m.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	instr, err := cudatma.EmitPrefetchTile2DL2("%0", "%1", "%2", "%3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `asm volatile("` + instr + `" :: "l"(map), "r"(c0), "r"(c1), "l"(policy) : "memory");`; strings.Count(src, want) != 1 {
+		t.Errorf("source issues %s %d times, want once", want, strings.Count(src, want))
+	}
+	if strings.Contains(src, "EG_PRELOAD_PREFETCH") {
+		t.Error("source keeps the prefetch placeholder")
+	}
+
+	// 32 rows of 256 bf16 values: 512 bytes a row, in boxes of 256 by 32.
+	const call = "        if (threadIdx.x == 0) eg_preload_l2(&eg_pl_w, 512, 32, 256, 32);\n"
+	if n := strings.Count(src, "eg_preload_l2(&"); n != 1 {
+		t.Errorf("source calls eg_preload_l2 %d times, want once", n)
+	}
+	got, want := stageBranch(t, src, m.Stages[1]), stageBranch(t, plain, base.Stages[1])
+	wait := strings.Index(want, "        {\n            unsigned eg_cause")
+	if wait < 0 {
+		t.Fatal("the plain stage does not wait")
+	}
+	if got != want[:wait]+call+want[wait:] {
+		t.Errorf("stage 1 runs\n%s\nwant the plain branch with the preload before its wait:\n%s", got, want[:wait]+call+want[wait:])
+	}
+	if stageBranch(t, src, m.Stages[0]) != stageBranch(t, plain, base.Stages[0]) {
+		t.Error("the preload changed stage 0's branch")
+	}
+	for _, st := range base.Stages {
+		if stageFunc(t, src, st.Name) != stageFunc(t, plain, st.Name) {
+			t.Errorf("the preload changed the body of stage %s", st.Name)
+		}
+	}
+	if !strings.Contains(entry(t, src), "    unsigned int epoch,\n    EG_PL_TMAP eg_pl_w) {\n") {
+		t.Error("the entry does not take the tensor map last")
+	}
+
+	launcher, err := m.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainLauncher, err := base.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	undone := strings.Replace(launcher, "    const eg_pl_tmap eg_pl_w = eg_preload_map(w, 512, 32, 256, 32);\n", "", 1)
+	undone = strings.Replace(undone, ", epoch, eg_pl_w);", ", epoch);", 1)
+	if !strings.Contains(launcher, ", epoch, eg_pl_w);") || undone != plainLauncher {
+		t.Errorf("launcher is\n%s\nwant the plain launcher encoding the map and passing it last", launcher)
+	}
+}
+
+// TestPreloadEmitters checks that only the plain source methods take a
+// preload to L2, and that they refuse one that is not legal or that has no
+// tensor map.
+func TestPreloadEmitters(t *testing.T) {
+	with := func(stage int, p ...Preload) Megakernel {
+		m := implRowGEMM(t)
+		m.Stages[stage].Impl.Preload = p
+		return m
+	}
+	const name = "stage 1: Preload w l2"
+	for _, e := range []struct {
+		name  string
+		plain bool
+		emit  func(m Megakernel) error
+	}{
+		{"CUDA", true, func(m Megakernel) error { _, err := m.CUDA(); return err }},
+		{"LineInfoCUDA", true, func(m Megakernel) error { _, _, err := m.LineInfoCUDA(); return err }},
+		{"Launcher", true, func(m Megakernel) error { _, err := m.Launcher(); return err }},
+		{"Source", true, func(m Megakernel) error { _, err := m.Source(); return err }},
+		{"LineInfoSource", true, func(m Megakernel) error { _, _, err := m.LineInfoSource(); return err }},
+		{"TracedCUDA", false, func(m Megakernel) error { _, err := m.TracedCUDA(); return err }},
+		{"TracedLauncher", false, func(m Megakernel) error { _, err := m.TracedLauncher(); return err }},
+		{"TracedSource", false, func(m Megakernel) error { _, err := m.TracedSource(); return err }},
+		{"InstrumentedSource", false, func(m Megakernel) error { _, _, err := m.InstrumentedSource(); return err }},
+		{"BuildWarpSpecializedMegakernel", false, func(m Megakernel) error {
+			_, err := BuildWarpSpecializedMegakernel(&m, DefaultWarpSpecializedConfig())
+			return err
+		}},
+	} {
+		err := e.emit(with(1, Preload{"w", LoadL2}))
+		switch {
+		case e.plain && err != nil:
+			t.Errorf("%s: %v", e.name, err)
+		case !e.plain && (err == nil || !strings.Contains(err.Error(), name+" is not implemented")):
+			t.Errorf("%s: error %v, want one saying the preload is not implemented", e.name, err)
+		}
+	}
+
+	odd := with(1, Preload{"bias", LoadL2}) // the gemm's bias, [32] f32, widened to rows that are no multiple of 16 bytes
+	i := slices.IndexFunc(odd.Inputs, func(t Tensor) bool { return t.Name == "bias" })
+	odd.Inputs = slices.Clone(odd.Inputs)
+	odd.Inputs[i].Shape = []int{31}
+	y := with(1).Stages[0].Outputs[0].Name
+	for _, tt := range []struct {
+		name string
+		m    Megakernel
+		want string
+	}{
+		{"no wait", with(0, Preload{"x", LoadL2}), "stage 0: Preload x l2: the stage waits for nothing to load ahead of"},
+		{"written", with(1, Preload{y, LoadL2}), "stage 1: Preload " + y + " l2: stage 0 writes " + y},
+		{"twice", with(1, Preload{"w", LoadL2}, Preload{"w", LoadL2}), "stage 1: Preload w l2: w is preloaded twice"},
+		{"rows off a 16-byte multiple", odd, "stage 1: Preload bias l2: rows of bias are 124 bytes, and a tensor map needs a multiple of 16"},
+	} {
+		for _, emit := range []func(Megakernel) error{
+			func(m Megakernel) error { _, err := m.CUDA(); return err },
+			func(m Megakernel) error { _, err := m.Launcher(); return err },
+		} {
+			if err := emit(tt.m); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("%s: error %v, want %q", tt.name, err, tt.want)
+			}
+		}
+	}
+}
+
+// TestPreloadHostEmu checks that a megakernel with a preload compiles,
+// takes its tensor map from its launcher and computes what the plain one
+// does.
+func TestPreloadHostEmu(t *testing.T) {
+	m := implRowGEMM(t)
+	r := rand.New(rand.NewPCG(41, 42))
+	envs := []map[string]Value{randEnv(r, m.Inputs...)}
+	want, _, err := runMegakernelEpochs(t, m, envs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := m
+	v.Stages = slices.Clone(m.Stages)
+	v.Stages[1].Impl.Preload = []Preload{{"w", LoadL2}, {"bias", LoadL2}}
+	got, _, err := runMegakernelEpochs(t, v, envs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got[0], want[0]) {
+		t.Error("output differs from the plain megakernel's")
+	}
+}
+
+// sassMnemonic matches the mnemonic of a disassembled instruction, after
+// its address and any predicate.
+var sassMnemonic = regexp.MustCompile(`(?m)^\s*/\*[0-9a-f]+\*/\s+(?:@!?P\d+\s+)?([A-Z][A-Z0-9_.]*)`)
+
+// TestPreloadNVCC compiles a megakernel with an L2 preload for a device,
+// where nvcc is present, and logs what it costs in registers and code
+// bytes against the plain megakernel.
+func TestPreloadNVCC(t *testing.T) {
+	base := implRowGEMM(t)
+	plain, err := base.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := base
+	m.Stages = slices.Clone(base.Stages)
+	m.Stages[1].Impl.Preload = []Preload{{"w", LoadL2}}
+	src, err := m.Source()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range implNativeArchs {
+		t.Run(arch, func(t *testing.T) {
+			base, out, err := nvccCubin(t, plain, arch)
+			if err != nil {
+				t.Fatalf("plain: %v\n%s", err, out)
+			}
+			got, out, err := nvccCubin(t, src, arch)
+			if err != nil {
+				t.Fatalf("preload: %v\n%s", err, out)
+			}
+			t.Logf("plain: %d registers, %d code bytes; with the preload: %d registers (%+d), %d code bytes (%+d)",
+				base.regs, base.code, got.regs, got.regs-base.regs, got.code, got.code-base.code)
+			if got.loads == nil {
+				return
+			}
+			// The prefetch must reach the machine code: it is an
+			// instruction the plain megakernel does not have.
+			mnemonics := func(sass string) []string {
+				var ms []string
+				for _, m := range sassMnemonic.FindAllStringSubmatch(sass, -1) {
+					if !slices.Contains(ms, m[1]) {
+						ms = append(ms, m[1])
+					}
+				}
+				return ms
+			}
+			had := mnemonics(base.sass)
+			var added []string
+			for _, m := range mnemonics(got.sass) {
+				if !slices.Contains(had, m) {
+					added = append(added, m)
+				}
+			}
+			t.Logf("instructions the plain megakernel does not have: %q", added)
+			if len(added) == 0 {
+				t.Error("the preload added no instruction")
+			}
+		})
+	}
+}
