@@ -81,46 +81,62 @@ func (e *Event) query() (bool, error) {
 	return false, fmt.Errorf("cuda: query event: %w", err)
 }
 
-// Synchronize blocks the host until all captured work in this event has completed.
+// Synchronize blocks the host until all captured work in this event has
+// completed. A nil context, or one that can never be cancelled, waits in the
+// driver without cancellation.
+//
+// With a cancellable context, Synchronize queries the event once and, if work
+// is pending, waits in the driver on another goroutine, so completion is seen
+// as soon as the driver reports it. Cancellation returns the context error
+// without waiting for the driver; it does not cancel GPU work. After a
+// cancelled Synchronize, Close waits until the abandoned driver wait returns,
+// that is, until the captured work has finished. If completion is observed
+// before cancellation, Synchronize succeeds.
 func (e *Event) Synchronize(ctx context.Context) error {
+	return e.synchronizeWith(ctx, e.query, func() error {
+		return e.device.WithContext(e.raw.Synchronize)
+	})
+}
+
+// synchronizeWith implements Synchronize with the driver query and blocking
+// wait passed in, so the lock handoff can be tested without a device.
+func (e *Event) synchronizeWith(ctx context.Context, query func() (bool, error), wait func() error) error {
 	e.mu.RLock()
-	defer e.mu.RUnlock()
 	if e.destroyed {
+		e.mu.RUnlock()
 		return errors.New("cuda: event is destroyed")
 	}
 	if ctx == nil || ctx.Done() == nil {
-		if err := e.device.WithContext(e.raw.Synchronize); err != nil {
-			return fmt.Errorf("cuda: event synchronize: %w", err)
-		}
-		return nil
+		return e.finishSynchronize(wait())
 	}
-
 	if err := ctx.Err(); err != nil {
+		e.mu.RUnlock()
 		return err
 	}
-
-	backoff := 50 * time.Microsecond
-	maxBackoff := 5 * time.Millisecond
-
-	for {
-		done, err := e.query()
-		if err != nil {
-			return err
-		}
-		if done {
-			return nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(backoff):
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-		}
+	idle, err := query()
+	if err != nil {
+		e.mu.RUnlock()
+		return err
 	}
+	if idle {
+		return e.finishSynchronize(nil)
+	}
+	// The waiter holds the read lock until the driver returns, so Close
+	// cannot destroy the event under it.
+	done, err := waitInDriver(ctx, wait, e.mu.RUnlock)
+	if !done {
+		return err
+	}
+	return e.finishSynchronize(err)
+}
+
+// finishSynchronize releases the read lock held by a Synchronize.
+func (e *Event) finishSynchronize(err error) error {
+	e.mu.RUnlock()
+	if err != nil {
+		return fmt.Errorf("cuda: event synchronize: %w", err)
+	}
+	return nil
 }
 
 // eventPairMu serializes acquisition of two event read locks. It is never held

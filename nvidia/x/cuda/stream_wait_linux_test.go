@@ -132,6 +132,91 @@ func TestStreamSynchronizeCancelMidKernel(t *testing.T) {
 	}
 }
 
+func TestEventSynchronizeCancelMidKernel(t *testing.T) {
+	dev := cudatest.RequireDevice(t)
+	owners := cuda.NewTestOwners(t)
+	owners.Add("device", dev.Close)
+	cm, err := nvrtcx.Compile(spinSource, nvrtcx.WithDeviceArch(dev))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var k spinKernel
+	mod, err := cm.Bind(dev, &k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners.Add("module", mod.Close)
+	stream, err := dev.NewStream()
+	if stream != nil {
+		owners.Add("stream", stream.Close)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := dev.NewEvent()
+	if event != nil {
+		owners.Add("event", event.Close)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Pending work goes through the driver wait.
+	if err := k.launch(stream, 2*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if err := event.Record(stream); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := event.Synchronize(ctx); err != nil {
+		t.Fatalf("Synchronize = %v", err)
+	}
+	if done, err := event.Query(); err != nil || !done {
+		t.Fatalf("Query after Synchronize = %v, %v; want true, nil", done, err)
+	}
+
+	// Cancel at 4ms into a 16ms kernel.
+	if err := k.launch(stream, 16*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	launched := time.Now()
+	if err := event.Record(stream); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	var cancelled atomic.Int64
+	timer := time.AfterFunc(4*time.Millisecond, func() {
+		cancelled.Store(time.Now().UnixNano())
+		cancel()
+	})
+	defer timer.Stop()
+	err = event.Synchronize(ctx)
+	returned := time.Now()
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Synchronize = %v, want %v", err, context.Canceled)
+	}
+	latency := returned.Sub(time.Unix(0, cancelled.Load()))
+	t.Logf("cancel at %v after launch, Synchronize returned %v after cancel", time.Unix(0, cancelled.Load()).Sub(launched), latency)
+	if latency > time.Millisecond {
+		t.Errorf("Synchronize returned %v after cancel, want < 1ms", latency)
+	}
+
+	// The abandoned wait holds the event until the kernel ends, so Close
+	// blocks until then.
+	if err := event.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(launched); d < 12*time.Millisecond {
+		t.Errorf("Close returned %v after launch of a 16ms kernel; want it to wait for the kernel", d)
+	}
+	if err := stream.Synchronize(context.Background()); err != nil {
+		t.Fatalf("stream Synchronize after cancel = %v", err)
+	}
+}
+
 // TestStreamSynchronizeWaitLatency compares the excess of host-observed wait
 // time over device span for the old backoff wait, the current cancellable
 // wait, and the blocking wait. It runs only with CUDA_SYNC_WAIT_AB=1;

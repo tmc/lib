@@ -162,31 +162,13 @@ func (s *Stream) synchronizeWith(ctx context.Context, query func() (bool, error)
 		return s.finishSynchronize(nil)
 	}
 
-	// The waiter owns lifeMu from here until the driver returns. It hands
-	// the lock back through done if Synchronize is still receiving, and
-	// otherwise releases it, leaving the cleanups for a later call.
-	done := make(chan error)
-	abandoned := make(chan struct{})
-	go func() {
-		err := wait()
-		select {
-		case done <- err:
-		case <-abandoned:
-			s.lifeMu.Unlock()
-		}
-	}()
-	select {
-	case err := <-done:
-		return s.finishSynchronize(err)
-	case <-ctx.Done():
+	// The waiter owns lifeMu until the driver returns. On cancellation it
+	// releases the lock itself, leaving the cleanups for a later call.
+	done, err := waitInDriver(ctx, wait, s.lifeMu.Unlock)
+	if !done {
+		return err
 	}
-	select {
-	case err := <-done:
-		return s.finishSynchronize(err)
-	default:
-		close(abandoned)
-		return ctx.Err()
-	}
+	return s.finishSynchronize(err)
 }
 
 // finishSynchronize completes a Synchronize holding s.lifeMu: on success it
@@ -202,6 +184,37 @@ func (s *Stream) finishSynchronize(err error) error {
 		fn()
 	}
 	return nil
+}
+
+// waitInDriver runs wait on a new goroutine and waits for it or for ctx.
+// The caller holds a lock that must stay held until wait returns. If wait
+// returns first, or has returned by the time ctx is done, waitInDriver
+// reports done with wait's error, and the caller still holds the lock.
+// Otherwise it reports ctx.Err() and leaves the lock to the goroutine,
+// which calls unlock when wait returns.
+func waitInDriver(ctx context.Context, wait func() error, unlock func()) (done bool, err error) {
+	result := make(chan error)
+	abandoned := make(chan struct{})
+	go func() {
+		err := wait()
+		select {
+		case result <- err:
+		case <-abandoned:
+			unlock()
+		}
+	}()
+	select {
+	case err := <-result:
+		return true, err
+	case <-ctx.Done():
+	}
+	select {
+	case err := <-result:
+		return true, err
+	default:
+		close(abandoned)
+		return false, ctx.Err()
+	}
 }
 
 // WaitEvent makes all future work submitted to the stream wait until the specified event has been recorded.
