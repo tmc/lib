@@ -28,6 +28,51 @@
 // and [Benchmark] when the predicted ratio is inside the error band fitted
 // for that kind of pair. A [Tally] keeps those apart from wrong calls.
 //
+// # Device facts
+//
+// A device record may carry facts the model divides by or compares with:
+// L2 and memory capacity, the device time one launch boundary costs for
+// each way a launch can follow the work before it ([FactLaunchNs]), and
+// the two bounds of the instruction-cache knee
+// ([FactCodeCleanBlockBytes]). A fact marked measured names what produced
+// its rows, as a probe package and commit, and gives their digest; the
+// rows themselves are not in the repository. testdata/gb10-device.json
+// holds the launch and code facts of one NVIDIA GB10. They are records of
+// that device and say nothing about another.
+//
+// # What is not modelled
+//
+// The model prices bytes by memory level, FLOPs, frame bytes and launches
+// on one device. It declines, rather than guesses, in these cases:
+//
+//   - Depth. Candidates that leave a different number of warps resident
+//     on each SM are a class of their own; see [Model].
+//   - Code past the knee. Kernel text that one group of SMs sharing
+//     instruction-cache capacity cycles through costs nothing extra under
+//     the knee and more than its sum past it. The model has the bounds
+//     and no rate, so a candidate at or past the knee is declined. The
+//     quantity that meets the knee is the distinct text one sharing group
+//     executes per step ([Structure.GroupCodeBytes]), which needs the
+//     placement of blocks on SMs to be measured; without it the text of
+//     every kernel the candidate launches is an upper bound that can
+//     clear a candidate and cannot convict one. Which SMs share capacity
+//     is still being measured on the one device with a record, and under
+//     the knee blocks of equal size differ in time per byte by up to 12%
+//     for a reason not found.
+//   - Cold code. A launch records how much other traffic passed since its
+//     kernel last ran ([Launch.ReuseBytes]). Past the L2 capacity the
+//     text is fetched again, at a cost that grows with the kernel's size
+//     and has no rate here.
+//   - Launch boundaries of a kind the device has no record for.
+//   - Barriers, serial paths, staging copies and preloads. [Structure]
+//     records them and [Differences] names them; no term prices them.
+//   - Anything across devices. No feature here describes a link. When one
+//     is added it must be a round-trip time or a transfer time read at the
+//     receiver: two devices share no clock, so a one-way latency is not a
+//     measurement. Every communication constant in the tree's other cost
+//     models (hop and switch latency, collective launch cost, link
+//     bandwidth) is a datasheet figure or an assumption.
+//
 // Every sample carries a [Marking], the source's statement of how the
 // value is known, and every decision a custody: held here by capture
 // digest, relayed from another party's account, or synthetic. A record
