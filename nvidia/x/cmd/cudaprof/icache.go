@@ -39,9 +39,10 @@ type IcacheReport struct {
 	Kernels      []IcacheStat `json:"kernels"`
 }
 
-// IcacheStat is one kernel's row. First is the kernel's earliest sample and
-// Later the median of the rest: the first finds the kernel's code cold, so
-// the two are not averaged.
+// IcacheStat is one kernel's row. Cold is the kernel's earliest sample and
+// Warm the median of the rest: the earliest finds the kernel's code cold,
+// so the two are not averaged. Cold also carries whatever the profiler's
+// own start disturbs, when the sample is the capture's first.
 type IcacheStat struct {
 	Kernel   string `json:"kernel"`
 	Launches uint64 `json:"launches"`
@@ -56,8 +57,8 @@ type IcacheStat struct {
 	// sections. They are absent when the image is not in the capture.
 	CodeBytes     *uint64       `json:"code_bytes,omitempty"`
 	ConstantBytes *uint64       `json:"constant_bytes,omitempty"`
-	First         *IcacheRatios `json:"first,omitempty"`
-	Later         *IcacheRatios `json:"later,omitempty"`
+	Cold          *IcacheRatios `json:"cold,omitempty"`
+	Warm          *IcacheRatios `json:"warm,omitempty"`
 	// Values are the raw counters of every set, in the order of Names.
 	Values [][]float64 `json:"values,omitempty"`
 }
@@ -191,13 +192,13 @@ func icacheReport(cap *cudacapture.Capture, re *regexp.Regexp) (*IcacheReport, e
 			row.Values = append(row.Values, s.Values)
 			ratios := icacheRatios(m.Names, s.Values)
 			if row.Sets++; row.Sets == 1 {
-				row.First = &ratios
+				row.Cold = &ratios
 			} else {
 				later = append(later, ratios)
 			}
 		}
 		if len(later) > 0 {
-			row.Later = medianRatios(later)
+			row.Warm = medianRatios(later)
 		}
 		r.Kernels = append(r.Kernels, row)
 	}
@@ -310,13 +311,13 @@ func (r *IcacheReport) write(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "counters on %s from %d of %d launches (%.1f ms sampling)\n", r.Chip, r.Sampled, r.LaunchesSeen, float64(r.SampledNanos)/1e6)
-	fmt.Fprintln(w, "first = a kernel's earliest sample, later = median of the rest; MPKI = misses per 1000 instructions executed")
+	fmt.Fprintln(w, "cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed")
 	for _, u := range r.Unavailable {
 		fmt.Fprintf(w, "unavailable on %s: %s (%s)\n", r.Chip, u.Name, u.Error)
 	}
 	var table bytes.Buffer
 	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "KERNEL\tLAUNCHES\tSETS\tTIME%\tCODE KB\tCONST KB\tNO-INST% first\tlater\tIDC MPKI first\tlater\tGCC MPKI first\tlater\tNOTE")
+	fmt.Fprintln(tw, "KERNEL\tLAUNCHES\tSETS\tTIME%\tCODE KB\tCONST KB\tNO-INST% cold\twarm\tIDC MPKI cold\twarm\tGCC MPKI cold\twarm\tNOTE")
 	pct := func(p *float64) string {
 		if p == nil {
 			return "-"
@@ -336,7 +337,7 @@ func (r *IcacheReport) write(w io.Writer) error {
 		return fmt.Sprintf("%.1f", float64(*p)/1024)
 	}
 	for _, k := range r.Kernels {
-		first, later := k.First, k.Later
+		first, later := k.Cold, k.Warm
 		if first == nil {
 			first = &IcacheRatios{}
 		}

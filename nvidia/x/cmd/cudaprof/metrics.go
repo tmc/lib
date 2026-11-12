@@ -29,6 +29,10 @@ import (
 // metricsOff is the --metrics value that asks for no counters.
 const metricsOff = "off"
 
+// metricsOn is the --metrics value that asks for the default set whatever
+// the run's length: a capture too short for the default budget names it.
+const metricsOn = "on"
+
 // metricsDefault is the set a capture collects when --metrics is not given.
 const metricsDefault = "icache"
 
@@ -266,6 +270,9 @@ func prepareMetrics(backend metricsBackend, dir, spec, exclude string) (*capture
 		m.Reason = "off"
 		return m, ""
 	}
+	if m.Requested == metricsOn {
+		m.Requested = metricsDefault
+	}
 	names, err := parseMetricsSpec(m.Requested)
 	if err != nil {
 		m.Reason = err.Error()
@@ -483,6 +490,9 @@ func (m *captureMetrics) collect(activities []captureActivity) {
 		m.Reason = "the profiler refused every kernel it tried, first " + failed
 	case m.Sets == 0 && skips > 0:
 		m.Reason = "no kernel was sampled within the request's budget"
+		if m.Source == "default" {
+			m.Reason += "; --metrics=" + metricsOn + " samples from the first launch"
+		}
 	case m.Sets == 0:
 		m.Reason = "no kernel was launched often enough to sample"
 	}

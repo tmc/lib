@@ -988,7 +988,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			i = next
-			if v != metricsOff {
+			if v != metricsOff && v != metricsOn {
 				if _, err := parseMetricsSpec(v); err != nil {
 					return o, fmt.Errorf("invalid %s: %w", name, err)
 				}

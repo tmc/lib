@@ -1396,13 +1396,14 @@ Options:
                                 capability's memsets_requested; sets CUDAPROF_MEMSETS to 0
                                 or 1 in the target, overriding an inherited value
   --metrics <sets>              hardware counters per kernel: named sets (icache, icache-l2) and
-                                counter names, comma-separated, or off. The agent profiles a
+                                counter names, comma-separated, or on, or off. The agent profiles a
                                 few launches of each kernel and no kernel runs twice; a
                                 profiled launch costs about 9 ms on a GB10 and is listed in
                                 the status, so its timing can be set aside. Without the flag
                                 a capture collects icache within 1%% of the run after a
                                 one-time 0.4 s, and so nothing in the first second; with
-                                it, three sets of every kernel, from the first launch on. A
+                                it, three sets of every kernel, from the first launch on,
+                                and --metrics=on is that for the default set. A
                                 counter the chip lacks is reported by name, and a request
                                 that cannot be met is recorded with its reason and never
                                 fails the capture. Read the result with cudaprof icache

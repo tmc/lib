@@ -134,6 +134,8 @@ func TestPrepareMetrics(t *testing.T) {
 		{name: "flag", backend: stubMetrics{passes: 2}, spec: "icache-l2", exclude: "^k[0-9]+$", source: "flag", names: metricSets["icache-l2"],
 			request: "passes 2\nsets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\nexclude ^k[0-9]+$\n"},
 		{name: "off", backend: stubMetrics{}, spec: "off", source: "flag", reason: "off"},
+		{name: "on", backend: stubMetrics{}, spec: "on", source: "flag", names: icache,
+			request: "passes 1\nsets 3\nskip 1\nbudget_ppm 1000000\ngap 4096\n"},
 		{name: "bad spec", backend: stubMetrics{}, spec: "nonesuch", source: "flag", reason: `"nonesuch" is neither a named set (icache, icache-l2) nor a counter name`},
 		{name: "no backend", source: "default", reason: "no counter backend"},
 		{name: "no chip", backend: stubMetrics{chipErr: errors.New("cuda: no device\ndetail")}, source: "default", reason: "no chip to configure counters for: cuda: no device"},
@@ -263,7 +265,7 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		{name: "profiler will not initialize", steps: []string{"k0*5"}, spec: spec, env: []string{"CUDAPROF_TEST_METRICS_FAIL=initialize"},
 			reason: "cuptiProfilerInitialize: stub", kernels: map[string]kernel{"k0": {2, 0, "ok", ""}}},
 		{name: "default waits for its budget", steps: []string{"k0*50"},
-			reason: "no kernel was sampled within the request's budget", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
+			reason: "no kernel was sampled within the request's budget; --metrics=on samples from the first launch", kernels: map[string]kernel{"k0": {50, 0, "ok", ""}},
 			check: func(t *testing.T, m *captureMetrics) {
 				if m.Source != "default" || m.Processes[0].BudgetSkips != 49 {
 					t.Errorf("source %q, %d launches declined by the budget; want default and 49", m.Source, m.Processes[0].BudgetSkips)
@@ -272,7 +274,16 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 		// A two-pass set needs 20 ms unspent before it starts, which 1% of
 		// 1.2 s is not.
 		{name: "default with two passes after a second", steps: []string{"k0*3", "~1200", "k0*4"}, passes: 2,
-			reason: "no kernel was sampled within the request's budget", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
+			reason: "no kernel was sampled within the request's budget; --metrics=on samples from the first launch", kernels: map[string]kernel{"k0": {7, 0, "ok", ""}}},
+		// The same short run with --metrics=on is sampled from its second
+		// launch: on is the default set without the default's budget.
+		{name: "on does not wait", steps: []string{"k0*50"}, spec: "on", sampled: 3,
+			kernels: map[string]kernel{"k0": {50, 3, "ok", ""}},
+			check: func(t *testing.T, m *captureMetrics) {
+				if m.Source != "flag" || m.Requested != metricsDefault || m.Processes[0].BudgetSkips != 0 {
+					t.Errorf("source %q, requested %q, %d launches declined by the budget; want flag, %s and 0", m.Source, m.Requested, m.Processes[0].BudgetSkips, metricsDefault)
+				}
+			}},
 		// 1.2 s in, 1% is 12 ms: room for a first set of each kernel, which
 		// needs 10 ms unspent, and for no second set, which needs twice
 		// that, so every kernel is sampled before any is sampled again.
@@ -629,14 +640,14 @@ func TestIcacheReport(t *testing.T) {
 	u := func(v uint64) *uint64 { return &v }
 	want := []IcacheStat{
 		{Kernel: "k0", Launches: 600, Sets: 4, State: "ok", Error: "smsp__inst_executed.sum evaluates to NaN", TimeShare: f(0.75), CodeBytes: u(204800), ConstantBytes: u(512),
-			First: &IcacheRatios{NoInstruction: f(0.4), IDCMiss: f(0.8), IDCRequests: f(5000), IDCMPKI: f(40), GCCMiss: f(0.25), GCCRequests: f(800), GCCMPKI: f(2)},
+			Cold: &IcacheRatios{NoInstruction: f(0.4), IDCMiss: f(0.8), IDCRequests: f(5000), IDCMPKI: f(40), GCCMiss: f(0.25), GCCRequests: f(800), GCCMPKI: f(2)},
 			// The median of the three later sets, each field over the
 			// sets that have it: the set with no code-cache requests has
 			// no miss rate, and contributes none.
-			Later:  &IcacheRatios{NoInstruction: f(0.2), IDCMiss: f(0.4), IDCRequests: f(5000), IDCMPKI: f(20), GCCMiss: f(0.05), GCCRequests: f(800), GCCMPKI: f(0)},
+			Warm:   &IcacheRatios{NoInstruction: f(0.2), IDCMiss: f(0.4), IDCRequests: f(5000), IDCMPKI: f(20), GCCMiss: f(0.05), GCCRequests: f(800), GCCMPKI: f(0)},
 			Values: [][]float64{m.Kernels[0].Sets[0].Values, m.Kernels[0].Sets[1].Values, m.Kernels[0].Sets[3].Values, m.Kernels[0].Sets[4].Values}},
 		{Kernel: "gemv", Launches: 300, Sets: 1, State: "ok", TimeShare: f(0.25), CodeBytes: u(2048), ConstantBytes: u(0),
-			First:  &IcacheRatios{NoInstruction: f(0), IDCMiss: f(240.0 / 241), IDCRequests: f(241), IDCMPKI: f(0.2), GCCRequests: f(0), GCCMPKI: f(0)},
+			Cold:   &IcacheRatios{NoInstruction: f(0), IDCMiss: f(240.0 / 241), IDCRequests: f(241), IDCMPKI: f(0.2), GCCRequests: f(0), GCCMPKI: f(0)},
 			Values: [][]float64{m.Kernels[1].Sets[0].Values}},
 		{Kernel: "attention", Launches: 100, State: "failed", Error: "cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN"},
 	}
@@ -650,12 +661,12 @@ func TestIcacheReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	const table = `counters on STUB from 5 of 1000 launches (45.0 ms sampling)
-first = a kernel's earliest sample, later = median of the rest; MPKI = misses per 1000 instructions executed
+cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed
 unavailable on STUB: dram__bytes_read.sum (CUPTI_ERROR_INVALID_PARAMETER)
-KERNEL     LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% first  later  IDC MPKI first  later   GCC MPKI first  later  NOTE
-k0         600       4     75.00  200.0    0.5       40.00           20.00  40.000          20.000  2.000           0.000  smsp__inst_executed.sum evaluates to NaN
-gemv       300       1     25.00  2.0      0.0       0.00            -      0.200           -       0.000           -
-attention  100       0     -      -        -         -               -      -               -       -               -      cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN
+KERNEL     LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% cold  warm   IDC MPKI cold  warm    GCC MPKI cold  warm   NOTE
+k0         600       4     75.00  200.0    0.5       40.00          20.00  40.000         20.000  2.000          0.000  smsp__inst_executed.sum evaluates to NaN
+gemv       300       1     25.00  2.0      0.0       0.00           -      0.200          -       0.000          -
+attention  100       0     -      -        -         -              -      -              -       -              -      cuptiRangeProfilerStart: CUPTI_ERROR_UNKNOWN
 `
 	if b.String() != table {
 		t.Errorf("table\n%s\nwant\n%s", b.String(), table)
@@ -677,14 +688,14 @@ func TestIcacheReportMissingCounter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := r.Kernels[0].First
+	first := r.Kernels[0].Cold
 	if first == nil || first.NoInstruction == nil || *first.NoInstruction != 0.1 {
 		t.Fatalf("first = %+v, want a no-instruction share of 0.1", first)
 	}
 	if first.IDCMiss != nil || first.IDCMPKI != nil || first.GCCMiss != nil || first.GCCMPKI != nil || first.GCCRequests != nil {
 		t.Errorf("first = %+v: ratios of counters that were not collected must be absent", first)
 	}
-	data, _ := json.Marshal(r.Kernels[0].First)
+	data, _ := json.Marshal(r.Kernels[0].Cold)
 	if string(data) != `{"no_instruction":0.1}` {
 		t.Errorf("JSON %s, want only the no-instruction share", data)
 	}
@@ -736,7 +747,7 @@ func TestIcacheCommand(t *testing.T) {
 	if err := json.Unmarshal(b.Bytes(), &r); err != nil {
 		t.Fatalf("%v\n%s", err, b.String())
 	}
-	if r.Capture != path || len(r.Kernels) != 1 || r.Kernels[0].CodeBytes == nil || *r.Kernels[0].CodeBytes != 204800 || *r.Kernels[0].First.GCCMPKI != 2 {
+	if r.Capture != path || len(r.Kernels) != 1 || r.Kernels[0].CodeBytes == nil || *r.Kernels[0].CodeBytes != 204800 || *r.Kernels[0].Cold.GCCMPKI != 2 {
 		t.Errorf("report %s", b.String())
 	}
 	if err := runIcacheCommand([]string{"-grep", "(", path}, io.Discard); err == nil || !strings.Contains(err.Error(), "-grep") {
@@ -752,8 +763,10 @@ func TestCaptureMetricsFlags(t *testing.T) {
 	if err != nil || o.Metrics != "icache-l2,smsp__cycles_active.avg" || o.MetricsExclude != "^k[0-9]+$" {
 		t.Errorf("options %q %q, %v", o.Metrics, o.MetricsExclude, err)
 	}
-	if o, err := parseCaptureArgs([]string{"--metrics=off", "--no-inject", "-o", "x", "--", "target"}); err != nil || o.Metrics != "off" {
-		t.Errorf("--metrics=off: %q, %v", o.Metrics, err)
+	for _, v := range []string{"off", "on"} {
+		if o, err := parseCaptureArgs([]string{"--metrics=" + v, "--no-inject", "-o", "x", "--", "target"}); err != nil || o.Metrics != v {
+			t.Errorf("--metrics=%s: %q, %v", v, o.Metrics, err)
+		}
 	}
 	for _, tt := range []struct{ arg, want string }{
 		{"--metrics=nonesuch", `invalid --metrics: "nonesuch" is neither`},
