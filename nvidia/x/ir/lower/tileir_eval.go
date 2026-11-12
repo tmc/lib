@@ -354,6 +354,7 @@ func stepOps() []stepOp {
 	return slices.Concat(
 		constSteps(),
 		memorySteps(),
+		atomicSteps(),
 		arithSteps(),
 		bitwiseSteps(),
 		mathSteps(),

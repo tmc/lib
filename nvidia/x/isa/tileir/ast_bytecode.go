@@ -35,8 +35,9 @@ type astOp struct {
 	groups func(result Type, operands []Type) ([]int, error)
 
 	// typed, if not nil, reports an error for attribute values that do
-	// not fit the result and operand types: check sees the types alone
-	// and attrs the values alone.
+	// not fit the result and operand types, such as a mode of an atomic
+	// operation on an element type it does not work with: check sees
+	// the types alone and attrs the values alone.
 	typed func(attrs map[string]string, result Type, operands []Type) error
 
 	// region says where the operation may appear.
@@ -76,6 +77,7 @@ func astBodyOps() []astOp {
 	return slices.Concat(
 		constantOps(),
 		memoryOps(),
+		atomicOps(),
 		arithOps(),
 		bitwiseOps(),
 		mathOps(),
@@ -151,6 +153,8 @@ var astEnums = map[string][]string{
 	"comparison_predicate":      {"equal", "not_equal", "less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"},
 	"comparison_ordering":       {"unordered", "ordered"},
 	"memory_ordering_semantics": {"weak", "relaxed", "acquire", "release", "acq_rel"},
+	"memory_scope":              memoryScopes,
+	"mode":                      atomicModes,
 }
 
 func astUnsupported(format string, args ...any) error {

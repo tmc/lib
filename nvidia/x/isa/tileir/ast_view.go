@@ -26,9 +26,10 @@ func viewAccess(name string) bool {
 }
 
 // memoryAccess reports whether name is a load or store, through pointers
-// or through a view: the operations of the memory token chain.
+// or through a view, or an atomic operation: the operations of the memory
+// token chain.
 func memoryAccess(name string) bool {
-	return memoryOp(name) || viewAccess(name)
+	return memoryOp(name) || viewAccess(name) || atomicOp(name)
 }
 
 // paddingValues are the padding values of a view in the order of the

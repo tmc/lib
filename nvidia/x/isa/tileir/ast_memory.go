@@ -274,9 +274,11 @@ func matchingMemoryType(t Type, pointer *TileType, kind TypeKind) bool {
 	return ok && tile != nil && tile.ElementType != nil && tile.ElementType.Kind() == kind && sameASTShape(tile, pointer)
 }
 
-// Memory entries admit a single complete token chain. Optional wire groups
-// are represented faithfully by the frame helpers, but an executable AST
-// here requires every memory access to consume the preceding token. A
+// Memory entries admit a single complete token chain, of which the
+// atomic operations are part: each writes memory, as a store does.
+// Optional wire groups are represented faithfully by the frame helpers,
+// but an executable AST here requires every memory access to consume the
+// preceding token. A
 // cuda_tile.for or cuda_tile.loop whose body touches memory carries the
 // chain: the current token is one of its init values, the body continues
 // from the matching block argument and passes its last token to continue
@@ -328,7 +330,8 @@ func (c *memoryChain) block(ops []*Operation) error {
 			c.current = op.Results[0]
 		case "cuda_tile.join_tokens":
 			return astUnsupported("memory route requires one linear predecessor")
-		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko":
+		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko",
+			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko":
 			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
 				return astUnsupported("broken memory predecessor token")
 			}
@@ -355,9 +358,10 @@ func (c *memoryChain) block(ops []*Operation) error {
 	return nil
 }
 
-// memoryStore reports whether the operation named name is a store.
+// memoryStore reports whether the operation named name writes memory:
+// a store, or an atomic operation.
 func memoryStore(name string) bool {
-	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko"
+	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko" || atomicOp(name)
 }
 
 // loop follows the chain through a cuda_tile.for or cuda_tile.loop with
