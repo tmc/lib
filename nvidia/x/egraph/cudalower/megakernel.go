@@ -30,6 +30,7 @@ type Megakernel struct {
 	Temps  []Tensor
 	Output Tensor
 	Stages []MegaStage
+	Impl   MegaImpl // launch-wide implementation choices
 }
 
 // A MegaStage describes one stage inside a [Megakernel].
@@ -45,6 +46,8 @@ type MegaStage struct {
 	SignalSlot  int      // ready counter slot this stage signals (-1 if none)
 	Outputs     []Tensor // intermediate tensors published on SignalSlot
 	LoopCarried bool     // whether this stage is loop-carried and uses iket_sentinel_token
+	Reads       []string // names of the tensors this stage reads
+	Impl        StageImpl
 }
 
 // A StageRegionEntry records the e-graph and lowering provenance of one
@@ -454,6 +457,7 @@ func (p *Plan) Megakernel(name string) (Megakernel, error) {
 			SignalSlot:  sigSlot,
 			Outputs:     outs,
 			LoopCarried: pk.LoopCarried,
+			Reads:       slices.Clone(inNames),
 		}
 		blockBase += blocks
 	}
@@ -641,6 +645,9 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", nil, fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
 	}
+	if err := m.implErr(); err != nil {
+		return "", nil, err
+	}
 	var b strings.Builder
 	b.WriteString(ReadyPrelude)
 	seenHelpers := make(map[string]bool)
@@ -773,6 +780,9 @@ func (m Megakernel) LineInfoCUDA() (string, []StageLineSpan, error) {
 func (m Megakernel) Launcher() (string, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
+	}
+	if err := m.implErr(); err != nil {
+		return "", err
 	}
 	params := m.params()
 	names := paramNames(params)
@@ -972,6 +982,9 @@ func instrumentStageFnBody(st MegaStage, fnBody string) (string, error) {
 }
 
 func (m Megakernel) tracedCudaSource(lineInfo bool) (string, []StageLineSpan, error) {
+	if err := m.implErr(); err != nil {
+		return "", nil, err
+	}
 	reg, err := m.IKETNames()
 	if err != nil {
 		return "", nil, err

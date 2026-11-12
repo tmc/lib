@@ -146,6 +146,9 @@ func BuildWarpSpecializedMegakernel(m *Megakernel, cfg WarpSpecializedConfig) (*
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
+	if err := m.implErr(); err != nil {
+		return nil, fmt.Errorf("warpspec %w", err)
+	}
 
 	hints := make([]StageRegisterHint, len(m.Stages))
 	maxTileBytes := 4096
