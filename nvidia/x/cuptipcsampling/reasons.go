@@ -59,6 +59,7 @@ func (inv ReasonInventory) Lookup(index uint32) string {
 // 65536. Exceeding the limit or receiving malformed output fails without a
 // partial inventory.
 // Names and IDs are owned copies sorted by ID. Native errors remain inspectable.
+// An empty inventory is [ErrNoStallReasons], not a result.
 //
 // The 64-bit parameter layouts for CUPTI 27 and the measured CUDA 13 versions
 // are admitted;
@@ -71,6 +72,15 @@ func StallReasons(ctx driver.Context, maxReasons int) (ReasonInventory, error) {
 	inv, err := cupti.PCSamplingStallReasons(ctx, maxReasons)
 	if err != nil {
 		return ReasonInventory{}, err
+	}
+	return reasonInventory(inv, cupti.Path())
+}
+
+// reasonInventory converts a native inventory queried from the libcupti at
+// path, refusing an empty one.
+func reasonInventory(inv cupti.PCSamplingReasonInventory, path string) (ReasonInventory, error) {
+	if len(inv.Reasons) == 0 {
+		return ReasonInventory{}, fmt.Errorf("%w (CUPTI %d, %s)", ErrNoStallReasons, inv.CUPTIVersion, path)
 	}
 	out := ReasonInventory{CUPTIVersion: inv.CUPTIVersion, Reasons: make([]StallReason, len(inv.Reasons))}
 	for i, reason := range inv.Reasons {

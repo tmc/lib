@@ -25,11 +25,19 @@ func nativeSamplingControlAPI() samplingControlAPI {
 		version: cupti.GetVersion,
 		set:     cupti.PCSamplingSetConfigurationAttribute,
 		get:     cupti.PCSamplingGetConfigurationAttribute,
-		enable:  cupti.PCSamplingEnable,
+		enable:  enableNative,
 		start:   cupti.PCSamplingStart,
 		stop:    cupti.PCSamplingStop,
 		disable: cupti.PCSamplingDisable,
 	}
+}
+
+// enableNative enables PC sampling with libcupti's own libnvperf_host.so.
+func enableNative(p *cupti.PCSamplingEnableParams) error {
+	if err := bindNVPerf(); err != nil {
+		return err
+	}
+	return cupti.PCSamplingEnable(p)
 }
 
 // Enable turns on PC sampling for ctx and returns a function that turns it off.

@@ -31,6 +31,15 @@
 // Layout admission is not native hardware qualification. Native reason counts
 // are not legacy stall enums or inferred instruction metrics.
 //
+// libcupti opens libnvperf_host.so by bare name when PC sampling is first
+// enabled, so the dynamic linker's search order chooses the file. On a GB10
+// an LD_LIBRARY_PATH that led with a directory holding another toolkit's
+// copy made the stall-reason inventory come back empty, with success, under
+// CUPTI 13.4 and 13.5. Enable and Start therefore open the copy installed
+// beside the loaded libcupti first, and fail with [ErrNVPerfMismatch] when a
+// different one is already loaded. StallReasons fails with
+// [ErrNoStallReasons] on an empty inventory.
+//
 // Load every module a context will sample before PC sampling is first
 // configured on that context. This is observed behaviour on CUPTI 13.4 on a
 // GB10 (sm_121a), not a documented rule. Each session there enabled for its
