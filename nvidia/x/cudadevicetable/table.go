@@ -30,8 +30,9 @@ const (
 	Unverified Source = "unverified"
 
 	// Unknown means no source states the value. Value is 0, which is not
-	// a reading: Note says what is missing. Only a datasheet [Profile]
-	// holds unknown values.
+	// a reading: Note says what is missing. Only a [Profile] holds unknown
+	// values: a target's, where its products differ, and that of a product
+	// only a supplied record describes (see [Facts.Profile]).
 	Unknown Source = "unknown"
 )
 
@@ -116,8 +117,18 @@ func init() {
 // neighbouring architecture's record for a missing one: an occupancy or
 // roofline figure computed from the wrong architecture is wrong in exactly
 // the way that reads as right.
+//
+// A supplied record (see [Register]) answers for an architecture the table
+// has no probe of, and for the device the table did probe it replaces the
+// attributes it holds. A record of some other device of a probed
+// architecture does not displace the built-in probe here, since the key
+// holds one device; [LookupFacts] and [LookupDevice] find it by name.
 func Lookup(arch string) (Architecture, bool) {
-	a, ok := table.Architectures[Normalize(arch)]
+	key := Normalize(arch)
+	a, ok := table.Architectures[key]
+	if f, found := suppliedArchitecture(key, a, ok); found {
+		return f.architecture(a), true
+	}
 	return a, ok
 }
 

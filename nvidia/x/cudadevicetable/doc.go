@@ -72,6 +72,30 @@
 // the probed targets. The datasheet is the one hand-entered table here; a
 // generator that must not act on it can check each value's Source.
 //
+// # Devices the table does not list
+//
+// Adding a device is a measurement and a file, not a change to this
+// package. cmd/cudadevicetable -measure writes a [Facts] record of the
+// attached device: its name and compute capability as the driver reports
+// them, its driver attributes, total memory, a measured streaming-read
+// rate, and whether a read-only file mapping can be read from a kernel,
+// each with how it was measured and the conditions it was measured under.
+// A record is keyed by the device's name, never by an architecture alone.
+// [Register], or a path in $CUDADEVICETABLE_FACTS, supplies records to
+// every lookup here at run time.
+//
+// A supplied record takes precedence over the built-in table value by
+// value: what it measured replaces the built-in value for its device,
+// probed or datasheet, and what it did not measure stays as built in. For
+// a product the table does not list, the record alone makes the profile,
+// and a value nothing measured is [Unknown], not a neighbour's. A device
+// with neither a row nor a record is refused with [ErrUnknownDevice], as
+// before. [BuiltinFacts] returns the embedded probes in the same form, and
+// [Facts.Compare] lists where a record and the table disagree.
+//
+// The measuring procedure has been run on one device, a GB10; its record
+// is testdata/facts-gb10.json.
+//
 // Regenerate on a host with the device attached:
 //
 //	go run ./cmd/cudadevicetable -update x/cudadevicetable/devices.json

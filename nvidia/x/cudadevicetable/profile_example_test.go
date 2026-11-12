@@ -61,5 +61,5 @@ func ExampleLookupDeviceName() {
 	// Output:
 	// H100 SXM 132
 	// A100 SXM4 40GB 108
-	// cudadevicetable: device "NVIDIA H100" names no listed product
+	// cudadevicetable: device "NVIDIA H100" names no listed product: unknown device
 }

@@ -58,7 +58,7 @@ func (p Profile) Validate() error {
 				return fmt.Errorf("%s/%s: %s is unknown and must have a note, no instrument and value 0", p.Target, p.Product, name)
 			}
 		case Probed:
-			if !knownInstrument(v.Instrument) {
+			if !knownInstrument(v.Instrument) && !(name == "memoryBandwidthGBps" && v.Instrument == streamInstrument) {
 				return fmt.Errorf("%s/%s: %s is probed but names instrument %q", p.Target, p.Product, name, v.Instrument)
 			}
 		case Derived, Unverified:
@@ -70,6 +70,20 @@ func (p Profile) Validate() error {
 		}
 	}
 	return nil
+}
+
+// Unknown returns the names of the values of p that are [Unknown], sorted,
+// as devices.json spells them. A caller about to act on one of these
+// values must check, since an unknown value reads as zero.
+func (p Profile) Unknown() []string {
+	var names []string
+	for name, v := range p.values() {
+		if !v.Known() {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // values maps each value in p to the attribute name devices.json uses for
@@ -100,19 +114,35 @@ func (p *Profile) values() map[string]*Value {
 // such as the SM count of sm_90a's H100 and H200, is [Unknown], and
 // Product is empty unless the target has one product. Look a
 // product up by name, or with [LookupDevice], for its own values.
+//
+// A supplied record (see [Register]) replaces the values it measured in
+// the profile of the product it names, and a record of a product the table
+// does not list adds that product, to its target as well. A name neither
+// the table nor a record knows is an error wrapping [ErrUnknownDevice].
 func LookupProfile(name string) (Profile, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	key = strings.TrimPrefix(key, "nvidia ")
 	key = strings.TrimPrefix(key, "geforce ")
-	for _, p := range datasheet {
+	all, refused, err := profiles()
+	if err != nil {
+		return Profile{}, err
+	}
+	var ps []Profile
+	for _, p := range all {
 		if strings.EqualFold(p.Product, key) {
-			return withProbe(p), nil
+			return p, nil
+		}
+		if strings.EqualFold(p.Target, key) {
+			ps = append(ps, p)
 		}
 	}
-	if ps := TargetProfiles(key); len(ps) > 0 {
+	if err, ok := refused[key]; ok {
+		return Profile{}, err
+	}
+	if len(ps) > 0 {
 		return commonProfile(ps), nil
 	}
-	return Profile{}, fmt.Errorf("cudadevicetable: no profile for %q (have %s)", name, strings.Join(ProfileNames(), ", "))
+	return Profile{}, fmt.Errorf("cudadevicetable: no profile for %q (have %s): %w", name, strings.Join(ProfileNames(), ", "), ErrUnknownDevice)
 }
 
 // commonProfile returns the values the profiles ps of one target agree on,
@@ -146,6 +176,12 @@ func commonProfile(ps []Profile) Profile {
 //
 // An sm_XYa target accepts every instruction its architecture has, such
 // as wgmma at sm_90a, and its code runs on that architecture only.
+//
+// The name is ptxas's, nvdisasm's and NVRTC's. The Tile IR assembler
+// names the same device without the suffix and refuses the suffixed
+// spelling; x/tileiras.WithArch builds that name from the same compute
+// capability. The two are different names for one device, not two targets
+// to choose between, and neither tool's name should be passed to the other.
 func TargetName(major, minor int) string {
 	if major >= 9 {
 		return fmt.Sprintf("sm_%d%da", major, minor)
@@ -168,11 +204,32 @@ func TargetName(major, minor int) string {
 // than another product's numbers. So "NVIDIA H100" is an error, since the
 // SXM, PCIe and NVL parts differ, and an sm_89 device not named L4, L40S
 // or RTX 4090, such as the L40, is an error.
+//
+// That fallback returns the first product's SM count along with the shared
+// bandwidth, under the first product's name: an unnamed sm_100a device is
+// answered as a B200. A caller that will divide by the SM count must check
+// that Profile.Product names its device, or supply a record of the device
+// (see [Register]), which LookupDevice then returns for its name. A
+// supplied product takes part in the agreement test like a listed one. A
+// compute capability with no profile at all is an error wrapping
+// [ErrUnknownDevice].
 func LookupDevice(name string, major, minor int) (Profile, error) {
 	target := TargetName(major, minor)
-	ps := TargetProfiles(target)
+	all, refused, err := profiles()
+	if err != nil {
+		return Profile{}, err
+	}
+	if err, ok := refused[strings.ToLower(Facts{Device: Identity{Name: name}}.product())]; ok && name != "" {
+		return Profile{}, err
+	}
+	var ps []Profile
+	for _, p := range all {
+		if strings.EqualFold(p.Target, target) {
+			ps = append(ps, p)
+		}
+	}
 	if len(ps) == 0 {
-		return Profile{}, fmt.Errorf("cudadevicetable: no profile for compute capability %d.%d (%s)", major, minor, target)
+		return Profile{}, fmt.Errorf("cudadevicetable: no profile for compute capability %d.%d (%s): %w", major, minor, target, ErrUnknownDevice)
 	}
 	if name != "" {
 		key := name
@@ -213,16 +270,19 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 // and not a product. Where the device's compute capability is known, use
 // [LookupDevice].
 func LookupDeviceName(name string) (Profile, error) {
-	ps := make([]Profile, len(datasheet))
-	for i, p := range datasheet {
-		ps[i] = withProbe(p)
+	ps, refused, err := profiles()
+	if err != nil {
+		return Profile{}, err
+	}
+	if err, ok := refused[strings.ToLower(Facts{Device: Identity{Name: name}}.product())]; ok {
+		return Profile{}, err
 	}
 	named := namedProducts(name, ps)
 	switch len(named) {
 	case 1:
 		return named[0], nil
 	case 0:
-		return Profile{}, fmt.Errorf("cudadevicetable: device %q names no listed product", name)
+		return Profile{}, fmt.Errorf("cudadevicetable: device %q names no listed product: %w", name, ErrUnknownDevice)
 	}
 	var products []string
 	for _, p := range named {
@@ -278,10 +338,11 @@ func hasWords(words map[string]bool, product string) bool {
 }
 
 // ProfileNames returns the targets and products [LookupProfile] accepts,
-// sorted.
+// sorted, including the products supplied records add.
 func ProfileNames() []string {
 	seen := map[string]bool{}
-	for _, p := range datasheet {
+	ps, _, _ := profiles()
+	for _, p := range ps {
 		seen[p.Target] = true
 		seen[p.Product] = true
 	}
@@ -294,13 +355,14 @@ func ProfileNames() []string {
 }
 
 // TargetProfiles returns the profile of every listed product for target,
-// in table order. The products of one target can differ in SM count and
+// in table order, then of each product a supplied record adds. The products of one target can differ in SM count and
 // bandwidth but not in instruction set or per-SM limits.
 func TargetProfiles(target string) []Profile {
 	var out []Profile
-	for _, p := range datasheet {
+	ps, _, _ := profiles()
+	for _, p := range ps {
 		if strings.EqualFold(p.Target, target) {
-			out = append(out, withProbe(p))
+			out = append(out, p)
 		}
 	}
 	return out
@@ -309,9 +371,10 @@ func TargetProfiles(target string) []Profile {
 // withProbe overlays the probed attributes of p's architecture, if the
 // probed device is p's product. A probe of one product does not describe
 // another product of the same architecture: GB10 and RTX PRO 6000 are both
-// sm_12x and differ in SM count by a factor of four.
+// sm_12x and differ in SM count by a factor of four. It reads the embedded
+// table only; supplied records are applied by profiles.
 func withProbe(p Profile) Profile {
-	a, ok := Lookup(p.Target)
+	a, ok := table.Architectures[Normalize(p.Target)]
 	if !ok || a.Probe == nil || !strings.EqualFold(strings.TrimPrefix(a.Probe.Device, "NVIDIA "), p.Product) {
 		return p
 	}
