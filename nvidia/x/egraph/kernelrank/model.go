@@ -47,7 +47,18 @@ const MinBandPairs = 2
 // other models to read, but it is not a factor here: on the L4 corpus a
 // kernel whose resident warps fell from 99.8% to 16.6% ran in the same
 // time, and one whose grid filled 3.6 times fewer block slots ran 2.4
-// times slower, not 3.6. The DRAM and tensor rates are the
+// times slower, not 3.6.
+//
+// The warps resident on each SM the grid reaches, its depth, is not
+// priced either, because the rates carry no account of how an SM's
+// throughput grows with them: that depends on the kernel and saturates.
+// Depth is not ignored, though. Two candidates of different depth form a
+// class of their own, so the model calls them only inside a band learned
+// from fit pairs that differ the same way, and declines otherwise. For
+// candidates with the same work the predicted ratio is the ratio of
+// depths, the most depth can do. [Model.Predict] does not see depth.
+//
+// The DRAM and tensor rates are the
 // product's measured ceilings from cudaroofline. The others have no
 // device record, so [Calibrate] takes them from the fit part of a corpus,
 // and a feature with no rate makes every pair that needs it unknown.
@@ -189,10 +200,16 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if sameWork(fa, fb) {
 		// Nothing priced differs, so no rate is needed: only the share
 		// of the device each grid reaches can separate them.
-		if fa.Coverage == fb.Coverage {
+		switch depth := depthRatio(fa, fb); {
+		case fa.Coverage == fb.Coverage && fa.Depth == fb.Depth:
 			return 1, "identical", nil
+		case fa.Depth == fb.Depth:
+			return fb.Coverage / fa.Coverage, "coverage", nil
+		case fa.Coverage == fb.Coverage:
+			return depth, "depth", nil
+		default:
+			return fb.Coverage / fa.Coverage * depth, "coverage|depth", nil
 		}
-		return fb.Coverage / fa.Coverage, "coverage", nil
 	}
 	ea, err := m.estimate(d.Boundary, fa)
 	if err != nil {
@@ -208,7 +225,25 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if fa.Coverage != fb.Coverage {
 		class += "|coverage"
 	}
+	if fa.Depth != fb.Depth {
+		// The rates price work, not how many warps share an SM while
+		// doing it. The pair is set apart so its band is learned from
+		// pairs that differ the same way.
+		class += "|depth"
+	}
 	return ea.ns / eb.ns, class, nil
+}
+
+// depthRatio returns the time ratio of x over y that their resident warps
+// per SM would give if an SM's throughput grew in proportion to them. It
+// is the most depth can do, not an expectation: an SM saturates, and
+// work bound by memory does not speed up at all. It is 1 when either
+// candidate has launches of different depth.
+func depthRatio(x, y Features) float64 {
+	if x.Depth == 0 || y.Depth == 0 {
+		return 1
+	}
+	return y.Depth / x.Depth
 }
 
 func sameWork(x, y Features) bool {

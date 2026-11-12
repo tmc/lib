@@ -321,13 +321,14 @@ func TestChecksBeforeRanking(t *testing.T) {
 		}
 	}
 
-	// A grid that reaches one SM is priced over one SM. No fit pair
-	// differs in both work and coverage, so the pair has no band.
+	// A grid that reaches one SM is priced over one SM. It also leaves
+	// that SM with fewer warps, which the class records. No fit pair
+	// differs in work, coverage and depth, so the pair has no band.
 	base := m.Rank(d, a, b)
 	dd, c := mutate(func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].Grid = [3]uint32{1, 1, 1} })
 	v := m.Rank(dd, a, c)
-	if want := base.Ratio / facts.SMs.Value; v.Call != kernelrank.Unknown || !strings.HasSuffix(v.Class, "|coverage") || math.Abs(v.Ratio/want-1) > 1e-9 {
-		t.Errorf("one-block grid: %v class %q ratio %g; want unknown, a coverage class and ratio %g", v.Call, v.Class, v.Ratio, want)
+	if want := base.Ratio / facts.SMs.Value; v.Call != kernelrank.Unknown || !strings.HasSuffix(v.Class, "|coverage|depth") || math.Abs(v.Ratio/want-1) > 1e-9 {
+		t.Errorf("one-block grid: %v class %q ratio %g; want unknown, a coverage and depth class and ratio %g", v.Call, v.Class, v.Ratio, want)
 	}
 }
 
@@ -549,5 +550,104 @@ func TestFloors(t *testing.T) {
 		if f := pair(ns, ns).Floors(); len(f.Bimodal) != 0 {
 			t.Errorf("%s: called bimodal", name)
 		}
+	}
+}
+
+// TestDepth checks the warps resident per SM and the class it gives a
+// pair. The candidates are hand-built: features come from the launch and
+// the device record, and no timing is involved.
+func TestDepth(t *testing.T) {
+	dev := kernelrank.Device{Product: "NVIDIA GB10", Arch: "sm_121"}
+	facts := kernelrank.LookupDeviceFacts(dev)
+	if facts.SMs.Value != 48 {
+		t.Fatalf("GB10 SM count %v, want 48", facts.SMs.Value)
+	}
+	zero := 0
+	grid := func(blocks, threads uint32) kernelrank.Candidate {
+		return kernelrank.Candidate{
+			Launches: []kernelrank.Launch{{Kernel: "k", Count: 1, Grid: [3]uint32{blocks, 1, 1}, Block: [3]uint32{threads, 1, 1},
+				Registers: &zero, StaticShared: &zero, FrameBytes: &zero}},
+			Work: kernelrank.Work{ScalarFLOPs: 1e9, Derivation: "test"},
+		}
+	}
+	resident := 0
+	for _, tt := range []struct {
+		blocks, threads uint32
+		coverage, depth float64
+	}{
+		{12, 128, 0.25, 4}, // one block of four warps on each of 12 SMs
+		{48, 128, 1, 4},
+		{96, 128, 1, 8}, // a second block on every SM
+		{72, 128, 1, 6},
+		{48, 100, 1, 4}, // a partial warp is a warp
+		{48, 1024, 1, 32},
+		{1 << 20, 128, 1, -1}, // more blocks than fit: what an SM holds at once
+	} {
+		f, err := kernelrank.Extract(facts, grid(tt.blocks, tt.threads), true)
+		if err != nil {
+			t.Fatalf("grid %d: %v", tt.blocks, err)
+		}
+		want := tt.depth
+		if want < 0 {
+			resident = f.Launches[0].ResidentBlocks
+			want = float64(4 * resident)
+		}
+		if f.Coverage != tt.coverage || f.Depth != want || f.Launches[0].Depth != want {
+			t.Errorf("grid %d of %d threads: coverage %g depth %g, want %g and %g", tt.blocks, tt.threads, f.Coverage, f.Depth, tt.coverage, want)
+		}
+	}
+	if resident < 2 {
+		t.Fatalf("an SM holds %d blocks of 128 threads; the cap was not exercised", resident)
+	}
+	// Two launches of different depth have no common depth.
+	mixed := grid(48, 128)
+	mixed.Launches = append(mixed.Launches, grid(96, 128).Launches[0])
+	if f, err := kernelrank.Extract(facts, mixed, true); err != nil || f.Depth != 0 {
+		t.Errorf("launches of depth 4 and 8: depth %g, %v; want 0", f.Depth, err)
+	}
+
+	d := kernelrank.Decision{Device: dev}
+	m := &kernelrank.Model{Product: dev.Product, AllowUnverified: true}
+	for _, tt := range []struct {
+		a, b  uint32
+		class string
+		ratio float64
+	}{
+		{48, 48, "identical", 1},
+		{12, 48, "coverage", 4},
+		{48, 96, "depth", 2},
+		{96, 48, "depth", 0.5},
+		{12, 96, "coverage|depth", 8},
+	} {
+		v := m.Rank(d, grid(tt.a, 128), grid(tt.b, 128))
+		if v.Class != tt.class || v.Ratio != tt.ratio {
+			t.Errorf("grid %d vs %d: class %q ratio %g, want %q and %g", tt.a, tt.b, v.Class, v.Ratio, tt.class, tt.ratio)
+		}
+		if tt.class != "identical" && v.Call != kernelrank.Unknown {
+			t.Errorf("grid %d vs %d: %v with no band", tt.a, tt.b, v.Call)
+		}
+	}
+	// A candidate with no common depth gets no ratio from depth.
+	uniform := grid(48, 128)
+	uniform.Launches = append(uniform.Launches, uniform.Launches[0])
+	if v := m.Rank(d, uniform, mixed); v.Class != "depth" || v.Ratio != 1 {
+		t.Errorf("uniform against mixed depth: class %q ratio %g, want depth and 1", v.Class, v.Ratio)
+	}
+	// With a band learned from pairs that differ the same way, twice the
+	// warps is a call; a band as wide as the ratio is not.
+	m.Bands = map[string]kernelrank.Band{"depth": {Pairs: 2, Log: math.Log(1.3)}}
+	if v := m.Rank(d, grid(48, 128), grid(96, 128)); v.Call != kernelrank.PickSecond {
+		t.Errorf("grid 48 vs 96 under a x1.3 band: %v, want pick second", v.Call)
+	}
+	m.Bands["depth"] = kernelrank.Band{Pairs: 2, Log: math.Log(2.5)}
+	if v := m.Rank(d, grid(48, 128), grid(96, 128)); v.Call != kernelrank.Benchmark {
+		t.Errorf("grid 48 vs 96 under a x2.5 band: %v, want benchmark", v.Call)
+	}
+	// Work that differs is priced without depth; the class still says so.
+	more := grid(96, 128)
+	more.Work.ScalarFLOPs = 2e9
+	m.Scalar = kernelrank.Rate{NsPerUnit: 1e-4, Basis: kernelrank.CorpusFit, Note: "test"}
+	if v := m.Rank(d, grid(48, 128), more); v.Class != "scalar|scalar|depth" || v.Ratio != 0.5 {
+		t.Errorf("different work and depth: class %q ratio %g, want scalar|scalar|depth and 0.5", v.Class, v.Ratio)
 	}
 }

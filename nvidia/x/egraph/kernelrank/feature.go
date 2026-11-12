@@ -29,6 +29,7 @@ type LaunchFeatures struct {
 	Waves          float64 // Blocks over the blocks the device holds at once
 	Fill           float64 // share of the device's resident block slots the grid occupies: min(1, Waves)
 	Coverage       float64 // share of SMs that hold at least one block
+	Depth          float64 // warps resident on each SM that holds a block
 }
 
 // Features are the structural features of a candidate: what the model
@@ -38,6 +39,7 @@ type Features struct {
 	Launches   []LaunchFeatures
 	LaunchN    int                    // launches per sample
 	Coverage   float64                // share of SMs the grid reaches; common to all launches
+	Depth      float64                // warps resident on each SM the grid reaches; 0 when launches differ
 	DRAMBytes  float64                // bytes that cross the DRAM interface
 	L2Bytes    float64                // bytes served by L2
 	LocalBytes float64                // frame bytes over all threads of all launches
@@ -92,6 +94,14 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		lf.Fill = min(1, lf.Waves)
 		lf.Coverage = float64(min(l.blocks(), sms)) / float64(sms)
+		// Blocks beyond one per SM stack on the SMs already reached,
+		// up to what an SM holds at once; the rest wait their turn.
+		lf.Depth = float64(min(l.blocks(), sms*r.ActiveBlocks)) / float64(min(l.blocks(), sms)) * float64((l.threads()+31)/32)
+		if len(f.Launches) == 0 {
+			f.Depth = lf.Depth
+		} else if f.Depth != lf.Depth {
+			f.Depth = 0
+		}
 		if f.Coverage >= 0 && f.Coverage != lf.Coverage {
 			return f, fmt.Errorf("%w: launches reach different shares of the device", ErrUnknown)
 		}
