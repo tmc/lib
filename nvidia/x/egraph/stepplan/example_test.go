@@ -94,8 +94,10 @@ func ExampleSaturateAndExtract() {
 	opts := stepplan.DefaultRuleOptions()
 	rules := stepplan.Rules(opts)
 	sched := stepplan.DefaultSaturationSchedule(rules, 4)
-	cm := stepplan.DefaultLocalCostModel(stepplan.DefaultLlama1BModelDims())
-	cm.PreferSchedule = stepplan.ScheduleParSplit
+	cm := stepplan.Steered{
+		Cost:   stepplan.DefaultLocalCostModel(stepplan.DefaultLlama1BModelDims()),
+		Policy: stepplan.Policy{Schedule: stepplan.ScheduleParSplit},
+	}
 
 	expr, _, satRes, _, err := stepplan.SaturateAndExtract(context.Background(), b.G, root, sched, egraph.SaturationOptions{
 		MaxIterations: 6,
@@ -125,4 +127,19 @@ func ExampleSaturateAndExtract() {
 		expr.Op, satRes.StopReason, stepplan.EquivalentExec(resOrig, resExt) == nil)
 	// Output:
 	// extracted_root=par stop=schedule done equiv=true
+}
+
+func ExampleSteered() {
+	cost := stepplan.DefaultLocalCostModel(stepplan.DefaultLlama1BModelDims())
+	policy := stepplan.Policy{Schedule: stepplan.ScheduleParSplit}
+	steered := stepplan.Steered{Cost: cost, Policy: policy}
+
+	for _, op := range []string{"mixed", "par"} {
+		node := egraph.NewNode(op)
+		fmt.Printf("%s: estimate=%g us penalty=%g steered=%g\n",
+			op, cost.NodeCost(node, nil), policy.Penalty(node), steered.NodeCost(node, nil))
+	}
+	// Output:
+	// mixed: estimate=6 us penalty=18 steered=24
+	// par: estimate=4.5 us penalty=0 steered=4.5
 }

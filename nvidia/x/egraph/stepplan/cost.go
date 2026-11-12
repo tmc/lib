@@ -10,7 +10,9 @@ import (
 )
 
 // LocalCostModel implements [egraph.CostModel] for step-plan e-nodes in
-// microseconds of estimated step execution latency.
+// microseconds of estimated step execution latency. A node's cost depends
+// only on the node, its children's costs, and the model's fields. To steer
+// extraction toward a preferred plan, wrap the model in a [Steered].
 type LocalCostModel struct {
 	Model              ModelDims
 	KernelLaunchUs     float64
@@ -18,10 +20,6 @@ type LocalCostModel struct {
 	HBMGBps            float64
 	TensorCoreTFLOPS   float64
 	NVLinkBWGBps       float64
-	PreferSchedule     ScheduleKind
-	PreferDecodeSMs    int
-	PreferFusedTP      bool
-	PreferDisagg       bool
 }
 
 // DefaultLocalCostModel returns a [LocalCostModel] initialized for model with
@@ -37,7 +35,6 @@ func DefaultLocalCostModel(model ModelDims) LocalCostModel {
 		HBMGBps:            8000.0,
 		TensorCoreTFLOPS:   1000.0,
 		NVLinkBWGBps:       900.0,
-		PreferFusedTP:      true,
 	}
 }
 
@@ -89,9 +86,6 @@ func (m LocalCostModel) NodeCost(node egraph.ENode, childCosts []float64) float6
 	case "step":
 		return sumChildren + 1.0
 	case "part":
-		if c.PreferDecodeSMs > 0 && po.SMs == c.PreferDecodeSMs {
-			return sumChildren + 0.05
-		}
 		return sumChildren + 0.1
 	case "decode", "decode_slot":
 		rows := float64(max(1, po.M))
@@ -103,29 +97,13 @@ func (m LocalCostModel) NodeCost(node egraph.ENode, childCosts []float64) float6
 		return sumChildren + c.KernelLaunchUs*2 + layerHBMUs + computeUs
 	case "serve":
 		length := float64(max(1, po.P+1))
-		pen := 0.0
-		if c.PreferDisagg {
-			pen = 50.0
-		}
-		return sumChildren + c.KernelLaunchUs*8 + 2*layerHBMUs + 0.5*length + pen
+		return sumChildren + c.KernelLaunchUs*8 + 2*layerHBMUs + 0.5*length
 	case "mixed":
-		pen := c.KernelLaunchUs * 2.0
-		if c.PreferSchedule != "" && c.PreferSchedule != ScheduleMixed {
-			pen = c.KernelLaunchUs * 8.0
-		}
-		return sumChildren + pen
+		return sumChildren + c.KernelLaunchUs*2.0
 	case "seq":
-		pen := c.KernelLaunchUs * 3.0
-		if c.PreferSchedule == ScheduleSeqDecodePrefill || c.PreferSchedule == ScheduleSeqPrefillDecode {
-			pen = c.KernelLaunchUs * 0.5
-		}
-		return sumChildren + pen
+		return sumChildren + c.KernelLaunchUs*3.0
 	case "par":
-		pen := c.KernelLaunchUs * 1.5
-		if c.PreferSchedule == ScheduleParSplit {
-			pen = c.KernelLaunchUs * 0.2
-		}
-		return sumChildren + pen
+		return sumChildren + c.KernelLaunchUs*1.5
 	case "layer_slice":
 		span := float64(max(1, po.Hi-po.Lo))
 		return sumChildren + span*(layerHBMUs+c.KernelLaunchUs)
@@ -135,11 +113,7 @@ func (m LocalCostModel) NodeCost(node egraph.ENode, childCosts []float64) float6
 		return sumChildren + layers*(layerHBMUs+5*c.KernelLaunchUs)
 	case "shard":
 		if po.Axis == "tp" && po.Fusion == "red.add" {
-			pen := c.KernelLaunchUs * 0.5
-			if !c.PreferFusedTP {
-				pen = c.KernelLaunchUs * 4.0
-			}
-			return sumChildren + pen
+			return sumChildren + c.KernelLaunchUs*0.5
 		}
 		return sumChildren + c.KernelLaunchUs
 	case "shard_allreduce":
@@ -148,9 +122,6 @@ func (m LocalCostModel) NodeCost(node egraph.ENode, childCosts []float64) float6
 		return sumChildren + c.CollectiveLaunchUs*0.25
 	case "kvxfer":
 		xferUs := float64(po.Bytes) / (c.NVLinkBWGBps * 1e3)
-		if c.PreferDisagg {
-			xferUs *= 0.1
-		}
 		return sumChildren + c.KernelLaunchUs*0.5 + xferUs
 	case "place":
 		return sumChildren + 0.1
@@ -160,6 +131,154 @@ func (m LocalCostModel) NodeCost(node egraph.ENode, childCosts []float64) float6
 	default:
 		return sumChildren + 1.0
 	}
+}
+
+// Policy states which plans a caller prefers among those the rewrites make
+// equivalent. It does not estimate anything: [Policy.Penalty] is a number
+// added to the cost of each node the policy disfavours so that extraction
+// chooses another, and it is not a time. The zero Policy has no preferences.
+// Use a Policy through [Steered].
+type Policy struct {
+	// Schedule is the preferred schedule. [ScheduleParSplit] penalises
+	// mixed nodes; [ScheduleSeqDecodePrefill] and [ScheduleSeqPrefillDecode]
+	// penalise mixed and par nodes. [ScheduleMixed] penalises nothing.
+	Schedule ScheduleKind
+
+	// DecodeSMs, if positive, penalises every part node whose SM count
+	// differs from it.
+	DecodeSMs int
+
+	// UnfusedTP penalises tensor-parallel shards whose all-reduce is fused
+	// into the shard (fusion red.add), preferring a separate all-reduce.
+	UnfusedTP bool
+
+	// Disagg penalises serve nodes, preferring prefill and decode on
+	// separate placement groups joined by a KV transfer.
+	Disagg bool
+}
+
+// Penalties are sized against the default 3 us kernel launch so that each
+// outweighs the cost difference between a disfavoured node and its
+// alternatives under [DefaultLocalCostModel].
+const (
+	mixedPenalty   = 18.0
+	parPenalty     = 7.5
+	partPenalty    = 0.05
+	fusedTPPenalty = 10.5
+	servePenalty   = 50.0
+)
+
+// Penalty returns the amount p adds to the cost of node: positive if p
+// disfavours the node and 0 otherwise. It is never negative, so a cost model
+// plus a penalty stays monotone in its child costs.
+func (p Policy) Penalty(node egraph.ENode) float64 {
+	po, err := parseNodeOp(node.Op)
+	if err != nil {
+		return 0
+	}
+	seq := p.Schedule == ScheduleSeqDecodePrefill || p.Schedule == ScheduleSeqPrefillDecode
+	switch po.Kind {
+	case "mixed":
+		if p.Schedule != "" && p.Schedule != ScheduleMixed {
+			return mixedPenalty
+		}
+	case "par":
+		if seq {
+			return parPenalty
+		}
+	case "part":
+		if p.DecodeSMs > 0 && po.SMs != p.DecodeSMs {
+			return partPenalty
+		}
+	case "shard":
+		if p.UnfusedTP && po.Axis == "tp" && po.Fusion == "red.add" {
+			return fusedTPPenalty
+		}
+	case "serve":
+		if p.Disagg {
+			return servePenalty
+		}
+	}
+	return 0
+}
+
+// Steered is an [egraph.CostModel] that adds Policy's penalties to Cost. It
+// is for choosing a plan only: the costs it returns include penalties and are
+// not latencies. [SaturateAndExtract] extracts with a Steered model and
+// reports the cost of the chosen plan under Cost alone. A nil Cost means
+// [DefaultLocalCostModel] of [DefaultLlama1BModelDims].
+type Steered struct {
+	Cost   egraph.CostModel
+	Policy Policy
+}
+
+// NodeCost returns s.Cost's cost of node plus s.Policy's penalty for it.
+func (s Steered) NodeCost(node egraph.ENode, childCosts []float64) float64 {
+	return s.base().NodeCost(node, childCosts) + s.Policy.Penalty(node)
+}
+
+func (s Steered) base() egraph.CostModel {
+	if s.Cost == nil {
+		return DefaultLocalCostModel(DefaultLlama1BModelDims())
+	}
+	return s.Cost
+}
+
+// unsteered returns the cost model m steers, and whether m was a [Steered].
+func unsteered(m egraph.CostModel) (egraph.CostModel, bool) {
+	steered := false
+	for {
+		switch s := m.(type) {
+		case Steered:
+			m = s.base()
+		case *Steered:
+			if s == nil {
+				return m, steered
+			}
+			m = s.base()
+		default:
+			return m, steered
+		}
+		steered = true
+	}
+}
+
+// reprice returns the cost [egraph.ExtractSegmented] assigns to e under m.
+// It rebuilds e alone in a fresh e-graph, where every class has one node and
+// extraction has no choice to make, so a steered plan and an unsteered one
+// are priced by the same rule, shared subexpressions included.
+func reprice(ctx context.Context, m egraph.CostModel, e *egraph.Expr, limits egraph.ExtractionLimits) (float64, error) {
+	g := egraph.New()
+	memo := make(map[*egraph.Expr]egraph.Id)
+	var add func(e *egraph.Expr) (egraph.Id, error)
+	add = func(e *egraph.Expr) (egraph.Id, error) {
+		if id, ok := memo[e]; ok {
+			return id, nil
+		}
+		node := egraph.ENode{Op: e.Op, Data: e.Data, Children: make([]egraph.Id, len(e.Children))}
+		for i, c := range e.Children {
+			id, err := add(c)
+			if err != nil {
+				return 0, err
+			}
+			node.Children[i] = id
+		}
+		id, err := g.AddChecked(node)
+		if err != nil {
+			return 0, err
+		}
+		memo[e] = id
+		return id, nil
+	}
+	root, err := add(e)
+	if err != nil {
+		return 0, fmt.Errorf("rebuild plan: %w", err)
+	}
+	if err := g.RebuildChecked(); err != nil {
+		return 0, fmt.Errorf("rebuild plan: %w", err)
+	}
+	_, cost, _, err := egraph.ExtractSegmented(ctx, g, root, m, limits)
+	return cost, err
 }
 
 // SLOCell defines one serving benchmark cell and its latency SLO constraints.
@@ -380,6 +499,11 @@ func DefaultSaturationSchedule(rules []*egraph.Rewrite, iterCap int) *egraphcore
 // [egraph.SaturationTupleLimit], or [egraph.SaturationMatchWorkLimit]),
 // SaturateAndExtract returns a [*BudgetError] wrapping
 // [ErrSaturationBudgetExceeded] rather than silently extracting a partial plan.
+//
+// The cost returned is an estimate, never a steered number. If costModel is
+// a [Steered] or *[Steered], SaturateAndExtract extracts with it and then
+// returns what the extractor assigns the chosen expression under its Cost
+// alone, with no penalties.
 func SaturateAndExtract(
 	ctx context.Context,
 	g *egraph.EGraph,
@@ -418,6 +542,11 @@ func SaturateAndExtract(
 	expr, cost, stats, err := egraph.ExtractSegmented(ctx, g, root, costModel, limits)
 	if err != nil {
 		return nil, 0, res, stats, fmt.Errorf("stepplan: extract segmented: %w", err)
+	}
+	if base, ok := unsteered(costModel); ok {
+		if cost, err = reprice(ctx, base, expr, limits); err != nil {
+			return nil, 0, res, stats, fmt.Errorf("stepplan: price steered plan: %w", err)
+		}
 	}
 	return expr, cost, res, stats, nil
 }

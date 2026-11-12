@@ -21,11 +21,13 @@
 // latency targets, where the bar in every workload cell is the better of
 // examples/llama-infer and SGLang. Additive per-node costs in [LocalCostModel]
 // price individual substeps for bottom-up segmented extraction
-// ([egraph.ExtractSegmented]), while whole-candidate non-additive effects
-// (mixed-step decode slowdown, cold-graph capture penalties outside WarmSet,
-// green-context L2/DRAM contention, and cross-GPU KV transfer overhead) are
-// scored post-extraction via [CandidateScorer] and [GoodputScorer], following
-// the pattern of [egraph.SOLCost].
+// ([egraph.ExtractSegmented]); a caller's preference among equivalent plans
+// is a [Policy], applied through [Steered], and never changes those costs.
+// Whole-candidate non-additive effects (mixed-step decode slowdown,
+// cold-graph capture penalties outside WarmSet, green-context L2/DRAM
+// contention, and cross-GPU KV transfer overhead) are scored post-extraction
+// via [CandidateScorer] and [GoodputScorer], following the pattern of
+// [egraph.SOLCost].
 //
 // # Unified Plan Contract and Live Policy Separation
 //
