@@ -3,16 +3,17 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/examples/internal/llamaegraph"
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaattn"
@@ -294,13 +295,20 @@ type parityEngine struct {
 	inToken []int32
 }
 
-// newParityEngine loads the checkpoint in dir and builds kind's engine.
-// The resources it allocates are released when t's test ends.
-func newParityEngine(t *testing.T, td *teardown, dev *cuda.Device, dir, kind string, graph bool) (*parityEngine, error) {
-	w, cfg, err := LoadModel(dir)
+// newParityEngine streams the checkpoint in dir to the device, as main
+// does, and builds kind's engine. Only streamModel fuses the q/k/v and
+// gate/up weights the e-graph decoder requires. The resources it
+// allocates are released when t's test ends.
+func newParityEngine(t *testing.T, td *teardown, dev *cuda.Device, dir, kind string, graph bool) (_ *parityEngine, err error) {
+	ck, cfg, tied, err := openCheckpoint(dir)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if cerr := ck.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close checkpoint: %w", cerr))
+		}
+	}()
 	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		return nil, err
@@ -367,7 +375,7 @@ func newParityEngine(t *testing.T, td *teardown, dev *cuda.Device, dir, kind str
 	if kind == "f32" {
 		dtype = weightF32
 	}
-	gpuW, err := uploadModel(dev, w, cfg, dtype)
+	gpuW, err := streamModel(dev, ck, cfg, tied, dtype)
 	if gpuW != nil {
 		t.Cleanup(func() {
 			if td.held() {
@@ -416,18 +424,19 @@ func newParityEngine(t *testing.T, td *teardown, dev *cuda.Device, dir, kind str
 	}
 	e.sp = sp
 	if kind == "egraph" {
-		// As main does by default: generated attention, the prefill
-		// sized to the KV cache, and decode attention split to cover the
-		// SMs once.
-		sms, err := dev.Attribute(driver.DevAttrMultiprocessorCount)
+		// As main does by default: the device's profile, generated
+		// attention, the prefill sized to the KV cache, and decode
+		// attention split to cover the SMs once.
+		prof, err := deviceProfile(dev)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("e-graph target: %w", err)
 		}
 		eg, err := newEgraphDecoder(dev, cfg, e.gpuW, e.sp, egraphOptions{
+			Profile:        prof,
 			Attn:           true,
 			PrefillRows:    -1,
 			PrefillMinRows: 1,
-			AttnSplits:     max(1, sms/cfg.NumKeyValueHeads),
+			AttnSplits:     llamaegraph.AttnSplits(int(prof.SMs.Value), cfg.NumKeyValueHeads),
 		})
 		if eg != nil {
 			t.Cleanup(func() {
@@ -464,10 +473,6 @@ func newParityEngine(t *testing.T, td *teardown, dev *cuda.Device, dir, kind str
 			e.dg = dg
 		}
 	}
-	// As main does: return the float32 host weights, which a GPU that
-	// shares system memory needs.
-	w = nil
-	debug.FreeOSMemory()
 	return e, nil
 }
 
