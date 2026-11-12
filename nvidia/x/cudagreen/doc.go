@@ -18,7 +18,7 @@
 // partition's groups into one descriptor with cuDevResourceGenerateDesc,
 // and creates a green context and a non-blocking stream for each. The
 // driver may make fewer groups than the SM count allows (4 groups of 8 on
-// the 48-SM GB10); [DeviceSplit] asks it how many, and a plan computed with
+// the 48-SM GB10 with driver 13000); [DeviceSplit] asks it how many, and a plan computed with
 // that limit fits. The
 // driver does not report which physical SMs a group holds, so a
 // [Partition]'s [Mask] numbers SMs logically, in plan order; it proves the
@@ -59,6 +59,32 @@
 // In the shared run one launch waited about 95 ms for the spin kernel; in
 // the green run none did. The maximum improved; p99 did not, since a
 // single stalled launch in 200 lies above the 99th percentile.
+//
+// The split depends on the driver, not only the device. On the same GB10
+// on 2026-11-12, by [SMProbe]:
+//
+//   - Driver 13000 (libcuda 580.173.02, the system driver) reports a
+//     minimum partition and alignment of 8. With default flags it makes 4
+//     groups of 8 whatever granule from 2 to 8 is asked, leaving 16 SMs
+//     out; group k holds SMs 2k, 2k+1, 2k+8, 2k+9, 2k+16, 2k+17, 2k+24 and
+//     2k+25. With IgnoreCoscheduling it makes 48/granule groups; of 2,
+//     group i holds SMs 2i and 2i+1.
+//   - Driver 13050 (libcuda 620.70.06, CUDA 13.5's forward-compatible
+//     driver, loaded from /usr/local/cuda-13.5/compat) reports a minimum
+//     and alignment of 2 and makes 24 groups of 2, group i holding SMs 2i
+//     and 2i+1, with or without IgnoreCoscheduling.
+//
+// [Open] gives each partition a contiguous run of groups. [OpenGroups]
+// opens partitions from any disjoint sets of groups, which the driver
+// accepts, and [GroupSMs] reports the SMs of each group. [ClassGroups]
+// maps classes of SMs that the caller measured, such as the SMs that share
+// an instruction cache, to the sets of groups that cover them. On the
+// GB10 four classes of 12 SMs, s with equal (s>>1)&3, share
+// instruction-cache capacity. Under driver 13050 a contiguous split puts
+// SMs of every class in each partition, while the groups i with equal i%4
+// make one class each. Under 13000's default flags each group of 8 lies in
+// one class, so [Open]'s partitions take whole groups of a class, 8 of its
+// 12 SMs.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch

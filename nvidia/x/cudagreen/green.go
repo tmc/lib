@@ -152,6 +152,7 @@ func Open(dev driver.Device, plan Plan) (_ *Partitions, err error) {
 	if err := driver.DevSmResourceSplitByCount(&groups[0], &n, &root, nil, splitFlags(g), uint32(g.Granule())); err != nil {
 		return nil, fmt.Errorf("cudagreen: split %d SMs into %d groups of %d: %w", plan.TotalSMs, need, g.Granule(), err)
 	}
+	groups = groups[:n]
 	sizes := make([]int, n)
 	for i := range sizes {
 		sizes[i] = int(groups[i].Sm().SmCount)
@@ -160,7 +161,19 @@ func Open(dev driver.Device, plan Plan) (_ *Partitions, err error) {
 	if err != nil {
 		return nil, err
 	}
+	sets := make([][]int, len(ranges))
+	for i, r := range ranges {
+		for j := r[0]; j < r[1]; j++ {
+			sets[i] = append(sets[i], j)
+		}
+	}
+	return newPartitions(dev, plan, groups, sets)
+}
 
+// newPartitions creates a green context and a non-blocking stream for each
+// partition of plan, from the split groups whose indices sets[i] lists,
+// and checks that each green context holds the partition's SM count.
+func newPartitions(dev driver.Device, plan Plan, groups []driver.DevResource, sets [][]int) (_ *Partitions, err error) {
 	p := &Partitions{Plan: plan}
 	defer func() {
 		if err != nil {
@@ -168,8 +181,11 @@ func Open(dev driver.Device, plan Plan) (_ *Partitions, err error) {
 		}
 	}()
 	for i, q := range plan.Partitions {
-		lo, hi := ranges[i][0], ranges[i][1]
-		desc, err := driver.DevResourceGenerateDesc(&groups[lo], uint32(hi-lo))
+		res := make([]driver.DevResource, len(sets[i]))
+		for j, k := range sets[i] {
+			res[j] = groups[k]
+		}
+		desc, err := driver.DevResourceGenerateDesc(&res[0], uint32(len(res)))
 		if err != nil {
 			return nil, fmt.Errorf("cudagreen: partition %d (%v): descriptor: %w", i, q.Spec.Role, err)
 		}
@@ -178,11 +194,11 @@ func Open(dev driver.Device, plan Plan) (_ *Partitions, err error) {
 			return nil, fmt.Errorf("cudagreen: partition %d (%v): create: %w", i, q.Spec.Role, err)
 		}
 		p.ctxs = append(p.ctxs, ctx)
-		res, err := ctx.DevResource(driver.DevResourceTypeSm)
+		r, err := ctx.DevResource(driver.DevResourceTypeSm)
 		if err != nil {
 			return nil, fmt.Errorf("cudagreen: partition %d (%v): resource: %w", i, q.Spec.Role, err)
 		}
-		if c := int(res.Sm().SmCount); c != q.SMs {
+		if c := int(r.Sm().SmCount); c != q.SMs {
 			return nil, fmt.Errorf("cudagreen: partition %d (%v): green context holds %d SMs, want %d", i, q.Spec.Role, c, q.SMs)
 		}
 		s, err := ctx.StreamCreate(driver.StreamNonBlocking, 0)
