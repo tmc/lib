@@ -2,20 +2,13 @@ package cudainject
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
-	"sort"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/tmc/lib/nvidia/internal/cudainject"
 )
 
 // BuildOptions selects explicit compiler and toolkit inputs. Compiler must be
@@ -61,65 +54,18 @@ func BuildAgent(ctx context.Context, options BuildOptions) (*Agent, error) {
 			return nil, errors.New("cudainject: compiler, toolkit and directory must be absolute")
 		}
 	}
-	if (options.CUPTIInclude == "") != (options.CUPTILibrary == "") {
-		return nil, errors.New("cudainject: CUPTI include and library directories must be supplied together")
-	}
-	if options.CUPTIInclude != "" && (!filepath.IsAbs(options.CUPTIInclude) || !filepath.IsAbs(options.CUPTILibrary)) {
-		return nil, errors.New("cudainject: CUPTI directories must be absolute")
-	}
-	target := options.Target
-	if target == "" {
-		switch runtime.GOARCH {
-		case "amd64":
-			target = "x86_64-linux"
-		case "arm64":
-			target = "sbsa-linux"
-		default:
-			return nil, errors.New("cudainject: unsupported agent architecture")
-		}
-	}
-	if target != "x86_64-linux" && target != "sbsa-linux" {
-		return nil, errors.New("cudainject: unsupported agent target")
+	arguments, err := AgentArguments(options)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.Mkdir(options.Directory, 0700); err != nil {
 		return nil, fmt.Errorf("cudainject: create build directory: %w", err)
 	}
-	inputs, err := cudainject.Sources.ReadDir("native")
+	sources, _, err := writeAgentSource(options.Directory)
 	if err != nil {
 		return nil, err
 	}
-	agent := &Agent{Path: filepath.Join(options.Directory, "cupti_agent.so"), Sources: make(map[string]string)}
-	for _, input := range inputs {
-		data, err := cudainject.Sources.ReadFile("native/" + input.Name())
-		if err != nil {
-			return nil, err
-		}
-		hash := sha256.Sum256(data)
-		agent.Sources[input.Name()] = hex.EncodeToString(hash[:])
-		if err := os.WriteFile(filepath.Join(options.Directory, input.Name()), data, 0600); err != nil {
-			return nil, err
-		}
-	}
-	// Stable source identity replaces unavailable checkout revision metadata.
-	names := make([]string, 0, len(agent.Sources))
-	for name := range agent.Sources {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	var source strings.Builder
-	for _, name := range names {
-		fmt.Fprintf(&source, "%s %s\n", name, agent.Sources[name])
-	}
-	hash := sha256.Sum256([]byte(source.String()))
-	revision := "sources-" + hex.EncodeToString(hash[:])
-	agent.Arguments = []string{"-std=c11", "-O2", "-fPIC", "-shared", `-DCUDAPROF_AGENT_REVISION="` + revision + `"`,
-		"-I" + filepath.Join(options.CUDAHome, "targets", target, "include"), "-I" + filepath.Join(options.CUDAHome, "include"), "-I" + options.Directory,
-		filepath.Join(options.Directory, "cupti_agent.c"), "-o", agent.Path,
-		"-L" + filepath.Join(options.CUDAHome, "targets", target, "lib"), "-L" + filepath.Join(options.CUDAHome, "lib64"), "-lcupti", "-lpthread"}
-	if options.CUPTIInclude != "" {
-		// Explicit CUPTI inputs precede toolkit search paths; they are never guessed.
-		agent.Arguments = append([]string{"-I" + options.CUPTIInclude, "-L" + options.CUPTILibrary}, agent.Arguments...)
-	}
+	agent := &Agent{Path: filepath.Join(options.Directory, agentOutput), Arguments: arguments, Sources: sources}
 	log, err := os.OpenFile(filepath.Join(options.Directory, "build.log"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return nil, err
