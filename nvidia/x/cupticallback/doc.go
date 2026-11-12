@@ -9,6 +9,19 @@
 // A later release of the same CUDA major uses the newest of those layouts at
 // or below it; a new major or an older release is refused.
 //
+// Enabling [cupti.CbDomainResource] enables
+// [cupti.CbidResourceModuleProfiled], and a module that loads while that
+// callback is enabled cannot be PC sampled afterwards: on a GB10 under
+// CUPTI 13.4 and 13.5, CUPTI counted every sample of such a kernel as
+// non-user and returned no PC record, and unsubscribing before sampling did
+// not change that. A process that also PC samples should load its modules
+// before enabling the domain, or enable only the callbacks it needs with
+// [Subscription.EnableCallback]; [cupti.CbidResourceModuleLoaded] alone
+// still delivers each module and leaves sampling attributed. The package
+// records each module-profiled callback it delivers, and
+// [github.com/tmc/lib/nvidia/x/cuptipcsampling] refuses to sample a context
+// that has one.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cupticallback
