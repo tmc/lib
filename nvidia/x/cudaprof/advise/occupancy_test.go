@@ -429,10 +429,18 @@ for arg do
 done
 printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ EXIT ;\n'
 `
-	if err := os.WriteFile(filepath.Join(dir, "nvdisasm"), []byte(script), 0700); err != nil {
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(bin, "nvdisasm"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// A toolkit root named by the environment is searched before the
+	// installed toolkits, which are searched before PATH. Naming the fixture
+	// both ways selects it whether or not the host has a real nvdisasm.
+	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("PATH", bin)
 	cubin := synthesizeTestELFForAdvise(map[string][]byte{".text.k": make([]byte, 32)})
 	cap := &cudacapture.Capture{
 		Metadata: []byte(`{"architecture":"sm_89"}`),
