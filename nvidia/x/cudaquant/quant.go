@@ -241,7 +241,7 @@ func DequantizeQ4_0(data []byte, numElements int) ([]float32, error) {
 		scaleBits := binary.LittleEndian.Uint16(data[offset : offset+2])
 		scale := float16ToFloat32(scaleBits)
 		if !finite(scale) {
-			return nil, fmt.Errorf("cudaquant: non-finite Q4_0 scale in block %d", b)
+			return nil, fmt.Errorf("cudaquant: Q4_0 scale in block %d: %w", b, ErrNonFinite)
 		}
 
 		for i := 0; i < 16; i++ {
@@ -273,7 +273,7 @@ func DequantizeQ8_0(data []byte, numElements int) ([]float32, error) {
 		scaleBits := binary.LittleEndian.Uint16(data[offset : offset+2])
 		scale := float16ToFloat32(scaleBits)
 		if !finite(scale) {
-			return nil, fmt.Errorf("cudaquant: non-finite Q8_0 scale in block %d", b)
+			return nil, fmt.Errorf("cudaquant: Q8_0 scale in block %d: %w", b, ErrNonFinite)
 		}
 
 		for i := 0; i < 32; i++ {
@@ -289,7 +289,7 @@ func encodedLen(numElements, blockBytes int) (int, error) {
 		return 0, fmt.Errorf("cudaquant: negative element count %d", numElements)
 	}
 	if numElements%32 != 0 {
-		return 0, fmt.Errorf("cudaquant: %d elements is not a multiple of the 32-element block", numElements)
+		return 0, fmt.Errorf("cudaquant: %d elements is not a multiple of the 32-element block: %w", numElements, ErrPartialBlock)
 	}
 	blocks := numElements / 32
 	if blocks > math.MaxInt/blockBytes {

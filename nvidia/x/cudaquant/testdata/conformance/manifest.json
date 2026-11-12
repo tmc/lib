@@ -1,0 +1,30 @@
+{
+  "format": "cudaquant-conformance",
+  "version": 1,
+  "files": [
+    {
+      "name": "ue8m0_scale.json",
+      "op": "ue8m0_scale",
+      "cases": 15,
+      "sha256": "60af735e1aabfa98e07389c0d2551351f70c70c9abc9cd5572cd7dba452483a5"
+    },
+    {
+      "name": "fp8_e4m3_ue8m0_block.json",
+      "op": "fp8_e4m3_ue8m0_block",
+      "cases": 9,
+      "sha256": "56a4127ed5554ad2f378a0d3a9f11f5f22fb351b9dbf3cb1b078ef0448d762be"
+    },
+    {
+      "name": "q8_0_decode.json",
+      "op": "q8_0_decode",
+      "cases": 9,
+      "sha256": "76b8ec8cdfe353698e99c3a5d24d1cf448178d8dd0718351367df0b25a65d24c"
+    },
+    {
+      "name": "q4_0_decode.json",
+      "op": "q4_0_decode",
+      "cases": 3,
+      "sha256": "44290a7939c268e43e15f8617ffae5d955694cf546aab295e92929b8403483d4"
+    }
+  ]
+}

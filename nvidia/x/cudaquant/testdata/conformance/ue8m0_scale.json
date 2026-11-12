@@ -1,0 +1,142 @@
+{
+  "format": "cudaquant-conformance",
+  "version": 1,
+  "op": "ue8m0_scale",
+  "cases": [
+    {
+      "name": "max magnitude equals fp8 max",
+      "provenance": "hand",
+      "amax": "0x43e00000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 127
+      }
+    },
+    {
+      "name": "negative max magnitude",
+      "provenance": "hand",
+      "amax": "0xc3e00000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 127
+      }
+    },
+    {
+      "name": "next float above fp8 max",
+      "provenance": "hand",
+      "amax": "0x43e00001",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 128
+      }
+    },
+    {
+      "name": "next float below fp8 max",
+      "provenance": "hand",
+      "amax": "0x43dfffff",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 127
+      }
+    },
+    {
+      "name": "one",
+      "provenance": "hand",
+      "amax": "0x3f800000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 119
+      }
+    },
+    {
+      "name": "all-zero block takes the 1e-12 floor",
+      "provenance": "hand",
+      "amax": "0x00000000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 79
+      }
+    },
+    {
+      "name": "subnormal amax takes the floor",
+      "provenance": "hand",
+      "amax": "0x00000001",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 79
+      }
+    },
+    {
+      "name": "NaN amax takes the floor",
+      "provenance": "hand",
+      "amax": "0x7fc00000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 79
+      }
+    },
+    {
+      "name": "+Inf amax clamps to 254",
+      "provenance": "hand",
+      "amax": "0x7f800000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 254
+      }
+    },
+    {
+      "name": "-Inf amax clamps to 254",
+      "provenance": "hand",
+      "amax": "0xff800000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 254
+      }
+    },
+    {
+      "name": "float32 max",
+      "provenance": "hand",
+      "amax": "0x7f7fffff",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 247
+      }
+    },
+    {
+      "name": "exponent 255 clamps to 254",
+      "provenance": "hand",
+      "amax": "0x7f7fffff",
+      "fp8_max": "0x3f800000",
+      "want": {
+        "exponent": 254
+      }
+    },
+    {
+      "name": "zero fp8 max means 448",
+      "provenance": "hand",
+      "amax": "0x43e00000",
+      "fp8_max": "0x00000000",
+      "want": {
+        "exponent": 127
+      }
+    },
+    {
+      "name": "NaN fp8 max means 448",
+      "provenance": "hand",
+      "amax": "0x43e00000",
+      "fp8_max": "0x7fc00000",
+      "want": {
+        "exponent": 127
+      }
+    },
+    {
+      "name": "e5m2 max",
+      "provenance": "hand",
+      "amax": "0x47600000",
+      "fp8_max": "0x47600000",
+      "want": {
+        "exponent": 127
+      }
+    }
+  ]
+}

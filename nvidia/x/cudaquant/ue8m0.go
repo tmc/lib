@@ -3,9 +3,20 @@
 package cudaquant
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
+)
+
+// Errors the block quantizers and decoders wrap, so that callers and
+// conformance vectors can tell the edge cases apart.
+var (
+	// ErrPartialBlock reports a length that is not a whole number of
+	// blocks. The quantizers and decoders do not pad a final block.
+	ErrPartialBlock = errors.New("partial block")
+	// ErrNonFinite reports a NaN or infinite input value or block scale.
+	ErrNonFinite = errors.New("non-finite value")
 )
 
 // ScaleRecipe selects the block scale representation used by per-token FP8
@@ -177,14 +188,14 @@ func QuantizeBlockFP8UE8M0CPU(input []float32, rows, cols, blockSize int) (q []u
 		return nil, nil, fmt.Errorf("cudaquant: invalid dimensions rows=%d cols=%d blockSize=%d", rows, cols, blockSize)
 	}
 	if cols%blockSize != 0 {
-		return nil, nil, fmt.Errorf("cudaquant: cols (%d) must be a multiple of blockSize (%d)", cols, blockSize)
+		return nil, nil, fmt.Errorf("cudaquant: cols (%d) must be a multiple of blockSize (%d): %w", cols, blockSize, ErrPartialBlock)
 	}
 	if len(input) != rows*cols {
 		return nil, nil, fmt.Errorf("cudaquant: input length %d does not match rows*cols (%d)", len(input), rows*cols)
 	}
 	for i, v := range input {
 		if !finite(v) {
-			return nil, nil, fmt.Errorf("cudaquant: non-finite input at index %d: %v", i, v)
+			return nil, nil, fmt.Errorf("cudaquant: input at index %d is %v: %w", i, v, ErrNonFinite)
 		}
 	}
 
@@ -230,7 +241,7 @@ func DequantizeBlockFP8UE8M0CPU(q []uint8, packedScales []uint32, rows, cols, bl
 		return nil, fmt.Errorf("cudaquant: invalid dimensions rows=%d cols=%d blockSize=%d", rows, cols, blockSize)
 	}
 	if cols%blockSize != 0 {
-		return nil, fmt.Errorf("cudaquant: cols (%d) must be a multiple of blockSize (%d)", cols, blockSize)
+		return nil, fmt.Errorf("cudaquant: cols (%d) must be a multiple of blockSize (%d): %w", cols, blockSize, ErrPartialBlock)
 	}
 	if len(q) != rows*cols {
 		return nil, fmt.Errorf("cudaquant: quantized length %d does not match rows*cols (%d)", len(q), rows*cols)
