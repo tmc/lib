@@ -212,3 +212,58 @@ func TestLeaveOneExperimentOut(t *testing.T) {
 		t.Errorf("leave one experiment out:\n got %v\nwant %v", got, want)
 	}
 }
+
+// TestScoreReportsFloor checks that a pair inside the noise floor is
+// scored as a tie and carries the floor it was judged under: whatever the
+// ranker says, it is never counted right or wrong about an order.
+func TestScoreReportsFloor(t *testing.T) {
+	sample := func(ns ...int64) []kernelrank.Sample {
+		var out []kernelrank.Sample
+		for _, n := range ns {
+			out = append(out, kernelrank.Sample{Ns: n})
+		}
+		return out
+	}
+	// The floor is 1.4826 * 1.495 * 10 / 1000 = 2.2%; the medians are
+	// 1% apart.
+	d := kernelrank.Decision{ID: "close", Candidates: []kernelrank.Candidate{
+		{Name: "a", Samples: sample(990, 1000, 1010)},
+		{Name: "b", Samples: sample(1000, 1010, 1020)},
+	}}
+	floor := 1.4826 * 1.495 * 10 / 1000
+	for name, tt := range map[string]struct {
+		call kernelrank.Call
+		want kernelrank.Tally
+	}{
+		"picks the faster median": {kernelrank.PickFirst, kernelrank.Tally{Pairs: 1, Overclaim: 1}},
+		"picks the slower median": {kernelrank.PickSecond, kernelrank.Tally{Pairs: 1, Overclaim: 1}},
+		"calls them equal":        {kernelrank.Equal, kernelrank.Tally{Pairs: 1, TieAgreed: 1}},
+		"asks for a benchmark":    {kernelrank.Benchmark, kernelrank.Tally{Pairs: 1, TieAgreed: 1}},
+	} {
+		// Score alternates the order it presents pairs in; a fixed
+		// call covers both.
+		tally, rs := kernelrank.Score([]kernelrank.Decision{d}, func(kernelrank.Decision, kernelrank.Candidate, kernelrank.Candidate) kernelrank.Verdict {
+			return kernelrank.Verdict{Call: tt.call}
+		}, nil)
+		if tally != tt.want || tally.Correct+tally.Backwards != 0 {
+			t.Errorf("%s: %v, want %v", name, tally, tt.want)
+		}
+		if len(rs) != 1 || rs[0].Truth != kernelrank.Tie || math.Abs(rs[0].Floor-floor) > 1e-12 || math.Abs(rs[0].Gap-0.01) > 1e-12 {
+			t.Fatalf("%s: results %+v; want one tie, 1%% apart under a floor of %g", name, rs, floor)
+		}
+		if s := rs[0].String(); !strings.Contains(s, "measured tie (1.0% apart, floor 2.2%)") {
+			t.Errorf("%s: %q does not state the tie with its floor", name, s)
+		}
+	}
+	// The same medians with exact repeats are an order, and scored as one.
+	d.Candidates[0].Samples, d.Candidates[1].Samples = sample(1000, 1000, 1000), sample(1010, 1010, 1010)
+	tally, rs := kernelrank.Score([]kernelrank.Decision{d}, func(_ kernelrank.Decision, a, _ kernelrank.Candidate) kernelrank.Verdict {
+		if a.Name == "a" {
+			return kernelrank.Verdict{Call: kernelrank.PickFirst}
+		}
+		return kernelrank.Verdict{Call: kernelrank.PickSecond}
+	}, nil)
+	if want := (kernelrank.Tally{Pairs: 1, Correct: 1}); tally != want || rs[0].Floor != 0 {
+		t.Errorf("exact repeats: %v floor %g, want %v under a floor of 0", tally, rs[0].Floor, want)
+	}
+}

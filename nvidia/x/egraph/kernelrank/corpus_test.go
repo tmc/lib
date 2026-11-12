@@ -561,6 +561,19 @@ func TestFloors(t *testing.T) {
 	if o, _ := d.Truth(d.Candidates[1], d.Candidates[2]); o != kernelrank.FirstFaster {
 		t.Errorf("pair beside a bimodal candidate: %v, want first faster", o)
 	}
+	// The bimodal arm adds nothing to the floor: its two groups are
+	// 26% of its median apart, and the pair beside it is still judged against the
+	// spread of the unimodal arms alone.
+	if f := d.Floors(); f.Floor > 0.002 || f.Range < 0.25 {
+		t.Errorf("floor beside a bimodal candidate: %+v; want the floor of the other arms, under 0.2%%", f)
+	}
+	// Nor does a gap to a bimodal control, or from a bimodal candidate
+	// to its control, count as a difference measured with no change.
+	aa := d
+	aa.Control = &kernelrank.Control{Kernel: "k", Candidate: "a", Ns: []int64{1000, 1001, 1002}}
+	if f := aa.Floors(); f.AA != 0 || f.Floor > 0.003 {
+		t.Errorf("control repeating a bimodal candidate: %+v; want no A/A gap", f)
+	}
 	d.Control = &kernelrank.Control{Kernel: "k", Ns: two}
 	if o, _ := d.Truth(d.Candidates[1], d.Candidates[2]); o != kernelrank.Unresolved || !d.Floors().BimodalControl {
 		t.Errorf("bimodal control: %v, want every pair unresolved", o)

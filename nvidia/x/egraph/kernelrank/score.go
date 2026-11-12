@@ -40,11 +40,12 @@ type PairResult struct {
 	First, Second string
 	Truth         Order
 	Gap           float64 // measured relative difference
+	Floor         float64 // the decision's noise floor the gap was judged against
 	Verdict       Verdict
 }
 
 func (p PairResult) String() string {
-	s := fmt.Sprintf("%s: %s vs %s: measured %s (%.1f%%), model %s", p.Decision, p.First, p.Second, p.Truth, 100*p.Gap, p.Verdict.Call)
+	s := fmt.Sprintf("%s: %s vs %s: measured %s (%.1f%% apart, floor %.1f%%), model %s", p.Decision, p.First, p.Second, p.Truth, 100*p.Gap, 100*p.Floor, p.Verdict.Call)
 	if p.Verdict.Reason != "" {
 		s += " (" + p.Verdict.Reason + ")"
 	}
@@ -101,7 +102,7 @@ func Score(ds []Decision, rank Ranker, use func(d Decision, a, b Candidate) bool
 				default:
 					t.Backwards++
 				}
-				out = append(out, PairResult{Decision: d.ID, First: a.Name, Second: b.Name, Truth: truth, Gap: gap, Verdict: v})
+				out = append(out, PairResult{Decision: d.ID, First: a.Name, Second: b.Name, Truth: truth, Gap: gap, Floor: d.Floor(), Verdict: v})
 			}
 		}
 	}

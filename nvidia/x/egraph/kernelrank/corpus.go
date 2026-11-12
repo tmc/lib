@@ -561,7 +561,7 @@ type Floors struct {
 	// Floor is the relative difference between two medians that the
 	// decision cannot tell from no difference: the largest of the
 	// robust spread of the control and of each candidate, the A/A gap,
-	// and a floor the source stated.
+	// and a floor the source stated. A bimodal arm adds nothing to it.
 	Floor float64
 
 	// Range is the widest (max-min)/median of any arm. It grows with the
@@ -591,10 +591,15 @@ type Floors struct {
 func (d Decision) Floors() Floors {
 	var f Floors
 	arm := func(ns []int64) bool {
-		f.Floor = max(f.Floor, robustSpread(ns))
 		f.Range = max(f.Range, spread(ns))
 		f.Repeated = f.Repeated || len(ns) > 1
-		return bimodal(ns)
+		if bimodal(ns) {
+			// Two groups of samples are a finding about the arm, not
+			// noise every other pair of the decision must clear.
+			return true
+		}
+		f.Floor = max(f.Floor, robustSpread(ns))
+		return false
 	}
 	if d.Control != nil {
 		f.BimodalControl = arm(d.Control.Ns)
@@ -603,7 +608,8 @@ func (d Decision) Floors() Floors {
 		if arm(c.sampleNs()) {
 			f.Bimodal = append(f.Bimodal, c.Name)
 		}
-		if d.Control != nil && c.Name == d.Control.Candidate && len(c.Samples) > 0 && len(d.Control.Ns) > 0 {
+		if d.Control != nil && c.Name == d.Control.Candidate && len(c.Samples) > 0 && len(d.Control.Ns) > 0 &&
+			!f.BimodalControl && !slices.Contains(f.Bimodal, c.Name) {
 			ma, mb := c.MedianNs(), median(d.Control.Ns)
 			f.AA = (max(ma, mb) - min(ma, mb)) / min(ma, mb)
 			f.Repeated = true

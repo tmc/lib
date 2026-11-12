@@ -168,10 +168,13 @@ func TestScoreError(t *testing.T) {
 			t.Errorf("%s/%s: ratio %g with declined %q", row.Decision, row.Candidate, row.Ratio, row.Declined)
 		}
 	}
-	// A candidate with two groups of samples has no median to be near.
+	// A candidate with two groups of samples has no median to be near,
+	// and its spread is no part of the floor its sibling is judged by:
+	// that floor is 1.4826 * 1.2 * 7.5 / 1002.5 = 1.33%, which holds the
+	// sibling's 1.25% error.
 	split := kernelrank.Decision{ID: "split", Candidates: []kernelrank.Candidate{
 		{Name: "exact", Samples: sample(900, 901, 902, 1098, 1099, 1100)},
-		{Name: "inside", Samples: sample(1000, 1001, 1002, 1003, 1004, 1005)},
+		{Name: "inside", Samples: sample(985, 995, 1000, 1005, 1010, 1020)},
 	}}
 	if sr := kernelrank.ScoreError([]kernelrank.Decision{split}, predict, nil); sr.Predicted != 2 || sr.NoFloor != 1 || sr.WithinFloor != 1 {
 		t.Errorf("bimodal candidate: %v; want it counted as having no floor and its sibling within", sr)
