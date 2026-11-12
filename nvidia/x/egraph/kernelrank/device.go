@@ -1,0 +1,90 @@
+package kernelrank
+
+import (
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
+)
+
+// A Basis says how a number was obtained. The zero Basis means there is no
+// number: a model that needs it declines.
+type Basis string
+
+const (
+	Measured   Basis = "measured"   // a retained measurement on this product
+	Probed     Basis = "probed"     // read from a device of this product
+	Unverified Basis = "unverified" // a datasheet figure or a source comment
+	CorpusFit  Basis = "corpus_fit" // fitted on the fit part of a corpus
+)
+
+func (b Basis) valid() bool {
+	return b == Measured || b == Probed || b == Unverified || b == CorpusFit
+}
+
+// Names of the facts a [Device] may carry in its record.
+const (
+	FactL2Bytes     = "l2_bytes"     // L2 cache capacity
+	FactMemoryBytes = "memory_bytes" // device memory capacity
+)
+
+// DeviceFacts are the device numbers a model divides by, each with its
+// basis. A fact whose Basis is empty is unknown.
+type DeviceFacts struct {
+	Product     string
+	SMs         Fact
+	L2Bytes     Fact
+	MemoryBytes Fact
+	Limits      cudaoccupancy.DeviceProperties // per-SM residency limits
+	LimitsBasis Basis
+
+	// Rates measured on the product: nanoseconds per DRAM byte and per
+	// tensor-core FLOP. Datasheet peaks never appear here.
+	DRAM   Rate
+	Tensor Rate
+}
+
+// LookupDeviceFacts collects what the tree records about dev. Capacities
+// come from cudadevicetable and cudaoccupancy and keep their provenance;
+// rates come only from ceilings cudaroofline marks measured for the named
+// product. Nothing is taken from another product or from the architecture.
+func LookupDeviceFacts(dev Device) DeviceFacts {
+	f := DeviceFacts{Product: dev.Product, L2Bytes: dev.Facts[FactL2Bytes], MemoryBytes: dev.Facts[FactMemoryBytes]}
+	if p, err := cudadevicetable.LookupProfile(dev.Product); err == nil && p.SMs.Value > 0 {
+		f.SMs = Fact{Value: float64(p.SMs.Value), Basis: Unverified, Note: "cudadevicetable: " + p.SMs.Note}
+		if p.SMs.Source == cudadevicetable.Probed {
+			f.SMs.Basis, f.SMs.Note = Probed, "cudadevicetable: "+p.SMs.Instrument
+		}
+	}
+	if l, err := cudaoccupancy.LookupProbedDevice(dev.Arch); err == nil {
+		f.Limits, f.LimitsBasis = l, Probed
+	} else if l, err := cudaoccupancy.LookupDevice(dev.Arch); err == nil {
+		f.Limits, f.LimitsBasis = l, Unverified
+	}
+	if c, err := cudaroofline.LookupDeviceCeiling(dev.Product, cudaroofline.DeviceResident); err == nil {
+		f.DRAM, f.Tensor = measuredRates(c)
+	}
+	return f
+}
+
+// measuredRates returns the rates c holds as measured, and zero rates for
+// the peaks it holds on any other provenance.
+func measuredRates(c cudaroofline.Ceiling) (dram, tensor Rate) {
+	if c.MemoryProvenance == cudaroofline.Measured && c.PeakMemoryGBps > 0 {
+		// 1 GB/s is one byte per nanosecond.
+		dram = Rate{NsPerUnit: 1 / c.PeakMemoryGBps, Basis: Measured,
+			Note: fmt.Sprintf("cudaroofline: %s %.1f GB/s", c.Device, c.PeakMemoryGBps)}
+	}
+	if p, ok := c.PrecisionPeaks[cudaroofline.BF16Tensor]; ok && p.Provenance == cudaroofline.Measured && p.PeakTFLOPS > 0 {
+		// 1 TFLOPS is 1000 FLOPs per nanosecond.
+		tensor = Rate{NsPerUnit: 1 / (p.PeakTFLOPS * 1e3), Basis: Measured,
+			Note: fmt.Sprintf("cudaroofline: %s %.2f TFLOPS bf16 tensor", c.Device, p.PeakTFLOPS)}
+	}
+	return dram, tensor
+}
+
+// usable reports whether a fact with basis b may be used under the policy.
+func usable(b Basis, allowUnverified bool) bool {
+	return b == Measured || b == Probed || b == CorpusFit || (b == Unverified && allowUnverified)
+}

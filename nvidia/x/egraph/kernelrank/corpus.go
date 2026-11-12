@@ -1,0 +1,366 @@
+package kernelrank
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+)
+
+// Schema is the corpus record version [Read] accepts.
+const Schema = 1
+
+// A Decision is one measured choice: candidates that were run on the same
+// device under the same toolchain and timed at the same boundary. Losers
+// stay in the record; a corpus of winners cannot score a ranking.
+type Decision struct {
+	Schema     int         `json:"schema"`
+	ID         string      `json:"id"`         // unique within the corpus
+	Experiment string      `json:"experiment"` // unit of a leave-one-out split
+	Workload   Workload    `json:"workload"`
+	Device     Device      `json:"device"`
+	Toolchain  Toolchain   `json:"toolchain"`
+	Boundary   Boundary    `json:"boundary"`
+	Control    *Control    `json:"control,omitempty"`
+	Candidates []Candidate `json:"candidates"`
+	Provenance Provenance  `json:"provenance"`
+}
+
+// A Workload names what every candidate of a decision computes.
+type Workload struct {
+	Label  string           `json:"label"`
+	Shapes map[string]int64 `json:"shapes,omitempty"`
+
+	// Unmodelled lists what differs between the candidates that no feature
+	// in this package describes. A model cannot rank on it; a reader of a
+	// declined pair should look here first.
+	Unmodelled []string `json:"unmodelled,omitempty"`
+}
+
+// A Device identifies the GPU by product name, as NVML reports it. An
+// architecture does not name a memory system, so it is never the key.
+type Device struct {
+	Product string `json:"product"`
+	Arch    string `json:"arch"`
+	Driver  string `json:"driver,omitempty"`
+
+	// Facts are device capacities recorded with the corpus because no
+	// package in the tree holds them. Each carries its basis.
+	Facts map[string]Fact `json:"facts,omitempty"`
+}
+
+// A Fact is one device number and where it came from.
+type Fact struct {
+	Value float64 `json:"value"`
+	Basis Basis   `json:"basis"`
+	Note  string  `json:"note"`
+}
+
+// A Toolchain records what compiled and observed the candidates.
+type Toolchain struct {
+	Compiler string `json:"compiler"`
+	Profiler string `json:"profiler,omitempty"`
+}
+
+// Boundary kinds.
+const (
+	KernelSum  = "kernel_sum"  // sum of the listed kernels' device durations
+	DeviceSpan = "device_span" // first to last device activity, idle included
+	Wall       = "wall"        // host clock around the step
+)
+
+// A Boundary says what a sample's nanoseconds enclose and how they were
+// read. Two samples at different boundaries are different quantities.
+type Boundary struct {
+	Kind   string `json:"kind"`
+	Method string `json:"method"`
+	// SubmitGaps reports that the samples include device idle time while
+	// the host submits the next launch, so launch count is a cost.
+	SubmitGaps bool `json:"submit_gaps,omitempty"`
+}
+
+// A Control is a kernel that ran unchanged beside every candidate of a
+// decision: its spread is the decision's A/A floor.
+type Control struct {
+	Kernel string  `json:"kernel"`
+	Ns     []int64 `json:"ns"`
+}
+
+// A Candidate is one arm of a decision.
+type Candidate struct {
+	Name     string    `json:"name"`
+	Split    string    `json:"split"` // Fit or HeldOut, fixed in the corpus file
+	Launches []Launch  `json:"launches"`
+	Work     Work      `json:"work"`
+	Profiles []Profile `json:"profiles,omitempty"`
+	Samples  []Sample  `json:"samples"`
+}
+
+// Split values.
+const (
+	Fit     = "fit"
+	HeldOut = "held_out"
+)
+
+// A Launch is one kernel launch configuration of a candidate and how often
+// a sample contains it. Compiled resources are pointers: nil means the
+// artifact did not record the value, which is not zero.
+type Launch struct {
+	Kernel        string    `json:"kernel"`
+	Count         int       `json:"count"`
+	Grid          [3]uint32 `json:"grid"`
+	Block         [3]uint32 `json:"block"`
+	DynamicShared int       `json:"dynamic_shared_bytes"`
+	Registers     *int      `json:"registers_per_thread,omitempty"`
+	StaticShared  *int      `json:"static_shared_bytes,omitempty"` // ELF .nv.shared size, reservation included
+	FrameBytes    *int      `json:"frame_bytes,omitempty"`         // per-thread local frame; spills live here
+	Barriers      *int      `json:"barriers_declared,omitempty"`
+	GraphReplay   bool      `json:"graph_replay,omitempty"`
+}
+
+// Work is the modelled work of one sample of a candidate, derived from the
+// kernel source and launch parameters. It is arithmetic, not measurement.
+type Work struct {
+	ReadBytes       int64   `json:"read_bytes"`        // global loads, at 32-byte sector granularity
+	WriteBytes      int64   `json:"write_bytes"`       // global stores
+	WorkingSetBytes int64   `json:"working_set_bytes"` // distinct global bytes touched
+	TensorFLOPs     float64 `json:"tensor_flops"`
+	ScalarFLOPs     float64 `json:"scalar_flops"` // an FMA counts as two
+
+	// Access says how bytes are touched again once the working set has
+	// been read: Sweep revisits an address only after the whole set,
+	// Random revisits uniformly. It decides what L2 can serve when the
+	// working set is larger than the cache.
+	Access     string `json:"access,omitempty"`
+	Derivation string `json:"derivation"`
+}
+
+// Access patterns.
+const (
+	Sweep  = "sweep"
+	Random = "random"
+)
+
+// A Profile is a retained counter reading for a candidate. Profiles are
+// evidence about a run, not model inputs: a model that reads one is
+// describing the candidate after the fact.
+type Profile struct {
+	Metric string  `json:"metric"`
+	Value  float64 `json:"value"`
+	Source string  `json:"source"`
+}
+
+// A Sample is one timed run and the retained capture it came from.
+type Sample struct {
+	Ns            int64  `json:"ns"`
+	Capture       string `json:"capture"`
+	CaptureSHA256 string `json:"capture_sha256"`
+}
+
+// Provenance says where a decision's numbers can be checked.
+type Provenance struct {
+	Source     string `json:"source"` // retained artifact set, as a repository path
+	Commit     string `json:"commit,omitempty"`
+	Date       string `json:"date"`
+	Host       string `json:"host,omitempty"`
+	Contention string `json:"contention"`
+	Note       string `json:"note,omitempty"`
+}
+
+// An OwedExperiment is a place the corpus keeps for runs that do not exist
+// yet. It holds no numbers.
+type OwedExperiment struct {
+	Experiment string // the Experiment its decisions will carry
+	Needs      string // what a record of it must contain
+}
+
+// Owed lists the experiments the corpus has no record of. Matched
+// real-weight serving runs are what the planted kernels cannot stand in
+// for: a decision of either pairs the same model, prompts and decode
+// length on the same device, with per-kernel launches from a capture.
+var Owed = []OwedExperiment{
+	{"matched-serving-baseline", "one decision per workload cell: this tree's engine and an independent serving engine on the same weights, prompts and device; boundary device_span per decode step; launches and compiled resources from a capture of each"},
+	{"matched-engine-variants", "one decision per workload cell: variants of one engine (schedule, placement, kernel form) on the same weights and device; same boundary and capture requirements"},
+}
+
+// Read decodes a corpus: one JSON [Decision] per line. Unknown fields,
+// trailing data and invalid records are errors.
+func Read(r io.Reader) ([]Decision, error) {
+	var out []Decision
+	seen := make(map[string]bool)
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 16<<20)
+	for line := 1; sc.Scan(); line++ {
+		b := bytes.TrimSpace(sc.Bytes())
+		if len(b) == 0 {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.DisallowUnknownFields()
+		var d Decision
+		if err := dec.Decode(&d); err != nil {
+			return nil, fmt.Errorf("read corpus: line %d: %w", line, err)
+		}
+		if dec.More() {
+			return nil, fmt.Errorf("read corpus: line %d: trailing data", line)
+		}
+		if err := d.Validate(); err != nil {
+			return nil, fmt.Errorf("read corpus: line %d: %w", line, err)
+		}
+		if seen[d.ID] {
+			return nil, fmt.Errorf("read corpus: line %d: duplicate decision %q", line, d.ID)
+		}
+		seen[d.ID] = true
+		out = append(out, d)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read corpus: %w", err)
+	}
+	return out, nil
+}
+
+// Validate reports whether d is a complete record: two or more distinct
+// candidates, every one with a retained, digest-named sample.
+func (d Decision) Validate() error {
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("decision %q: %s", d.ID, fmt.Sprintf(format, args...))
+	}
+	switch {
+	case d.Schema != Schema:
+		return fail("schema %d, want %d", d.Schema, Schema)
+	case d.ID == "" || d.Experiment == "":
+		return errors.New("decision without id or experiment")
+	case d.Workload.Label == "":
+		return fail("no workload label")
+	case d.Device.Product == "" || d.Device.Arch == "":
+		return fail("device needs a product name and an architecture")
+	case d.Toolchain.Compiler == "":
+		return fail("no compiler version")
+	case d.Boundary.Method == "":
+		return fail("boundary does not say how it was measured")
+	case d.Provenance.Source == "" || d.Provenance.Date == "" || d.Provenance.Contention == "":
+		return fail("provenance needs source, date and contention")
+	case len(d.Candidates) < 2:
+		return fail("%d candidates, want at least 2", len(d.Candidates))
+	}
+	if !slices.Contains([]string{KernelSum, DeviceSpan, Wall}, d.Boundary.Kind) {
+		return fail("unknown boundary kind %q", d.Boundary.Kind)
+	}
+	for name, f := range d.Device.Facts {
+		if !f.Basis.valid() || f.Note == "" {
+			return fail("device fact %q needs a basis and a note", name)
+		}
+	}
+	names := make(map[string]bool)
+	for _, c := range d.Candidates {
+		if c.Name == "" || names[c.Name] {
+			return fail("candidate name %q empty or repeated", c.Name)
+		}
+		names[c.Name] = true
+		if c.Split != Fit && c.Split != HeldOut {
+			return fail("candidate %q: split %q", c.Name, c.Split)
+		}
+		if len(c.Launches) == 0 || len(c.Samples) == 0 {
+			return fail("candidate %q needs a launch and a sample", c.Name)
+		}
+		if c.Work.Derivation == "" {
+			return fail("candidate %q: work has no derivation", c.Name)
+		}
+		for _, l := range c.Launches {
+			if l.Kernel == "" || l.Count <= 0 || l.blocks() == 0 || l.threads() == 0 {
+				return fail("candidate %q: incomplete launch %+v", c.Name, l)
+			}
+		}
+		for _, s := range c.Samples {
+			if s.Ns <= 0 || len(s.CaptureSHA256) != 64 {
+				return fail("candidate %q: sample needs a time and a capture sha256", c.Name)
+			}
+		}
+	}
+	return nil
+}
+
+func (l Launch) blocks() int  { return int(l.Grid[0]) * int(l.Grid[1]) * int(l.Grid[2]) }
+func (l Launch) threads() int { return int(l.Block[0]) * int(l.Block[1]) * int(l.Block[2]) }
+
+// MedianNs returns the median of c's samples.
+func (c Candidate) MedianNs() float64 { return median(c.sampleNs()) }
+
+func (c Candidate) sampleNs() []int64 {
+	ns := make([]int64, len(c.Samples))
+	for i, s := range c.Samples {
+		ns[i] = s.Ns
+	}
+	return ns
+}
+
+func median(ns []int64) float64 {
+	s := slices.Clone(ns)
+	sort.Slice(s, func(i, j int) bool { return s[i] < s[j] })
+	if len(s) == 0 {
+		return 0
+	}
+	if len(s)%2 == 1 {
+		return float64(s[len(s)/2])
+	}
+	return float64(s[len(s)/2-1]+s[len(s)/2]) / 2
+}
+
+// spread returns (max-min)/median of ns, or 0 for fewer than two values.
+func spread(ns []int64) float64 {
+	if len(ns) < 2 {
+		return 0
+	}
+	return float64(slices.Max(ns)-slices.Min(ns)) / median(ns)
+}
+
+// Floor returns the decision's relative noise floor: the widest relative
+// spread among its control kernel and its candidates' repeated samples.
+// A difference inside the floor is a tie. Floor is 0 when nothing in the
+// decision was repeated, and then no pair of it can be called a tie or
+// an order; [Truth] reports that.
+func (d Decision) Floor() float64 {
+	var f float64
+	if d.Control != nil {
+		f = spread(d.Control.Ns)
+	}
+	for _, c := range d.Candidates {
+		f = max(f, spread(c.sampleNs()))
+	}
+	return f
+}
+
+// An Order is the measured relation between two candidates.
+type Order int
+
+const (
+	Unresolved Order = iota // nothing was repeated: no floor to judge against
+	Tie                     // medians differ by no more than the floor
+	FirstFaster
+	SecondFaster
+)
+
+func (o Order) String() string {
+	return [...]string{"unresolved", "tie", "first faster", "second faster"}[o]
+}
+
+// Truth returns the measured order of candidates a and b of d, and the
+// relative size of the difference.
+func (d Decision) Truth(a, b Candidate) (Order, float64) {
+	ma, mb := a.MedianNs(), b.MedianNs()
+	gap := (max(ma, mb) - min(ma, mb)) / min(ma, mb)
+	floor := d.Floor()
+	switch {
+	case floor == 0:
+		return Unresolved, gap
+	case gap <= floor:
+		return Tie, gap
+	case ma < mb:
+		return FirstFaster, gap
+	}
+	return SecondFaster, gap
+}

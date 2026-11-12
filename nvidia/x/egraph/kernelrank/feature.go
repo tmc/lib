@@ -1,0 +1,135 @@
+package kernelrank
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
+)
+
+// ErrUnknown marks a feature the tree has no record for. A model that
+// meets it declines; it never substitutes a default.
+var ErrUnknown = errors.New("no record")
+
+// ErrIllegal marks a candidate that cannot run on the device.
+var ErrIllegal = errors.New("illegal candidate")
+
+// LaunchFeatures are the structural features of one launch on a device.
+type LaunchFeatures struct {
+	Kernel         string
+	Blocks         int     // grid size
+	Threads        int     // threads per block
+	Registers      int     // per thread
+	SharedBytes    int     // static plus dynamic, per block
+	FrameBytes     int     // per-thread local frame
+	ResidentBlocks int     // blocks one SM holds at once
+	Limit          string  // what caps ResidentBlocks
+	Occupancy      float64 // resident warps over the SM's warp limit
+	Waves          float64 // Blocks over the blocks the device holds at once
+	Fill           float64 // share of the device's resident block slots the grid occupies: min(1, Waves)
+	Coverage       float64 // share of SMs that hold at least one block
+}
+
+// Features are the structural features of a candidate: what the model
+// reads. They come from the compiled artifact, the launch and the device
+// record, never from a timing.
+type Features struct {
+	Launches   []LaunchFeatures
+	LaunchN    int     // launches per sample
+	Coverage   float64 // share of SMs the grid reaches; common to all launches
+	DRAMBytes  float64 // bytes that cross the DRAM interface
+	L2Bytes    float64 // bytes served by L2
+	LocalBytes float64 // frame bytes over all threads of all launches
+	Tensor     float64 // tensor-core FLOPs
+	Scalar     float64 // scalar FLOPs
+
+	// MemoryChecked reports that the working set was compared with a
+	// device memory capacity. Without a capacity record it is false and
+	// the candidate is ranked unchecked.
+	MemoryChecked bool
+}
+
+// Extract computes c's features on dev, after checking that every launch
+// fits an SM and that the working set fits device memory. It returns an
+// error wrapping [ErrIllegal] for a candidate that cannot run and one
+// wrapping [ErrUnknown] when a needed record is missing or, with
+// allowUnverified false, is not measured or probed.
+func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, error) {
+	var f Features
+	if !usable(dev.LimitsBasis, allowUnverified) {
+		return f, fmt.Errorf("%w: residency limits of %s are %s", ErrUnknown, dev.Product, orNone(dev.LimitsBasis))
+	}
+	if !usable(dev.SMs.Basis, allowUnverified) {
+		return f, fmt.Errorf("%w: SM count of %s is %s", ErrUnknown, dev.Product, orNone(dev.SMs.Basis))
+	}
+	sms := int(dev.SMs.Value)
+	f.Coverage = -1
+	for _, l := range c.Launches {
+		if l.Registers == nil || l.StaticShared == nil || l.FrameBytes == nil {
+			return f, fmt.Errorf("%w: %s: compiled resources not recorded", ErrUnknown, l.Kernel)
+		}
+		if l.threads() > dev.Limits.MaxThreadsPerBlock {
+			return f, fmt.Errorf("%w: %s: %d threads per block, limit %d", ErrIllegal, l.Kernel, l.threads(), dev.Limits.MaxThreadsPerBlock)
+		}
+		k := cudaoccupancy.KernelResource{Name: l.Kernel, Registers: *l.Registers, StaticSharedMem: *l.StaticShared, StackFrameBytes: *l.FrameBytes}
+		r := k.CalculateDevice(dev.Limits, l.threads(), l.DynamicShared)
+		if !r.Available {
+			return f, fmt.Errorf("%w: %s: occupancy: %s", ErrUnknown, l.Kernel, r.UnavailableReason)
+		}
+		if r.ActiveBlocks < 1 {
+			return f, fmt.Errorf("%w: %s: no block fits an SM, limited by %s", ErrIllegal, l.Kernel, r.LimitingFactor)
+		}
+		lf := LaunchFeatures{
+			Kernel: l.Kernel, Blocks: l.blocks(), Threads: l.threads(),
+			Registers: *l.Registers, SharedBytes: *l.StaticShared + l.DynamicShared, FrameBytes: *l.FrameBytes,
+			ResidentBlocks: r.ActiveBlocks, Limit: r.LimitingFactor, Occupancy: r.Occupancy,
+			Waves: float64(l.blocks()) / float64(sms*r.ActiveBlocks),
+		}
+		lf.Fill = min(1, lf.Waves)
+		lf.Coverage = float64(min(l.blocks(), sms)) / float64(sms)
+		if f.Coverage >= 0 && f.Coverage != lf.Coverage {
+			return f, fmt.Errorf("%w: launches reach different shares of the device", ErrUnknown)
+		}
+		f.Coverage = lf.Coverage
+		f.Launches = append(f.Launches, lf)
+		f.LaunchN += l.Count
+		f.LocalBytes += float64(*l.FrameBytes) * float64(l.threads()) * float64(l.blocks()) * float64(l.Count)
+	}
+	w := c.Work
+	if usable(dev.MemoryBytes.Basis, allowUnverified) {
+		if float64(w.WorkingSetBytes) > dev.MemoryBytes.Value {
+			return f, fmt.Errorf("%w: working set %d bytes exceeds device memory", ErrIllegal, w.WorkingSetBytes)
+		}
+		f.MemoryChecked = true
+	}
+	f.Tensor, f.Scalar = w.TensorFLOPs, w.ScalarFLOPs
+	total := float64(w.ReadBytes + w.WriteBytes)
+	first := min(total, float64(w.WorkingSetBytes))
+	f.DRAMBytes = first
+	if again := total - first; again > 0 {
+		// Bytes touched again are served by L2 only while the working
+		// set is still there, which takes the cache's capacity to say.
+		if !usable(dev.L2Bytes.Basis, allowUnverified) {
+			return f, fmt.Errorf("%w: L2 capacity of %s is %s", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis))
+		}
+		hit := 0.0
+		switch ws := float64(w.WorkingSetBytes); {
+		case ws <= dev.L2Bytes.Value:
+			hit = 1
+		case w.Access == Random:
+			hit = dev.L2Bytes.Value / ws
+		case w.Access != Sweep:
+			return f, fmt.Errorf("%w: access pattern of a working set larger than L2", ErrUnknown)
+		}
+		f.L2Bytes = again * hit
+		f.DRAMBytes += again * (1 - hit)
+	}
+	return f, nil
+}
+
+func orNone(b Basis) string {
+	if b == "" {
+		return "not recorded"
+	}
+	return string(b)
+}
