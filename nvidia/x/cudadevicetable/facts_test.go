@@ -275,6 +275,11 @@ func TestGB10RecordAgainstBuiltin(t *testing.T) {
 	if d.Name != "memoryBandwidthGBps" || d.Builtin.Value != 273 || d.Builtin.Source != Unverified || d.Supplied.Value != 234 || d.Supplied.Source != Probed {
 		t.Errorf("difference = %v", d)
 	}
+	// Each side says what it is: the row's figure is the datasheet's, the
+	// record's a measurement.
+	if !strings.Contains(d.Builtin.Note, "datasheet peak, not a measurement") || !strings.Contains(d.Supplied.Note, "measured") || d.Supplied.Instrument != streamInstrument {
+		t.Errorf("built-in note %q, supplied %q via %q", d.Builtin.Note, d.Supplied.Note, d.Supplied.Instrument)
+	}
 	if got := unlistedFacts(t, "NVIDIA Test Device", "13.9").Compare(); len(got) != 0 {
 		t.Errorf("a device the table does not hold differs from it: %v", got)
 	}
