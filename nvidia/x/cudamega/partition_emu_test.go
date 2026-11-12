@@ -87,9 +87,9 @@ const partitionedEmuArgs = `w32, m, v, grad, w_bf16, data_tokens, prompt_tokens,
 
 // TestPartitionedKernelHostEmu runs the partitioned kernel with every CTA
 // at once, with and without a background role, and checks its train,
-// serve and sim work against [PartitionedProgram.SimulateCPU]. Served
-// tokens are not compared: the serve role reads the BF16 weights while
-// the train role updates them, and SimulateCPU serves from the final ones.
+// serve and sim work against [PartitionedProgram.SimulateCPU] bit for bit,
+// except served tokens, which depend on timing: the serve role reads the
+// BF16 weights while the train role updates them.
 func TestPartitionedKernelHostEmu(t *testing.T) {
 	if _, err := cudahostemu.Compiler(); err != nil {
 		t.Skipf("host C++ compiler unavailable: %v", err)
@@ -123,6 +123,12 @@ func TestPartitionedKernelHostEmu(t *testing.T) {
 			}
 			if got := leF32(res["w32"]); !slices.Equal(got, want.UpdatedWeights) {
 				t.Errorf("updated weights differ from SimulateCPU: %v, want %v", got[:4], want.UpdatedWeights[:4])
+			}
+			if got := leF32(res["loss_hist"]); !slices.Equal(got, want.LossHistory) {
+				t.Errorf("loss history %v, want %v", got, want.LossHistory)
+			}
+			if got := leU16(res["w_bf16"]); !slices.Equal(got, want.WorkingBF16) {
+				t.Error("BF16 weights differ from SimulateCPU")
 			}
 			if bg != 0 && c[9] == 0 {
 				t.Error("the background role ran no block")
@@ -295,4 +301,12 @@ func partitionedKernelYieldProblems(t *testing.T, src string) []string {
 		add("updated weights differ from SimulateCPU")
 	}
 	return bad
+}
+
+func leU16(b []byte) []uint16 {
+	v := make([]uint16, len(b)/2)
+	for i := range v {
+		v[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	return v
 }

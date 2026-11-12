@@ -127,6 +127,31 @@ func TestPartitionNativeLaunch(t *testing.T) {
 	if !bytes.Equal(receipt.LastFrameRGB, cpuReceipt.LastFrameRGB) {
 		t.Error("LastFrameRGB differs between GPU and CPU reference")
 	}
+	checkTrainAndServe(t, prog, receipt, cpuReceipt, initWeights, dataTokens, promptTokens)
+}
+
+// checkTrainAndServe checks got's loss history and weights against the
+// CPU reference bit for bit, and logs which train step's weights each
+// served token came from.
+func checkTrainAndServe(t *testing.T, prog *cudamega.PartitionedProgram, got, cpu *cudamega.PartitionedRunReceipt, initWeights []float32, dataTokens, promptTokens []int32) {
+	t.Helper()
+	if !slices.Equal(got.LossHistory, cpu.LossHistory) {
+		t.Errorf("LossHistory differs from the CPU reference: %v, want %v", got.LossHistory, cpu.LossHistory)
+	}
+	if !slices.Equal(got.UpdatedWeights, cpu.UpdatedWeights) {
+		t.Error("UpdatedWeights differ from the CPU reference")
+	}
+	if !slices.Equal(got.WorkingBF16, cpu.WorkingBF16) {
+		t.Error("WorkingBF16 differs from the CPU reference")
+	}
+	// The serve role reads the weights while the train role publishes
+	// them, so a token is served from some step's weights or from a read
+	// that crossed an update; only the count is logged.
+	steps, err := cudamega.ServedTokenSteps(prog, initWeights, dataTokens, promptTokens, got.ServedTokens)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("served tokens from the weights after train steps %v (-1: none; a read that crossed an update)", steps)
 }
 
 func TestNativePartitionedIKET(t *testing.T) {
@@ -336,6 +361,7 @@ func TestPartitionNativeBackground(t *testing.T) {
 		t.Errorf("foreground did %d steps, %d frames, %d serve tasks; want %d, %d, %d",
 			got.TrainStepsDone, got.SimFramesDone, got.ServeTasksDone, prog.TrainSteps, prog.SimFrames, cpu.ServeTasksDone)
 	}
+	checkTrainAndServe(t, prog, got, cpu, initWeights, dataTokens, promptTokens)
 	if !slices.Equal(got.FrameChecksums, cpu.FrameChecksums) {
 		t.Error("FrameChecksums differ from the CPU reference")
 	}

@@ -463,6 +463,9 @@ func fnv1a32(data []byte) uint32 {
 	return hash
 }
 
+// computeServedToken is the serve role's ArgmaxEmit for workingBF16, in
+// the kernel's arithmetic: unfused float32 products and sums, the scale by
+// 100 in float32, and rounding half to even, as __float2int_rn does.
 func computeServedToken(promptTok int32, tokenStep int, workingBF16 []uint16) int32 {
 	var dot float32
 	limit := len(workingBF16)
@@ -478,7 +481,7 @@ func computeServedToken(promptTok int32, tokenStep int, workingBF16 []uint16) in
 	if math.IsNaN(float64(dot)) || math.IsInf(float64(dot), 0) {
 		return -1
 	}
-	scaled := int(math.Round(float64(dot)*100.0)) + pmod*37 + tokenStep*13
+	scaled := int(math.RoundToEven(float64(float32(dot*100)))) + pmod*37 + tokenStep*13
 	tok := 1 + (((scaled % 251) + 251) % 251)
 	return int32(tok)
 }
