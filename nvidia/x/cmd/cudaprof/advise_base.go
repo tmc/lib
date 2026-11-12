@@ -699,6 +699,7 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 	if run == nil || cap == nil {
 		return
 	}
+	run.Device = captureDeviceOf(cap)
 
 	// 1. Parse SASS disassembly (if present in cap.SASS or cap.Files["*.sass"]) and run ProveDisassembly.
 	type sassKernelEvidence struct {
@@ -827,7 +828,7 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 					kd.WarpSkewNs = maxTraceWarpSkewNs
 				}
 				if nr, ok := ncuByKernel[kd.Name]; ok {
-					populateNCURooflineMetrics(nr, "")
+					populateNCURooflineMetrics(nr, run.Device)
 					if kd.DRAMThroughputPct == nil {
 						kd.DRAMThroughputPct = nr.DRAMThroughputPct
 					}
@@ -871,24 +872,16 @@ func enrichRunEvidenceFromCapture(run *DeltaCaptureRun, cap *cudacapture.Capture
 }
 
 // populateNCURooflineMetrics fills the derived memory metrics of nr. A
-// percentage of the memory ceiling is computed against the cudaroofline
-// ceiling of arch only; with no arch, or one the table does not hold, there
-// is no ceiling, and PctMemCeiling is Nsight Compute's own DRAM throughput
-// percentage, or is left unset. MemCeilingSource says which.
-func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
+// percentage of the memory ceiling is computed against the ceiling of the
+// device that ran the capture: its cudaroofline device entry, else the
+// architecture entry for its arch. With neither there is no ceiling, and
+// PctMemCeiling is Nsight Compute's own DRAM throughput percentage, or is
+// left unset. MemCeilingSource says which.
+func populateNCURooflineMetrics(nr *DeltaNCURow, dev captureDevice) {
 	if nr == nil {
 		return
 	}
-	var ceiling cudaroofline.Ceiling
-	ceilingWhy := "no architecture"
-	if arch != "" {
-		c, err := cudaroofline.LookupCeiling(arch, cudaroofline.DeviceResident)
-		if err != nil {
-			ceilingWhy = err.Error()
-		} else {
-			ceiling = c
-		}
-	}
+	ceiling, ceilingSource, ceilingWhy := dev.memoryCeiling()
 	if nr.AchievedGBps == nil {
 		var totalBytes int64
 		if nr.DRAMReadBytes != nil {
@@ -914,7 +907,7 @@ func populateNCURooflineMetrics(nr *DeltaNCURow, arch string) {
 		case nr.AchievedGBps != nil && ceiling.PeakMemoryGBps > 0:
 			pct := round2(*nr.AchievedGBps / ceiling.PeakMemoryGBps * 100.0)
 			nr.PctMemCeiling = &pct
-			nr.MemCeilingSource = fmt.Sprintf("arch table %s %.1f GB/s (%s)", ceiling.Architecture, ceiling.PeakMemoryGBps, ceiling.MemoryProvenance)
+			nr.MemCeilingSource = fmt.Sprintf("%s %.1f GB/s (%s)", ceilingSource, ceiling.PeakMemoryGBps, ceiling.MemoryProvenance)
 		case nr.DRAMThroughputPct != nil:
 			pct := round2(*nr.DRAMThroughputPct)
 			nr.PctMemCeiling = &pct

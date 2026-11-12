@@ -513,6 +513,8 @@ type DeltaCaptureRun struct {
 	PrefillP50   float64              `json:"prefill_wall_p50_ms,omitempty"`
 	PrefillSteps int                  `json:"prefill_steps_total,omitempty"`
 	OutputDigest string               `json:"output_digest,omitempty"`
+	// Device is the GPU the capture ran on, from its capture-provenance.json.
+	Device captureDevice `json:"device,omitzero"`
 	// OutputDigestError says why a requested digest was not recorded.
 	OutputDigestError string `json:"output_digest_error,omitempty"`
 
@@ -3437,7 +3439,7 @@ func joinNCUDir(dir string, run *DeltaCaptureRun) ([]*DeltaNCURow, error) {
 				})
 			}
 		}
-		populateNCURooflineMetrics(nr, "")
+		populateNCURooflineMetrics(nr, run.Device)
 		out = append(out, nr)
 	}
 	return out, nil
@@ -3550,9 +3552,13 @@ func emitDeltaCaptureOTLP(report *DeltaReport, opts deltaOptions) (int, string, 
 		}
 		ncuByExact := make(map[ncuKey]*DeltaNCURow)
 		ncuByName := make(map[string]*DeltaNCURow)
+		var dev captureDevice
+		if len(arm.RepeatRuns) > 0 {
+			dev = arm.RepeatRuns[0].Device
+		}
 		if report.NCUJoined != nil {
 			for _, nr := range report.NCUJoined[arm.Name] {
-				populateNCURooflineMetrics(nr, "")
+				populateNCURooflineMetrics(nr, dev)
 				ncuByExact[ncuKey{nr.KernelName, nr.Grid, nr.Block}] = nr
 				if _, exists := ncuByName[nr.KernelName]; !exists || nr.TimingJoined {
 					ncuByName[nr.KernelName] = nr

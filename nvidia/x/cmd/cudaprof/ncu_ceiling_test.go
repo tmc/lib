@@ -16,7 +16,7 @@ func TestPopulateNCURooflineMetricsRefusesOtherDevice(t *testing.T) {
 	const gb10Pct = 1143.77
 	tests := []struct {
 		name       string
-		arch       string
+		dev        captureDevice
 		row        DeltaNCURow
 		wantPct    *float64
 		wantSource string
@@ -24,23 +24,38 @@ func TestPopulateNCURooflineMetricsRefusesOtherDevice(t *testing.T) {
 		{
 			name:       "no arch, no ncu percentage",
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
-			wantSource: "unknown ceiling: no architecture",
+			wantSource: "unknown ceiling: no device recorded",
 		},
 		{
 			name:       "no arch, ncu percentage",
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1), DRAMThroughputPct: f(57.1)},
 			wantPct:    f(57.1),
-			wantSource: "ncu dram throughput; unknown ceiling: no architecture",
+			wantSource: "ncu dram throughput; unknown ceiling: no device recorded",
 		},
 		{
 			name:       "arch without a ceiling",
-			arch:       "sm_100a",
+			dev:        captureDevice{Arch: "sm_100a"},
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
 			wantSource: "unknown ceiling: cudaroofline: unknown architecture",
 		},
 		{
-			name:       "hopper",
-			arch:       "sm_90a",
+			name:       "hopper arch only",
+			dev:        captureDevice{Arch: "sm_90a"},
+			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
+			wantPct:    f(81.81),
+			wantSource: "arch table sm_90 3350.0 GB/s (unverified)",
+		},
+		{
+			// The device entry wins over the sm_90 row, which is the H100's.
+			name:       "H200",
+			dev:        captureDevice{Name: "NVIDIA H200", Arch: "sm_90"},
+			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
+			wantPct:    f(100),
+			wantSource: "device table NVIDIA H200 2740.5 GB/s (measured)",
+		},
+		{
+			name:       "device without an entry falls to its arch",
+			dev:        captureDevice{Name: "NVIDIA H100 80GB HBM3", Arch: "sm_90"},
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
 			wantPct:    f(81.81),
 			wantSource: "arch table sm_90 3350.0 GB/s (unverified)",
@@ -49,7 +64,7 @@ func TestPopulateNCURooflineMetricsRefusesOtherDevice(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			nr := tt.row
-			populateNCURooflineMetrics(&nr, tt.arch)
+			populateNCURooflineMetrics(&nr, tt.dev)
 			if nr.AchievedGBps == nil || *nr.AchievedGBps != 2740.48 {
 				t.Fatalf("AchievedGBps = %v, want 2740.48", nr.AchievedGBps)
 			}
