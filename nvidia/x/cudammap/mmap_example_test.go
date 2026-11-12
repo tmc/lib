@@ -10,7 +10,6 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudammap"
-	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 func ExampleMapReadOnly() {
@@ -89,47 +88,4 @@ func ExampleMappedFile_Register() {
 	// Output:
 	// true
 	// cudammap: register with nil device
-}
-
-func ExampleWriteAlignedSafetensors() {
-	dir, err := os.MkdirTemp("", "cudammap-pack-*")
-	if err != nil {
-		panic(err)
-	}
-	defer os.RemoveAll(dir)
-
-	// A 6-byte tensor ahead of a 512-byte one leaves the second misaligned.
-	err = safetensors.WriteFile(filepath.Join(dir, "model.safetensors"), []safetensors.Tensor{
-		{Name: "bias", Dtype: "BF16", Shape: []int{3}, Data: make([]byte, 6)},
-		{Name: "weight", Dtype: "BF16", Shape: []int{256}, Data: make([]byte, 512)},
-	}, nil)
-	if err != nil {
-		panic(err)
-	}
-	src, err := safetensors.OpenSharded(dir)
-	if err != nil {
-		panic(err)
-	}
-	defer src.Close()
-
-	out := filepath.Join(dir, "aligned.safetensors")
-	f, err := os.Create(out)
-	if err != nil {
-		panic(err)
-	}
-	if err := cudammap.WriteAlignedSafetensors(f, src, nil, 256); err != nil {
-		panic(err)
-	}
-	f.Close()
-
-	layout, err := cudammap.InspectLayout(out)
-	if err != nil {
-		panic(err)
-	}
-	for _, t := range layout.Tensors {
-		fmt.Printf("%s offset%%256=%d\n", t.Name, t.FileOffset%256)
-	}
-	// Output:
-	// weight offset%256=0
-	// bias offset%256=0
 }

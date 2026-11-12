@@ -1,22 +1,22 @@
 package cudammap
 
 import (
-	"bytes"
+	"cmp"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/tmc/lib/nvidia/driver"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/filemap"
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 // Format identifies a supported model weight container format.
@@ -113,7 +113,8 @@ func InspectLayout(path string) (*LayoutReport, error) {
 // The zero value of MappedFile is not usable; construct one with [MapReadOnly].
 type MappedFile struct {
 	mu            sync.Mutex
-	data          []byte
+	fm            *filemap.File
+	data          []byte // fm.Bytes()
 	layout        *LayoutReport
 	byName        map[string]TensorSpan
 	deviceBound   bool
@@ -125,45 +126,30 @@ type MappedFile struct {
 	closed bool
 }
 
-// MapReadOnly validates the container layout of path and maps the file
-// read-only into the process's address space.
+// MapReadOnly maps path read-only with [filemap.Open] and validates its
+// container layout as [InspectLayout] does.
 func MapReadOnly(path string) (*MappedFile, error) {
-	f, err := os.Open(path)
+	fm, err := filemap.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("cudammap: open %s: %w", path, err)
+		// A directory or an empty file is reported as InspectLayout
+		// reports it.
+		if _, ierr := InspectLayout(path); ierr != nil {
+			return nil, ierr
+		}
+		return nil, fmt.Errorf("cudammap: %w", err)
 	}
-	defer f.Close()
-
-	info, err := f.Stat()
+	layout, err := inspectOpenFile(fm, path, int64(fm.Len()), hostPageSize())
 	if err != nil {
-		return nil, fmt.Errorf("cudammap: stat %s: %w", path, err)
-	}
-	if info.IsDir() {
-		return nil, fmt.Errorf("cudammap: %s is a directory: %w", path, cudaerrors.ErrUnsupported)
-	}
-	fileSize := info.Size()
-	pageSize := hostPageSize()
-
-	layout, err := inspectOpenFile(f, path, fileSize, pageSize)
-	if err != nil {
+		fm.Close()
 		return nil, err
 	}
-	if fileSize <= 0 {
-		return nil, fmt.Errorf("cudammap: cannot mmap empty file %s", path)
-	}
-
-	data, err := syscall.Mmap(int(f.Fd()), 0, int(fileSize), syscall.PROT_READ, syscall.MAP_SHARED)
-	if err != nil {
-		return nil, fmt.Errorf("cudammap: mmap %s (%d bytes): %w", path, fileSize, err)
-	}
-
 	byName := make(map[string]TensorSpan, len(layout.Tensors))
 	for _, t := range layout.Tensors {
 		byName[t.Name] = t
 	}
-
 	return &MappedFile{
-		data:   data,
+		fm:     fm,
+		data:   fm.Bytes(),
 		layout: layout,
 		byName: byName,
 	}, nil
@@ -291,12 +277,12 @@ func (m *MappedFile) Close() error {
 		}
 	}
 	m.reg = cudamem.Slice[byte]{}
-	if m.data != nil {
-		data := m.data
-		m.data = nil
-		if err := syscall.Munmap(data); err != nil {
-			errs = append(errs, fmt.Errorf("cudammap: munmap: %w", err))
+	m.data = nil
+	if m.fm != nil {
+		if err := m.fm.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("cudammap: %w", err))
 		}
+		m.fm = nil
 	}
 	return errors.Join(errs...)
 }
@@ -452,144 +438,46 @@ func inspectOpenFile(r io.ReaderAt, path string, fileSize int64, pageSize int) (
 		if isGGUFExt {
 			return nil, fmt.Errorf("cudammap: %s lacks GGUF magic header: %w", path, cudaerrors.ErrUnsupported)
 		}
-		return inspectSafetensors(r, path, fileSize, pageSize, hdrLen)
+		return inspectSafetensors(r, path, fileSize, pageSize)
 	}
 
 	return nil, fmt.Errorf("cudammap: unrecognized model container format in %s: %w", path, cudaerrors.ErrUnsupported)
 }
 
-type safetensorsRawEntry struct {
-	DType       string    `json:"dtype"`
-	Shape       []int     `json:"shape"`
-	DataOffsets *[2]int64 `json:"data_offsets"`
-}
-
-func inspectSafetensors(r io.ReaderAt, path string, fileSize int64, pageSize int, hdrLen uint64) (*LayoutReport, error) {
-	if hdrLen == 0 {
-		return nil, fmt.Errorf("cudammap: empty safetensors header in %s", path)
+func inspectSafetensors(r io.ReaderAt, path string, fileSize int64, pageSize int) (*LayoutReport, error) {
+	f, err := safetensors.NewFile(r, fileSize)
+	if errors.Is(err, safetensors.ErrUnknownDtype) {
+		return nil, fmt.Errorf("cudammap: %s: %w: %w", path, err, cudaerrors.ErrUnsupported)
 	}
-	if hdrLen > maxSafetensorsHdrSize {
-		return nil, fmt.Errorf("cudammap: safetensors header length %d exceeds limit %d in %s: %w",
-			hdrLen, maxSafetensorsHdrSize, path, cudaerrors.ErrUnsupported)
+	if err != nil {
+		return nil, fmt.Errorf("cudammap: %s: %w", path, err)
 	}
-	if uint64(fileSize) < 8+hdrLen {
-		return nil, fmt.Errorf("cudammap: truncated safetensors header in %s: need %d bytes, file has %d",
-			path, 8+hdrLen, fileSize)
-	}
-
-	hdrBuf := make([]byte, int(hdrLen))
-	if _, err := r.ReadAt(hdrBuf, 8); err != nil {
-		return nil, fmt.Errorf("cudammap: read safetensors header in %s: %w", path, err)
-	}
-	trimmed := bytes.TrimLeft(hdrBuf, " \t\r\n")
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return nil, fmt.Errorf("cudammap: invalid safetensors JSON header in %s: %w", path, cudaerrors.ErrUnsupported)
-	}
-
-	var rawMap map[string]json.RawMessage
-	if err := json.Unmarshal(hdrBuf, &rawMap); err != nil {
-		return nil, fmt.Errorf("cudammap: parse safetensors JSON header in %s: %w", path, err)
-	}
-
-	dataSectionOffset := int64(8 + hdrLen)
 	ps := int64(pageSize)
-	spans := make([]TensorSpan, 0, len(rawMap))
-
-	for name, raw := range rawMap {
-		if name == "__metadata__" {
-			continue
-		}
-		var entry safetensorsRawEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			return nil, fmt.Errorf("cudammap: parse tensor %q metadata in %s: %w", name, path, err)
-		}
-		if entry.DType == "" {
-			return nil, fmt.Errorf("cudammap: tensor %q missing dtype in %s", name, path)
-		}
-		elemBytes, ok := safetensorsDTypeSize(entry.DType)
-		if !ok {
-			return nil, fmt.Errorf("cudammap: tensor %q has unsupported safetensors dtype %q: %w",
-				name, entry.DType, cudaerrors.ErrUnsupported)
-		}
-		if entry.DataOffsets == nil {
-			return nil, fmt.Errorf("cudammap: tensor %q missing data_offsets in %s", name, path)
-		}
-		start, end := entry.DataOffsets[0], entry.DataOffsets[1]
-		if start < 0 || end < start {
-			return nil, fmt.Errorf("cudammap: tensor %q has invalid data_offsets [%d, %d] in %s",
-				name, start, end, path)
-		}
-		byteLen := end - start
-		numElems, err := shapeElementCount(entry.Shape)
-		if err != nil {
-			return nil, fmt.Errorf("cudammap: tensor %q shape %v in %s: %w", name, entry.Shape, path, err)
-		}
-		wantBytes := numElems * elemBytes
-		if byteLen != wantBytes {
-			return nil, fmt.Errorf("cudammap: tensor %q byte length %d does not match shape %v * dtype %s (%d bytes)",
-				name, byteLen, entry.Shape, entry.DType, wantBytes)
-		}
-
-		absOffset := dataSectionOffset + start
-		if absOffset+byteLen > fileSize {
-			return nil, fmt.Errorf("cudammap: tensor %q span [%d:%d] exceeds file size %d in %s",
-				name, absOffset, absOffset+byteLen, fileSize, path)
-		}
-		aligned := (absOffset / ps) * ps
-		spans = append(spans, TensorSpan{
-			Name:              name,
-			DType:             entry.DType,
-			Shape:             append([]int(nil), entry.Shape...),
-			FileOffset:        absOffset,
-			ByteLen:           byteLen,
+	spans := make([]TensorSpan, len(f.Tensors))
+	for i, t := range f.Tensors {
+		abs := f.DataOffset() + t.Offset
+		aligned := abs / ps * ps
+		spans[i] = TensorSpan{
+			Name:              t.Name,
+			DType:             string(t.Dtype),
+			Shape:             slices.Clone(t.Shape),
+			FileOffset:        abs,
+			ByteLen:           t.Size,
 			PageAlignedOffset: aligned,
-			PageHeadPad:       absOffset - aligned,
-		})
-	}
-
-	sort.Slice(spans, func(i, j int) bool {
-		if spans[i].FileOffset != spans[j].FileOffset {
-			return spans[i].FileOffset < spans[j].FileOffset
+			PageHeadPad:       abs - aligned,
 		}
-		return spans[i].Name < spans[j].Name
+	}
+	// Zero-length tensors share an offset; order them by name.
+	slices.SortStableFunc(spans, func(a, b TensorSpan) int {
+		return cmp.Or(cmp.Compare(a.FileOffset, b.FileOffset), strings.Compare(a.Name, b.Name))
 	})
-
 	return &LayoutReport{
 		Format:            FormatSafetensors,
 		FileSize:          fileSize,
-		DataSectionOffset: dataSectionOffset,
+		DataSectionOffset: f.DataOffset(),
 		PageSize:          pageSize,
 		Tensors:           spans,
 	}, nil
-}
-
-func safetensorsDTypeSize(dtype string) (int64, bool) {
-	switch strings.ToUpper(dtype) {
-	case "BOOL", "U8", "I8", "F8_E4M3", "F8_E5M2":
-		return 1, true
-	case "F16", "BF16", "I16", "U16":
-		return 2, true
-	case "F32", "I32", "U32":
-		return 4, true
-	case "F64", "I64", "U64":
-		return 8, true
-	default:
-		return 0, false
-	}
-}
-
-func shapeElementCount(shape []int) (int64, error) {
-	if len(shape) == 0 {
-		return 1, nil
-	}
-	total := int64(1)
-	for _, d := range shape {
-		if d < 0 {
-			return 0, fmt.Errorf("negative dimension %d", d)
-		}
-		total *= int64(d)
-	}
-	return total, nil
 }
 
 // GGUF binary parser state.

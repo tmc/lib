@@ -200,6 +200,10 @@ func TestMapReadOnlyAndInspectLayout(t *testing.T) {
 			if len(inspected.Tensors) != 2 {
 				t.Fatalf("len(Tensors) = %d, want 2", len(inspected.Tensors))
 			}
+			// Both fixtures put their first tensor at data offset 0.
+			if got := inspected.Tensors[0].FileOffset; got != inspected.DataSectionOffset {
+				t.Errorf("first tensor at %d, DataSectionOffset = %d", got, inspected.DataSectionOffset)
+			}
 
 			mf, err := MapReadOnly(tc.path)
 			if err != nil {
@@ -274,12 +278,17 @@ func TestMapReadOnlyAndInspectLayout(t *testing.T) {
 				t.Errorf("DevicePtr = 0x%x, want 0x%x", devPtr, wantDevPtr)
 			}
 
-			// Verify Close is idempotent and prevents post-close reads.
+			// Verify Close is idempotent, releases the mapping, and prevents
+			// post-close reads.
+			fm := mf.fm
 			if err := mf.Close(); err != nil {
 				t.Fatalf("first Close: %v", err)
 			}
 			if err := mf.Close(); err != nil {
 				t.Fatalf("second Close: %v", err)
+			}
+			if fm.Len() != 0 {
+				t.Errorf("Close left the file mapped")
 			}
 			if _, _, err := mf.TensorBytes("blk.0.attn_norm.weight"); err == nil {
 				t.Errorf("TensorBytes after Close succeeded, want error")
@@ -321,6 +330,29 @@ func TestInspectLayoutRejectionCases(t *testing.T) {
 		make([]byte, 16),
 	)
 
+	// cudammap reads safetensors headers with nvidia/x/safetensors, which
+	// accepts only what safetensors.torch.load_file accepts.
+	overlapSTPath := writeSyntheticSafetensors(t, dir, "overlap.safetensors",
+		`{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"b":{"dtype":"F32","shape":[1],"data_offsets":[4,8]}}`,
+		make([]byte, 8),
+	)
+	gapSTPath := writeSyntheticSafetensors(t, dir, "gap.safetensors",
+		`{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},"b":{"dtype":"F32","shape":[1],"data_offsets":[8,12]}}`,
+		make([]byte, 12),
+	)
+	trailingSTPath := writeSyntheticSafetensors(t, dir, "trailing.safetensors",
+		`{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}`,
+		make([]byte, 8),
+	)
+	duplicateSTPath := writeSyntheticSafetensors(t, dir, "duplicate.safetensors",
+		`{"a":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},"a":{"dtype":"F32","shape":[1],"data_offsets":[4,8]}}`,
+		make([]byte, 8),
+	)
+	lowerSTPath := writeSyntheticSafetensors(t, dir, "lower.safetensors",
+		`{"a":{"dtype":"f32","shape":[1],"data_offsets":[0,4]}}`,
+		make([]byte, 4),
+	)
+
 	truncGGUFPath := filepath.Join(dir, "trunc.gguf")
 	if err := os.WriteFile(truncGGUFPath, []byte("GGUF\x03\x00\x00\x00\x01\x00"), 0o600); err != nil {
 		t.Fatal(err)
@@ -356,6 +388,11 @@ func TestInspectLayoutRejectionCases(t *testing.T) {
 			path:            oobSTPath,
 			wantUnsupported: false,
 		},
+		{name: "OverlappingSafetensorsTensors", path: overlapSTPath},
+		{name: "SafetensorsGap", path: gapSTPath},
+		{name: "SafetensorsTrailingBytes", path: trailingSTPath},
+		{name: "DuplicateSafetensorsTensor", path: duplicateSTPath},
+		{name: "LowercaseSafetensorsDType", path: lowerSTPath, wantUnsupported: true},
 		{
 			name:            "TruncatedGGUFHeader",
 			path:            truncGGUFPath,
@@ -369,9 +406,9 @@ func TestInspectLayoutRejectionCases(t *testing.T) {
 			if err == nil {
 				t.Fatalf("InspectLayout(%s) succeeded, want error", tc.path)
 			}
-			if tc.wantUnsupported && !errors.Is(err, cudaerrors.ErrUnsupported) {
-				t.Errorf("InspectLayout(%s) error = %v, want wrapping %v",
-					tc.path, err, cudaerrors.ErrUnsupported)
+			if errors.Is(err, cudaerrors.ErrUnsupported) != tc.wantUnsupported {
+				t.Errorf("InspectLayout(%s) error = %v, wrapping %v is %v, want %v",
+					tc.path, err, cudaerrors.ErrUnsupported, !tc.wantUnsupported, tc.wantUnsupported)
 			}
 			if _, mapErr := MapReadOnly(tc.path); mapErr == nil {
 				t.Fatalf("MapReadOnly(%s) succeeded, want error", tc.path)
@@ -458,5 +495,41 @@ func TestDeviceSliceRequiresRegistration(t *testing.T) {
 	}
 	if _, err := mf.DeviceSlice("w"); err == nil {
 		t.Fatal("DeviceSlice after Close succeeded")
+	}
+}
+
+func TestMapReadOnlyReportsAsInspectLayout(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.safetensors")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{dir, empty} {
+		_, ierr := InspectLayout(path)
+		_, merr := MapReadOnly(path)
+		if ierr == nil || merr == nil || ierr.Error() != merr.Error() {
+			t.Errorf("%s: MapReadOnly error %v, InspectLayout error %v", path, merr, ierr)
+		}
+	}
+	if _, err := MapReadOnly(dir); !errors.Is(err, cudaerrors.ErrUnsupported) {
+		t.Errorf("MapReadOnly(directory) = %v, want %v", err, cudaerrors.ErrUnsupported)
+	}
+}
+
+func TestInspectLayoutOrdersZeroLengthTensorsByName(t *testing.T) {
+	path := writeSyntheticSafetensors(t, t.TempDir(), "zero.safetensors",
+		`{"z":{"dtype":"F32","shape":[0],"data_offsets":[0,0]},"a":{"dtype":"F32","shape":[0],"data_offsets":[0,0]},"w":{"dtype":"F32","shape":[1],"data_offsets":[0,4]}}`,
+		make([]byte, 4),
+	)
+	layout, err := InspectLayout(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range layout.Tensors {
+		names = append(names, s.Name)
+	}
+	if want := []string{"a", "w", "z"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("tensor order %v, want %v", names, want)
 	}
 }
