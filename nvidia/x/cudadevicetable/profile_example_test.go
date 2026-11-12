@@ -15,7 +15,7 @@ func ExampleLookupProfile() {
 	fmt.Printf("%q %d %s\n", p.Product, p.SMs.Value, p.SMs.Source)
 	fmt.Println(p.SharedPerBlockOptin.Value, tcgen05)
 	// Output:
-	// "" 160 unverified
+	// "" 0 unknown
 	// 232448 true
 }
 
@@ -62,4 +62,20 @@ func ExampleLookupDeviceName() {
 	// H100 SXM 132
 	// A100 SXM4 40GB 108
 	// cudadevicetable: device "NVIDIA H100" names no listed product: unknown device
+}
+
+func ExampleLookupProfileReported() {
+	p, err := cudadevicetable.LookupProfile("NVIDIA GB300 Max-Q")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(p.Product, p.SMs.Value, p.SMs.Source)
+	p, err = cudadevicetable.LookupProfileReported("NVIDIA GB300 Max-Q")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(p.Product, p.SMs.Value, p.SMs.Source, p.SMs.Known())
+	// Output:
+	// GB300 Max-Q 0 unknown
+	// GB300 Max-Q 152 reported false
 }

@@ -198,11 +198,22 @@ func TestEgraphSourceNVRTCTCGen05(t *testing.T) {
 	}
 }
 
+// targetProfile returns the profile LookupProfile gives target, or the
+// profile of the product targetProducts names for it where the target's
+// products differ in SM count.
 func targetProfile(t *testing.T, target string) cudadevicetable.Profile {
 	t.Helper()
-	p, err := cudadevicetable.LookupProfile(target)
+	name := target
+	if product, ok := targetProducts[target]; ok {
+		name = product
+	}
+	p, err := cudadevicetable.LookupProfile(name)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return p
 }
+
+// targetProducts names a product for each target whose products differ
+// in SM count: sm_103a's GB300 has 160, its GB300 Max-Q 152.
+var targetProducts = map[string]string{"sm_103a": "GB300"}

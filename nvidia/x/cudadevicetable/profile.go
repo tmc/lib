@@ -18,6 +18,9 @@ import (
 // [Value.Known] before using a value of a profile no device has probed. A
 // generator that must not act on a datasheet figure can check Source, and
 // one that plans offline for hardware it cannot attach can still plan.
+//
+// A value someone outside this repository reported is [Reported]. The
+// lookups give it as [Unknown]; only [LookupProfileReported] returns it.
 type Profile struct {
 	Target  string // PTX target the generator emits for, such as "sm_103a"
 	Product string // product the per-product values describe, such as "GB300"
@@ -34,6 +37,20 @@ type Profile struct {
 	MemoryGBps          Value // device memory bandwidth, 10⁹ bytes per second
 	NVLinkGBps          Value // GPU-to-GPU NVLink bandwidth per GPU, both directions; 0 without NVLink
 	NVLinkGen           Value // NVLink generation; 0 without NVLink
+
+	L2Bytes     Value // bytes of L2 cache
+	MemoryBytes Value // bytes of device memory, as the driver reports its total
+
+	// ColdCodeL2Ns and ColdCodeMemoryNs are what a launch adds, in
+	// nanoseconds, when its code is not in the SM and must be fetched from
+	// L2 or from device memory. The cost is per launch, not per byte of
+	// code, and it is not an instruction-cache limit.
+	ColdCodeL2Ns     Value
+	ColdCodeMemoryNs Value
+
+	HostToDeviceGBps       Value // host-to-device copy rate from the GPU's own NUMA node, 10⁹ bytes per second
+	HostToDeviceRemoteGBps Value // host-to-device copy rate from another NUMA node, 10⁹ bytes per second
+	PeerGBps               Value // GPU-to-GPU copy rate, 10⁹ bytes per second
 }
 
 // Supports reports whether ptxas accepts the named feature for p.Target, as
@@ -49,7 +66,8 @@ func (p Profile) Supports(feature string) (bool, error) {
 
 // Validate reports whether every value in p obeys the provenance rules of
 // [Table.Validate]: a probed value names its instrument, and any other
-// value explains itself in a note.
+// value explains itself in a note. A [Reported] value's note says who
+// reported it.
 func (p Profile) Validate() error {
 	for name, v := range p.values() {
 		switch v.Source {
@@ -61,7 +79,7 @@ func (p Profile) Validate() error {
 			if !knownInstrument(v.Instrument) && !(name == "memoryBandwidthGBps" && v.Instrument == streamInstrument) {
 				return fmt.Errorf("%s/%s: %s is probed but names instrument %q", p.Target, p.Product, name, v.Instrument)
 			}
-		case Derived, Unverified:
+		case Derived, Unverified, Reported:
 			if v.Instrument != "" || v.Note == "" {
 				return fmt.Errorf("%s/%s: %s is %s and must have a note and no instrument", p.Target, p.Product, name, v.Source)
 			}
@@ -72,9 +90,11 @@ func (p Profile) Validate() error {
 	return nil
 }
 
-// Unknown returns the names of the values of p that are [Unknown], sorted,
-// as devices.json spells them. A caller about to act on one of these
-// values must check, since an unknown value reads as zero.
+// Unknown returns the names of the values of p that are not known (see
+// [Value.Known]), sorted, as devices.json spells them: the [Unknown] ones,
+// and the [Reported] ones of a profile from [LookupProfileReported]. A
+// caller about to act on one of these values must check, since an unknown
+// value reads as zero.
 func (p Profile) Unknown() []string {
 	var names []string
 	for name, v := range p.values() {
@@ -102,7 +122,33 @@ func (p *Profile) values() map[string]*Value {
 		"memoryBandwidthGBps":              &p.MemoryGBps,
 		"nvlinkBandwidthGBps":              &p.NVLinkGBps,
 		"nvlinkGeneration":                 &p.NVLinkGen,
+		"l2CacheSize":                      &p.L2Bytes,
+		"totalGlobalMem":                   &p.MemoryBytes,
+		"coldCodeFromL2Ns":                 &p.ColdCodeL2Ns,
+		"coldCodeFromMemoryNs":             &p.ColdCodeMemoryNs,
+		"hostToDeviceBandwidthGBps":        &p.HostToDeviceGBps,
+		"hostToDeviceRemoteBandwidthGBps":  &p.HostToDeviceRemoteGBps,
+		"peerBandwidthGBps":                &p.PeerGBps,
 	}
+}
+
+// unrecord marks unknown, with note, the values no datasheet row or
+// measuring tool here fills in for every product.
+func (p *Profile) unrecord(note string) {
+	for _, v := range []*Value{&p.L2Bytes, &p.MemoryBytes, &p.ColdCodeL2Ns, &p.ColdCodeMemoryNs, &p.HostToDeviceGBps, &p.HostToDeviceRemoteGBps, &p.PeerGBps} {
+		*v = Value{Source: Unknown, Note: note}
+	}
+}
+
+// withoutReported returns p with each [Reported] value replaced by an
+// [Unknown] one whose note keeps the report.
+func withoutReported(p Profile) Profile {
+	for name, v := range p.values() {
+		if v.Source == Reported {
+			*v = Value{Source: Unknown, Note: name + " is reported, not measured here, and left out; LookupProfileReported returns it: " + v.Note}
+		}
+	}
+	return p
 }
 
 // LookupProfile returns the profile named by name: a product such as
@@ -119,11 +165,28 @@ func (p *Profile) values() map[string]*Value {
 // the profile of the product it names, and a record of a product the table
 // does not list adds that product, to its target as well. A name neither
 // the table nor a record knows is an error wrapping [ErrUnknownDevice].
+//
+// A product name must be the product's whole name: "GB300" is not the
+// GB300 Max-Q, and "GB300 Max-Q" is not the GB300. A [Reported] value is
+// returned as [Unknown]; see [LookupProfileReported].
 func LookupProfile(name string) (Profile, error) {
+	return lookupProfile(name, false)
+}
+
+// LookupProfileReported is [LookupProfile] for a caller that accepts
+// [Reported] values: each is returned as reported, where LookupProfile
+// returns it as [Unknown]. A reported value is someone else's measurement
+// that nothing here reproduces, so the caller that prices with it owns
+// that choice; [Value.Known] stays false for it.
+func LookupProfileReported(name string) (Profile, error) {
+	return lookupProfile(name, true)
+}
+
+func lookupProfile(name string, reported bool) (Profile, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	key = strings.TrimPrefix(key, "nvidia ")
 	key = strings.TrimPrefix(key, "geforce ")
-	all, refused, err := profiles()
+	all, refused, err := profiles(reported)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -161,7 +224,7 @@ func commonProfile(ps []Profile) Profile {
 	vs := p.values()
 	for _, q := range ps[1:] {
 		for name, v := range q.values() {
-			if vs[name].Known() && vs[name].Value != v.Value {
+			if vs[name].Source != Unknown && vs[name].Value != v.Value {
 				*vs[name] = Value{Source: Unknown, Note: fmt.Sprintf("%s products %s differ; look one up by name", p.Target, strings.Join(products, ", "))}
 			}
 		}
@@ -213,9 +276,11 @@ func TargetName(major, minor int) string {
 // supplied product takes part in the agreement test like a listed one. A
 // compute capability with no profile at all is an error wrapping
 // [ErrUnknownDevice].
+//
+// As in [LookupProfile], a [Reported] value is returned as [Unknown].
 func LookupDevice(name string, major, minor int) (Profile, error) {
 	target := TargetName(major, minor)
-	all, refused, err := profiles()
+	all, refused, err := profiles(false)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -268,9 +333,10 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 // is "NVIDIA H100", which names none of the H100 SXM, PCIe and NVL parts,
 // and so is a PTX target such as "sm_90a", which names an instruction set
 // and not a product. Where the device's compute capability is known, use
-// [LookupDevice].
+// [LookupDevice]. As in [LookupProfile], a [Reported] value is
+// returned as [Unknown].
 func LookupDeviceName(name string) (Profile, error) {
-	ps, refused, err := profiles()
+	ps, refused, err := profiles(false)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -292,17 +358,26 @@ func LookupDeviceName(name string) (Profile, error) {
 }
 
 // namedProducts returns the profiles in ps whose product name names: the
-// product [deviceNames] maps it to, if any, and otherwise each product
-// every word of whose name is a word of name.
+// product [deviceNames] maps it to, if any, then the product name spells
+// in full, with or without the vendor, and otherwise each product every
+// word of whose name is a word of name. The full spelling comes first so
+// that "NVIDIA GB300 Max-Q" names the GB300 Max-Q alone, although every
+// word of "GB300" is a word of it too.
 func namedProducts(name string, ps []Profile) []Profile {
 	words := nameWords(name)
-	if product, ok := deviceNames[strings.Join(words, " ")]; ok {
+	full := strings.Join(words, " ")
+	if product, ok := deviceNames[full]; ok {
 		for _, p := range ps {
 			if strings.EqualFold(p.Product, product) {
 				return []Profile{p}
 			}
 		}
 		return nil
+	}
+	for _, p := range ps {
+		if w := strings.Join(nameWords(p.Product), " "); w == full || "nvidia "+w == full {
+			return []Profile{p}
+		}
 	}
 	set := map[string]bool{}
 	for _, w := range words {
@@ -341,7 +416,7 @@ func hasWords(words map[string]bool, product string) bool {
 // sorted, including the products supplied records add.
 func ProfileNames() []string {
 	seen := map[string]bool{}
-	ps, _, _ := profiles()
+	ps, _, _ := profiles(false)
 	for _, p := range ps {
 		seen[p.Target] = true
 		seen[p.Product] = true
@@ -355,11 +430,13 @@ func ProfileNames() []string {
 }
 
 // TargetProfiles returns the profile of every listed product for target,
-// in table order, then of each product a supplied record adds. The products of one target can differ in SM count and
-// bandwidth but not in instruction set or per-SM limits.
+// in table order, then of each product a supplied record adds. The
+// products of one target can differ in SM count and bandwidth but not in
+// instruction set or per-SM limits. As in [LookupProfile], a [Reported]
+// value is returned as [Unknown].
 func TargetProfiles(target string) []Profile {
 	var out []Profile
-	ps, _, _ := profiles()
+	ps, _, _ := profiles(false)
 	for _, p := range ps {
 		if strings.EqualFold(p.Target, target) {
 			out = append(out, p)

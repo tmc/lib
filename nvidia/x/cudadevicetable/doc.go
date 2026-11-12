@@ -15,6 +15,7 @@
 //	Probed      read from a live device through a named driver attribute
 //	Derived     computed from probed values in the same record
 //	Unverified  hand-entered; no device has confirmed it
+//	Reported    measured or read by someone outside this repository; no rows held here
 //	Unknown     no source states it; the value is 0 and is not a reading
 //
 // The rule that makes the distinction hold is structural rather than
@@ -71,6 +72,15 @@
 // table holds a probe of that product, and answers feature questions from
 // the probed targets. The datasheet is the one hand-entered table here; a
 // generator that must not act on it can check each value's Source.
+//
+// A value someone outside this repository measured, or read from a driver,
+// and reported is [Reported], with a note citing the report. Nothing here
+// can reproduce it, so it is not [Value.Known], and [LookupProfile],
+// [LookupDevice], [LookupDeviceName] and [TargetProfiles] return it as
+// [Unknown]: a planner that has not asked for it never prices with it.
+// [LookupProfileReported] is the opt-in that returns it. The GB300 Max-Q's
+// SM count, L2 size, memory size, memory read rate, cold-code launch
+// costs and copy rates are reported values.
 //
 // # Devices the table does not list
 //

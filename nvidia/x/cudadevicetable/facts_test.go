@@ -326,8 +326,11 @@ func TestSuppliedRecordOverridesBuiltin(t *testing.T) {
 		if err := p.Validate(); err != nil {
 			t.Error(err)
 		}
-		if u := p.Unknown(); len(u) != 0 {
-			t.Errorf("a listed product has unknown values %v", u)
+		// GB10's datasheet row and probe record all but these; the probe
+		// gives its L2 size.
+		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "peerBandwidthGBps", "totalGlobalMem"}
+		if u := p.Unknown(); !reflect.DeepEqual(u, want) {
+			t.Errorf("a listed product has unknown values %v, want %v", u, want)
 		}
 	}
 	a, ok := Lookup("sm_121")
@@ -421,7 +424,7 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 			}
 			// Nothing measured these and no listed product shares the
 			// target, so they are unknown, not zero-with-a-reason.
-			want := []string{"clusterSize", "clusterSizeOptin", "nvlinkBandwidthGBps", "nvlinkGeneration", "tensorMemoryPerMultiprocessor"}
+			want := []string{"clusterSize", "clusterSizeOptin", "coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "nvlinkBandwidthGBps", "nvlinkGeneration", "peerBandwidthGBps", "tensorMemoryPerMultiprocessor", "totalGlobalMem"}
 			if got := p.Unknown(); !reflect.DeepEqual(got, want) {
 				t.Errorf("unknown values = %v, want %v", got, want)
 			}
@@ -475,8 +478,10 @@ func TestSuppliedRecordAddsAnUnlistedProduct(t *testing.T) {
 		if p.NVLinkGBps.Value != 1800 || p.ClusterSizeOptin.Value != 16 {
 			t.Errorf("NVLink %d, cluster %d", p.NVLinkGBps.Value, p.ClusterSizeOptin.Value)
 		}
-		if u := p.Unknown(); len(u) != 0 {
-			t.Errorf("unknown values = %v", u)
+		// Only what neither the record nor a listed product records.
+		want := []string{"coldCodeFromL2Ns", "coldCodeFromMemoryNs", "hostToDeviceBandwidthGBps", "hostToDeviceRemoteBandwidthGBps", "l2CacheSize", "peerBandwidthGBps", "totalGlobalMem"}
+		if u := p.Unknown(); !reflect.DeepEqual(u, want) {
+			t.Errorf("unknown values = %v, want %v", u, want)
 		}
 		// The target now has a product that differs from the listed
 		// two, so the target's own profile no longer gives an SM count.

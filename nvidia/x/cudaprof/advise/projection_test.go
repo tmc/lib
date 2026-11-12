@@ -37,9 +37,16 @@ func TestProjectTo(t *testing.T) {
 		// about 7 us, longer than the gap.
 		{"long kernels hide gaps", decodeCapture(300, 200_000, 4_000), "gb300", "pdl"},
 		// 300 kernels of 20 us with 4 us gaps: about 0.7 us on GB300.
-		{"short kernels need a persistent kernel", decodeCapture(300, 20_000, 4_000), "sm_103a", "persistent"},
+		{"short kernels need a persistent kernel", decodeCapture(300, 20_000, 4_000), "NVIDIA GB300", "persistent"},
 		// Gaps of 10 ns stay negligible anywhere.
 		{"no gaps", decodeCapture(300, 200_000, 10), "B200", "none"},
+	}
+	// sm_103a's GB300 and GB300 Max-Q differ in bandwidth, and the Max-Q's
+	// is only reported, so neither the target nor the Max-Q has one.
+	for _, target := range []string{"sm_103a", "NVIDIA GB300 Max-Q"} {
+		if err := (&Report{}).ProjectTo(decodeCapture(300, 20_000, 4_000), target); err == nil || !strings.Contains(err.Error(), "no memory bandwidth") {
+			t.Errorf("ProjectTo(%s) = %v, want no memory bandwidth", target, err)
+		}
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

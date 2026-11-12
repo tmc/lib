@@ -1025,7 +1025,7 @@ func TestCLISubcommandMatrix(t *testing.T) {
 		},
 		{
 			name:      "qualify_json",
-			args:      []string{"qualify", "-arch", "sm_103a", "-gpus", "8", "-json"},
+			args:      []string{"qualify", "-arch", "sm_103a", "-device", "NVIDIA GB300", "-gpus", "8", "-json"},
 			wantExit:  0,
 			checkJSON: true,
 		},

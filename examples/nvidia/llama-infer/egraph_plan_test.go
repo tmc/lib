@@ -107,8 +107,8 @@ func mustProfile(t *testing.T, name string) cudadevicetable.Profile {
 func TestEgraphPlansTarget(t *testing.T) {
 	small := llama3_8B
 	small.NumHiddenLayers = 1
-	// sm_90a and sm_120a are several products that differ in SM count, so
-	// those rows name one.
+	// sm_90a, sm_103a and sm_120a are several products that differ in SM
+	// count, so those rows name one.
 	tests := []struct {
 		target  string
 		product string
@@ -118,7 +118,7 @@ func TestEgraphPlansTarget(t *testing.T) {
 		maxSmem int
 	}{
 		{"sm_121a", "", 6, 128, 3, 99 << 10},
-		{"sm_103a", "", 20, 128, 3, 227 << 10},
+		{"sm_103a", "GB300", 20, 128, 3, 227 << 10},
 		{"sm_100a", "", 18, 128, 3, 227 << 10},
 		{"sm_90a", "H200", 16, 128, 3, 227 << 10},
 		{"sm_120a", "RTX PRO 6000", 23, 128, 3, 99 << 10},

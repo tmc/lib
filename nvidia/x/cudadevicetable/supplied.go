@@ -179,8 +179,21 @@ var profileAttrs = []string{
 // cluster sizes and NVLink bandwidth. Each takes the value every listed
 // product of the same target has, marked [Unverified] with a note saying
 // so, and is [Unknown] when the target is not listed or its products
-// differ.
+// differ. The values [Profile] holds that no record measures, such as the
+// L2 size, are Unknown.
+//
+// As in [LookupProfile], a [Reported] value of the listed product is
+// returned as Unknown.
 func (f Facts) Profile() (Profile, error) {
+	p, err := f.profile()
+	if err != nil {
+		return Profile{}, err
+	}
+	return withoutReported(p), nil
+}
+
+// profile is [Facts.Profile] with any [Reported] value kept.
+func (f Facts) profile() (Profile, error) {
 	if err := f.Validate(); err != nil {
 		return Profile{}, err
 	}
@@ -199,6 +212,7 @@ func (f Facts) Profile() (Profile, error) {
 	}
 
 	p := Profile{Target: target, Product: f.product()}
+	p.unrecord("not measured: the record holds no value for it")
 	for _, name := range profileAttrs {
 		if _, ok := f.Attributes[name]; !ok {
 			return Profile{}, fmt.Errorf("cudadevicetable: record of %s has no %s, so it cannot describe a product the table does not list", f.Device.Name, name)
@@ -304,7 +318,8 @@ func suppliedArchitecture(key string, builtin Architecture, ok bool) (Facts, boo
 // table order, each with its probe and its supplied record applied, then
 // the products only a supplied record describes, by name. refused holds,
 // by product name in lower case, why a supplied record gave no profile.
-func profiles() (ps []Profile, refused map[string]error, err error) {
+// Unless reported is true, each [Reported] value is made [Unknown].
+func profiles(reported bool) (ps []Profile, refused map[string]error, err error) {
 	recs, err := Supplied()
 	ps = make([]Profile, len(datasheet))
 	for i, p := range datasheet {
@@ -312,7 +327,7 @@ func profiles() (ps []Profile, refused map[string]error, err error) {
 	}
 	var extra []Profile
 	for _, f := range recs {
-		p, perr := f.Profile()
+		p, perr := f.profile()
 		if perr != nil {
 			if refused == nil {
 				refused = map[string]error{}
@@ -331,7 +346,13 @@ func profiles() (ps []Profile, refused map[string]error, err error) {
 		}
 	}
 	sort.Slice(extra, func(i, j int) bool { return extra[i].Product < extra[j].Product })
-	return append(ps, extra...), refused, err
+	ps = append(ps, extra...)
+	if !reported {
+		for i := range ps {
+			ps[i] = withoutReported(ps[i])
+		}
+	}
+	return ps, refused, err
 }
 
 // A Difference is one value on which a record and the built-in table

@@ -55,7 +55,10 @@ func TestHardwareRooflineParamsNoFP8Peak(t *testing.T) {
 		{HardwareRooflineParams{Arch: "sm_80"}, "differ in bandwidth"},
 		{HardwareRooflineParams{Arch: "sm_90a"}, "differ in bandwidth"},
 		{HardwareRooflineParams{Arch: "sm_90a", Device: "NVIDIA H100 SXM"}, "no FP8 peak"},
-		{HardwareRooflineParams{Arch: "sm_103a"}, "no FP8 peak"},
+		{HardwareRooflineParams{Arch: "sm_103a"}, "differ in bandwidth"},
+		{HardwareRooflineParams{Arch: "sm_103a", Device: "NVIDIA GB300"}, "no FP8 peak"},
+		// The GB300 Max-Q's 7545 GB/s is reported, not listed.
+		{HardwareRooflineParams{Arch: "sm_103a", Device: "NVIDIA GB300 Max-Q", TFLOPS: 100}, "no memory bandwidth"},
 		{HardwareRooflineParams{Arch: "sm_121a"}, "no FP8 peak"},
 		{HardwareRooflineParams{Arch: "sm_121a", TFLOPS: 100, EPDegree: 2}, "no NVLink"},
 	} {
@@ -99,9 +102,16 @@ func TestSearchAndTraceNeedATarget(t *testing.T) {
 	if err != nil || c.PeakHBMGBs != 2740.48 {
 		t.Errorf("SearchCostModelConfigFor(H200) = %+v, %v; want 2740.48 GB/s", c, err)
 	}
-	c, err = SearchCostModelConfigFor("", "sm_103a")
+	c, err = SearchCostModelConfigFor("NVIDIA GB300", "sm_103a")
 	if err != nil || c.PeakHBMGBs != 8000 {
-		t.Errorf("SearchCostModelConfigFor(sm_103a) = %+v, %v; want the B300 and GB300 8000 GB/s", c, err)
+		t.Errorf("SearchCostModelConfigFor(GB300) = %+v, %v; want the GB300's 8000 GB/s", c, err)
+	}
+	// sm_103a's GB300 and GB300 Max-Q differ, and the Max-Q's reported
+	// rate is not priced with.
+	for _, device := range []string{"", "NVIDIA GB300 Max-Q"} {
+		if c, err := SearchCostModelConfigFor(device, "sm_103a"); err == nil {
+			t.Errorf("SearchCostModelConfigFor(%q, sm_103a) = %+v, want an error", device, c)
+		}
 	}
 
 	topo, err := PresetTopology("small")

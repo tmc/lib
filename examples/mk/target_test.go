@@ -49,7 +49,7 @@ func TestScoreCandidatePeakPrecision(t *testing.T) {
 	}
 	// The table holds no BF16 tensor peak for sm_103a's products, so a
 	// BF16 candidate there has nothing to be priced against.
-	if _, err := scoreCandidateAnalytically(bf16, "", "sm_103a"); err == nil || !strings.Contains(err.Error(), "no BF16 tensor peak") {
+	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA GB300", "sm_103a"); err == nil || !strings.Contains(err.Error(), "no BF16 tensor peak") {
 		t.Errorf("score BF16 on sm_103a: err = %v, want no BF16 tensor peak", err)
 	}
 	if _, err := scoreCandidateAnalytically(bf16, "", ""); err == nil {

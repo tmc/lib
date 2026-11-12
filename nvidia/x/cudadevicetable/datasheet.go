@@ -5,6 +5,9 @@ package cudadevicetable
 // attached, and it is kept honest the same way the probed table is: every
 // entry is [Unverified] and cites its source, and [LookupProfile] replaces
 // an entry with the probed value wherever a probe of that product exists.
+// The exception is a value someone outside this repository measured or
+// read from a driver and reported: it is [Reported], its note cites the
+// report, and the lookups leave it out (see [LookupProfileReported]).
 //
 // Sources, abbreviated in the notes:
 //
@@ -34,6 +37,13 @@ func sheet(v int64, note string) Value { return Value{Value: v, Source: Unverifi
 
 // unknown is a value no source above states.
 func unknown(note string) Value { return Value{Source: Unknown, Note: note} }
+
+// gb300MaxQ is the one source of the GB300 Max-Q's own values.
+const gb300MaxQ = "reported by an outside user, 2026-11-12; rows not held in this repository"
+
+func reported(v int64, note string) Value {
+	return Value{Value: v, Source: Reported, Note: note + "; " + gb300MaxQ}
+}
 
 // Per-compute-capability limits. Compute capabilities 9.0, 10.0 and 10.3
 // share them; [cc] lists 228 KB per SM and 227 KB per block for all three.
@@ -170,6 +180,21 @@ var datasheet = []Profile{
 		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s)")
 		p.NVLinkGen = sheet(5, "[ultra] NVLink 5")
 	}),
+	product("sm_103a", "GB300 Max-Q", hopperBlackwellDC, func(p *Profile) {
+		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
+		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
+		p.SMs = reported(152, `read from the driver of a device that reports its name as "NVIDIA GB300 Max-Q", compute capability 10.3, with driver 580.178.04 and CUDA 13.0`)
+		p.L2Bytes = reported(135266304, "a lower bound: read from the driver and printed as 129 MB, the size shifted right by 20, so 129 MiB <= size < 130 MiB; this is 129 MiB")
+		p.MemoryBytes = reported(298013687808, "read from the driver: 284208 MiB")
+		p.MemoryGBps = reported(7545, "a measured streaming memory read rate, 7.545e12 bytes/s; not a datasheet peak")
+		p.NVLinkGBps = unknown("no source states the GB300 Max-Q's NVLink bandwidth")
+		p.NVLinkGen = unknown("no source states the GB300 Max-Q's NVLink generation")
+		p.ColdCodeL2Ns = reported(580, "measured: a 16 KiB straight-line kernel whose code is in L2 but not in the SM takes 580 ns more per launch; from 1 to 64 KiB of code the cost is mostly fixed, 0.3-1.5 us, not per KiB, and it is not an instruction-cache limit")
+		p.ColdCodeMemoryNs = reported(770, "measured: a 16 KiB straight-line kernel whose code must come from device memory takes 770 ns more per launch; from 1 to 64 KiB of code the cost is mostly fixed, 0.3-1.5 us, not per KiB, and it is not an instruction-cache limit")
+		p.HostToDeviceGBps = reported(210, "measured: a host-to-device copy from the GPU's own NUMA node")
+		p.HostToDeviceRemoteGBps = reported(125, "measured: a host-to-device copy from the other NUMA node")
+		p.PeerGBps = reported(779, "measured: a GPU-to-GPU copy within one container")
+	}),
 	product("sm_107a", "Rubin", rubin, func(p *Profile) {
 		p.SMs = unknown("[cudah] names the class Rubin; no source states an SM count for a Rubin product")
 		p.MemoryGBps = unknown("no source states a Rubin product's memory bandwidth")
@@ -273,6 +298,7 @@ var deviceNames = map[string]string{
 func product(target, name string, base Profile, set func(*Profile)) Profile {
 	p := base
 	p.Target, p.Product = target, name
+	p.unrecord("not recorded for " + name)
 	set(&p)
 	return p
 }

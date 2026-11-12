@@ -11,7 +11,6 @@ func TestTargetMemoryGBps(t *testing.T) {
 	}{
 		{"sm_100a", 8000},
 		{"sm_100f", 8000},
-		{"sm_103a", 8000},
 		{"sm_120a", 1792},
 		{"sm_121a", 273},
 	}
@@ -25,9 +24,10 @@ func TestTargetMemoryGBps(t *testing.T) {
 			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
 		}
 	}
-	// Rubin has no listed bandwidth to divide by, and
-	// sm_90a's H100 and H200 differ, so it names no product's.
-	for _, target := range []string{"sm_107a", "sm_90a"} {
+	// Rubin has no listed bandwidth to divide by, sm_90a's H100 and H200
+	// differ, so it names no product's, and so do sm_103a's GB300 and
+	// GB300 Max-Q, whose rate is only reported.
+	for _, target := range []string{"sm_107a", "sm_90a", "sm_103a"} {
 		spec, err := LookupArchTarget(target)
 		if err != nil {
 			t.Fatal(err)
@@ -55,6 +55,9 @@ func TestTargetMemoryGBpsProduct(t *testing.T) {
 		{9, 0, "H100", 0}, // SXM, PCIe and NVL differ
 		{9, 0, "", 0},     // H100 and H200 differ
 		{10, 0, "", 8000},
+		{10, 3, "GB300", 8000},
+		{10, 3, "NVIDIA GB300 Max-Q", 0}, // its 7545 GB/s is reported, not listed
+		{10, 3, "", 0},                   // GB300 and GB300 Max-Q differ
 		{7, 0, "", 0},
 	}
 	for _, tt := range tests {

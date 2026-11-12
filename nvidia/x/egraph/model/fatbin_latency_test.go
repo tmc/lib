@@ -36,7 +36,7 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 		{target: "sm_90a", unknown: "differ in bandwidth"},
 		{target: "sm_121a", gbps: 273, tflops: 88.46},
 		{target: "sm_100a", unknown: "no measured ceiling"},
-		{target: "sm_103a", unknown: "no measured ceiling"},
+		{target: "sm_103a", unknown: "differ in bandwidth"}, // GB300 and GB300 Max-Q
 		{target: "sm_107a", unknown: "none listed for sm_107a Rubin"},
 		{target: "sm_120a", unknown: "no measured ceiling"},
 	}

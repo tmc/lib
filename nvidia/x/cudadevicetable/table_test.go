@@ -135,7 +135,7 @@ func TestValidateRejects(t *testing.T) {
 			name: "no source at all",
 			json: `{"schema":1,"architectures":{"sm_121":{"architecture":"sm_121",
 				"attributes":{"x":{"value":1}}}}}`,
-			want: "want probed, derived or unverified",
+			want: "want probed, derived, unverified or reported",
 		},
 		{
 			name: "probed values with no probe record",

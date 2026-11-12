@@ -34,6 +34,15 @@ const (
 	// values: a target's, where its products differ, and that of a product
 	// only a supplied record describes (see [Facts.Profile]).
 	Unknown Source = "unknown"
+
+	// Reported means someone outside this repository measured the value,
+	// or read it from a driver, and reported it, and no row of it is held
+	// here: nothing in this module can reproduce it or check how it was
+	// taken. Note must say who reported it and when. [Value.Known] is
+	// false for it, and the profile lookups replace it with an [Unknown]
+	// value, so no planner prices with it by default;
+	// [LookupProfileReported] is the explicit opt-in that returns it.
+	Reported Source = "reported"
 )
 
 // Value is one device fact together with how it was obtained.
@@ -54,13 +63,16 @@ type Value struct {
 	Instrument string `json:"instrument,omitempty"`
 
 	// Note explains a derivation or records why a value could not be
-	// probed. Required when Source is [Derived] or [Unverified].
+	// probed. Required when Source is [Derived], [Unverified] or
+	// [Reported].
 	Note string `json:"note,omitempty"`
 }
 
-// Known reports whether v holds a value, that is, whether its source is
-// anything but [Unknown].
-func (v Value) Known() bool { return v.Source != Unknown }
+// Known reports whether v holds a value this package stands behind: one
+// whose source is neither [Unknown] nor [Reported]. A reported value holds
+// a number, but one nothing here can reproduce; a caller that will act on
+// it must ask for it with [LookupProfileReported] and check Source itself.
+func (v Value) Known() bool { return v.Source != Unknown && v.Source != Reported }
 
 // Probe identifies the device a record was read from. Without it a probed
 // value is unreproducible, which makes it indistinguishable from a datasheet
@@ -221,7 +233,7 @@ func (t Table) Validate() error {
 				if !knownInstrument(v.Instrument) {
 					return fmt.Errorf("%s: %q names instrument %q, want a %s prefix", key, name, v.Instrument, strings.Join(instrumentPrefixes, " or "))
 				}
-			case Derived, Unverified:
+			case Derived, Unverified, Reported:
 				if v.Instrument != "" {
 					return fmt.Errorf("%s: %q is %s but names instrument %q", key, name, v.Source, v.Instrument)
 				}
@@ -229,7 +241,7 @@ func (t Table) Validate() error {
 					return fmt.Errorf("%s: %q is %s with no note explaining why", key, name, v.Source)
 				}
 			default:
-				return fmt.Errorf("%s: %q has source %q, want probed, derived or unverified", key, name, v.Source)
+				return fmt.Errorf("%s: %q has source %q, want probed, derived, unverified or reported", key, name, v.Source)
 			}
 		}
 		switch {
