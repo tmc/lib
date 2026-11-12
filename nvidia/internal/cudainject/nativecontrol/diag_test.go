@@ -2,7 +2,6 @@ package nativecontrol_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -12,7 +11,8 @@ import (
 	"slices"
 	"sort"
 	"testing"
-	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // diagRecord is one timing diagnostics record: type io holds spans of the
@@ -432,8 +432,7 @@ func TestDiagTimingOverflow(t *testing.T) {
 // socket sends, and must account for the bytes the receiver read.
 func TestDiagTimingOverSocket(t *testing.T) {
 	l := socketListener(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, controlBinary(t, "-DADMIT_WAIT_NANOS=2000000000L"), "diag", "2", "500", "4")
 	cmd.Env = append(os.Environ(), "CUDAPROF_STREAM="+l.Addr().String(), "CUDAPROF_TRANSPORT="+t.TempDir(), "CUDAPROF_SESSION="+sessionHex)
 	cmd.Env = append(cmd.Env, diagEnv...)
@@ -446,13 +445,13 @@ func TestDiagTimingOverSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	conn.SetReadDeadline(ioDeadline(ctx))
 	raw, err := io.ReadAll(conn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Wait(); err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	var records []diagRecord
 	for _, f := range frames(t, raw) {

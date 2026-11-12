@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // launchSlots is the producer's launch-slot accounting, in the finalized
@@ -150,8 +151,10 @@ func TestWindowsStreamDuringTheRun(t *testing.T) {
 	}
 
 	var live *windowRecord
-	deadline := time.Now().Add(5 * time.Second)
-	for live == nil && time.Now().Before(deadline) {
+	// The wait ends with the test deadline: how soon a 20 ms window reaches
+	// the journal depends on how often a loaded host runs the producer.
+	ctx := testdeadline.Context(t)
+	for live == nil && ctx.Err() == nil {
 		for _, w := range partialWindows(t, transport) {
 			if w.ActivityOffered >= a {
 				live = &w

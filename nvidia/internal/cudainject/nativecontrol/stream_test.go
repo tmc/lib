@@ -14,10 +14,13 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/internal/cudainject/wire"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // socketListener keeps the pathname short enough for sockaddr_un even when
-// testing.T's nested directory names would exceed its limit.
+// testing.T's nested directory names would exceed its limit. Its accepts
+// give up at the test deadline, not after a fixed time: how long a target
+// takes to start and connect depends on what else the host is running.
 func socketListener(t *testing.T) *net.UnixListener {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sock-")
@@ -30,8 +33,16 @@ func socketListener(t *testing.T) *net.UnixListener {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	l.SetDeadline(time.Now().Add(5 * time.Second))
+	l.SetDeadline(ioDeadline(testdeadline.Context(t)))
 	return l
+}
+
+// ioDeadline returns ctx's deadline for a net.Conn or listener. The zero
+// time, which a context without a deadline gives, means no deadline there
+// too.
+func ioDeadline(ctx context.Context) time.Time {
+	deadline, _ := ctx.Deadline()
+	return deadline
 }
 
 // A live window must cross the socket while the target waits on stdin. The
@@ -39,8 +50,7 @@ func socketListener(t *testing.T) *net.UnixListener {
 func TestSocketStreamLive(t *testing.T) {
 	l := socketListener(t)
 	transport := t.TempDir()
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, controlBinary(t), "windows", "30", "20", "80")
 	cmd.Env = append(os.Environ(), "CUDAPROF_STREAM="+l.Addr().String(), "CUDAPROF_TRANSPORT="+transport,
 		"CUDAPROF_SESSION="+sessionHex, "CUDAPROF_WINDOW_MS=20")
@@ -59,7 +69,7 @@ func TestSocketStreamLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.SetReadDeadline(ioDeadline(ctx))
 	var journal bytes.Buffer
 	d := wire.NewDecoder(io.TeeReader(c, &journal), wire.Limits{MaxRecords: 1 << 20})
 	var windows []windowRecord
@@ -94,7 +104,7 @@ func TestSocketStreamLive(t *testing.T) {
 		}
 	}
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("harness: %v: %s", err, &stderr)
+		t.Fatalf("harness: %v: %s", testdeadline.Err(ctx, err), &stderr)
 	}
 	if !released || len(windows) < 2 || !windows[len(windows)-1].Final ||
 		fin.State != "collected" || fin.ByKind["activity"].Offered != 50 ||
@@ -119,8 +129,7 @@ func TestSocketStreamFailure(t *testing.T) {
 	for _, mode := range []string{"closed", "stalled"} {
 		t.Run(mode, func(t *testing.T) {
 			l := socketListener(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
+			ctx := testdeadline.Context(t)
 			cmd := exec.CommandContext(ctx, controlBinary(t), "sustained", "1", "30", "512")
 			cmd.Env = append(os.Environ(), "CUDAPROF_STREAM="+l.Addr().String(),
 				"CUDAPROF_SESSION="+sessionHex, "CUDAPROF_STREAM_TIMEOUT_MS=50")
@@ -140,11 +149,10 @@ func TestSocketStreamFailure(t *testing.T) {
 			} else {
 				c.SetReadBuffer(1024)
 			}
+			// A target the stream failure holds never exits by itself: the
+			// test deadline ends it, and Err says so.
 			if err := cmd.Wait(); err != nil {
-				t.Fatalf("target did not exit normally: %v: %s", err, &stderr)
-			}
-			if ctx.Err() != nil {
-				t.Fatal("stream failure held target exit")
+				t.Fatalf("stream failure held target exit, or it did not exit normally: %v: %s", testdeadline.Err(ctx, err), &stderr)
 			}
 		})
 	}
@@ -153,8 +161,7 @@ func TestSocketStreamFailure(t *testing.T) {
 func TestSocketStreamInterruptedDeadline(t *testing.T) {
 	bin := controlBinary(t, "-DCUDAPROF_TEST_INTERRUPT_POLL=1", "-Dpoll=cudaprof_test_poll")
 	l := socketListener(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	cmd := exec.CommandContext(ctx, bin, "sustained", "1", "30", "512")
 	cmd.Env = append(os.Environ(), "CUDAPROF_STREAM="+l.Addr().String(),
 		"CUDAPROF_SESSION="+sessionHex, "CUDAPROF_STREAM_TIMEOUT_MS=50")
@@ -169,6 +176,6 @@ func TestSocketStreamInterruptedDeadline(t *testing.T) {
 	defer c.Close()
 	c.SetReadBuffer(1024)
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("interrupted socket wait held target exit: %v", err)
+		t.Fatalf("interrupted socket wait held target exit: %v", testdeadline.Err(ctx, err))
 	}
 }
