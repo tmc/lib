@@ -62,36 +62,92 @@ func oddFloat64(u uint64) float64 {
 	return math.Ldexp(float64(m), int(s))
 }
 
+// A floating-point element is held as a float64: every value of f16, bf16
+// and f32 is one. A NaN of those types is held as the float64 NaN of the
+// same sign whose leading fraction bits are the NaN's own, so that
+// floatBits gives back the encoding floatOf was given, signaling bit and
+// payload included. An operation that only moves elements, such as a
+// load, a store, a select or a bitcast, therefore keeps the encoding of a
+// NaN, as a device does. A Go conversion between float32 and float64
+// does not: it quiets a signaling NaN.
+
+// fracBits returns the number of fraction bits of the floating-point
+// element type k.
+func fracBits(k tileir.TypeKind) uint {
+	switch k {
+	case tileir.KindFloat16:
+		return 10
+	case tileir.KindBFloat16:
+		return 7
+	case tileir.KindFloat32:
+		return 23
+	}
+	return 52
+}
+
+// floatOf returns the element of the floating-point type k with the
+// encoding b.
+func floatOf(k tileir.TypeKind, b uint64) float64 {
+	if k == tileir.KindFloat64 {
+		return math.Float64frombits(b)
+	}
+	width, frac := elemBits(k), fracBits(k)
+	exp := uint64(1)<<(width-1-frac) - 1
+	if m := b & (1<<frac - 1); b>>frac&exp == exp && m != 0 {
+		return math.Float64frombits(b>>(width-1)<<63 | 0x7ff<<52 | m<<(52-frac))
+	}
+	switch k {
+	case tileir.KindFloat16:
+		return float64(cuda.F16frombits(uint16(b)))
+	case tileir.KindBFloat16:
+		return float64(cuda.BF16frombits(uint16(b)))
+	}
+	return float64(math.Float32frombits(uint32(b)))
+}
+
+// floatBits returns the encoding of f as an element of the
+// floating-point type k, rounding to nearest even. The encoding of a NaN
+// has the sign and the leading fraction bits of f; if those bits are all
+// zero, which would encode an infinity, it is the quiet NaN.
+func floatBits(k tileir.TypeKind, f float64) uint64 {
+	if k == tileir.KindFloat64 {
+		return math.Float64bits(f)
+	}
+	if f != f {
+		width, frac := elemBits(k), fracBits(k)
+		u := math.Float64bits(f)
+		m := u << 12 >> (64 - frac)
+		if m == 0 {
+			m = 1 << (frac - 1)
+		}
+		return u>>63<<(width-1) | (1<<(width-1-frac)-1)<<frac | m
+	}
+	switch k {
+	case tileir.KindFloat16:
+		return uint64(cuda.F16bits(oddFloat32(f)))
+	case tileir.KindBFloat16:
+		return uint64(cuda.BF16bits(oddFloat32(f)))
+	}
+	return uint64(math.Float32bits(float32(f)))
+}
+
 // bits returns the encoding of element i of v.
 func (v *tileValue) bits(i int) uint64 {
-	switch k := v.kind(); k {
-	case tileir.KindFloat16:
-		return uint64(cuda.F16bits(oddFloat32(v.f[i])))
-	case tileir.KindBFloat16:
-		return uint64(cuda.BF16bits(oddFloat32(v.f[i])))
-	case tileir.KindFloat32:
-		return uint64(math.Float32bits(float32(v.f[i])))
-	case tileir.KindFloat64:
-		return math.Float64bits(v.f[i])
-	default:
-		return unsigned(v.i[i], intBits(k))
+	k := v.kind()
+	if isFloat(k) {
+		return floatBits(k, v.f[i])
 	}
+	return unsigned(v.i[i], intBits(k))
 }
 
 // setBits sets element i of v to the value with encoding b.
 func (v *tileValue) setBits(i int, b uint64) {
-	switch k := v.kind(); k {
-	case tileir.KindFloat16:
-		v.f[i] = float64(cuda.F16frombits(uint16(b)))
-	case tileir.KindBFloat16:
-		v.f[i] = float64(cuda.BF16frombits(uint16(b)))
-	case tileir.KindFloat32:
-		v.f[i] = float64(math.Float32frombits(uint32(b)))
-	case tileir.KindFloat64:
-		v.f[i] = math.Float64frombits(b)
-	default:
-		v.i[i] = wrap(int64(b), intBits(k))
+	k := v.kind()
+	if isFloat(k) {
+		v.f[i] = floatOf(k, b)
+		return
 	}
+	v.i[i] = wrap(int64(b), intBits(k))
 }
 
 // A buffer is the memory behind one parameter: a slice.
@@ -146,16 +202,21 @@ func (b *buffer) len() int {
 	return b.v.Len()
 }
 
+var float32Type = reflect.TypeFor[float32]()
+
 // load sets element i of v to element off of the buffer.
 func (b *buffer) load(v *tileValue, i, off int) {
 	if b.f32 != nil {
-		v.f[i] = float64(b.f32[off])
+		v.setBits(i, uint64(math.Float32bits(b.f32[off])))
 		return
 	}
 	switch e := b.v.Index(off); e.Kind() {
 	case reflect.Bool:
 		v.i[i] = b2i(e.Bool())
-	case reflect.Float32, reflect.Float64:
+	case reflect.Float32:
+		// Not e.Float, which converts to float64.
+		v.setBits(i, uint64(math.Float32bits(e.Convert(float32Type).Interface().(float32))))
+	case reflect.Float64:
 		v.f[i] = e.Float()
 	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		v.i[i] = e.Int()
@@ -167,13 +228,16 @@ func (b *buffer) load(v *tileValue, i, off int) {
 // store sets element off of the buffer to element i of v.
 func (b *buffer) store(v *tileValue, i, off int) {
 	if b.f32 != nil {
-		b.f32[off] = float32(v.f[i])
+		b.f32[off] = math.Float32frombits(uint32(v.bits(i)))
 		return
 	}
 	switch e := b.v.Index(off); e.Kind() {
 	case reflect.Bool:
 		e.SetBool(v.i[i]&1 != 0)
-	case reflect.Float32, reflect.Float64:
+	case reflect.Float32:
+		// Not e.SetFloat, which converts from float64.
+		e.Set(reflect.ValueOf(math.Float32frombits(uint32(v.bits(i)))).Convert(e.Type()))
+	case reflect.Float64:
 		e.SetFloat(v.f[i])
 	case reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		e.SetInt(v.i[i])
