@@ -2967,9 +2967,11 @@ var colonFlagsListings = []struct{ path, sha256 string }{
 	{"nvidia/x/cudalowering/testdata/lowering.sm90.rr24.sass", "ee00d046f978229958833f41a1ce439bdcc95cb179c6465968a1bc9f328a74f0"},
 	{"nvidia/x/cudalowering/testdata/lowering.sm90.sass", "71412094125fcd388815ddc3f914a6b20f202a09a0c8e9190ade53f9463b6362"},
 	{"nvidia/x/cudalowering/testdata/other.sm90.sass", "f3e4e188c9d4fffd6fb3c06bf905a23dda54eda68c13c518480f2ca903a86985"},
-	{"nvidia/x/cudamega/testdata/golden/cross-2cta.sm_121a.sass", "c774c6db418b0040c6fead154d8fb522297a4c3d2c246c383c4c5999b1fe38fb"},
-	{"nvidia/x/cudamega/testdata/golden/cta-1cta.sm_121a.sass", "a2762e013d71e0add84ab9dc7fa654279338848fa1d998b4e8f06108325d9276"},
-	{"nvidia/x/cudamega/testdata/golden/device-2cta.sm_121a.sass", "de6c21b584c55af34cf9ff7386c31c191ce4da1b7baa8d1c1a53f16819586f0d"},
+	// Re-recorded when the cudamega golden SASS was rebuilt from the
+	// current .cu; the old listings still give the old digests.
+	{"nvidia/x/cudamega/testdata/golden/cross-2cta.sm_121a.sass", "c0f42fdab18f28d2aa98f945436bfb73ee449025f34085e82f38fe2eee305e56"},
+	{"nvidia/x/cudamega/testdata/golden/cta-1cta.sm_121a.sass", "6040016319b101fd2d7c50e98c349c5a7d3ea4fec9dde01f2f64d9f56adc8a17"},
+	{"nvidia/x/cudamega/testdata/golden/device-2cta.sm_121a.sass", "90664d0fb32fb181c33c0e518d6d8e679552fb07496e6f5476f9a122ca5b1450"},
 	{"nvidia/x/cudasass/testdata/roundtrip/sm121a-roundtrip.sass", "d8c5f6a76fb84f792e54267fd495516c40d46c601a5fe2369075f49524e81fbc"},
 	{"nvidia/x/cudasass/testdata/sm121a-encoding.sass", "a0bed2c6787f26a9c3b7aece5f6844d9634da151bcf35b194e44f5e5532ad579"},
 	{"nvidia/x/cudasass/testdata/sm121a-loop-13.3.sass", "16a15d92c85fa2a921360caf3ee89f106c1d76e1f9676ca5f901b8b2980c15b4"},
