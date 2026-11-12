@@ -1,6 +1,7 @@
 package nvl72
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -413,7 +414,10 @@ func TestFusedMoERouterHostEmu(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := runRouterEmu(t, FusedMoERouter{Name: "router_" + tc.name, Config: tc.cfg, Tokens: T, Warps: 4}, logits, bias)
+			got, status, _ := runRouterEmu(t, FusedMoERouter{Name: "router_" + tc.name, Config: tc.cfg, Tokens: T, Warps: 4}, logits, bias)
+			if status != RouterStatusOK {
+				t.Fatalf("status %d, want %d", status, RouterStatusOK)
+			}
 			for tok := range T {
 				for k, e := range want.SelectedExperts[tok] {
 					if got.SelectedExperts[tok][k] != e {
@@ -437,7 +441,9 @@ func TestFusedMoERouterHostEmu(t *testing.T) {
 	}
 }
 
-func runRouterEmu(t *testing.T, k FusedMoERouter, logits [][]float32, bias []float32) RoutingPlan {
+// runRouterEmu runs k under cudahostemu and returns its outputs as a plan,
+// the status word, and the whole gather buffer, which starts poisoned.
+func runRouterEmu(t *testing.T, k FusedMoERouter, logits [][]float32, bias []float32) (RoutingPlan, int32, []int32) {
 	t.Helper()
 	src, err := k.Source()
 	if err != nil {
@@ -450,11 +456,16 @@ func runRouterEmu(t *testing.T, k FusedMoERouter, logits [][]float32, bias []flo
 		flat = append(flat, row...)
 	}
 	rows := k.GatherRows()
-	sel := cudahostemu.Poison(4 * T * K)
+	// Every output but gather starts as 0x7f7f7f7f, which is neither -1
+	// nor a status word, so a refused launch must write them; gather
+	// starts as -1.
+	fill := func(n int) []byte { return bytes.Repeat([]byte{0x7f}, n) }
+	sel := fill(4 * T * K)
 	w := cudahostemu.Poison(4 * T * K)
-	counts := cudahostemu.Poison(4 * E)
+	counts := fill(4 * E)
 	gather := cudahostemu.Poison(4 * rows)
-	offsets := cudahostemu.Poison(4 * (E + 1))
+	offsets := fill(4 * (E + 1))
+	status := fill(4)
 	grid, block := k.Grid()
 	err = cudahostemu.RunMultiRank(context.Background(), src, 1, cudahostemu.Launch{
 		Kernel: k.Name,
@@ -469,6 +480,7 @@ func runRouterEmu(t *testing.T, k FusedMoERouter, logits [][]float32, bias []flo
 		cudahostemu.BufferArg("gather", "int32_t", gather),
 		cudahostemu.BufferArg("row_offsets", "int32_t", offsets),
 		cudahostemu.BufferArg("work", "float", cudahostemu.Poison(4*T*E)),
+		cudahostemu.BufferArg("status", "int32_t", status),
 	)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip(err)
@@ -493,7 +505,7 @@ func runRouterEmu(t *testing.T, k FusedMoERouter, logits [][]float32, bias []flo
 		p.ExpertRowOffsets = append(p.ExpertRowOffsets, int(x))
 	}
 	p.Gather4Indices = quads(bytesI32(gather)[:p.ExpertRowOffsets[E]])
-	return p
+	return p, bytesI32(status)[0], bytesI32(gather)
 }
 
 func ExampleComputeRoutingPlan() {
@@ -547,21 +559,23 @@ func TestFusedMoERouterNative(t *testing.T) {
 int main() {
     const int T = %d, E = %d, K = %d, ROWS = %d;
     float *logits, *bias, *w, *work;
-    int32_t *sel, *counts, *gather, *offsets;
+    int32_t *sel, *counts, *gather, *offsets, *status;
     cudaMalloc(&logits, sizeof h_logits); cudaMalloc(&bias, sizeof h_bias);
     cudaMalloc(&w, 4 * T * K); cudaMalloc(&work, 4 * T * E);
     cudaMalloc(&sel, 4 * T * K); cudaMalloc(&counts, 4 * E);
-    cudaMalloc(&gather, 4 * ROWS); cudaMalloc(&offsets, 4 * (E + 1));
+    cudaMalloc(&gather, 4 * ROWS); cudaMalloc(&offsets, 4 * (E + 1)); cudaMalloc(&status, 4);
     cudaMemcpy(logits, h_logits, sizeof h_logits, cudaMemcpyHostToDevice);
     cudaMemcpy(bias, h_bias, sizeof h_bias, cudaMemcpyHostToDevice);
     cudaEvent_t a, b; cudaEventCreate(&a); cudaEventCreate(&b);
-    native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, 0);
+    native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, status, 0);
     cudaEventRecord(a);
-    native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, 0);
+    native_router_launch(logits, bias, sel, w, counts, gather, offsets, work, status, 0);
     cudaEventRecord(b);
     if (cudaDeviceSynchronize() != cudaSuccess) { printf("launch failed\n"); return 1; }
     float ms = 0; cudaEventElapsedTime(&ms, a, b);
-    static int32_t hs[T * K], hc[E], ho[E + 1], hg[ROWS]; static float hw[T * K];
+    static int32_t hs[T * K], hc[E], ho[E + 1], hg[ROWS], hst; static float hw[T * K];
+    cudaMemcpy(&hst, status, 4, cudaMemcpyDeviceToHost);
+    if (hst != 0) { printf("status %%d\n", hst); return 1; }
     cudaMemcpy(hs, sel, sizeof hs, cudaMemcpyDeviceToHost);
     cudaMemcpy(hw, w, sizeof hw, cudaMemcpyDeviceToHost);
     cudaMemcpy(hc, counts, sizeof hc, cudaMemcpyDeviceToHost);

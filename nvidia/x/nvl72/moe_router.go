@@ -136,8 +136,8 @@ func ExpertHomeRank(e, numExperts, numRanks int) int {
 
 // ErrNonFiniteRouterInput reports a NaN or infinite logit or bias. The
 // router's ordering is undefined on NaN, so [ComputeRoutingPlan] and
-// [SinkhornBalance] reject non-finite input; the kernel [FusedMoERouter]
-// emits does not check it.
+// [SinkhornBalance] reject non-finite input. The kernel [FusedMoERouter]
+// emits refuses the same input and writes [RouterStatusNonFinite].
 var ErrNonFiniteRouterInput = errors.New("non-finite router input")
 
 // checkFinite reports the first non-finite value of logits and biases.
@@ -575,6 +575,19 @@ func (p RoutingPlan) Gather4Specs(target string, cols, elemBytes int) ([]cudatma
 	return specs, nil
 }
 
+// Status words the kernel [FusedMoERouter] emits writes to status[0].
+const (
+	RouterStatusOK = 0 // the launch routed every token
+
+	// RouterStatusNonFinite reports a NaN or infinite logit or bias,
+	// the input [ComputeRoutingPlan] rejects with
+	// [ErrNonFiniteRouterInput]. The kernel routes no token: every
+	// sel_experts entry is -1, which wide-EP dispatch skips as a masked
+	// route, every sel_weights entry is 0, counts and row_offsets are
+	// all 0, and gather is not written.
+	RouterStatusNonFinite = 1
+)
+
 // FusedMoERouter emits a single-CTA router kernel that scores, group-limits,
 // selects top-K, builds the per-expert histogram in shared memory, and
 // writes the expert-sorted gather rows, with no intermediate kernel.
@@ -642,9 +655,11 @@ func (k FusedMoERouter) Grid() (grid, block [3]int) {
 }
 
 // CUDA returns the kernel definition without [Prelude]. Its parameters are
-// logits [T][E] f32, bias [E] f32, sel_experts [T][K] i32, sel_weights
-// [T][K] f32, counts [E] i32, gather [GatherRows] i32, row_offsets [E+1]
-// i32, and work [T][E] f32 scratch.
+// logits [T][E] f32, bias [E] f32 (read in every scoring mode), sel_experts
+// [T][K] i32, sel_weights [T][K] f32, counts [E] i32, gather [GatherRows]
+// i32, row_offsets [E+1] i32, work [T][E] f32 scratch, and status [1] i32,
+// which the kernel always writes: [RouterStatusOK] or
+// [RouterStatusNonFinite].
 func (k FusedMoERouter) CUDA() (string, error) {
 	k, err := k.norm()
 	if err != nil {
@@ -662,10 +677,12 @@ func (k FusedMoERouter) CUDA() (string, error) {
     int32_t* __restrict__ counts,
     int32_t* __restrict__ gather,
     int32_t* __restrict__ row_offsets,
-    float* __restrict__ work) {
+    float* __restrict__ work,
+    int32_t* __restrict__ status) {
 `)
 	fmt.Fprintf(&b, "    constexpr int T = %d, E = %d, G = %d, TOPG = %d, K = %d, MTILE = %d, WARPS = %d, MODE = %d, ITERS = %d;\n",
 		k.Tokens, c.NumExperts, c.NumGroups, c.TopGroups, c.TopK, c.MTile, k.Warps, c.Scoring, SinkhornIterations)
+	fmt.Fprintf(&b, "    constexpr int32_t STATUS_OK = %d, STATUS_NON_FINITE = %d;\n", RouterStatusOK, RouterStatusNonFinite)
 	b.WriteString(moeRouterBody)
 	return b.String(), nil
 }
@@ -673,9 +690,33 @@ func (k FusedMoERouter) CUDA() (string, error) {
 const moeRouterBody = `    constexpr int EPL = E / 32, PER = E / G;
     __shared__ int32_t s_counts[E];
     __shared__ int32_t s_offsets[E + 1];
+    __shared__ int32_t s_abort;
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+    if (threadIdx.x == 0) s_abort = 0;
     for (int e = threadIdx.x; e < E; e += blockDim.x) s_counts[e] = 0;
     __syncthreads();
+
+    // Phase 0: a NaN or infinite logit or bias refuses the launch. The
+    // order of NaN scores is undefined, and Sinkhorn would spread one NaN
+    // over every token, so no token is routed.
+    for (int i = threadIdx.x; i < T * E; i += blockDim.x)
+        if ((__float_as_uint(logits[i]) & 0x7f800000u) == 0x7f800000u) atomicOr(&s_abort, 1);
+    for (int e = threadIdx.x; e < E; e += blockDim.x)
+        if ((__float_as_uint(bias[e]) & 0x7f800000u) == 0x7f800000u) atomicOr(&s_abort, 1);
+    __syncthreads();
+    if (s_abort) {
+        for (int i = threadIdx.x; i < T * K; i += blockDim.x) {
+            sel_experts[i] = -1;
+            sel_weights[i] = 0.0f;
+        }
+        for (int e = threadIdx.x; e <= E; e += blockDim.x) {
+            if (e < E) counts[e] = 0;
+            row_offsets[e] = 0;
+        }
+        if (threadIdx.x == 0) status[0] = STATUS_NON_FINITE;
+        return;
+    }
+    if (threadIdx.x == 0) status[0] = STATUS_OK;
 
     // Phase 1 (Sinkhorn only): q = exp(u - rowmax), then ITERS rounds of
     // column scaling to T/E and row scaling to 1.
@@ -825,8 +866,8 @@ func (k FusedMoERouter) Launcher() (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf(`inline void %[1]s_launch(const float* logits, const float* bias, int32_t* sel_experts, float* sel_weights,
-    int32_t* counts, int32_t* gather, int32_t* row_offsets, float* work, cudaStream_t stream) {
-    EG_LAUNCH(%[1]s, dim3(1), dim3(%[2]d), 0, stream, logits, bias, sel_experts, sel_weights, counts, gather, row_offsets, work);
+    int32_t* counts, int32_t* gather, int32_t* row_offsets, float* work, int32_t* status, cudaStream_t stream) {
+    EG_LAUNCH(%[1]s, dim3(1), dim3(%[2]d), 0, stream, logits, bias, sel_experts, sel_weights, counts, gather, row_offsets, work, status);
 }
 `, k.Name, 32*k.Warps), nil
 }

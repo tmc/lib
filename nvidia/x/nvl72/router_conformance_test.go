@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 )
 
@@ -85,10 +86,11 @@ var scoringNames = map[string]RouterScoringMode{
 	RouterSinkhornKnopp.String():   RouterSinkhornKnopp,
 }
 
-func runRouterCase(c routerCase) (routerWant, error) {
+// parseRouterCase returns the configuration, logits and biases of c.
+func parseRouterCase(c routerCase) (MoERouterConfig, [][]float32, []float32, error) {
 	mode, ok := scoringNames[c.Scoring]
 	if !ok {
-		return routerWant{}, fmt.Errorf("unknown scoring %q", c.Scoring)
+		return MoERouterConfig{}, nil, nil, fmt.Errorf("unknown scoring %q", c.Scoring)
 	}
 	cfg := MoERouterConfig{NumExperts: c.NumExperts, NumGroups: c.NumGroups, TopGroups: c.TopGroups, TopK: c.TopK, Scoring: mode}
 	logits := make([][]float32, len(c.Logits))
@@ -96,7 +98,7 @@ func runRouterCase(c routerCase) (routerWant, error) {
 		for _, s := range row {
 			v, err := f32parse(s)
 			if err != nil {
-				return routerWant{}, err
+				return MoERouterConfig{}, nil, nil, err
 			}
 			logits[t] = append(logits[t], v)
 		}
@@ -105,9 +107,17 @@ func runRouterCase(c routerCase) (routerWant, error) {
 	for _, s := range c.Biases {
 		v, err := f32parse(s)
 		if err != nil {
-			return routerWant{}, err
+			return MoERouterConfig{}, nil, nil, err
 		}
 		biases = append(biases, v)
+	}
+	return cfg, logits, biases, nil
+}
+
+func runRouterCase(c routerCase) (routerWant, error) {
+	cfg, logits, biases, err := parseRouterCase(c)
+	if err != nil {
+		return routerWant{}, err
 	}
 	p, err := ComputeRoutingPlan(cfg, logits, biases, 1)
 	if errors.Is(err, ErrNonFiniteRouterInput) {
@@ -195,6 +205,8 @@ func routerVectors() routerVectorFile {
 			rc("NaN logit", softmax, 1, 1, 2, [][]string{tokenRow(E, 0, map[int]float32{0: nan})}, routerWant{Error: "non_finite"}),
 			rc("NaN logit after the running best", sigmoid, 1, 1, 1, [][]string{tokenRow(E, 0, map[int]float32{31: nan})}, routerWant{Error: "non_finite"}),
 			rc("+Inf logit", sigmoid, 1, 1, 1, [][]string{tokenRow(E, 0, map[int]float32{4: inf})}, routerWant{Error: "non_finite"}),
+			rc("NaN logit in a later token", softmax, 1, 1, 2,
+				[][]string{tokenRow(E, 0, map[int]float32{1: 1}), tokenRow(E, 0, map[int]float32{7: nan})}, routerWant{Error: "non_finite"}),
 			nanBias,
 		},
 	}
@@ -330,4 +342,82 @@ func jsonString(v any) string {
 		return err.Error()
 	}
 	return string(data)
+}
+
+// TestRouterVectorsKernel runs every router vector through the kernel
+// FusedMoERouter emits, under cudahostemu. A case that wants an expert
+// list must route to exactly those experts with weights within 1e-6 and
+// status RouterStatusOK. A non_finite case must write
+// RouterStatusNonFinite, -1 for every expert, 0 for every weight, counts
+// and row offsets, and leave gather untouched.
+func TestRouterVectorsKernel(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(routerVectorDir, "moe_route.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f routerVectorFile
+	if err := strictDecode(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	var refused atomic.Int32
+	t.Cleanup(func() {
+		if refused.Load() == 0 && !t.Failed() && !t.Skipped() {
+			t.Error("no non_finite case ran")
+		}
+	})
+	for i, c := range f.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			cfg, logits, biases, err := parseRouterCase(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if biases == nil {
+				biases = make([]float32, cfg.NumExperts)
+			}
+			k := FusedMoERouter{Name: fmt.Sprintf("vector_router_%d", i), Config: cfg, Tokens: len(logits)}
+			got, status, gather := runRouterEmu(t, k, logits, biases)
+			if c.Want.Error != "" {
+				if c.Want.Error != "non_finite" {
+					t.Fatalf("unknown error %q", c.Want.Error)
+				}
+				if status != RouterStatusNonFinite {
+					t.Errorf("status %d, want RouterStatusNonFinite", status)
+				}
+				for tok, es := range got.SelectedExperts {
+					for j, e := range es {
+						if w := got.SelectedWeights[tok][j]; e != -1 || math.Float32bits(w) != 0 {
+							t.Errorf("token %d slot %d: expert %d weight %v, want -1 and 0", tok, j, e, w)
+						}
+					}
+				}
+				if slices.ContainsFunc(got.ExpertCounts, func(n int) bool { return n != 0 }) ||
+					slices.ContainsFunc(got.ExpertRowOffsets, func(n int) bool { return n != 0 }) {
+					t.Errorf("counts %v offsets %v, want all 0", got.ExpertCounts, got.ExpertRowOffsets)
+				}
+				if slices.ContainsFunc(gather, func(v int32) bool { return v != -1 }) {
+					t.Error("refused launch wrote gather")
+				}
+				refused.Add(1)
+				return
+			}
+			if status != RouterStatusOK {
+				t.Fatalf("status %d, want RouterStatusOK", status)
+			}
+			if !reflect.DeepEqual(got.SelectedExperts, c.Want.Experts) {
+				t.Fatalf("experts %v, want %v", got.SelectedExperts, c.Want.Experts)
+			}
+			for tok, ws := range c.Want.Weights {
+				for j, s := range ws {
+					w, err := f32parse(s)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if d := math.Abs(float64(got.SelectedWeights[tok][j] - w)); !(d <= 1e-6) {
+						t.Errorf("token %d slot %d: weight %v, want %v", tok, j, got.SelectedWeights[tok][j], w)
+					}
+				}
+			}
+		})
+	}
 }

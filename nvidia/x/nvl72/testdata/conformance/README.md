@@ -39,8 +39,11 @@ hand, weights recorded from the implementation) or `implementation`
   scores, the lower group index.
 - Weights: the selected experts' unbiased scores (sigmoid for
   `sigmoid_bias_free`, softmax otherwise), divided by their sum.
-- Non-finite input: a NaN or infinite logit or bias is `non_finite`. NaN
-  has no place in the ordering, so the router does not choose one.
+- Non-finite input: a NaN or infinite logit or bias, in any token, is
+  `non_finite` for the whole batch. NaN has no place in the ordering, so
+  the router does not choose one. The kernel FusedMoERouter emits cannot
+  return an error: it writes status word RouterStatusNonFinite and routes
+  no token (every expert -1, every weight 0).
 
 ## Regenerating
 
