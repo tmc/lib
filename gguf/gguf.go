@@ -24,6 +24,10 @@ const (
 var (
 	ErrInvalid     = errors.New("invalid GGUF")
 	ErrUnsupported = errors.New("unsupported GGUF encoding")
+
+	// ErrVersion is wrapped by the error Read reports for a file whose
+	// version is not 3, such as a version 2 file. It wraps ErrUnsupported.
+	ErrVersion = fmt.Errorf("%w: version", ErrUnsupported)
 )
 
 // Metadata value types, as stored in [Value.TypeID].
@@ -130,7 +134,7 @@ func Read(r io.ReaderAt, size int64) (*File, error) {
 		return nil, err
 	}
 	if version != 3 {
-		return nil, fmt.Errorf("%w: version %d", ErrUnsupported, version)
+		return nil, fmt.Errorf("%w %d", ErrVersion, version)
 	}
 	tensorCount, err := c.u64()
 	if err != nil {
@@ -266,20 +270,28 @@ func CheckSHA256(r io.ReaderAt, size int64, want string) error {
 	return nil
 }
 
-// blockType is the block layout of one quantization type: a block covers
-// block elements of a row and occupies bytes bytes.
-type blockType struct{ block, bytes uint64 }
+// blockType is the layout of one tensor type: a block covers block elements
+// of a row and occupies bytes bytes. The sizes are ggml's
+// (ggml/src/ggml-common.h); name is its GGML_TYPE_ name.
+type blockType struct {
+	name         string
+	block, bytes uint64
+}
 
 var blockTypes = map[uint32]blockType{
-	0: {1, 4}, 1: {1, 2}, 2: {32, 18}, 3: {32, 20},
-	6: {32, 22}, 7: {32, 24}, 8: {32, 34}, 9: {32, 40},
-	10: {256, 84}, 11: {256, 110}, 12: {256, 144}, 13: {256, 176},
-	14: {256, 210}, 15: {256, 292}, 16: {256, 66}, 17: {256, 74},
-	18: {256, 98}, 19: {256, 110}, 20: {256, 50}, 21: {256, 110},
-	22: {256, 82}, 23: {256, 136}, 24: {1, 1}, 25: {1, 2},
-	26: {1, 4}, 27: {1, 8}, 28: {1, 8}, 29: {256, 56},
-	30: {1, 2}, 39: {32, 17},
+	0: {"F32", 1, 4}, 1: {"F16", 1, 2}, 2: {"Q4_0", 32, 18}, 3: {"Q4_1", 32, 20},
+	6: {"Q5_0", 32, 22}, 7: {"Q5_1", 32, 24}, 8: {"Q8_0", 32, 34}, 9: {"Q8_1", 32, 36},
+	10: {"Q2_K", 256, 84}, 11: {"Q3_K", 256, 110}, 12: {"Q4_K", 256, 144}, 13: {"Q5_K", 256, 176},
+	14: {"Q6_K", 256, 210}, 15: {"Q8_K", 256, 292}, 16: {"IQ2_XXS", 256, 66}, 17: {"IQ2_XS", 256, 74},
+	18: {"IQ3_XXS", 256, 98}, 19: {"IQ1_S", 256, 50}, 20: {"IQ4_NL", 32, 18}, 21: {"IQ3_S", 256, 110},
+	22: {"IQ2_S", 256, 82}, 23: {"IQ4_XS", 256, 136}, 24: {"I8", 1, 1}, 25: {"I16", 1, 2},
+	26: {"I32", 1, 4}, 27: {"I64", 1, 8}, 28: {"F64", 1, 8}, 29: {"IQ1_M", 256, 56},
+	30: {"BF16", 1, 2}, 39: {"MXFP4", 32, 17},
 }
+
+// TypeName returns the ggml name of a tensor type, such as "Q4_K", or ""
+// if this package does not know the type.
+func TypeName(typeID uint32) string { return blockTypes[typeID].name }
 
 // Bytes reports how many bytes t occupies in the tensor data block.
 func (t Tensor) Bytes() (uint64, error) {

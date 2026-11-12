@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -268,3 +269,78 @@ func write32(b *bytes.Buffer, n uint32)     { var p [4]byte; put32(p[:], n); b.W
 func write64(b *bytes.Buffer, n uint64)     { var p [8]byte; put64(p[:], n); b.Write(p[:]) }
 func put32(b []byte, n uint32)              { binary.LittleEndian.PutUint32(b, n) }
 func put64(b []byte, n uint64)              { binary.LittleEndian.PutUint64(b, n) }
+
+// TestBlockSizes checks every type against the block sizes ggml asserts in
+// ggml/src/ggml-common.h (static_assert(sizeof(block_*) == ...)), computed
+// here from those formulas with QK_K = 256 and K_SCALE_SIZE = 12.
+func TestBlockSizes(t *testing.T) {
+	const qk, half = 256, 2
+	tests := []struct {
+		id           uint32
+		name         string
+		block, bytes uint64
+	}{
+		{0, "F32", 1, 4}, {1, "F16", 1, 2}, {30, "BF16", 1, 2}, {28, "F64", 1, 8},
+		{24, "I8", 1, 1}, {25, "I16", 1, 2}, {26, "I32", 1, 4}, {27, "I64", 1, 8},
+		{2, "Q4_0", 32, half + 32/2},
+		{3, "Q4_1", 32, 2*half + 32/2},
+		{6, "Q5_0", 32, half + 4 + 32/2},
+		{7, "Q5_1", 32, 2*half + 4 + 32/2},
+		{8, "Q8_0", 32, half + 32},
+		{9, "Q8_1", 32, 2*half + 32},
+		{10, "Q2_K", qk, 2*half + qk/16 + qk/4},
+		{11, "Q3_K", qk, half + qk/4 + qk/8 + 12},
+		{12, "Q4_K", qk, 2*half + 12 + qk/2},
+		{13, "Q5_K", qk, 2*half + 12 + qk/2 + qk/8},
+		{14, "Q6_K", qk, half + qk/16 + 3*qk/4},
+		{15, "Q8_K", qk, 4 + qk + qk/16*2},
+		{16, "IQ2_XXS", qk, half + qk/8*2},
+		{17, "IQ2_XS", qk, half + qk/8*2 + qk/32},
+		{18, "IQ3_XXS", qk, half + 3*(qk/8)},
+		{19, "IQ1_S", qk, half + qk/8 + qk/16},
+		{20, "IQ4_NL", 32, half + 32/2},
+		{21, "IQ3_S", qk, half + 13*(qk/32) + qk/64},
+		{22, "IQ2_S", qk, half + qk/4 + qk/16},
+		{23, "IQ4_XS", qk, half + 2 + qk/64 + qk/2},
+		{29, "IQ1_M", qk, qk/8 + qk/16 + qk/32},
+		{39, "MXFP4", 32, 1 + 32/2},
+	}
+	if len(tests) != len(blockTypes) {
+		t.Errorf("%d types tested, %d known", len(tests), len(blockTypes))
+	}
+	for _, tt := range tests {
+		got, ok := blockTypes[tt.id]
+		if !ok || got != (blockType{tt.name, tt.block, tt.bytes}) {
+			t.Errorf("type %d = %+v, want %s block %d bytes %d", tt.id, got, tt.name, tt.block, tt.bytes)
+		}
+		if TypeName(tt.id) != tt.name {
+			t.Errorf("TypeName(%d) = %q, want %q", tt.id, TypeName(tt.id), tt.name)
+		}
+	}
+	if TypeName(4242) != "" {
+		t.Error("TypeName of an unknown type is not empty")
+	}
+}
+
+func TestReadVersion(t *testing.T) {
+	for _, v := range []uint32{0, 1, 2, 4} {
+		b := fixture()
+		put32(b[4:], v)
+		_, err := Read(bytes.NewReader(b), int64(len(b)))
+		if !errors.Is(err, ErrVersion) || !errors.Is(err, ErrUnsupported) || errors.Is(err, ErrInvalid) {
+			t.Errorf("version %d: error %v, want ErrVersion wrapping ErrUnsupported", v, err)
+		}
+		if want := fmt.Sprintf("unsupported GGUF encoding: version %d", v); err == nil || err.Error() != want {
+			t.Errorf("version %d: message %v, want %q", v, err, want)
+		}
+	}
+	b := fixture()
+	if _, err := Read(bytes.NewReader(b), int64(len(b))); err != nil {
+		t.Fatalf("version 3: %v", err)
+	}
+	// A malformed file is not a version error.
+	b[0] = 'X'
+	if _, err := Read(bytes.NewReader(b), int64(len(b))); errors.Is(err, ErrVersion) {
+		t.Errorf("bad magic reported as %v", err)
+	}
+}
