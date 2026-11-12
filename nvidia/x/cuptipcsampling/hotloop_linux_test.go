@@ -225,11 +225,12 @@ func TestNativeHotLoopShortPeriod(t *testing.T) {
 //
 // The subscriber tests record what CUPTI 13.4 and 13.5 do on a GB10, so a
 // release that changes it is noticed: a module loaded with that callback
-// enabled must come back with samples, no PC record and
+// enabled, or launched with it enabled before PC sampling is first enabled
+// on the context, must come back with samples, no PC record and
 // [cuptipcsampling.ErrNoUserPCs], and any other arrangement must be
-// attributed. They subscribe to CUPTI directly, because the package refuses
-// a context it has seen so treated; [TestNativeHotLoopRefusesProfiledModule]
-// covers that. Run each in its own process.
+// attributed. They subscribe to CUPTI directly, which the package does not
+// see; [TestNativeHotLoopRefusesProfiledModule] and the tests after it hold
+// the subscription through cupticallback. Run each in its own process.
 func TestNativeHotLoopWithSubscriber(t *testing.T) {
 	testHotLoopSubscriber(t, subscriber{resource: true, unattributed: true})
 }
@@ -274,6 +275,30 @@ func TestNativeHotLoopWithModuleProfiledCallback(t *testing.T) {
 	testHotLoopSubscriber(t, subscriber{callbacks: []uint32{uint32(cupti.CbidResourceModuleProfiled)}, unattributed: true})
 }
 
+// TestNativeHotLoopSubscriberClosedBeforeLaunch is
+// [TestNativeHotLoopWithSubscriber] with the subscription closed once the
+// module has loaded and before its first launch: the load alone is enough,
+// and CUPTI need never deliver the module-profiled callback.
+func TestNativeHotLoopSubscriberClosedBeforeLaunch(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, closeBeforeRun: true, unattributed: true})
+}
+
+// TestNativeHotLoopLaunchUnderSubscriber is
+// [TestNativeHotLoopBeforeSubscriber] with one launch between opening the
+// subscription and the first CUPTI sampling call. The module loaded with no
+// subscription and is unattributed all the same.
+func TestNativeHotLoopLaunchUnderSubscriber(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, openAfterLoad: true, launchAfterOpen: true, unattributed: true})
+}
+
+// TestNativeHotLoopSubscriberBetweenSessions is
+// [TestNativeHotLoopBeforeSubscriber] with a second sampling session and an
+// unsampled launch between the two. A launch under the subscription does no
+// harm once the module has first been launched with sampling enabled.
+func TestNativeHotLoopSubscriberBetweenSessions(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{resource: true, openAfterLoad: true, sessions: 2, launchBetween: true})
+}
+
 // hotLoopCallbacksEnv names the resource callback ids, separated by
 // commas, that [TestNativeHotLoopWithResourceCallbacks] enables.
 const hotLoopCallbacksEnv = "CUPTI_PC_HOTLOOP_CBIDS"
@@ -309,6 +334,10 @@ type subscriber struct {
 	openAfterContext bool     // subscribe after the context is retained, not before
 	openAfterLoad    bool     // subscribe after the module loads, not before
 	closeAfterLoad   bool     // unsubscribe after the module loads, before sampling
+	closeBeforeRun   bool     // unsubscribe after the module loads, before its first launch
+	launchAfterOpen  bool     // with openAfterLoad, launch once more before sampling
+	launchBetween    bool     // launch once, unsampled, between sessions
+	sessions         int      // sampled sessions in a row, 1 if zero
 	unattributed     bool     // expect samples, no PC record and ErrNoUserPCs
 }
 
@@ -369,16 +398,30 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 			t.Fatal(err)
 		}
 	}
-	report, err := runHotLoop(nvrtcx.OutputCUBIN, []hotLoopArm{{Iters: hotLoopIters, Period: hotLoopPeriod}}, hotLoopHooks{
+	arms := make([]hotLoopArm, max(mode.sessions, 1))
+	for i := range arms {
+		arms[i] = hotLoopArm{Iters: hotLoopIters, Period: hotLoopPeriod}
+	}
+	report, err := runHotLoop(nvrtcx.OutputCUBIN, arms, hotLoopHooks{
+		between: mode.launchBetween,
 		context: func() error {
 			if mode.openAfterContext {
 				return subscribe()
 			}
 			return nil
 		},
-		loaded: func() error {
+		module: func(driver.Context) error {
+			if mode.closeBeforeRun {
+				return unsubscribe()
+			}
+			return nil
+		},
+		loaded: func(launch func() error) error {
 			if mode.openAfterLoad {
-				return subscribe()
+				if err := subscribe(); err != nil || !mode.launchAfterOpen {
+					return err
+				}
+				return launch()
 			}
 			if mode.closeAfterLoad {
 				return unsubscribe()
@@ -389,28 +432,29 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 	if data, jerr := json.Marshal(report); jerr == nil {
 		t.Logf("hot loop report with subscriber %+v, open while sampling %v, that saw %d module loads: %s", mode, sub != 0, subscriberModules.Load(), data)
 	}
-	if len(report.Arms) != 1 {
-		t.Fatalf("the arm did not run: %v", err)
+	if len(report.Arms) != len(arms) {
+		t.Fatalf("%d of %d arms ran: %v", len(report.Arms), len(arms), err)
 	}
 	if (mode.resource || slices.Contains(mode.callbacks, uint32(cupti.CbidResourceModuleLoaded))) && !mode.openAfterLoad && subscriberModules.Load() == 0 {
 		t.Error("the subscriber saw no module load")
 	}
-	a := report.Arms[0]
-	if a.Total == 0 || a.Dropped != 0 || a.Full != 0 {
-		t.Fatalf("total=%d dropped=%d hardware buffer full=%d: %v", a.Total, a.Dropped, a.Full, a.err)
-	}
-	if mode.unattributed {
-		if !errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) || a.PCRecords != 0 || a.NonUser != a.Total {
-			t.Fatalf("total=%d non-user=%d pc records=%d err=%v; want every sample non-user, no PC record and ErrNoUserPCs: CUPTI now attributes a module loaded with the module-profiled callback enabled, or stopped saying so",
-				a.Total, a.NonUser, a.PCRecords, a.err)
+	for i, a := range report.Arms {
+		if a.Total == 0 || a.Dropped != 0 || a.Full != 0 {
+			t.Fatalf("session %d: total=%d dropped=%d hardware buffer full=%d: %v", i, a.Total, a.Dropped, a.Full, a.err)
 		}
-		return
-	}
-	if a.err != nil {
-		t.Fatal(a.err)
-	}
-	if a.Named == 0 || a.NonUser*10 > a.Total {
-		t.Fatalf("total=%d non-user=%d samples in %s=%d pc records=%d; want the samples attributed", a.Total, a.NonUser, hotLoopKernel, a.Named, a.PCRecords)
+		if mode.unattributed {
+			if !errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) || a.PCRecords != 0 || a.NonUser != a.Total {
+				t.Fatalf("session %d: total=%d non-user=%d pc records=%d err=%v; want every sample non-user, no PC record and ErrNoUserPCs: CUPTI now attributes a module loaded or first launched with the module-profiled callback enabled, or stopped saying so",
+					i, a.Total, a.NonUser, a.PCRecords, a.err)
+			}
+			continue
+		}
+		if a.err != nil {
+			t.Fatalf("session %d: %v", i, a.err)
+		}
+		if a.Named == 0 || a.NonUser*10 > a.Total {
+			t.Fatalf("session %d: total=%d non-user=%d samples in %s=%d pc records=%d; want the samples attributed", i, a.Total, a.NonUser, hotLoopKernel, a.Named, a.PCRecords)
+		}
 	}
 }
 
@@ -419,45 +463,182 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 // domain enabled, and loads the module under it. Start must then refuse the
 // context with [cuptipcsampling.ErrModuleProfiled] instead of sampling it.
 func TestNativeHotLoopRefusesProfiledModule(t *testing.T) {
+	testHotLoopCallback(t, callbackSubscriber{resource: true, refused: true})
+}
+
+// TestNativeHotLoopAcceptsLateSubscriber subscribes through cupticallback
+// only once the module has loaded and run, enables the resource domain and
+// samples twice. CUPTI delivers a module-profiled callback for each sampled
+// launch, and the samples are attributed all the same: Close must not
+// report the first session, and Start must accept the second.
+func TestNativeHotLoopAcceptsLateSubscriber(t *testing.T) {
+	testHotLoopCallback(t, callbackSubscriber{resource: true, afterLoad: true, sessions: 2})
+}
+
+// TestNativeHotLoopReportsProfiledLaunch is
+// [TestNativeHotLoopAcceptsLateSubscriber] with one launch between enabling
+// the domain and Start. No module loaded under the subscription, so Start
+// cannot refuse the context, and Close reports the capture with
+// [cuptipcsampling.ErrNoUserPCs].
+func TestNativeHotLoopReportsProfiledLaunch(t *testing.T) {
+	testHotLoopCallback(t, callbackSubscriber{resource: true, afterLoad: true, launch: true, unattributed: true})
+}
+
+// TestNativeHotLoopReportsProfiledCallbackAlone enables the module-profiled
+// callback alone before the module loads. The subscription is then told of
+// no module load, so Start cannot refuse the context, and Close reports the
+// capture with [cuptipcsampling.ErrNoUserPCs].
+func TestNativeHotLoopReportsProfiledCallbackAlone(t *testing.T) {
+	testHotLoopCallback(t, callbackSubscriber{callbacks: []uint32{uint32(cupti.CbidResourceModuleProfiled)}, unattributed: true})
+}
+
+// TestNativeHotLoopForgetsUnloadedModule runs
+// [TestNativeHotLoopRefusesProfiledModule] and then
+// [TestNativeHotLoopAcceptsLateSubscriber] in one process. The primary
+// context comes back with the handle it had, and the module refused under
+// it has unloaded, so Start must accept the second. Its samples are
+// unattributed all the same, as any module's are that loads after PC
+// sampling was first configured in the process; see the package
+// documentation.
+func TestNativeHotLoopForgetsUnloadedModule(t *testing.T) {
+	testHotLoopCallback(t, callbackSubscriber{resource: true, refused: true})
+	testHotLoopCallback(t, callbackSubscriber{resource: true, afterLoad: true, sessions: 2, unattributed: true})
+}
+
+// A callbackSubscriber says how a test holds a subscription through
+// cupticallback, and what the test expects of the capture.
+type callbackSubscriber struct {
+	resource     bool     // enable the resource callback domain
+	callbacks    []uint32 // enable these resource callbacks alone
+	afterLoad    bool     // subscribe after the module loads and runs
+	launch       bool     // with afterLoad, launch once more before sampling
+	sessions     int      // sampled sessions in a row, 1 if zero
+	refused      bool     // expect Start to refuse with ErrModuleProfiled
+	unattributed bool     // expect samples, no PC record and ErrNoUserPCs from Close
+}
+
+func testHotLoopCallback(t *testing.T, mode callbackSubscriber) {
 	if os.Getenv(hotLoopEnv) != "1" {
 		t.Skipf("%s=1 required: needs an NVIDIA GPU with CUPTI PC sampling and NVRTC", hotLoopEnv)
 	}
 	if _, err := cudalock.Inherited(os.Getenv); err != nil {
 		t.Fatalf("%s=1 requires an inherited gpu-lock: %v", hotLoopEnv, err)
 	}
-	var profiled atomic.Int64
-	sub, err := cupticallback.SubscribeFunc(func(evt *cupticallback.Event) {
-		if evt.Domain == cupti.CbDomainResource && evt.ID == uint32(cupti.CbidResourceModuleProfiled) {
-			profiled.Add(1)
+	var profiled, loads atomic.Int64
+	var sub *cupticallback.Subscription
+	subscribe := func() error {
+		var err error
+		sub, err = cupticallback.SubscribeFunc(func(evt *cupticallback.Event) {
+			if evt.Domain != cupti.CbDomainResource {
+				return
+			}
+			switch evt.ID {
+			case uint32(cupti.CbidResourceModuleProfiled):
+				profiled.Add(1)
+			case uint32(cupti.CbidResourceModuleLoaded):
+				loads.Add(1)
+			}
+		})
+		if err != nil {
+			return fmt.Errorf("subscribe: %w", err)
 		}
-	})
-	if err != nil {
-		t.Fatalf("subscribe: %v", err)
+		if mode.resource {
+			if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
+				return err
+			}
+		}
+		for _, id := range mode.callbacks {
+			if err := sub.EnableCallback(cupti.CbDomainResource, id, true); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	defer func() {
 		if err := sub.Unsubscribe(); err != nil {
 			t.Error(err)
 		}
 	}()
-	if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
-		t.Fatalf("enable resource domain: %v", err)
+	if !mode.afterLoad {
+		if err := subscribe(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	report, err := runHotLoop(nvrtcx.OutputCUBIN, []hotLoopArm{{Iters: hotLoopIters, Period: hotLoopPeriod}}, hotLoopHooks{})
-	t.Logf("handler saw %d module-profiled callbacks; err=%v", profiled.Load(), err)
-	if len(report.Arms) != 1 {
-		t.Fatalf("the arm did not run: %v", err)
+	// What the handler had seen at each hook: a refusal must rest on the
+	// module load, which precedes every launch.
+	var profiledAtLoad, profiledAtStart int64
+	arms := make([]hotLoopArm, max(mode.sessions, 1))
+	for i := range arms {
+		arms[i] = hotLoopArm{Iters: hotLoopIters, Period: hotLoopPeriod}
 	}
-	if a := report.Arms[0]; !errors.Is(a.err, cuptipcsampling.ErrModuleProfiled) || a.Total != 0 {
-		t.Fatalf("total=%d err=%v; want Start to refuse with ErrModuleProfiled", a.Total, a.err)
+	report, err := runHotLoop(nvrtcx.OutputCUBIN, arms, hotLoopHooks{
+		module: func(driver.Context) error {
+			profiledAtLoad = profiled.Load()
+			return nil
+		},
+		loaded: func(launch func() error) error {
+			if mode.afterLoad {
+				if err := subscribe(); err != nil {
+					return err
+				}
+				if mode.launch {
+					if err := launch(); err != nil {
+						return err
+					}
+				}
+			}
+			profiledAtStart = profiled.Load()
+			return nil
+		},
+	})
+	if data, jerr := json.Marshal(report); jerr == nil {
+		t.Logf("hot loop report with cupticallback subscriber %+v, whose handler saw %d module loads and %d module-profiled callbacks, %d of them before the first launch and %d before Start: %s",
+			mode, loads.Load(), profiled.Load(), profiledAtLoad, profiledAtStart, data)
+	}
+	if len(report.Arms) != len(arms) {
+		t.Fatalf("%d of %d arms ran: %v", len(report.Arms), len(arms), err)
+	}
+	if profiledAtLoad != 0 {
+		t.Errorf("the handler saw %d module-profiled callbacks before the first launch, want 0: CUPTI now delivers it as a module loads", profiledAtLoad)
+	}
+	if launched := !mode.afterLoad || mode.launch; launched != (profiledAtStart != 0) {
+		t.Errorf("the handler saw %d module-profiled callbacks before Start, with a launch under the subscription %v: CUPTI no longer delivers one per launch", profiledAtStart, launched)
+	}
+	if profiled.Load() == profiledAtStart && !mode.refused {
+		t.Errorf("the handler saw no module-profiled callback for the sampled launches")
+	}
+	for i, a := range report.Arms {
+		switch {
+		case mode.refused:
+			if !errors.Is(a.err, cuptipcsampling.ErrModuleProfiled) || a.Total != 0 {
+				t.Fatalf("session %d: total=%d err=%v; want Start to refuse with ErrModuleProfiled", i, a.Total, a.err)
+			}
+		case mode.unattributed:
+			if errors.Is(a.err, cuptipcsampling.ErrModuleProfiled) || !errors.Is(a.err, cuptipcsampling.ErrNoUserPCs) || a.Total == 0 || a.PCRecords != 0 || a.NonUser != a.Total {
+				t.Fatalf("session %d: total=%d non-user=%d pc records=%d err=%v; want Start to accept, every sample non-user, no PC record and ErrNoUserPCs alone", i, a.Total, a.NonUser, a.PCRecords, a.err)
+			}
+		default:
+			if a.err != nil {
+				t.Errorf("session %d: %v", i, a.err)
+			}
+			if a.Total == 0 || a.Dropped != 0 || a.Full != 0 || a.Named == 0 || a.NonUser*10 > a.Total {
+				t.Errorf("session %d: total=%d dropped=%d hardware buffer full=%d non-user=%d samples in %s=%d pc records=%d; want the samples attributed",
+					i, a.Total, a.Dropped, a.Full, a.NonUser, hotLoopKernel, a.Named, a.PCRecords)
+			}
+		}
 	}
 }
 
 // hotLoopHooks are optional calls runHotLoop makes: context once the
-// primary context is retained, before the module is compiled and loaded,
-// and loaded once the module has loaded and run, before the first CUPTI
-// sampling call.
+// primary context is retained, before the module is compiled and loaded;
+// module once the module has loaded, before any launch; and loaded once the
+// module has run, before the first CUPTI sampling call. The function given
+// to loaded launches the kernel once more, unsampled.
 type hotLoopHooks struct {
-	context, loaded func() error
+	context func() error
+	module  func(driver.Context) error
+	loaded  func(launch func() error) error
+	between bool // launch once, unsampled, between arms
 }
 
 // runHotLoop samples one launch of the hot loop per arm. An arm's sampling
@@ -519,6 +700,11 @@ func runHotLoop(load nvrtcx.OutputKind, arms []hotLoopArm, hooks hotLoopHooks) (
 		return report, fmt.Errorf("load module: %w", err)
 	}
 	defer mod.Close()
+	if hooks.module != nil {
+		if err := hooks.module(ctxHandle); err != nil {
+			return report, err
+		}
+	}
 	fn, err := mod.Function(hotLoopKernel)
 	if err != nil {
 		return report, err
@@ -550,7 +736,7 @@ func runHotLoop(load nvrtcx.OutputKind, arms []hotLoopArm, hooks hotLoopHooks) (
 	}
 
 	if hooks.loaded != nil {
-		if err := hooks.loaded(); err != nil {
+		if err := hooks.loaded(func() error { return launch(1) }); err != nil {
 			return report, err
 		}
 	}
@@ -562,7 +748,12 @@ func runHotLoop(load nvrtcx.OutputKind, arms []hotLoopArm, hooks hotLoopHooks) (
 		return report, fmt.Errorf("query stall reasons: %w", err)
 	}
 	var errs []error
-	for _, arm := range arms {
+	for i, arm := range arms {
+		if i > 0 && hooks.between {
+			if err := launch(1); err != nil {
+				return report, fmt.Errorf("launch between arms: %w", err)
+			}
+		}
 		arm.err = sampleHotLoop(ctxHandle, inv, &arm, report, launch)
 		if arm.err != nil {
 			arm.Err = arm.err.Error()
