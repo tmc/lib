@@ -10,6 +10,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudasample"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/nvml"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudaattn"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
@@ -498,17 +499,20 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 		}
 	}
 	if (opt.Autonomous || opt.PGOCacheDir != "") && cfg.NumHiddenLayers > 1 {
+		driverVer, cudaVer := driverVersions()
 		eg.autonomous, err = NewAutonomousDecodeEngine(AutonomousDecodeConfig{
-			Model:     cfg,
-			QKVBias:   bias,
-			LayerL:    0,
-			LayerNext: min(1, max(0, cfg.NumHiddenLayers-1)),
-			BatchM:    1,
-			Buckets:   []int{1, 2, 4, 8},
-			Target:    opt.Profile.Target,
-			Device:    opt.Profile.Product,
-			DeviceSMs: opt.SMs,
-			CacheDir:  opt.PGOCacheDir,
+			Model:         cfg,
+			QKVBias:       bias,
+			LayerL:        0,
+			LayerNext:     min(1, max(0, cfg.NumHiddenLayers-1)),
+			BatchM:        1,
+			Buckets:       []int{1, 2, 4, 8},
+			Target:        opt.Profile.Target,
+			Device:        opt.Profile.Product,
+			DeviceSMs:     opt.SMs,
+			DriverVersion: driverVer,
+			CUDAVersion:   cudaVer,
+			CacheDir:      opt.PGOCacheDir,
 		})
 		if err != nil {
 			return nil, err
@@ -1409,4 +1413,26 @@ func (eg *egraphDecoder) emitStep(
 		return err
 	}
 	return stamp(stampArgmaxEnd)
+}
+
+// driverVersions returns the NVIDIA driver version NVML reports and the
+// CUDA driver version, as [cudaVersion] formats it; each is empty if
+// unknown.
+func driverVersions() (driverVer, cudaVer string) {
+	if v, err := driver.DriverGetVersion(); err == nil && v > 0 {
+		cudaVer = cudaVersion(v)
+	}
+	if nvml.Init() == nil {
+		if v, err := nvml.SystemGetDriverVersion(); err == nil {
+			driverVer = strings.TrimSpace(v)
+		}
+		nvml.Shutdown()
+	}
+	return driverVer, cudaVer
+}
+
+// cudaVersion formats a CUDA version number, 1000*major + 10*minor, as
+// "major.minor".
+func cudaVersion(v int) string {
+	return fmt.Sprintf("%d.%d", v/1000, v%1000/10)
 }

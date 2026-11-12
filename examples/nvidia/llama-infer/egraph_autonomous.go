@@ -21,15 +21,18 @@ import (
 // AutonomousDecodeConfig configures the end-to-end autonomous flight pipeline
 // for a pair of adjacent LLaMA decoder layers in llama-infer.
 type AutonomousDecodeConfig struct {
-	Model            *ModelConfig
-	QKVBias          bool
-	LayerL           int
-	LayerNext        int
-	BatchM           int
-	Buckets          []int
-	Target           string
-	Device           string
-	DeviceSMs        int // the device's multiprocessor count; required
+	Model     *ModelConfig
+	QKVBias   bool
+	LayerL    int
+	LayerNext int
+	BatchM    int
+	Buckets   []int
+	Target    string // the device's compile target; required
+	Device    string
+	DeviceSMs int // the device's multiprocessor count; required
+	// DriverVersion and CUDAVersion are the device's NVIDIA driver and
+	// CUDA driver versions, which key the PGO cache; an engine with a cache
+	// requires them.
 	DriverVersion    string
 	CUDAVersion      string
 	WeightDigest     string
@@ -83,17 +86,11 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 	}
 	target := strings.TrimSpace(cfg.Target)
 	if target == "" {
-		target = "sm_121a"
+		return nil, errors.New("autonomous decode engine: no target")
 	}
 	cfg.Target = target
 	if strings.TrimSpace(cfg.Device) == "" {
 		cfg.Device = target
-	}
-	if strings.TrimSpace(cfg.DriverVersion) == "" {
-		cfg.DriverVersion = "570.86.10"
-	}
-	if strings.TrimSpace(cfg.CUDAVersion) == "" {
-		cfg.CUDAVersion = "12.8"
 	}
 	if strings.TrimSpace(cfg.WeightDigest) == "" {
 		cfg.WeightDigest = fmt.Sprintf("llama_h%d_i%d_l%d",
@@ -149,6 +146,9 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 	cache := cfg.Cache
 	if cache == nil && strings.TrimSpace(cfg.CacheDir) != "" {
 		cache = autotune.NewVerifiedPGOCache(cfg.CacheDir)
+	}
+	if cache != nil && (strings.TrimSpace(cfg.DriverVersion) == "" || strings.TrimSpace(cfg.CUDAVersion) == "") {
+		return nil, errors.New("autonomous decode engine: pgo cache needs the device's driver and cuda versions")
 	}
 
 	bucketCtrl := cfg.BucketController

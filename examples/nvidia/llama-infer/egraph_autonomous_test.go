@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,8 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 		Target:         "sm_121a",
 		Device:         "NVIDIA GB10",
 		DeviceSMs:      48,
+		DriverVersion:  "580.173.02",
+		CUDAVersion:    "13.0",
 		Cache:          pgoCache,
 		BeamWidth:      4,
 		PTXASCompiler:  compiler,
@@ -253,6 +256,8 @@ func TestEGraphAutonomousColdAndWarmStart(t *testing.T) {
 		Target:         "sm_121a",
 		Device:         "NVIDIA GB10",
 		DeviceSMs:      48,
+		DriverVersion:  "580.173.02",
+		CUDAVersion:    "13.0",
 		Cache:          pgoCache,
 		HotSwapService: warmSvc,
 	})
@@ -395,7 +400,7 @@ func TestEGraphAutonomousCLIFlagsAndPlanWiring(t *testing.T) {
 	cacheDir := filepath.Join(t.TempDir(), "pgo")
 	emitDir := t.TempDir()
 
-	if err := emitEgraph(emitDir, "GB10", &cfg, egraphOptions{
+	opt := egraphOptions{
 		Profile:       prof,
 		Mega:          true,
 		Attn:          true,
@@ -403,9 +408,15 @@ func TestEGraphAutonomousCLIFlagsAndPlanWiring(t *testing.T) {
 		Autonomous:    true,
 		PTXASLoop:     true,
 		PTXASCompiler: compiler,
-		PGOCacheDir:   cacheDir,
-	}); err != nil {
+	}
+	if err := emitEgraph(emitDir, "GB10", &cfg, opt); err != nil {
 		t.Fatalf("emitEgraph Autonomous+PTXASLoop: %v", err)
+	}
+	// Emitting for a target has no device to give the PGO cache its driver
+	// and CUDA versions, so a cache directory is refused.
+	opt.PGOCacheDir = cacheDir
+	if err := emitEgraph(t.TempDir(), "GB10", &cfg, opt); err == nil || !strings.Contains(err.Error(), "driver and cuda versions") {
+		t.Fatalf("emitEgraph with a PGO cache: error %v, want driver and cuda versions", err)
 	}
 	if len(compiler.calls) == 0 {
 		t.Fatal("expected PTXASCompiler to be invoked during buildEgraphPlans with PTXASLoop=true")
