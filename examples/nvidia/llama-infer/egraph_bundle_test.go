@@ -253,13 +253,15 @@ func TestLlamaAOTBundleFullLayerExportAndLoad(t *testing.T) {
 	buckets := []int{1, 2, 4, 8}
 	bundlePath := filepath.Join(tmpDir, "llama_full.egbundle")
 	manifest, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
-		Model:     &modelCfg,
-		LayerL:    0,
-		LayerNext: 1,
-		FullLayer: true,
-		Buckets:   buckets,
-		Arch:      "sm_121a",
-		DeviceSMs: 48,
+		Model:         &modelCfg,
+		LayerL:        0,
+		LayerNext:     1,
+		FullLayer:     true,
+		Buckets:       buckets,
+		Arch:          "sm_121a",
+		DeviceSMs:     48,
+		DriverVersion: "580.173.02",
+		CUDAVersion:   "13.0",
 	}, bundlePath)
 	if err != nil {
 		t.Fatalf("BuildAndExportLlamaBundle (full-layer): %v", err)
@@ -368,13 +370,15 @@ func BenchmarkLoadVerifiedLlamaBundle(b *testing.B) {
 	}
 	bundlePath := filepath.Join(b.TempDir(), "llama_full.egbundle")
 	if _, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
-		Model:     &cfg,
-		LayerL:    0,
-		LayerNext: 1,
-		FullLayer: true,
-		Buckets:   []int{1, 2, 4, 8},
-		Arch:      "sm_121a",
-		DeviceSMs: 48,
+		Model:         &cfg,
+		LayerL:        0,
+		LayerNext:     1,
+		FullLayer:     true,
+		Buckets:       []int{1, 2, 4, 8},
+		Arch:          "sm_121a",
+		DeviceSMs:     48,
+		DriverVersion: "580.173.02",
+		CUDAVersion:   "13.0",
 	}, bundlePath); err != nil {
 		b.Fatal(err)
 	}

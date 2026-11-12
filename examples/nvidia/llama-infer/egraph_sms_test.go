@@ -94,7 +94,7 @@ func TestLlamaBundleSMs(t *testing.T) {
 		path := filepath.Join(dir, "b.egbundle")
 		m, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
 			Model: &cfg, QKVBias: true, LayerL: 0, LayerNext: 1, Buckets: []int{1},
-			Arch: "sm_121a", DeviceSMs: sms, WeightDigest: "sms_test",
+			Arch: "sm_121a", DeviceSMs: sms, DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "sms_test",
 		}, path)
 		return m, path, err
 	}
@@ -143,7 +143,7 @@ func TestLlamaBundleSMsSource(t *testing.T) {
 	src := func(sms int) string {
 		m, err := BuildAndExportLlamaBundle(LlamaAOTBundleConfig{
 			Model: &cfg, QKVBias: true, LayerL: 0, LayerNext: 1, Buckets: []int{1},
-			Arch: "sm_100a", DeviceSMs: sms, WeightDigest: "sms_test",
+			Arch: "sm_100a", DeviceSMs: sms, DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "sms_test",
 		}, filepath.Join(dir, fmt.Sprintf("b%d.egbundle", sms)))
 		if err != nil {
 			t.Fatal(err)

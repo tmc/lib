@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,42 @@ func TestAutonomousDecodeEngineDefaults(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// TestLlamaBundleDefaults checks that a bundle export without an arch or
+// without driver and CUDA versions is refused.
+func TestLlamaBundleDefaults(t *testing.T) {
+	cfg := smsTestModel
+	base := LlamaAOTBundleConfig{
+		Model: &cfg, QKVBias: true, LayerL: 0, LayerNext: 1, Buckets: []int{1},
+		Arch: "sm_121a", DeviceSMs: 48, DriverVersion: "580.173.02", CUDAVersion: "13.0", WeightDigest: "defaults_test",
+	}
+	tests := []struct {
+		name string
+		edit func(*LlamaAOTBundleConfig)
+		want string
+	}{
+		{"no arch", func(c *LlamaAOTBundleConfig) { c.Arch = "" }, "no arch"},
+		{"no driver", func(c *LlamaAOTBundleConfig) { c.DriverVersion = "" }, "no driver or cuda version"},
+		{"no cuda", func(c *LlamaAOTBundleConfig) { c.CUDAVersion = " " }, "no driver or cuda version"},
+		{"target for arch", func(c *LlamaAOTBundleConfig) { c.Arch, c.Target = "", "sm_121a" }, ""},
+	}
+	for i, tt := range tests {
+		c := base
+		tt.edit(&c)
+		m, err := BuildAndExportLlamaBundle(c, filepath.Join(t.TempDir(), "b.egbundle"))
+		if tt.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tt.name, err)
+			} else if m.Arch != "sm_121a" || m.DriverVersion != "580.173.02" || m.CUDAVersion != "13.0" {
+				t.Errorf("%s: manifest arch %q, driver %q, cuda %q", tt.name, m.Arch, m.DriverVersion, m.CUDAVersion)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%d %s: error %v, want %q", i, tt.name, err, tt.want)
 		}
 	}
 }

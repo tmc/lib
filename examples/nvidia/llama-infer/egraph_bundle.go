@@ -130,7 +130,10 @@ type LlamaAOTBundleConfig struct {
 	// for; it is required. Skinny gemms that the cross-layer fusion makes
 	// from tcgen05 gemms choose their rows per block from it, so a bundle
 	// is built per SM count, and its manifest records the count.
-	DeviceSMs     int
+	DeviceSMs int
+	// DriverVersion and CUDAVersion are the NVIDIA driver and CUDA
+	// versions the bundle is for; both are required, as is Arch (or
+	// Target).
 	DriverVersion string
 	CUDAVersion   string
 	WeightDigest  string
@@ -503,15 +506,12 @@ func BuildAndExportLlamaBundle(cfg LlamaAOTBundleConfig, bundlePath string) (*Ll
 		arch = strings.TrimSpace(cfg.Target)
 	}
 	if arch == "" {
-		arch = "sm_121a"
+		return nil, errors.New("llama bundle export: no arch")
 	}
 	driverVer := strings.TrimSpace(cfg.DriverVersion)
-	if driverVer == "" {
-		driverVer = "580.173.02"
-	}
 	cudaVer := strings.TrimSpace(cfg.CUDAVersion)
-	if cudaVer == "" {
-		cudaVer = "13.0"
+	if driverVer == "" || cudaVer == "" {
+		return nil, errors.New("llama bundle export: no driver or cuda version")
 	}
 	weightDigest := strings.TrimSpace(cfg.WeightDigest)
 	if weightDigest == "" {
