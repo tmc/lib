@@ -368,6 +368,24 @@ func TestCaseCompareRatio(t *testing.T) {
 		}
 	})
 
+	t.Run("per step, counted", func(t *testing.T) {
+		// Each capture counts its own steps: k1 runs once a step, 100
+		// steps in the base and 120 in the target. Per step the target
+		// then costs 9 us to the base's 10, where the totals rose.
+		c := compare(t, "-per-step", "kernel:^k1$", base, more)
+		if c.Base.Steps == nil || c.Base.Steps.Steps != 100 || c.Target.Steps == nil || c.Target.Steps.Steps != 120 {
+			t.Fatalf("steps = %+v, %+v; want 100 and 120", c.Base.Steps, c.Target.Steps)
+		}
+		k1 := op(t, c, "k1")
+		b, tg := k1.BasePerStep, k1.TargetPerStep
+		if b.SumNanos != 10*us || tg.SumNanos != 9*us || b.Launches != 1 || tg.Launches != 1 || !b.Whole || !tg.Whole || ratio(k1.PerStepRatio) != 0.9 {
+			t.Errorf("k1 per step = %+v, %+v, ratio %v; want 10000 and 9000 ns, 1 launch each, 0.9", b, tg, ratio(k1.PerStepRatio))
+		}
+		if !strings.Contains(strings.Join(c.Notes, "\n"), "base holds 100 steps and target 120") {
+			t.Errorf("no note that the step counts differ: %q", c.Notes)
+		}
+	})
+
 	t.Run("rename rule", func(t *testing.T) {
 		k2 := op(t, compare(t, "-ops", rules, base, target), "k2")
 		if k2.Presence != "both" || ratio(k2.MeanRatio) != 1 || k2.BaseLaunches != 10 || k2.TargetLaunches != 10 {
@@ -441,8 +459,9 @@ func TestCaseCoverageLine(t *testing.T) {
 	build := func(api bool, dropped int) *cudacapture.Capture {
 		j := newCaseJournal()
 		const base = 1000 * us
-		j.kernel("k0", base, 20*us)       // [0,20)
+		// Records are journaled as they complete, not in start order.
 		j.kernel("k1", base+30*us, 20*us) // [30,50)
+		j.kernel("k0", base, 20*us)       // [0,20)
 		j.kernel("k2", base+80*us, 20*us) // [80,100)
 		if api {
 			// In flight over [45,80): 5 us of it under k1, 30 us idle.
