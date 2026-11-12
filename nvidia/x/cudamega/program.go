@@ -109,6 +109,15 @@ func (p *Program) Source() (string, error) {
 // acquireFence returns the acquire side for a scope. ScopeCTA's is the
 // mbarrier wait, which is also what makes the CTA's own prior stores visible
 // to the threads that resume after it.
+//
+// The device and system fences are redundant for ordering: the worker reads
+// the producer's completed counter with ld.acquire in thread 0 before this
+// fence (cudaSource.Ready), and the __syncthreads after that read carries
+// the order to every thread; a fence in threads that made no read of their
+// own pairs with nothing. On sm_121a fence.sc.gpu lowers to MEMBAR.SC.GPU
+// and CCTL.IVALL; fence.acquire.gpu (sm_90 and later only) lowers to
+// CCTL.IVALL alone. The fences stay because nothing times this worker: it
+// runs only in correctness fixtures.
 func acquireFence(s cudataskgraph.Scope) (string, error) {
 	switch s {
 	case cudataskgraph.ScopeCTA:
