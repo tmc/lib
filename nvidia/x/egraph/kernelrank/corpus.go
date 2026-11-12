@@ -169,6 +169,16 @@ type Launch struct {
 	ResidentBlocks *int `json:"resident_blocks_measured,omitempty"`
 	GraphReplay    bool `json:"graph_replay,omitempty"`
 
+	// CodeBytes is the size of the kernel's text: sh_size of the ELF
+	// section .text.<kernel> in the cubin the launch used. Constant
+	// sections are not counted.
+	CodeBytes *int `json:"code_bytes,omitempty"`
+
+	// ReuseBytes is the reuse distance of the kernel's text: the bytes
+	// of other code and data that passed through the device since this
+	// kernel last ran. Nil means the record does not say.
+	ReuseBytes *int64 `json:"reuse_bytes,omitempty"`
+
 	// Follows says how this launch reaches the device after the work
 	// before it: one of [Follows]. Empty means the record does not say.
 	Follows string `json:"follows,omitempty"`

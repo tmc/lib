@@ -17,10 +17,10 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
-// gb10Launch reads the GB10's measured launch boundary costs.
-func gb10Launch(t *testing.T) kernelrank.Device {
+// gb10Device reads the GB10's measured device facts.
+func gb10Device(t *testing.T) kernelrank.Device {
 	t.Helper()
-	b, err := os.ReadFile("testdata/gb10-launch.json")
+	b, err := os.ReadFile("testdata/gb10-device.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ var launchArms = map[string]string{
 // fact that cites its rows, and where the rows are on this machine the
 // digest and each median are recomputed from them.
 func TestLaunchFacts(t *testing.T) {
-	dev := gb10Launch(t)
+	dev := gb10Device(t)
 	facts := kernelrank.LookupDeviceFacts(dev).LaunchNs
 	if len(facts) != len(kernelrank.Follows) || len(launchArms) != len(kernelrank.Follows) {
 		t.Fatalf("%d launch facts and %d arms for %d boundary kinds", len(facts), len(launchArms), len(kernelrank.Follows))
@@ -72,7 +72,7 @@ var launchRows = flag.String("kernelrank.launchrows", "", "directory of the laun
 // TestLaunchFactsRows recomputes the digest and every median of the GB10
 // launch record from the raw rows.
 func TestLaunchFactsRows(t *testing.T) {
-	facts := kernelrank.LookupDeviceFacts(gb10Launch(t)).LaunchNs
+	facts := kernelrank.LookupDeviceFacts(gb10Device(t)).LaunchNs
 	if *launchRows == "" {
 		t.Skipf("NOT COMPUTED: -kernelrank.launchrows is not set; 0 of %d launch facts recomputed from their rows", len(facts))
 	}
@@ -126,7 +126,7 @@ func TestLaunchFactsRows(t *testing.T) {
 // work before it, from the device's record of that boundary and nothing
 // else.
 func TestLaunchBoundary(t *testing.T) {
-	dev := gb10Launch(t)
+	dev := gb10Device(t)
 	zero := 0
 	chain := func(kind string) kernelrank.Candidate {
 		return kernelrank.Candidate{
@@ -227,7 +227,7 @@ func TestLaunchBoundary(t *testing.T) {
 // from launches that do not say how they follow: one with a recorded
 // boundary is priced from the device's record and would skew the fit.
 func TestCalibrateLaunchGap(t *testing.T) {
-	dev := gb10Launch(t)
+	dev := gb10Device(t)
 	zero := 0
 	cand := func(name string, launches int, follows string, ns int64) kernelrank.Candidate {
 		return kernelrank.Candidate{

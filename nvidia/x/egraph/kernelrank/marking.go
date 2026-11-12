@@ -51,6 +51,13 @@ type Structure struct {
 	PreloadAhead    *int   `json:"preload_ahead,omitempty"`    // loads issued this many units before use
 	RuntimeDivision *bool  `json:"runtime_division,omitempty"` // per-thread division by a runtime value
 	ColdReadBytes   *int64 `json:"cold_read_bytes,omitempty"`  // bytes first touched by this candidate's launches
+
+	// GroupCodeBytes is the most distinct kernel text the blocks resident
+	// on one group of SMs that share instruction-cache capacity execute
+	// in one step. It can be stated only where the placement of blocks on
+	// SMs and the device's sharing groups were measured; block i does not
+	// land on SM i.
+	GroupCodeBytes *int `json:"group_code_bytes,omitempty"`
 }
 
 // Places a prologue can run.

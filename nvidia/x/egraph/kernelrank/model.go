@@ -236,6 +236,15 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if fa.Coverage != fb.Coverage {
 		class += "|coverage"
 	}
+	if fa.Code != fb.Code || fa.Code == CodeOver {
+		// Past the knee a kernel pays for its text in a way no rate
+		// here describes, and a candidate whose text is not recorded
+		// may be past it.
+		class += "|code"
+	}
+	if fa.ColdLaunches != fb.ColdLaunches {
+		class += "|cold"
+	}
 	if fa.Depth != fb.Depth {
 		// The rates price work, not how many warps share an SM while
 		// doing it. The pair is set apart so its band is learned from
@@ -262,6 +271,9 @@ func depthRatio(x, y Features) float64 {
 // time the device idles at them.
 func sameWork(b Boundary, x, y Features) bool {
 	if b.SubmitGaps && (x.BoundaryN != y.BoundaryN || x.BoundaryNs != y.BoundaryNs || x.BoundaryMissing != y.BoundaryMissing) {
+		return false
+	}
+	if x.Code != y.Code || x.Code == CodeOver || x.ColdLaunches != y.ColdLaunches {
 		return false
 	}
 	return x.DRAMBytes == y.DRAMBytes && x.L2Bytes == y.L2Bytes && x.Tensor == y.Tensor && x.Precision == y.Precision &&

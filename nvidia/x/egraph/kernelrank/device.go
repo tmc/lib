@@ -29,6 +29,17 @@ const (
 	FactL2Bytes     = "l2_bytes"     // L2 cache capacity
 	FactMemoryBytes = "memory_bytes" // device memory capacity
 
+	// FactCodeCleanBlockBytes is the most distinct kernel text one group
+	// of SMs sharing instruction-cache capacity was measured to cycle
+	// through with no penalty, and FactCodePenalizedBlockBytes the least
+	// it was measured to pay for. Between the two the device has no
+	// record. Both count block text: the instructions the group
+	// executes, without the rest of the kernel's section around them.
+	// That is the quantity [Structure.GroupCodeBytes] states. A whole
+	// section is larger, so it remains an upper bound against them.
+	FactCodeCleanBlockBytes     = "code_clean_block_bytes"
+	FactCodePenalizedBlockBytes = "code_penalized_block_bytes"
+
 	// FactLaunchNs, followed by one of [Follows], names the device time
 	// that passes at one launch boundary of that kind, in nanoseconds:
 	// from the end of the work before it to the start of the launch.
@@ -52,6 +63,10 @@ type DeviceFacts struct {
 	DRAM   Rate
 	Tensor map[cudaroofline.Precision]Rate
 
+	// CodeClean and CodePenalized bound the instruction-cache knee; see
+	// [FactCodeCleanBlockBytes].
+	CodeClean, CodePenalized Fact
+
 	// LaunchNs holds the device's record of the time one launch boundary
 	// costs, keyed by how the launch follows the work before it. A kind
 	// with no entry is unknown; one kind's cost is not another's.
@@ -63,7 +78,8 @@ type DeviceFacts struct {
 // rates come only from ceilings cudaroofline marks measured for the named
 // product. Nothing is taken from another product or from the architecture.
 func LookupDeviceFacts(dev Device) DeviceFacts {
-	f := DeviceFacts{Product: dev.Product, L2Bytes: dev.Facts[FactL2Bytes], MemoryBytes: dev.Facts[FactMemoryBytes]}
+	f := DeviceFacts{Product: dev.Product, L2Bytes: dev.Facts[FactL2Bytes], MemoryBytes: dev.Facts[FactMemoryBytes],
+		CodeClean: dev.Facts[FactCodeCleanBlockBytes], CodePenalized: dev.Facts[FactCodePenalizedBlockBytes]}
 	for name, fact := range dev.Facts {
 		if kind, ok := strings.CutPrefix(name, FactLaunchNs); ok {
 			if f.LaunchNs == nil {

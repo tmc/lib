@@ -56,6 +56,21 @@ type Features struct {
 	BoundaryNs      float64
 	BoundaryMissing string
 
+	// Code says where the candidate's kernel text stands against the
+	// device's instruction-cache knee: one of the Code constants. It is
+	// empty when the device has no record of a knee. CodeBytes is the
+	// figure it was judged by, and CodeExact reports that the figure is
+	// what one sharing group executes rather than the text of every
+	// kernel the candidate launches, which is only an upper bound.
+	Code      string
+	CodeBytes int
+	CodeExact bool
+
+	// ColdLaunches counts launches whose kernel text is fetched again:
+	// more than the L2 capacity of other traffic passed since the kernel
+	// last ran.
+	ColdLaunches int
+
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
 	// the candidate is ranked unchecked.
@@ -127,6 +142,18 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		f.LocalBytes += float64(*l.FrameBytes) * float64(l.threads()) * float64(l.blocks()) * float64(l.Count)
 	}
+	for _, l := range c.Launches {
+		if l.ReuseBytes == nil {
+			continue
+		}
+		if !usable(dev.L2Bytes.Basis, allowUnverified) {
+			return f, fmt.Errorf("%w: L2 capacity of %s is %s, and %s records a reuse distance", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis), l.Kernel)
+		}
+		if float64(*l.ReuseBytes) >= dev.L2Bytes.Value {
+			f.ColdLaunches += l.Count
+		}
+	}
+	f.Code, f.CodeBytes, f.CodeExact = codeState(dev, c, allowUnverified)
 	w := c.Work
 	if usable(dev.MemoryBytes.Basis, allowUnverified) {
 		if float64(w.WorkingSetBytes) > dev.MemoryBytes.Value {
@@ -157,6 +184,45 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.DRAMBytes += again * (1 - hit)
 	}
 	return f, nil
+}
+
+// Where a candidate's kernel text stands against the instruction-cache
+// knee of a device.
+const (
+	CodeClear   = "clear"   // at or under the most text measured to run with no penalty
+	CodeOver    = "over"    // at or over the least text measured to pay a penalty
+	CodeUnknown = "unknown" // no code bytes, between the two bounds, or an upper bound above the clean one
+)
+
+// codeState judges c's kernel text against dev's knee. The text one
+// sharing group executes decides it when the record states that. Without
+// it the text of every distinct kernel c launches is an upper bound: it
+// can clear a candidate, and cannot convict one.
+func codeState(dev DeviceFacts, c Candidate, allowUnverified bool) (state string, bytes int, exact bool) {
+	if !usable(dev.CodeClean.Basis, allowUnverified) || !usable(dev.CodePenalized.Basis, allowUnverified) {
+		return "", 0, false
+	}
+	if c.Structure != nil && c.Structure.GroupCodeBytes != nil {
+		bytes, exact = *c.Structure.GroupCodeBytes, true
+	} else {
+		seen := make(map[string]bool)
+		for _, l := range c.Launches {
+			if l.CodeBytes == nil {
+				return CodeUnknown, 0, false
+			}
+			if !seen[l.Kernel] {
+				seen[l.Kernel] = true
+				bytes += *l.CodeBytes
+			}
+		}
+	}
+	switch {
+	case float64(bytes) <= dev.CodeClean.Value:
+		return CodeClear, bytes, exact
+	case exact && float64(bytes) >= dev.CodePenalized.Value:
+		return CodeOver, bytes, exact
+	}
+	return CodeUnknown, bytes, exact
 }
 
 func orNone(b Basis) string {

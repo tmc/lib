@@ -22,13 +22,36 @@ type Predictor func(d Decision, c Candidate) (ns float64, err error)
 // order by coverage alone may still be declined here. The fitted rates
 // are ceilings, the fastest any fit candidate achieved, so the result is
 // closer to a lower bound than to an expectation.
+//
+// On a device with a measured instruction-cache knee, a candidate whose
+// kernel text is at or past it, or cannot be shown to be under it, is
+// declined, and so is one with a launch whose text must be fetched
+// again. A candidate that records no code bytes at all is priced: the
+// record is silent, and the time stands as the lower bound it already is.
 func (m *Model) Predict(d Decision, c Candidate) (float64, error) {
 	if d.Device.Product != m.Product {
 		return 0, fmt.Errorf("%w: model is calibrated for %q, not %q", ErrUnknown, m.Product, d.Device.Product)
 	}
-	f, err := Extract(LookupDeviceFacts(d.Device), c, m.AllowUnverified)
+	dev := LookupDeviceFacts(d.Device)
+	f, err := Extract(dev, c, m.AllowUnverified)
 	if err != nil {
 		return 0, err
+	}
+	// The model has no rate for what kernel text costs past the
+	// instruction-cache knee or when it is fetched again, so a time for
+	// such a candidate would leave that cost out.
+	switch {
+	case f.Code == CodeOver:
+		return 0, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, and %s pays a penalty from %.0f; the penalty is not priced",
+			ErrUnknown, f.CodeBytes, dev.Product, dev.CodePenalized.Value)
+	case f.Code == CodeUnknown && f.CodeExact:
+		return 0, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, between the %.0f measured clean and the %.0f measured penalized on %s",
+			ErrUnknown, f.CodeBytes, dev.CodeClean.Value, dev.CodePenalized.Value, dev.Product)
+	case f.Code == CodeUnknown && f.CodeBytes > 0:
+		return 0, fmt.Errorf("%w: the candidate's kernels hold %d bytes of text, over the %.0f measured clean on %s, and the record does not say how much one SM group executes",
+			ErrUnknown, f.CodeBytes, dev.CodeClean.Value, dev.Product)
+	case f.ColdLaunches > 0:
+		return 0, fmt.Errorf("%w: %d launches run after more than the L2 capacity of other traffic; fetching their text again is not priced", ErrUnknown, f.ColdLaunches)
 	}
 	e, err := m.estimate(d.Boundary, f)
 	if err != nil {
