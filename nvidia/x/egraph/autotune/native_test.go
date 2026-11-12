@@ -516,7 +516,7 @@ func gemmDecisionSpec(twin autotune.HardwareTwin, product, target string, m, n, 
 			Source: "nvidia/x/egraph/autotune TestAutotuneNativeQualification; capture in testdata/" + gemmCaptureFile,
 			Commit: *captureCommit, Date: time.Now().Format(time.DateOnly),
 			Contention: "one process under an inherited gpu-lock; processes outside the lock are not excluded",
-			Note:       "candidates are sampled one after another in the daemon's order, 20 launches each after a warm-up"},
+			Note:       "candidates run one after another in the daemon's order: 20 launches under PC sampling, 20 discarded, then the 20 timed"},
 		Capture:       gemmCaptureFile,
 		SampleMarking: kernelrank.Retained,
 		Describe: func(v autotune.Variant) ([]kernelrank.Launch, kernelrank.Work, error) {
