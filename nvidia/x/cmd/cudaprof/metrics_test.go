@@ -916,11 +916,20 @@ func TestCollectSetsSampledAside(t *testing.T) {
 	for i, d := range []uint64{10, 10, 9000, 25, 10} {
 		activities = append(activities, captureActivity{Process: 10, Subtype: "kernel", Name: "k0", Valid: true, Correlation: uint32(i + 1), Start: uint64(i) * 10000, End: uint64(i)*10000 + d})
 	}
+	// Two launches of a replayed graph: counted, never sampled.
+	activities = append(activities,
+		captureActivity{Process: 10, Subtype: "kernel", Name: "gemv", Valid: true, GraphID: 4, Correlation: 40, Start: 90000, End: 90007},
+		captureActivity{Process: 10, Subtype: "kernel", Name: "gemv", Valid: true, GraphID: 4, Correlation: 40, Start: 90010, End: 90017},
+		captureActivity{Process: 10, Subtype: "memcpy", Valid: true, GraphID: 4, Correlation: 40, Start: 90020, End: 90030})
 	kept := m.collect(activities)
+	if m.GraphRecords != 2 || !strings.HasPrefix(m.GraphNote, "no counters for the 2 kernel launches of CUDA graph replays") {
+		t.Errorf("graph records %d, note %q; want 2 and a note naming them", m.GraphRecords, m.GraphNote)
+	}
+	kept = kept[:2]
 	if len(kept) != 2 || kept[0].Correlation != 1 || kept[1].Correlation != 5 {
 		t.Fatalf("collect kept %+v, want launches 1 and 5", kept)
 	}
-	if m.SetAside == nil || m.SetAside.Records != 3 || m.KernelNanos != 20 || len(m.Kernels) != 1 || m.Kernels[0].Nanos != 20 || m.Kernels[0].Records != 2 {
+	if m.SetAside == nil || m.SetAside.Records != 3 || m.KernelNanos != 34 || len(m.Kernels) != 1 || m.Kernels[0].Nanos != 20 || m.Kernels[0].Records != 2 {
 		t.Errorf("set aside %+v, kernel ns %d, kernels %+v; want 3 records aside and 20 ns over 2 records left", m.SetAside, m.KernelNanos, m.Kernels)
 	}
 	data, err := json.Marshal(m)
@@ -932,5 +941,45 @@ func TestCollectSetsSampledAside(t *testing.T) {
 	}
 	if note := projectionNotes(captureResult{Metrics: m}); !strings.Contains(note, "set aside 3 kernel record(s) (9.035µs)") || !strings.Contains(note, "1 launch(es) sampled") {
 		t.Errorf("projection note %q does not report the records set aside", note)
+	}
+}
+
+// TestCollectMetricsGraphReplay checks what a capture says of a target that
+// launches its kernels by CUDA graph replay, which the sampler never sees:
+// the reason names it, and the report carries the note.
+func TestCollectMetricsGraphReplay(t *testing.T) {
+	dir := t.TempDir()
+	writeAgentMetrics(t, dir, 1, map[string]any{}, nil)
+	m := &captureMetrics{dir: dir, plan: &stubPlan{}}
+	m.collect([]captureActivity{
+		{Process: 1, Subtype: "kernel", Name: "attention", Valid: true, GraphID: 2, Start: 10, End: 20},
+		{Process: 1, Subtype: "kernel", Name: "attention", GraphID: 2, Start: 30, End: 40}, // not valid
+		{Process: 1, Subtype: "memcpy", Valid: true, GraphID: 2, Start: 50, End: 60},
+	})
+	if want := "the target launched kernels only by CUDA graph replay, which the sampler does not sample"; m.Reason != want || m.GraphRecords != 1 {
+		t.Errorf("reason %q with %d graph records, want %q with 1", m.Reason, m.GraphRecords, want)
+	}
+	m.Chip, m.Kernels = "STUB", []kernelMetrics{{Name: "k0", State: "ok"}}
+	status, err := json.Marshal(map[string]any{"status": map[string]any{"metrics": m}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := icacheReport(&cudacapture.Capture{Files: map[string][]byte{"capture-status.json": status}}, regexp.MustCompile(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := r.write(&b); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "\nno counters for the 1 kernel launches of CUDA graph replays: ") {
+		t.Errorf("report does not carry the graph note:\n%s", b.String())
+	}
+	// With no graph record there is neither.
+	writeAgentMetrics(t, dir, 1, map[string]any{}, nil)
+	m = &captureMetrics{dir: dir, plan: &stubPlan{}}
+	m.collect([]captureActivity{{Process: 1, Subtype: "kernel", Name: "attention", Valid: true, Start: 10, End: 20}})
+	if m.Reason != "the target launched no kernel the sampler saw" || m.GraphRecords != 0 || m.GraphNote != "" {
+		t.Errorf("without a graph: reason %q, %d graph records, note %q", m.Reason, m.GraphRecords, m.GraphNote)
 	}
 }

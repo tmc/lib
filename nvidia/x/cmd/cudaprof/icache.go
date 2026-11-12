@@ -31,6 +31,9 @@ type IcacheReport struct {
 	// not all in Names is absent from every row, never zero.
 	Names       []string            `json:"names,omitempty"`
 	Unavailable []metricUnavailable `json:"unavailable,omitempty"`
+	// GraphNote says that the capture's graph-replayed kernels have no
+	// counters, when it has any.
+	GraphNote string `json:"graph_note,omitempty"`
 	// LaunchesSeen and Sampled say how much of the run the counters are
 	// drawn from; SampledNanos is what sampling cost.
 	LaunchesSeen uint64       `json:"launches_seen"`
@@ -154,6 +157,7 @@ func icacheReport(cap *cudacapture.Capture, re *regexp.Regexp) (*IcacheReport, e
 		return r, nil
 	}
 	r.Reason, r.Chip, r.Names, r.Unavailable = m.Reason, m.Chip, m.Names, m.Unavailable
+	r.GraphNote = m.GraphNote
 	r.LaunchesSeen, r.Sampled, r.SampledNanos = m.LaunchesSeen, m.Sampled, m.SpentNanos
 	images := map[string][]byte{}
 	for _, mod := range cap.Modules {
@@ -314,6 +318,9 @@ func (r *IcacheReport) write(w io.Writer) error {
 	fmt.Fprintln(w, "cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed")
 	for _, u := range r.Unavailable {
 		fmt.Fprintf(w, "unavailable on %s: %s (%s)\n", r.Chip, u.Name, u.Error)
+	}
+	if r.GraphNote != "" {
+		fmt.Fprintln(w, r.GraphNote)
 	}
 	var table bytes.Buffer
 	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)

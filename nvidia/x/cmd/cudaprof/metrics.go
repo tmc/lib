@@ -195,6 +195,13 @@ type captureMetrics struct {
 	// KernelNanos is the summed duration of every valid kernel record in
 	// the capture, the denominator of each kernel's share.
 	KernelNanos uint64 `json:"kernel_ns,omitempty"`
+	// GraphRecords counts the capture's kernel records that came from a
+	// CUDA graph replay. The sampler acts on driver launch calls, and a
+	// graph replay is one call that launches no kernel by itself, so no
+	// node of a replayed graph is sampled: GraphNote says so when there
+	// are any.
+	GraphRecords uint64 `json:"graph_records,omitempty"`
+	GraphNote    string `json:"graph_note,omitempty"`
 	// SetAside is what sampling removed from the capture's projection.
 	SetAside  *metricsSetAside `json:"set_aside,omitempty"`
 	Processes []metricsProcess `json:"processes,omitempty"`
@@ -591,6 +598,9 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			continue
 		}
 		m.KernelNanos += a.End - a.Start
+		if a.GraphID != 0 {
+			m.GraphRecords++
+		}
 		km := byName[a.Name]
 		if km == nil {
 			continue
@@ -618,11 +628,16 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 		m.Kernels = append(m.Kernels, *km)
 	}
 	sort.SliceStable(m.Kernels, func(i, j int) bool { return m.Kernels[i].Nanos > m.Kernels[j].Nanos })
+	if m.GraphRecords > 0 {
+		m.GraphNote = fmt.Sprintf("no counters for the %d kernel launches of CUDA graph replays: the sampler samples kernels launched by a driver launch call, and a graph replay launches its nodes inside one call", m.GraphRecords)
+	}
 	switch {
 	case len(files) == 0:
 		m.Reason = "the agent wrote no counter report"
 	case m.Sets == 0 && len(reasons) > 0:
 		m.Reason = strings.Join(dedupe(reasons), "; ")
+	case m.Sets == 0 && m.LaunchesSeen == 0 && m.GraphRecords > 0:
+		m.Reason = "the target launched kernels only by CUDA graph replay, which the sampler does not sample"
 	case m.Sets == 0 && m.LaunchesSeen == 0:
 		m.Reason = "the target launched no kernel the sampler saw"
 	case m.Sets == 0 && failed != "":
