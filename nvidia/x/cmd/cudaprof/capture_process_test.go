@@ -117,3 +117,116 @@ func TestCaptureSignalFailureKeepsStatus(t *testing.T) {
 		})
 	}
 }
+
+// TestCaptureProcessLateObserver models a controller that is not running when
+// the bound after SIGKILL expires. The child became waitable in the meantime,
+// so the last observation, not the expired timer, decides the outcome.
+func TestCaptureProcessLateObserver(t *testing.T) {
+	for i := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		killed, waitable, waits := false, false, 0
+		ops := captureProcessOps{
+			ready: func() (bool, error) {
+				if !killed || waitable {
+					return waitable, nil
+				}
+				// Stay off the processor past the bound and one tick, then
+				// report the state from before: both timers have fired by
+				// the time waitCaptureProcess looks at them.
+				time.Sleep(25 * time.Millisecond)
+				waitable = true
+				return false, nil
+			},
+			policy: func() error { return nil },
+			signal: func(sig syscall.Signal) error {
+				killed = killed || sig == syscall.SIGKILL
+				return nil
+			},
+			reap: func() error { waits++; return nil },
+		}
+		cancelled, waitErr, err := waitCaptureProcess(ctx, time.Millisecond, ops)
+		if !cancelled || waitErr != nil || err != nil || waits != 1 {
+			t.Fatalf("run %d: cancelled=%v waitErr=%v err=%v waits=%d, want a reaped child", i, cancelled, waitErr, err, waits)
+		}
+	}
+}
+
+// TestCaptureProcessNeverWaitable keeps the bound: a child that never becomes
+// waitable after SIGKILL is reported as unknown closure, without a reap.
+func TestCaptureProcessNeverWaitable(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	waits := 0
+	ops := captureProcessOps{
+		ready:  func() (bool, error) { return false, nil },
+		policy: func() error { return nil },
+		signal: func(syscall.Signal) error { return nil },
+		reap:   func() error { waits++; return nil },
+	}
+	cancelled, waitErr, err := waitCaptureProcess(ctx, time.Millisecond, ops)
+	if !cancelled || waitErr != nil || err == nil || waits != 0 {
+		t.Fatalf("cancelled=%v waitErr=%v err=%v waits=%d, want unknown closure", cancelled, waitErr, err, waits)
+	}
+}
+
+// TestCaptureSignalFailureWaitsForLeader refuses a group signal while the
+// leader is not waitable yet, as a group does whose members are all exiting.
+// The leader's status is still retained once it can be waited for.
+func TestCaptureSignalFailureWaitsForLeader(t *testing.T) {
+	for _, fail := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		t.Run(fail.String(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			want := errors.New("native exit retained")
+			refused, observed, waits := false, 0, 0
+			cancelled, got, err := waitCaptureProcess(ctx, time.Millisecond, captureProcessOps{
+				group: true,
+				ready: func() (bool, error) {
+					if !refused {
+						return false, nil
+					}
+					observed++
+					return observed > 1, nil
+				},
+				policy: func() error { return nil },
+				signal: func(sig syscall.Signal) error {
+					if sig == fail {
+						refused = true
+						return syscall.EPERM
+					}
+					return nil
+				},
+				reap: func() error { waits++; return want },
+			})
+			if !cancelled || got != want || err == nil || waits != 1 {
+				t.Fatalf("lost owned exit: cancelled=%v wait=%v closure=%v waits=%d", cancelled, got, err, waits)
+			}
+		})
+	}
+}
+
+// TestCaptureSettle gives a killed child longer than a short grace to become
+// waitable: the bound after SIGKILL is the larger of grace and settle.
+func TestCaptureSettle(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var killed time.Time
+	waits := 0
+	const exits = 60 * time.Millisecond
+	cancelled, waitErr, err := waitCaptureProcess(ctx, time.Millisecond, captureProcessOps{
+		settle: time.Hour,
+		ready:  func() (bool, error) { return !killed.IsZero() && time.Since(killed) >= exits, nil },
+		policy: func() error { return nil },
+		signal: func(sig syscall.Signal) error {
+			if sig == syscall.SIGKILL {
+				killed = time.Now()
+			}
+			return nil
+		},
+		reap: func() error { waits++; return nil },
+	})
+	if !cancelled || waitErr != nil || err != nil || waits != 1 {
+		t.Fatalf("cancelled=%v waitErr=%v err=%v waits=%d, want a reaped child", cancelled, waitErr, err, waits)
+	}
+}
