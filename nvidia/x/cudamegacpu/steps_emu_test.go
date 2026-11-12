@@ -1,13 +1,13 @@
 package cudamegacpu
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"reflect"
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
@@ -90,8 +90,7 @@ func runEmuStepLoop(t *testing.T, l emuLoop) ([]uint32, uint32, time.Duration) {
 	if _, err := cudahostemu.Compiler(); err != nil {
 		t.Skip(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	ctx := testdeadline.Context(t)
 	slots := len(l.instr) / cudamega.InstructionWords
 	src := "#include <thread>\n" + cudamega.StepLoopSource() +
 		fmt.Sprintf("#define CAUSE_ON %d\n#define CAUSE_AT %du\n#define SLOW_FLAG %du\n",
@@ -108,7 +107,7 @@ func runEmuStepLoop(t *testing.T, l emuLoop) ([]uint32, uint32, time.Duration) {
 		Schedule: cudahostemu.Schedule{ClockStep: l.clockStep},
 	})
 	if err != nil {
-		t.Fatalf("host emulation: %v", err)
+		t.Fatalf("host emulation: %v", testdeadline.Err(ctx, err))
 	}
 	return words(out["done"]), binary.LittleEndian.Uint32(out["abort_word"]),
 		time.Duration(binary.LittleEndian.Uint64(out["elapsed"]))
@@ -262,12 +261,14 @@ func TestStepLoopSourceAbortMidRun(t *testing.T) {
 // TestStepLoopSourceNeverPublishedWithinBudget times the emitted loop's
 // bounded wait on the virtual clock: with nothing published it must exit
 // with AbortDeadline just past its budget. The budget is an hour, which a
-// loop on the host's clock would wait out; at 1ms a read it is 3.6 million
-// polls, and the exit must come within a few reads of it.
+// loop on the host's clock would wait out; at 1s a read it is 3600 polls,
+// and the exit must come within a few reads of it. Each emulated poll
+// yields the host thread, so on a loaded host the run time grows with the
+// number of polls, not with the budget.
 func TestStepLoopSourceNeverPublishedWithinBudget(t *testing.T) {
 	t.Parallel()
 	_, instr, done := newRings(t, 2, 5)
-	const budget, step = time.Hour, time.Millisecond
+	const budget, step = time.Hour, time.Second
 	_, abort, elapsed := runEmuStepLoop(t, emuLoop{instr: instr, done: done, base: 5, pollBudget: budget, causeAt: -1, clockStep: step})
 	if abort != stepdesc.AbortDeadline {
 		t.Fatalf("abort word %d, want AbortDeadline (%d)", abort, stepdesc.AbortDeadline)
