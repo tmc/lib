@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -54,7 +55,8 @@ func TestPreloadSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `asm volatile("` + instr + `" :: "l"(map), "r"(c0), "r"(c1), "l"(policy) : "memory");`; strings.Count(src, want) != 1 {
+	if want := `            if (box % parts == part)
+                asm volatile("` + instr + `" :: "l"(map), "r"(c0), "r"(c1), "l"(policy) : "memory");`; strings.Count(src, want) != 1 {
 		t.Errorf("source issues %s %d times, want once", want, strings.Count(src, want))
 	}
 	if strings.Contains(src, "EG_PRELOAD_PREFETCH") {
@@ -62,7 +64,7 @@ func TestPreloadSource(t *testing.T) {
 	}
 
 	// 32 rows of 256 bf16 values: 512 bytes a row, in boxes of 256 by 32.
-	const call = "        if (threadIdx.x == 0) eg_preload_l2(&eg_pl_w, 512, 32, 256, 32);\n"
+	call := fmt.Sprintf("        if (threadIdx.x == 0) eg_preload_l2(&eg_pl_w, 512, 32, 256, 32, eg_local, %d);\n", m.Stages[1].Blocks)
 	if n := strings.Count(src, "eg_preload_l2(&"); n != 1 {
 		t.Errorf("source calls eg_preload_l2 %d times, want once", n)
 	}
@@ -98,6 +100,96 @@ func TestPreloadSource(t *testing.T) {
 	undone = strings.Replace(undone, ", epoch, eg_pl_w);", ", epoch);", 1)
 	if !strings.Contains(launcher, ", epoch, eg_pl_w);") || undone != plainLauncher {
 		t.Errorf("launcher is\n%s\nwant the plain launcher encoding the map and passing it last", launcher)
+	}
+}
+
+// preloadLoop is the loop of eg_preload_l2 as the source must spell it for
+// preloadBoxes to be a model of it.
+const preloadLoop = `    int box = 0;
+    for (int c1 = 0; c1 < outer; c1 += box_outer)
+        for (int c0 = 0; c0 < inner; c0 += box_inner, ++box)
+            if (box % parts == part)
+                asm volatile(`
+
+// preloadBoxes returns the box coordinates that a call of eg_preload_l2
+// with these arguments asks for.
+func preloadBoxes(inner, outer, boxInner, boxOuter, part, parts int) [][2]int {
+	var boxes [][2]int
+	box := 0
+	for c1 := 0; c1 < outer; c1 += boxOuter {
+		for c0 := 0; c0 < inner; c0 += boxInner {
+			if box%parts == part {
+				boxes = append(boxes, [2]int{c0, c1})
+			}
+			box++
+		}
+	}
+	return boxes
+}
+
+// TestPreloadPartition checks that the blocks of a stage ask for each box
+// of a preloaded tensor once between them, whatever the number of blocks
+// and boxes. It reads the arguments each block passes from the emitted
+// call and runs them through a model of the emitted loop.
+func TestPreloadPartition(t *testing.T) {
+	call := regexp.MustCompile(`if \(threadIdx\.x == 0\) eg_preload_l2\(&eg_pl_w, (\d+), (\d+), (\d+), (\d+), (\w+), (\d+)\);`)
+	for _, tt := range []struct {
+		shape  []int // of w, bf16
+		blocks int   // of the preloading stage
+	}{
+		{[]int{32, 256}, 1},
+		{[]int{32, 256}, 2},
+		{[]int{32, 256}, 3},
+		{[]int{32, 256}, 7},   // more blocks than boxes
+		{[]int{600, 1024}, 4}, // 8 boxes along a row, 3 down
+		{[]int{600, 1024}, 5},
+		{[]int{600, 1024}, 24},
+		{[]int{600, 1024}, 25},
+	} {
+		m := implRowGEMM(t)
+		i := slices.IndexFunc(m.Inputs, func(t Tensor) bool { return t.Name == "w" })
+		m.Inputs = slices.Clone(m.Inputs)
+		m.Inputs[i].Shape = tt.shape
+		m.Stages[1].Blocks = tt.blocks
+		m.Stages[1].Impl.Preload = []Preload{{"w", LoadL2}}
+		src, err := m.CUDA()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(src, preloadLoop) != 1 {
+			t.Fatalf("eg_preload_l2 does not loop as the model does:\n%s", preloadLoop)
+		}
+		args := call.FindAllStringSubmatch(src, -1)
+		if len(args) != 1 {
+			t.Fatalf("w %v, %d blocks: %d preload calls, want 1", tt.shape, tt.blocks, len(args))
+		}
+		var n [4]int
+		for j := range n {
+			n[j], _ = strconv.Atoi(args[0][1+j])
+		}
+		inner, outer, boxInner, boxOuter := n[0], n[1], n[2], n[3]
+		parts, _ := strconv.Atoi(args[0][6])
+		if args[0][5] != "eg_local" || parts != tt.blocks {
+			t.Errorf("w %v, %d blocks: block passes part %s of %d, want its stage-local index of %d", tt.shape, tt.blocks, args[0][5], parts, tt.blocks)
+		}
+		if inner != tt.shape[1]*2 || outer != tt.shape[0] {
+			t.Errorf("w %v: preload covers %d bytes by %d rows", tt.shape, inner, outer)
+		}
+		asked := make(map[[2]int]int)
+		for local := range tt.blocks { // eg_local of each block of the stage
+			for _, b := range preloadBoxes(inner, outer, boxInner, boxOuter, local, parts) {
+				asked[b]++
+			}
+		}
+		boxes := ((inner + boxInner - 1) / boxInner) * ((outer + boxOuter - 1) / boxOuter)
+		if len(asked) != boxes {
+			t.Errorf("w %v, %d blocks: %d of %d boxes asked for", tt.shape, tt.blocks, len(asked), boxes)
+		}
+		for b, k := range asked {
+			if k != 1 {
+				t.Errorf("w %v, %d blocks: box %v asked for %d times, want once", tt.shape, tt.blocks, b, k)
+			}
+		}
 	}
 }
 

@@ -87,8 +87,12 @@ func (m Megakernel) kernelParams(preloads []Tensor) []string {
 	return params
 }
 
-// preloadCUDA returns the statements that issue the L2 preloads of st,
-// for the first thread of each of its blocks.
+// preloadCUDA returns the statements that issue the L2 preloads of st.
+// The stage's blocks divide a tensor's boxes among them, so that each box
+// is asked for once in a launch and not once by every block: the first
+// thread of the block with stage-local index eg_local asks for the boxes
+// whose index, counting along rows first, is eg_local modulo the stage's
+// blocks.
 func preloadCUDA(ind string, st MegaStage, preloads []Tensor) string {
 	var b strings.Builder
 	for _, p := range st.Impl.Preload {
@@ -97,8 +101,8 @@ func preloadCUDA(ind string, st MegaStage, preloads []Tensor) string {
 		}
 		t := preloads[slices.IndexFunc(preloads, func(t Tensor) bool { return t.Name == p.Tensor })]
 		inner, outer, boxInner, boxOuter, _ := preloadMap(t)
-		fmt.Fprintf(&b, "%sif (threadIdx.x == 0) eg_preload_l2(&%s, %d, %d, %d, %d);\n",
-			ind, preloadParam(t.Name), inner, outer, boxInner, boxOuter)
+		fmt.Fprintf(&b, "%sif (threadIdx.x == 0) eg_preload_l2(&%s, %d, %d, %d, %d, eg_local, %d);\n",
+			ind, preloadParam(t.Name), inner, outer, boxInner, boxOuter, max(st.Blocks, 1))
 	}
 	return b.String()
 }
@@ -131,18 +135,23 @@ typedef CUtensorMap eg_pl_tmap;
 #define EG_PL_TMAP const __grid_constant__ eg_pl_tmap
 #endif
 
-// eg_preload_l2 asks for the bytes of a row-major [outer, inner] byte
-// tensor in the L2 cache, a box at a time, and does not wait for them.
-EG_DEV void eg_preload_l2(const eg_pl_tmap* map, int inner, int outer, int box_inner, int box_outer) {
+// eg_preload_l2 asks for bytes of a row-major [outer, inner] byte tensor
+// in the L2 cache, a box at a time, and does not wait for them. Of the
+// boxes, counted along a row and then down the rows, it asks for those
+// whose index is part modulo parts: callers that pass each part once ask
+// for each box once.
+EG_DEV void eg_preload_l2(const eg_pl_tmap* map, int inner, int outer, int box_inner, int box_outer, int part, int parts) {
 #if defined(EG_HOST_EMU) || defined(EG_EMU)
-    (void)map; (void)inner; (void)outer; (void)box_inner; (void)box_outer;
+    (void)map; (void)inner; (void)outer; (void)box_inner; (void)box_outer; (void)part; (void)parts;
 #else
     uint64_t policy;
     const float all = 1.0f;
     asm volatile("createpolicy.fractional.L2::evict_normal.b64 %0, %1;" : "=l"(policy) : "f"(all));
+    int box = 0;
     for (int c1 = 0; c1 < outer; c1 += box_outer)
-        for (int c0 = 0; c0 < inner; c0 += box_inner)
-            asm volatile("EG_PRELOAD_PREFETCH" :: "l"(map), "r"(c0), "r"(c1), "l"(policy) : "memory");
+        for (int c0 = 0; c0 < inner; c0 += box_inner, ++box)
+            if (box % parts == part)
+                asm volatile("EG_PRELOAD_PREFETCH" :: "l"(map), "r"(c0), "r"(c1), "l"(policy) : "memory");
 #endif
 }
 
