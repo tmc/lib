@@ -81,12 +81,12 @@ func TestLookupProfileMiss(t *testing.T) {
 }
 
 // TestDatasheetProvenance checks that every datasheet value is unverified
-// and explains itself, so that only a probe can make a value [Probed].
+// or unknown and explains itself, so that only a probe can make a value [Probed].
 func TestDatasheetProvenance(t *testing.T) {
 	for _, p := range datasheet {
 		for name, v := range p.values() {
-			if v.Source != Unverified || v.Note == "" {
-				t.Errorf("%s/%s: %s = %+v, want unverified with a note", p.Target, p.Product, name, *v)
+			if v.Source != Unverified && v.Source != Unknown || v.Note == "" {
+				t.Errorf("%s/%s: %s = %+v, want unverified or unknown with a note", p.Target, p.Product, name, *v)
 			}
 		}
 		if _, ok := LookupTarget(p.Target); !ok {
@@ -274,5 +274,36 @@ func TestValidateUnknownValue(t *testing.T) {
 	p.SMs.Value = 132
 	if err := p.Validate(); err == nil {
 		t.Error("Validate(unknown SMs 132) = nil, want an error")
+	}
+}
+
+// TestNVLinkGeneration checks the NVLink generation each product's
+// datasheet states, and that one it does not state is unknown.
+func TestNVLinkGeneration(t *testing.T) {
+	for _, tt := range []struct {
+		product string
+		gen     int64
+		known   bool
+	}{
+		{"A100 SXM4 80GB", 3, true},
+		{"H200", 4, true},
+		{"H100 SXM", 4, true},
+		{"H100 PCIe", 0, false},
+		{"B200", 5, true},
+		{"GB300", 5, true},
+		{"GB10", 0, true},
+		{"L4", 0, true},
+	} {
+		p, err := LookupProfile(tt.product)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.NVLinkGen.Value != tt.gen || p.NVLinkGen.Known() != tt.known {
+			t.Errorf("%s NVLinkGen = %+v, want %d (known %v)", tt.product, p.NVLinkGen, tt.gen, tt.known)
+		}
+	}
+	// sm_90a's products disagree, so the target has no generation.
+	if p, _ := LookupProfile("sm_90a"); p.NVLinkGen.Known() {
+		t.Errorf("sm_90a NVLinkGen = %+v, want unknown", p.NVLinkGen)
 	}
 }

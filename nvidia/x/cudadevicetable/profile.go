@@ -32,6 +32,7 @@ type Profile struct {
 	ClusterSizeOptin    Value // largest cluster with cudaFuncAttributeNonPortableClusterSizeAllowed
 	MemoryGBps          Value // device memory bandwidth, 10⁹ bytes per second
 	NVLinkGBps          Value // GPU-to-GPU NVLink bandwidth per GPU, both directions; 0 without NVLink
+	NVLinkGen           Value // NVLink generation; 0 without NVLink
 }
 
 // Supports reports whether ptxas accepts the named feature for p.Target, as
@@ -85,6 +86,7 @@ func (p *Profile) values() map[string]*Value {
 		"clusterSizeOptin":                 &p.ClusterSizeOptin,
 		"memoryBandwidthGBps":              &p.MemoryGBps,
 		"nvlinkBandwidthGBps":              &p.NVLinkGBps,
+		"nvlinkGeneration":                 &p.NVLinkGen,
 	}
 }
 
