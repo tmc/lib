@@ -200,8 +200,8 @@ func TestReplays(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Replay{
-		{GraphID: 1, Correlation: 7, Start: 1000, End: 1100, SpanNanos: 100, Nodes: 3, KernelSumNanos: 60, KernelBusyNanos: 60, Resolved: true},
-		{GraphID: 1, Correlation: 8, Start: 2000, End: 2100, SpanNanos: 100, Nodes: 2, KernelSumNanos: 150, KernelBusyNanos: 100, Resolved: true},
+		{GraphID: 1, Correlation: 7, Start: 1000, End: 1100, SpanNanos: 100, Nodes: 3, KernelSumNanos: 60, KernelBusyNanos: 60, IdleNanos: 40, Resolved: true},
+		{GraphID: 1, Correlation: 8, Start: 2000, End: 2100, SpanNanos: 100, Nodes: 2, KernelSumNanos: 150, KernelBusyNanos: 100, KernelOverlapNanos: 50, Resolved: true},
 		{GraphID: 2, Correlation: 9, Start: 3000, End: 3030, SpanNanos: 30, Nodes: 1, KernelSumNanos: 30, KernelBusyNanos: 30, Resolved: true},
 		{GraphID: 3, Start: 4000, End: 4500, SpanNanos: 500, Envelope: true},
 	}
@@ -211,8 +211,8 @@ func TestReplays(t *testing.T) {
 
 	graphs := Graphs(got)
 	wantGraphs := []Graph{
-		{GraphID: 1, Replays: 2, Resolved: 2, Nodes: 5, SpanSumNanos: 200, SpanMedianNanos: 100, KernelSumNanos: 210, KernelSumMedianNanos: 60, KernelBusyNanos: 160},
-		{GraphID: 2, Replays: 1, Resolved: 1, Nodes: 1, SpanSumNanos: 30, SpanMedianNanos: 30, KernelSumNanos: 30, KernelSumMedianNanos: 30, KernelBusyNanos: 30},
+		{GraphID: 1, Replays: 2, Resolved: 2, Nodes: 5, SpanSumNanos: 200, SpanMedianNanos: 100, ResolvedSpanSumNanos: 200, KernelSumNanos: 210, KernelSumMedianNanos: 60, KernelBusyNanos: 160, KernelOverlapNanos: 50, IdleNanos: 40},
+		{GraphID: 2, Replays: 1, Resolved: 1, Nodes: 1, SpanSumNanos: 30, SpanMedianNanos: 30, ResolvedSpanSumNanos: 30, KernelSumNanos: 30, KernelSumMedianNanos: 30, KernelBusyNanos: 30},
 		{GraphID: 3, Replays: 1, SpanSumNanos: 500, SpanMedianNanos: 500},
 	}
 	if !reflect.DeepEqual(graphs, wantGraphs) {
@@ -229,9 +229,55 @@ func TestReplaysEnvelopeBoundsNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Replay{{GraphID: 1, Correlation: 7, Start: 1000, End: 1200, SpanNanos: 200, Envelope: true, Nodes: 2, KernelSumNanos: 40, KernelBusyNanos: 40, Resolved: true}}
+	want := []Replay{{GraphID: 1, Correlation: 7, Start: 1000, End: 1200, SpanNanos: 200, Envelope: true, Nodes: 2, KernelSumNanos: 40, KernelBusyNanos: 40, IdleNanos: 160, Resolved: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Replays = %+v, want %+v", got, want)
+	}
+}
+
+// TestReplayOverlap is a replay whose second node starts before the first
+// ends, as a node launched with programmatic stream serialization can: the
+// node durations add up to more than the device span, by the overlap.
+func TestReplayOverlap(t *testing.T) {
+	const us = 1000
+	tests := []struct {
+		name                           string
+		nodes                          [][2]int64 // start, end in us
+		sum, span, busy, overlap, idle int64      // in us
+	}{
+		{"overlap", [][2]int64{{0, 10}, {8, 20}, {20, 25}}, 27, 25, 25, 2, 0},
+		{"serial", [][2]int64{{0, 10}, {10, 20}, {20, 25}}, 25, 25, 25, 0, 0},
+		{"idle", [][2]int64{{0, 10}, {12, 20}, {20, 25}}, 23, 25, 23, 0, 2},
+		{"overlap and idle", [][2]int64{{0, 10}, {8, 20}, {23, 25}}, 24, 25, 22, 2, 3},
+		{"nested", [][2]int64{{0, 25}, {5, 10}, {5, 10}}, 35, 25, 25, 10, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var acts []timeline.Activity
+			for _, n := range tt.nodes {
+				acts = append(acts, node(9, 4, n[0]*us, (n[1]-n[0])*us))
+			}
+			replays, err := Replays(acts, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(replays) != 1 {
+				t.Fatalf("%d replays, want 1", len(replays))
+			}
+			r := replays[0]
+			got := [5]int64{r.KernelSumNanos, r.SpanNanos, r.KernelBusyNanos, r.KernelOverlapNanos, r.IdleNanos}
+			want := [5]int64{tt.sum * us, tt.span * us, tt.busy * us, tt.overlap * us, tt.idle * us}
+			if got != want {
+				t.Errorf("sum, span, busy, overlap, idle = %v, want %v", got, want)
+			}
+			if r.KernelSumNanos != r.SpanNanos+r.KernelOverlapNanos-r.IdleNanos {
+				t.Errorf("sum %d != span %d + overlap %d - idle %d", r.KernelSumNanos, r.SpanNanos, r.KernelOverlapNanos, r.IdleNanos)
+			}
+			g := Graphs(replays)[0]
+			if g.KernelOverlapNanos != want[3] || g.IdleNanos != want[4] || g.ResolvedSpanSumNanos != want[1] {
+				t.Errorf("graph overlap, idle, resolved span = %d, %d, %d; want %d, %d, %d", g.KernelOverlapNanos, g.IdleNanos, g.ResolvedSpanSumNanos, want[3], want[4], want[1])
+			}
+		})
 	}
 }
 

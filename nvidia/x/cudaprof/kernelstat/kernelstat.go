@@ -231,12 +231,21 @@ type Replay struct {
 	// Nodes counts the kernel records that ran as nodes of this replay.
 	// KernelSumNanos adds up their durations, counting overlap once per
 	// node; KernelBusyNanos is the time at least one of them was running.
-	// All three are zero, and Resolved false, for a replay known only by
+	// KernelOverlapNanos is KernelSumNanos - KernelBusyNanos, the time the
+	// sum counts more than once because nodes ran at the same time, and
+	// IdleNanos is SpanNanos - KernelBusyNanos, the part of the span in
+	// which no node ran, so that
+	//
+	//	KernelSumNanos == SpanNanos + KernelOverlapNanos - IdleNanos
+	//
+	// All five are zero, and Resolved false, for a replay known only by
 	// its envelope.
-	Nodes           int   `json:"nodes"`
-	KernelSumNanos  int64 `json:"kernel_sum_ns"`
-	KernelBusyNanos int64 `json:"kernel_busy_ns"`
-	Resolved        bool  `json:"resolved"`
+	Nodes              int   `json:"nodes"`
+	KernelSumNanos     int64 `json:"kernel_sum_ns"`
+	KernelBusyNanos    int64 `json:"kernel_busy_ns"`
+	KernelOverlapNanos int64 `json:"kernel_overlap_ns"`
+	IdleNanos          int64 `json:"idle_ns"`
+	Resolved           bool  `json:"resolved"`
 }
 
 // ErrUnseparated reports node kernels that carry a graph id and no
@@ -295,7 +304,12 @@ func Replays(acts, envelopes []timeline.Activity) ([]Replay, error) {
 		out = append(out, Replay{Journal: e.Journal, GraphID: e.GraphID, Correlation: e.Correlation, Start: e.Start, End: e.End, Envelope: true})
 	}
 	for i := range out {
-		out[i].SpanNanos = out[i].End - out[i].Start
+		r := &out[i]
+		r.SpanNanos = r.End - r.Start
+		if r.Resolved {
+			r.KernelOverlapNanos = r.KernelSumNanos - r.KernelBusyNanos
+			r.IdleNanos = r.SpanNanos - r.KernelBusyNanos
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out, nil
@@ -314,9 +328,17 @@ type Graph struct {
 	SpanSumNanos    int64 `json:"device_span_sum_ns"`
 	SpanMedianNanos int64 `json:"device_span_median_ns"`
 
+	// ResolvedSpanSumNanos adds up the spans of the resolved replays, the
+	// spans the kernel figures can be set against:
+	//
+	//	KernelSumNanos == ResolvedSpanSumNanos + KernelOverlapNanos - IdleNanos
+	ResolvedSpanSumNanos int64 `json:"resolved_device_span_sum_ns"`
+
 	KernelSumNanos       int64 `json:"kernel_sum_ns"`
 	KernelSumMedianNanos int64 `json:"kernel_sum_median_ns"`
 	KernelBusyNanos      int64 `json:"kernel_busy_ns"`
+	KernelOverlapNanos   int64 `json:"kernel_overlap_ns"`
+	IdleNanos            int64 `json:"idle_ns"`
 }
 
 // Graphs summarizes replays by graph, most replayed first.
@@ -347,6 +369,9 @@ func Graphs(replays []Replay) []Graph {
 			g.g.Nodes += r.Nodes
 			g.g.KernelSumNanos += r.KernelSumNanos
 			g.g.KernelBusyNanos += r.KernelBusyNanos
+			g.g.KernelOverlapNanos += r.KernelOverlapNanos
+			g.g.IdleNanos += r.IdleNanos
+			g.g.ResolvedSpanSumNanos += r.SpanNanos
 			g.sums = append(g.sums, r.KernelSumNanos)
 		}
 	}
