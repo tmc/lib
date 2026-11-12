@@ -1,0 +1,1592 @@
+{
+	"schema": 2,
+	"id": "autotune_sgemm_256x256x256_sm_121a",
+	"experiment": "autotune_sgemm_256x256x256_sm_121a",
+	"workload": {
+		"label": "tiled SGEMM",
+		"shapes": {
+			"k": 256,
+			"m": 256,
+			"n": 256
+		}
+	},
+	"device": {
+		"product": "NVIDIA GB10",
+		"arch": "sm_121a",
+		"driver": "580.173.02",
+		"marking": "retained",
+		"facts": {
+			"l2_bytes": {
+				"value": 25165824,
+				"basis": "probed",
+				"note": "autotune hardware twin for sm_121a: the size the device table's probe of the product read from the driver, not measured"
+			},
+			"memory_bytes": {
+				"value": 137438953472,
+				"basis": "unverified",
+				"note": "autotune hardware twin for sm_121a: a device table or hand-entered value, not measured"
+			},
+			"sm_count": {
+				"value": 48,
+				"basis": "unverified",
+				"note": "autotune hardware twin for sm_121a: a device table or hand-entered value, not measured"
+			}
+		}
+	},
+	"toolchain": {
+		"compiler": "NVRTC, as loaded by nvidia/nvrtc",
+		"flags": "physical target sm_121a, no compile cache, no other options",
+		"profiler": "CUDA events; CUPTI PC sampling at period 2^12",
+		"marking": "retained"
+	},
+	"boundary": {
+		"kind": "device_span",
+		"method": "cuEventElapsedTime between events recorded on the stream before and after one launch",
+		"marking": "retained"
+	},
+	"candidates": [
+		{
+			"name": "t128_k8_s2_spill",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						2,
+						2,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"static_shared_bytes": 16384
+				}
+			],
+			"work": {
+				"read_bytes": 1048576,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"outcome": "failed",
+			"source_sha256": "1f2a117f2a93da1697bcbcfadf3bb649ad86e2c2ee066ebfc26035c391ca0a97"
+		},
+		{
+			"name": "t16_k16_s3",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						16,
+						16,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 37,
+					"static_shared_bytes": 6144
+				}
+			],
+			"work": {
+				"read_bytes": 8388608,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "1a4f01490271f7ad4b7eec6da1ce2483aac4e7e6e9c07cc2106a4473221b35cf",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 16656,
+					"source": "autotune stall histogram of t16_k16_s3: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t16_k16_s3"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.05361431316042267,
+					"source": "autotune stall histogram of t16_k16_s3"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.4700408261287224,
+					"source": "autotune stall histogram of t16_k16_s3"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.00420268972142171,
+					"source": "autotune stall histogram of t16_k16_s3"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.27743756003842457,
+					"source": "autotune stall histogram of t16_k16_s3"
+				}
+			],
+			"samples": [
+				{
+					"ns": 32544,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34624,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34144,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34176,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33888,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34240,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33888,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34080,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33952,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34048,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t16_k8_s2",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						16,
+						16,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 39,
+					"static_shared_bytes": 2048
+				}
+			],
+			"work": {
+				"read_bytes": 8388608,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "4a2e817ee53e24a9dee258aab296a730ff1ae362d11a239ceaaff290d424515e",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 16904,
+					"source": "autotune stall histogram of t16_k8_s2: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t16_k8_s2"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.19628490298154283,
+					"source": "autotune stall histogram of t16_k8_s2"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.4119734973970658,
+					"source": "autotune stall histogram of t16_k8_s2"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0024846190250828208,
+					"source": "autotune stall histogram of t16_k8_s2"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.19983435873166114,
+					"source": "autotune stall histogram of t16_k8_s2"
+				}
+			],
+			"samples": [
+				{
+					"ns": 34592,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34784,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33952,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34080,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 40320,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 35968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34080,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34176,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34176,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34080,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34240,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33920,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34144,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 36096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34048,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t32_k16_s2",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						8,
+						8,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 39,
+					"static_shared_bytes": 8192
+				}
+			],
+			"work": {
+				"read_bytes": 4194304,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "c048d98fcfe85d4af74ba84bfe3cb50d84284f47950e547a8255dd4a43d1b497",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 12476,
+					"source": "autotune stall histogram of t32_k16_s2: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t32_k16_s2"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.03502725232446297,
+					"source": "autotune stall histogram of t32_k16_s2"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.27741263225392754,
+					"source": "autotune stall histogram of t32_k16_s2"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0019236934915036871,
+					"source": "autotune stall histogram of t32_k16_s2"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.4928663033023405,
+					"source": "autotune stall histogram of t32_k16_s2"
+				}
+			],
+			"samples": [
+				{
+					"ns": 26400,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27552,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27840,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 28064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27808,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 28032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27840,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31104,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 29792,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t32_k16_s3",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						8,
+						8,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 39,
+					"static_shared_bytes": 12288
+				}
+			],
+			"work": {
+				"read_bytes": 4194304,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "694289cd6814a1caef48f1b30d784aff09c8a090d9ea079c8e8618433b7baf73",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 11005,
+					"source": "autotune stall histogram of t32_k16_s3: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t32_k16_s3"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.03761926397092231,
+					"source": "autotune stall histogram of t32_k16_s3"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.32058155383916404,
+					"source": "autotune stall histogram of t32_k16_s3"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0021808268968650612,
+					"source": "autotune stall histogram of t32_k16_s3"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.43380281690140843,
+					"source": "autotune stall histogram of t32_k16_s3"
+				}
+			],
+			"samples": [
+				{
+					"ns": 122976,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 185600,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34240,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31264,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30272,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 40096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 36416,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 29920,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30496,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30976,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30080,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 29952,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31264,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30400,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 30592,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 41408,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32352,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 60064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32672,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t32_k8_s2",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						8,
+						8,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 39,
+					"static_shared_bytes": 4096
+				}
+			],
+			"work": {
+				"read_bytes": 4194304,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "ee3fe6685ff98582a9baa865c662f2f1aa894e37980d1d6315bf3ac71db713af",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 11142,
+					"source": "autotune stall histogram of t32_k8_s2: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t32_k8_s2"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.04855501705259379,
+					"source": "autotune stall histogram of t32_k8_s2"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.2979716388440136,
+					"source": "autotune stall histogram of t32_k8_s2"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0006282534553940047,
+					"source": "autotune stall histogram of t32_k8_s2"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.4478549632022976,
+					"source": "autotune stall histogram of t32_k8_s2"
+				}
+			],
+			"samples": [
+				{
+					"ns": 26432,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 28704,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27776,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27776,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27776,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 28000,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 37536,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 28096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27808,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27168,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 27840,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t64_k16_s2",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						4,
+						4,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 48,
+					"static_shared_bytes": 16384
+				}
+			],
+			"work": {
+				"read_bytes": 2097152,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "2232e1bb87166045f5c3c1f8599f35061703dae2c5af536843c74044d1740f30",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 6132,
+					"source": "autotune stall histogram of t64_k16_s2: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t64_k16_s2"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.03261578604044357,
+					"source": "autotune stall histogram of t64_k16_s2"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.23564905414220483,
+					"source": "autotune stall histogram of t64_k16_s2"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0014677103718199608,
+					"source": "autotune stall histogram of t64_k16_s2"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.4969015003261579,
+					"source": "autotune stall histogram of t64_k16_s2"
+				}
+			],
+			"samples": [
+				{
+					"ns": 40736,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32608,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32000,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32000,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t64_k16_s3",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						4,
+						4,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 64,
+					"static_shared_bytes": 24576
+				}
+			],
+			"work": {
+				"read_bytes": 2097152,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "8e26964286ebc7057a7567769972d6639b9111a4940f3b6dc424f2ed289427d5",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 6355,
+					"source": "autotune stall histogram of t64_k16_s3: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t64_k16_s3"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.04280094413847364,
+					"source": "autotune stall histogram of t64_k16_s3"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.25350118017309203,
+					"source": "autotune stall histogram of t64_k16_s3"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.0025177025963808025,
+					"source": "autotune stall histogram of t64_k16_s3"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.4811959087332809,
+					"source": "autotune stall histogram of t64_k16_s3"
+				}
+			],
+			"samples": [
+				{
+					"ns": 32512,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32576,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32128,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31872,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32000,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32032,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31904,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31840,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31968,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32064,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 31936,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32000,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 32096,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		},
+		{
+			"name": "t64_k8_s2",
+			"split": "fit",
+			"launches": [
+				{
+					"kernel": "autotune_gemm",
+					"count": 1,
+					"grid": [
+						4,
+						4,
+						1
+					],
+					"block": [
+						16,
+						16,
+						1
+					],
+					"dynamic_shared_bytes": 0,
+					"registers_per_thread": 38,
+					"static_shared_bytes": 8192
+				}
+			],
+			"work": {
+				"read_bytes": 2097152,
+				"write_bytes": 262144,
+				"working_set_bytes": 786432,
+				"tensor_flops": 0,
+				"scalar_flops": 33554432,
+				"access": "sweep",
+				"derivation": "counted from the kernel source: each block reads its tile's rows of A and columns of B once; an FMA is two FLOPs"
+			},
+			"source_sha256": "688583b00f65d893cce0e35342b3bdee2874096b6679505b3275f1de723df0ef",
+			"profiles": [
+				{
+					"metric": "stall_profile",
+					"value": 6656,
+					"source": "autotune stall histogram of t64_k8_s2: PC samples"
+				},
+				{
+					"metric": "stall_profile.wait_tmem",
+					"value": 0,
+					"source": "autotune stall histogram of t64_k8_s2"
+				},
+				{
+					"metric": "stall_profile.wait_mbarrier",
+					"value": 0.045522836538461536,
+					"source": "autotune stall histogram of t64_k8_s2"
+				},
+				{
+					"metric": "stall_profile.mio_throttle",
+					"value": 0.23978365384615385,
+					"source": "autotune stall histogram of t64_k8_s2"
+				},
+				{
+					"metric": "stall_profile.math_throttle",
+					"value": 0.002704326923076923,
+					"source": "autotune stall histogram of t64_k8_s2"
+				},
+				{
+					"metric": "stall_profile.long_scoreboard",
+					"value": 0.47130408653846156,
+					"source": "autotune stall histogram of t64_k8_s2"
+				}
+			],
+			"samples": [
+				{
+					"ns": 32672,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 36512,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33920,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33920,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33856,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34048,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33824,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34016,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33984,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34144,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34048,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34208,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33952,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34144,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34144,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 34112,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				},
+				{
+					"ns": 33952,
+					"marking": "retained",
+					"capture": "gb10-sgemm-capture.json",
+					"capture_sha256": "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"
+				}
+			]
+		}
+	],
+	"provenance": {
+		"custody": "local",
+		"source": "nvidia/x/egraph/autotune TestAutotuneNativeQualification; capture in testdata/gb10-sgemm-capture.json",
+		"waived": [
+			"interleaved",
+			"resources",
+			"residency",
+			"loser_run"
+		],
+		"commit": "516e0564f9678a76d2d7f51f1d2585f413ba35a1",
+		"date": "2026-11-12",
+		"contention": "one process under an inherited gpu-lock; processes outside the lock are not excluded",
+		"note": "candidates run one after another in the daemon's order: 20 launches under PC sampling, 20 discarded, then the 20 timed"
+	}
+}

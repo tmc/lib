@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -423,5 +424,81 @@ func TestWeightsPredictor(t *testing.T) {
 	}
 	if _, err := p(kernelrank.Decision{}, kernelrank.Candidate{Name: "c"}); !errors.Is(err, kernelrank.ErrUnknown) {
 		t.Errorf("a candidate the predictor was not given: %v, want ErrUnknown", err)
+	}
+}
+
+// TestRetainedGB10Decision checks the decision and capture kept from one
+// native qualification on a GB10: the decision validates, every sample
+// cites the capture's digest and equals the launch time the capture
+// holds, and every candidate that ran has attributed stall samples.
+//
+// The files are the first of three processes of one run, chosen before
+// the run. In that process t32_k16_s3 was disturbed (its first two
+// launches took 123 and 186 us), so its median here is 31.3 us where the
+// other two processes gave 27.9.
+func TestRetainedGB10Decision(t *testing.T) {
+	capture, err := os.ReadFile("testdata/gb10-sgemm-capture.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, err := os.ReadFile("testdata/gb10-sgemm-decision.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d kernelrank.Decision
+	if err := json.Unmarshal(js, &d); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var records []autotune.CaptureRecord
+	if err := json.Unmarshal(capture, &records); err != nil {
+		t.Fatal(err)
+	}
+	p := d.Provenance
+	if p.Custody != kernelrank.Local || len(p.Commit) != 40 || d.Device.Arch != "sm_121a" || d.Device.Driver == "" {
+		t.Errorf("custody %q commit %q arch %q driver %q", p.Custody, p.Commit, d.Device.Arch, d.Device.Driver)
+	}
+	if want := []string{kernelrank.NeedInterleaved, kernelrank.NeedResources, kernelrank.NeedResidency, kernelrank.NeedLoser}; !slices.Equal(p.Waived, want) || !slices.Equal(d.Missing(), want) {
+		t.Errorf("waived %v, missing %v, want %v", p.Waived, d.Missing(), want)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(capture))
+	if len(records) != 9 || len(d.Candidates) != 9 {
+		t.Fatalf("%d capture records and %d candidates, want 9 of each", len(records), len(d.Candidates))
+	}
+	ran := 0
+	for i, c := range d.Candidates {
+		r := records[i]
+		if r.Candidate.Name != c.Name {
+			t.Fatalf("capture record %d is %s, candidate is %s", i, r.Candidate.Name, c.Name)
+		}
+		if c.Outcome == kernelrank.Failed {
+			if r.Error == "" || len(c.Samples) != 0 {
+				t.Errorf("%s: failed with error %q and %d samples", c.Name, r.Error, len(c.Samples))
+			}
+			continue
+		}
+		ran++
+		if len(c.Samples) != 20 || len(r.SamplesUS) != 20 {
+			t.Errorf("%s: %d samples, %d in the capture, want 20", c.Name, len(c.Samples), len(r.SamplesUS))
+			continue
+		}
+		for j, s := range c.Samples {
+			if s.CaptureSHA256 != digest || s.Ns != int64(math.Round(r.SamplesUS[j]*1000)) {
+				t.Errorf("%s: sample %d is %d ns citing %s; the capture holds %g us and hashes to %s", c.Name, j, s.Ns, s.CaptureSHA256, r.SamplesUS[j], digest)
+				break
+			}
+		}
+		n := r.Sampling
+		if n.Entry == 0 || n.NonUser != 0 || r.Stalls.TotalSamples == 0 {
+			t.Errorf("%s: sampler counts %+v, histogram total %d: not attributed", c.Name, n, r.Stalls.TotalSamples)
+		}
+		if i := slices.IndexFunc(c.Profiles, func(p kernelrank.Profile) bool { return p.Metric == kernelrank.NeedStalls }); i < 0 || c.Profiles[i].Value != float64(r.Stalls.TotalSamples) {
+			t.Errorf("%s: no stall profile matching the capture's %d samples", c.Name, r.Stalls.TotalSamples)
+		}
+	}
+	if ran != 8 {
+		t.Errorf("%d candidates ran, want 8", ran)
 	}
 }
