@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -552,5 +554,87 @@ func TestServeTuneExactAB(t *testing.T) {
 			t.Logf("STEP_PAIR m=%d %s_vs_%s kernel_delta=%+.3f%% faster=%d slower=%d p_sign=%.4g",
 				m, arms[p[0]].name, arms[p[1]].name, 100*medianOf(rel), faster, slower, signTestP(faster, slower))
 		}
+	}
+}
+
+// TestServeTuneDecodeHashes writes, to the file LLAMA_SERVE_TUNE_DECODE_HASHES
+// names, the tokens and the SHA-256 of the logit bits of each step of
+// teacher-forced decode at 1, 4, 8 and 16 rows, from a step tuned under
+// the settings in the environment. Run in separate processes with empty
+// tuning caches, it shows whether two cold tunes decode the same bits.
+func TestServeTuneDecodeHashes(t *testing.T) {
+	out := os.Getenv("LLAMA_SERVE_TUNE_DECODE_HASHES")
+	if out == "" {
+		t.Skip("LLAMA_SERVE_TUNE_DECODE_HASHES=path required")
+	}
+	if _, err := cudalock.Inherited(os.Getenv); err != nil {
+		t.Fatalf("native gate enabled without inherited GPU lock: %v", err)
+	}
+	dir := os.Getenv("LLAMA_SERVE_TUNE_CACHE_DIR")
+	if dir == "" {
+		t.Fatal("LLAMA_SERVE_TUNE_CACHE_DIR must name an empty directory")
+	}
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
+		t.Fatalf("tuning cache %s is not an empty directory: %d entries, %v", dir, len(ents), err)
+	}
+	const (
+		steps     = 16
+		prefill   = 32
+		batchRows = 16
+	)
+	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
+	defer cleanup()
+	s, err := newTestServeStep(t, dev, tracker, w, cfg, batchRows)
+	if err != nil {
+		t.Fatalf("newTestServeStep: %v", err)
+	}
+	defer s.close()
+	if err := s.setScaleLogits(true); err != nil {
+		t.Fatalf("setScaleLogits: %v", err)
+	}
+	c := s.runtimeSnapshot.Compiler
+	var b strings.Builder
+	fmt.Fprintf(&b, "autotune=%v tolerance=%v megakernel=%v fp8=%v\n", c.CUBLASLtAutotune, c.CUBLASLtAutotuneTolerance, s.mega != nil, s.fp8)
+	for _, m := range []int{1, 4, 8, 16} {
+		p := s.headP[stepdesc.PadRows(m)]
+		t.Logf("HEAD_PICK m=%d pick=%d", m, slices.IndexFunc(p.candidates, func(c cublaslt.MatmulHeuristicResult) bool { return c.Algo.Data == p.algo.Data }))
+	}
+	ctx := context.Background()
+	for slot := 0; slot < batchRows; slot++ {
+		rows := make([]serveRow, prefill)
+		for j := range rows {
+			rows[j] = serveRow{token: int32((slot*131 + j*17 + 11) % cfg.VocabSize), slot: slot, pos: j}
+		}
+		if _, err := s.run(ctx, rows, []int{prefill - 1}); err != nil {
+			t.Fatalf("prefill slot %d: %v", slot, err)
+		}
+	}
+	for _, m := range []int{1, 4, 8, 16} {
+		rows := make([]serveRow, m)
+		outs := make([]int, m)
+		for r := range outs {
+			outs[r] = r
+		}
+		lg := make([]float32, m*cfg.VocabSize)
+		for i := 0; i < steps; i++ {
+			for r := range rows {
+				rows[r] = serveRow{token: int32((r*37 + i*101 + 5) % cfg.VocabSize), slot: r, pos: prefill + i}
+			}
+			toks, err := s.run(ctx, rows, outs)
+			if err != nil {
+				t.Fatalf("decode m=%d step %d: %v", m, i, err)
+			}
+			if err := dev.WithContext(func() error { return s.logits.Slice(0, len(lg)).CopyToHost(lg) }); err != nil {
+				t.Fatalf("read m=%d step %d logits: %v", m, i, err)
+			}
+			bits := make([]byte, 0, 4*len(lg))
+			for _, v := range lg {
+				bits = binary.LittleEndian.AppendUint32(bits, math.Float32bits(v))
+			}
+			fmt.Fprintf(&b, "m=%d step=%d tokens=%v logits_sha256=%x\n", m, i, toks, sha256.Sum256(bits))
+		}
+	}
+	if err := os.WriteFile(out, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
