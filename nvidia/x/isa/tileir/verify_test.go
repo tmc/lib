@@ -276,3 +276,44 @@ func TestVerifyViews(t *testing.T) {
 		t.Errorf("parsed view kernel does not encode: %v\n%s", err, mod)
 	}
 }
+
+// TestVerifyRegionTokens checks that a token the regions of an operation
+// use is consumed, and that the token the operation yields follows the
+// accesses before it.
+func TestVerifyRegionTokens(t *testing.T) {
+	const tv = "!cuda_tile.tensor_view<?x16xf32, strides=[?,1]>"
+	const pv = "!cuda_tile.partition_view<tile=(4x2), tensor_view<?x16xf32, strides=[?,1]>>"
+	const store = ", {memory_ordering_semantics = weak} : !cuda_tile.token\n"
+	const code = `cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<ptr<f32>>, %n: !cuda_tile.tile<i64>, %i: !cuda_tile.tile<i32>, %c: !cuda_tile.tile<i1>, %x: !cuda_tile.tile<4x2xf32>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %tview = cuda_tile.make_tensor_view %p, %n, %n : ` + tv + `
+    %a = cuda_tile.make_partition_view %tview : ` + pv + `
+    %tok1 = cuda_tile.store_view_tko %x, %a, %i, %i, %tok0` + store + `    %tok2 = cuda_tile.if %c : !cuda_tile.token {
+    ^bb0:
+      %s = cuda_tile.store_view_tko %x, %a, %i, %i, %tok1` + store + `      cuda_tile.yield %s
+    } {
+    ^bb0:
+      cuda_tile.yield %tok1
+    }
+    %tok3 = cuda_tile.store_view_tko %x, %a, %i, %i, %tok2` + store + `    cuda_tile.return
+  }
+}`
+	mod, err := tileir.ParseString(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hazards, shapes := mod.Verify()
+	if len(shapes) != 0 {
+		t.Errorf("shape errors: %v", shapes)
+	}
+	// Nothing follows the last store.
+	for _, h := range hazards {
+		if !strings.Contains(h.Message, `"%tok3"`) {
+			t.Errorf("hazard: %v", h)
+		}
+	}
+	if len(hazards) == 0 {
+		t.Error("no hazard for the token of the last store")
+	}
+}

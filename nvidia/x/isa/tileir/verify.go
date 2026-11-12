@@ -182,10 +182,18 @@ func (f *Function) VerifyTokens() []TokenHazard {
 			}
 		}
 
+		// An operation with regions uses what the operations in them
+		// use: a token that a branch or a loop body consumes is
+		// consumed, and the token the operation yields follows it.
+		operands := op.Operands
+		if len(op.Regions) > 0 {
+			operands = append(append([]string(nil), operands...), regionOperands(op)...)
+		}
+
 		// Propagate predecessor dependencies to produced tokens
 		for _, outTok := range producedTokens {
 			if deps, ok := tokenDeps[outTok]; ok {
-				for _, opnd := range op.Operands {
+				for _, opnd := range operands {
 					if _, isToken := tokenProducers[opnd]; isToken {
 						deps[opnd] = true
 						for pred := range tokenDeps[opnd] {
@@ -197,7 +205,7 @@ func (f *Function) VerifyTokens() []TokenHazard {
 		}
 
 		// Record consumed tokens
-		for _, opnd := range op.Operands {
+		for _, opnd := range operands {
 			if strings.HasPrefix(opnd, "%") {
 				if _, isTok := tokenProducers[opnd]; isTok || strings.HasPrefix(opnd, "%tok") {
 					tokenConsumers[opnd] = append(tokenConsumers[opnd], op)
@@ -333,6 +341,21 @@ func (f *Function) VerifyTokens() []TokenHazard {
 	}
 
 	return hazards
+}
+
+// regionOperands returns the operands of the operations in the regions
+// of op, at any depth.
+func regionOperands(op *Operation) []string {
+	var operands []string
+	for _, r := range op.Regions {
+		for _, b := range r.Blocks {
+			for _, inner := range b.Operations {
+				operands = append(operands, inner.Operands...)
+				operands = append(operands, regionOperands(inner)...)
+			}
+		}
+	}
+	return operands
 }
 
 // VerifyShapes validates that tile shapes and dimensions are mathematically compatible.
