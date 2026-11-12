@@ -251,6 +251,12 @@ func TestCalibrateLaunchGap(t *testing.T) {
 				cand("host", 4, kernelrank.HostWait, 1040+4*6768),
 			}},
 	}
+	// A candidate that states the kind of only some of its launches is
+	// not fitted either: its residual is not all gap.
+	mixed := cand("mixed", 2, "", 1040+2*500+2*6768)
+	mixed.Launches = append(mixed.Launches, mixed.Launches[0])
+	mixed.Launches[1].Follows = kernelrank.HostWait
+	ds[1].Candidates = append(ds[1].Candidates, mixed)
 	m := kernelrank.Calibrate(dev.Product, ds, true)
 	if !strings.Contains(m.Launch.Note, "2 fit candidates") || math.Abs(m.Launch.NsPerUnit-240) > 1e-6 {
 		t.Errorf("launch gap %+v; want 240 ns from the 2 candidates of no stated kind", m.Launch)
