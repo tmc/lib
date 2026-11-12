@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
@@ -62,6 +63,9 @@ func (c NVCCPTXASCompiler) CompilePTXAS(ctx context.Context, cudaSource, arch st
 	args = append(args, cuPath, "-o", cubinPath)
 
 	cmd := exec.CommandContext(ctx, nvcc, args...)
+	// A killed nvcc leaves cicc or ptxas holding its output open; stop
+	// waiting for them soon after ctx is done.
+	cmd.WaitDelay = time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

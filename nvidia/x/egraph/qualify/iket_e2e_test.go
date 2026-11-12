@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -220,7 +219,7 @@ func compileMegakernelPTXAndCubinWithNVCC(t *testing.T, dir, nvcc, arch, name, s
 	ptxArgs = append(ptxArgs, extraFlags...)
 	ptxArgs = append(ptxArgs, cuPath, "-o", ptxPath)
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, nvcc, ptxArgs...)
+	cmd := testdeadline.Command(ctx, nvcc, ptxArgs...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc %v: %v\n%s", ptxArgs, testdeadline.Err(ctx, err), out)
 	}
@@ -232,7 +231,7 @@ func compileMegakernelPTXAndCubinWithNVCC(t *testing.T, dir, nvcc, arch, name, s
 	cubinArgs := []string{"-cubin", "-std=c++17", "-O3", "-arch=" + arch}
 	cubinArgs = append(cubinArgs, extraFlags...)
 	cubinArgs = append(cubinArgs, cuPath, "-o", cubinPath)
-	cubinCmd := exec.CommandContext(ctx, nvcc, cubinArgs...)
+	cubinCmd := testdeadline.Command(ctx, nvcc, cubinArgs...)
 	if out, err := cubinCmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc %v: %v\n%s", cubinArgs, testdeadline.Err(ctx, err), out)
 	}

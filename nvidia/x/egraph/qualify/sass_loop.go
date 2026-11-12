@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
@@ -89,6 +90,9 @@ func (a NVDISASMSASSAnalyzer) DisassembleSASS(ctx context.Context, cudaSource, a
 	args = append(args, cuPath, "-o", cubinPath)
 
 	cmd := exec.CommandContext(ctx, nvcc, args...)
+	// A killed nvcc leaves cicc or ptxas holding its output open; stop
+	// waiting for them soon after ctx is done.
+	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

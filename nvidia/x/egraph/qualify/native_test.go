@@ -130,7 +130,7 @@ func TestQualifyNativeQualification(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		out, err := exec.CommandContext(ctx, ptxas, "-arch="+arch, "-o", filepath.Join(dir, name+".cubin"), p).CombinedOutput()
+		out, err := testdeadline.Command(ctx, ptxas, "-arch="+arch, "-o", filepath.Join(dir, name+".cubin"), p).CombinedOutput()
 		cancel()
 		if err != nil {
 			t.Errorf("ptxas -arch=%s %s: %v\n%s", arch, name, err, out)
@@ -145,7 +145,7 @@ func TestQualifyNativeQualification(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-arch="+target, cu, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc (%s, CUDA %s): %v\n%s", target, ver, testdeadline.Err(ctx, err), out)
 	}
 	rctx, rcancel := context.WithTimeout(t.Context(), time.Minute)

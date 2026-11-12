@@ -400,7 +400,7 @@ func TestQualifyHoldoutNativeSM121A(t *testing.T) {
 	}
 
 	buildCtx := testdeadline.Context(t)
-	buildCmd := exec.CommandContext(buildCtx, nvcc, "-std=c++17", "-O2", "-lineinfo", "-arch="+target, cuPath, "-o", binPath)
+	buildCmd := testdeadline.Command(buildCtx, nvcc, "-std=c++17", "-O2", "-lineinfo", "-arch="+target, cuPath, "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc compile (%s, CUDA %s): %v\n%s", target, cudaVer, testdeadline.Err(buildCtx, err), out)
 	}
@@ -510,7 +510,7 @@ func compileCubinAndVerifyDigest(t *testing.T, dir, nvcc, target, cudaVer, prefi
 		t.Fatalf("write %s: %v", cuPath, err)
 	}
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-O2", "-lineinfo", "--cubin", "-arch="+target, cuPath, "-o", cubinPath)
+	cmd := testdeadline.Command(ctx, nvcc, "-std=c++17", "-O2", "-lineinfo", "--cubin", "-arch="+target, cuPath, "-o", cubinPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc --cubin %s (%s, CUDA %s): %v\n%s", prefix, target, cudaVer, testdeadline.Err(ctx, err), out)
 	}
