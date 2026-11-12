@@ -98,22 +98,60 @@ type NVL72DomainReport struct {
 	FabricAdmitted bool
 }
 
-func isHealthyDomainOrNodeStatus(status string) bool {
-	return status == "UP" || status == "READY"
-}
-
-func isHealthyConnectionStatus(status string) bool {
-	return status == "CONNECTED" || status == "UP" || status == "READY"
+// IMEXLinkIssues returns every directional connection of snap that is
+// not ready, ordered by source and then target node ID: a connection
+// whose status is not [imex.ConnectionConnected], a connection to a node
+// snap does not list (status "UNKNOWN_PEER:" and the reported status),
+// and a missing connection from one listed node to another (status
+// "MISSING"). A node's connection to itself is not required. A nil snap
+// has no issues.
+func IMEXLinkIssues(snap *imex.Snapshot) []NVL72LinkIssue {
+	if snap == nil {
+		return nil
+	}
+	nodeIDs := make([]string, 0, len(snap.Nodes))
+	for id := range snap.Nodes {
+		nodeIDs = append(nodeIDs, id)
+	}
+	sort.Strings(nodeIDs)
+	var issues []NVL72LinkIssue
+	for _, id := range nodeIDs {
+		node := snap.Nodes[id]
+		targets := make([]string, 0, len(node.Connections))
+		for to := range node.Connections {
+			targets = append(targets, to)
+		}
+		for _, to := range nodeIDs {
+			if _, ok := node.Connections[to]; !ok && to != id {
+				targets = append(targets, to)
+			}
+		}
+		sort.Strings(targets)
+		for _, to := range targets {
+			conn, ok := node.Connections[to]
+			_, listed := snap.Nodes[to]
+			switch {
+			case !ok:
+				issues = append(issues, NVL72LinkIssue{FromNode: id, ToNode: to, Host: snap.Nodes[to].Host, Status: "MISSING"})
+			case !listed:
+				issues = append(issues, NVL72LinkIssue{FromNode: id, ToNode: to, Host: conn.Host, Status: "UNKNOWN_PEER:" + conn.Status})
+			case conn.Status != imex.ConnectionConnected:
+				issues = append(issues, NVL72LinkIssue{FromNode: id, ToNode: to, Host: conn.Host, Status: conn.Status})
+			}
+		}
+	}
+	return issues
 }
 
 // VerifyNVL72IMEXDomain inspects a parsed nvidia-imex-ctl snapshot and verifies
 // whether the multi-node IMEX domain is ready to admit CU_MEM_HANDLE_TYPE_FABRIC
 // allocations across expectedNodes compute trays:
-//  1. Domain status is "UP" or "READY";
+//  1. Domain status is [imex.DomainUp];
 //  2. Number of participating compute trays/nodes matches expectedNodes;
-//  3. Every participating compute tray has status "UP" or "READY";
-//  4. Every directional node-to-node IMEX connection is present and healthy
-//     ("CONNECTED", "UP", or "READY") with zero degraded or disconnected peers.
+//  3. Every participating compute tray has status [imex.NodeReady];
+//  4. [IMEXLinkIssues] reports nothing: every directional node-to-node
+//     connection is present and [imex.ConnectionConnected], and none
+//     targets an unlisted node.
 func VerifyNVL72IMEXDomain(snap *imex.Snapshot, expectedNodes int) (*NVL72DomainReport, error) {
 	if snap == nil {
 		return nil, errors.New("nvlshm: nil imex snapshot")
@@ -136,61 +174,17 @@ func VerifyNVL72IMEXDomain(snap *imex.Snapshot, expectedNodes int) (*NVL72Domain
 	}
 
 	for _, id := range nodeIDs {
-		node := snap.Nodes[id]
-		if isHealthyDomainOrNodeStatus(node.Status) {
+		if snap.Nodes[id].Status == imex.NodeReady {
 			report.HealthyTrays = append(report.HealthyTrays, id)
 		} else {
 			report.UnhealthyTrays = append(report.UnhealthyTrays, id)
 		}
-
-		// Collect all target peer IDs from reported connections cleanly in sorted order.
-		connTargets := make([]string, 0, len(node.Connections))
-		for toID := range node.Connections {
-			connTargets = append(connTargets, toID)
-		}
-		sort.Strings(connTargets)
-
-		for _, toID := range connTargets {
-			conn := node.Connections[toID]
-			if _, knownPeer := snap.Nodes[toID]; !knownPeer {
-				report.UnhealthyLinks = append(report.UnhealthyLinks, NVL72LinkIssue{
-					FromNode: id,
-					ToNode:   toID,
-					Host:     conn.Host,
-					Status:   "UNKNOWN_PEER:" + conn.Status,
-				})
-				continue
-			}
-			if !isHealthyConnectionStatus(conn.Status) {
-				report.UnhealthyLinks = append(report.UnhealthyLinks, NVL72LinkIssue{
-					FromNode: id,
-					ToNode:   toID,
-					Host:     conn.Host,
-					Status:   conn.Status,
-				})
-			}
-		}
-
-		// Ensure every other participating node in the snapshot has a directional link from id.
-		for _, peerID := range nodeIDs {
-			if peerID == id {
-				continue
-			}
-			if _, ok := node.Connections[peerID]; !ok {
-				peer := snap.Nodes[peerID]
-				report.UnhealthyLinks = append(report.UnhealthyLinks, NVL72LinkIssue{
-					FromNode: id,
-					ToNode:   peerID,
-					Host:     peer.Host,
-					Status:   "MISSING",
-				})
-			}
-		}
 	}
+	report.UnhealthyLinks = IMEXLinkIssues(snap)
 
 	var errs []error
-	if !isHealthyDomainOrNodeStatus(snap.Status) {
-		errs = append(errs, fmt.Errorf("domain status is %q (want UP or READY)", snap.Status))
+	if snap.Status != imex.DomainUp {
+		errs = append(errs, fmt.Errorf("domain status is %q (want %s)", snap.Status, imex.DomainUp))
 	}
 	if len(snap.Nodes) != expectedNodes {
 		errs = append(errs, fmt.Errorf("observed %d IMEX nodes, want %d", len(snap.Nodes), expectedNodes))

@@ -4,6 +4,7 @@ package nvlshm
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -190,11 +191,36 @@ func TestNVL72VerifyIMEXDomainHealthy18Trays(t *testing.T) {
 		t.Fatalf("UnhealthyLinks = %+v, want empty", report.UnhealthyLinks)
 	}
 
-	// Verify a 4-tray (16-GPU) subset with READY status also passes when expectedNodes=4.
-	snap4 := buildIMEXSnapshotJSON(t, "READY", 4, nil, nil, nil)
+	// A 4-tray (16-GPU) domain passes when expectedNodes is 4.
+	snap4 := buildIMEXSnapshotJSON(t, "UP", 4, nil, nil, nil)
 	rep4, err := VerifyNVL72IMEXDomain(&snap4, 4)
 	if err != nil || !rep4.FabricAdmitted || rep4.TotalGPUs != 16 {
 		t.Fatalf("4-tray check failed: report=%+v, err=%v", rep4, err)
+	}
+}
+
+// TestNVL72VerifyIMEXDomainVocabulary checks that only the imex status
+// words report readiness: a node word for the domain, a domain word for a
+// node, and a node or domain word for a connection all fail.
+func TestNVL72VerifyIMEXDomainVocabulary(t *testing.T) {
+	tests := []struct {
+		name   string
+		domain string
+		nodes  map[int]string
+		links  map[[2]int]string
+	}{
+		{"domain READY", imex.NodeReady, nil, nil},
+		{"node UP", imex.DomainUp, map[int]string{1: imex.DomainUp}, nil},
+		{"connection UP", imex.DomainUp, nil, map[[2]int]string{{0, 2}: imex.DomainUp}},
+		{"connection READY", imex.DomainUp, nil, map[[2]int]string{{3, 1}: imex.NodeReady}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snap := buildIMEXSnapshotJSON(t, tt.domain, 4, tt.nodes, tt.links, nil)
+			if rep, err := VerifyNVL72IMEXDomain(&snap, 4); err == nil || rep.FabricAdmitted {
+				t.Fatalf("VerifyNVL72IMEXDomain admitted %s", tt.name)
+			}
+		})
 	}
 }
 
@@ -295,8 +321,18 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 		if err == nil {
 			t.Fatal("DCGM degraded fixture: want error")
 		}
-		if report == nil || report.FabricAdmitted || len(report.UnhealthyLinks) == 0 {
-			t.Fatalf("expected unhealthy links on DCGM degraded fixture, got %+v", report)
+		if report == nil || report.FabricAdmitted {
+			t.Fatalf("DCGM degraded fixture admitted: %+v", report)
+		}
+		// Node 1 reports unlisted node 0 and nothing for node 3; node 3
+		// reports unlisted node 6.
+		var got []string
+		for _, l := range report.UnhealthyLinks {
+			got = append(got, l.FromNode+"->"+l.ToNode+" "+l.Status)
+		}
+		want := []string{"1->0 UNKNOWN_PEER:CONNECTED", "1->3 MISSING", "3->6 UNKNOWN_PEER:CONNECTED"}
+		if !slices.Equal(got, want) {
+			t.Fatalf("UnhealthyLinks = %q, want %q", got, want)
 		}
 	})
 }
