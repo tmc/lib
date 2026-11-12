@@ -62,6 +62,15 @@ func findAgent(exeDir string, getenv func(string) string) string {
 	return ""
 }
 
+// noAgent is what every command that needed an agent and has none says
+// first; missingAgent adds where it looked.
+const noAgent = "no injection library configured (specify --inject /path/to/agent.so, CUDAPROF_INJECT or CUDAPROF_AGENT, or pass --no-inject to run uninstrumented)"
+
+// missingAgent is the report that nothing was injected: the refusal, then
+// each path the default search tried and how to get an agent. searched is
+// nil when no search was made.
+func missingAgent(searched []string) string { return noAgent + agentSearchNote(searched) }
+
 // agentSearchNote returns the lines a capture appends to its report that
 // nothing was injected: each path a failed search tried, in order, and how
 // to get an agent. It returns an empty string when no search was made,

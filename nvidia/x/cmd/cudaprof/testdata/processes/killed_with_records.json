@@ -9,6 +9,7 @@
   "unselected": 0,
   "complete": false,
   "reason": "pid 45 killed-with-records (2 record(s) flushed, no finalized record)",
+  "target_end_monotonic_nanos": 50000000,
   "generations": [
     {
       "process": 41,
@@ -29,6 +30,7 @@
       "selected": true,
       "disposition": "finalized",
       "finalize_trigger": "controller",
+      "finalize_monotonic_nanos": 42900,
       "records": 6,
       "activity_records": 2,
       "device_active": true
@@ -41,6 +43,7 @@
       "selected": true,
       "disposition": "finalized",
       "finalize_trigger": "exit",
+      "finalize_monotonic_nanos": 43900,
       "records": 5,
       "activity_records": 1,
       "device_active": true

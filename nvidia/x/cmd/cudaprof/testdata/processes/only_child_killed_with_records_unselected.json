@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "selection": "cmd:server\\.scheduler",
+  "finalized": 0,
+  "killed_after_finalize": 0,
+  "killed_with_records": 0,
+  "empty": 1,
+  "failed": 0,
+  "unselected": 1,
+  "complete": true,
+  "target_end_monotonic_nanos": 50000000,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0,
+      "end": "signal SIGKILL"
+    },
+    {
+      "process": 45,
+      "generation": 145,
+      "role": "child",
+      "command": "python -m server.tokenizer",
+      "state": "killed-with-records",
+      "selected": false,
+      "disposition": "incomplete",
+      "records": 5,
+      "activity_records": 2,
+      "device_active": true,
+      "failure": "capture journal missing finalized record"
+    }
+  ]
+}

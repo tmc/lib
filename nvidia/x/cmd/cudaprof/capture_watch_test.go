@@ -69,6 +69,10 @@ func TestFinalizeAgentHelper(t *testing.T) {
 			if _, err := os.Stat(request); err == nil {
 				finalize()
 				finalize = nil
+				if err := os.WriteFile(filepath.Join(filepath.Dir(die), fmt.Sprintf("acked-%d", os.Getpid())), nil, 0600); err != nil {
+					fmt.Fprintln(os.Stderr, "helper:", err)
+					os.Exit(3)
+				}
 			}
 		}
 		if _, err := os.Stat(die); err == nil {
@@ -107,7 +111,9 @@ func startEmulatedAgent() (finalize func()) {
 	var sequence uint64
 	write := func(kind uint16, payload string) {
 		sequence++
-		r := wire.Record{Kind: kind, Payload: []byte(payload), Sequence: sequence, Identity: wire.Identity{Session: sid, Process: pid, Generation: generation}}
+		// Stamped from the clock the real agent reads.
+		now, _ := monotonicNanos()
+		r := wire.Record{Kind: kind, Payload: []byte(payload), Sequence: sequence, Timestamp: now, Identity: wire.Identity{Session: sid, Process: pid, Generation: generation}}
 		if err := j.Append(r); err != nil {
 			fail(err)
 		}
@@ -163,7 +169,10 @@ func startFinalizeCapture(t *testing.T, role, children string, opts captureOptio
 	opts.command = []string{os.Args[0], "-test.run=^TestFinalizeAgentHelper$", "role-" + role}
 	opts.Env = append(os.Environ(), "CUDAPROF_TEST_DIE="+r.die, "CUDAPROF_TEST_CHILDREN="+children)
 	opts.Inject, opts.InjectMode, opts.FollowChildren = lib, injectModeCUDA, true
-	opts.FinalizeRequest = r.request
+	// A capture on the timer names no path, as its caller would not.
+	if opts.FinalizeAfter == 0 {
+		opts.FinalizeRequest = r.request
+	}
 	opts.Stdout, opts.Stderr = new(bytes.Buffer), new(bytes.Buffer)
 	opts.Log = &r.log
 	if opts.DrainTimeout == 0 {
@@ -253,8 +262,24 @@ func TestFinalizeRequest(t *testing.T) {
 		if err := checkCaptureCompletion(io.Discard, got, captureOptions{}); err != nil {
 			t.Errorf("capture would exit on %v, want exit 0", err)
 		}
-		if !strings.Contains(r.log.String(), "after its capture was finalized; the capture is complete") {
+		if !strings.Contains(r.log.String(), "target died by SIGKILL after all generations finalized") || !strings.Contains(r.log.String(), "; the capture is complete") {
 			t.Errorf("log does not say the kill came after the finalize:\n%s", r.log.String())
+		}
+		// The status records the order it rests on: every generation's
+		// finalize stamp precedes the controller's reading of the
+		// target's end, on one clock.
+		if got.TargetEndNanos == 0 {
+			t.Error("no target_end_monotonic_nanos")
+		}
+		if p := got.ProcessCompleteness; p != nil {
+			if p.TargetEndNanos != got.TargetEndNanos {
+				t.Errorf("process_completeness target end %d, status %d", p.TargetEndNanos, got.TargetEndNanos)
+			}
+			for _, g := range p.Generations {
+				if g.FinalizeNanos == 0 || g.FinalizeNanos >= got.TargetEndNanos {
+					t.Errorf("pid %d finalized at %d, target ended at %d: want 0 < finalize < end", g.Process, g.FinalizeNanos, got.TargetEndNanos)
+				}
+			}
 		}
 	})
 
@@ -351,6 +376,102 @@ func TestFinalizeRequest(t *testing.T) {
 			t.Errorf("%d activity records, want the 4 of the two selected processes", got.ActivityRecords)
 		}
 	})
+}
+
+// TestFinalizeAfter is the finalize nobody asks for: the controller raises
+// it on a timer, every process acknowledges, and the kill that follows
+// costs nothing.
+func TestFinalizeAfter(t *testing.T) {
+	o, err := parseCaptureArgs([]string{"--finalize-after", "300ms", "--", "server"})
+	if err != nil || o.FinalizeAfter != 300*time.Millisecond {
+		t.Fatalf("--finalize-after 300ms parsed as %s, %v", o.FinalizeAfter, err)
+	}
+	for _, bad := range []string{"0", "-1s", "soon"} {
+		if _, err := parseCaptureArgs([]string{"--finalize-after=" + bad, "--", "server"}); err == nil {
+			t.Errorf("--finalize-after=%s accepted", bad)
+		}
+	}
+	r := startFinalizeCapture(t, "agent", "agent", captureOptions{FinalizeAfter: o.FinalizeAfter})
+	// Nothing raises the request but the timer: both processes finalize
+	// with no path named and nobody asking.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if done, _ := filepath.Glob(filepath.Join(filepath.Dir(r.die), "acked-*")); len(done) == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the timer finalized fewer than 2 processes\n%s", r.log.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if stray, _ := filepath.Glob(r.request + "*"); len(stray) > 0 {
+		t.Errorf("files at a request path nobody named: %v", stray)
+	}
+	got := r.kill(t)
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if !got.CaptureSuccess || got.RunCompleteness != runComplete || got.FinalizeTrigger != "controller" || got.FinalizeRequest == nil || got.FinalizeRequest.Source != "timer" {
+		t.Errorf("success %v completeness %q trigger %q receipt %+v (%s), want a complete capture finalized by the controller's timer",
+			got.CaptureSuccess, got.RunCompleteness, got.FinalizeTrigger, got.FinalizeRequest, got.CaptureError)
+	}
+	if err := checkCaptureCompletion(io.Discard, got, captureOptions{}); err != nil {
+		t.Errorf("capture would exit on %v, want exit 0", err)
+	}
+}
+
+// TestFinalizeAfterWithoutPath runs the timer with no request path: the
+// agents are still told to watch, the receipt is returned for the status,
+// and no file is written for a caller who named none.
+func TestFinalizeAfterWithoutPath(t *testing.T) {
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGUSR1)
+	t.Cleanup(func() { signal.Stop(sigs) })
+
+	o := captureOptions{FinalizeAfter: 50 * time.Millisecond, DrainTimeout: 10 * time.Second}
+	if !o.finalizeArmed() {
+		t.Fatal("--finalize-after alone does not arm the agents")
+	}
+	dir := t.TempDir()
+	gen := filepath.Join(dir, fmt.Sprintf("process-%d-7", os.Getpid()))
+	if err := os.MkdirAll(gen, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gen, "handshake.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	w := startSessionWatch(dir, o, processSelection{}, io.Discard)
+	if w == nil {
+		t.Fatal("no watch for --finalize-after")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(finalizeRequestFile(dir)); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			w.stop()
+			t.Fatal("the timer raised no request")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if waited := time.Since(start); waited < o.FinalizeAfter {
+		t.Errorf("request raised after %s, before the %s asked for", waited, o.FinalizeAfter)
+	}
+	if err := os.WriteFile(filepath.Join(gen, "finalize.done"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, receipt := w.stop()
+	if receipt == nil || receipt.Source != "timer" || !receipt.Complete || len(receipt.Finalized) != 1 {
+		t.Fatalf("receipt = %+v, want one process finalized by the timer", receipt)
+	}
+	if stray, _ := filepath.Glob(".done*"); len(stray) > 0 {
+		for _, f := range stray {
+			os.Remove(f)
+		}
+		t.Errorf("a receipt was written for a caller who named no path: %v", stray)
+	}
 }
 
 // waitReceipt waits for the controller's receipt of a request it was not

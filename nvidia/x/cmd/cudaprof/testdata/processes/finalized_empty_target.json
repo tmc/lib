@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 1,
+  "killed_after_finalize": 0,
+  "killed_with_records": 0,
+  "empty": 2,
+  "failed": 0,
+  "unselected": 0,
+  "complete": true,
+  "target_end_monotonic_nanos": 50000000,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "empty",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "controller",
+      "finalize_monotonic_nanos": 41900,
+      "records": 6,
+      "activity_records": 0,
+      "device_active": true,
+      "end": "signal SIGKILL"
+    },
+    {
+      "process": 42,
+      "generation": 142,
+      "role": "child",
+      "state": "finalized",
+      "selected": true,
+      "disposition": "finalized",
+      "finalize_trigger": "controller",
+      "finalize_monotonic_nanos": 42900,
+      "records": 7,
+      "activity_records": 3,
+      "device_active": true
+    },
+    {
+      "process": 44,
+      "generation": 144,
+      "role": "child",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0
+    }
+  ]
+}

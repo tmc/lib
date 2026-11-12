@@ -17,11 +17,13 @@ agent, how its journal ended, and whether the capture's completeness rests
 on it.
 
 States:
-  finalized              the journal ends in a finalized record
+  finalized              the journal ends in a finalized record and holds
+                         device work
   killed-after-finalize  finalized, then the target died by SIGKILL
   killed-with-records    no finalized record, and the process had device
                          work; what CUPTI still held is lost
-  empty                  no finalized record, and the process ran no CUDA
+  empty                  no device work: finalized without any, or never
+                         finalized and CUPTI never asked for a buffer
   failed                 the agent failed to load or reported a failure
 
 finalized, killed-after-finalize and empty qualify. One selected generation

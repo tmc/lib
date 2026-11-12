@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"path/filepath"
@@ -46,6 +47,43 @@ func TestTargetEndAccepted(t *testing.T) {
 		{"controller finalize acknowledged, a child unfinalized", with(func(r *captureResult) {
 			r.TargetExitCode, r.FinalizeRequest, r.UnfinalizedChildPIDs = 143, acked, []uint64{45}
 		}), false},
+	}
+	// The per-process rule: a status that classified its generations and
+	// lists none, or an empty one, for the target is whole however the
+	// target ended, and capture still exits as the target did.
+	block := func(target string, complete bool) *processCompleteness {
+		p := &processCompleteness{Schema: processCompletenessSchema, Complete: complete, Generations: []processGeneration{{Process: 42, Role: "child", State: processFinalized, Selected: true}}}
+		if target != "" {
+			p.Generations = append(p.Generations, processGeneration{Process: 41, Role: "target", State: target, Selected: true})
+		}
+		return p
+	}
+	outside := []struct {
+		name   string
+		status captureResult
+		whole  bool
+	}{
+		{"SIGSEGV, no target generation", with(func(r *captureResult) { r.TargetSignal, r.ProcessCompleteness = "segmentation fault", block("", true) }), true},
+		{"exit 1, empty target generation", with(func(r *captureResult) { r.TargetExitCode, r.ProcessCompleteness = 1, block(processEmpty, true) }), true},
+		{"SIGSEGV, target generation finalized", with(func(r *captureResult) {
+			r.TargetSignal, r.ProcessCompleteness = "segmentation fault", block(processFinalized, true)
+		}), false},
+		{"SIGSEGV, a generation killed with records", with(func(r *captureResult) { r.TargetSignal, r.ProcessCompleteness = "segmentation fault", block("", false) }), false},
+		{"SIGSEGV, records dropped", with(func(r *captureResult) {
+			r.TargetSignal, r.ProcessCompleteness, r.DroppedRecords = "segmentation fault", block("", true), 1
+		}), false},
+		{"SIGSEGV, generations not classified", with(func(r *captureResult) { r.TargetSignal = "segmentation fault" }), false},
+	}
+	for _, tt := range outside {
+		if targetEndAccepted(tt.status) {
+			t.Errorf("%s: targetEndAccepted, so capture would exit 0 on a failed target", tt.name)
+		}
+		if err := targetFailure(&tt.status); (err == nil) != tt.whole {
+			t.Errorf("%s: targetFailure = %v, want whole %v", tt.name, err, tt.whole)
+		}
+		if note := targetEndNote(tt.status); (note != "") != tt.whole {
+			t.Errorf("%s: note %q, want one only for a whole capture", tt.name, note)
+		}
 	}
 	for _, tt := range tests {
 		if got := targetEndAccepted(tt.status); got != tt.want {
@@ -103,11 +141,32 @@ func TestCompareKillOrder(t *testing.T) {
 		want []string
 		// launches is the number of kernels compare must see when it accepts.
 		launches int
+		// note is what compare must say of the target's end beside the
+		// side it accepted.
+		note string
 	}{
-		{name: "target finalized then killed", signal: killed, gens: []processGen{finalizedGen(41, "profiler-stop", 2)}, launches: 2},
+		{name: "target finalized then killed", signal: killed, gens: []processGen{finalizedGen(41, "profiler-stop", 2)}, launches: 2,
+			note: "target died by SIGKILL after all generations finalized (the last finalized 49.9581ms before the target's end was observed)"},
 		{name: "target killed before finalize", signal: killed, gens: []processGen{killedWithRecordsGen(41, 2)},
 			want: []string{"target died by SIGKILL: pid 41 killed-with-records (2 record(s) flushed, no finalized record)", "--finalize-request"}},
-		{name: "child finalized then killed", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 3)}, launches: 3},
+		{name: "child finalized then killed", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 3)}, launches: 3,
+			note: "target died by SIGKILL after all generations finalized"},
+		// The three kinds of generation one serving framework left: the
+		// target finalized empty, a worker finalized with records, a helper
+		// was killed empty. And the same with a fourth killed with records.
+		{name: "finalized, finalized empty, killed empty", signal: killed, gens: []processGen{finalizedEmptyGen(41, "controller"), finalizedGen(42, "controller", 3), emptyGen(44)}, launches: 3,
+			note: "target died by SIGKILL after all generations finalized"},
+		{name: "finalized, finalized empty, killed empty, killed with records", signal: killed,
+			gens: []processGen{finalizedEmptyGen(41, "controller"), finalizedGen(42, "controller", 3), emptyGen(44), killedWithRecordsGen(45, 2)},
+			want: []string{"target died by SIGKILL: pid 45 killed-with-records (2 record(s) flushed, no finalized record)", "--finalize-request"}},
+		// A launcher with no generation of its own crashed after its
+		// worker finalized: nothing was in it to lose.
+		{name: "launcher crashed, child finalized", signal: "segmentation fault", gens: []processGen{emptyGen(41), finalizedGen(42, "exit", 3)}, launches: 3,
+			note: "target died by SIGSEGV; it recorded no device work, and every generation that did finalized"},
+		// The same crash in a target that held records may be what
+		// finalized it.
+		{name: "target crashed after finalize", signal: "segmentation fault", gens: []processGen{finalizedGen(41, "exit-group", 2)},
+			want: []string{"target died by SIGSEGV: its records cover the run only until it stopped"}},
 		{name: "child killed before finalize", gens: []processGen{finalizedGen(41, "exit", 1), killedWithRecordsGen(45, 2)},
 			want: []string{`run_completeness is "partial"`, "pid 45 killed-with-records (2 record(s) flushed, no finalized record)", "--finalize-request", "--processes"}},
 		{name: "launcher killed, child killed before finalize", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "exit", 1), killedWithRecordsGen(45, 2)},
@@ -115,8 +174,25 @@ func TestCompareKillOrder(t *testing.T) {
 		// The unselected child's journal is in the artifact and unfinalized;
 		// compare reads past it and counts only the scheduler's kernels.
 		{name: "unselected child killed before finalize", opts: observeOptions{selection: selected}, signal: killed,
-			gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 3), killedWithRecordsGen(45, 2)}, launches: 3},
+			gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 3), killedWithRecordsGen(45, 2)}, launches: 3,
+			note: "target died by SIGKILL after all selected generations finalized"},
 	}
+	tests = append(tests, struct {
+		name     string
+		opts     observeOptions
+		signal   string
+		gens     []processGen
+		want     []string
+		launches int
+		note     string
+	}{
+		// An unselected generation's finalize is not one the capture
+		// rests on: the lead is measured from the scheduler's, at 42.9 us,
+		// not the tokenizer's later one.
+		name: "unselected child finalized later", opts: observeOptions{selection: selected}, signal: killed,
+		gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 3), finalizedGen(45, "controller", 2)}, launches: 3,
+		note: "target died by SIGKILL after all selected generations finalized (the last finalized 49.9571ms before the target's end was observed)",
+	})
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cap := killOrderCapture(t, tt.opts, tt.signal, tt.gens...)
@@ -127,6 +203,19 @@ func TestCompareKillOrder(t *testing.T) {
 				}
 				if got := c.Base.KernelCount; got != tt.launches {
 					t.Errorf("compare saw %d launches, want %d", got, tt.launches)
+				}
+				if !strings.Contains(c.Base.TargetEnd, tt.note) || tt.note == "" {
+					t.Errorf("compare notes the target's end as %q, want %q", c.Base.TargetEnd, tt.note)
+				}
+				if c.Target.TargetEnd != "" {
+					t.Errorf("compare notes %q for a target that exited 0", c.Target.TargetEnd)
+				}
+				var text bytes.Buffer
+				if err := c.write(&text); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(text.String(), tt.note) {
+					t.Errorf("compare's text does not carry the note %q:\n%s", tt.note, text.String())
 				}
 				return
 			}
@@ -152,19 +241,34 @@ func TestCaptureExitNamesTheRemedy(t *testing.T) {
 		name   string
 		signal string
 		gens   []processGen
+		exit   int
 		code   int // 0 when capture must exit 0
 		want   []string
+		// whole says the capture is collected and compare would take it,
+		// whatever capture's own exit status.
+		whole bool
 	}{
 		{name: "child killed before finalize", gens: []processGen{finalizedGen(41, "exit", 1), killedWithRecordsGen(45, 2)},
 			code: 2, want: []string{"pid 45", "--finalize-request", "--processes"}},
 		{name: "target killed before finalize", signal: killed, gens: []processGen{killedWithRecordsGen(41, 2)},
 			code: 128, want: []string{"target died by SIGKILL", "pid 41 killed-with-records", "--finalize-request"}},
-		{name: "target finalized then killed", signal: killed, gens: []processGen{finalizedGen(41, "controller", 2)}},
-		{name: "launcher and helpers killed, worker finalized", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 2), emptyGen(44)}},
+		{name: "target finalized then killed", signal: killed, gens: []processGen{finalizedGen(41, "controller", 2)}, whole: true},
+		{name: "launcher and helpers killed, worker finalized", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 2), emptyGen(44)}, whole: true},
+		// A launcher that failed is a failed command with a whole capture:
+		// capture exits as the launcher did and the records stand.
+		{name: "launcher crashed, worker finalized", signal: "segmentation fault", gens: []processGen{emptyGen(41), finalizedGen(42, "exit", 2)},
+			code: 128, want: []string{"target died by SIGSEGV"}, whole: true},
+		{name: "launcher exited 3, worker finalized", exit: 3, gens: []processGen{emptyGen(41), finalizedGen(42, "exit", 2)},
+			code: 3, want: []string{"target exited with status 3"}, whole: true},
+		{name: "target exited 3 after finalize", exit: 3, gens: []processGen{finalizedGen(41, "exit", 2)},
+			code: 3, want: []string{"target exited with status 3"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := observeProcesses(t, writeProcessSession(t, tt.gens...), observeOptions{}, tt.signal, 0)
+			result := observeProcesses(t, writeProcessSession(t, tt.gens...), observeOptions{}, tt.signal, tt.exit)
+			if whole := result.CaptureSuccess && result.Outcome == captureOutcomeCollected && targetFailure(&result) == nil; whole != tt.whole {
+				t.Errorf("outcome %q, success %v, targetFailure %v: whole = %v, want %v", result.Outcome, result.CaptureSuccess, targetFailure(&result), whole, tt.whole)
+			}
 			err := checkCaptureCompletion(io.Discard, result, captureOptions{})
 			if tt.code == 0 {
 				if err != nil {

@@ -128,6 +128,7 @@ type captureRecordPayload struct {
 	PCHardwareLost       uint64             `json:"pc_hw_dropped"`
 	PCUnkeyed            uint64             `json:"pc_unkeyed"`
 	PCOverflows          uint64             `json:"pc_overflows"`
+	PCNonUser            uint64             `json:"pc_non_user"`
 	HWTrace              *HWTraceSummary    `json:"hw_trace"`
 	BackpressureMaxNanos uint64             `json:"backpressure_max_nanos"`
 	DrainWriteMaxNanos   uint64             `json:"drain_write_max_nanos"`
@@ -152,6 +153,9 @@ type captureRecordPayload struct {
 // processes the target spawned are part of the capture.
 type observeOptions struct {
 	injectionRequested bool
+	// agentSearched lists the paths the default search for an agent tried
+	// and found nothing at; see captureOptions.agentSearched.
+	agentSearched []string
 	// cudaInjection says the agent was loaded through CUDA_INJECTION64_PATH,
 	// which only a process that initializes CUDA loads. A target with no
 	// generation of its own is then a target that ran no CUDA, as a
@@ -702,6 +706,16 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 				outcome, diagnosis = captureOutcomeGoExit, goExitDiagnosis(opts.goTarget)
 			}
 			result.Outcome, result.CaptureError = outcome, diagnosis
+			// The target lost what CUPTI held for it. The generations it
+			// started and that finalized lost nothing, and their records
+			// stay in the capture: it is partial, with the target named
+			// among the unqualified, not empty.
+			if (errors.Is(targetJournalErr, errJournalNotFinalized) || errors.Is(targetJournalErr, errJournalTruncated)) && injectedWorker != nil && len(workerProducers) > 0 {
+				result.CollectorFinalized = true
+				result.FinalizeTrigger = injectedWorker.finalizeTrigger
+				result.Capability = stampProducerScope(stampProducer(injectedWorker.capabilityData, opts.producerIdentity()), injectedWorker.agentRevision, workerProducers)
+				result = mergeWorkers(result)
+			}
 		} else if targetNoCUDA {
 			// The capture is the followed generations' work. It keeps the
 			// target's capability record -- injection is inherited across
@@ -709,7 +723,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 			// the producer scope saying whose records the totals are.
 			result.TransportReady = targetObservedTransport
 			result.BootstrapSeen = targetObservedState.bootstrap
-			result.CollectorFinalized = followedCollectorsPublished(workers)
+			result.CollectorFinalized = followedCollectionPublished(workers)
 			if injectedWorker != nil && injectedWorker.finalizeTrigger != "" {
 				result.FinalizeTrigger = injectedWorker.finalizeTrigger
 			} else {
@@ -749,7 +763,7 @@ func observeSession(result captureResult, dir, session string, opts observeOptio
 					result.RunCompleteness = runComplete
 					return result
 				}
-				result.Outcome, result.CaptureError = captureOutcomeNoCUDA, "no injection library configured (specify --inject /path/to/agent.so or CUDAPROF_INJECT)"
+				result.Outcome, result.CaptureError = captureOutcomeNoCUDA, missingAgent(opts.agentSearched)
 			} else {
 				result.Outcome, result.CaptureError = captureOutcomeTransport, "no identity-matching target handshake"
 			}
@@ -879,6 +893,7 @@ func mergePCSampling(dst, src *capturePCSampling) *capturePCSampling {
 	out.Written += src.Written
 	out.Folded += src.Folded
 	out.Total += src.Total
+	out.NonUser += src.NonUser
 	out.Dropped += src.Dropped
 	out.HardwareLost += src.HardwareLost
 	out.Unkeyed += src.Unkeyed
@@ -959,25 +974,29 @@ const captureWorkerUnfinalizedPartial = "unfinalized-partial"
 // finalizing a journal that had nothing in it to publish.
 const captureWorkerNoCUDA = "no-cuda"
 
-// followedCollectorsPublished reports whether the collection a target that ran
-// no CUDA stood aside for was published.
+// followedCollectionPublished reports whether the collection a target that
+// ran no CUDA stood aside for was published.
 //
-// The target itself had nothing to finalize, so the question is only about the
-// generations that did collect, and the answer is true when none of them ended
-// without publishing -- including the run where no other process started at
-// all, which collected nothing and lost nothing. A generation that published a
-// failure is published: the failure is in its record and counts as unqualified,
-// which is what turns the run partial rather than failed.
-func followedCollectorsPublished(workers []captureWorker) bool {
+// The target itself had nothing to finalize, so the question is only about
+// the generations that did collect. The answer is true when one of them
+// finalized, and when none ended without publishing, which includes the run
+// where no other process started at all. A generation that ended without
+// publishing beside one that finalized does not undo the finalized one: it
+// counts as unqualified, which makes the run partial and names it, and the
+// finalized records stay. Only a run in which nothing was published and
+// something was lost has no collection to speak of.
+func followedCollectionPublished(workers []captureWorker) bool {
+	finalized, lost := false, false
 	for _, w := range workers {
-		if w.Unselected {
-			continue
-		}
-		if w.Disposition != captureWorkerNoCUDA && w.Disposition != "finalized" {
-			return false
+		switch {
+		case w.Unselected, w.Disposition == captureWorkerNoCUDA:
+		case w.Disposition == "finalized":
+			finalized = true
+		default:
+			lost = true
 		}
 	}
-	return true
+	return finalized || !lost
 }
 
 // recoverableTargetGeneration reports whether an unfinalized target generation
@@ -1068,8 +1087,10 @@ type journalState struct {
 	// record; this is what says whether that record describes them all.
 	agentRevision   string
 	finalizeTrigger string
-	failure         string
-	failureError    string
+	// finalizedNanos is the finalized record's timestamp.
+	finalizedNanos uint64
+	failure        string
+	failureError   string
 	// finalizedFailure reports a failure the finalized record states and
 	// no failure record explains: the producer finished, and what it
 	// counts as failed is in the record's loss counts.
@@ -1124,12 +1145,15 @@ type capturePCSample struct {
 // not: the hardware buffer filled, the fold table dropped without flushing, or
 // a function name was too long to key on.
 type capturePCSampling struct {
-	Period              uint32   `json:"period"`
-	HardwareBytes       uint64   `json:"hardware_bytes"`
-	Distinct            uint32   `json:"distinct"`
-	Written             uint32   `json:"written"`
-	Folded              uint64   `json:"folded"`
-	Total               uint64   `json:"total"`
+	Period        uint32 `json:"period"`
+	HardwareBytes uint64 `json:"hardware_bytes"`
+	Distinct      uint32 `json:"distinct"`
+	Written       uint32 `json:"written"`
+	Folded        uint64 `json:"folded"`
+	Total         uint64 `json:"total"`
+	// NonUser counts the samples CUPTI took and attributed to no user
+	// kernel. They are in neither Total nor Dropped.
+	NonUser             uint64   `json:"non_user,omitempty"`
 	Dropped             uint64   `json:"dropped"`
 	HardwareLost        uint64   `json:"hardware_dropped"`
 	Unkeyed             uint64   `json:"unkeyed"`
@@ -1181,6 +1205,12 @@ func (p *capturePCSampling) lossReason() string {
 		return ""
 	}
 	p.normalize()
+	// Sampled, nothing attributed: CUPTI counted samples and called every
+	// one non-user, so the capture has no PC record. That is not an idle
+	// process, which has no samples at all.
+	if p.NonUser > 0 && p.Distinct == 0 {
+		return fmt.Sprintf("pc sampling attributed nothing: CUPTI took %d sample(s) and counted every one as outside user kernels, so no PC was recorded; on GB10 a module loaded while the module-profiled resource callback is enabled samples this way", p.NonUser)
+	}
 	sampleLoss := p.Total > p.Folded || p.Dropped > 0 || p.Overflows > 0 || p.HardwareLost > 0 || p.Unkeyed > 0 || p.Written < p.Distinct
 	if !sampleLoss && len(p.UncoveredHotKernels) == 0 {
 		return ""
@@ -1798,6 +1828,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 					Written:       payload.PCWritten,
 					Folded:        payload.PCFolded,
 					Total:         payload.PCTotal,
+					NonUser:       payload.PCNonUser,
 					Dropped:       payload.PCDropped,
 					HardwareLost:  payload.PCHardwareLost,
 					Unkeyed:       payload.PCUnkeyed,
@@ -1812,7 +1843,7 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("invalid finalized ordering")
 			}
 			terminal, state.finalized = true, true
-			state.finalizeTrigger = payload.Trigger
+			state.finalizeTrigger, state.finalizedNanos = payload.Trigger, record.Timestamp
 			if payload.Dropped > recovered.Stats.Dropped {
 				recovered.Stats.Dropped = payload.Dropped
 			}
@@ -1855,7 +1886,17 @@ func observeJournal(path, session string, targetPID int, maxRecords int64) (wire
 				state.initializedNoActivity = true
 			case "collected":
 				if validActivity == 0 && validGraphTrace == 0 {
-					return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("collected finalization without valid activity")
+					// The producer counts everything it wrote, and a process
+					// that initialized CUDA and launched nothing still wrote
+					// API, overhead and synchronization records. With no
+					// device-work record at all it finalized empty, which is
+					// a generation with nothing to contribute and nothing
+					// wrong. Device-work records that are all invalid are
+					// the fault this check exists for.
+					if activity > 0 {
+						return wire.Stats{}, state, journalMetrics{}, nil, nil, nil, errors.New("collected finalization without valid activity")
+					}
+					state.initializedNoActivity = true
 				}
 			case "producer_failure":
 				if state.failure == "" {

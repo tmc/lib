@@ -21,15 +21,18 @@ import (
 // path, a SIGTERM it lets through, a cudaProfilerStop it calls. A framework
 // that ends its workers with SIGKILL offers none, and SIGKILL reaches no
 // handler, so a capture of it is finalized before the kill or not at all.
-// --finalize-request=PATH makes that the controller's job:
+// --finalize-request=PATH and --finalize-after=DURATION make that the
+// controller's job:
 //
-//  1. PATH appears, or the controller receives SIGUSR1.
+//  1. PATH appears, the controller receives SIGUSR1, or DURATION has passed
+//     since the target started.
 //  2. The controller creates finalize.request in the transport directory.
 //     Every agent of the capture watches that file (CUDAPROF_FINALIZE_REQUEST)
 //     and finalizes its journal when it sees it. The processes keep running.
 //  3. Each agent writes finalize.done beside its journal. The controller
 //     waits, up to the drain timeout, until every generation still running
-//     has one, and writes its receipt to PATH.done.
+//     has one, and writes its receipt to PATH.done when it has a PATH. The
+//     receipt is in the capture status either way.
 //
 // A caller touches PATH (or runs cudaprof finalize PATH, which also waits),
 // reads PATH.done, and only then lets the framework shut down. A kill after
@@ -44,7 +47,7 @@ const finalizeReceiptSchema = 1
 // written to PATH.done and kept in the capture status as finalize_request.
 type finalizeReceipt struct {
 	Schema int `json:"schema"`
-	// Source is what raised the request: "file" or "signal".
+	// Source is what raised the request: "file", "signal" or "timer".
 	Source          string `json:"source"`
 	RequestUnixNano int64  `json:"request_unix_nano"`
 	// WaitNanos is how long the controller waited for the acknowledgements.
@@ -65,6 +68,10 @@ type finalizeReceipt struct {
 func finalizeRequestFile(dir string) string { return filepath.Join(dir, "finalize.request") }
 
 const sessionWatchInterval = 20 * time.Millisecond
+
+// finalizeArmed reports whether the capture can be finalized by its
+// controller: the agents are told to watch for the request.
+func (o captureOptions) finalizeArmed() bool { return o.FinalizeRequest != "" || o.FinalizeAfter > 0 }
 
 // prepareFinalizeRequest refuses a request path that would fire the moment
 // the target starts, and clears a receipt an earlier capture left there.
@@ -87,7 +94,9 @@ func prepareFinalizeRequest(path string) error {
 // and it relays a finalize request to the agents.
 type sessionWatch struct {
 	dir      string
-	request  string // the caller's path; "" when the finalize is not armed
+	armed    bool   // the agents watch for a request
+	request  string // the caller's path; "" when it gave none
+	timer    <-chan time.Time
 	timeout  time.Duration
 	commands bool
 	log      io.Writer
@@ -107,20 +116,25 @@ type sessionWatch struct {
 // it needs none. A nil watch stops to nothing.
 func startSessionWatch(dir string, o captureOptions, selection processSelection, log io.Writer) *sessionWatch {
 	commands := selection.needsCommands() || (o.Inject != "" && commandsAreCheap)
-	if o.FinalizeRequest == "" && !commands {
+	if !o.finalizeArmed() && !commands {
 		return nil
 	}
 	w := &sessionWatch{
-		dir: dir, request: o.FinalizeRequest, timeout: o.DrainTimeout, commands: commands, log: log,
+		dir: dir, armed: o.finalizeArmed(), request: o.FinalizeRequest, timeout: o.DrainTimeout, commands: commands, log: log,
 		stopc: make(chan struct{}), done: make(chan struct{}),
 		seen: make(map[string]bool), command: make(map[[2]uint64]string),
 	}
 	if w.timeout <= 0 {
 		w.timeout = 2 * time.Second
 	}
-	if w.request != "" {
+	if w.armed {
 		w.sigs = make(chan os.Signal, 1)
 		signal.Notify(w.sigs, syscall.SIGUSR1)
+	}
+	if o.FinalizeAfter > 0 {
+		// The watch starts as the target does, so this is the target's
+		// running time to within the start itself.
+		w.timer = time.After(o.FinalizeAfter)
 	}
 	go w.run()
 	return w
@@ -138,6 +152,8 @@ func (w *sessionWatch) run() {
 			return
 		case <-w.sigs:
 			w.poll("signal")
+		case <-w.timer:
+			w.poll("timer")
 		case <-tick.C:
 		}
 	}
@@ -171,11 +187,14 @@ func (w *sessionWatch) poll(source string) {
 	if w.commands {
 		w.readCommands()
 	}
-	if w.request == "" || w.finished {
+	if !w.armed || w.finished {
 		return
 	}
 	if w.receipt == nil {
 		if source == "" {
+			if w.request == "" {
+				return
+			}
 			if _, err := os.Stat(w.request); err != nil {
 				return
 			}
@@ -243,6 +262,9 @@ func (w *sessionWatch) finish(c generationCensus) {
 	} else {
 		fmt.Fprintf(w.log, "cudaprof: finalize request (%s): %d process(es) finalized, pid %s still running unfinalized after %s; a kill now loses their records\n", r.Source, len(r.Finalized), formatUint64List(r.Pending), time.Duration(r.WaitNanos).Round(time.Millisecond))
 	}
+	if w.request == "" {
+		return
+	}
 	data, err := json.Marshal(r)
 	if err == nil {
 		err = writeFileAtomic(w.request+".done", append(data, '\n'))
@@ -308,8 +330,8 @@ func stampTargetEnd(result captureResult, log io.Writer) captureResult {
 	if result.ProcessCompleteness != nil {
 		result.ProcessCompleteness = buildProcessCompleteness(result)
 	}
-	if result.CaptureSuccess && (result.TargetSignal != "" || result.TargetExitCode != 0) && finalizedBeforeEnd(result) {
-		fmt.Fprintf(log, "cudaprof: %s after its capture was finalized; the capture is complete\n", targetFailureMessage(result))
+	if note := targetEndNote(result); note != "" && result.CaptureSuccess {
+		fmt.Fprintf(log, "cudaprof: %s; the capture is complete\n", note)
 	}
 	return result
 }

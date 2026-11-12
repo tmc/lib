@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 
@@ -16,10 +17,12 @@ import (
 // A capture has two voices on one terminal: the target's output and the
 // controller's own -- its warnings, its status line, the reason it exits
 // nonzero. A script that needs the second has to pick it out of the first,
-// and a target that logs heavily to stderr buries it. --summary-file=PATH
-// separates them: the controller writes nothing of its own to stdout or
-// stderr while the target runs, and puts all of it in one JSON document at
-// PATH once the capture is over.
+// and a target that logs heavily to stderr buries it. So the controller
+// keeps off the target's stdout altogether -- its status goes there only
+// under --json -- and writes one JSON document when the capture is over:
+// beside the output, at OUTPUT.status.json, or at --summary=PATH. With
+// --summary it writes nothing of its own to stderr either while the target
+// runs.
 //
 // The document is schema captureSummarySchema, version captureSummaryVersion.
 // A field is added without changing the version; a field that is removed or
@@ -30,7 +33,7 @@ const (
 	captureSummaryVersion = 1
 )
 
-// captureSummary is the document --summary-file writes.
+// captureSummary is the document --summary writes.
 type captureSummary struct {
 	Schema  string `json:"schema"`
 	Version int    `json:"version"`
@@ -89,6 +92,11 @@ func (l *lineLog) lines() []string {
 	defer l.mu.Unlock()
 	lines := []string{}
 	for _, line := range strings.Split(l.buf.String(), "\n") {
+		// A line that starts with a tab continues the message above it.
+		if strings.HasPrefix(line, "\t") && len(lines) > 0 {
+			lines[len(lines)-1] += "\n" + strings.TrimRight(line, " \t\r")
+			continue
+		}
 		if line = strings.TrimSpace(strings.TrimPrefix(line, "cudaprof: ")); line != "" {
 			lines = append(lines, line)
 		}
@@ -96,16 +104,39 @@ func (l *lineLog) lines() []string {
 	return lines
 }
 
-// runSummarizedCapture runs a capture whose controller output goes to
-// opts.SummaryFile instead of the terminal.
+// summaryBesideOutput is where a capture's summary goes when --summary
+// names no path.
+func summaryBesideOutput(output string) string { return output + ".status.json" }
+
+// runSummarizedCapture runs a capture and writes its summary.
+//
+// With --summary the controller's output goes to that file instead of the
+// terminal. Without it the controller's messages stay on stderr and the
+// summary is written beside the output, once this run has written the
+// output: a capture that was refused, or failed before it published, leaves
+// the summary of whatever capture is already there alone.
 func runSummarizedCapture(opts captureOptions, iketSpec string, iketFromFlag bool) error {
-	// Refuse now what would otherwise be found out after the workload ran.
-	if err := writeFileAtomic(opts.SummaryFile, nil); err != nil {
-		return fmt.Errorf("summary file: %w", err)
-	}
 	log := new(lineLog)
-	status, err := captureCommand(opts, iketSpec, iketFromFlag, io.Discard, log)
-	if werr := writeCaptureSummary(opts.SummaryFile, buildCaptureSummary(opts, status, log.lines(), err)); werr != nil {
+	path := opts.SummaryFile
+	stdout, stderr := io.Writer(os.Stdout), io.MultiWriter(os.Stderr, log)
+	if path != "" {
+		// Refuse now what would otherwise be found out after the workload ran.
+		if err := writeFileAtomic(path, nil); err != nil {
+			return fmt.Errorf("summary file: %w", err)
+		}
+		stderr = log
+		if !opts.JSON {
+			stdout = io.Discard
+		}
+	}
+	status, err := captureCommand(opts, iketSpec, iketFromFlag, stdout, stderr)
+	if path == "" {
+		if status == nil || opts.Output == "" {
+			return err
+		}
+		path = summaryBesideOutput(opts.Output)
+	}
+	if werr := writeCaptureSummary(path, buildCaptureSummary(opts, status, log.lines(), err)); werr != nil {
 		return errors.Join(err, fmt.Errorf("write summary file: %w", werr))
 	}
 	return err

@@ -571,13 +571,17 @@ type Comparison struct {
 
 // CompareSide is one capture measured over its window.
 type CompareSide struct {
-	Isolation         *isolation.Result `json:"gpu_isolation,omitempty"`
-	Capture           string            `json:"capture"`
-	Window            string            `json:"window"`
-	WindowNote        string            `json:"window_note,omitempty"`
-	PhaseIndex        int               `json:"phase_index"`
-	Device            string            `json:"device,omitempty"`
-	ComputeCapability string            `json:"compute_capability,omitempty"`
+	Isolation  *isolation.Result `json:"gpu_isolation,omitempty"`
+	Capture    string            `json:"capture"`
+	Window     string            `json:"window"`
+	WindowNote string            `json:"window_note,omitempty"`
+	// TargetEnd says why the capture is whole although its target did not
+	// exit 0: it died after every generation finalized, or it held none of
+	// the capture. Empty for a target that exited 0.
+	TargetEnd         string `json:"target_end,omitempty"`
+	PhaseIndex        int    `json:"phase_index"`
+	Device            string `json:"device,omitempty"`
+	ComputeCapability string `json:"compute_capability,omitempty"`
 	// GraphTraceMode is how the agent traced graph replays, or empty when
 	// the capture predates the key and the mode is UNREAD.
 	GraphTraceMode graphTraceMode `json:"graph_trace_mode,omitempty"`
@@ -1467,7 +1471,7 @@ func openCompareSide(cap *cudacapture.Capture, opts compareOptions) (*CompareSid
 	if err != nil {
 		return nil, timeline.Records{}, err
 	}
-	side := &CompareSide{PhaseIndex: -1}
+	side := &CompareSide{PhaseIndex: -1, TargetEnd: targetEndNote(status)}
 	if data, ok := cap.Files["capture-provenance.json"]; ok {
 		var prov deviceProvenance
 		if json.Unmarshal(data, &prov) == nil {
@@ -2047,6 +2051,9 @@ func (s *CompareSide) windowLine() string {
 	}
 	if s.WindowNote != "" {
 		line += "\n        " + s.WindowNote
+	}
+	if s.TargetEnd != "" {
+		line += "\n        " + s.TargetEnd
 	}
 	return line
 }

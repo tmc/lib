@@ -26,6 +26,10 @@ type processGen struct {
 	// deviceActive writes the producer's note that CUPTI asked for a buffer.
 	deviceActive bool
 	kernels      int
+	// collectedEmpty finalizes in state "collected" over overhead and
+	// synchronization records alone, as a process that initialized CUDA,
+	// launched nothing and was told to finalize does.
+	collectedEmpty bool
 	// trigger finalizes the journal, naming the route; "" leaves it
 	// unfinalized, which is what a SIGKILL does.
 	trigger string
@@ -44,6 +48,11 @@ func killedWithRecordsGen(pid uint64, kernels int) processGen {
 }
 
 func emptyGen(pid uint64) processGen { return processGen{pid: pid, generation: pid + 100} }
+
+// finalizedEmptyGen initialized CUDA, launched nothing and finalized.
+func finalizedEmptyGen(pid uint64, trigger string) processGen {
+	return processGen{pid: pid, generation: pid + 100, deviceActive: true, collectedEmpty: true, trigger: trigger}
+}
 
 // writeProcessSession writes one capture session directory holding gens,
 // laid out as the agent lays it out.
@@ -75,12 +84,20 @@ func writeProcessSession(t *testing.T, gens ...processGen) string {
 			records = append(records, wire.Record{Kind: wire.KindActivity, Payload: []byte(fmt.Sprintf(
 				`{"kind":"activity","subtype":"kernel","name":"k%d","valid":true,"start":%d,"end":%d,"correlation":%d}`, g.pid, start, start+50, i+1))})
 		}
+		written := g.kernels
+		if g.collectedEmpty {
+			start := g.pid * 1000
+			records = append(records,
+				wire.Record{Kind: wire.KindActivity, Payload: []byte(fmt.Sprintf(`{"kind":"activity","subtype":"overhead","valid":true,"start":%d,"end":%d}`, start, start+10))},
+				wire.Record{Kind: wire.KindActivity, Payload: []byte(fmt.Sprintf(`{"kind":"activity","subtype":"sync","valid":true,"start":%d,"end":%d}`, start+20, start+30))})
+			written += 2
+		}
 		if g.trigger != "" {
 			state := "collected"
-			if g.kernels == 0 {
+			if written == 0 {
 				state = "initialized_no_activity"
 			}
-			records = append(records, wire.Record{Kind: wire.KindFinalized, Payload: []byte(fmt.Sprintf(`{"state":%q,"trigger":%q,"activity":%d}`, state, g.trigger, g.kernels))})
+			records = append(records, wire.Record{Kind: wire.KindFinalized, Timestamp: g.pid*1000 + 900, Payload: []byte(fmt.Sprintf(`{"state":%q,"trigger":%q,"activity":%d}`, state, g.trigger, written))})
 		}
 		path := filepath.Join(gdir, "capture.journal")
 		appendRecords(t, path, sid, g.pid, g.generation, records)
@@ -102,7 +119,8 @@ func writeProcessSession(t *testing.T, gens ...processGen) string {
 func observeProcesses(t *testing.T, dir string, opts observeOptions, signal string, exit int) captureResult {
 	t.Helper()
 	opts.injectionRequested = true
-	result := observeCaptureSession(captureResult{TargetPID: 41, State: captureStateFinalized, ScratchDir: dir}, dir, processSession, opts)
+	// The wait returned at 50 ms: after every fixture generation finalized.
+	result := observeCaptureSession(captureResult{TargetPID: 41, State: captureStateFinalized, ScratchDir: dir, TargetEndNanos: 50_000_000}, dir, processSession, opts)
 	result.TargetSignal, result.TargetExitCode = signal, exit
 	if signal != "" {
 		result.TargetExitCode = -1
@@ -187,10 +205,18 @@ func TestProcessCompletenessMixedJournals(t *testing.T) {
 		{
 			name: "killed_with_records",
 			gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 2), finalizedGen(43, "exit", 1), emptyGen(44), killedWithRecordsGen(45, 2)},
-			// Behind a target that ran no CUDA the children are the
-			// collectors, and one of them unpublished is a failed run, not
-			// a partial one: see followedCollectorsPublished.
-			signal: killed, completeness: runFailed, outcome: captureOutcomeNotFinalized, activity: 3,
+			// One generation lost its records beside two that finalized:
+			// the finalized records stay, the run is partial, and the
+			// lost generation is named. See followedCollectionPublished.
+			signal: killed, completeness: runPartial, outcome: captureOutcomeNotFinalized, activity: 3,
+			unfinalized: []uint64{45}, reason: "pid 45 killed-with-records (2 record(s) flushed, no finalized record)",
+		},
+		{
+			// Nothing was published and something was lost: there is no
+			// collection to call partial.
+			name:   "only_child_killed_with_records",
+			gens:   []processGen{emptyGen(41), killedWithRecordsGen(45, 2)},
+			signal: killed, completeness: runFailed, outcome: "initialized-no-activity",
 			unfinalized: []uint64{45}, reason: "pid 45 killed-with-records (2 record(s) flushed, no finalized record)",
 		},
 		{
@@ -202,12 +228,50 @@ func TestProcessCompletenessMixedJournals(t *testing.T) {
 			signal: killed, completeness: runComplete, outcome: captureOutcomeCollected, success: true, activity: 3,
 		},
 		{
+			// The one generation that lost records is left out, and
+			// nothing else collected: nothing was lost that the capture
+			// was about, so its collection stands, empty.
+			name:   "only_child_killed_with_records_unselected",
+			gens:   []processGen{emptyGen(41), killedWithRecordsGen(45, 2)},
+			opts:   observeOptions{selection: selection(`cmd:server\.scheduler`)},
+			signal: killed, completeness: runEmpty, outcome: "initialized-no-activity",
+		},
+		{
 			// An unselected generation that finalized is left out all the
 			// same: gpu 1's kernel is in no total.
 			name:   "finalized_unselected",
 			gens:   []processGen{emptyGen(41), finalizedGen(42, "controller", 2), finalizedGen(43, "exit", 1)},
 			opts:   observeOptions{selection: selection(`cmd:--gpu 0`)},
 			signal: killed, completeness: runComplete, outcome: captureOutcomeCollected, success: true, activity: 2,
+		},
+		{
+			// The target initialized CUDA, launched nothing and finalized
+			// when asked; a worker did the device work; a helper ran no
+			// CUDA and was killed. Nothing is missing.
+			name:   "finalized_empty_target",
+			gens:   []processGen{finalizedEmptyGen(41, "controller"), finalizedGen(42, "controller", 3), emptyGen(44)},
+			signal: killed, completeness: runComplete, outcome: captureOutcomeCollected, success: true, activity: 3,
+		},
+		{
+			name:   "finalized_empty_child",
+			gens:   []processGen{finalizedGen(41, "controller", 3), finalizedEmptyGen(42, "controller"), emptyGen(44)},
+			signal: killed, completeness: runComplete, outcome: captureOutcomeCollected, success: true, activity: 3,
+		},
+		{
+			// The same three with a fourth that was killed holding
+			// records: partial, the three intact and the fourth named.
+			name:   "finalized_empty_and_killed_with_records",
+			gens:   []processGen{finalizedEmptyGen(41, "controller"), finalizedGen(42, "controller", 3), emptyGen(44), killedWithRecordsGen(45, 2)},
+			signal: killed, completeness: runPartial, outcome: captureOutcomeNotFinalized, activity: 3,
+			unfinalized: []uint64{45}, reason: "pid 45 killed-with-records (2 record(s) flushed, no finalized record)",
+		},
+		{
+			// The target lost its records and a worker finalized: the
+			// worker's records are the capture, and the target is named.
+			name:   "target_killed_with_records_beside_finalized",
+			gens:   []processGen{killedWithRecordsGen(41, 0), finalizedGen(42, "controller", 3)},
+			signal: killed, completeness: runPartial, outcome: captureOutcomeNotFinalized, activity: 3,
+			reason: "pid 41 killed-with-records (0 record(s) flushed",
 		},
 		{
 			name:         "only_empty_children",
@@ -288,8 +352,13 @@ func TestProcessState(t *testing.T) {
 		killed bool
 		want   string
 	}{
-		{"finalized", captureWorker{Disposition: "finalized"}, false, processFinalized},
-		{"finalized then killed", captureWorker{Disposition: "finalized"}, true, processKilledAfterFinalize},
+		{"finalized", captureWorker{Disposition: "finalized", ActivityRecords: 1}, false, processFinalized},
+		{"finalized then killed", captureWorker{Disposition: "finalized", ActivityRecords: 1}, true, processKilledAfterFinalize},
+		{"finalized empty", captureWorker{Disposition: "finalized", NoDeviceWork: true}, false, processEmpty},
+		{"finalized empty then killed", captureWorker{Disposition: "finalized", NoDeviceWork: true}, true, processEmpty},
+		{"finalized empty with a failure", captureWorker{Disposition: "finalized", NoDeviceWork: true, Failure: "producer_failure"}, true, processFailed},
+		// A status written before the flag: finalized, whatever it held.
+		{"finalized, no count", captureWorker{Disposition: "finalized"}, false, processFinalized},
 		{"finalized with a failure", captureWorker{Disposition: "finalized", Failure: "producer_failure"}, false, processFailed},
 		{"no cuda", captureWorker{Disposition: captureWorkerNoCUDA}, false, processEmpty},
 		{"no cuda and killed", captureWorker{Disposition: captureWorkerNoCUDA}, true, processEmpty},

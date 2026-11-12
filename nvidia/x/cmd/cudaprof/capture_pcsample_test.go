@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/pprof/profile"
@@ -367,6 +369,51 @@ func TestPCSamplingLossMarksCapturePartial(t *testing.T) {
 			}
 			if got.PCSampling.Dropped != tc.wantDropped {
 				t.Fatalf("PCSampling.Dropped = %d, want %d", got.PCSampling.Dropped, tc.wantDropped)
+			}
+		})
+	}
+}
+
+// TestPCSamplingNonUser separates a capture CUPTI sampled and attributed
+// nothing in from an idle one: both have no PC record, and only the first
+// has non-user samples.
+func TestPCSamplingNonUser(t *testing.T) {
+	const totals = `{"kind":"pcsampling","pc_period":10,"pc_hardware_bytes":16777216,"pc_distinct":%d,"pc_written":%d,"pc_folded":%d,"pc_total":%d,"pc_non_user":%d,"pc_dropped":0,"pc_hw_dropped":0,"pc_unkeyed":0,"pc_overflows":0}`
+	for _, tt := range []struct {
+		name     string
+		distinct int
+		nonUser  uint64
+		lost     bool
+	}{
+		{"idle", 0, 0, false},
+		{"every sample non-user", 0, 25728, true},
+		{"some samples non-user", 1, 25728, false},
+		{"no sample non-user", 1, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeHandshake(t, dir, moduleSession, 1234, 1)
+			records := []wire.Record{
+				{Kind: wire.KindBootstrap, Payload: []byte(`{"kind":"bootstrap"}`)},
+				{Kind: wire.KindCapability, Payload: []byte(`{"kind":"capability","pc_sampling":"requested","pc_sampling_period":10}`)},
+				{Kind: wire.KindActivity, Payload: []byte(`{"kind":"activity","subtype":"kernel","name":"fused_gate","valid":true,"start":100,"end":200}`)},
+			}
+			if tt.distinct > 0 {
+				records = append(records, wire.Record{Kind: wire.KindPCSample, Payload: []byte(`{"kind":"pcsample","module_id":22,"pc_offset":16,"pc_samples":7,"pc_function":"fused_gate","pc_reasons":{"smsp__pcsamp_warps_issue_stalled_wait":7}}`)})
+			}
+			records = append(records,
+				wire.Record{Kind: wire.KindPCSample, Payload: []byte(fmt.Sprintf(totals, tt.distinct, tt.distinct, 7*tt.distinct, 7*tt.distinct, tt.nonUser))},
+				wire.Record{Kind: wire.KindFinalized, Payload: []byte(`{"state":"collected","activity":1}`)})
+			appendRecords(t, filepath.Join(dir, "capture.journal"), moduleSessionID(t), 1234, 1, records)
+			got := observeCaptureSession(captureResult{TargetPID: 1234}, dir, moduleSession, observeOptions{injectionRequested: true})
+			if got.PCSampling == nil || got.PCSampling.NonUser != tt.nonUser {
+				t.Fatalf("PCSampling = %+v, want non_user %d", got.PCSampling, tt.nonUser)
+			}
+			if lost := got.Outcome == captureOutcomePartialPCSampling && !got.CaptureSuccess && got.RunCompleteness == runPartial; lost != tt.lost {
+				t.Errorf("outcome %q success %v completeness %q (%s), want PC sampling failed = %v", got.Outcome, got.CaptureSuccess, got.RunCompleteness, got.CaptureError, tt.lost)
+			}
+			if tt.lost && !strings.Contains(got.CaptureError, "pc sampling attributed nothing: CUPTI took 25728 sample(s)") {
+				t.Errorf("capture error %q does not say the samples were taken and attributed to nothing", got.CaptureError)
 			}
 		})
 	}

@@ -9,6 +9,7 @@
   "unselected": 0,
   "complete": false,
   "reason": "pid 41 killed-with-records (2 record(s) flushed, no finalized record)",
+  "target_end_monotonic_nanos": 50000000,
   "generations": [
     {
       "process": 41,

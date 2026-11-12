@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -238,4 +239,31 @@ func TestCaptureReportsAgentSearch(t *testing.T) {
 			t.Errorf("capture error = %q, want no search report", result.CaptureError)
 		}
 	})
+}
+
+// TestRawCommandReportsSearchedPaths checks that record and stream, which
+// look for the agent as capture does, say where they looked when they find
+// none.
+func TestRawCommandReportsSearchedPaths(t *testing.T) {
+	t.Setenv("CUDAPROF_INJECT", "")
+	gobin := t.TempDir()
+	t.Setenv("GOBIN", gobin)
+	t.Setenv("GOPATH", t.TempDir())
+	for kind, endpoint := range map[string]string{"record": "--dir", "stream": "--socket"} {
+		err := runRawCommand(kind, []string{endpoint, filepath.Join(t.TempDir(), "endpoint"), "--", "true"})
+		if err == nil {
+			t.Fatalf("%s with no agent returned no error", kind)
+		}
+		if runtime.GOOS != "linux" {
+			if !strings.Contains(err.Error(), "requires Linux") {
+				t.Errorf("%s: %v, want the refusal to inject off Linux", kind, err)
+			}
+			continue
+		}
+		for _, want := range []string{kind + ": " + noAgent, "\n\tsearched for " + agentName + " in order:", filepath.Join(gobin, agentName), "cudaprof agent -build"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q does not hold %q", kind, err, want)
+			}
+		}
+	}
 }

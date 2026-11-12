@@ -33,7 +33,7 @@ To write the capture agent's sources and build script, or build it, needing only
   cudaprof agent -build [-cc CC] [-cuda-home DIR] -o NEW_DIR
 
 To capture a framework that kills its worker processes, and see how each ended:
-  cudaprof capture --finalize-request=PATH [--processes=cmd:REGEXP] [--summary-file=FILE] -o profile.pprof -- command
+  cudaprof capture [--finalize-request=PATH | --finalize-after=DURATION] [--processes=cmd:REGEXP] [--summary=FILE] -o profile.pprof -- command
   cudaprof finalize PATH        (before the framework shuts down)
   cudaprof processes profile.pprof
 

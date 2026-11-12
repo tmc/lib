@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "selection": "all",
+  "finalized": 0,
+  "killed_after_finalize": 0,
+  "killed_with_records": 1,
+  "empty": 1,
+  "failed": 0,
+  "unselected": 0,
+  "complete": false,
+  "reason": "pid 45 killed-with-records (2 record(s) flushed, no finalized record)",
+  "target_end_monotonic_nanos": 50000000,
+  "generations": [
+    {
+      "process": 41,
+      "generation": 141,
+      "role": "target",
+      "state": "empty",
+      "selected": true,
+      "disposition": "no-cuda",
+      "records": 2,
+      "activity_records": 0,
+      "end": "signal SIGKILL"
+    },
+    {
+      "process": 45,
+      "generation": 145,
+      "role": "child",
+      "state": "killed-with-records",
+      "selected": true,
+      "disposition": "incomplete",
+      "records": 5,
+      "activity_records": 2,
+      "device_active": true,
+      "failure": "capture journal missing finalized record"
+    }
+  ]
+}

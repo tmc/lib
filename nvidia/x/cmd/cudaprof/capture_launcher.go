@@ -444,6 +444,9 @@ type captureOptions struct {
 	// generation of the capture while the target keeps running. See
 	// sessionWatch.
 	FinalizeRequest string
+	// FinalizeAfter raises the same finalize by itself this long after the
+	// target starts; zero leaves the timer off.
+	FinalizeAfter time.Duration
 	// Processes is the --processes selection of which child generations are
 	// part of the capture. Empty selects them all.
 	Processes string
@@ -552,14 +555,19 @@ type captureResult struct {
 	CapturePlanManifest json.RawMessage `json:"capture_plan_manifest,omitempty"`
 	CapturePlanError    string          `json:"capture_plan_error,omitempty"`
 
-	Protocol             int      `json:"protocol"`
-	Session              string   `json:"session"`
-	State                string   `json:"state"`
-	Outcome              string   `json:"outcome"`
-	CaptureSuccess       bool     `json:"capture_success"`
-	TargetPID            int      `json:"target_pid"`
-	TargetExitCode       int      `json:"target_exit_code"`
-	TargetSignal         string   `json:"target_signal,omitempty"`
+	Protocol       int    `json:"protocol"`
+	Session        string `json:"session"`
+	State          string `json:"state"`
+	Outcome        string `json:"outcome"`
+	CaptureSuccess bool   `json:"capture_success"`
+	TargetPID      int    `json:"target_pid"`
+	TargetExitCode int    `json:"target_exit_code"`
+	TargetSignal   string `json:"target_signal,omitempty"`
+	// TargetEndNanos is CLOCK_MONOTONIC when the controller's wait for the
+	// target returned: an upper bound on when the target ended, on the
+	// timeline of each generation's finalize_monotonic_nanos. Zero when the
+	// system has no such clock.
+	TargetEndNanos       uint64   `json:"target_end_monotonic_nanos,omitempty"`
 	Cancelled            bool     `json:"cancelled,omitempty"`
 	TransportReady       bool     `json:"transport_ready"`
 	BootstrapSeen        bool     `json:"bootstrap_seen"`
@@ -775,6 +783,13 @@ type captureWorker struct {
 	// FinalizeTrigger is the route that finalized this generation, as its
 	// finalized record names it; empty when it never finalized.
 	FinalizeTrigger string `json:"finalize_trigger,omitempty"`
+	// FinalizeNanos is the CLOCK_MONOTONIC stamp of the finalized record,
+	// taken by the agent after everything CUPTI held was flushed; zero when
+	// the generation never finalized.
+	FinalizeNanos uint64 `json:"finalize_monotonic_nanos,omitempty"`
+	// NoDeviceWork says the generation finalized having recorded no kernel,
+	// copy or set: it initialized CUDA, or did not, and launched nothing.
+	NoDeviceWork bool `json:"no_device_work,omitempty"`
 	// DeviceActive reports the producer's note that CUPTI asked this
 	// generation for an activity buffer: it had device work to record.
 	DeviceActive bool `json:"device_active,omitempty"`
@@ -1059,6 +1074,17 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, fmt.Errorf("%s requires a path", name)
 			}
 			o.FinalizeRequest = v
+		case "--finalize-after", "-finalize-after":
+			v, next, err := captureValue(args, i, value, hasValue)
+			if err != nil {
+				return o, err
+			}
+			i = next
+			d, err := time.ParseDuration(v)
+			if err != nil || d <= 0 {
+				return o, fmt.Errorf("invalid %s %q: want a duration such as 30s", name, v)
+			}
+			o.FinalizeAfter = d
 		case "--processes", "-processes":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
@@ -1069,7 +1095,7 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 				return o, err
 			}
 			o.Processes = v
-		case "--summary-file", "-summary-file":
+		case "--summary", "-summary":
 			v, next, err := captureValue(args, i, value, hasValue)
 			if err != nil {
 				return o, err
@@ -1505,7 +1531,7 @@ func captureLaunchEnvironment(o captureOptions, session, dir string) ([]string, 
 	// The agents watch a file in the transport directory, which every
 	// process of the capture already shares, not the caller's path: the
 	// controller relays the request there. See sessionWatch.
-	if o.FinalizeRequest != "" {
+	if o.finalizeArmed() {
 		env = setCaptureEnv(env, "CUDAPROF_FINALIZE_REQUEST", finalizeRequestFile(dir))
 	}
 	env = pinNativeBudgets(env, captureBudgetFlags(o), captureBudgetDefaults(o))
@@ -1603,7 +1629,7 @@ func captureKnobSources(o captureOptions) map[string]string {
 	set := map[string]bool{
 		"CUDAPROF_CAPTURE_RANGE":    o.CaptureRange != "",
 		"CUDAPROF_FINALIZE":         o.Finalize != "",
-		"CUDAPROF_FINALIZE_REQUEST": o.FinalizeRequest != "",
+		"CUDAPROF_FINALIZE_REQUEST": o.finalizeArmed(),
 		"CUDAPROF_GRAPH_TRACE":      o.GraphTrace != "",
 		"CUDAPROF_PCSAMPLING":       o.PCSampling,
 		"CUDAPROF_HOST_SAMPLE":      o.hostSampleSet,
@@ -1747,7 +1773,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		}
 	}
 	if o.Inject == "" && !o.NoInject {
-		result.CaptureError = "no injection library configured (specify --inject /path/to/agent.so, CUDAPROF_INJECT, or pass --no-inject to run uninstrumented)" + agentSearchNote(o.agentSearched)
+		result.CaptureError = missingAgent(o.agentSearched)
 		result.RunCompleteness = runUnknown
 		return result, nil
 	}
@@ -1877,6 +1903,9 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	defer cancel()
 	cancelled, waitErr, ownershipErr := waitCaptureCommand(runctx, cmd, o.DrainTimeout)
 	result.Cancelled = cancelled
+	if end, ok := monotonicNanos(); ok {
+		result.TargetEndNanos = end
+	}
 	if ownershipErr != nil {
 		result.CaptureError = ownershipErr.Error()
 		if cmd.ProcessState != nil {
@@ -1917,7 +1946,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 	}
 	waitForChildWorkers(dir, session, cmd.Process.Pid, targetTermBySIGTERM, o.DrainTimeout)
 	selection.commands, result.FinalizeRequest = watch.stop()
-	observe := observeOptions{injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection}
+	observe := observeOptions{agentSearched: o.agentSearched, injectionRequested: o.Inject != "", cudaInjection: o.Inject != "" && o.InjectMode == injectModeCUDA, noInject: o.NoInject, targetOnly: !o.FollowChildren, recoverUnfinalized: o.RecoverUnfinalized, maxJournalRecords: o.MaxJournalRecords, producer: o.producer, selection: selection}
 	if goExit {
 		observe.goTarget = result.Target.Executable
 	}

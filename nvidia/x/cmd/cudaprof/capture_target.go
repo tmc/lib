@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // captureOutcomeTargetFailed reports a capture whose collection succeeded
@@ -53,7 +54,8 @@ func finalizedBeforeEnd(status captureResult) bool {
 }
 
 // targetEndAccepted reports whether the way the target ended leaves the
-// capture whole.
+// capture whole and is not a failure of the target's own: capture exits 0
+// on it.
 func targetEndAccepted(status captureResult) bool {
 	if status.TargetSignal == "" && status.TargetExitCode == 0 {
 		return true
@@ -61,11 +63,90 @@ func targetEndAccepted(status captureResult) bool {
 	return isCleanSIGTERMFinalize(status) || finalizedBeforeEnd(status)
 }
 
+// targetOutsideCapture reports a target that held none of the capture: the
+// capture classified its generations, every selected one qualifies, nothing
+// was dropped, and the target's own generation is absent or empty.
+//
+// A launcher that starts the processes doing the device work is such a
+// target. However it ended -- a crash, a nonzero exit, a kill -- no record
+// was in it to lose, so its end is recorded and disqualifies nothing. A
+// status without a process_completeness block does not say whether the
+// target had a generation, and gets no benefit of the doubt.
+func targetOutsideCapture(status captureResult) bool {
+	p := status.ProcessCompleteness
+	if p == nil || !p.Complete || !status.CollectorFinalized || status.DroppedRecords > 0 || status.ActivityRecords == 0 {
+		return false
+	}
+	for _, g := range p.Generations {
+		if g.Role == "target" && g.State != processEmpty {
+			return false
+		}
+	}
+	return true
+}
+
+// captureWhole reports whether the way the target ended leaves the capture
+// whole. It is wider than targetEndAccepted by targetOutsideCapture: a
+// launcher that crashed leaves a whole capture and is still a failed
+// command, so capture keeps its exit status and a reader takes its records.
+func captureWhole(status captureResult) bool {
+	return targetEndAccepted(status) || targetOutsideCapture(status)
+}
+
+// targetEndNote says why a capture is whole although its target did not
+// exit 0, in the words a comparison prints beside it. It is "" for a target
+// that exited 0 and for a capture that is not whole.
+func targetEndNote(status captureResult) string {
+	if status.TargetSignal == "" && status.TargetExitCode == 0 || !captureWhole(status) {
+		return ""
+	}
+	end := targetFailureMessage(status)
+	all := "all generations"
+	if p := status.ProcessCompleteness; p != nil && p.Unselected > 0 {
+		all = "all selected generations"
+	}
+	var note string
+	switch {
+	case signalName(status.TargetSignal) == "SIGKILL" && finalizedBeforeEnd(status):
+		note = end + " after " + all + " finalized"
+	case status.FinalizeRequest != nil && status.FinalizeRequest.Complete && finalizedBeforeEnd(status):
+		note = end + " after every running generation acknowledged the controller's finalize"
+	case isCleanSIGTERMFinalize(status):
+		note = end + ", which finalized its capture"
+	default:
+		note = end + "; it recorded no device work, and every generation that did finalized"
+	}
+	return note + finalizeLead(status)
+}
+
+// finalizeLead says how long before the target's end the last selected
+// generation finalized, when the capture recorded both times. The end is
+// when the controller's wait returned, so the lead is an upper bound.
+func finalizeLead(status captureResult) string {
+	p := status.ProcessCompleteness
+	if p == nil || status.TargetEndNanos == 0 {
+		return ""
+	}
+	var last uint64
+	for _, g := range p.Generations {
+		if g.Selected && g.FinalizeNanos > last {
+			last = g.FinalizeNanos
+		}
+	}
+	switch {
+	case last == 0:
+		return ""
+	case last > status.TargetEndNanos:
+		return fmt.Sprintf(" (the last finalized %s after the target's end was observed)", time.Duration(last-status.TargetEndNanos))
+	}
+	return fmt.Sprintf(" (the last finalized %s before the target's end was observed)", time.Duration(status.TargetEndNanos-last))
+}
+
 func markTargetFailed(result captureResult) captureResult {
 	if !result.CaptureSuccess || result.Cancelled {
 		return result
 	}
-	if targetEndAccepted(result) {
+	if captureWhole(result) {
 		return result
 	}
 	result.Outcome, result.CaptureSuccess = captureOutcomeTargetFailed, false
@@ -111,11 +192,17 @@ func targetFailureMessage(result captureResult) string {
 	return msg
 }
 
-// targetFailure reports a capture whose target did not finish. It reads the
-// target's own status rather than the outcome, so it also refuses captures
-// written before captureOutcomeTargetFailed existed.
+// targetFailure reports a capture that its target's end left short. It reads
+// the target's own status rather than the outcome, so it also refuses
+// captures written before captureOutcomeTargetFailed existed.
+//
+// The rule is per process. A capture is refused when a generation that had
+// device work ended without finalizing, and when the target's own generation
+// held records and the target ended in a way that may be what finalized it.
+// The end of a process with no generation, and of any process after every
+// generation finalized, is recorded and refuses nothing.
 func targetFailure(status *captureResult) error {
-	if targetEndAccepted(*status) {
+	if captureWhole(*status) {
 		return nil
 	}
 	msg := targetFailureMessage(*status)

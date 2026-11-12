@@ -130,10 +130,10 @@ func runRawCommand(kind string, args []string) error {
 		if err != nil {
 			return err
 		}
-		o.inject = findAgent(filepath.Dir(exe), os.Getenv)
-	}
-	if o.inject == "" {
-		return fmt.Errorf("%s requires an injection library", kind)
+		dir := filepath.Dir(exe)
+		if o.inject = findAgent(dir, os.Getenv); o.inject == "" {
+			return fmt.Errorf("%s: %s", kind, missingAgent(agentCandidates(dir, os.Getenv)))
+		}
 	}
 	agent, err := filepath.Abs(o.inject)
 	if err != nil {

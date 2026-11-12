@@ -22,9 +22,9 @@ import (
 //
 // A generation is in exactly one state:
 //
-//   - finalized: the journal ends in a finalized record. Everything CUPTI
-//     held was flushed first, so the journal is the generation's whole
-//     capture, whatever the process did afterwards.
+//   - finalized: the journal ends in a finalized record and holds device
+//     work. Everything CUPTI held was flushed first, so the journal is the
+//     generation's whole capture, whatever the process did afterwards.
 //   - killed-after-finalize: finalized, and the process was then seen to die
 //     by SIGKILL. The signal cannot be caught, so the finalized record was
 //     written before it and nothing was lost to it. The controller holds a
@@ -36,9 +36,12 @@ import (
 //     with the process, so the journal is a prefix of unknown length. A
 //     SIGKILL is the usual cause; a runtime that exits without running
 //     libc's exit path (Go) is the other.
-//   - empty: the journal has no finalized record and the producer's own
-//     notes show CUPTI never asked it for a buffer. The process ran no CUDA
-//     and had nothing to lose, however it ended.
+//   - empty: the generation had no device work. Either it finalized with
+//     no kernel, copy or set record -- a process that initialized CUDA and
+//     launched nothing -- or it has no finalized record and the producer's
+//     own notes show CUPTI never asked it for a buffer. It contributes
+//     nothing and lost nothing, however it ended; the disposition says
+//     which of the two it was.
 //   - failed: the agent could not load, reported a failure of its own, or
 //     left a journal that does not decode.
 //
@@ -72,8 +75,11 @@ type processCompleteness struct {
 	// nothing about dropped records, which run_completeness also counts.
 	Complete bool `json:"complete"`
 	// Reason names the generations that cost the run its completeness.
-	Reason      string              `json:"reason,omitempty"`
-	Generations []processGeneration `json:"generations"`
+	Reason string `json:"reason,omitempty"`
+	// TargetEndNanos is when the controller saw the target end, on the
+	// timeline of each generation's finalize_monotonic_nanos.
+	TargetEndNanos uint64              `json:"target_end_monotonic_nanos,omitempty"`
+	Generations    []processGeneration `json:"generations"`
 }
 
 // processGeneration is one process generation of a capture.
@@ -90,6 +96,9 @@ type processGeneration struct {
 	// Disposition is the generation's worker_generations disposition.
 	Disposition     string `json:"disposition"`
 	FinalizeTrigger string `json:"finalize_trigger,omitempty"`
+	// FinalizeNanos is when the generation finalized, on the timeline of
+	// the block's target_end_monotonic_nanos; zero when it never did.
+	FinalizeNanos   uint64 `json:"finalize_monotonic_nanos,omitempty"`
 	Records         uint64 `json:"records"`
 	ActivityRecords uint64 `json:"activity_records"`
 	DeviceActive    bool   `json:"device_active,omitempty"`
@@ -102,7 +111,8 @@ type processGeneration struct {
 
 // noteJournal records what one journal read says about its generation.
 func (w *captureWorker) noteJournal(state journalState, records wire.Stats, err error) {
-	w.FinalizeTrigger = state.finalizeTrigger
+	w.FinalizeTrigger, w.FinalizeNanos = state.finalizeTrigger, state.finalizedNanos
+	w.NoDeviceWork = state.finalized && (state.initializedNoActivity || state.noCUDA)
 	w.DeviceActive = state.deviceActive || records.Records > 0
 	// An unfinalized journal decoded to its end, so what it holds is known
 	// even though none of it is admitted.
@@ -124,6 +134,10 @@ func (w captureWorker) state(killed bool) string {
 	switch {
 	case w.Disposition == captureWorkerNoCUDA && w.Failure == "":
 		return processEmpty
+	case w.Disposition == "finalized" && w.Failure == "" && w.NoDeviceWork:
+		// Finalized with no device work: the disposition and the trigger
+		// say how it ended, and the state says it had nothing.
+		return processEmpty
 	case w.Disposition == "finalized" && w.Failure == "":
 		if killed {
 			return processKilledAfterFinalize
@@ -141,7 +155,7 @@ func (w captureWorker) state(killed bool) string {
 // only what result already holds, so it is called once when the journals
 // have been observed and again when the target's wait status is known.
 func buildProcessCompleteness(result captureResult) *processCompleteness {
-	p := &processCompleteness{Schema: processCompletenessSchema, Selection: result.processSelection, Complete: true}
+	p := &processCompleteness{Schema: processCompletenessSchema, Selection: result.processSelection, Complete: true, TargetEndNanos: result.TargetEndNanos}
 	if p.Selection == "" {
 		p.Selection = processesAll
 	}
@@ -161,7 +175,7 @@ func buildProcessCompleteness(result captureResult) *processCompleteness {
 	for _, w := range workers {
 		g := processGeneration{
 			Process: w.Process, Generation: w.Generation, Role: "child", Command: w.Command,
-			Selected: !w.Unselected, Disposition: w.Disposition, FinalizeTrigger: w.FinalizeTrigger,
+			Selected: !w.Unselected, Disposition: w.Disposition, FinalizeTrigger: w.FinalizeTrigger, FinalizeNanos: w.FinalizeNanos,
 			Records: w.Records, ActivityRecords: w.ActivityRecords, DeviceActive: w.DeviceActive, Failure: w.Failure,
 		}
 		target := result.TargetPID > 0 && w.Process == uint64(result.TargetPID)

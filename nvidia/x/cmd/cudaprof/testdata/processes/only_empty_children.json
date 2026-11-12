@@ -8,6 +8,7 @@
   "failed": 0,
   "unselected": 0,
   "complete": true,
+  "target_end_monotonic_nanos": 50000000,
   "generations": [
     {
       "process": 41,
@@ -17,6 +18,7 @@
       "selected": true,
       "disposition": "finalized",
       "finalize_trigger": "exit",
+      "finalize_monotonic_nanos": 41900,
       "records": 5,
       "activity_records": 1,
       "device_active": true,

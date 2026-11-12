@@ -52,18 +52,18 @@ func runCaptureCommand(args []string) error {
 		return err
 	}
 	configureCaptureIKET(&opts, iketSpec, iketFromFlag)
-	if opts.SummaryFile != "" {
-		return runSummarizedCapture(opts, iketSpec, iketFromFlag)
-	}
-	_, err = captureCommand(opts, iketSpec, iketFromFlag, os.Stdout, os.Stderr)
-	return err
+	return runSummarizedCapture(opts, iketSpec, iketFromFlag)
 }
 
 // captureCommand runs one parsed capture. The controller's own output goes
-// to stdout and stderr, which are the process's unless --summary-file
-// redirected them; the target's output is never routed through either. The
-// status is returned once the target has run, whatever the capture then
-// exits with.
+// to stdout and stderr, which are the process's unless --summary redirected
+// them; the target's output is never routed through either. The status is
+// returned once the target has run, whatever the capture then exits with.
+//
+// The process's stdout is the target's. The controller writes its status
+// there only when asked to with --json, and its headline only when stdout
+// is a terminal, where a person is reading both. A pipe or a file gets the
+// target's bytes and nothing else: the status is in the summary file.
 func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, stdout, stderr io.Writer) (published *captureStatus, err error) {
 	if opts.Log == nil {
 		opts.Log = stderr
@@ -82,7 +82,7 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		}
 	}
 	if opts.Inject == "" && !opts.NoInject {
-		fmt.Fprintln(stderr, "cudaprof: error: no injection library specified (--inject /path/to/agent.so, CUDAPROF_INJECT, or CUDAPROF_AGENT); target will not run")
+		fmt.Fprintf(stderr, "cudaprof: error: %s; target will not run\n", missingAgent(opts.agentSearched))
 	}
 	digestPath := outputDigestPath(opts)
 	digestBefore := statOutputDigest(digestPath)
@@ -113,8 +113,10 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 				result.CapturePlanError = err.Error()
 				result.CaptureSuccess = false
 				result.CaptureError = "capture plan output failed: " + err.Error()
-				if statusErr := json.NewEncoder(stdout).Encode(compactCaptureStatus(result)); statusErr != nil {
-					return published, fmt.Errorf("write capture diagnostic: %w", statusErr)
+				if statusJSONWanted(opts, stdout) {
+					if statusErr := json.NewEncoder(stdout).Encode(compactCaptureStatus(result)); statusErr != nil {
+						return published, fmt.Errorf("write capture diagnostic: %w", statusErr)
+					}
 				}
 			}
 			return published, fmt.Errorf("write capture: %w", err)
@@ -123,11 +125,11 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 	}
 	status := compactCaptureStatus(result)
 	published = &status
-	if opts.JSON || stdout != io.Writer(os.Stdout) || !isTerminal(os.Stdout) {
+	if statusJSONWanted(opts, stdout) {
 		if err := json.NewEncoder(stdout).Encode(status); err != nil {
 			return published, fmt.Errorf("write capture status: %w", err)
 		}
-	} else {
+	} else if isTerminal(os.Stdout) {
 		printIsolation(stdout, *result.Isolation)
 		if result.CaptureSuccess {
 			fmt.Fprint(stdout, captureHeadline(result))
@@ -161,6 +163,13 @@ func captureCommand(opts captureOptions, iketSpec string, iketFromFlag bool, std
 		return published, captureIterationGate(stderr, cap, *opts.Iterations)
 	}
 	return published, nil
+}
+
+// statusJSONWanted reports whether the status belongs on stdout as JSON:
+// --json asked for it, or stdout is a writer the caller supplied rather
+// than the stream the target writes to.
+func statusJSONWanted(opts captureOptions, stdout io.Writer) bool {
+	return opts.JSON || stdout != io.Writer(os.Stdout)
 }
 
 func checkCaptureCompletion(stderr io.Writer, result captureResult, opts captureOptions) error {
@@ -1318,6 +1327,14 @@ Options:
                                 Collection ends at the request. Needs an agent whose
                                 capability reports finalize_request; sets
                                 CUDAPROF_FINALIZE_REQUEST
+  --finalize-after <duration>   raise the same finalize <duration> after the target
+                                starts, with no caller: a capture of a server that is
+                                never told to stop, or of one whose shutdown the caller
+                                does not control, covers its first <duration> and is
+                                whole when the server is later killed. The receipt is
+                                in the capture status (finalize_request, source
+                                "timer"), and in <path>.done when --finalize-request
+                                is also given; SIGUSR1 still finalizes sooner
   --graph-trace <mode>          how CUDA graph replays are traced: %[9]s (default), one
                                 kernel record per graph node carrying its graph and node
                                 ids, or %[10]s, one envelope per replay and no records for
@@ -1432,12 +1449,17 @@ Options:
                                 ran no CUDA is empty and never makes a run partial.
                                 --inject-mode=cuda-injection is the other narrowing: the
                                 agent then loads only in a process that initializes CUDA
-  --summary-file <path>         write the controller's own output -- status, warnings,
+  --summary <path>              write the controller's own output -- status, warnings,
                                 the reason for a nonzero exit -- to <path> as one JSON
                                 document (schema cudaprof.capture-summary, version 1)
                                 when the capture ends, and write none of it to stdout
                                 or stderr, which then carry only the target's output
-                                and the one line a failing capture exits on
+                                and the one line a failing capture exits on. Without
+                                the flag the same document is written beside the
+                                output, at <-o path>.status.json, and the controller's
+                                messages stay on stderr. Either way stdout is the
+                                target's: the controller adds its status to it only
+                                under --json, and its headline only on a terminal
   --exclude <kernel>            drop kernels whose name contains this substring from the
                                 projection (repeatable). The agent has already run, so this
                                 removes nothing from the capture: the totals above stay journal

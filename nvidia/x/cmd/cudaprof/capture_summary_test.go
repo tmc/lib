@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -74,7 +75,7 @@ func TestSummaryFileSeparatesTheController(t *testing.T) {
 		t.Fatal(err)
 	}
 	summary := filepath.Join(dir, "summary.json")
-	args := []string{"--inject", lib, "--inject-mode=cuda-injection", "--summary-file", summary, "--", "sh", "-c", "echo TARGET-OUT; echo TARGET-ERR >&2; exit 3"}
+	args := []string{"--inject", lib, "--inject-mode=cuda-injection", "--summary", summary, "--", "sh", "-c", "echo TARGET-OUT; echo TARGET-ERR >&2; exit 3"}
 
 	read := captureTerminal(t)
 	err := runCaptureCommand(args)
@@ -113,7 +114,25 @@ func TestSummaryFileSeparatesTheController(t *testing.T) {
 	runCaptureCommand(append([]string{"--json"}, append(args[:3:3], args[5:]...)...))
 	stdout, stderr = read()
 	if !strings.Contains(stderr, "cudaprof: warning: nvtx") || !strings.Contains(stdout, `"outcome"`) {
-		t.Errorf("without --summary-file the terminal holds stdout %q and stderr %q, want the controller's status and warning there", stdout, stderr)
+		t.Errorf("without --summary the terminal holds stdout %q and stderr %q, want the controller's status and warning there", stdout, stderr)
+	}
+
+	// With -o and no --summary the warning is on stderr and in the
+	// summary beside the output as well: the file is the whole account
+	// either way.
+	output := filepath.Join(dir, "c.pprof")
+	read = captureTerminal(t)
+	runCaptureCommand(append(append(args[:3:3], "-o", output), args[5:]...))
+	stdout, stderr = read()
+	if stdout != "TARGET-OUT\n" || !strings.Contains(stderr, "cudaprof: warning: nvtx") {
+		t.Errorf("with -o stdout = %q and stderr = %q, want the target's stdout alone and the warning on stderr", stdout, stderr)
+	}
+	warned = false
+	for _, m := range readCaptureSummary(t, summaryBesideOutput(output)).Messages {
+		warned = warned || strings.Contains(m, "nvtx")
+	}
+	if !warned {
+		t.Errorf("the summary beside the output does not hold the controller's nvtx warning")
 	}
 }
 
@@ -141,7 +160,7 @@ func TestSummaryExitCode(t *testing.T) {
 // target still leaves a summary saying so.
 func TestSummaryFileRefusals(t *testing.T) {
 	sentinel := filepath.Join(t.TempDir(), "ran")
-	err := runCaptureCommand([]string{"--no-inject", "--summary-file", filepath.Join(t.TempDir(), "missing", "summary.json"), "--", "touch", sentinel})
+	err := runCaptureCommand([]string{"--no-inject", "--summary", filepath.Join(t.TempDir(), "missing", "summary.json"), "--", "touch", sentinel})
 	if err == nil || !strings.Contains(err.Error(), "summary file") {
 		t.Errorf("capture with an unwritable summary = %v, want a refusal", err)
 	}
@@ -149,9 +168,15 @@ func TestSummaryFileRefusals(t *testing.T) {
 		t.Errorf("target ran despite the refusal: %v", err)
 	}
 
+	// No agent anywhere the default search looks, whatever this machine
+	// has installed.
+	t.Setenv("CUDAPROF_INJECT", "")
+	t.Setenv("CUDAPROF_AGENT", "")
+	t.Setenv("GOBIN", t.TempDir())
+	t.Setenv("GOPATH", t.TempDir())
 	summary := filepath.Join(t.TempDir(), "summary.json")
 	read := captureTerminal(t)
-	err = runCaptureCommand([]string{"--summary-file", summary, "--", "touch", sentinel})
+	err = runCaptureCommand([]string{"--summary", summary, "--", "touch", sentinel})
 	stdout, stderr := read()
 	if err == nil {
 		t.Fatal("capture with no agent returned no error")
@@ -162,6 +187,161 @@ func TestSummaryFileRefusals(t *testing.T) {
 	s := readCaptureSummary(t, summary)
 	if s.Ran || s.Target != nil || s.ExitCode == 0 || s.Error == "" || len(s.Messages) == 0 {
 		t.Errorf("summary = %+v, want a target that never ran, a nonzero exit and the reason", s)
+	}
+	// The reason runs over several lines -- the refusal, each path
+	// searched, how to build an agent -- and is one JSON string, in the
+	// status and among the messages.
+	const refusal, searched, build = "no injection library configured", "\n\tsearched for " + agentName + " in order:\n\t\t", "\n\tbuild one with: cudaprof agent -build"
+	for name, text := range map[string]string{"capture_error": s.CaptureError, "messages[0]": s.Messages[0]} {
+		if !strings.Contains(text, refusal) || !strings.Contains(text, searched) || !strings.Contains(text, build) {
+			t.Errorf("%s = %q, want the refusal, the paths searched and the build hint in one string", name, text)
+		}
+	}
+	if len(s.Messages) != 1 {
+		t.Errorf("messages = %q, want the one multi-line message", s.Messages)
+	}
+	raw, err := os.ReadFile(summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `configured (specify --inject /path/to/agent.so, CUDAPROF_INJECT or CUDAPROF_AGENT, or pass --no-inject to run uninstrumented)\n\tsearched for`) {
+		t.Errorf("summary file does not hold the multi-line error as one escaped string:\n%s", raw)
+	}
+}
+
+// TestSummaryBesideOutput is the default: a capture given -o and no
+// --summary writes its summary beside the output, and adds nothing to a
+// stdout that is not a terminal, so a target whose stdout is being parsed
+// keeps it to itself.
+func TestSummaryBesideOutput(t *testing.T) {
+	dir := t.TempDir()
+	target := []string{"--", "sh", "-c", `echo "{not-json"; echo hello; echo err >&2`}
+	const targetOut = "{not-json\nhello\n"
+	run := func(flags ...string) (stdout, stderr string, err error) {
+		t.Helper()
+		read := captureTerminal(t)
+		err = runCaptureCommand(append(append([]string{"--no-inject"}, flags...), target...))
+		stdout, stderr = read()
+		return stdout, stderr, err
+	}
+	embedded := func(output string) any {
+		t.Helper()
+		cap, err := readCapturePath(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			Status any `json:"status"`
+		}
+		if err := json.Unmarshal(cap.Files["capture-status.json"], &envelope); err != nil || envelope.Status == nil {
+			t.Fatalf("capture-status.json: %v", err)
+		}
+		return envelope.Status
+	}
+	summaryStatus := func(path string) any {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Schema  string `json:"schema"`
+			Version int    `json:"version"`
+			Status  any    `json:"status"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("%s is not one JSON document: %v\n%s", path, err, data)
+		}
+		if doc.Schema != captureSummarySchema || doc.Version != captureSummaryVersion {
+			t.Errorf("%s: schema %q version %d", path, doc.Schema, doc.Version)
+		}
+		return doc.Status
+	}
+
+	output := filepath.Join(dir, "c.pprof")
+	stdout, stderr, err := run("-o", output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != targetOut {
+		t.Errorf("stdout = %q, want exactly the target's %q", stdout, targetOut)
+	}
+	if !strings.Contains(stderr, "err\n") {
+		t.Errorf("stderr = %q, want the target's line", stderr)
+	}
+	beside := summaryBesideOutput(output)
+	if beside != output+".status.json" {
+		t.Errorf("summary path %q", beside)
+	}
+	if got, want := summaryStatus(beside), embedded(output); !reflect.DeepEqual(got, want) {
+		t.Errorf("summary status differs from the embedded capture-status.json:\n got %v\nwant %v", got, want)
+	}
+
+	// A capture that could not publish its output leaves whatever summary
+	// is beside that path alone: it would describe a file this run did
+	// not write.
+	taken := filepath.Join(dir, "taken.pprof")
+	const earlier = "an earlier capture's summary\n"
+	if err := os.WriteFile(summaryBesideOutput(taken), []byte(earlier), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The target takes the output path while it runs, so the capture has
+	// run its target and cannot publish.
+	read := captureTerminal(t)
+	err = runCaptureCommand([]string{"--no-inject", "-o", taken, "--", "mkdir", taken})
+	read()
+	if fi, serr := os.Stat(taken); err == nil || serr != nil || !fi.IsDir() {
+		t.Fatalf("a capture whose output path the target took: err %v, stat %v; want the target to have run and the publish to fail", err, serr)
+	}
+	if after, _ := os.ReadFile(summaryBesideOutput(taken)); string(after) != earlier {
+		t.Errorf("a capture that published nothing rewrote the summary beside its output path: %q", after)
+	}
+
+	// --summary names the file, and then stderr too is the target's alone
+	// and nothing is written beside the output.
+	output2, named := filepath.Join(dir, "c2.pprof"), filepath.Join(dir, "s.json")
+	stdout, stderr, err = run("--summary", named, "-o", output2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != targetOut || stderr != "err\n" {
+		t.Errorf("under --summary stdout = %q and stderr = %q, want exactly the target's", stdout, stderr)
+	}
+	if got, want := summaryStatus(named), embedded(output2); !reflect.DeepEqual(got, want) {
+		t.Errorf("--summary status differs from the embedded capture-status.json:\n got %v\nwant %v", got, want)
+	}
+	if _, err := os.Stat(summaryBesideOutput(output2)); !os.IsNotExist(err) {
+		t.Errorf("--summary also wrote beside the output: %v", err)
+	}
+
+	// --json is the one way the status reaches stdout, after the target's
+	// own lines.
+	stdout, _, err = run("--json", "-o", filepath.Join(dir, "c3.pprof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest, ok := strings.CutPrefix(stdout, targetOut)
+	if !ok || !json.Valid([]byte(rest)) || !strings.Contains(rest, `"outcome"`) {
+		t.Errorf("under --json stdout = %q, want the target's lines and then the status", stdout)
+	}
+
+	// And it does under --summary too.
+	stdout, stderr, err = run("--json", "--summary", filepath.Join(dir, "s4.json"), "-o", filepath.Join(dir, "c4.pprof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rest, ok := strings.CutPrefix(stdout, targetOut); !ok || !json.Valid([]byte(rest)) || !strings.Contains(rest, `"outcome"`) || stderr != "err\n" {
+		t.Errorf("under --json --summary stdout = %q and stderr = %q, want the target's lines, then the status, and the target's stderr alone", stdout, stderr)
+	}
+
+	// No -o and no --summary: there is nowhere to put a summary, and
+	// stdout is still the target's.
+	stdout, _, err = run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != targetOut {
+		t.Errorf("without -o stdout = %q, want exactly the target's", stdout)
 	}
 }
 
