@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaquant"
@@ -370,11 +369,11 @@ func PlanAfmoeShardLayout(specs []afmoeTensor, targetFormat AfmoeCheckpointForma
 			plan.WeightMap[entries[j].Name] = filename
 			plan.PhysicalTensors++
 		}
-		hdr, err := encodePlannedSafetensorsHeader(entries, nil)
+		hdr, err := plannedHeader(entries)
 		if err != nil {
 			return nil, err
 		}
-		hdrTotal := int64(8 + len(hdr))
+		hdrTotal := int64(len(hdr))
 		totalBytes, err := addInt64Checked(hdrTotal, off)
 		if err != nil {
 			return nil, err
@@ -386,7 +385,7 @@ func PlanAfmoeShardLayout(specs []afmoeTensor, targetFormat AfmoeCheckpointForma
 		plan.Shards[i] = AfmoeShardFilePlan{
 			Filename:   filename,
 			Index:      i + 1,
-			HeaderSize: int64(len(hdr)),
+			HeaderSize: hdrTotal - 8,
 			DataBytes:  off,
 			TotalBytes: totalBytes,
 			Tensors:    entries,
@@ -395,44 +394,14 @@ func PlanAfmoeShardLayout(specs []afmoeTensor, targetFormat AfmoeCheckpointForma
 	return plan, nil
 }
 
-// encodePlannedSafetensorsHeader encodes a safetensors JSON header for planned
-// tensor entries without requiring their payload bytes in memory.
-func encodePlannedSafetensorsHeader(tensors []AfmoeShardTensorPlan, metadata map[string]string) ([]byte, error) {
-	var b strings.Builder
-	b.WriteByte('{')
-	if len(metadata) > 0 {
-		m, err := json.Marshal(metadata)
-		if err != nil {
-			return nil, fmt.Errorf("encode metadata: %w", err)
-		}
-		b.WriteString(`"__metadata__":`)
-		b.Write(m)
+// plannedHeader encodes the bytes that precede the data section of a shard
+// holding the planned tensors, without their payloads in memory.
+func plannedHeader(tensors []AfmoeShardTensorPlan) ([]byte, error) {
+	infos := make([]safetensors.TensorInfo, len(tensors))
+	for i, t := range tensors {
+		infos[i] = safetensors.TensorInfo{Name: t.Name, Dtype: t.Dtype, Shape: t.Shape, Offset: t.Offset, Size: t.SizeBytes}
 	}
-	var offset int64
-	for _, t := range tensors {
-		if b.Len() > 1 {
-			b.WriteByte(',')
-		}
-		nameJSON, err := json.Marshal(t.Name)
-		if err != nil {
-			return nil, fmt.Errorf("encode tensor name %q: %w", t.Name, err)
-		}
-		b.Write(nameJSON)
-		b.WriteString(`:{"dtype":"` + string(t.Dtype) + `","shape":[`)
-		for j, d := range t.Shape {
-			if j > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(strconv.Itoa(d))
-		}
-		b.WriteString(`],"data_offsets":[` + strconv.FormatInt(offset, 10) + "," + strconv.FormatInt(offset+t.SizeBytes, 10) + "]}")
-		offset += t.SizeBytes
-	}
-	b.WriteByte('}')
-	for (8+b.Len())%8 != 0 {
-		b.WriteByte(' ')
-	}
-	return []byte(b.String()), nil
+	return safetensors.EncodeHeader(infos, nil, 8)
 }
 
 // afmoeE4M3Table holds the positive magnitudes of IEEE-like FP8 E4M3 codes
@@ -1333,7 +1302,7 @@ func ExportAfmoeCheckpoint(srcDir, dstDir string, targetFormat AfmoeCheckpointFo
 }
 
 func writeExportedAfmoeShard(shardPath string, shardPlan AfmoeShardFilePlan, ck checkpoint, specByName map[string]afmoeTensor, targetFormat AfmoeCheckpointFormat, buf []byte) (shardRec AfmoeManifestShard, tensorRecs []AfmoeManifestTensor, rerr error) {
-	hdr, err := encodePlannedSafetensorsHeader(shardPlan.Tensors, nil)
+	hdr, err := plannedHeader(shardPlan.Tensors)
 	if err != nil {
 		return AfmoeManifestShard{}, nil, err
 	}
@@ -1353,11 +1322,6 @@ func writeExportedAfmoeShard(shardPath string, shardPlan AfmoeShardFilePlan, ck 
 	}()
 
 	bw := bufio.NewWriterSize(f, afmoeExportStreamChunk)
-	var hlen [8]byte
-	binary.LittleEndian.PutUint64(hlen[:], uint64(len(hdr)))
-	if _, err := bw.Write(hlen[:]); err != nil {
-		return AfmoeManifestShard{}, nil, fmt.Errorf("afmoe export write header len: %w", err)
-	}
 	if _, err := bw.Write(hdr); err != nil {
 		return AfmoeManifestShard{}, nil, fmt.Errorf("afmoe export write header: %w", err)
 	}
