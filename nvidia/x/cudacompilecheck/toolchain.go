@@ -142,6 +142,9 @@ func (r *Result) compile(ctx context.Context, nvcc string, src []byte) error {
 	args := append([]string{"-cubin", "-arch=" + r.Arch, "-Xptxas", "-v"}, r.Flags...)
 	args = append(args, "-o", cubin, cu)
 	cmd := exec.CommandContext(ctx, nvcc, args...)
+	// A killed nvcc leaves cicc or ptxas holding its output open; stop
+	// waiting for them soon after ctx is done.
+	cmd.WaitDelay = time.Second
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
 	r.Elapsed = time.Since(start)
