@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
@@ -61,29 +62,43 @@ type RooflineTrajectoryReport struct {
 // errUnknownRooflineArch reports an architecture with no roofline ceiling.
 var errUnknownRooflineArch = errors.New("no ceiling for architecture")
 
-// ResolveHardwareRooflineSpec returns the roofline specification for the
-// requested GPU architecture: sm_90a reads cudaroofline's H200 entry,
-// sm_121a its GB10 entry, and sm_100a the bandwidth cudadevicetable lists
-// for its products, with no compute or L2 ceiling. Any other architecture,
-// or none, is an error: another part's ceiling would make every SOL
-// percentage wrong by the ratio of the two.
-func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
-	var (
-		spec HardwareRooflineSpec
-		err  error
-	)
-	switch strings.ToLower(strings.TrimSpace(arch)) {
-	case "sm_90a", "sm_90":
-		spec, err = deviceRooflineSpec("sm_90a", "NVIDIA H200")
-	case "sm_100a", "sm_100":
-		spec, err = datasheetRooflineSpec("sm_100a", 10, 0)
-	case "sm_121a", "sm_121":
-		spec, err = deviceRooflineSpec("sm_121a", "NVIDIA GB10")
-	default:
-		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q (have sm_90a, sm_100a, sm_121a)", errUnknownRooflineArch, arch)
+// ResolveHardwareRooflineSpec returns the roofline specification for
+// device, as NVML names it, of architecture arch. device may be empty when
+// arch's products agree on bandwidth. The spec is cudaroofline's entry for
+// the product when it has one and the product is named or is arch's only
+// one, such as GB10 for sm_121a; otherwise it is the bandwidth
+// cudadevicetable lists, with no compute or L2 ceiling. An architecture
+// the tables do not hold, or whose products differ when device is empty,
+// is an error: another part's ceiling would make every SOL percentage
+// wrong by the ratio of the two.
+func ResolveHardwareRooflineSpec(device, arch string) (HardwareRooflineSpec, error) {
+	arch = strings.ToLower(strings.TrimSpace(arch))
+	device = strings.TrimSpace(device)
+	n, err := strconv.Atoi(strings.TrimPrefix(cudadevicetable.Normalize(arch), "sm_"))
+	if err != nil || n < 10 {
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q", errUnknownRooflineArch, arch)
 	}
+	p, err := cudadevicetable.LookupDevice(device, n/10, n%10)
 	if err != nil {
-		return HardwareRooflineSpec{}, err
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q: %v", errUnknownRooflineArch, arch, err)
+	}
+	products := cudadevicetable.TargetProfiles(p.Target)
+	var spec HardwareRooflineSpec
+	if c, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident); err == nil && (device != "" || len(products) == 1) {
+		spec = deviceRooflineSpec(arch, c)
+	} else {
+		var names []string
+		for _, q := range products {
+			if device == "" || q.Product == p.Product {
+				names = append(names, q.Product)
+			}
+		}
+		spec = HardwareRooflineSpec{
+			Arch:                 arch,
+			DeviceName:           "NVIDIA " + strings.Join(names, " or "),
+			PeakHBMBandwidthGBps: float64(p.MemoryGBps.Value),
+			MemoryProvenance:     string(p.MemoryGBps.Source),
+		}
 	}
 	if spec.PeakHBMBandwidthGBps > 0 && spec.PeakFP32GFLOPS > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
@@ -91,14 +106,10 @@ func ResolveHardwareRooflineSpec(arch string) (HardwareRooflineSpec, error) {
 	return spec, nil
 }
 
-// deviceRooflineSpec reads arch's spec from cudaroofline's entry for device.
-// A ceiling the entry does not hold, such as GB10's L2 bandwidth, is zero
-// and omitted from the JSON.
-func deviceRooflineSpec(arch, device string) (HardwareRooflineSpec, error) {
-	c, err := cudaroofline.LookupDeviceCeiling(device, cudaroofline.DeviceResident)
-	if err != nil {
-		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w", err)
-	}
+// deviceRooflineSpec returns arch's spec from cudaroofline ceiling c. A
+// ceiling c does not hold, such as GB10's L2 bandwidth, is zero and
+// omitted from the JSON.
+func deviceRooflineSpec(arch string, c cudaroofline.Ceiling) HardwareRooflineSpec {
 	return HardwareRooflineSpec{
 		Arch:                 arch,
 		DeviceName:           c.Device,
@@ -107,38 +118,18 @@ func deviceRooflineSpec(arch, device string) (HardwareRooflineSpec, error) {
 		PeakFP32GFLOPS:       c.PeakTFLOPS * 1000,
 		MemoryProvenance:     string(c.MemoryProvenance),
 		ComputeProvenance:    string(c.ComputeProvenance),
-	}, nil
-}
-
-// datasheetRooflineSpec reads arch's memory bandwidth from cudadevicetable,
-// which lists it for compute capability major.minor when that capability's
-// products agree. cudadevicetable holds no compute or L2 ceiling, so those
-// are zero.
-func datasheetRooflineSpec(arch string, major, minor int) (HardwareRooflineSpec, error) {
-	p, err := cudadevicetable.LookupDevice("", major, minor)
-	if err != nil {
-		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w", err)
 	}
-	var names []string
-	for _, q := range cudadevicetable.TargetProfiles(p.Target) {
-		names = append(names, q.Product)
-	}
-	return HardwareRooflineSpec{
-		Arch:                 arch,
-		DeviceName:           "NVIDIA " + strings.Join(names, " or "),
-		PeakHBMBandwidthGBps: float64(p.MemoryGBps.Value),
-		MemoryProvenance:     string(p.MemoryGBps.Source),
-	}, nil
 }
 
 // BuildRooflineTrajectory computes the physical roofline coordinates, effective
 // HBM traffic, arithmetic intensity, and active-SM Speed-of-Light (SOL %)
-// progression across all candidates in iters.
-func BuildRooflineTrajectory(arch string, iters []KernelStreamIteration) (*RooflineTrajectoryReport, error) {
+// progression across all candidates in iters, on device of architecture
+// arch (see ResolveHardwareRooflineSpec).
+func BuildRooflineTrajectory(device, arch string, iters []KernelStreamIteration) (*RooflineTrajectoryReport, error) {
 	if len(iters) == 0 {
 		return nil, errors.New("build roofline trajectory: empty iteration sequence")
 	}
-	hw, err := ResolveHardwareRooflineSpec(arch)
+	hw, err := ResolveHardwareRooflineSpec(device, arch)
 	if err != nil {
 		return nil, fmt.Errorf("build roofline trajectory: %w", err)
 	}
@@ -309,9 +300,13 @@ func (s *EGServer) handleKernelsRoofline(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	q := r.URL.Query()
-	arch := strings.TrimSpace(q.Get("arch"))
+	// The served device is the default only for the served arch.
+	arch, device := strings.TrimSpace(q.Get("arch")), strings.TrimSpace(q.Get("device"))
 	if arch == "" {
 		arch = s.cfg.Arch
+		if device == "" {
+			device = s.cfg.Device
+		}
 	}
 	rawMode := strings.TrimSpace(q.Get("mode"))
 	mode := "simple"
@@ -329,7 +324,7 @@ func (s *EGServer) handleKernelsRoofline(w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	rep, err := BuildRooflineTrajectory(arch, iters)
+	rep, err := BuildRooflineTrajectory(device, arch, iters)
 	if errors.Is(err, errUnknownRooflineArch) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

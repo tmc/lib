@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 func TestRooflineResolveHardwareSpec(t *testing.T) {
 	tests := []struct {
+		device     string
 		arch       string
 		wantDevice string
 		wantHBM    float64
@@ -20,17 +22,19 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 	}{
 		// cudaroofline's GB10 entry: measured 239.6 GB/s, the FP32
 		// datasheet 40 TFLOPS, and no L2 figure.
-		{"sm_121a", "NVIDIA GB10", 239.6, 40000, "measured"},
-		// cudaroofline's H200 entry: the measured copy bandwidth, not the
-		// 4800 GB/s datasheet figure.
-		{"sm_90a", "NVIDIA H200", 2740.48, 67000, "measured"},
+		{"", "sm_121a", "NVIDIA GB10", 239.6, 40000, "measured"},
+		// cudaroofline's H200 entry, when the H200 is named: the measured
+		// copy bandwidth, not the 4800 GB/s datasheet figure.
+		{"NVIDIA H200", "sm_90a", "NVIDIA H200", 2740.48, 67000, "measured"},
+		// An H100 has no cudaroofline entry: its datasheet bandwidth only.
+		{"NVIDIA H100 80GB HBM3", "sm_90a", "NVIDIA H100 SXM", 3350, 0, "unverified"},
 		// cudadevicetable's B200 and GB200 bandwidth; no compute ceiling.
-		{"sm_100a", "NVIDIA B200 or GB200", 8000, 0, "unverified"},
+		{"", "sm_100a", "NVIDIA B200 or GB200", 8000, 0, "unverified"},
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.arch, func(t *testing.T) {
-			got, err := ResolveHardwareRooflineSpec(tc.arch)
+		t.Run(tc.device+tc.arch, func(t *testing.T) {
+			got, err := ResolveHardwareRooflineSpec(tc.device, tc.arch)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -54,16 +58,21 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 }
 
 // TestRooflineResolveHardwareSpecRefusesUnknown checks that an architecture
-// with no ceiling is refused instead of being given GB10's.
+// with no ceiling, or of several products that differ when no device is
+// named, is refused instead of being given GB10's or the H200's, as is a
+// device of another architecture.
 func TestRooflineResolveHardwareSpecRefusesUnknown(t *testing.T) {
-	for _, arch := range []string{"", "sm_89", "sm_103a", "sm_120a", "sm_130a", "gb10"} {
-		t.Run(arch, func(t *testing.T) {
-			got, err := ResolveHardwareRooflineSpec(arch)
-			if err == nil {
-				t.Fatalf("ResolveHardwareRooflineSpec(%q) = %+v, want error", arch, got)
+	for _, tc := range []struct{ device, arch string }{
+		{"", ""}, {"", "sm_89"}, {"", "sm_90a"}, {"", "sm_130a"}, {"", "gb10"},
+		{"NVIDIA H200", "sm_121a"},
+	} {
+		t.Run(tc.device+tc.arch, func(t *testing.T) {
+			got, err := ResolveHardwareRooflineSpec(tc.device, tc.arch)
+			if !errors.Is(err, errUnknownRooflineArch) {
+				t.Fatalf("ResolveHardwareRooflineSpec(%q, %q) = %+v, %v; want errUnknownRooflineArch", tc.device, tc.arch, got, err)
 			}
-			if _, err := BuildRooflineTrajectory(arch, []KernelStreamIteration{{LatencyUs: 1}}); err == nil {
-				t.Fatalf("BuildRooflineTrajectory(%q) succeeded, want error", arch)
+			if _, err := BuildRooflineTrajectory(tc.device, tc.arch, []KernelStreamIteration{{LatencyUs: 1}}); err == nil {
+				t.Fatalf("BuildRooflineTrajectory(%q, %q) succeeded, want error", tc.device, tc.arch)
 			}
 		})
 	}
@@ -88,7 +97,7 @@ func TestRooflineTrajectory24Candidates(t *testing.T) {
 		t.Fatalf("len(iters) = %d, want 24", len(iters))
 	}
 
-	rep, err := BuildRooflineTrajectory("sm_121a", iters)
+	rep, err := BuildRooflineTrajectory("", "sm_121a", iters)
 	if err != nil {
 		t.Fatalf("BuildRooflineTrajectory: %v", err)
 	}
@@ -201,7 +210,7 @@ func TestRooflineSpecReadsGB10Ceiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec, err := ResolveHardwareRooflineSpec("sm_121a")
+	spec, err := ResolveHardwareRooflineSpec("", "sm_121a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +226,43 @@ func TestRooflineSpecReadsGB10Ceiling(t *testing.T) {
 	}
 	if c.L2BandwidthGBps == 0 && strings.Contains(string(data), "peak_l2_bandwidth_gbps") {
 		t.Errorf("JSON %s reports an L2 bandwidth cudaroofline does not have", data)
+	}
+}
+
+// TestRooflineHTTPHandlerServedDevice checks that the served device costs
+// the served arch, that a query names its own device for another arch,
+// and that an arch of several products with no device is refused.
+func TestRooflineHTTPHandlerServedDevice(t *testing.T) {
+	srv, err := NewEGServer(ServerConfig{Arch: "sm_90a", Device: "NVIDIA H200", HiddenDim: 256, IntermDim: 512, Layers: 2})
+	if err != nil {
+		t.Fatalf("NewEGServer: %v", err)
+	}
+	for _, tc := range []struct {
+		query      string
+		wantCode   int
+		wantDevice string
+	}{
+		{"", http.StatusOK, "NVIDIA H200"},
+		{"arch=sm_121a", http.StatusOK, "NVIDIA GB10"},
+		{"arch=sm_90a", http.StatusBadRequest, ""},
+		{"arch=sm_90a&device=NVIDIA+H100+80GB+HBM3", http.StatusOK, "NVIDIA H100 SXM"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/kernels/roofline?mode=simple&bucket=1&"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		srv.handleKernelsRoofline(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Errorf("%q: status = %d, want %d: %s", tc.query, rec.Code, tc.wantCode, rec.Body.String())
+			continue
+		}
+		if tc.wantCode != http.StatusOK {
+			continue
+		}
+		var rep RooflineTrajectoryReport
+		if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Hardware.DeviceName != tc.wantDevice {
+			t.Errorf("%q: device = %q, want %q", tc.query, rep.Hardware.DeviceName, tc.wantDevice)
+		}
 	}
 }
