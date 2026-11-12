@@ -150,7 +150,25 @@ func TestCaptureOwnedProcess(t *testing.T) {
 			if mode == "ignore" || mode == "stop" || mode == "group" {
 				cancel()
 			}
-			cancelled, waitErr, ownershipErr := waitCaptureCommand(ctx, cmd, 50*time.Millisecond)
+			ops := captureCommandOps(cmd)
+			if mode == "group" {
+				// The leader exits on SIGTERM and the test requires its
+				// own status, so the SIGKILL that ends its child waits
+				// for the leader to be waitable. The grace alone does not
+				// order them: on a loaded host the leader may not run
+				// within it.
+				kill := ops.signal
+				ops.signal = func(sig syscall.Signal) error {
+					for sig == syscall.SIGKILL && bound.Err() == nil {
+						if ready, err := ops.ready(); err != nil || ready {
+							break
+						}
+						time.Sleep(time.Millisecond)
+					}
+					return kill(sig)
+				}
+			}
+			cancelled, waitErr, ownershipErr := waitCaptureProcess(ctx, 50*time.Millisecond, ops)
 			reaped = cmd.ProcessState != nil
 			if ownershipErr != nil {
 				t.Fatal(ownershipErr)

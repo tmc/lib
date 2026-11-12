@@ -127,12 +127,18 @@ func waitCaptureProcess(ctx context.Context, grace time.Duration, ops capturePro
 }
 
 func waitCaptureCommand(ctx context.Context, cmd *exec.Cmd, grace time.Duration) (bool, error, error) {
-	return waitCaptureProcess(ctx, grace, captureProcessOps{
+	return waitCaptureProcess(ctx, grace, captureCommandOps(cmd))
+}
+
+// captureCommandOps returns the operations on a started command that was
+// configured by configureCaptureProcess.
+func captureCommandOps(cmd *exec.Cmd) captureProcessOps {
+	return captureProcessOps{
 		group:  captureOwnsGroup(cmd),
 		settle: captureSettle,
 		ready:  func() (bool, error) { return captureChildReady(cmd.Process.Pid) },
 		policy: captureReapingPolicy,
 		signal: func(sig syscall.Signal) error { return signalCaptureChild(cmd, sig) },
 		reap:   cmd.Wait,
-	})
+	}
 }
