@@ -83,7 +83,7 @@ type refinedStepEntry struct {
 type refinedSummary struct {
 	PTXASFile string             `json:"ptxas_file"`
 	Device    string             `json:"device,omitempty"`
-	DeviceSMs int                `json:"device_sms"`
+	DeviceSMs int                `json:"device_sms,omitempty"` // zero when the device's count is unknown
 	Steps     []refinedStepEntry `json:"steps"`
 	Actions   []string           `json:"actions,omitempty"`
 }
@@ -399,7 +399,9 @@ func rankShapes(vs []cudalower.Variant, shapes []int, cfg cudalower.CostConfig) 
 }
 
 func refineSpecFromPTXAS(s spec, rep ptxasinfo.Report, ptxasFile, device string) (*refinedSummary, []cudalower.Variant, error) {
-	deviceSMs := 132
+	// Without a device whose SM count the cost model knows, the count stays
+	// zero and no step is classified as having a wave tail.
+	var deviceSMs int
 	if device != "" {
 		if normed, err := (cudalower.CostConfig{Device: device}).Norm(); err == nil && normed.SMs > 0 {
 			deviceSMs = normed.SMs

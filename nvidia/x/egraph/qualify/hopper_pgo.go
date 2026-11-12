@@ -94,9 +94,10 @@ func syntheticObservationForBottleneck(name string, deviceSMs int, b BottleneckK
 	case BottleneckMemoryBoundKV:
 		obs.MemoryBoundKV = true
 	case BottleneckWaveTail:
-		sms := max(deviceSMs, 132)
-		obs.DeviceSMs = sms
-		obs.GridBlocks = sms + max(sms/5, 1)
+		// A wave tail is a grid over the SM count; without one there is none.
+		if deviceSMs > 0 {
+			obs.GridBlocks = deviceSMs + max(deviceSMs/5, 1)
+		}
 	case BottleneckLaunchOverhead:
 		obs.DurationNs = 10000
 		obs.LaunchGapNs = 2000

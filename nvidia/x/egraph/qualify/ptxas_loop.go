@@ -89,7 +89,7 @@ func (c NVCCPTXASCompiler) CompilePTXAS(ctx context.Context, cudaSource, arch st
 type PTXASLoopConfig struct {
 	Arch          string     // e.g. "sm_90a", "sm_121a"
 	Device        string     // e.g. "NVIDIA H200", "NVIDIA GB10"
-	DeviceSMs     int        // streaming multiprocessor count (0 resolves from Device/Arch)
+	DeviceSMs     int        // streaming multiprocessor count (0 resolves from Device/Arch, or stays unknown)
 	MaxIterations int        // maximum compile-refine iterations (0 defaults to 4)
 	Gate          StaticGate // static resource constraints (spills, serialization, registers, CTAs/SM)
 }
@@ -323,12 +323,7 @@ func resolveLoopDeviceSMs(cfg PTXASLoopConfig) int {
 			return normed.SMs
 		}
 	}
-	arch := strings.ToLower(strings.TrimSpace(cfg.Arch))
-	dev := strings.ToLower(strings.TrimSpace(cfg.Device))
-	if strings.HasPrefix(arch, "sm_121") || strings.Contains(dev, "gb10") {
-		return 48
-	}
-	return 132
+	return 0
 }
 
 func lookupStepPTXASFunctions(report ptxasinfo.Report, stepName, arch string, stepIdx int, allFns []*ptxasinfo.Function, usedFns []bool) []*ptxasinfo.Function {

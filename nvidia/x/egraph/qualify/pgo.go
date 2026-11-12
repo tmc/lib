@@ -447,11 +447,8 @@ func RefineTileGEMMKnobs(g TileGEMMKnobs, obs KernelObservation, bns []Bottlenec
 		}
 	}
 
-	if has(BottleneckWaveTail) {
-		sms := obs.DeviceSMs
-		if sms <= 0 {
-			sms = 132
-		}
+	// StreamK partitions work across the SMs, so it needs their count.
+	if sms := obs.DeviceSMs; has(BottleneckWaveTail) && sms > 0 {
 		if !g.WarpSpecialized && !g.Grouped && g.LinearEpilogue && g.StreamK == 0 {
 			cand := g
 			cand.StreamK = sms
@@ -655,10 +652,6 @@ func RefinePagedAttentionKnobs(a PagedAttentionKnobs, batch, maxKeys int, obs Ke
 	}
 
 	if has(BottleneckWaveTail) {
-		sms := obs.DeviceSMs
-		if sms <= 0 {
-			sms = 132
-		}
 		curChunk := a.Chunk
 		if curChunk == 0 {
 			curChunk = 256
@@ -666,14 +659,18 @@ func RefinePagedAttentionKnobs(a PagedAttentionKnobs, batch, maxKeys int, obs Ke
 		hpb := max(a.KVHeadsPerBlock, 1)
 		units := max(batch*(max(a.Hkv, 1)/hpb), 1)
 
+		// Balancing waves needs the SM count; without one the chunk stays.
 		bestChunk := curChunk
 		for _, c := range []int{128, 64} {
+			if obs.DeviceSMs <= 0 {
+				break
+			}
 			if c >= curChunk {
 				continue
 			}
 			splits := (maxKeys + c - 1) / c
 			ctas := units * splits
-			waves := float64(ctas) / float64(sms)
+			waves := float64(ctas) / float64(obs.DeviceSMs)
 			tail := waves - math.Floor(waves)
 			bestChunk = c
 			if waves >= 1.0 && (tail == 0 || tail > 0.35) {
