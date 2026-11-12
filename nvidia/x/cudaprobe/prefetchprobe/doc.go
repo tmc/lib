@@ -28,4 +28,19 @@
 // line; Report summarizes them and marks a difference no larger than a
 // repeated control's as unresolved. The test runs only when
 // PREFETCHPROBE_OUT names a directory to create.
+//
+// Two more sources serve arm d. SpellSource compiles one spelling of a
+// global load (Spellings), so that the test can record the instruction
+// each becomes and whether a stream read with it evicts a marked region.
+// CodeSource makes a kernel of a chosen number of distinct statements, to
+// time its first pass, which fetches the code, after a weight stream.
+//
+// SMRankSource ranks the device's SMs. Its kernel sr_map runs chains of
+// dependent steps (multiply-adds, shared-memory loads, global loads that
+// miss L2 and that hit) on one thread per SM, keyed by %smid, and
+// TestSMRank writes one SMSample per run, SM and metric. Rank reduces a
+// metric to a per-SM table with two stability statistics, each beside
+// its value with the SM labels shuffled within every run, and
+// SMRank.Groups compares named sets of SMs, such as the SMs the driver
+// puts in each green-context group, which the test also records.
 package prefetchprobe

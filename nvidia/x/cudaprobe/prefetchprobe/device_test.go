@@ -34,7 +34,7 @@ const (
 	outEnv      = "PREFETCHPROBE_OUT"     // new directory for facts.json, samples.jsonl, report.txt
 	roundsEnv   = "PREFETCHPROBE_ROUNDS"  // samples per arm, default 12
 	exploreEnv  = "PREFETCHPROBE_EXPLORE" // if set, also run the single-shot eviction trials
-	childEnv    = "PREFETCHPROBE_CHILD"   // "feature", "explore" or "round"
+	childEnv    = "PREFETCHPROBE_CHILD"   // the mode of a TestChild process
 	childArgEnv = "PREFETCHPROBE_CHILD_ARG"
 	childOutEnv = "PREFETCHPROBE_CHILD_OUT"
 	factsEnv    = "PREFETCHPROBE_FACTS"
@@ -269,6 +269,11 @@ func TestChild(t *testing.T) {
 	case "round":
 		writeRound(t, dev, arg, os.Getenv(childOutEnv))
 		return
+	case "smrank":
+		writeSMRound(t, dev, arg, os.Getenv(childOutEnv))
+		return
+	case "green":
+		result = greenFacts(t, dev)
 	default:
 		t.Fatalf("unknown child mode %q", mode)
 	}
