@@ -43,14 +43,18 @@
 // derived, an upper bound from line info that counts untaken branches,
 // or measured; a function with any measured row is judged by those
 // alone. A cooperative unit, whose every block runs every stage, takes
-// rows without block ranges. testdata/icache.json records, for each
-// device whose instruction cache sharing has been measured, the groups
-// of SMs that share one cache, the SM each block of the first wave lands
-// on, and the knee; the GB10 record is held there until the device's
-// topology probe emits it. The test checks the rows against the census
-// and the inventory. -text-report lists the per-step bodies whose text in
-// one SM group is over the knee; that is not yet a gate, since the time
-// it costs these kernels has not been measured.
+// rows without block ranges. testdata/smtopology.json stands in for the
+// device topology record the smtopology probe writes, holding the fields
+// the budget reads with the record's names: for each measured device,
+// the sets of SMs that share one instruction cache at the capacity
+// level, the SM each block of the first wave lands on, and the knee,
+// read in text bytes (the GB10's is 129,664 clean, 131,840 penalized).
+// The record names the architecture the driver reports, such as sm_121;
+// a table maps it to the compile targets that run there. The test checks
+// the rows against the census and the inventory. -text-report lists the
+// per-step bodies whose text in one SM group is over the knee; that is
+// not yet a gate, since the time it costs these kernels has not been
+// measured.
 //
 // TestKernelSites scans the whole repository and fails by file when a
 // kernel is declared that no unit covers, no reason skips and no gap

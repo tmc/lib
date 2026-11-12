@@ -116,49 +116,45 @@ func checkStageRows(rows []stage, u unit, arch string, text map[string]int) []st
 
 // An icacheDevice is what one device's instruction cache shares, as
 // measured: the groups of SMs that share one cache, the SM each block of
-// a launch lands on, and the knee of one group.
+// the first wave lands on, and the knee of one group in text bytes.
 type icacheDevice struct {
-	Device string   `json:"device"`
-	Archs  []string `json:"archs"`  // the targets that run on it
-	Source string   `json:"source"` // the measurement
-	SMs    int      `json:"sms"`
+	Device string
+	Archs  []string // the compile targets that run on it
+	SMs    int
 
 	// Groups are the disjoint sets of SMs that share an instruction
 	// cache.
-	Groups [][]int `json:"groups"`
+	Groups [][]int
 
-	// BlockOrder is the SM block b of a launch runs on: BlockOrder[b %
-	// len(BlockOrder)].
-	BlockOrder []int `json:"block_order"`
+	// BlockOrder is the SM block b of the first wave runs on.
+	BlockOrder []int
 
-	// Knee is the largest text one group was measured running at full
-	// speed, and the smallest measured paying the penalty.
+	// Knee is the most text bytes, by the census's rule, one group was
+	// measured running at full speed, and the fewest measured paying
+	// the penalty.
 	Knee struct {
-		Clean     int `json:"clean"`
-		Penalized int `json:"penalized"`
-	} `json:"knee"`
+		Clean     int
+		Penalized int
+	}
 }
 
-// icachePath is the record of the devices whose instruction cache
-// sharing has been measured. A target no device lists has no measured
-// sharing, and stage rows are not judged there; nothing is borrowed from
-// another device.
-const icachePath = "testdata/icache.json"
-
-// readICache reads and checks the device records at path.
+// readICache reads the topology record at path and returns its devices'
+// instruction cache sharing, checked.
 func readICache(path string) ([]icacheDevice, error) {
-	data, err := os.ReadFile(path)
+	rec, err := readTopology(path)
 	if err != nil {
 		return nil, err
 	}
 	var devs []icacheDevice
-	if err := json.Unmarshal(data, &devs); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	for _, d := range devs {
-		if err := d.check(); err != nil {
-			return nil, fmt.Errorf("%s: %s: %w", path, d.Device, err)
+	for _, td := range rec.Devices {
+		d, err := td.icache()
+		if err == nil {
+			err = d.check()
 		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %w", path, td.Device.Name, err)
+		}
+		devs = append(devs, d)
 	}
 	return devs, nil
 }
@@ -437,7 +433,8 @@ func TestCheckStages(t *testing.T) {
 		{"two stages share a group", []stage{st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)}, []string{"SM groups 0 of NVIDIA GB10"}},
 		{"crossing stage adds to both", []stage{st("a", 0, 6, 60*kb), st("b", 18, 6, 60*kb), st("c", 6, 12, 70*kb)}, []string{"SM groups 0 ", "SM groups 1 "}},
 		{"under the knee", []stage{st("a", 0, 6, 63*kb), st("b", 6, 6, 63*kb)}, nil},
-		{"over by one byte", []stage{st("a", 0, 6, 64*kb), st("b", 6, 6, 129024-64*kb+1)}, []string{"129024"}},
+		{"at the knee", []stage{st("a", 0, 6, 64*kb), st("b", 6, 6, 129664-64*kb)}, nil},
+		{"over by one byte", []stage{st("a", 0, 6, 64*kb), st("b", 6, 6, 129664-64*kb+1)}, []string{"129664"}},
 		{"past the first wave counts everywhere", []stage{st("a", 0, 12, 100*kb), st("b", 48, 12, 100*kb)}, []string{"SM groups 0 "}},
 		{"every block counts everywhere", []stage{st("a", 0, 0, 70*kb), st("b", 0, 0, 70*kb)}, []string{"SM groups 0,1,2,3 "}},
 		{"variants are judged apart", []stage{st("shared", 0, 0, 13*kb), m("m=1", 100*kb), m("m=4", 120*kb)}, []string{"mega m=4: SM groups 0,1,2,3 "}},

@@ -1,0 +1,49 @@
+{
+	"version": 1,
+	"devices": [
+		{
+			"index": 0,
+			"device": {
+				"name": "NVIDIA GB10",
+				"architecture": "sm_121",
+				"sms": 48
+			},
+			"placement": {
+				"block_order": [0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 40, 41, 2, 3, 10, 11, 18, 19, 26, 27, 34, 35, 42, 43, 4, 5, 12, 13, 20, 21, 28, 29, 36, 37, 44, 45, 6, 7, 14, 15, 22, 23, 30, 31, 38, 39, 46, 47]
+			},
+			"resources": [
+				{
+					"name": "instruction cache",
+					"levels": [
+						{
+							"level": "icache-100+100",
+							"sets": [
+								[0, 1, 8, 9, 16, 17, 24, 25, 32, 33, 40, 41],
+								[2, 3, 10, 11, 18, 19, 26, 27, 34, 35, 42, 43],
+								[4, 5, 12, 13, 20, 21, 28, 29, 36, 37, 44, 45],
+								[6, 7, 14, 15, 22, 23, 30, 31, 38, 39, 46, 47]
+							]
+						}
+					],
+					"limits": [
+						{
+							"what": "the victim's weakest coupled interferer at the widest level",
+							"uncoupled_at_bytes": 126848,
+							"coupled_at_bytes": 129024,
+							"ratios": [
+								{
+									"footprint_bytes": 126848,
+									"kernel_bytes": 129664
+								},
+								{
+									"footprint_bytes": 129024,
+									"kernel_bytes": 131840
+								}
+							]
+						}
+					]
+				}
+			]
+		}
+	]
+}
