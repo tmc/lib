@@ -21,6 +21,22 @@ func (s Slice[T]) CopyFromPinnedAsync(src HostAllocation[T], stream *cuda.Stream
 	return s.copyPinnedAsync(src, stream, src.len, true)
 }
 
+// CopyPrefixFromPinnedAsync copies the first n elements of src to the start
+// of s, as a reader does that refills one pinned staging buffer with chunks
+// of different lengths. It is otherwise [Slice.CopyFromPinnedAsync]: both
+// owners are retained until completion, and src must not be modified until
+// then. It is established on the devices CopyFromPinnedAsync is; the copy
+// is a single cuMemcpyHtoDAsync whatever the device.
+func (s Slice[T]) CopyPrefixFromPinnedAsync(src HostAllocation[T], n int, stream *cuda.Stream) (*Completion, error) {
+	if n < 0 || n > src.len {
+		return nil, fmt.Errorf("cudamem: pinned prefix of %d elements is outside a source of %d", n, src.len)
+	}
+	if n > s.len {
+		return nil, errors.New("cudamem: pinned source exceeds destination length")
+	}
+	return s.copyPinnedAsync(src, stream, n, true)
+}
+
 // CopyToPinnedAsync copies s into dst using CUDA-page-locked host memory.
 // Both owners are retained until completion. Do not access dst until completion.
 // Context, capture and cleanup requirements are the same as CopyFromPinnedAsync.

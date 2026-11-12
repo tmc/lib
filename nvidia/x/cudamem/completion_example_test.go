@@ -33,6 +33,18 @@ func ExampleSlice_CopyFromPinnedAsync() {
 	// Output: cudamem: nil transfer stream
 }
 
+func ExampleSlice_CopyPrefixFromPinnedAsync() {
+	var dst cudamem.Slice[byte]
+	var src cudamem.HostAllocation[byte]
+	_, err := dst.CopyPrefixFromPinnedAsync(src, 1, nil)
+	fmt.Println(err)
+	_, err = dst.CopyPrefixFromPinnedAsync(src, 0, nil)
+	fmt.Println(err)
+	// Output:
+	// cudamem: pinned prefix of 1 elements is outside a source of 0
+	// cudamem: nil transfer stream
+}
+
 func ExampleSlice_CopyToPinnedAsync() {
 	var src cudamem.Slice[float32]
 	var dst cudamem.HostAllocation[float32]
