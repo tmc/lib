@@ -63,7 +63,15 @@
 //     kernel last ran ([Launch.ReuseBytes]). Past the L2 capacity the
 //     text is fetched again, at a cost that grows with the kernel's size
 //     and has no rate here.
-//   - Launch boundaries of a kind the device has no record for.
+//   - Launch boundaries of a kind the device has no record for, and a
+//     dependent launch released part way through the kernel before it
+//     ([Launch.Trigger]): the device records the two ends only.
+//   - Launches that reach different shares of the device, unless each
+//     records its own work ([Launch.Work]); work stated for the whole
+//     candidate cannot be divided among them.
+//   - Cache policy. [Launch.CachePolicy] records how a load treats the
+//     caches and no rate prices it. Candidates that differ in it are a
+//     class of their own.
 //   - Barriers, serial paths, staging copies and preloads. [Structure]
 //     records them and [Differences] names them; no term prices them.
 //   - Anything across devices. No feature here describes a link. When one
