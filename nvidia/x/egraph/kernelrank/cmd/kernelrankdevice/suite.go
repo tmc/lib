@@ -43,9 +43,9 @@ type arm struct {
 }
 
 // An experiment is a set of arms that compute the same thing. It becomes
-// one decision timed as the sum of its kernels' durations and, with span
-// set, a second timed from the first launch's entry to the last one's
-// exit, submission gaps included.
+// one decision timed by its kernels' own spans, summed over a sample's
+// launches, and, with span set, a second timed from the first launch's
+// entry to the last one's exit, submission gaps included.
 type experiment struct {
 	id, label  string
 	span       bool

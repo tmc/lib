@@ -15,8 +15,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
-const planted = "../../testdata/l4-planted.jsonl"
-
 func readCorpus(t *testing.T, name string) []kernelrank.Decision {
 	t.Helper()
 	f, err := os.Open(name)
@@ -29,40 +27,6 @@ func readCorpus(t *testing.T, name string) []kernelrank.Decision {
 		t.Fatal(err)
 	}
 	return ds
-}
-
-// TestStockForms pins the stock forms to the tallies package kernelrank's
-// own tests count for the same arithmetic on the planted L4 corpus. The
-// forms are written out twice, there and here; this is what keeps the
-// two copies in step.
-func TestStockForms(t *testing.T) {
-	ds := readCorpus(t, planted)
-	want := map[string]kernelrank.Tally{
-		"stepplan form":  {Pairs: 130, Correct: 67, Backwards: 3, Tied: 35, TieAgreed: 13, Overclaim: 12},
-		"cudalower form": {Pairs: 130, Correct: 64, Backwards: 3, Tied: 38, TieAgreed: 13, Overclaim: 12},
-	}
-	for _, m := range stockModels(ds) {
-		w, ok := want[m.name]
-		if !ok {
-			continue
-		}
-		delete(want, m.name)
-		if got, _ := kernelrank.Score(ds, m.rank, nil); got != w {
-			t.Errorf("%s:\n got %v\nwant %v", m.name, got, w)
-		}
-	}
-	if len(want) != 0 {
-		t.Errorf("stock models lack %v", want)
-	}
-}
-
-// TestCudalowerFormDeclines checks that a device without a ceiling is a
-// refusal, not a default.
-func TestCudalowerFormDeclines(t *testing.T) {
-	d := kernelrank.Decision{Device: kernelrank.Device{Product: "no such product"}}
-	if ns, err := cudalowerForm(d, kernelrank.Candidate{}); !errors.Is(err, kernelrank.ErrUnknown) || ns != 0 {
-		t.Errorf("unknown product priced at %v ns, error %v", ns, err)
-	}
 }
 
 func TestSuite(t *testing.T) {
@@ -189,7 +153,7 @@ func TestDecision(t *testing.T) {
 	var buf bytes.Buffer
 	var n int
 	for _, e := range suite(48) {
-		kinds := []string{kernelrank.KernelSum}
+		kinds := []string{kernelrank.KernelSpan}
 		if e.span {
 			kinds = append(kinds, kernelrank.DeviceSpan)
 		}
@@ -214,7 +178,7 @@ func TestDecision(t *testing.T) {
 			if kind == kernelrank.DeviceSpan {
 				want = 2000
 			}
-			if got := d.Candidates[0].MedianNs(); got != float64(want) || len(d.Control.Ns) != 10 {
+			if got := d.Candidates[0].MedianNs(); got != float64(want) || len(d.Control.Ns) != 10 || d.Control.Candidate != e.arms[0].name {
 				t.Errorf("%s: first candidate median %v, want %d; %d control samples", d.ID, got, want, len(d.Control.Ns))
 			}
 			for i, c := range d.Candidates {
@@ -236,9 +200,9 @@ func TestDecision(t *testing.T) {
 	}
 	var out bytes.Buffer
 	report(&out, ds, true)
-	for _, want := range []string{"stepplan form", "cudalower form", "noise floor 2.00%", "all pairs: pairs 66:", "held out:  pairs 47:",
-		"RAW PAIRS, NOT YET SUMMARIZED", "structural model: computes a time but exposes only the ratio of two; no pairs",
-		"t/stream-mix/kernel-sum/reps=0,passes=2 fit: measured 3000 ns, predicted "} {
+	for _, want := range []string{"stepplan form", "cudalower form", "structural model", "noise floor 2.00%",
+		"ranking: pairs 66:", "ranking: pairs 47:", "time:    candidates 34: predicted 34,", "time:    candidates 14: predicted 14,",
+		"t/stream-mix/kernel-span/reps=0,passes=2 fit: measured 3000 ns, predicted "} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("report lacks %q", want)
 		}
@@ -251,7 +215,7 @@ func TestDecisionRefusesMissingResources(t *testing.T) {
 	r := fakeRecord(t)
 	delete(r.units[1].info, "stream")
 	e := suite(48)[0]
-	if _, err := r.decision(e, kernelrank.KernelSum, fakeTimes(e)); err == nil {
+	if _, err := r.decision(e, kernelrank.KernelSpan, fakeTimes(e)); err == nil {
 		t.Error("decision built without compiled resources")
 	}
 }

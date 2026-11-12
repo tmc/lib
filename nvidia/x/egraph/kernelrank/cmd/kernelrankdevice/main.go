@@ -18,9 +18,11 @@
 // line loads over working sets around the L2 size, one workload over
 // grids that reach different shares of the SMs, one sweep at several
 // block sizes, a matrix-vector loop at several unroll factors, and one
-// sweep in one launch or several. The last is recorded twice, as the sum
-// of its kernels' durations and as the span from first entry to last
-// exit, which includes the gaps between launches.
+// sweep in one launch or several. The last is recorded twice: at the
+// kernel_span boundary, each launch's own span summed, and at the
+// device_span boundary, from the first launch's entry to the last one's
+// exit, which includes the gaps between launches and so is not a kernel
+// span.
 //
 // Times are differences of %globaltimer read inside the kernels: the
 // latest block exit minus the earliest block entry. No host clock enters
@@ -41,32 +43,27 @@
 // # The report
 //
 // For each stock model the report gives the ranking tally of
-// [kernelrank.Score], over all pairs and over the pairs with a held-out
-// candidate (every second candidate of a decision). The stock models are
-// the arithmetic of stepplan's local cost model at its default constants,
-// the arithmetic of cudalower's estimate with the device's ceiling, and
-// kernelrank's structural model calibrated on the corpus's fit
-// candidates. For the structural model only the held-out tally is a test.
-// Two candidates whose medians differ by less than the decision's noise
-// floor, [kernelrank.Decision.Floor], are a tie in the tally.
-//
-// After the tallies the report lists, for the two forms that are
-// formulas for a time, each candidate's predicted and measured time and
-// their ratio. The list is raw and labelled so: this command computes no
-// summary of it. The structural model computes a time but exposes only
-// the ratio of two, so it has no row.
+// [kernelrank.Score] and the time error of [kernelrank.ScoreError], over
+// everything and over the held-out part (every second candidate of a
+// decision). The stock models are package stockform's stepplan and
+// cudalower forms and kernelrank's structural model calibrated on the
+// corpus's fit candidates. For the structural model only the held-out
+// lines are a test. Two candidates whose medians differ by less than the
+// decision's noise floor, [kernelrank.Decision.Floor], are a tie in the
+// tally.
 //
 // # What the numbers mean
 //
-// A tally, and a ratio of predicted to measured time, describe these
-// models on this suite, on the one device the corpus names, under the
+// A tally, a ratio of predicted to measured time and every figure
+// summarizing such ratios describe these models on this suite, on the one device the corpus names, under the
 // compiler and driver it names, on the day it was taken, at the boundary
 // each decision states. They are not an accuracy claim for the models in
 // general, for another device, for kernels unlike the suite's, or for a
 // serving workload: the suite holds a few dozen planted candidates chosen
 // so that the features kernelrank extracts apply to them. A candidate a
-// model declines to price is listed as not priced and has no ratio; a
-// pair it declines is counted unknown or illegal, not wrong. The work of
+// model declines to price is counted as unknown or illegal and enters
+// no ratio, so a model that declines often is summarized on fewer
+// candidates, not on easier terms; read the counts beside the error. The work of
 // each candidate is arithmetic on its source, not a measurement, and an
 // error in that arithmetic appears here as model error. The measured
 // time is a median of device-clock differences; the host and the device

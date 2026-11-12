@@ -395,7 +395,7 @@ func (r *rig) measure(e experiment) ([]kernelrank.Decision, error) {
 			}
 		}
 	}
-	kinds := []string{kernelrank.KernelSum}
+	kinds := []string{kernelrank.KernelSpan}
 	if e.span {
 		kinds = append(kinds, kernelrank.DeviceSpan)
 	}
@@ -425,21 +425,21 @@ func (r record) decision(e experiment, kind string, times [][]timing) (kernelran
 		Workload:  kernelrank.Workload{Label: e.label, Shapes: e.shapes, Unmodelled: e.unmodelled},
 		Device:    r.dev,
 		Toolchain: kernelrank.Toolchain{Compiler: r.compiler, Flags: r.flags, Profiler: "none: %globaltimer read inside each kernel", Marking: kernelrank.Retained},
-		Boundary: kernelrank.Boundary{Kind: kernelrank.KernelSum, Marking: kernelrank.Retained,
+		Boundary: kernelrank.Boundary{Kind: kernelrank.KernelSpan, Marking: kernelrank.Retained,
 			Method: "per launch, latest block exit minus earliest block entry by %globaltimer read in the kernel; summed over the sample's launches"},
 		Provenance: kernelrank.Provenance{Custody: kernelrank.Local, Interleaved: true,
 			Source:     "raw sample log " + filepath.Base(opt.rawName) + ", written by kernelrankdevice beside this corpus: a sample's capture is a line of it and the digest is that line's; kernel source nvidia/x/egraph/kernelrank/cmd/kernelrankdevice/kernels.cu",
 			Commit:     commit(),
 			Date:       time.Now().UTC().Format(time.DateOnly),
 			Contention: opt.contention,
-			Note:       fmt.Sprintf("%d untimed rounds, then %d rounds of every candidate in alternating direction; the control is candidate %s run again as an arm of its own in every round", warmups, opt.samples, e.arms[0].name),
+			Note:       fmt.Sprintf("%d untimed rounds, then %d rounds of every candidate in alternating direction; the control is a second run of its candidate in every round", warmups, opt.samples),
 		},
 	}
 	if kind == kernelrank.DeviceSpan {
 		d.Boundary = kernelrank.Boundary{Kind: kernelrank.DeviceSpan, SubmitGaps: true, Marking: kernelrank.Retained,
 			Method: "latest block exit of the sample's last launch minus earliest block entry of its first, by %globaltimer read in the kernels; launches queued on one stream without a host wait between them"}
 	}
-	d.Control = &kernelrank.Control{Kernel: e.arms[0].kernel}
+	d.Control = &kernelrank.Control{Kernel: e.arms[0].kernel, Candidate: e.arms[0].name}
 	for _, t := range times[len(e.arms)] {
 		d.Control.Ns = append(d.Control.Ns, ns(t))
 	}

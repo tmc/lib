@@ -6,15 +6,38 @@ import (
 	"slices"
 
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
+	"github.com/tmc/lib/nvidia/x/egraph/kernelrank/stockform"
 )
+
+// A model is a stock cost model as the report scores it.
+type model struct {
+	name    string
+	rank    kernelrank.Ranker
+	predict kernelrank.Predictor
+}
+
+// stockModels returns the models every corpus is scored with. The
+// structural model is calibrated on the fit candidates of ds for the
+// first decision's device.
+func stockModels(ds []kernelrank.Decision) []model {
+	product := ""
+	if len(ds) > 0 {
+		product = ds[0].Device.Product
+	}
+	m := kernelrank.Calibrate(product, ds, true)
+	return []model{
+		{"stepplan form", kernelrank.Predictor(stockform.Stepplan).Ranker(0), stockform.Stepplan},
+		{"cudalower form", kernelrank.Predictor(stockform.Cudalower).Ranker(0), stockform.Cudalower},
+		{"structural model", m.Rank, m.Predict},
+	}
+}
 
 // report prints, for each decision of ds, the measured medians and the
 // noise floor, and for each stock model the ranking tally of
-// [kernelrank.Score] over all pairs and over the held-out ones, which are
-// the only ones a fitted model has not read. Then it lists predicted
-// against measured time for each candidate a model gives a time for.
-// The list is raw: no error score is computed from it here. With verbose
-// it also lists every scored pair.
+// [kernelrank.Score] and the time error of [kernelrank.ScoreError]: over
+// everything, and over the held-out part, which is the only part a fitted
+// model has not read. With verbose it lists every scored pair and
+// candidate.
 func report(w io.Writer, ds []kernelrank.Decision, verbose bool) {
 	for _, d := range ds {
 		fmt.Fprintf(w, "%s (%s on %s, %s)\n", d.ID, d.Boundary.Kind, d.Device.Product, d.Toolchain.Compiler)
@@ -28,42 +51,26 @@ func report(w io.Writer, ds []kernelrank.Decision, verbose bool) {
 			fmt.Fprintf(w, "  %-24s %-8s %12.0f ns median of %d\n", c.Name, c.Split, c.MedianNs(), len(c.Samples))
 		}
 	}
-	models := stockModels(ds)
-	for _, m := range models {
+	for _, m := range stockModels(ds) {
 		fmt.Fprintf(w, "\n%s\n", m.name)
 		all, pairs := kernelrank.Score(ds, m.rank, nil)
 		held, _ := kernelrank.Score(ds, m.rank, kernelrank.HeldOutPairs)
-		fmt.Fprintf(w, "  all pairs: %v\n  held out:  %v\n", all, held)
-		if verbose {
-			for _, p := range pairs {
-				fmt.Fprintf(w, "    %v\n", p)
-			}
-		}
-	}
-	fmt.Fprintf(w, "\npredicted against measured time, per candidate: RAW PAIRS, NOT YET SUMMARIZED\n")
-	fmt.Fprintf(w, "(no error score is computed here; a ratio is predicted over the measured median)\n")
-	for _, m := range models {
-		if m.predict == nil {
-			fmt.Fprintf(w, "%s: computes a time but exposes only the ratio of two; no pairs\n", m.name)
+		errAll := kernelrank.ScoreError(ds, m.predict, nil)
+		errHeld := kernelrank.ScoreError(ds, m.predict, kernelrank.HeldOutCandidates)
+		fmt.Fprintf(w, "  all\n    ranking: %v\n    time:    %v\n", all, errAll)
+		fmt.Fprintf(w, "  held out\n    ranking: %v\n    time:    %v\n", held, errHeld)
+		if !verbose {
 			continue
 		}
-		fmt.Fprintf(w, "%s\n", m.name)
-		for _, d := range ds {
-			blind := d
-			blind.Candidates, blind.Control = nil, nil
-			for _, c := range d.Candidates {
-				measured := c.MedianNs()
-				c.Samples = nil
-				ns, err := m.predict(blind, c)
-				switch {
-				case measured == 0:
-					fmt.Fprintf(w, "  %s/%s %s: not measured\n", d.ID, c.Name, c.Split)
-				case err != nil:
-					fmt.Fprintf(w, "  %s/%s %s: measured %.0f ns, not priced: %v\n", d.ID, c.Name, c.Split, measured, err)
-				default:
-					fmt.Fprintf(w, "  %s/%s %s: measured %.0f ns, predicted %.0f ns, ratio %.3g\n", d.ID, c.Name, c.Split, measured, ns, ns/measured)
-				}
+		for _, p := range pairs {
+			fmt.Fprintf(w, "      %v\n", p)
+		}
+		for _, r := range errAll.Rows {
+			if r.Declined != "" {
+				fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, declined: %s\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.Declined)
+				continue
 			}
+			fmt.Fprintf(w, "      %s/%s %s: measured %.0f ns, predicted %.0f ns, ratio %.3g\n", r.Decision, r.Candidate, r.Split, r.MeasuredNs, r.PredictedNs, r.Ratio)
 		}
 	}
 }
