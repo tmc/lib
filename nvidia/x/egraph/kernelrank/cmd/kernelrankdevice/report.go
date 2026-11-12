@@ -33,7 +33,7 @@ func stockModels(ds []kernelrank.Decision) []model {
 }
 
 // report prints, for each decision of ds, the measured medians and the
-// noise floor, and for each stock model the ranking tally of
+// parts of its noise floor ([kernelrank.Floors]), and for each stock model the ranking tally of
 // [kernelrank.Score] and the time error of [kernelrank.ScoreError]: over
 // everything, and over the held-out part, which is the only part a fitted
 // model has not read. With verbose it lists every scored pair and
@@ -46,7 +46,20 @@ func report(w io.Writer, ds []kernelrank.Decision, verbose bool) {
 			slices.Sort(ns)
 			fmt.Fprintf(w, "  null arm (%s): %d samples, %d to %d ns, median %d\n", d.Control.Kernel, len(ns), ns[0], ns[len(ns)-1], (ns[(len(ns)-1)/2]+ns[len(ns)/2])/2)
 		}
-		fmt.Fprintf(w, "  noise floor %.2f%%: a smaller difference is a tie\n", 100*d.Floor())
+		f := d.Floors()
+		switch {
+		case !f.Repeated:
+			fmt.Fprintf(w, "  no noise floor: nothing was repeated, so no pair has an order\n")
+		default:
+			fmt.Fprintf(w, "  noise floor %.2f%% (robust spread or A/A gap; a smaller difference is a tie), A/A gap %.2f%%, range %.2f%%\n",
+				100*f.Floor, 100*f.AA, 100*f.Range)
+		}
+		if f.BimodalControl {
+			fmt.Fprintf(w, "  null arm is bimodal: no pair of this decision has an order\n")
+		}
+		for _, name := range f.Bimodal {
+			fmt.Fprintf(w, "  %s is bimodal: its median describes neither group, and no pair with it has an order\n", name)
+		}
 		for _, c := range d.Candidates {
 			fmt.Fprintf(w, "  %-24s %-8s %12.0f ns median of %d\n", c.Name, c.Split, c.MedianNs(), len(c.Samples))
 		}

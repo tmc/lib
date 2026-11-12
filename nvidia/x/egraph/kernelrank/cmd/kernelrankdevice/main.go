@@ -49,26 +49,31 @@
 // cudalower forms and kernelrank's structural model calibrated on the
 // corpus's fit candidates. For the structural model only the held-out
 // lines are a test. Two candidates whose medians differ by less than the
-// decision's noise floor, [kernelrank.Decision.Floor], are a tie in the
-// tally.
+// decision's noise floor are a tie in the tally. The report prints the
+// floor with its parts as [kernelrank.Decision.Floors] gives them: the
+// A/A gap between the null arm and the candidate it repeats, the range,
+// which decides nothing, and any candidate whose samples fall in two
+// groups and so has no order.
 //
 // # What the numbers mean
 //
 // A tally, a ratio of predicted to measured time and every figure
-// summarizing such ratios describe these models on this suite, on the one device the corpus names, under the
-// compiler and driver it names, on the day it was taken, at the boundary
-// each decision states. They are not an accuracy claim for the models in
-// general, for another device, for kernels unlike the suite's, or for a
-// serving workload: the suite holds a few dozen planted candidates chosen
-// so that the features kernelrank extracts apply to them. A candidate a
-// model declines to price is counted as unknown or illegal and enters
-// no ratio, so a model that declines often is summarized on fewer
-// candidates, not on easier terms; read the counts beside the error. The work of
-// each candidate is arithmetic on its source, not a measurement, and an
-// error in that arithmetic appears here as model error. The measured
-// time is a median of device-clock differences; the host and the device
-// share memory on some products, and a slow sample there widens the
-// noise floor without moving the median.
+// summarizing such ratios describe these models on this suite, on the
+// one device the corpus names, under the compiler and driver it names,
+// on the day it was taken, at the boundary each decision states. They
+// are not an accuracy claim for the models in general, for another
+// device, for kernels unlike the suite's, or for a serving workload: the
+// suite holds a few dozen planted candidates chosen so that the features
+// kernelrank extracts apply to them. A candidate a model declines to
+// price is counted as unknown or illegal and enters no ratio, so a model
+// that declines often is summarized on fewer candidates, not on easier
+// terms; read the counts beside the error. The work of each candidate is
+// arithmetic on its source, not a measurement, and an error in that
+// arithmetic appears here as model error. The measured time is a median
+// of device-clock differences. Where the host and the device share
+// memory some samples run slow; they widen the range and leave the
+// median where it was, and a candidate that runs at two speeds is
+// reported as bimodal rather than given a median that describes neither.
 package main
 
 import (

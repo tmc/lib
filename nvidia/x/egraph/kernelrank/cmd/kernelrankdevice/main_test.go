@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -166,10 +167,20 @@ func TestDecision(t *testing.T) {
 			if want := []string{kernelrank.NeedResidency, kernelrank.NeedStalls}; !slices.Equal(d.Provenance.Waived, want) {
 				t.Errorf("%s: waives %v, want %v", d.ID, d.Provenance.Waived, want)
 			}
-			// The null arm repeats arm 0 with a 2% spread, and every
-			// arm has the same: that is the floor.
-			if f := d.Floor(); f < 0.019 || f > 0.021 {
-				t.Errorf("%s: floor %v, want 0.02", d.ID, f)
+			// Each arm's ten samples are four at 0.99 of its base,
+			// three at the base and three at 1.01. Their median is the
+			// base, and the absolute deviations are three zeros and
+			// seven of 0.01 base, whose median is 0.01 base. The scale
+			// for ten samples is 1.4826 x 10/9.2, so every arm's robust
+			// spread is 1.4826 x 10/9.2 x 0.01 = 0.01612. The null arm
+			// has the samples of the candidate it repeats, so the A/A
+			// gap is 0 and the spread is the floor. The range is
+			// (1.01 - 0.99) = 0.02. Neighbouring groups are as far
+			// apart as the wider group is wide, so nothing is bimodal.
+			f := d.Floors()
+			if want := 1.4826 * 10 / 9.2 * 0.01; math.Abs(f.Floor-want) > 1e-12 || math.Abs(f.Range-0.02) > 1e-12 ||
+				f.AA != 0 || !f.Repeated || len(f.Bimodal) != 0 || f.BimodalControl {
+				t.Errorf("%s: floors %+v, want floor %v, range 0.02, no A/A gap, nothing bimodal", d.ID, f, want)
 			}
 			if d.Boundary.SubmitGaps != (kind == kernelrank.DeviceSpan) || d.Boundary.Kind != kind {
 				t.Errorf("%s: boundary %+v", d.ID, d.Boundary)
@@ -200,7 +211,8 @@ func TestDecision(t *testing.T) {
 	}
 	var out bytes.Buffer
 	report(&out, ds, true)
-	for _, want := range []string{"stepplan form", "cudalower form", "structural model", "noise floor 2.00%",
+	for _, want := range []string{"stepplan form", "cudalower form", "structural model",
+		"noise floor 1.61% (robust spread or A/A gap; a smaller difference is a tie), A/A gap 0.00%, range 2.00%\n",
 		"ranking: pairs 66:", "ranking: pairs 47:", "time:    candidates 34: predicted 34,", "time:    candidates 14: predicted 14,",
 		"t/stream-mix/kernel-span/reps=0,passes=2 fit: measured 3000 ns, predicted "} {
 		if !strings.Contains(out.String(), want) {
