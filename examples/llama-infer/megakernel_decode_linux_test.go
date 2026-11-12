@@ -236,6 +236,10 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 	if megaStep.mega == nil {
 		t.Fatal("megaStep.mega is nil with LLAMA_SERVE_MEGAKERNEL=1")
 	}
+	// The check below reads both steps' final norms and the baseline's
+	// logits, which the in-kernel head does not write; the head has its
+	// own host emulation test.
+	megaStep.mega.head = false
 	if _, err := cudamega.PrepareCooperativeGrid(
 		megaStep.mega.grid.CTAs,
 		megaStep.mega.grid.ThreadsPerCTA,
@@ -246,6 +250,19 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 		t.Fatalf("PrepareCooperativeGrid validation failed: %v", err)
 	}
 
+	lm := make([]float32, w.LMHead.Len())
+	if err := dev.WithContext(func() error { return w.LMHead.CopyToHost(lm) }); err != nil {
+		t.Fatalf("copy LM head: %v", err)
+	}
+	// In FP8 mode the baseline's logits are unscaled unless this is on.
+	if err := baseStep.setScaleLogits(true); err != nil {
+		t.Fatalf("baseStep.setScaleLogits: %v", err)
+	}
+	baseLogits := func(n int) ([]float32, error) {
+		z := make([]float32, n*cfg.VocabSize)
+		err := dev.WithContext(func() error { return baseStep.logits.Slice(0, n*cfg.VocabSize).CopyToHost(z) })
+		return z, err
+	}
 	ctx := context.Background()
 	for _, m := range []int{1, 2, 4, 5, 8, 16} {
 		for stepIdx := 0; stepIdx < 4; stepIdx++ {
@@ -267,10 +284,8 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 			if err != nil {
 				t.Fatalf("megaStep.run(m=%d, step=%d): %v", m, stepIdx, err)
 			}
-			for r := 0; r < m; r++ {
-				if got[r] != want[r] {
-					t.Fatalf("m=%d step=%d row=%d: megakernel token=%d != baseline token=%d", m, stepIdx, r, got[r], want[r])
-				}
+			if err := checkServeMegaParity(dev, baseStep, megaStep, lm, baseLogits, got, want, t.Logf); err != nil {
+				t.Fatalf("m=%d step=%d: %v", m, stepIdx, err)
 			}
 		}
 	}
@@ -285,6 +300,93 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 		t.Fatalf("megakernel readyEpoch upper 32 bits = 0 after 24 multi-layer decode steps, want > 0")
 	}
 }
+
+// checkServeMegaParity compares a megakernel step with the baseline step
+// that ran the same rows. The two sum the residual stream in different
+// orders, so their final norms may differ by rounding at the scale of the
+// row's largest element; serveMegaNormULPs bounds that.
+// Tokens must then agree unless that norm difference, carried through the
+// LM head lm, closes the baseline's logit gap between them, which it reads
+// with baseLogits: the loadOrBuildServeTestModel fixture, sin(i+1) in every
+// tensor, has top-two logit margins down to a few 1e-6, which one-ulp norm
+// differences flip.
+//
+// The token check cannot see a wrong token whose baseline logit is within
+// the rounding allowance of the right one: about 6e-5 on this fixture, where
+// substituting the baseline's runner-up (7.9e-5 behind) is caught at step 0
+// but a closer runner-up would pass. The final-norm check does not have that
+// gap.
+func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, lm []float32, baseLogits func(n int) ([]float32, error), got, want []int32, logf func(string, ...any)) error {
+	h, vocab := base.cfg.HiddenSize, base.cfg.VocabSize
+	n := len(want)
+	read := func(s *serveStep) ([]float32, error) {
+		raw := make([]uint16, n*h)
+		if err := dev.WithContext(func() error { return s.normX.Slice(0, n*h).CopyToHost(raw) }); err != nil {
+			return nil, err
+		}
+		v := make([]float32, len(raw))
+		for i, b := range raw {
+			v[i] = bfloat16ToFloat32(b)
+		}
+		return v, nil
+	}
+	bn, err := read(base)
+	if err != nil {
+		return err
+	}
+	mn, err := read(mega)
+	if err != nil {
+		return err
+	}
+	for r := 0; r < n; r++ {
+		var top float64
+		for i := r * h; i < (r+1)*h; i++ {
+			top = math.Max(top, math.Max(math.Abs(float64(bn[i])), math.Abs(float64(mn[i]))))
+		}
+		ulp := math.Ldexp(1, math.Ilogb(top)-7)
+		for i := r * h; i < (r+1)*h; i++ {
+			if d := math.Abs(float64(mn[i] - bn[i])); d > serveMegaNormULPs*ulp {
+				return fmt.Errorf("row %d final norm element %d: megakernel %g, baseline %g, more than %d bf16 ulps of the row maximum %g apart", r, i-r*h, mn[i], bn[i], serveMegaNormULPs, top)
+			}
+		}
+	}
+	var logits []float32
+	for r := range want {
+		if got[r] == want[r] {
+			continue
+		}
+		if logits == nil {
+			if logits, err = baseLogits(n); err != nil {
+				return err
+			}
+		}
+		// The LM head is linear, so the norm difference shifts the
+		// baseline's want-over-got logit gap by exactly shift. The
+		// megakernel may pick got only if the shifted gap is within
+		// float32 rounding of the two GEMM dot products (4 sqrt(h) ulps
+		// of their magnitude) of favoring it.
+		var shift, mag float64
+		for i := 0; i < h; i++ {
+			ww, wg := float64(lm[int(want[r])*h+i]), float64(lm[int(got[r])*h+i])
+			shift += float64(mn[r*h+i]-bn[r*h+i]) * (ww - wg)
+			mag += math.Max(math.Abs(float64(mn[r*h+i])), math.Abs(float64(bn[r*h+i]))) * (math.Abs(ww) + math.Abs(wg))
+		}
+		slop := 4 * math.Sqrt(float64(h)) * 0x1p-24 * mag
+		z := logits[r*vocab : (r+1)*vocab]
+		gap := float64(z[want[r]] - z[got[r]])
+		if gap+shift > slop {
+			return fmt.Errorf("row %d: megakernel token %d, baseline %d: baseline logit gap %g, shifted %g by the norm difference, exceeds rounding %g", r, got[r], want[r], gap, shift, slop)
+		}
+		logf("row %d: megakernel token %d, baseline %d: baseline logit gap %g, shifted %g by the norm difference, within rounding %g", r, got[r], want[r], gap, shift, slop)
+	}
+	return nil
+}
+
+// serveMegaNormULPs bounds how far, in bf16 ulps of the row's largest
+// element, a megakernel final-norm element may be from the baseline's.
+// On a GB10 at m=1 they differ by at most one; small elements differ by
+// three ulps of their own size, so a per-element ulp bound is too tight.
+const serveMegaNormULPs = 2
 
 // TestServeMegakernelAbortNative checks the abort word on hardware: a cause
 // stored before a step, and a sync budget of one nanosecond, which every
