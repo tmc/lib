@@ -98,8 +98,10 @@ extern unsigned char __start_eg_shared[], __stop_eg_shared[];
 #endif
 
 // The anchor keeps the section, and its bounds, defined in a program
-// without shared memory.
+// without shared memory. A precompiled header leaves the anchor to the
+// translation unit, so the code below names only its size.
 __attribute__((used)) __shared__ unsigned char eg_emu_shared_anchor;
+constexpr long eg_emu_shared_anchor_size = 1;
 
 #if defined(EG_EMU_ZERO_SMEM)
 constexpr unsigned char eg_emu_smem_fill = 0;
@@ -2979,9 +2981,9 @@ void eg_emu_run(dim3 grid, dim3 block, size_t smem, int cluster, F body) {
     }
     const std::vector<size_t> order = eg_emu_block_order(units.size());
     if (EG_EMU_CONCURRENT && cluster == 1) {
-        if (eg_emu_shared_end - eg_emu_shared_start > (long)sizeof eg_emu_shared_anchor) {
+        if (eg_emu_shared_end - eg_emu_shared_start > eg_emu_shared_anchor_size) {
             std::fprintf(stderr, "cudahostemu: a concurrent launch needs per-block shared memory, but the program has %ld bytes of static __shared__ storage; use CUDAHOSTEMU_SHARED or dynamic shared memory\n",
-                         (long)(eg_emu_shared_end - eg_emu_shared_start) - (long)sizeof eg_emu_shared_anchor);
+                         (long)(eg_emu_shared_end - eg_emu_shared_start) - eg_emu_shared_anchor_size);
             std::fflush(stderr);
             std::_Exit(3);
         }

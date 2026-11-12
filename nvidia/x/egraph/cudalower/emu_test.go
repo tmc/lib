@@ -34,7 +34,8 @@ func TestMain(m *testing.M) {
 var (
 	emuOnce     sync.Once
 	emuCacheDir string
-	emuPCHPath  string
+	emuPCHArgs  []string // compiler flags that read the precompiled header, or nil
+	emuPCHErr   error    // why there is no precompiled header
 	emuCXX      string
 	emuInitErr  error
 	emuBinMu    sync.Map // map[string]*sync.Mutex
@@ -84,13 +85,54 @@ func initEmuCache() {
 		emuInitErr = err
 		return
 	}
-	pchOut := filepath.Join(emuCacheDir, "cudahostemu_pch.h.pch")
-	cmd := exec.Command(emuCXX, "-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir, "-x", "c++-header", pchHdrPath, "-o", pchOut)
-	if out, err := cmd.CombinedOutput(); err == nil {
-		emuPCHPath = pchOut
-	} else {
-		_ = out
+	// clang reads a precompiled header that -include-pch names; GCC reads
+	// name.gch in place of a header that -include names. With any other
+	// compiler, or if precompiling fails, programs include the header.
+	var pchOut string
+	var use []string
+	switch compilerFamily(emuCXX) {
+	case "clang":
+		pchOut = pchHdrPath + ".pch"
+		use = []string{"-include-pch", pchOut}
+	case "gcc":
+		pchOut = pchHdrPath + ".gch"
+		use = []string{"-include", pchHdrPath}
+	default:
+		return
 	}
+	cmd := exec.Command(emuCXX, "-c", "-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir, "-x", "c++-header", pchHdrPath, "-o", pchOut)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		emuPCHErr = fmt.Errorf("precompile %s: %w\n%s", pchHdrPath, err, out)
+		return
+	}
+	emuPCHArgs = use
+}
+
+// emuCompileArgs returns the flags that compile an emulated program, with
+// the precompiled header if usePCH is set, ahead of its source and output.
+func emuCompileArgs(usePCH bool, flags []string) []string {
+	args := []string{"-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir}
+	if usePCH {
+		args = append(args, emuPCHArgs...)
+	}
+	return append(args, flags...)
+}
+
+// compilerFamily reports whether cxx is clang or GCC, by its --version
+// banner, or "" if it is neither.
+func compilerFamily(cxx string) string {
+	out, err := exec.Command(cxx, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	switch s := string(out); {
+	case strings.Contains(s, "clang"):
+		return "clang"
+	case strings.Contains(s, "Free Software Foundation"):
+		return "gcc"
+	}
+	return ""
 }
 
 func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
@@ -224,7 +266,7 @@ func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, err
 		}
 	}
 
-	usePCH := emuPCHPath != "" && len(compileFlags) == 0
+	usePCH := emuPCHArgs != nil && len(compileFlags) == 0
 	var mainCC strings.Builder
 	if usePCH {
 		mainCC.WriteString("__attribute__((used)) __shared__ unsigned char eg_emu_shared_anchor;\n")
@@ -271,11 +313,7 @@ func runProgramOnce(t *testing.T, p cudahostemu.Program) (map[string][]byte, err
 			mu.Unlock()
 			return nil, err
 		}
-		args := []string{"-std=c++20", "-O0", "-w", "-pthread", "-I", emuCacheDir}
-		if usePCH {
-			args = append(args, "-include-pch", emuPCHPath)
-		}
-		args = append(args, compileFlags...)
+		args := emuCompileArgs(usePCH, compileFlags)
 		args = append(args, ccPath, "-o", tmpBin)
 		if out, err := exec.CommandContext(t.Context(), emuCXX, args...).CombinedOutput(); err != nil {
 			mu.Unlock()
@@ -814,5 +852,34 @@ __global__ void stale(uint32_t* out) {
 		if uint32(v) != 0xffffffff {
 			t.Errorf("out[%d] = %#x, want 0xffffffff", i, uint32(v))
 		}
+	}
+}
+
+// TestEmuPCH checks that the emulator cache precompiles cudahostemu's
+// header in the form its compiler reads, clang's or GCC's, and that a
+// program compiles with it. It only compiles, so that a host where emulated
+// programs do not run still checks the flags.
+func TestEmuPCH(t *testing.T) {
+	emuOnce.Do(initEmuCache)
+	if emuInitErr != nil {
+		t.Fatal(emuInitErr)
+	}
+	family := compilerFamily(emuCXX)
+	if family == "" {
+		t.Skipf("%s is neither clang nor GCC; programs include the header", emuCXX)
+	}
+	if emuPCHArgs == nil {
+		t.Fatalf("%s (%s) precompiled no header: %v", emuCXX, family, emuPCHErr)
+	}
+	src := filepath.Join(t.TempDir(), "pch.cc")
+	const text = "__attribute__((used)) __shared__ unsigned char eg_emu_shared_anchor;\n" +
+		"__global__ void k(uint32_t* out) { out[threadIdx.x] = threadIdx.x + 1; }\n" +
+		"int main() { eg_emu_launch(dim3(1), dim3(4), 0, k, (uint32_t*)nullptr); }\n"
+	if err := os.WriteFile(src, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := append(emuCompileArgs(true, nil), "-fsyntax-only", src)
+	if out, err := exec.CommandContext(t.Context(), emuCXX, args...).CombinedOutput(); err != nil {
+		t.Fatalf("%s %s: %v\n%s", emuCXX, strings.Join(args, " "), err, out)
 	}
 }
