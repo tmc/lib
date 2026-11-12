@@ -801,10 +801,6 @@ func TestKernelReportOccupancyLimits(t *testing.T) {
 }
 
 func TestKernelReportCeilingSource(t *testing.T) {
-	sm89, err := cudaroofline.LookupCeiling("sm_89", cudaroofline.DeviceResident)
-	if err != nil {
-		t.Fatal(err)
-	}
 	l4, err := cudaroofline.LookupDeviceCeiling("NVIDIA L4", cudaroofline.DeviceResident)
 	if err != nil {
 		t.Fatal(err)
@@ -825,8 +821,9 @@ func TestKernelReportCeilingSource(t *testing.T) {
 	}{
 		{name: "no device", wantSource: ""},
 		{name: "unlisted device is not L4", device: "NVIDIA L40S", wantSource: ""},
-		{name: "unlisted device falls to arch", device: "NVIDIA L40S", arch: "sm_89",
-			wantPeak: sm89.PeakTFLOPS, wantMemory: sm89.PeakMemoryGBps, wantSource: "arch table sm_89"},
+		// sm_89 is the L4's, the L40S's and the RTX 4090's, so it names no
+		// one ceiling: an unlisted sm_89 device is unknown.
+		{name: "unlisted device is unknown", device: "NVIDIA L40S", arch: "sm_89", wantSource: ""},
 		{name: "listed device", device: "NVIDIA L4", arch: "sm_89",
 			wantPeak: l4.PeakTFLOPS, wantMemory: l4.PeakMemoryGBps, wantSource: "device table NVIDIA L4"},
 		{name: "measured ceiling wins", device: "NVIDIA L4", arch: "sm_89", ceiling: measured,

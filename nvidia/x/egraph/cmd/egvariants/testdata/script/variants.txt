@@ -19,9 +19,13 @@ egvariants -sweep -ptxas ptxas.log -rank-device 'NVIDIA H200' -o tuned attn.json
 exists tuned/attn_kv320.cu tuned/attn_dispatch.cu tuned/ranked.json
 grep 'inline void attn_dispatch' tuned/attn_dispatch.cu
 
-# The sm_90 arch row has no tensor peak, so it cannot rank attention variants.
-! egvariants -sweep -ptxas ptxas.log -rank-device sm_90 -o tuned90 attn.json
+# The sm_121 arch row has no tensor peak, so it cannot rank attention variants.
+! egvariants -sweep -ptxas ptxas.log -rank-device sm_121 -o tuned121 attn.json
 stderr 'no tensor peak'
+
+# sm_90 is the H100s' and the H200's, so it has no ceiling to rank with.
+! egvariants -sweep -ptxas ptxas.log -rank-device sm_90 -o tuned90 attn.json
+stderr 'unknown rank device "sm_90"'
 
 # Errors.
 ! egvariants -o bad missing.json

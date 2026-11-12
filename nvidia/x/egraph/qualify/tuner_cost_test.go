@@ -27,7 +27,9 @@ func TestRankVariantsRefusesUnknownDevice(t *testing.T) {
 		wantIs  error
 	}{
 		{name: "no device", cfg: CostConfig{}, wantErr: "names no device"},
-		{name: "sm_90 arch row has no tensor peak", cfg: CostConfig{Device: "sm_90"}, wantIs: errNoTensorPeak},
+		{name: "sm_121 arch row has no tensor peak", cfg: CostConfig{Device: "sm_121"}, wantIs: errNoTensorPeak},
+		// sm_90 is the H100s' and the H200's; it has no one ceiling.
+		{name: "sm_90 has no ceiling", cfg: CostConfig{Device: "sm_90"}, wantErr: "unknown architecture"},
 		{
 			name: "ceiling without an SM count",
 			cfg: CostConfig{Ceiling: cudaroofline.Ceiling{

@@ -20,21 +20,15 @@ func TestLookupCeiling(t *testing.T) {
 		wantMemSrc cudaroofline.Provenance
 		shouldFail bool
 	}{
-		{name: "sm_90/device", arch: "sm_90", residency: cudaroofline.DeviceResident,
-			wantPeak: 67.0, wantMem: 3350.0, wantMemSrc: cudaroofline.Unverified},
 		{name: "sm_121/device", arch: "sm_121", residency: cudaroofline.DeviceResident,
 			wantPeak: 40.0, wantMem: 239.6, wantMemSrc: cudaroofline.Measured},
 		{name: "sm_121a/device", arch: "sm_121a", residency: cudaroofline.DeviceResident,
 			wantPeak: 40.0, wantMem: 239.6, wantMemSrc: cudaroofline.Measured},
 		{name: "sm_121a/host_page_table", arch: "sm_121a", residency: cudaroofline.HostPageTableResident,
 			wantPeak: 40.0, wantMem: 162.4, wantMemSrc: cudaroofline.Measured},
-		{name: "sm_80/device", arch: "sm_80", residency: cudaroofline.DeviceResident,
-			wantPeak: 19.5, wantMem: 1935.0, wantMemSrc: cudaroofline.Unverified},
 		// A feature suffix names the plain architecture's entry.
-		{name: "sm_90a/device", arch: "sm_90a", residency: cudaroofline.DeviceResident,
-			wantPeak: 67.0, wantMem: 3350.0, wantMemSrc: cudaroofline.Unverified},
-		{name: "SM_90A/device", arch: " SM_90A ", residency: cudaroofline.DeviceResident,
-			wantPeak: 67.0, wantMem: 3350.0, wantMemSrc: cudaroofline.Unverified},
+		{name: "SM_121F/device", arch: " SM_121F ", residency: cudaroofline.DeviceResident,
+			wantPeak: 40.0, wantMem: 239.6, wantMemSrc: cudaroofline.Measured},
 		{name: "sm_121f/device", arch: "sm_121f", residency: cudaroofline.DeviceResident,
 			wantPeak: 40.0, wantMem: 239.6, wantMemSrc: cudaroofline.Measured},
 		{name: "sm_121f/host_page_table", arch: "sm_121f", residency: cudaroofline.HostPageTableResident,
@@ -43,6 +37,15 @@ func TestLookupCeiling(t *testing.T) {
 		// A residency nobody characterized on this part must fail rather than
 		// hand back the device-resident number.
 		{name: "sm_90/host_page_table", arch: "sm_90", residency: cudaroofline.HostPageTableResident, shouldFail: true},
+		// An architecture of several products has no one ceiling: an H100
+		// SXM and an H200 are both sm_90, and an L4 and an L40S both sm_89.
+		// One of a single product with no device ceiling, the T4, has none.
+		{name: "sm_90/device", arch: "sm_90", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_90a/device", arch: "sm_90a", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_80/device", arch: "sm_80", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_89/device", arch: "sm_89", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_75/device", arch: "sm_75", residency: cudaroofline.DeviceResident, shouldFail: true},
+		{name: "sm_70/device", arch: "sm_70", residency: cudaroofline.DeviceResident, shouldFail: true},
 		// An unset Residency is not a default.
 		{name: "sm_121/unset", arch: "sm_121", shouldFail: true},
 		{name: "unknown arch", arch: "sm_999", residency: cudaroofline.DeviceResident, shouldFail: true},
@@ -302,14 +305,14 @@ func TestValidateCeiling(t *testing.T) {
 }
 
 func TestRenderSVG(t *testing.T) {
-	model, err := cudaroofline.NewModel("sm_90", cudaroofline.DeviceResident)
+	model, err := cudaroofline.NewModel("sm_121", cudaroofline.DeviceResident)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	pt1 := model.Evaluate("matvec", 2000000, 1000000, 500)
-	pt2 := model.Evaluate("gemm", 10000000000, 5000000, 160000)
-	// 4 TB/s against a 3.35 TB/s ceiling: above the roof, and it must still be
+	pt1 := model.Evaluate("matvec", 2000000, 1000000, 5000)
+	pt2 := model.Evaluate("gemm", 10000000000, 5000000, 300000)
+	// 4 TB/s against a 239.6 GB/s ceiling: above the roof, and it must still be
 	// drawn on the canvas.
 	pt3 := model.Evaluate("impossible", 8000000, 4000000, 1000)
 	if pt3.Classification != cudaroofline.ClassAboveCeiling {
@@ -325,7 +328,7 @@ func TestRenderSVG(t *testing.T) {
 	for _, expected := range []string{
 		"<?xml version=",
 		"<svg",
-		"Roofline Model (sm_90, device memory)",
+		"Roofline Model (sm_121, device memory)",
 		"matvec",
 		"gemm",
 		"impossible",
@@ -404,16 +407,6 @@ func TestCeilingProvenanceTravelsWithTheVerdict(t *testing.T) {
 			wantClass: cudaroofline.ClassAboveCeiling,
 			wantAxis:  cudaroofline.MemoryLimited,
 			wantSrc:   cudaroofline.Measured,
-		},
-		{
-			// Same launch, judged against a part whose every number is a
-			// datasheet figure.
-			name: "sm_90_memory_bound_is_still_unverified",
-			arch: "sm_90", residency: cudaroofline.DeviceResident,
-			flops: 2000000, bytes: 1000000, durationNs: 400,
-			wantClass: cudaroofline.ClassMemoryBound,
-			wantAxis:  cudaroofline.MemoryLimited,
-			wantSrc:   cudaroofline.Unverified,
 		},
 		{
 			// Nothing was divided by anything: no ceiling backs this verdict,

@@ -22,7 +22,6 @@ func TestKernelReportComputeCeilingRefusesOtherPrecision(t *testing.T) {
 	}{
 		{"h200 fp16 tensor", "NVIDIA H200", "sm_90a", cudaroofline.FP16Tensor, 0, "compute ceiling unknown"},
 		{"h200 bf16", "NVIDIA H200", "sm_90a", cudaroofline.BF16Tensor, 778, "device table NVIDIA H200"},
-		{"sm_90a bf16", "", "sm_90a", cudaroofline.BF16Tensor, 0, "compute ceiling unknown"},
 		{"l4 fp8", "NVIDIA L4", "sm_89", cudaroofline.FP8Tensor, 0, "compute ceiling unknown"},
 		{"h200 fp32", "NVIDIA H200", "sm_90a", cudaroofline.FP32, 67, "device table NVIDIA H200"},
 		{"l4 bf16", "NVIDIA L4", "sm_89", cudaroofline.BF16Tensor, 80.08, "device table NVIDIA L4"},

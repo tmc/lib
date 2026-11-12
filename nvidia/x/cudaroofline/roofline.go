@@ -208,40 +208,13 @@ type ceilingKey struct {
 // The GB10 compute peaks are unverified and the GB10 L2 bandwidth was not
 // measured at all, so it is left zero.
 //
-// There is no entry for sm_87, sm_100, sm_103, sm_110 or sm_120. A ceiling
-// needs an FP32 peak, and cudadevicetable, which holds the datasheet
-// bandwidth of those parts, holds no compute peak to take one from.
+// An architecture has an entry only if exactly one cudadevicetable product
+// has that architecture and knownDeviceCeilings holds that product's
+// ceiling, which the entry repeats. GB10 is the only sm_121 product. Every
+// other architecture names several products (sm_80, sm_89, sm_90, sm_100),
+// none (sm_70), or one with no ceiling here (sm_75's T4, sm_86's A10), and
+// gets no entry: ask [LookupDeviceCeiling] for the product instead.
 var knownCeilings = map[ceilingKey]Ceiling{
-	{"sm_70", DeviceResident}: {
-		Architecture: "sm_70", Residency: DeviceResident,
-		PeakTFLOPS: 15.7, PeakMemoryGBps: 900.0, L2BandwidthGBps: 2500.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
-	{"sm_75", DeviceResident}: {
-		Architecture: "sm_75", Residency: DeviceResident,
-		PeakTFLOPS: 14.2, PeakMemoryGBps: 672.0, L2BandwidthGBps: 1800.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
-	{"sm_80", DeviceResident}: {
-		Architecture: "sm_80", Residency: DeviceResident,
-		PeakTFLOPS: 19.5, PeakMemoryGBps: 1935.0, L2BandwidthGBps: 5120.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
-	{"sm_86", DeviceResident}: {
-		Architecture: "sm_86", Residency: DeviceResident,
-		PeakTFLOPS: 35.6, PeakMemoryGBps: 912.0, L2BandwidthGBps: 2800.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
-	{"sm_89", DeviceResident}: {
-		Architecture: "sm_89", Residency: DeviceResident,
-		PeakTFLOPS: 82.6, PeakMemoryGBps: 1008.0, L2BandwidthGBps: 3600.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
-	{"sm_90", DeviceResident}: {
-		Architecture: "sm_90", Residency: DeviceResident,
-		PeakTFLOPS: 67.0, PeakMemoryGBps: 3350.0, L2BandwidthGBps: 12000.0,
-		ComputeProvenance: Unverified, MemoryProvenance: Unverified,
-	},
 	{"sm_121", DeviceResident}: {
 		Architecture: "sm_121", Residency: DeviceResident,
 		PeakTFLOPS: 40.0, PeakMemoryGBps: 239.6,
@@ -306,7 +279,7 @@ func residenciesFor(arch string) []string {
 // knownDeviceCeilings holds ceilings for one product rather than one
 // architecture. An architecture does not name a memory system: the H100 SXM
 // and the H200 are both sm_90 and differ by 1.4x in datasheet bandwidth, so
-// the sm_90 row above is right for at most one of them. Keys are product
+// no sm_90 row could be right for both. Keys are product
 // names as NVML reports them, compared by normalizeDevice.
 //
 // NVIDIA H200 (SXM, 141 GB HBM3e, 132 SMs; 4.8 TB/s datasheet), measured

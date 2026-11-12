@@ -293,7 +293,8 @@ func (c Ceiling) basisFor(axis LimitingAxis) CeilingBasis {
 // bandwidth when records hold one for it and by the nominal table value
 // when they do not. [Ceiling.MemoryBasis] on the result says which. The
 // nominal ceiling is the device's entry when the table names the device,
-// and otherwise the architecture's.
+// and otherwise the architecture's, which exists only for an architecture
+// of one product (see [LookupCeiling]).
 func NewHostModel(host, device, arch string, residency Residency, records []BandwidthRecord) (*Model, error) {
 	c, err := LookupDeviceCeiling(device, residency)
 	if err != nil {

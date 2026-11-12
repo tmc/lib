@@ -198,22 +198,13 @@ func TestNewHostModelDividesByMeasured(t *testing.T) {
 			}
 		})
 	}
-	// An architecture the device table does not name falls back to the
-	// architecture's nominal row, and a record still replaces it.
-	l4 := r
-	l4.Device, l4.Architecture, l4.Host = "NVIDIA RTX 4000 Ada", "sm_89", "ada"
-	m, err := NewHostModel("ada", l4.Device, "sm_89", DeviceResident, []BandwidthRecord{l4})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.Ceiling.PeakMemoryGBps != 200 || m.Ceiling.L2BandwidthGBps != 0 || m.Ceiling.MemoryBasis() != HostMeasuredCeiling {
-		t.Fatalf("sm_89 with record: %+v", m.Ceiling)
-	}
-	if pt := m.Evaluate("fma", 1e12, 1, 1e9); pt.LimitingAxis != ComputeLimited || pt.CeilingBasis != NominalCeiling {
-		t.Fatalf("compute-bound point basis %q on axis %q, want nominal compute", pt.CeilingBasis, pt.LimitingAxis)
-	}
-	if pt := m.Evaluate("idle", 0, 0, 0); pt.CeilingBasis != "" {
-		t.Fatalf("no-limit point basis %q, want empty", pt.CeilingBasis)
+	// A device the table does not name has no ceiling, even with a record:
+	// its architecture, sm_89, is also the L4's and the L40S's, and a record
+	// supplies no compute peak.
+	ada := r
+	ada.Device, ada.Architecture, ada.Host = "NVIDIA RTX 4000 Ada", "sm_89", "ada"
+	if m, err := NewHostModel("ada", ada.Device, "sm_89", DeviceResident, []BandwidthRecord{ada}); err == nil {
+		t.Fatalf("NewHostModel(RTX 4000 Ada) = %+v, want an error", m.Ceiling)
 	}
 }
 

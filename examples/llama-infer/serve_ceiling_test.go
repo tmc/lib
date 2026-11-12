@@ -22,7 +22,8 @@ func TestServingCeilingUnknownIsLabelled(t *testing.T) {
 		{"NVIDIA GB10", 12, 1, true},
 		{"NVIDIA L4", 8, 9, true},
 		{"NVIDIA H200", 9, 0, true},
-		{"NVIDIA L4", 9, 0, false}, // the name and the capability disagree
+		{"NVIDIA L4", 9, 0, false},   // the name and the capability disagree
+		{"NVIDIA L40S", 8, 9, false}, // no entry, and sm_89 is three products
 		{"NVIDIA B200", 10, 0, false},
 		{"NVIDIA GB300", 10, 3, false},
 		{"NVIDIA RTX PRO 6000 Blackwell", 12, 0, false},

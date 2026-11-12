@@ -11,8 +11,9 @@
 // from a microbenchmark on the part named in its comment, or Unverified,
 // carried from vendor documentation and never measured in this repository. A
 // ratio against an unverified ceiling is a hypothesis about the hardware, not a
-// reading of it. Only the GB10 (sm_121, sm_121a) memory bandwidths are
-// measured; every other figure in the architecture table is unverified.
+// reading of it. The architecture table holds only sm_121 and sm_121a, the
+// architectures of exactly one listed product, GB10, and repeats that
+// product's entry.
 //
 // An architecture does not name a memory system: an H100 SXM and an H200 are
 // both sm_90, and an RTX 4090 and an L4 are both sm_89. [LookupDeviceCeiling]

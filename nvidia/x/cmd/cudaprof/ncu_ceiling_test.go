@@ -39,14 +39,13 @@ func TestPopulateNCURooflineMetricsRefusesOtherDevice(t *testing.T) {
 			wantSource: "unknown ceiling: cudaroofline: unknown architecture",
 		},
 		{
+			// sm_90 is the H100s' and the H200's; it names no one ceiling.
 			name:       "hopper arch only",
 			dev:        captureDevice{Arch: "sm_90a"},
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
-			wantPct:    f(81.81),
-			wantSource: "arch table sm_90 3350.0 GB/s (unverified)",
+			wantSource: "unknown ceiling: cudaroofline: unknown architecture",
 		},
 		{
-			// The device entry wins over the sm_90 row, which is the H100's.
 			name:       "H200",
 			dev:        captureDevice{Name: "NVIDIA H200", Arch: "sm_90"},
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
@@ -54,11 +53,10 @@ func TestPopulateNCURooflineMetricsRefusesOtherDevice(t *testing.T) {
 			wantSource: "device table NVIDIA H200 2740.5 GB/s (measured)",
 		},
 		{
-			name:       "device without an entry falls to its arch",
+			name:       "device without an entry is unknown",
 			dev:        captureDevice{Name: "NVIDIA H100 80GB HBM3", Arch: "sm_90"},
 			row:        DeltaNCURow{DRAMReadBytes: i(2740480), NCUDurationUS: f(1)},
-			wantPct:    f(81.81),
-			wantSource: "arch table sm_90 3350.0 GB/s (unverified)",
+			wantSource: "unknown ceiling: cudaroofline: no measured ceiling for device",
 		},
 	}
 	for _, tt := range tests {
