@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -215,7 +217,8 @@ func TestNativeHotLoopShortPeriod(t *testing.T) {
 // callback subscription with the resource domain enabled is open, from
 // before the module loads until after the session closes. A peer lane's
 // test held such a subscription, to keep the module the driver loaded,
-// when its capture came back with every sample non-user.
+// when its capture came back with every sample non-user. Of the domain's
+// callbacks, the module-profiled one alone has that effect.
 //
 // The subscriber tests log what CUPTI attributes and fail only if samples
 // with no PC record come back without [cuptipcsampling.ErrNoUserPCs]. Run
@@ -251,12 +254,45 @@ func TestNativeHotLoopSubscriberAfterContext(t *testing.T) {
 	testHotLoopSubscriber(t, subscriber{resource: true, openAfterContext: true})
 }
 
+// TestNativeHotLoopWithModuleCallback is [TestNativeHotLoopWithSubscriber]
+// with the module-loaded callback enabled alone, not the whole resource
+// domain.
+func TestNativeHotLoopWithModuleCallback(t *testing.T) {
+	testHotLoopSubscriber(t, subscriber{callbacks: []uint32{uint32(cupti.CbidResourceModuleLoaded)}})
+}
+
+// hotLoopCallbacksEnv names the resource callback ids, separated by
+// commas, that [TestNativeHotLoopWithResourceCallbacks] enables.
+const hotLoopCallbacksEnv = "CUPTI_PC_HOTLOOP_CBIDS"
+
+// TestNativeHotLoopWithResourceCallbacks is
+// [TestNativeHotLoopWithSubscriber] with only the resource callbacks named
+// in CUPTI_PC_HOTLOOP_CBIDS enabled, to find which of them it takes.
+func TestNativeHotLoopWithResourceCallbacks(t *testing.T) {
+	var ids []uint32
+	for _, f := range strings.Split(os.Getenv(hotLoopCallbacksEnv), ",") {
+		if f == "" {
+			continue
+		}
+		id, err := strconv.ParseUint(f, 10, 32)
+		if err != nil {
+			t.Fatalf("%s: %v", hotLoopCallbacksEnv, err)
+		}
+		ids = append(ids, uint32(id))
+	}
+	if len(ids) == 0 {
+		t.Skipf("%s names no resource callback ids", hotLoopCallbacksEnv)
+	}
+	testHotLoopSubscriber(t, subscriber{callbacks: ids})
+}
+
 // A subscriber says how a test holds its CUPTI callback subscription.
 type subscriber struct {
-	resource         bool // enable the resource callback domain
-	openAfterContext bool // subscribe after the context is retained, not before
-	openAfterLoad    bool // subscribe after the module loads, not before
-	closeAfterLoad   bool // unsubscribe after the module loads, before sampling
+	resource         bool     // enable the resource callback domain
+	callbacks        []uint32 // enable these resource callbacks alone
+	openAfterContext bool     // subscribe after the context is retained, not before
+	openAfterLoad    bool     // subscribe after the module loads, not before
+	closeAfterLoad   bool     // unsubscribe after the module loads, before sampling
 }
 
 func testHotLoopSubscriber(t *testing.T, mode subscriber) {
@@ -280,11 +316,15 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 		if err != nil {
 			return fmt.Errorf("subscribe: %w", err)
 		}
-		if !mode.resource {
-			return nil
+		if mode.resource {
+			if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
+				return fmt.Errorf("enable resource domain: %w", err)
+			}
 		}
-		if err := sub.EnableDomain(cupti.CbDomainResource, true); err != nil {
-			return fmt.Errorf("enable resource domain: %w", err)
+		for _, id := range mode.callbacks {
+			if err := sub.EnableCallback(cupti.CbDomainResource, id, true); err != nil {
+				return fmt.Errorf("enable resource callback %d: %w", id, err)
+			}
 		}
 		return nil
 	}
@@ -329,7 +369,7 @@ func testHotLoopSubscriber(t *testing.T, mode subscriber) {
 	if len(report.Arms) != 1 {
 		t.Fatalf("the arm did not run: %v", err)
 	}
-	if mode.resource && !mode.openAfterLoad && modules.Load() == 0 {
+	if (mode.resource || slices.Contains(mode.callbacks, uint32(cupti.CbidResourceModuleLoaded))) && !mode.openAfterLoad && modules.Load() == 0 {
 		t.Error("the subscriber saw no module load")
 	}
 	a := report.Arms[0]

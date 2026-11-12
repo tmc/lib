@@ -80,8 +80,8 @@ type PhaseReport struct {
 // no PC record: nothing was attributed to a kernel of the sampled context.
 // The totals are not a profile of the workload. CUPTI counts such samples
 // as non-user: it could not tie the code that ran to a module it knows. The
-// package documentation gives one measured cause, a module loaded under a
-// callback subscription with the resource domain enabled.
+// package documentation gives one measured cause, a module loaded while a
+// callback subscription had the module-profiled resource callback enabled.
 //
 // [Session.Close] returns it, with the counts, for a session whose batches
 // hold samples and no PC record, so every reader of a session sees it.

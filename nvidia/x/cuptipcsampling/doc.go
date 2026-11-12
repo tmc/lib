@@ -46,14 +46,17 @@
 // the work runs in another context or process is quieter still: on the
 // GB10 it counts no samples at all.
 //
-// Load every module a context will sample before any CUPTI callback
-// subscription enables the resource domain. On the GB10 on 2026-11-12,
-// under CUPTI 13.4 and 13.5 alike, a kernel whose module was loaded while a
-// subscription had [cupti.CbDomainResource] enabled came back as 25728
-// samples, every one counted non-user, and no PC record. Unsubscribing
-// before sampling did not change that. The same kernel gave 25728 user
-// samples when the domain was enabled only after the module had loaded,
-// when the subscription enabled no domain, and with no subscription.
+// Do not load a module a context will sample while a CUPTI callback
+// subscription has [cupti.CbidResourceModuleProfiled] enabled, which
+// enabling the whole of [cupti.CbDomainResource] does. On the GB10 on
+// 2026-11-12, under CUPTI 13.4 and 13.5 alike, a kernel whose module was
+// loaded that way came back as 25728 samples, every one counted non-user,
+// and no PC record. Unsubscribing before sampling did not change that. The
+// same kernel gave 25728 user samples when the domain was enabled only
+// after the module had loaded, with every other resource callback enabled
+// one at a time and all together, and with no subscription. A subscriber
+// that wants the modules the driver loads can enable
+// [cupti.CbidResourceModuleLoaded] alone.
 //
 // Load every module a context will sample before PC sampling is first
 // configured on that context. This is observed behaviour on CUPTI 13.4 on a
