@@ -16,6 +16,8 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 func init() {
@@ -987,34 +989,9 @@ func LoadCheckpointDirectorySharded(dir string, epRank, epDegree int) (*Checkpoi
 		return nil, fmt.Errorf("validate checkpoint topology: %w", err)
 	}
 
-	shardFiles, err := discoverSafetensorsFiles(dir)
+	rawHeaders, err := checkpointRawHeaders(dir)
 	if err != nil {
 		return nil, err
-	}
-
-	var rawHeaders []RawTensorHeader
-	for _, sf := range shardFiles {
-		hdrMap, _, err := readSafetensorsHeader(sf)
-		if err != nil {
-			return nil, fmt.Errorf("read shard header %s: %w", filepath.Base(sf), err)
-		}
-		names := make([]string, 0, len(hdrMap))
-		for name := range hdrMap {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			entry := hdrMap[name]
-			shape := make([]int, len(entry.Shape))
-			for i, d := range entry.Shape {
-				shape[i] = int(d)
-			}
-			rawHeaders = append(rawHeaders, RawTensorHeader{
-				Name:  name,
-				Shape: shape,
-				DType: safetensorDTypeToMK(entry.DType, name),
-			})
-		}
 	}
 
 	layout, err := DetectCheckpointLayout(rawHeaders)
@@ -1870,14 +1847,12 @@ func WriteSyntheticCheckpointDir(dir string, topo *Topology, numShards int) erro
 		return err
 	}
 
-	var allTensors []pendingTensor
+	var allTensors []safetensors.Tensor
 	var scaleCache []uint8
 
 	for _, sp := range specs {
-		shape64 := make([]int64, len(sp.Shape))
 		elems := 1
-		for i, d := range sp.Shape {
-			shape64[i] = int64(d)
+		for _, d := range sp.Shape {
 			elems *= d
 		}
 
@@ -1889,12 +1864,7 @@ func WriteSyntheticCheckpointDir(dir string, topo *Topology, numShards int) erro
 					scales[i] = 127
 				}
 			}
-			allTensors = append(allTensors, pendingTensor{
-				name:  sp.Name,
-				dtype: "U8",
-				shape: shape64,
-				data:  scales,
-			})
+			allTensors = append(allTensors, safetensors.Tensor{Name: sp.Name, Dtype: safetensors.U8, Shape: sp.Shape, Data: scales})
 			scaleCache = nil
 			continue
 		}
@@ -1906,34 +1876,19 @@ func WriteSyntheticCheckpointDir(dir string, topo *Topology, numShards int) erro
 				return qErr
 			}
 			scaleCache = qScales
-			allTensors = append(allTensors, pendingTensor{
-				name:  sp.Name,
-				dtype: "F8_E4M3",
-				shape: shape64,
-				data:  qData,
-			})
+			allTensors = append(allTensors, safetensors.Tensor{Name: sp.Name, Dtype: safetensors.F8E4M3, Shape: sp.Shape, Data: qData})
 		} else if sp.DType == DTypeF32 {
 			raw := make([]byte, elems*4)
 			for i, v := range f32Vals {
 				binary.LittleEndian.PutUint32(raw[i*4:], math.Float32bits(v))
 			}
-			allTensors = append(allTensors, pendingTensor{
-				name:  sp.Name,
-				dtype: "F32",
-				shape: shape64,
-				data:  raw,
-			})
+			allTensors = append(allTensors, safetensors.Tensor{Name: sp.Name, Dtype: safetensors.F32, Shape: sp.Shape, Data: raw})
 		} else {
 			raw := make([]byte, elems*2)
 			for i, v := range f32Vals {
 				binary.LittleEndian.PutUint16(raw[i*2:], EncodeBF16(v))
 			}
-			allTensors = append(allTensors, pendingTensor{
-				name:  sp.Name,
-				dtype: "BF16",
-				shape: shape64,
-				data:  raw,
-			})
+			allTensors = append(allTensors, safetensors.Tensor{Name: sp.Name, Dtype: safetensors.BF16, Shape: sp.Shape, Data: raw})
 		}
 	}
 
@@ -1955,7 +1910,7 @@ func WriteSyntheticCheckpointDir(dir string, topo *Topology, numShards int) erro
 	var totalWritten int64
 	perShard := (len(allTensors) + numShards - 1) / numShards
 	actualShards := 0
-	var shardSlices [][]pendingTensor
+	var shardSlices [][]safetensors.Tensor
 	for start := 0; start < len(allTensors); start += perShard {
 		end := start + perShard
 		if end > len(allTensors) {
@@ -1968,13 +1923,13 @@ func WriteSyntheticCheckpointDir(dir string, topo *Topology, numShards int) erro
 	for sIdx, shTensors := range shardSlices {
 		shardName := fmt.Sprintf("model-%05d-of-%05d.safetensors", sIdx+1, actualShards)
 		shardPath := filepath.Join(dir, shardName)
-		written, writeErr := writeSafetensorsFile(shardPath, shTensors)
+		written, writeErr := writeShard(shardPath, shTensors)
 		if writeErr != nil {
 			return writeErr
 		}
 		totalWritten += written
-		for _, pt := range shTensors {
-			index.WeightMap[pt.name] = shardName
+		for _, t := range shTensors {
+			index.WeightMap[t.Name] = shardName
 		}
 	}
 	index.Metadata["total_size"] = totalWritten

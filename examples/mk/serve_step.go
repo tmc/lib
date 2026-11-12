@@ -332,33 +332,9 @@ func NewCheckpointServeStep(dir string, slots, maxSeqLen int) (_ *CheckpointServ
 		return nil, fmt.Errorf("checkpoint serve step: %w", err)
 	}
 
-	shardFiles, err := discoverSafetensorsFiles(dir)
+	rawHeaders, err := checkpointRawHeaders(dir)
 	if err != nil {
-		return nil, fmt.Errorf("checkpoint serve step discover shards: %w", err)
-	}
-	var rawHeaders []RawTensorHeader
-	for _, sf := range shardFiles {
-		hdrMap, _, err := readSafetensorsHeader(sf)
-		if err != nil {
-			return nil, fmt.Errorf("read shard header %s: %w", filepath.Base(sf), err)
-		}
-		names := make([]string, 0, len(hdrMap))
-		for name := range hdrMap {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			entry := hdrMap[name]
-			shape := make([]int, len(entry.Shape))
-			for i, d := range entry.Shape {
-				shape[i] = int(d)
-			}
-			rawHeaders = append(rawHeaders, RawTensorHeader{
-				Name:  name,
-				Shape: shape,
-				DType: safetensorDTypeToMK(entry.DType, name),
-			})
-		}
+		return nil, fmt.Errorf("checkpoint serve step headers: %w", err)
 	}
 
 	layout, err := DetectCheckpointLayout(rawHeaders)

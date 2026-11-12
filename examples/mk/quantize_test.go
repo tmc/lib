@@ -6,8 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 func TestFP8E4M3AndE8M0RoundTrip(t *testing.T) {
@@ -145,7 +148,7 @@ func TestStreamConvertAndParallelRankLoad(t *testing.T) {
 	}
 
 	// Build a synthetic F32 checkpoint with 1 shared norm + 8 routed experts (64x128 each).
-	var shardTensors []pendingTensor
+	var shardTensors []safetensors.Tensor
 
 	normFloats := make([]float32, 128)
 	normBytes := make([]byte, len(normFloats)*4)
@@ -153,11 +156,11 @@ func TestStreamConvertAndParallelRankLoad(t *testing.T) {
 		normFloats[i] = 1.0
 		binary.LittleEndian.PutUint32(normBytes[i*4:], math.Float32bits(normFloats[i]))
 	}
-	shardTensors = append(shardTensors, pendingTensor{
-		name:  "model.layers.0.input_layernorm.weight",
-		dtype: "F32",
-		shape: []int64{128},
-		data:  normBytes,
+	shardTensors = append(shardTensors, safetensors.Tensor{
+		Name:  "model.layers.0.input_layernorm.weight",
+		Dtype: safetensors.F32,
+		Shape: []int{128},
+		Data:  normBytes,
 	})
 
 	for exp := 0; exp < 8; exp++ {
@@ -167,17 +170,17 @@ func TestStreamConvertAndParallelRankLoad(t *testing.T) {
 			v := float32(math.Sin(float64(i+exp*17)*0.09)) * 2.0
 			binary.LittleEndian.PutUint32(b[i*4:], math.Float32bits(v))
 		}
-		shardTensors = append(shardTensors, pendingTensor{
-			name:  "model.layers.0.mlp.experts." + string(rune('0'+exp)) + ".up_proj.weight",
-			dtype: "F32",
-			shape: []int64{64, 128},
-			data:  b,
+		shardTensors = append(shardTensors, safetensors.Tensor{
+			Name:  "model.layers.0.mlp.experts." + string(rune('0'+exp)) + ".up_proj.weight",
+			Dtype: safetensors.F32,
+			Shape: []int{64, 128},
+			Data:  b,
 		})
 	}
 
 	inShardPath := filepath.Join(inDir, "model-00001-of-00001.safetensors")
-	if _, err := writeSafetensorsFile(inShardPath, shardTensors); err != nil {
-		t.Fatalf("writeSafetensorsFile: %v", err)
+	if err := safetensors.WriteFile(inShardPath, shardTensors, nil); err != nil {
+		t.Fatalf("WriteFile: %v", err)
 	}
 
 	ring, err := NewStagingRing(4, 64*1024)
@@ -215,6 +218,14 @@ func TestStreamConvertAndParallelRankLoad(t *testing.T) {
 	if rStats.SkippedTensorCount != 12 {
 		t.Fatalf("expected 12 skipped expert tensors for epRank=1/4, got %d", rStats.SkippedTensorCount)
 	}
+	var loadedBytes int64
+	for _, lt := range loaded {
+		loadedBytes += int64(len(lt.Bytes))
+	}
+	if rStats.LoadedBytes != loadedBytes || rStats.LoadedBytes+rStats.SkippedBytes != rStats.TotalHeaderBytes {
+		t.Fatalf("byte accounting: loaded %d (payloads %d) + skipped %d != total %d",
+			rStats.LoadedBytes, loadedBytes, rStats.SkippedBytes, rStats.TotalHeaderBytes)
+	}
 
 	// Verify fail-stop preflight detection on a truncated shard.
 	badDir := filepath.Join(tmpDir, "bad_mxfp8")
@@ -243,5 +254,43 @@ func TestQuantizeCLI(t *testing.T) {
 	out := stdout.String()
 	if !strings.Contains(out, "MXFP8 Synthetic Demo") || !strings.Contains(out, "Linear SNR") {
 		t.Fatalf("unexpected CLI output:\n%s", out)
+	}
+}
+
+func TestCheckpointRawHeaders(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, tensors ...safetensors.Tensor) {
+		t.Helper()
+		if err := safetensors.WriteFile(filepath.Join(dir, name), tensors, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("model-00002-of-00002.safetensors",
+		safetensors.Tensor{Name: "lm_head.weight", Dtype: safetensors.BF16, Shape: []int{4, 2}, Data: make([]byte, 16)})
+	write("model-00001-of-00002.safetensors",
+		safetensors.Tensor{Name: "z.weight_scale", Dtype: safetensors.U8, Shape: []int{3}, Data: make([]byte, 3)},
+		safetensors.Tensor{Name: "a.weight", Dtype: safetensors.F8E4M3, Shape: []int{3, 32}, Data: make([]byte, 96)})
+	got, err := checkpointRawHeaders(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []RawTensorHeader{
+		{Name: "a.weight", Shape: []int{3, 32}, DType: DTypeMXFP8},
+		{Name: "z.weight_scale", Shape: []int{3}, DType: DTypeMXFP8},
+		{Name: "lm_head.weight", Shape: []int{4, 2}, DType: DTypeBF16},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("checkpointRawHeaders = %+v, want %+v", got, want)
+	}
+
+	// A shard whose tensors overlap is rejected, not read.
+	bad := `{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"b":{"dtype":"F32","shape":[1],"data_offsets":[4,8]}}`
+	raw := binary.LittleEndian.AppendUint64(nil, uint64(len(bad)))
+	raw = append(append(raw, bad...), make([]byte, 8)...)
+	if err := os.WriteFile(filepath.Join(dir, "model-00003-of-00003.safetensors"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkpointRawHeaders(dir); err == nil {
+		t.Fatal("checkpointRawHeaders accepted overlapping tensors")
 	}
 }

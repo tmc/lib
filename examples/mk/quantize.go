@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,10 +10,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 func init() {
@@ -316,13 +318,6 @@ func (r *StagingRing) SlotBytes() int {
 	return r.slotBytes
 }
 
-// safetensorEntry represents a single tensor metadata entry in a .safetensors JSON header.
-type safetensorEntry struct {
-	DType       string   `json:"dtype"`
-	Shape       []int64  `json:"shape"`
-	DataOffsets [2]int64 `json:"data_offsets"`
-}
-
 // SafetensorsIndex represents model.safetensors.index.json.
 type SafetensorsIndex struct {
 	Metadata  map[string]any    `json:"metadata"`
@@ -347,14 +342,6 @@ type StreamConvertOptions struct {
 	TargetFormat string // "mxfp8" or "bf16"
 	MaxShardMB   int
 	Ring         *StagingRing
-}
-
-// pendingTensor represents an in-memory tensor slice waiting to be flushed to a safetensors shard.
-type pendingTensor struct {
-	name  string
-	dtype string
-	shape []int64
-	data  []byte
 }
 
 // StreamConvertCheckpoint streams a safetensors directory and writes quantized shards + index.
@@ -385,7 +372,7 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 	}
 
 	type shardSpec struct {
-		tensors []pendingTensor
+		tensors []safetensors.Tensor
 		bytes   int64
 	}
 
@@ -399,101 +386,16 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 			curShard = shardSpec{}
 		}
 	}
-	appendOutTensor := func(pt pendingTensor) {
-		if len(curShard.tensors) > 0 && curShard.bytes+int64(len(pt.data)) > maxShardBytes {
+	appendOutTensor := func(t safetensors.Tensor) {
+		if len(curShard.tensors) > 0 && curShard.bytes+int64(len(t.Data)) > maxShardBytes {
 			flushShard()
 		}
-		curShard.tensors = append(curShard.tensors, pt)
-		curShard.bytes += int64(len(pt.data))
+		curShard.tensors = append(curShard.tensors, t)
+		curShard.bytes += int64(len(t.Data))
 	}
 
 	for _, inPath := range inFiles {
-		hdr, dataStart, err := readSafetensorsHeader(inPath)
-		if err != nil {
-			return stats, err
-		}
-		names := make([]string, 0, len(hdr))
-		for k := range hdr {
-			names = append(names, k)
-		}
-		sort.Strings(names)
-
-		f, err := os.Open(inPath)
-		if err != nil {
-			return stats, err
-		}
-
-		for _, name := range names {
-			entry := hdr[name]
-			byteLen := entry.DataOffsets[1] - entry.DataOffsets[0]
-			if byteLen < 0 {
-				if closeErr := f.Close(); closeErr != nil {
-					return stats, closeErr
-				}
-				return stats, fmt.Errorf("stream convert: negative byte range for %s", name)
-			}
-			stats.InputBytes += byteLen
-			stats.TensorsTotal++
-
-			rawBytes, err := readRangeViaRing(f, dataStart+entry.DataOffsets[0], byteLen, ring)
-			if err != nil {
-				if closeErr := f.Close(); closeErr != nil {
-					return stats, closeErr
-				}
-				return stats, fmt.Errorf("stream convert read %s: %w", name, err)
-			}
-
-			elems := numElements(entry.Shape)
-			is2DWeight := len(entry.Shape) >= 2 && elems >= 32 && (entry.Shape[len(entry.Shape)-1]%32 == 0)
-
-			f32Vals, err := decodeTensorToF32(rawBytes, entry.DType, int(elems))
-			if err != nil {
-				if closeErr := f.Close(); closeErr != nil {
-					return stats, closeErr
-				}
-				return stats, fmt.Errorf("stream convert decode %s: %w", name, err)
-			}
-
-			if format == "mxfp8" && is2DWeight {
-				qData, qScales, err := QuantizeBlock32MXFP8(f32Vals)
-				if err != nil {
-					if closeErr := f.Close(); closeErr != nil {
-						return stats, closeErr
-					}
-					return stats, err
-				}
-				scaleShape := make([]int64, len(entry.Shape))
-				copy(scaleShape, entry.Shape)
-				scaleShape[len(scaleShape)-1] /= 32
-
-				appendOutTensor(pendingTensor{
-					name:  name,
-					dtype: "F8_E4M3",
-					shape: entry.Shape,
-					data:  qData,
-				})
-				appendOutTensor(pendingTensor{
-					name:  name + "_scale",
-					dtype: "U8",
-					shape: scaleShape,
-					data:  qScales,
-				})
-				stats.TensorsMXFP8++
-			} else {
-				bf16Bytes := make([]byte, len(f32Vals)*2)
-				for i, v := range f32Vals {
-					binary.LittleEndian.PutUint16(bf16Bytes[i*2:], EncodeBF16(v))
-				}
-				appendOutTensor(pendingTensor{
-					name:  name,
-					dtype: "BF16",
-					shape: entry.Shape,
-					data:  bf16Bytes,
-				})
-				stats.TensorsBF16++
-			}
-		}
-		if err := f.Close(); err != nil {
+		if err := convertShard(inPath, format, ring, &stats, appendOutTensor); err != nil {
 			return stats, err
 		}
 	}
@@ -511,13 +413,13 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 	for idx, sh := range shards {
 		shardName := fmt.Sprintf("model-%05d-of-%05d.safetensors", idx+1, len(shards))
 		shardPath := filepath.Join(opts.OutputDir, shardName)
-		written, err := writeSafetensorsFile(shardPath, sh.tensors)
+		written, err := writeShard(shardPath, sh.tensors)
 		if err != nil {
 			return stats, err
 		}
 		stats.OutputBytes += written
-		for _, pt := range sh.tensors {
-			index.WeightMap[pt.name] = shardName
+		for _, t := range sh.tensors {
+			index.WeightMap[t.Name] = shardName
 		}
 	}
 	index.Metadata["total_size"] = stats.OutputBytes
@@ -531,6 +433,60 @@ func StreamConvertCheckpoint(opts StreamConvertOptions) (ConvertStats, error) {
 		return stats, err
 	}
 	return stats, nil
+}
+
+// convertShard converts every tensor of the safetensors file inPath, in name
+// order, passing each output tensor to emit.
+func convertShard(inPath, format string, ring *StagingRing, stats *ConvertStats, emit func(safetensors.Tensor)) error {
+	f, err := safetensors.Open(inPath)
+	if err != nil {
+		return fmt.Errorf("stream convert: %w", err)
+	}
+	defer f.Close()
+	infos := slices.Clone(f.Tensors)
+	slices.SortFunc(infos, func(a, b safetensors.TensorInfo) int { return strings.Compare(a.Name, b.Name) })
+	for _, info := range infos {
+		name := info.Name
+		stats.InputBytes += info.Size
+		stats.TensorsTotal++
+
+		r, err := f.TensorReader(name)
+		if err != nil {
+			return fmt.Errorf("stream convert: %w", err)
+		}
+		rawBytes, err := readRangeViaRing(r, 0, info.Size, ring)
+		if err != nil {
+			return fmt.Errorf("stream convert read %s: %w", name, err)
+		}
+
+		elems := numElements(info.Shape)
+		is2DWeight := len(info.Shape) >= 2 && elems >= 32 && (info.Shape[len(info.Shape)-1]%32 == 0)
+
+		f32Vals, err := decodeTensorToF32(rawBytes, string(info.Dtype), elems)
+		if err != nil {
+			return fmt.Errorf("stream convert decode %s: %w", name, err)
+		}
+
+		if format == "mxfp8" && is2DWeight {
+			qData, qScales, err := QuantizeBlock32MXFP8(f32Vals)
+			if err != nil {
+				return err
+			}
+			scaleShape := slices.Clone(info.Shape)
+			scaleShape[len(scaleShape)-1] /= 32
+			emit(safetensors.Tensor{Name: name, Dtype: safetensors.F8E4M3, Shape: info.Shape, Data: qData})
+			emit(safetensors.Tensor{Name: name + "_scale", Dtype: safetensors.U8, Shape: scaleShape, Data: qScales})
+			stats.TensorsMXFP8++
+			continue
+		}
+		bf16Bytes := make([]byte, len(f32Vals)*2)
+		for i, v := range f32Vals {
+			binary.LittleEndian.PutUint16(bf16Bytes[i*2:], EncodeBF16(v))
+		}
+		emit(safetensors.Tensor{Name: name, Dtype: safetensors.BF16, Shape: info.Shape, Data: bf16Bytes})
+		stats.TensorsBF16++
+	}
+	return nil
 }
 
 // RankStreamStats reports metrics from StreamRankShardsParallel.
@@ -598,54 +554,42 @@ func StreamRankShardsParallel(checkpointDir string, epRank, epDegree, numWorkers
 	}
 
 	type tensorJob struct {
-		filePath  string
-		dataStart int64
-		name      string
-		entry     safetensorEntry
+		file *safetensors.File
+		info safetensors.TensorInfo
 	}
 
 	var jobs []tensorJob
-
-	// Phase 1: Preflight all shard headers and validate file sizes before allocating tensor payloads.
-	for _, fp := range files {
-		info, err := os.Stat(fp)
-		if err != nil {
-			return nil, stats, fmt.Errorf("preflight stat %s: %w", fp, err)
+	var opened []*safetensors.File
+	defer func() {
+		for _, f := range opened {
+			f.Close()
 		}
-		hdr, dataStart, err := readSafetensorsHeader(fp)
+	}()
+
+	// Phase 1: Preflight all shard headers, which safetensors.Open checks
+	// against the file size, before allocating tensor payloads.
+	for _, fp := range files {
+		f, err := safetensors.Open(fp)
 		if err != nil {
 			return nil, stats, fmt.Errorf("preflight header %s: %w", fp, err)
 		}
-		names := make([]string, 0, len(hdr))
-		for k := range hdr {
-			names = append(names, k)
-		}
-		sort.Strings(names)
+		opened = append(opened, f)
+		infos := slices.Clone(f.Tensors)
+		slices.SortFunc(infos, func(a, b safetensors.TensorInfo) int { return strings.Compare(a.Name, b.Name) })
 
-		for _, name := range names {
-			entry := hdr[name]
-			byteLen := entry.DataOffsets[1] - entry.DataOffsets[0]
-			if byteLen < 0 || dataStart+entry.DataOffsets[1] > info.Size() {
-				return nil, stats, fmt.Errorf("preflight truncated shard %s: tensor %s end %d exceeds file size %d",
-					filepath.Base(fp), name, dataStart+entry.DataOffsets[1], info.Size())
-			}
-			stats.TotalHeaderBytes += byteLen
+		for _, info := range infos {
+			stats.TotalHeaderBytes += info.Size
 
-			if expID, isExpert := parseExpertIndex(name); isExpert {
+			if expID, isExpert := parseExpertIndex(info.Name); isExpert {
 				if expID%epDegree != epRank {
-					stats.SkippedBytes += byteLen
+					stats.SkippedBytes += info.Size
 					stats.SkippedTensorCount++
 					continue
 				}
 			}
-			stats.LoadedBytes += byteLen
+			stats.LoadedBytes += info.Size
 			stats.LoadedTensorCount++
-			jobs = append(jobs, tensorJob{
-				filePath:  fp,
-				dataStart: dataStart,
-				name:      name,
-				entry:     entry,
-			})
+			jobs = append(jobs, tensorJob{file: f, info: info})
 		}
 	}
 
@@ -666,26 +610,24 @@ func StreamRankShardsParallel(checkpointDir string, epRank, epDegree, numWorkers
 			defer wg.Done()
 			for idx := range jobCh {
 				j := jobs[idx]
-				f, err := os.Open(j.filePath)
+				r, err := j.file.TensorReader(j.info.Name)
 				if err != nil {
 					errOnce.Do(func() { firstErr = err })
 					return
 				}
-				byteLen := j.entry.DataOffsets[1] - j.entry.DataOffsets[0]
-				payload, err := readRangeViaRing(f, j.dataStart+j.entry.DataOffsets[0], byteLen, ring)
-				closeErr := f.Close()
+				payload, err := readRangeViaRing(r, 0, r.Size(), ring)
 				if err != nil {
 					errOnce.Do(func() { firstErr = err })
 					return
 				}
-				if closeErr != nil {
-					errOnce.Do(func() { firstErr = closeErr })
-					return
+				shape := make([]int64, len(j.info.Shape))
+				for i, d := range j.info.Shape {
+					shape[i] = int64(d)
 				}
 				results[idx] = LoadedTensor{
-					Name:  j.name,
-					DType: j.entry.DType,
-					Shape: j.entry.Shape,
+					Name:  j.info.Name,
+					DType: string(j.info.Dtype),
+					Shape: shape,
 					Bytes: payload,
 				}
 			}
@@ -716,42 +658,31 @@ func discoverSafetensorsFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-func readSafetensorsHeader(path string) (map[string]safetensorEntry, int64, error) {
-	f, err := os.Open(path)
+// checkpointRawHeaders lists the tensors of every .safetensors file in dir,
+// in file then name order.
+func checkpointRawHeaders(dir string) ([]RawTensorHeader, error) {
+	files, err := discoverSafetensorsFiles(dir)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	defer f.Close()
-
-	var hdrLen uint64
-	if err := binary.Read(f, binary.LittleEndian, &hdrLen); err != nil {
-		return nil, 0, fmt.Errorf("read header length: %w", err)
-	}
-	if hdrLen > 100*1024*1024 {
-		return nil, 0, fmt.Errorf("safetensors header too large: %d bytes", hdrLen)
-	}
-	hdrBytes := make([]byte, hdrLen)
-	if _, err := io.ReadFull(f, hdrBytes); err != nil {
-		return nil, 0, fmt.Errorf("read header json: %w", err)
-	}
-
-	var rawMap map[string]json.RawMessage
-	if err := json.Unmarshal(hdrBytes, &rawMap); err != nil {
-		return nil, 0, fmt.Errorf("unmarshal header json: %w", err)
-	}
-
-	out := make(map[string]safetensorEntry, len(rawMap))
-	for k, v := range rawMap {
-		if k == "__metadata__" {
-			continue
+	var headers []RawTensorHeader
+	for _, path := range files {
+		f, err := safetensors.Open(path)
+		if err != nil {
+			return nil, fmt.Errorf("read shard header %s: %w", filepath.Base(path), err)
 		}
-		var entry safetensorEntry
-		if err := json.Unmarshal(v, &entry); err != nil {
-			return nil, 0, fmt.Errorf("unmarshal tensor entry %s: %w", k, err)
+		f.Close()
+		infos := slices.Clone(f.Tensors)
+		slices.SortFunc(infos, func(a, b safetensors.TensorInfo) int { return strings.Compare(a.Name, b.Name) })
+		for _, info := range infos {
+			headers = append(headers, RawTensorHeader{
+				Name:  info.Name,
+				Shape: info.Shape,
+				DType: safetensorDTypeToMK(string(info.Dtype), info.Name),
+			})
 		}
-		out[k] = entry
 	}
-	return out, int64(8 + hdrLen), nil
+	return headers, nil
 }
 
 func readRangeViaRing(r io.ReaderAt, offset, length int64, ring *StagingRing) ([]byte, error) {
@@ -780,11 +711,8 @@ func readRangeViaRing(r io.ReaderAt, offset, length int64, ring *StagingRing) ([
 	return out, nil
 }
 
-func numElements(shape []int64) int64 {
-	if len(shape) == 0 {
-		return 0
-	}
-	total := int64(1)
+func numElements(shape []int) int {
+	total := 1
 	for _, d := range shape {
 		total *= d
 	}
@@ -814,62 +742,16 @@ func decodeTensorToF32(raw []byte, dtype string, elems int) ([]float32, error) {
 	return out, nil
 }
 
-func writeSafetensorsFile(path string, tensors []pendingTensor) (int64, error) {
-	hdr := make(map[string]any, len(tensors)+1)
-	hdr["__metadata__"] = map[string]string{"format": "pt"}
-
-	var offset int64
-	for _, t := range tensors {
-		end := offset + int64(len(t.data))
-		hdr[t.name] = safetensorEntry{
-			DType:       t.dtype,
-			Shape:       t.shape,
-			DataOffsets: [2]int64{offset, end},
-		}
-		offset = end
+// writeShard writes tensors to the safetensors file path and returns its size.
+func writeShard(path string, tensors []safetensors.Tensor) (int64, error) {
+	if err := safetensors.WriteFile(path, tensors, map[string]string{"format": "pt"}); err != nil {
+		return 0, err
 	}
-
-	hdrBytes, err := json.Marshal(hdr)
+	info, err := os.Stat(path)
 	if err != nil {
 		return 0, err
 	}
-	// Pad JSON header to 8-byte alignment with spaces per safetensors convention.
-	if rem := len(hdrBytes) % 8; rem != 0 {
-		pad := bytes.Repeat([]byte{' '}, 8-rem)
-		hdrBytes = append(hdrBytes, pad...)
-	}
-
-	f, err := os.Create(path)
-	if err != nil {
-		return 0, err
-	}
-	if err := binary.Write(f, binary.LittleEndian, uint64(len(hdrBytes))); err != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			return 0, closeErr
-		}
-		return 0, err
-	}
-	if _, err := f.Write(hdrBytes); err != nil {
-		if closeErr := f.Close(); closeErr != nil {
-			return 0, closeErr
-		}
-		return 0, err
-	}
-	totalWritten := int64(8 + len(hdrBytes))
-	for _, t := range tensors {
-		n, err := f.Write(t.data)
-		if err != nil {
-			if closeErr := f.Close(); closeErr != nil {
-				return 0, closeErr
-			}
-			return 0, err
-		}
-		totalWritten += int64(n)
-	}
-	if err := f.Close(); err != nil {
-		return 0, err
-	}
-	return totalWritten, nil
+	return info.Size(), nil
 }
 
 // ComputeCosineAndSNR computes cosine similarity and signal-to-noise ratio (dB) between ref and approx.
