@@ -24,13 +24,14 @@ var ErrNoToolchain = errors.New("cudacompilecheck: no nvcc")
 
 // A Result is the output of compiling a TU.
 type Result struct {
-	Toolkit string        `json:"toolkit"` // nvcc's release line
-	Arch    string        `json:"arch"`
-	Flags   []string      `json:"flags,omitempty"`
-	Source  string        `json:"source_sha256"` // of the compiled text, probes included
-	PTXAS   []byte        `json:"-"`             // nvcc and ptxas -v output
-	SASS    []byte        `json:"-"`             // nvdisasm -c output
-	Elapsed time.Duration `json:"elapsed_ns"`    // nvcc wall-clock time
+	Toolkit string         `json:"toolkit"` // nvcc's release line
+	Arch    string         `json:"arch"`
+	Flags   []string       `json:"flags,omitempty"`
+	Source  string         `json:"source_sha256"`        // of the compiled text, probes included
+	PTXAS   []byte         `json:"-"`                    // nvcc and ptxas -v output
+	SASS    []byte         `json:"-"`                    // nvdisasm -c output
+	Text    map[string]int `json:"text_bytes,omitempty"` // machine code bytes per function (TextBytes)
+	Elapsed time.Duration  `json:"elapsed_ns"`           // nvcc wall-clock time
 
 	// Cached reports whether the result was read from the cache.
 	Cached bool `json:"-"`
@@ -152,7 +153,12 @@ func (r *Result) compile(ctx context.Context, nvcc string, src []byte) error {
 	if r.SASS, err = exec.CommandContext(ctx, nvdisasm, "-c", cubin).Output(); err != nil {
 		return fmt.Errorf("cudacompilecheck: nvdisasm %s: %w", r.Arch, err)
 	}
-	return nil
+	data, err := os.ReadFile(cubin)
+	if err != nil {
+		return fmt.Errorf("cudacompilecheck: %w", err)
+	}
+	r.Text, err = TextBytes(data)
+	return err
 }
 
 // release returns nvcc --version's "release" line.
