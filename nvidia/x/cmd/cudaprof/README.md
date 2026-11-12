@@ -330,6 +330,17 @@ another. After it:
   ns over the launches per kernel: `LayerNormBackward +
   LayerNormParamPartial -> LayerNormBackwardParam` at 424812 -> 374825.
   With `-ops`, an op's other one-sided kernels form one more row.
+- `registers`: for the ops both captures ran, registers per thread,
+  threads per block, their product and the resident blocks per SM, base
+  and target. Only ops that differ are listed: `EXCEEDS_SM` when one
+  block holds more registers than an SM has, which the driver refuses to
+  launch; `BLOCKS_DROPPED` and `BLOCKS_ROSE` when the resident blocks
+  moved; `CHANGED` when only the registers or the block size did. The
+  line above the table counts the ops left out as unchanged or as not
+  recording their registers. `blk/SM` and `EXCEEDS_SM` need a device
+  table a real device has confirmed, as in `cudaprof kernels`; `-arch`
+  names the device when the captures do not record it, and for any other
+  architecture both are unknown (JSON `registers`).
 - with `-stages`, the per-stage table, whose `entries` columns say how
   often each stage began; counts that differ mean the boundaries did not
   align.

@@ -211,6 +211,11 @@
 		"base: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared",
 		"target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared"
 	],
+	"registers": {
+		"ops": [],
+		"unchanged": 0,
+		"unrecorded": 2
+	},
 	"replacements": [
 		{
 			"op": "layernorm",

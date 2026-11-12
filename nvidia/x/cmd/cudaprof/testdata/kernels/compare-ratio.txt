@@ -80,3 +80,5 @@ Overlap and launch order affect exclusive charges; these are not launch duration
   10000  10000  10000    9000   9000   9000  k1
   20000  20000  20000       -      -      -  k3
       -      -      -    4000   4000   4000  k4
+
+registers, base -> target: 0 ops changed, 0 unchanged, 1 with registers not recorded. the captures do not record one device architecture (name it with -arch), so blk/SM is unknown and no op is checked against an SM.

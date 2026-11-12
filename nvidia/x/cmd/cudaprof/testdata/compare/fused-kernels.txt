@@ -79,6 +79,8 @@ Overlap and launch order affect exclusive charges; these are not launch duration
     12   12   12       -    -    -  LayerNormParamPartial
     30   30   30      30   30   30  gemm
 
+registers, base -> target: 0 ops changed, 0 unchanged, 1 with registers not recorded. the captures do not record one device architecture (name it with -arch), so blk/SM is unknown and no op is checked against an SM.
+
 kernels replaced: base-only kernels paired with target-only kernels of equal launch count
 (same op with -ops, else a shared name prefix). per launch: a side's summed ns over the launches per kernel;
 rows with launches - are an op's leftover one-sided kernels of unequal counts.

@@ -1,0 +1,10 @@
+registers, base -> target: 4 ops changed, 1 unchanged, 1 with registers not recorded. sm_121 (from -arch) has 65536 registers per SM.
+regs: registers per thread; threads: per block; regs/block: their product; blk/SM: resident blocks per SM, every limit applied.
+EXCEEDS_SM: one block holds more registers than an SM has, so the launch is refused. BLOCKS_DROPPED: fewer blocks fit one SM.
+  regs          threads          regs/block          blk/SM                        
+  base  target     base  target        base  target    base  target          status  op
+    60      70     1024    1024       61440   71680       1       0      EXCEEDS_SM  k4
+    32      64      256     256        8192   16384       6       4  BLOCKS_DROPPED  k1
+    64      32      512     512       32768   16384       2       3     BLOCKS_ROSE  k2
+    24      26       32      32         768     832      24      24         CHANGED  k3
+

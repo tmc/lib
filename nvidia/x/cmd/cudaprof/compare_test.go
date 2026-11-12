@@ -170,6 +170,7 @@ func TestCompareSidePartition(t *testing.T) {
 				t.Errorf("unrecorded configs = %d, want every kernel, %d", got.UnrecordedConfigs, got.KernelCount)
 			}
 			got.ops, got.launches, got.kernels, got.Clocks, got.UnrecordedConfigs = nil, nil, nil, nil, 0
+			got.resources, got.arch, got.archBasis = nil, "", ""
 			got.WindowNote, got.StartTimestamp, got.StopTimestamp = "", 0, 0
 			if tt.want.Window == "phase" {
 				tt.want.PhaseIndex = 0

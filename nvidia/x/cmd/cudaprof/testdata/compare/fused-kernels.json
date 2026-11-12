@@ -316,6 +316,11 @@
 		"target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared",
 		"no -ops file: every kernel is its own op, so kernels that differ in name between the captures do not join"
 	],
+	"registers": {
+		"ops": [],
+		"unchanged": 0,
+		"unrecorded": 1
+	},
 	"replacements": [
 		{
 			"op": "",

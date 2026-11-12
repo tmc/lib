@@ -152,6 +152,10 @@ type compareOptions struct {
 	// windowRequest.
 	window *windowRequest
 
+	// arch names the device resident blocks are computed for when a
+	// capture does not record it.
+	arch string
+
 	// perStep, when set, is the -per-step value each side's step count is
 	// resolved from; see countSteps.
 	perStep string
@@ -211,7 +215,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
+const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -242,6 +246,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	iters.register(fs)
 	var wf windowFlags
 	wf.register(fs)
+	fs.StringVar(&opts.arch, "arch", "", "compute resident blocks per SM for `ARCH` (sm_121, gb10, ...) when a capture does not record its device")
 	fs.StringVar(&opts.perStep, "per-step", "", "also divide each op by its capture's step count: `N`, replays, replays:ID (graph replays), nvtx:NAME (NVTX ranges) or kernel:RE (launches of a marker kernel)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -546,6 +551,9 @@ type Comparison struct {
 	By     string         `json:"by,omitempty"`
 	Groups []CompareGroup `json:"groups,omitempty"`
 
+	// Registers compares what the ops both captures ran occupy on an SM.
+	Registers *RegisterComparison `json:"registers,omitempty"`
+
 	// Replacements pairs kernels that ran on one side only; see
 	// pairReplacements.
 	Replacements []KernelReplacement `json:"replacements,omitempty"`
@@ -639,13 +647,17 @@ type CompareSide struct {
 	// Groups says how -by placed the kernels, when it was given.
 	Groups *GroupAttribution `json:"group_attribution,omitempty"`
 
-	ops          map[string]*opTotals
-	launches     map[string]*opLaunches
-	kernels      map[string]map[string]*opTotals // op, then kernel match key
-	stages       map[string]*stageTotals
-	stageEntries []*stageTotals
-	groups       map[string]*stageTotals
-	combines     []*combineTotals // by index of compareOptions.combines
+	ops      map[string]*opTotals
+	launches map[string]*opLaunches
+	// resources is what each op occupies, and arch the architecture its
+	// resident blocks were computed for; see measureResources.
+	resources       map[string]KernelResources
+	arch, archBasis string
+	kernels         map[string]map[string]*opTotals // op, then kernel match key
+	stages          map[string]*stageTotals
+	stageEntries    []*stageTotals
+	groups          map[string]*stageTotals
+	combines        []*combineTotals // by index of compareOptions.combines
 }
 
 // compareClocks is the GPU state read at a window's capture-range edges.
@@ -961,6 +973,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		c.Notes = append(c.Notes, fmt.Sprintf("base holds %d steps and target %d: the totals compare different amounts of work, the per-step figures do not", b.Steps.Steps, t.Steps.Steps))
 	}
 	c.Replacements = pairReplacements(b.kernels, t.kernels, rules != nil)
+	c.Registers = joinRegisters(b, t)
 	for _, s := range []struct {
 		name string
 		side *CompareSide
@@ -1042,6 +1055,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 	if b.UnresolvedNanos > 0 || t.UnresolvedNanos > 0 {
 		c.OpStatus = "UNREAD"
 		c.Ops = nil
+		c.Registers = nil
 		c.Replacements = nil
 		c.Groups = nil
 		c.Combines = nil
@@ -1428,12 +1442,15 @@ func measureCompareSide(cap *cudacapture.Capture, rules opRules, stages stageBou
 	if err := side.measure(records, rules, stages, opts); err != nil {
 		return nil, err
 	}
+	sel := side.selection()
+	inside, _, _, err := sel.Activities(records.Activities)
+	if err != nil {
+		return nil, err
+	}
+	if err := side.measureResources(cap, inside, rules, opts); err != nil {
+		return nil, err
+	}
 	if opts.perStep != "" {
-		sel := side.selection()
-		inside, _, _, err := sel.Activities(records.Activities)
-		if err != nil {
-			return nil, err
-		}
 		if side.Steps, err = countSteps(opts.perStep, sel, inside, records); err != nil {
 			return nil, err
 		}
@@ -1906,6 +1923,9 @@ func (c *Comparison) writeBody(w io.Writer) error {
 		return err
 	}
 	if err := c.writeLaunches(w); err != nil {
+		return err
+	}
+	if err := c.Registers.write(w); err != nil {
 		return err
 	}
 	if err := c.writeReplacements(w); err != nil {

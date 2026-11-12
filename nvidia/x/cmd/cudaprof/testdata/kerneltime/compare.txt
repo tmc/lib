@@ -76,3 +76,5 @@ Overlap and launch order affect exclusive charges; these are not launch duration
    100  100  600      80   80  180  saxpy
     50   50   50       -    -    -  reduce_sum
      -    -    -      40   40   40  scale
+
+registers, base -> target: 0 ops changed, 0 unchanged, 2 with registers not recorded. the captures do not record one device architecture (name it with -arch), so blk/SM is unknown and no op is checked against an SM.
