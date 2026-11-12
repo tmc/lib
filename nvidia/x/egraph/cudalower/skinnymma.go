@@ -516,6 +516,20 @@ func (g SkinnyMMA) Reference(m int, x []uint16, w []uint16, extras [][]float32) 
 	return glu, nil
 }
 
+// UseSMs gives each [SkinnyGEMM] of p without an SM count the device's
+// count sms, from which it chooses its rows per block.
+func (p *Plan) UseSMs(sms int) error {
+	if sms < 1 {
+		return fmt.Errorf("use SMs %s: %d SMs", p.Name, sms)
+	}
+	for i := range p.Kernels {
+		if g := p.Kernels[i].GEMM; g != nil && g.SMs == 0 {
+			g.SMs = sms
+		}
+	}
+	return nil
+}
+
 // UseSkinnyMMA replaces each tile gemm of p over at most 32 rows that a
 // [SkinnyMMA] computes (BF16 weights, not Grouped, Gather, SumSq or Stream-K)
 // with one scheduled for sms multiprocessors, the device's count. Its

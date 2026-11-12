@@ -280,3 +280,29 @@ func TestLayerRewrites(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeSMs checks that Decode gives every skinny gemm the SM count of
+// its options, from which it chooses its rows per block, and none without.
+func TestDecodeSMs(t *testing.T) {
+	for _, sms := range []int{0, 48} {
+		p, err := Decode(small, Options{Prefix: "llama", Rows: 1, Target: "sm_89", Attn: true, SMs: sms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, plan := range []*cudalower.Plan{p.AttnIn, p.Post, p.Head} {
+			for _, k := range plan.Kernels {
+				if k.GEMM == nil {
+					continue
+				}
+				n++
+				if k.GEMM.SMs != sms {
+					t.Errorf("SMs %d: %s has %d SMs", sms, k.GEMM.Name, k.GEMM.SMs)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("SMs %d: no skinny gemms", sms)
+		}
+	}
+}

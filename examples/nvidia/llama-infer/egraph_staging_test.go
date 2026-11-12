@@ -52,7 +52,8 @@ func TestPrefillWeightStaging(t *testing.T) {
 }
 
 // TestPrefillNarrowSMs checks that the narrow prefill plans split K over
-// the SM count the options give, or else over the profile's.
+// the SM count the options give, or else over the profile's, and that the
+// decode skinny gemms choose their rows per block from the same count.
 func TestPrefillNarrowSMs(t *testing.T) {
 	tests := []struct {
 		name string
@@ -81,6 +82,21 @@ func TestPrefillNarrowSMs(t *testing.T) {
 		}
 		if n == 0 {
 			t.Errorf("%s: no skinny mmas", tt.name)
+		}
+		n = 0
+		for _, plan := range []*cudalower.Plan{p.attnIn, p.post, p.head} {
+			for _, k := range plan.Kernels {
+				if k.GEMM == nil {
+					continue
+				}
+				n++
+				if k.GEMM.SMs != tt.want {
+					t.Errorf("%s: %s has %d SMs, want %d", tt.name, k.GEMM.Name, k.GEMM.SMs, tt.want)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no skinny gemms", tt.name)
 		}
 	}
 }

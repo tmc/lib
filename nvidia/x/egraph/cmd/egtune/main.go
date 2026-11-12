@@ -402,6 +402,13 @@ func buildBucketCrossLayerPlans(spec autotune.TuneJobSpec) (*egraph.EGraph, egra
 	if err != nil {
 		return nil, 0, nil, nil, fmt.Errorf("compile nextAttnIn segment (M=%d): %w", m, err)
 	}
+	if spec.DeviceSMs > 0 {
+		for _, p := range []*cudalower.Plan{postPlan, nextAttnInPlan} {
+			if err := p.UseSMs(spec.DeviceSMs); err != nil {
+				return nil, 0, nil, nil, err
+			}
+		}
+	}
 
 	return b.G, root, postPlan, nextAttnInPlan, nil
 }

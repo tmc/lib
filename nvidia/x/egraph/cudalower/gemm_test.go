@@ -279,9 +279,10 @@ func TestSkinnyGEMMMultimemSource(t *testing.T) {
 // TestSkinnyGEMMGolden pins the Moe8 projection kernels' source.
 func TestSkinnyGEMMGolden(t *testing.T) {
 	for _, g := range []SkinnyGEMM{
-		{Name: "moe8_qkv_gate", N: 2304, K: 8192, MaxM: 8, Weight: WeightBF16, Out: BF16},
+		// On an H100's 132 SMs.
+		{Name: "moe8_qkv_gate", N: 2304, K: 8192, MaxM: 8, Weight: WeightBF16, Out: BF16, SMs: 132},
 		{Name: "moe8_router_hilo", N: 256, K: 8192, MaxM: 8, Weight: WeightBF16HiLo, Out: F32, SplitK: 4},
-		{Name: "moe8_expert_down_nvfp4", N: 4096, K: 4096, MaxM: 4, Weight: WeightNVFP4, Out: F32},
+		{Name: "moe8_expert_down_nvfp4", N: 4096, K: 4096, MaxM: 4, Weight: WeightNVFP4, Out: F32, SMs: 132},
 	} {
 		src, err := g.Source()
 		if err != nil {
@@ -292,8 +293,9 @@ func TestSkinnyGEMMGolden(t *testing.T) {
 }
 
 func ExampleSkinnyGEMM() {
-	// moe8_bf16_proj's "o" layer: [M, 1024] x [8192, 1024]^T, BF16 out.
-	g := SkinnyGEMM{Name: "o_proj", N: 8192, K: 1024, MaxM: 8, Weight: WeightBF16, Out: BF16}
+	// moe8_bf16_proj's "o" layer: [M, 1024] x [8192, 1024]^T, BF16 out,
+	// on an H100's 132 SMs.
+	g := SkinnyGEMM{Name: "o_proj", N: 8192, K: 1024, MaxM: 8, Weight: WeightBF16, Out: BF16, SMs: 132}
 	grid, block, _ := g.Grid()
 	src, _ := g.Source()
 	fmt.Println(grid, block, strings.Contains(src, "o_proj_launch(int m"))
@@ -397,5 +399,89 @@ func TestSkinnyGEMMLauncherBounds(t *testing.T) {
 				t.Fatalf("bounded_launch(%d) wrote out = %v, want %v", tt.m, touched, tt.touched)
 			}
 		})
+	}
+}
+
+// TestSkinnyGEMMRowsPerBlock checks the rows per block a SkinnyGEMM chooses:
+// the most of 4 and 2 that leave two blocks per SM of the device, or one row
+// (two with GLU) when it has no SM count.
+func TestSkinnyGEMMRowsPerBlock(t *testing.T) {
+	tests := []struct {
+		name    string
+		g       SkinnyGEMM
+		want    int
+		wantErr bool
+	}{
+		{"no_sms", SkinnyGEMM{N: 8192}, 1, false},
+		{"no_sms_glu", SkinnyGEMM{N: 8192, GLU: true, Epilogue: MustLambda("(mul (silu $0) $1)")}, 2, false},
+		{"h100", SkinnyGEMM{N: 8192, SMs: 132}, 4, false},
+		{"h100_mid", SkinnyGEMM{N: 1024, SMs: 132}, 2, false}, // 256 blocks of 4 rows < 264
+		{"h100_small", SkinnyGEMM{N: 512, SMs: 132}, 1, false},
+		{"gb10_mid", SkinnyGEMM{N: 1024, SMs: 48}, 4, false},
+		{"gb10_nvfp4", SkinnyGEMM{N: 8192, SMs: 48, Weight: WeightNVFP4}, 2, false},
+		{"explicit", SkinnyGEMM{N: 8192, RowsPerBlock: 4}, 4, false},
+		{"negative_sms", SkinnyGEMM{N: 8192, SMs: -1}, 0, true},
+	}
+	for _, tt := range tests {
+		g := tt.g
+		g.Name, g.K, g.MaxM, g.Out = "g", 1024, 4, F32
+		if g.Weight == 0 {
+			g.Weight = WeightBF16
+		}
+		n, err := g.norm()
+		if (err != nil) != tt.wantErr {
+			t.Errorf("%s: norm error %v, want error %t", tt.name, err, tt.wantErr)
+			continue
+		}
+		if err == nil && n.RowsPerBlock != tt.want {
+			t.Errorf("%s: RowsPerBlock %d, want %d", tt.name, n.RowsPerBlock, tt.want)
+		}
+	}
+}
+
+// TestPlanSMs checks that a plan's skinny gemms take the SM count of
+// UseSMs, or of the CostConfig SelectSchedules is given, and keep one
+// they already have.
+func TestPlanSMs(t *testing.T) {
+	compile := func() *Plan {
+		b := NewBuilder()
+		e, err := Optimize(b.G, b.MatMul(b.Input("x", BF16, 4, 1024), b.Input("w", BF16, 1024, 1024)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Compile(e, "proj", F32)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Kernels) != 1 || p.Kernels[0].GEMM == nil {
+			t.Fatalf("kernels = %+v, want one SkinnyGEMM", p.Kernels)
+		}
+		return p
+	}
+	tests := []struct {
+		name    string
+		set     func(p *Plan) error
+		want    int // SMs
+		wantErr bool
+	}{
+		{"none", func(p *Plan) error { return nil }, 0, false},
+		{"use", func(p *Plan) error { return p.UseSMs(48) }, 48, false},
+		{"use_zero", func(p *Plan) error { return p.UseSMs(0) }, 0, true},
+		{"use_keeps", func(p *Plan) error { p.Kernels[0].GEMM.SMs = 20; return p.UseSMs(48) }, 20, false},
+		{"select_gb10", func(p *Plan) error { return p.SelectSchedules(CostConfig{Device: "NVIDIA GB10"}) }, 48, false},
+		{"select_keeps", func(p *Plan) error {
+			p.Kernels[0].GEMM.SMs = 20
+			return p.SelectSchedules(CostConfig{Device: "NVIDIA GB10"})
+		}, 20, false},
+	}
+	for _, tt := range tests {
+		p := compile()
+		err := tt.set(p)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("%s: error %v, want error %t", tt.name, err, tt.wantErr)
+		}
+		if got := p.Kernels[0].GEMM.SMs; got != tt.want {
+			t.Errorf("%s: SMs %d, want %d", tt.name, got, tt.want)
+		}
 	}
 }

@@ -126,10 +126,18 @@ type SkinnyGEMM struct {
 	Tail   *RowKernel
 	TailIn string
 
-	RowsPerBlock int // 0 chooses
-	Warps        int // per block; 0 means 8
-	SplitK       int // 0 or 1 means no split
-	Unroll       int // weight loads in flight per lane per row; 0 means 4
+	// RowsPerBlock is the rows of W each block owns. 0 chooses the most of
+	// 4 and 2 that leave at least two blocks per multiprocessor of SMs, or,
+	// with SMs 0, 1 row: without the device's count, only one row per block
+	// cannot leave a multiprocessor idle that more rows per block would fill.
+	RowsPerBlock int
+	// SMs is the device's multiprocessor count, used only to choose
+	// RowsPerBlock.
+	SMs int
+
+	Warps  int // per block; 0 means 8
+	SplitK int // 0 or 1 means no split
+	Unroll int // weight loads in flight per lane per row; 0 means 4
 
 	// Prefetch, when at least 1, unrolls the K loop in batches of Prefetch
 	// steps per warp (or the whole split when it has at most Prefetch steps per
@@ -224,13 +232,13 @@ func (g SkinnyGEMM) norm() (SkinnyGEMM, error) {
 			return g, fmt.Errorf("skinny gemm %s: bad operand %+v", g.Name, e)
 		}
 	}
+	if g.SMs < 0 {
+		return g, fmt.Errorf("skinny gemm %s: %d SMs", g.Name, g.SMs)
+	}
 	if g.RowsPerBlock == 0 {
 		g.RowsPerBlock = 1
 		for _, r := range []int{4, 2} {
-			if g.Weight == WeightNVFP4 && r > 2 {
-				continue
-			}
-			if g.N%r == 0 && g.N/r >= 2*132 {
+			if g.SMs > 0 && g.N%r == 0 && g.N/r >= 2*g.SMs && (r <= 2 || g.Weight != WeightNVFP4) {
 				g.RowsPerBlock = r
 				break
 			}

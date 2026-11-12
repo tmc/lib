@@ -519,7 +519,7 @@ __global__ void __launch_bounds__(256) llama_decode_gate_up_llama_decode_gate_up
     const uint16_t* __restrict__ x,
     const uint16_t* __restrict__ w,
     uint16_t* __restrict__ out) {
-    constexpr int N = 28672, K = 4096, R = 4, WARPS = 8, U = 4, SPLIT = 1, MAXM = 4;
+    constexpr int N = 28672, K = 4096, R = 2, WARPS = 8, U = 4, SPLIT = 1, MAXM = 4;
     static_assert(M >= 1 && M <= MAXM, "M out of range");
     constexpr int STEPS = 16;  // 32-lane steps of 8 values along K
     const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
@@ -596,7 +596,7 @@ __global__ void __launch_bounds__(256) llama_decode_gate_up_llama_decode_gate_up
 }
 
 inline cudaError_t llama_decode_gate_up_llama_decode_gate_up_out_launch(int m, const uint16_t* __restrict__ x, const uint16_t* __restrict__ w, uint16_t* __restrict__ out, cudaStream_t stream) {
-    const dim3 grid(7168, 1), block(256);
+    const dim3 grid(14336, 1), block(256);
     switch (m) {
     case 0: return cudaSuccess;
     case 1: EG_LAUNCH(llama_decode_gate_up_llama_decode_gate_up_out<1>, grid, block, 0, stream, x, w, out); break;

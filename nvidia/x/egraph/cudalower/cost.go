@@ -190,9 +190,9 @@ func (c CostConfig) isBlackwell() bool {
 }
 
 // SelectSchedules updates each kernel in p to the optimal schedule under cfg:
-//   - SkinnyGEMM enables register Prefetch when M <= 8 and weight bytes fit
-//     the register-prefetch window (and BlackwellFP4 when targeting Blackwell
-//     with WeightNVFP4);
+//   - SkinnyGEMM takes cfg's SM count if it has none, and enables register
+//     Prefetch when M <= 8 and weight bytes fit the register-prefetch window
+//     (and BlackwellFP4 when targeting Blackwell with WeightNVFP4);
 //   - TileGEMM enables BlackwellFP4 (with GroupM = 8 when M >= 64) when
 //     targeting Blackwell with WeightNVFP4, or WGMMA, Swizzle128B, and
 //     GroupM = 8 when the target supports wgmma, M >= 64, and K is a
@@ -214,6 +214,9 @@ func (p *Plan) SelectSchedules(cfg CostConfig) error {
 		k := &p.Kernels[i]
 		switch {
 		case k.GEMM != nil:
+			if k.GEMM.SMs == 0 {
+				k.GEMM.SMs = cfg.SMs
+			}
 			g := *k.GEMM
 			normed, err := g.norm()
 			if err != nil {

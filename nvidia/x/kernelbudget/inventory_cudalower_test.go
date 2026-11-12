@@ -37,20 +37,32 @@ type llamaDims struct {
 // for target, as examples/internal/llamaegraph Layer builds it (with
 // Chain, as Decode asks, reading the attention output in attn) and
 // Compile lowers it: OptimizeRewrites, CompileFor, FuseTails.
+//
+// Its skinny gemms choose their rows per block for GB10's 48 SMs, as
+// llama-infer gives them.
 func llamaPost(d llamaDims, prefix string, rows int, attn cudalower.DType, target string) (*cudalower.Plan, error) {
 	b, out := llamaPostTerm(d, rows, attn)
-	return lowerPlan(prefix+"_post", b, out, cudalower.BF16, target)
+	p, err := lowerPlan(prefix+"_post", b, out, cudalower.BF16, target)
+	if err != nil {
+		return nil, err
+	}
+	return p, p.UseSMs(48)
 }
 
 // llamaPostUnfused is llamaPost's term lowered without FuseTails, as
-// egtune (cmd/egtune/main.go) and model.CompileLayer lower theirs.
+// egtune (cmd/egtune/main.go) and model.CompileLayer lower theirs, for
+// egtune's default 48 SMs.
 func llamaPostUnfused(d llamaDims, prefix string, rows int, target string) (*cudalower.Plan, error) {
 	b, out := llamaPostTerm(d, rows, cudalower.F32)
 	e, err := cudalower.Optimize(b.G, out)
 	if err != nil {
 		return nil, err
 	}
-	return cudalower.CompileFor(e, prefix+"_post", cudalower.BF16, target)
+	p, err := cudalower.CompileFor(e, prefix+"_post", cudalower.BF16, target)
+	if err != nil {
+		return nil, err
+	}
+	return p, p.UseSMs(48)
 }
 
 func llamaPostTerm(d llamaDims, rows int, attn cudalower.DType) (*cudalower.Builder, egraph.Id) {

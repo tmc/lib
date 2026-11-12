@@ -96,7 +96,9 @@ type Options struct {
 	Attn bool
 
 	// SMs is the device's multiprocessor count, which [SkinnyMMA] GEMMs
-	// split K to fill. It is required when Rows makes the family SkinnyMMA.
+	// split K to fill and from which skinny gemms choose their rows per
+	// block (see [cudalower.SkinnyGEMM.RowsPerBlock]). It is required when
+	// Rows makes the family SkinnyMMA.
 	SMs int
 }
 
@@ -138,6 +140,7 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 		AttnDType: cudalower.F32,
 		Target:    opt.Target,
 		Chain:     true,
+		SMs:       opt.SMs,
 	})
 	if err != nil {
 		return nil, err
@@ -165,6 +168,11 @@ func Decode(d Dims, opt Options) (*Plans, error) {
 	logits := b.MatMul(b.Input("xn", cudalower.BF16, rows, h), b.Input("lm_head", cudalower.BF16, d.Vocab, h))
 	if p.Head, err = Compile(opt.Prefix+"_head", b, logits, cudalower.F32, opt.Target); err != nil {
 		return nil, err
+	}
+	if opt.SMs != 0 {
+		if err := p.Head.UseSMs(opt.SMs); err != nil {
+			return nil, fmt.Errorf("llama decode plans: %w", err)
+		}
 	}
 	if p.Family == SkinnyMMA {
 		if err := p.Head.UseSkinnyMMA(opt.SMs); err != nil {
@@ -194,6 +202,10 @@ type LayerOptions struct {
 	// next layer's xn, normalized by next_norm. Otherwise attnIn
 	// normalizes x by attn_norm and post writes the residual.
 	Chain bool
+
+	// SMs is the device's multiprocessor count, from which skinny gemms
+	// choose their rows per block; 0 leaves them one row per block.
+	SMs int
 }
 
 // Layer builds a decoder layer's attnIn and post plans over opt.Rows rows.
@@ -245,6 +257,13 @@ func Layer(d Dims, opt LayerOptions) (attnIn, post *cudalower.Plan, err error) {
 	}
 	if post, err = Compile(opt.Prefix+"_post", b, out, outDType, opt.Target); err != nil {
 		return nil, nil, err
+	}
+	if opt.SMs != 0 {
+		for _, p := range []*cudalower.Plan{attnIn, post} {
+			if err := p.UseSMs(opt.SMs); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	return attnIn, post, nil
 }

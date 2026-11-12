@@ -97,7 +97,8 @@ type egraphOptions struct {
 	AttnSplits int
 
 	// SMs is the device's multiprocessor count, which the prefill skinny
-	// mmas split K to fill; 0 means Profile's.
+	// mmas split K to fill and from which the decode skinny gemms choose
+	// their rows per block; 0 means Profile's.
 	SMs int
 }
 
@@ -170,7 +171,11 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 	}
 	attn, prefillRows := opt.Attn, opt.PrefillRows
 	dims := egraphDims(cfg, qkvBias)
-	dec, err := llamaegraph.Decode(dims, llamaegraph.Options{Prefix: "llama", Rows: 1, Target: prof.Target, Attn: attn})
+	sms := opt.SMs
+	if sms == 0 {
+		sms = int(prof.SMs.Value)
+	}
+	dec, err := llamaegraph.Decode(dims, llamaegraph.Options{Prefix: "llama", Rows: 1, Target: prof.Target, Attn: attn, SMs: sms})
 	if err != nil {
 		return nil, err
 	}
@@ -297,10 +302,6 @@ func buildEgraphPlans(cfg *ModelConfig, qkvBias bool, opt egraphOptions) (*egrap
 			PageSize: llamaegraph.PageSize,
 			MaxPages: pf.cacheSlots / llamaegraph.PageSize,
 		}
-	}
-	sms := opt.SMs
-	if sms == 0 {
-		sms = int(prof.SMs.Value)
 	}
 	if err := pf.planNarrow(cfg, qkvBias, sms, opt.StageWeights); err != nil {
 		return nil, err
