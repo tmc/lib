@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // The real-header check reads cuda.h from an operator-supplied absolute path
@@ -46,8 +48,9 @@ func compileABI(t *testing.T, observe string, files map[string]string, args ...s
 	args = append([]string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-I", dir}, args...)
 	args = append(args, filepath.Join(dir, "abi.c"))
 	t.Logf("compile: %s %v", cc, args)
-	out, err := exec.Command(cc, args...).CombinedOutput()
-	return string(out), err
+	ctx := testdeadline.Context(t)
+	out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput()
+	return string(out), testdeadline.Err(ctx, err)
 }
 
 // edit applies each edit to s. Each old text must occur exactly once.
@@ -211,8 +214,9 @@ func TestShimDefinition(t *testing.T) {
 		}
 		args := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", filepath.Join(dir, "interpose.c")}
 		t.Logf("compile: %s %v", cc, args)
-		out, err := exec.Command(cc, args...).CombinedOutput()
-		return string(out), err
+		ctx := testdeadline.Context(t)
+		out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput()
+		return string(out), testdeadline.Err(ctx, err)
 	}
 	shim := shimSource(t)
 	if out, err := compile(shim); err != nil {

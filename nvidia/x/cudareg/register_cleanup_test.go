@@ -89,7 +89,7 @@ func TestRegisterFixtureCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, cxx, "-std=c++11", cpp, "-o", exe).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, cxx, "-std=c++11", cpp, "-o", exe).CombinedOutput(); err != nil {
 		t.Fatalf("compile cleanup shim: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	// Bound each exec by the test deadline, not a fixed timeout:

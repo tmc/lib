@@ -75,7 +75,7 @@ int main(void) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if b, err := exec.CommandContext(ctx, compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", path, "-o", binary).CombinedOutput(); err != nil {
+	if b, err := testdeadline.Command(ctx, compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-pthread", path, "-o", binary).CombinedOutput(); err != nil {
 		t.Fatalf("worker compile: %v %s", testdeadline.Err(ctx, err), b)
 	}
 	if b, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {

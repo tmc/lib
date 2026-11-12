@@ -159,7 +159,7 @@ func runIndexedSource(t *testing.T, kernel FusedKernel, bindings map[string][]fl
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if output, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
+	if output, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
 		t.Fatalf("compile emitted source: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	if output, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {

@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // TestResolverAnswersATargetTheTableLacks runs a real assembler against a
@@ -207,7 +208,8 @@ func skipUnlessFixtureISA(t *testing.T, ptxas string) {
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(ptxas, "-arch=sm_80", path, "-o", filepath.Join(dir, "out.cubin")).CombinedOutput(); err != nil {
-		t.Skipf("%s cannot assemble PTX %s, the fixtures' ISA: %s", ptxas, isa[1], bytes.TrimSpace(out))
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, ptxas, "-arch=sm_80", path, "-o", filepath.Join(dir, "out.cubin")).CombinedOutput(); err != nil {
+		t.Skipf("%s cannot assemble PTX %s, the fixtures' ISA: %v: %s", ptxas, isa[1], testdeadline.Err(ctx, err), bytes.TrimSpace(out))
 	}
 }

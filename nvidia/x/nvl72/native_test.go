@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -74,8 +75,9 @@ func nativeCompile(t *testing.T, nvcc, target, src, out string, flags ...string)
 	}
 	args := append([]string{"-std=c++17", "-arch=" + target, "-o", out}, flags...)
 	args = append(args, cu)
-	if b, err := exec.CommandContext(t.Context(), nvcc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc %s: %v\n%s", strings.Join(args, " "), err, b)
+	ctx := testdeadline.Context(t)
+	if b, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc %s: %v\n%s", strings.Join(args, " "), testdeadline.Err(ctx, err), b)
 	}
 }
 

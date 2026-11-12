@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadtype"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -51,11 +52,12 @@ func TestNVL72WideEPDeviceRefused(t *testing.T) {
 	if err != nil {
 		t.Skip("no host C preprocessor")
 	}
+	ctx := testdeadline.Context(t)
 	preprocess := func(src string, defs ...string) (string, error) {
-		cmd := exec.Command(cxx, append(append([]string{"-E", "-P", "-x", "c++"}, defs...), "-")...)
+		cmd := testdeadline.Command(ctx, cxx, append(append([]string{"-E", "-P", "-x", "c++"}, defs...), "-")...)
 		cmd.Stdin = strings.NewReader(src)
 		out, err := cmd.CombinedOutput()
-		return string(out), err
+		return string(out), testdeadline.Err(ctx, err)
 	}
 	helpers := NVL72WideEPHelpers()
 	if out, err := preprocess(helpers, "-D__CUDA_ARCH__=900"); err == nil || !strings.Contains(out, "host emulation only") {

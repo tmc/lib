@@ -52,7 +52,7 @@ func mhcBuildHost(t *testing.T, s [2]FusedKernel) string {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", source, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", source, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("mhc emulation build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin

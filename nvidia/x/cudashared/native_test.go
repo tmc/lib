@@ -76,11 +76,11 @@ int main() {
 	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(nvcc, "-std=c++17", "-arch="+target, file, "-o", filepath.Join(dir, "staged"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc staged fixture link: %v\n%s", err, out)
-	}
 	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+target, file, "-o", filepath.Join(dir, "staged"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("nvcc staged fixture link: %v\n%s", testdeadline.Err(ctx, err), out)
+	}
 	if out, err := exec.CommandContext(ctx, filepath.Join(dir, "staged")).CombinedOutput(); err != nil {
 		t.Fatalf("native staged copy: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
@@ -109,7 +109,8 @@ func TestCompileStagedCopy(t *testing.T) {
 	if err := os.WriteFile(file, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nvcc, "-std=c++17", "-arch="+target, "-c", file, "-o", filepath.Join(dir, "staged.o")).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc staged fixture compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+target, "-c", file, "-o", filepath.Join(dir, "staged.o")).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc staged fixture compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }

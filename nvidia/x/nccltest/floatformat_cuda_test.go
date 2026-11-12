@@ -33,7 +33,7 @@ func TestCUDAFloatCodec(t *testing.T) {
 	binary := filepath.Join(work, "floatcodec")
 	ctx := testdeadline.Context(t)
 	args := []string{"-std=c++17", "-I" + filepath.Join(headers, "cuda_cudart"), "-I" + filepath.Join(headers, "cuda_crt"), "-I" + filepath.Join(headers, "cuda_cccl"), source, "-o", binary}
-	if out, err := exec.CommandContext(ctx, "clang++", args...).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, "clang++", args...).CombinedOutput(); err != nil {
 		t.Fatalf("compile native conversions: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	formats := []floatFormat{float16Format, bfloat16Format, float8e4m3Format, float8e5m2Format}

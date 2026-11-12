@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
@@ -49,8 +50,9 @@ int main() {
 	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(compiler, "-std=c++11", path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("compile completion guards: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++11", path, "-o", binary).CombinedOutput(); err != nil {
+		t.Fatalf("compile completion guards: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if out, err := exec.Command(binary).CombinedOutput(); err != nil {
 		t.Fatalf("completion guards: %v\n%s", err, out)

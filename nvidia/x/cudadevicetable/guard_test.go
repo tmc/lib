@@ -5,11 +5,12 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 var recordGuards = flag.Bool("record-guards", false, "evaluate every Guard with nvcc for every target and rewrite testdata/guards.txt (see testdata/gen-guards.sh)")
@@ -45,9 +46,10 @@ func TestRecordGuards(t *testing.T) {
 	if err := os.WriteFile(cu, []byte(guardSource(t)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	version, err := exec.Command("nvcc", "--version").Output()
+	ctx := testdeadline.Context(t)
+	version, err := testdeadline.Command(ctx, "nvcc", "--version").Output()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	var out strings.Builder
 	for line := range strings.SplitSeq(string(version), "\n") {
@@ -61,8 +63,8 @@ func TestRecordGuards(t *testing.T) {
 	}
 	for _, target := range Targets() {
 		ptx := filepath.Join(dir, target+".ptx")
-		if msg, err := exec.Command("nvcc", "-ptx", "-arch="+target, "-o", ptx, cu).CombinedOutput(); err != nil {
-			t.Fatalf("nvcc -arch=%s: %v\n%s", target, err, msg)
+		if msg, err := testdeadline.Command(ctx, "nvcc", "-ptx", "-arch="+target, "-o", ptx, cu).CombinedOutput(); err != nil {
+			t.Fatalf("nvcc -arch=%s: %v\n%s", target, testdeadline.Err(ctx, err), msg)
 		}
 		data, err := os.ReadFile(ptx)
 		if err != nil {

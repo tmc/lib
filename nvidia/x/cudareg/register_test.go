@@ -143,11 +143,11 @@ func TestNativeRegisterTransitionReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The -arch shorthand also emits compute_90, which lacks setmaxnreg.
-	cmd := exec.Command(nvcc, "-gencode=arch=compute_90a,code=sm_90a", "-maxrregcount=64", cu, "-o", exe)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile: %v\n%s", err, out)
-	}
 	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, nvcc, "-gencode=arch=compute_90a,code=sm_90a", "-maxrregcount=64", cu, "-o", exe)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
+	}
 	if out, err := exec.CommandContext(ctx, exe).CombinedOutput(); err != nil {
 		t.Fatalf("native fixture: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
@@ -167,8 +167,9 @@ func TestCompileRegisterFixture(t *testing.T) {
 	if err := os.WriteFile(cu, []byte(dynamic), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nvcc, "-gencode=arch=compute_90a,code=sm_90a", "-maxrregcount=64", "-c", cu, "-o", filepath.Join(dir, "fixture.o")).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, "-gencode=arch=compute_90a,code=sm_90a", "-maxrregcount=64", "-c", cu, "-o", filepath.Join(dir, "fixture.o")).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 

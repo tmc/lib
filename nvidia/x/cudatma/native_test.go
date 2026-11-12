@@ -40,8 +40,9 @@ func TestCompileTMAFixture(t *testing.T) {
 	if err := os.WriteFile(f, []byte(s), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if o, e := exec.Command(nvcc, "-arch="+target, "-c", f, "-o", filepath.Join(d, "f.o")).CombinedOutput(); e != nil {
-		t.Fatalf("compile: %v\n%s", e, o)
+	ctx := testdeadline.Context(t)
+	if o, e := testdeadline.Command(ctx, nvcc, "-arch="+target, "-c", f, "-o", filepath.Join(d, "f.o")).CombinedOutput(); e != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, e), o)
 	}
 }
 func TestNativeTMAReference(t *testing.T) {
@@ -67,10 +68,10 @@ int main(){float h[32],o[32];for(int i=0;i<32;i++)h[i]=i;float*d=0,*q=0;if(cudaM
 		t.Fatal(err)
 	}
 	x := filepath.Join(d, "f")
-	if o, e := exec.Command(nvcc, "-arch="+target, f, "-o", x).CombinedOutput(); e != nil {
-		t.Fatalf("compile: %v\n%s", e, o)
-	}
 	ctx := testdeadline.Context(t)
+	if o, e := testdeadline.Command(ctx, nvcc, "-arch="+target, f, "-o", x).CombinedOutput(); e != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, e), o)
+	}
 	if o, e := exec.CommandContext(ctx, x).CombinedOutput(); e != nil {
 		t.Fatalf("native: %v\n%s", testdeadline.Err(ctx, e), o)
 	}
@@ -132,8 +133,9 @@ func compileFixture(t *testing.T, nvcc, target, src string, args ...string) stri
 	out := filepath.Join(dir, "tma.out")
 	cmd := append([]string{"-arch=" + target}, args...)
 	cmd = append(cmd, file, "-o", out)
-	if o, err := exec.Command(nvcc, cmd...).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc %v: %v\n%s", cmd, err, o)
+	ctx := testdeadline.Context(t)
+	if o, err := testdeadline.Command(ctx, nvcc, cmd...).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc %v: %v\n%s", cmd, testdeadline.Err(ctx, err), o)
 	}
 	b, err := os.ReadFile(out)
 	if err != nil {

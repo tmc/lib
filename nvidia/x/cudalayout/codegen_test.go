@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This executes emitted indexing as ordinary C++, not CUDA. It detects unit
@@ -64,8 +66,9 @@ int main() {
 			if err := os.WriteFile(path, []byte(program), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command(compiler, "-std=c++17", path, "-o", bin).CombinedOutput(); err != nil {
-				t.Fatalf("host C++ compile: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", path, "-o", bin).CombinedOutput(); err != nil {
+				t.Fatalf("host C++ compile: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 				t.Fatalf("host indexing oracle: %v\n%s", err, out)

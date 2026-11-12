@@ -73,10 +73,11 @@ func TestCompileReductionFixture(t *testing.T) {
 	if err := os.WriteFile(src, []byte(f.Source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(nvcc, "-c", "-O0", "-arch="+f.Target, src, "-o", filepath.Join(dir, "fixture.o"))
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, nvcc, "-c", "-O0", "-arch="+f.Target, src, "-o", filepath.Join(dir, "fixture.o"))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvcc compile: %v\n%s", err, out)
+		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }
 
@@ -116,11 +117,11 @@ int main() {
 		t.Fatal(err)
 	}
 	exe := filepath.Join(dir, "native")
-	build := exec.Command(nvcc, "-O0", "-arch="+f.Target, src, "-o", exe)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("nvcc build: %v\n%s", err, out)
-	}
 	ctx := testdeadline.Context(t)
+	build := testdeadline.Command(ctx, nvcc, "-O0", "-arch="+f.Target, src, "-o", exe)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("nvcc build: %v\n%s", testdeadline.Err(ctx, err), out)
+	}
 	run := exec.CommandContext(ctx, exe)
 	var stdout, stderr bytes.Buffer
 	run.Stdout, run.Stderr = &stdout, &stderr

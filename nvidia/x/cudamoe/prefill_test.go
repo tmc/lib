@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 )
 
@@ -104,8 +105,9 @@ func TestPrefillW256EmittedIndexing(t *testing.T) {
 				}
 			}
 			binary := filepath.Join(dir, "prefill")
-			if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-I", dir, filepath.Join(dir, "prefill.cc"), "-o", binary).CombinedOutput(); err != nil {
-				t.Fatalf("compile: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-I", dir, filepath.Join(dir, "prefill.cc"), "-o", binary).CombinedOutput(); err != nil {
+				t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			out, err := exec.Command(binary).CombinedOutput()
 			if (err != nil) != tc.fail {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cudair"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
@@ -97,8 +98,9 @@ inline float max(float a,float b){return a>b?a:b;}
 				t.Fatal(err)
 			}
 			bin := filepath.Join(dir, "oracle")
-			if out, err := exec.Command(compiler, "-std=c++20", "-I", dir, path, "-o", bin).CombinedOutput(); err != nil {
-				t.Fatalf("host compile: %v\n%s\n%s", err, out, program)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, compiler, "-std=c++20", "-I", dir, path, "-o", bin).CombinedOutput(); err != nil {
+				t.Fatalf("host compile: %v\n%s\n%s", testdeadline.Err(ctx, err), out, program)
 			}
 			if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 				t.Fatalf("independent output/guard oracle: %v %s", err, out)
@@ -208,20 +210,19 @@ func TestSemanticSourceCUDACompile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx := testdeadline.Context(t)
 	for name, source := range map[string]string{"semantic sum": semantic, "ordered max": ordered.Source} {
 		dir := t.TempDir()
 		input := filepath.Join(dir, "source.cu")
 		if err := os.WriteFile(input, []byte(source), 0600); err != nil {
 			t.Fatal(err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		// Compilation creates a host object containing Tile device code. It does
 		// not load a CUDA context or launch a device kernel.
 		output := filepath.Join(dir, "source.o")
-		out, err := exec.CommandContext(ctx, path, "--enable-tile", "--tile-only", "-std=c++20", "-arch=sm_90", "-c", input, "-o", output).CombinedOutput()
-		cancel()
+		out, err := testdeadline.Command(ctx, path, "--enable-tile", "--tile-only", "-std=c++20", "-arch=sm_90", "-c", input, "-o", output).CombinedOutput()
 		if err != nil {
-			t.Fatalf("%s: actual CUDA source compile: %v\n%s", name, err, out)
+			t.Fatalf("%s: actual CUDA source compile: %v\n%s", name, testdeadline.Err(ctx, err), out)
 		}
 		info, err := os.Stat(output)
 		if err != nil || info.Size() == 0 {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // buildOwned links the same off-hook producer, matcher and exported launch
@@ -63,8 +65,9 @@ func buildOwned(t *testing.T, private bool, replayEdits, registryEdits, shimEdit
 		args = append(args, "-ldl")
 	}
 	t.Logf("CPU seam compile: %s %v", cc, args)
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("fixture did not compile; no assertion credit: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("fixture did not compile; no assertion credit: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return binary
 }
@@ -178,7 +181,8 @@ func TestOwnedReplayRealHeaderABI(t *testing.T) {
 	}
 	args := []string{"-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", "-DCUDAINTERCEPT_REAL_HEADERS", "-I", header, "-I", filepath.Dir(path), "-fsyntax-only", "../replay.c"}
 	t.Logf("real-header static-only: %s %v", cc, args)
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("real-header producer ABI: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("real-header producer ABI: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 }

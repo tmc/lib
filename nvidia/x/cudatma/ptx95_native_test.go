@@ -137,8 +137,9 @@ int main() {
 	if err := os.WriteFile(cuPath, []byte(harness), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nvcc, "-arch="+target, "-ptx", cuPath, "-o", ptxPath).CombinedOutput(); err != nil {
-		t.Fatalf("compile PTX: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, "-arch="+target, "-ptx", cuPath, "-o", ptxPath).CombinedOutput(); err != nil {
+		t.Fatalf("compile PTX: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	ptxBytes, err := os.ReadFile(ptxPath)
 	if err != nil {
@@ -152,13 +153,13 @@ int main() {
 		t.Fatalf("AuditTensormapReplaceAllocClass on nvcc PTX: %v", err)
 	}
 
-	if out, err := exec.Command(nvcc, "-arch="+target, "-cubin", cuPath, "-o", cubinPath).CombinedOutput(); err != nil {
-		t.Fatalf("compile cubin: %v\n%s", err, out)
+	if out, err := testdeadline.Command(ctx, nvcc, "-arch="+target, "-cubin", cuPath, "-o", cubinPath).CombinedOutput(); err != nil {
+		t.Fatalf("compile cubin: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	nvdisasm := filepath.Join(filepath.Dir(nvcc), "nvdisasm")
-	sassOut, err := exec.Command(nvdisasm, cubinPath).CombinedOutput()
+	sassOut, err := testdeadline.Command(ctx, nvdisasm, cubinPath).CombinedOutput()
 	if err != nil {
-		t.Fatalf("nvdisasm %s: %v\n%s", cubinPath, err, sassOut)
+		t.Fatalf("nvdisasm %s: %v\n%s", cubinPath, testdeadline.Err(ctx, err), sassOut)
 	}
 	if err := verifyAsyncProxyWaitSASSPosition(string(sassOut)); err != nil {
 		t.Fatalf("verifyAsyncProxyWaitSASSPosition failed: %v\nSASS:\n%s", err, sassOut)
@@ -168,10 +169,9 @@ int main() {
 	// the executable's PTX for compute_121, which rejects the alloc_* and
 	// tensormap.query forms the -ptx and -cubin steps above accept.
 	gencode := "arch=compute_" + strings.TrimPrefix(target, "sm_") + ",code=" + target
-	if out, err := exec.Command(nvcc, "-gencode", gencode, cuPath, "-lcuda", "-o", binPath).CombinedOutput(); err != nil {
-		t.Fatalf("compile binary: %v\n%s", err, out)
+	if out, err := testdeadline.Command(ctx, nvcc, "-gencode", gencode, cuPath, "-lcuda", "-o", binPath).CombinedOutput(); err != nil {
+		t.Fatalf("compile binary: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
-	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, binPath).CombinedOutput(); err != nil {
 		t.Fatalf("native execution failed: %v\n%s", testdeadline.Err(ctx, err), out)
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/tmc/lib/nvidia/cupti"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 type nativeStack struct {
@@ -53,8 +54,9 @@ uint64_t top(void) { return n ? ids[n-1] : 0; }
 	if runtime.GOOS == "darwin" {
 		args[1] = "-dynamiclib"
 	}
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v %s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v %s", testdeadline.Err(ctx, err), out)
 	}
 	handle, err := purego.Dlopen(lib, purego.RTLD_NOW|purego.RTLD_LOCAL)
 	if err != nil {

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 )
 
@@ -207,9 +208,10 @@ fwrite(state.data(),4,sc,stdout);fwrite(out.data(),4,vc,stdout);fwrite(&status,4
 		if err := os.WriteFile(path, []byte(shim+source+main), 0600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("c++", "-std=c++17", "-O2", "-ffp-contract=off", "-fno-fast-math", path, "-o", binaryPath)
+		ctx := testdeadline.Context(t)
+		cmd := testdeadline.Command(ctx, "c++", "-std=c++17", "-O2", "-ffp-contract=off", "-fno-fast-math", path, "-o", binaryPath)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("host kernel build: %v\n%s", err, out)
+			t.Fatalf("host kernel build: %v\n%s", testdeadline.Err(ctx, err), out)
 		}
 		if kdaHostBuild.binaries == nil {
 			kdaHostBuild.binaries = make(map[string]string)

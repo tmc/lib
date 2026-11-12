@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ebitengine/purego"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestOpenDynamicLibrary(t *testing.T) {
@@ -35,7 +36,8 @@ func TestOpenDynamicLibrary(t *testing.T) {
 				args = append(args, "-DUNRESOLVED")
 			}
 			args = append(args, "-x", "c", "-", "-o", path)
-			cmd := exec.Command(cc, args...)
+			ctx := testdeadline.Context(t)
+			cmd := testdeadline.Command(ctx, cc, args...)
 			cmd.Stdin = strings.NewReader(`
 int nvtx_loader_test_value(void) { return 42; }
 #ifdef UNRESOLVED
@@ -44,7 +46,7 @@ int nvtx_loader_test_unused(void) { return nvtx_loader_test_missing_dependency()
 #endif
 `)
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("compile provider: %v\n%s", err, out)
+				t.Fatalf("compile provider: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			h, err := openDynamicLibrary(path)
 			if h != 0 {
@@ -92,10 +94,11 @@ func TestCUDADriverInjectionFallback(t *testing.T) {
 			args = []string{"-dynamiclib", "-Wl,-undefined,dynamic_lookup"}
 		}
 		args = append(args, "-x", "c", "-", "-o", path)
-		cmd := exec.Command(cc, args...)
+		ctx := testdeadline.Context(t)
+		cmd := testdeadline.Command(ctx, cc, args...)
 		cmd.Stdin = strings.NewReader(cSource)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("compile %s: %v\n%s", name, err, out)
+			t.Fatalf("compile %s: %v\n%s", name, testdeadline.Err(ctx, err), out)
 		}
 		return path
 	}

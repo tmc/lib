@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -248,9 +249,10 @@ func TestProveCubinNative(t *testing.T) {
 			}
 			t.Run(arch+"/"+filepath.Base(f), func(t *testing.T) {
 				cubin := filepath.Join(t.TempDir(), "k.cubin")
-				out, err := exec.Command(nvcc, "-std=c++20", "-O3", "-arch="+arch, "-cubin", "-Xptxas", "-v", "-o", cubin, f).CombinedOutput()
+				ctx := testdeadline.Context(t)
+				out, err := testdeadline.Command(ctx, nvcc, "-std=c++20", "-O3", "-arch="+arch, "-cubin", "-Xptxas", "-v", "-o", cubin, f).CombinedOutput()
 				if err != nil {
-					t.Fatalf("nvcc: %v\n%s", err, out)
+					t.Fatalf("nvcc: %v\n%s", testdeadline.Err(ctx, err), out)
 				}
 				b, err := os.ReadFile(cubin)
 				if err != nil {

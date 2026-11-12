@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // TestHostRace runs testdata/ready_test.cc, which drives ready.cuh with
@@ -38,8 +40,9 @@ func TestHostRace(t *testing.T) {
 			bin := filepath.Join(t.TempDir(), "ready_test")
 			args := append([]string{"-std=c++20", "-O2", "-pthread", "-o", bin}, tt.flags...)
 			args = append(args, filepath.Join("testdata", "ready_test.cc"))
-			if out, err := exec.Command(cxx, args...).CombinedOutput(); err != nil {
-				t.Fatalf("c++: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, cxx, args...).CombinedOutput(); err != nil {
+				t.Fatalf("c++: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			out, err := exec.Command(bin).CombinedOutput()
 			if (err == nil) != tt.ok {
@@ -88,8 +91,9 @@ func TestDeviceLitmus(t *testing.T) {
 			// runs on any device since Ampere.
 			args := append([]string{"-std=c++17", "-O2", "-arch=compute_80", "-o", bin}, tt.flags...)
 			args = append(args, filepath.Join("testdata", "ready_litmus.cu"))
-			if out, err := exec.Command(nvcc, args...).CombinedOutput(); err != nil {
-				t.Fatalf("nvcc: %v\n%s", err, out)
+			buildCtx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(buildCtx, nvcc, args...).CombinedOutput(); err != nil {
+				t.Fatalf("nvcc: %v\n%s", testdeadline.Err(buildCtx, err), out)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()

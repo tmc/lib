@@ -71,7 +71,7 @@ func indexedEmulator(t *testing.T, source string) func(indexedFixture) indexedEm
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if output, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", src, "-o", bin).CombinedOutput(); err != nil {
+	if output, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", src, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("compile host arithmetic control: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	return func(f indexedFixture) indexedEmulation {

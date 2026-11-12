@@ -63,7 +63,7 @@ func TestCompileLayoutFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+target, "-c", path, "-o", filepath.Join(dir, "layout_fixture.o"))
+	cmd := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+target, "-c", path, "-o", filepath.Join(dir, "layout_fixture.o"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
@@ -121,7 +121,7 @@ int main() {
 	}
 	exe := filepath.Join(dir, "layout_fixture")
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch="+target, path, "-o", exe).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch="+target, path, "-o", exe).CombinedOutput(); err != nil {
 		t.Fatalf("nvcc compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	run := exec.CommandContext(ctx, exe)

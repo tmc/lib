@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -225,8 +226,9 @@ func TestNativePersistentReference(t *testing.T) {
 			if err := os.WriteFile(cu, []byte(src+nativeMain(t, f)), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if out, err := exec.Command(nvcc, "-arch="+target, cu, "-o", exe).CombinedOutput(); err != nil {
-				t.Fatalf("compile: %v\n%s", err, out)
+			buildCtx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(buildCtx, nvcc, "-arch="+target, cu, "-o", exe).CombinedOutput(); err != nil {
+				t.Fatalf("compile: %v\n%s", testdeadline.Err(buildCtx, err), out)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			defer cancel()
@@ -255,8 +257,9 @@ func TestCompileProgramSource(t *testing.T) {
 		if err := os.WriteFile(cu, []byte(src), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if out, err := exec.Command(nvcc, "-arch="+target, "-c", cu, "-o", filepath.Join(dir, f.name+".o")).CombinedOutput(); err != nil {
-			t.Fatalf("%s: compile: %v\n%s", f.name, err, out)
+		ctx := testdeadline.Context(t)
+		if out, err := testdeadline.Command(ctx, nvcc, "-arch="+target, "-c", cu, "-o", filepath.Join(dir, f.name+".o")).CombinedOutput(); err != nil {
+			t.Fatalf("%s: compile: %v\n%s", f.name, testdeadline.Err(ctx, err), out)
 		}
 	}
 }
@@ -330,8 +333,9 @@ int main() {
 	if err := os.WriteFile(cu, []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(nvcc, "-arch="+target, cu, "-o", exe).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v\n%s", err, out)
+	buildCtx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(buildCtx, nvcc, "-arch="+target, cu, "-o", exe).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(buildCtx, err), out)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()

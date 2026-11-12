@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func runRegistry(t *testing.T, binary, mode string) (bool, error, string) {
@@ -104,8 +106,9 @@ func TestReplayRegistryGuardOmissions(t *testing.T) {
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "fixture")
-			if out, err := exec.Command(cc, "-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", filepath.Join(dir, "fixture.c"), filepath.Join(dir, "registry.c"), "-o", binary).CombinedOutput(); err != nil {
-				t.Fatalf("mutant did not compile; not an assertion kill: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, cc, "-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror", filepath.Join(dir, "fixture.c"), filepath.Join(dir, "registry.c"), "-o", binary).CombinedOutput(); err != nil {
+				t.Fatalf("mutant did not compile; not an assertion kill: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			timedOut, err, out := runRegistry(t, binary, tt.mode)
 			t.Logf("compiling omission runtime: timeout=%v exit=%v output=%s", timedOut, err, out)

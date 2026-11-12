@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 )
@@ -91,8 +92,9 @@ int main() {
 	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if output, err := exec.Command(compiler, "-std=c++11", path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("ordinary source compilation: %v\n%s", err, output)
+	ctx := testdeadline.Context(t)
+	if output, err := testdeadline.Command(ctx, compiler, "-std=c++11", path, "-o", binary).CombinedOutput(); err != nil {
+		t.Fatalf("ordinary source compilation: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
 		t.Fatalf("ordinary emitted arithmetic/indexing: %v\n%s", err, output)

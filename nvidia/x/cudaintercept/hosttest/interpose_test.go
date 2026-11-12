@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func compileFixture(t *testing.T, mutant bool) string {
@@ -20,9 +22,10 @@ func compileFixture(t *testing.T, mutant bool) string {
 	if err != nil {
 		t.Fatal("host resolver check requires a C compiler:", err)
 	}
-	version, err := exec.Command(cc, "--version").CombinedOutput()
+	ctx := testdeadline.Context(t)
+	version, err := testdeadline.Command(ctx, cc, "--version").CombinedOutput()
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(testdeadline.Err(ctx, err))
 	}
 	t.Logf("compiler=%s version=%s", cc, version)
 	source, err := os.ReadFile("../interpose.c")
@@ -51,8 +54,8 @@ func compileFixture(t *testing.T, mutant bool) string {
 	binary := filepath.Join(dir, "resolver")
 	args := []string{"-std=c11", "-pthread", "-I..", path, filepath.Join("..", "registry.c"), "-o", binary}
 	t.Logf("compile: %s %v", cc, args)
-	if out, err := exec.Command(cc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v\n%s", err, out)
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return binary
 }

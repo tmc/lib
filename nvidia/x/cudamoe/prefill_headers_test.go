@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // Only declared CUDA header shims and simulated NVRTC builtins are visible.
@@ -38,10 +40,11 @@ extern dim blockDim, blockIdx, threadIdx;
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command(compiler, "-std=c++17", "-fsyntax-only", "-nostdinc", "-nostdinc++",
+			ctx := testdeadline.Context(t)
+			cmd := testdeadline.Command(ctx, compiler, "-std=c++17", "-fsyntax-only", "-nostdinc", "-nostdinc++",
 				"-I", dir, filepath.Join(dir, "prefill.cc"))
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("compile without host headers: %v\n%s", err, out)
+				t.Fatalf("compile without host headers: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 		})
 	}

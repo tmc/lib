@@ -2,11 +2,11 @@ package cudapipeline
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
@@ -165,9 +165,10 @@ func TestSyncEmittersAssemble(t *testing.T) {
 			if err := os.WriteFile(src, []byte(syncFixture(t, tg.target, tg.isa, tg.cluster)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			out, err := exec.Command(ptxas, "-arch="+tg.target, src, "-o", filepath.Join(dir, "sync.cubin")).CombinedOutput()
+			ctx := testdeadline.Context(t)
+			out, err := testdeadline.Command(ctx, ptxas, "-arch="+tg.target, src, "-o", filepath.Join(dir, "sync.cubin")).CombinedOutput()
 			if err != nil {
-				t.Fatalf("ptxas -arch=%s: %v\n%s", tg.target, err, out)
+				t.Fatalf("ptxas -arch=%s: %v\n%s", tg.target, testdeadline.Err(ctx, err), out)
 			}
 		})
 	}

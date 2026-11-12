@@ -196,7 +196,7 @@ for(auto*v:{&a,&b,&c,&d})std::fwrite(v->data(),4,v->size(),stdout);return std::f
 		t.Fatal(e)
 	}
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, clang, "-O0", "-ffp-contract=off", cu, "-o", bin)
+	cmd := testdeadline.Command(ctx, clang, "-O0", "-ffp-contract=off", cu, "-o", bin)
 	if raw, e := cmd.CombinedOutput(); e != nil {
 		t.Fatalf("compile: %v %s", testdeadline.Err(ctx, e), raw)
 	}

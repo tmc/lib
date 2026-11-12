@@ -95,10 +95,10 @@ int main(){
 			t.Fatal(err)
 		}
 		binary := filepath.Join(dir, "materialize")
-		if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
-			t.Fatalf("compile: %v\n%s", err, out)
-		}
 		ctx := testdeadline.Context(t)
+		if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
+			t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
+		}
 		out, err := exec.CommandContext(ctx, binary).CombinedOutput()
 		if (err != nil) != (mutant != "") {
 			t.Fatalf("mutant=%q error=%v output=%s", mutant, testdeadline.Err(ctx, err), out)

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // Execute the emitted indexing on the CPU, one CUDA thread at a time. Resetting
@@ -75,8 +77,9 @@ extern dim blockIdx, blockDim, threadIdx;
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "gather")
-			if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-fno-strict-aliasing", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
-				t.Fatalf("compile: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-fno-strict-aliasing", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
+				t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			out, err := exec.Command(binary).CombinedOutput()
 			if (err != nil) != tc.wantFailure {

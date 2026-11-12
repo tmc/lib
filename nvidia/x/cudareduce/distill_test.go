@@ -18,6 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudablock"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
@@ -327,11 +328,10 @@ for(int s:status)std::cout<<s<<' ';for(float x:loss)std::cout<<__float_as_uint(x
 	if err := os.WriteFile(path, []byte(code), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30e9)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "c++", "-std=c++20", "-O2", "-pthread", "-ffp-contract=off", path, "-o", binary).CombinedOutput()
+	ctx := testdeadline.Context(t)
+	out, err := testdeadline.Command(ctx, "c++", "-std=c++20", "-O2", "-pthread", "-ffp-contract=off", path, "-o", binary).CombinedOutput()
 	if err != nil {
-		t.Fatalf("host CUDA control compile: %v\n%s", err, out)
+		t.Fatalf("host CUDA control compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	// Cached binaries are usable only while their owning test tempdir exists.
 	distillHostCache.binaries[key] = binary

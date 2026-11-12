@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
@@ -129,8 +130,9 @@ int main() {
 				t.Fatal(err)
 			}
 			binary := filepath.Join(directory, "context")
-			if output, err := exec.Command(compiler, "-std=c++17", file, "-o", binary).CombinedOutput(); err != nil {
-				t.Fatalf("compile generated bodies: %v\n%s", err, output)
+			ctx := testdeadline.Context(t)
+			if output, err := testdeadline.Command(ctx, compiler, "-std=c++17", file, "-o", binary).CombinedOutput(); err != nil {
+				t.Fatalf("compile generated bodies: %v\n%s", testdeadline.Err(ctx, err), output)
 			}
 			output, err := exec.Command(binary).CombinedOutput()
 			if tc.wantDisagreement {

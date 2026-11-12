@@ -49,7 +49,7 @@ func TestMulticastCompilePTX(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx := testdeadline.Context(t)
-		result, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", input, "-o", output).CombinedOutput()
+		result, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_100a", "-ptx", input, "-o", output).CombinedOutput()
 		if err != nil {
 			t.Fatalf("rank%d compile: %v\n%s", rank, testdeadline.Err(ctx, err), result)
 		}

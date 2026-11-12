@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudaerrors"
 	"github.com/tmc/lib/nvidia/x/cuptisass"
 	"github.com/tmc/lib/nvidia/x/internal/cudatest"
@@ -118,10 +118,9 @@ func TestTelemetryChannel_NativeMappedChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cubin := filepath.Join(dir, "chan.cubin")
-	bctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	if out, err := exec.CommandContext(bctx, nvcc, "-cubin", "-arch="+target, "-o", cubin, src).CombinedOutput(); err != nil {
-		t.Fatalf("nvcc: %v\n%s", err, out)
+	bctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(bctx, nvcc, "-cubin", "-arch="+target, "-o", cubin, src).CombinedOutput(); err != nil {
+		t.Fatalf("nvcc: %v\n%s", testdeadline.Err(bctx, err), out)
 	}
 	image, err := os.ReadFile(cubin)
 	if err != nil {

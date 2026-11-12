@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
@@ -769,13 +770,14 @@ func TestRecordKernelCensus(t *testing.T) {
 		sem      = make(chan struct{}, max(1, *recordJobs))
 		tc       = &cudacompilecheck.Toolchain{}
 	)
+	ctx := testdeadline.Context(t)
 	for _, j := range jobs {
 		wg.Add(1)
 		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			r := compileUnit(tc, j.u, j.arch)
+			r := compileUnit(ctx, tc, j.u, j.arch)
 			if *recordImage != h.Image {
 				r.Image = *recordImage
 			}
@@ -851,9 +853,9 @@ type compiled struct {
 // an nvcc unit it then has nvcc generate the PTX alone, the same text the
 // cubin's compile assembles, to record which entries use dynamic shared
 // memory.
-func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
+func compileUnit(ctx context.Context, tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	if u.nvrtc != nil {
-		return compileNVRTC(u, arch)
+		return compileNVRTC(ctx, u, arch)
 	}
 	c := compiled{record: record{Unit: u.name, Arch: arch, Flags: u.flags, Smem: smemOf(u)}}
 	src, err := u.source()
@@ -863,7 +865,7 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	}
 	c.Source = sha256Hex([]byte(src))
 	tu := &cudacompilecheck.TU{Source: []byte(src), Arch: arch, Flags: u.flags}
-	res, err := tc.Compile(context.Background(), tu)
+	res, err := tc.Compile(ctx, tu)
 	if err != nil {
 		c.Error = refusal(err)
 		return c
@@ -880,7 +882,7 @@ func compileUnit(tc *cudacompilecheck.Toolchain, u unit, arch string) compiled {
 	c.SASS = sha256Hex(res.SASS)
 	c.sass = res.SASS
 	c.Text = res.Text
-	ptx, err := nvccPTX(context.Background(), src, arch, u.flags)
+	ptx, err := nvccPTX(ctx, src, arch, u.flags)
 	if err != nil {
 		c.Error = refusal(err)
 		return c

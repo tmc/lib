@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
@@ -91,8 +92,9 @@ template<typename T,int N>struct tvec{T data[N];T& operator[](int i){return data
 			if e := os.WriteFile(file, []byte(source), 0600); e != nil {
 				t.Fatal(e)
 			}
-			if out, e := exec.Command(compiler, "-std=c++17", file, "-o", binary).CombinedOutput(); e != nil {
-				t.Fatalf("compile: %v %s", e, out)
+			ctx := testdeadline.Context(t)
+			if out, e := testdeadline.Command(ctx, compiler, "-std=c++17", file, "-o", binary).CombinedOutput(); e != nil {
+				t.Fatalf("compile: %v %s", testdeadline.Err(ctx, e), out)
 			}
 			if out, e := exec.Command(binary).CombinedOutput(); e != nil {
 				t.Fatalf("execute: %v %s", e, out)

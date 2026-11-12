@@ -62,7 +62,7 @@ func mhcBuildExtensionHost(t *testing.T, source, main string) string {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", path, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O0", "-ffp-contract=off", path, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("extension build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin

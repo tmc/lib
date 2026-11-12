@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudasass"
 )
@@ -57,14 +58,15 @@ func loopBodySASSInstructions(t *testing.T, dev *cuda.Device, ptx string) (int, 
 	if err := os.WriteFile(ptxPath, []byte(ptx), 0o600); err != nil {
 		return 0, err
 	}
-	compile := exec.Command(ptxas, "-arch=sm_"+fmt.Sprintf("%d%d", major, minor), "-lineinfo", "-o", cubinPath, ptxPath)
+	ctx := testdeadline.Context(t)
+	compile := testdeadline.Command(ctx, ptxas, "-arch=sm_"+fmt.Sprintf("%d%d", major, minor), "-lineinfo", "-o", cubinPath, ptxPath)
 	if out, err := compile.CombinedOutput(); err != nil {
-		return 0, fmt.Errorf("ptxas: %w: %s", err, out)
+		return 0, fmt.Errorf("ptxas: %w: %s", testdeadline.Err(ctx, err), out)
 	}
-	disassemble := exec.Command(nvdisasm, "-g", cubinPath)
+	disassemble := testdeadline.Command(ctx, nvdisasm, "-g", cubinPath)
 	out, err := disassemble.CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("nvdisasm: %w: %s", err, out)
+		return 0, fmt.Errorf("nvdisasm: %w: %s", testdeadline.Err(ctx, err), out)
 	}
 	parsed, err := cudasass.Parse(bytes.NewReader(out))
 	if err != nil {

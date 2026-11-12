@@ -777,7 +777,7 @@ func compileAndDisassembleDecoderSASS(t *testing.T, nvccPath, nvdisasmPath, src 
 	var lastOut []byte
 	var compErr error
 	for _, arch := range []string{"sm_121a", "sm_100a", "sm_90a", "sm_89", "sm_80"} {
-		cmd := exec.CommandContext(ctx, nvccPath, "-std=c++17", "--use_fast_math", "-arch="+arch, "-I", dir, "-cubin", cuPath, "-o", cubinPath)
+		cmd := testdeadline.Command(ctx, nvccPath, "-std=c++17", "--use_fast_math", "-arch="+arch, "-I", dir, "-cubin", cuPath, "-o", cubinPath)
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			compErr = nil
@@ -790,7 +790,7 @@ func compileAndDisassembleDecoderSASS(t *testing.T, nvccPath, nvdisasmPath, src 
 		t.Fatalf("nvcc -cubin decoder.cu: %v\n%s", testdeadline.Err(ctx, compErr), lastOut)
 	}
 
-	sassOut, err := exec.CommandContext(ctx, nvdisasmPath, "-c", cubinPath).CombinedOutput()
+	sassOut, err := testdeadline.Command(ctx, nvdisasmPath, "-c", cubinPath).CombinedOutput()
 	if err != nil {
 		t.Fatalf("nvdisasm -c decoder.cubin: %v\n%s", testdeadline.Err(ctx, err), sassOut)
 	}

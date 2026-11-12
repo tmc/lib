@@ -123,7 +123,7 @@ static unsigned __float_as_int(float a) { unsigned v;std::memcpy(&v,&a,4);return
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	cmd := exec.CommandContext(ctx, "/usr/bin/clang++", "-std=c++17", "-O0", "-ffp-contract=off", "-fno-fast-math", path, "-o", bin)
+	cmd := testdeadline.Command(ctx, "/usr/bin/clang++", "-std=c++17", "-O0", "-ffp-contract=off", "-fno-fast-math", path, "-o", bin)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile actual ordinary source: %v\n%s", testdeadline.Err(ctx, err), output)
 	}

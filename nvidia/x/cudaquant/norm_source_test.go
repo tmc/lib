@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 type normFixture struct {
@@ -188,8 +190,9 @@ extern dim blockIdx,threadIdx;
 				t.Fatal(err)
 			}
 			binary := filepath.Join(dir, "norm")
-			if out, err := exec.Command(compiler, "-std=c++17", "-O1", "-ffp-contract=off", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
-				t.Fatalf("compile: %v\n%s", err, out)
+			ctx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", "-ffp-contract=off", "-I", dir, path, "-o", binary).CombinedOutput(); err != nil {
+				t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 			got, err := exec.Command(binary).Output()
 			if err != nil {

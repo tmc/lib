@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/nvvmx"
 )
 
@@ -75,9 +76,10 @@ func verifyABIR(t *testing.T, ir []byte, name string) {
 		t.Log("clang is not on PATH; skipping only IR verification")
 		return
 	}
-	cmd := exec.Command(clang, "-x", "ir", "-S", "-emit-llvm", "-o", "/dev/null", "-")
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, clang, "-x", "ir", "-S", "-emit-llvm", "-o", "/dev/null", "-")
 	cmd.Stdin = bytes.NewReader(ir)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("clang rejected %s A/B input: %v\n%s\n%s", name, err, out, ir)
+		t.Fatalf("clang rejected %s A/B input: %v\n%s\n%s", name, testdeadline.Err(ctx, err), out, ir)
 	}
 }

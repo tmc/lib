@@ -64,7 +64,7 @@ func TestStartMissingLayoutAPI(t *testing.T) {
 		flag = "-dynamiclib"
 	}
 	ctx := testdeadline.Context(t)
-	if output, err := exec.CommandContext(ctx, cc, flag, "-fPIC", source, "-o", library).CombinedOutput(); err != nil {
+	if output, err := testdeadline.Command(ctx, cc, flag, "-fPIC", source, "-o", library).CombinedOutput(); err != nil {
 		t.Fatalf("build CPU CUPTI stub: %v\n%s", testdeadline.Err(ctx, err), output)
 	}
 	executable, err := os.Executable()

@@ -313,13 +313,13 @@ func TestNativeTMEMReference(t *testing.T) {
 	if os.Getenv("CUDA_TMEM_TEST") != "1" {
 		args = []string{"-arch=sm_100a", "-cubin", src, "-o", outPath}
 	}
-	if out, err := exec.Command(nvcc, args...).CombinedOutput(); err != nil {
-		t.Fatalf("tcgen05 fixture compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, nvcc, args...).CombinedOutput(); err != nil {
+		t.Fatalf("tcgen05 fixture compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if os.Getenv("CUDA_TMEM_TEST") != "1" {
 		return
 	}
-	ctx := testdeadline.Context(t)
 	if out, err := exec.CommandContext(ctx, outPath).CombinedOutput(); err != nil {
 		t.Fatalf("tcgen05 fixture run: %v\n%s", testdeadline.Err(ctx, err), out)
 	}

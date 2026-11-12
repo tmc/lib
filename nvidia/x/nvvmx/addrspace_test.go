@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestAddrSpace_InfersSharedSlot(t *testing.T) {
@@ -483,10 +485,11 @@ func verifyIRWithClang(t *testing.T, ir []byte) {
 		t.Log("clang is not on PATH; skipping only IR verification")
 		return
 	}
-	cmd := exec.Command(clang, "-x", "ir", "-S", "-emit-llvm", "-o", "/dev/null", "-")
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, clang, "-x", "ir", "-S", "-emit-llvm", "-o", "/dev/null", "-")
 	cmd.Stdin = bytes.NewReader(ir)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("clang rejected rewritten IR: %v\n%s\n%s", err, out, ir)
+		t.Fatalf("clang rejected rewritten IR: %v\n%s\n%s", testdeadline.Err(ctx, err), out, ir)
 	}
 }
 

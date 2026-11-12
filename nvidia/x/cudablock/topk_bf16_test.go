@@ -72,7 +72,7 @@ func topkBF16BuildHost(t *testing.T, source string) string {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("BF16 source emulation build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	return bin

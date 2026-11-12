@@ -69,7 +69,7 @@ int main() {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, nvcc, "-std=c++17", "-arch=sm_121a", file, "-o", binary).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, nvcc, "-std=c++17", "-arch=sm_121a", file, "-o", binary).CombinedOutput(); err != nil {
 		t.Fatalf("compile Q8 fixture: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if out, err := exec.CommandContext(ctx, binary).CombinedOutput(); err != nil {

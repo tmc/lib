@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudair"
 )
 
@@ -196,8 +197,9 @@ struct Coordinate { int x; } blockIdx,threadIdx,blockDim{32};
 	if e := os.WriteFile(file, []byte(preamble+source+main.String()), 0600); e != nil {
 		t.Fatal(e)
 	}
-	if out, e := exec.Command(compiler, "-std=c++17", "-O0", file, "-o", binaryPath).CombinedOutput(); e != nil {
-		t.Fatalf("compile generated bodies: %v\n%s", e, out)
+	ctx := testdeadline.Context(t)
+	if out, e := testdeadline.Command(ctx, compiler, "-std=c++17", "-O0", file, "-o", binaryPath).CombinedOutput(); e != nil {
+		t.Fatalf("compile generated bodies: %v\n%s", testdeadline.Err(ctx, e), out)
 	}
 	out, e := exec.Command(binaryPath).Output()
 	if e != nil {

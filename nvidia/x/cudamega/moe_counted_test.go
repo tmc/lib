@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudamoe"
@@ -223,8 +224,9 @@ int main() {
 	if err := os.WriteFile(path, []byte(stub+source+main), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(compiler, "-std=c++11", "-ffp-contract=off", path, "-o", binary).CombinedOutput(); err != nil {
-		t.Fatalf("host payload compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++11", "-ffp-contract=off", path, "-o", binary).CombinedOutput(); err != nil {
+		t.Fatalf("host payload compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	if out, err := exec.Command(binary).CombinedOutput(); err != nil {
 		t.Fatalf("host payload arithmetic/owner guards: %v\n%s", err, out)

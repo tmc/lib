@@ -12,7 +12,6 @@ import (
 	"go/printer"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -476,7 +475,7 @@ func compileRunTotal(t *testing.T, nvcc, target, dir, name, src string) (uint32,
 	}
 
 	runCtx := testdeadline.Context(t)
-	run := exec.CommandContext(runCtx, bin)
+	run := testdeadline.Command(runCtx, bin)
 	out, _ := run.CombinedOutput()
 	retainClusterRun(t, dir, name, run.Args, out)
 	if run.ProcessState == nil {
@@ -520,9 +519,8 @@ func clusterFixtureBinary(t *testing.T, nvcc, target, dir, name, src string) (st
 	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	build := exec.CommandContext(ctx, nvcc, "-arch="+target, "-o", bin, file)
+	ctx := testdeadline.Context(t)
+	build := testdeadline.Command(ctx, nvcc, "-arch="+target, "-o", bin, file)
 	out, buildErr := build.CombinedOutput()
 	command, _ := json.Marshal(build.Args)
 	for path, data := range map[string][]byte{"build-command.json": command, "build-output.txt": out} {
@@ -531,7 +529,7 @@ func clusterFixtureBinary(t *testing.T, nvcc, target, dir, name, src string) (st
 		}
 	}
 	if buildErr != nil {
-		return "", fmt.Errorf("nvcc %s: %w: %s", target, buildErr, out)
+		return "", fmt.Errorf("nvcc %s: %w: %s", target, testdeadline.Err(ctx, buildErr), out)
 	}
 	image, err := os.ReadFile(bin)
 	if err != nil {
@@ -1180,7 +1178,7 @@ func runRankGeometryEnv(t *testing.T, getenv func(string) string, clusterSize in
 	}
 
 	runCtx := testdeadline.Context(t)
-	run := exec.CommandContext(runCtx, bin)
+	run := testdeadline.Command(runCtx, bin)
 	out, err := run.CombinedOutput()
 	retainClusterRun(t, dir, "geom", run.Args, out)
 	if runCtx.Err() != nil {

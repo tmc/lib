@@ -48,7 +48,7 @@ void __syncthreads() {
 		t.Fatal(err)
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-pthread", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-pthread", "-O0", path, "-o", bin).CombinedOutput(); err != nil {
 		t.Fatalf("parallel host build: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	for _, f := range topkFixtures() {

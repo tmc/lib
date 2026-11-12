@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // This checks the emitted source with only a CUDA header shim and simulated
@@ -39,10 +41,11 @@ static_assert(negative.q[0] == -127, "q8_1 signed payload");
 				}
 			}
 			// Plain char may be unsigned. Q8 bytes must remain explicitly signed.
-			cmd := exec.Command(compiler, "-std=c++17", "-fsyntax-only", "-funsigned-char",
+			ctx := testdeadline.Context(t)
+			cmd := testdeadline.Command(ctx, compiler, "-std=c++17", "-fsyntax-only", "-funsigned-char",
 				"-nostdinc", "-nostdinc++", "-I", dir, filepath.Join(dir, "norm.cc"))
 			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("compile without host headers: %v\n%s", err, out)
+				t.Fatalf("compile without host headers: %v\n%s", testdeadline.Err(ctx, err), out)
 			}
 		})
 	}

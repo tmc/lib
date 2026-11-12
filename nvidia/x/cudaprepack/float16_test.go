@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestFloat16Rounding(t *testing.T) {
@@ -64,8 +66,9 @@ int main() {
 		t.Fatal(err)
 	}
 	binaryPath := filepath.Join(dir, "half")
-	if out, err := exec.Command(compiler, "-std=c++17", "-O1", path, "-o", binaryPath).CombinedOutput(); err != nil {
-		t.Fatalf("compile: %v\n%s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++17", "-O1", path, "-o", binaryPath).CombinedOutput(); err != nil {
+		t.Fatalf("compile: %v\n%s", testdeadline.Err(ctx, err), out)
 	}
 	var words []uint32
 	seed := uint32(0x6a09e667)

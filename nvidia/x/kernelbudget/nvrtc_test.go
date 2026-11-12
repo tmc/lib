@@ -2,6 +2,7 @@ package kernelbudget
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cudacompilecheck"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
@@ -122,7 +124,7 @@ func (u *unit) text(src string) (string, error) {
 // whose SASS differs from the one NVRTC itself produced. For a virtual
 // target, compute_XY, NVRTC produces PTX only, and ptxas assembles it for
 // arch as the driver does when it loads the PTX.
-func compileNVRTC(u unit, arch string) compiled {
+func compileNVRTC(ctx context.Context, u unit, arch string) compiled {
 	c := compiled{record: record{Unit: u.name, Arch: arch, Smem: smemOf(u)}}
 	fail := func(format string, args ...any) compiled {
 		c.Error = fmt.Sprintf(format, args...)
@@ -210,18 +212,18 @@ func compileNVRTC(u unit, arch string) compiled {
 		args = append(args, "-lineinfo")
 	}
 	ptxasCubin := filepath.Join(dir, "ptxas.cubin")
-	out, err := exec.Command(ptxas, append(args, "-o", ptxasCubin, ptxFile)...).CombinedOutput()
+	out, err := testdeadline.Command(ctx, ptxas, append(args, "-o", ptxasCubin, ptxFile)...).CombinedOutput()
 	if err != nil {
-		return fail("ptxas %s: %v\n%s", arch, err, out)
+		return fail("ptxas %s: %v\n%s", arch, testdeadline.Err(ctx, err), out)
 	}
 	c.PTXAS = ptxasReport(bytes.ReplaceAll(out, []byte(dir+string(filepath.Separator)), nil))
 	if len(c.PTXAS) == 0 {
 		return fail("no ptxas report in ptxas output:\n%s", out)
 	}
 	nvdisasm := filepath.Join(filepath.Dir(ptxas), "nvdisasm")
-	sass, err := exec.Command(nvdisasm, "-c", ptxasCubin).Output()
+	sass, err := testdeadline.Command(ctx, nvdisasm, "-c", ptxasCubin).Output()
 	if err != nil {
-		return fail("nvdisasm %s: %v", arch, err)
+		return fail("nvdisasm %s: %v", arch, testdeadline.Err(ctx, err))
 	}
 	// The text bytes are ptxas's cubin's, whose SASS is NVRTC's (below)
 	// and which a virtual target also has.
@@ -233,9 +235,9 @@ func compileNVRTC(u unit, arch string) compiled {
 		return fail("%v", err)
 	}
 	if !virtual {
-		nvrtcSASS, err := exec.Command(nvdisasm, "-c", nvrtcCubin).Output()
+		nvrtcSASS, err := testdeadline.Command(ctx, nvdisasm, "-c", nvrtcCubin).Output()
 		if err != nil {
-			return fail("nvdisasm %s: %v", arch, err)
+			return fail("nvdisasm %s: %v", arch, testdeadline.Err(ctx, err))
 		}
 		if !bytes.Equal(sass, nvrtcSASS) {
 			return fail("ptxas's SASS (sha256 %s) differs from NVRTC's cubin (sha256 %s)", sha256Hex(sass), sha256Hex(nvrtcSASS))

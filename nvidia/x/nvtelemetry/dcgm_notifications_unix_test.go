@@ -44,7 +44,7 @@ void fixture_emit(void){response r={0x2000020,64,{9007199254740993ULL,23},7};cb(
 		args[0] = "-dynamiclib"
 	}
 	ctx := testdeadline.Context(t)
-	if out, err := exec.CommandContext(ctx, cc, args...).CombinedOutput(); err != nil {
+	if out, err := testdeadline.Command(ctx, cc, args...).CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v %s", testdeadline.Err(ctx, err), out)
 	}
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPolicyNativePipelineChild$", "-test.count=1")

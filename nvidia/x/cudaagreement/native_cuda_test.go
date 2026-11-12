@@ -3,13 +3,13 @@ package cudaagreement_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/tmc/lib/nvidia/driver"
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudakernel"
 	"github.com/tmc/lib/nvidia/x/cudamega"
@@ -29,10 +29,11 @@ func nvccCUBIN(t *testing.T, name, src, target string) ([]byte, error) {
 	if err := os.WriteFile(cu, []byte(src), 0o644); err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(nvcc, "-cubin", "-arch="+target, "-o", out, cu)
+	ctx := testdeadline.Context(t)
+	cmd := testdeadline.Command(ctx, nvcc, "-cubin", "-arch="+target, "-o", out, cu)
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Logf("%s\n%s", cmd, b)
-		return nil, err
+		return nil, testdeadline.Err(ctx, err)
 	}
 	t.Logf("compiled %s: %s", name, cmd)
 	return os.ReadFile(out)

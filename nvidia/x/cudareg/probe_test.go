@@ -3,10 +3,10 @@ package cudareg_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudareg"
 )
@@ -98,7 +98,9 @@ func assemble(t *testing.T, ptxas, target, isa, insn string) ([]byte, error) {
 	if err := os.WriteFile(src, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return exec.Command(ptxas, "-arch="+target, src, "-o", filepath.Join(dir, "out.cubin")).CombinedOutput()
+	ctx := testdeadline.Context(t)
+	out, err := testdeadline.Command(ctx, ptxas, "-arch="+target, src, "-o", filepath.Join(dir, "out.cubin")).CombinedOutput()
+	return out, testdeadline.Err(ctx, err)
 }
 
 // TestUnprobedTargetIsAdmitted covers the failure this package had in the

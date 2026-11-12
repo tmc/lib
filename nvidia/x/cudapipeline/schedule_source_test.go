@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudapipeline"
 )
 
@@ -116,8 +117,9 @@ return 0;}
 			bin := filepath.Join(dir, "oracle")
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
-			if out, err := exec.CommandContext(ctx, compiler, "-std=c++20", "-pthread", "-I", dir, input, "-o", bin).CombinedOutput(); err != nil {
-				t.Fatalf("host source compile: %v %s", err, out)
+			buildCtx := testdeadline.Context(t)
+			if out, err := testdeadline.Command(buildCtx, compiler, "-std=c++20", "-pthread", "-I", dir, input, "-o", bin).CombinedOutput(); err != nil {
+				t.Fatalf("host source compile: %v %s", testdeadline.Err(buildCtx, err), out)
 			}
 
 			if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
@@ -180,8 +182,9 @@ for(int i=1152;i<1184;i++)if(output[i]!=219)return 30+mode;
 	bin := filepath.Join(dir, "copy-fixture")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++20", "-arch=sm_80", path, "-o", bin, "-lcuda").CombinedOutput(); err != nil {
-		t.Fatalf("CUDA compile: %v %s", err, out)
+	buildCtx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(buildCtx, compiler, "-std=c++20", "-arch=sm_80", path, "-o", bin, "-lcuda").CombinedOutput(); err != nil {
+		t.Fatalf("CUDA compile: %v %s", testdeadline.Err(buildCtx, err), out)
 	}
 	if current, err := pipelineNativeAdmission(os.Getenv); err != nil || current != admission {
 		t.Fatalf("native admission changed before launch: %v", err)

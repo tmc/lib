@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudalock"
 )
 
@@ -125,8 +126,9 @@ if(admittedDevice("short",&ordinal)==0)return 3;return 0;}`
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, compiler, "-std=c++17", "-I", dir, path, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("compile selection control: %v %s", err, out)
+	buildCtx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(buildCtx, compiler, "-std=c++17", "-I", dir, path, "-o", bin).CombinedOutput(); err != nil {
+		t.Fatalf("compile selection control: %v %s", testdeadline.Err(buildCtx, err), out)
 	}
 	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); err != nil {
 		t.Fatalf("device selection control: %v %s", err, out)

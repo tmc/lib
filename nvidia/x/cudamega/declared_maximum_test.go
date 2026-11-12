@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudataskgraph"
 )
@@ -89,8 +90,9 @@ int main(){
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(compiler, "-std=c++11", cc, "-o", bin).CombinedOutput(); err != nil {
-		t.Fatalf("host ordinary compile: %v %s", err, out)
+	ctx := testdeadline.Context(t)
+	if out, err := testdeadline.Command(ctx, compiler, "-std=c++11", cc, "-o", bin).CombinedOutput(); err != nil {
+		t.Fatalf("host ordinary compile: %v %s", testdeadline.Err(ctx, err), out)
 	}
 	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("host ordinary extent guard: %v %s", err, out)
