@@ -1658,7 +1658,10 @@ func TestCapabilityReportsProducerBounds(t *testing.T) {
 // hang, and any record it wrote would interleave with the parent's into a
 // single journal. The child must exit promptly and contribute nothing.
 func TestForkedChildGoesInert(t *testing.T) {
-	result, status, captures := run(t, "fork", "1", "8", "512", "0")
+	// The run offers fewer records than the producer's queue holds, so none
+	// can be dropped for capacity however slowly a loaded host drains them:
+	// this test asks about the fork, not about throughput.
+	result, status, captures := run(t, "fork", "1", "2", "256", "0")
 	if result.ChildExited != 1 {
 		t.Fatalf("forked child did not exit on its own; it hung finalizing an agent it does not own")
 	}
@@ -1668,8 +1671,11 @@ func TestForkedChildGoesInert(t *testing.T) {
 	// One journal, not two: the child must not have opened or written one.
 	c := only(t, captures)
 	checkReconciles(t, c, result.Offered)
+	if c.finalized.Offered == 0 || c.finalized.Offered > uint64(c.capability.QueueCapacity) {
+		t.Fatalf("run offered %d records to a queue of %d, want some and no more than it holds", c.finalized.Offered, c.capability.QueueCapacity)
+	}
 	if c.finalized.State != "collected" {
-		t.Errorf("state = %q, want collected", c.finalized.State)
+		t.Errorf("state = %q, want collected; finalized %+v, failures %q", c.finalized.State, *c.finalized, c.failures)
 	}
 	if !status.Exited() || status.ExitStatus() != 0 {
 		t.Errorf("status = %v, want a clean exit", status)
