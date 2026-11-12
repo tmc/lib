@@ -23,7 +23,7 @@ func TestKernelReport(t *testing.T) {
 	}
 	var got []KernelStat
 	for _, k := range r.Kernels {
-		k.Configs, k.Resources = nil, KernelResources{}
+		k.Configs, k.Resources, k.Code = nil, KernelResources{}, KernelCode{}
 		got = append(got, k)
 	}
 	want := []KernelStat{

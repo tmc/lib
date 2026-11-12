@@ -442,7 +442,7 @@ func TestKernelsCommandWindows(t *testing.T) {
 			[]string{"4 526 526 131 42 400 40 400 1 131.5 40 0+0 6", "steps: 4 (nvtx:decode)", "5 4 4 12 730 110 726 92 610"}, []string{"compile_probe", "late"}, ""},
 		{"by launches", []string{"-window", "decode", "-sort", "launches", path}, []string{"order: launch count"}, nil, ""},
 		{"ledger", []string{"-window", "decode", "-per-step", "4", "-ledger", "-grep", "^attn$", path},
-			[]string{"cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=" + sum + " cudaprof_revision=unknown agent_revision=unknown module_sha256=unknown source_sha256=unknown kernel=\"attn\"",
+			[]string{"cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 code_bytes=unknown const_bytes=unknown reuse_median_bytes=unknown reuse_max_bytes=unknown capture_sha256=" + sum + " cudaprof_revision=unknown agent_revision=unknown module_sha256=unknown source_sha256=unknown kernel=\"attn\"",
 				// The capture line keeps the window's totals whatever -grep keeps.
 				"cudaprof-ledger-capture window=decode window_ns=3600 busy_ns=660 coverage=0.1833 kernel_exclusive_ns=660 kernel_launches=19 unresolved_ns=0 capture_sha256=" + sum},
 			[]string{"mlp", "Validity"}, ""},

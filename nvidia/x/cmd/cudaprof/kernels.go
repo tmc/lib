@@ -41,6 +41,7 @@ type KernelStat struct {
 	MaxNanos          int64               `json:"max_ns"`
 	PerStep           *kernelstat.PerStep `json:"per_step,omitempty"`
 	Resources         KernelResources     `json:"resources"`
+	Code              KernelCode          `json:"code"`
 	Configs           []LaunchConfigCount `json:"configs,omitempty"`
 	UnrecordedConfigs int                 `json:"unrecorded_configs,omitempty"`
 }
@@ -63,6 +64,11 @@ type KernelReport struct {
 	// Graphs measures the window's CUDA graph replays; see
 	// kernelstat.Replay for why the device span and the kernel sum differ.
 	Graphs []kernelstat.Graph `json:"graph_replays,omitempty"`
+	// Edges measures the overlap between consecutive nodes of each graph,
+	// over its replays; see kernelstat.Edge.
+	Edges []kernelstat.Edge `json:"graph_edges,omitempty"`
+	// Code is the distinct code the window and its steps ran.
+	Code *KernelCodeReport `json:"code,omitempty"`
 	// Arch is the architecture blocks per SM are computed for, and
 	// ArchBasis where it came from: "capture provenance", "module images"
 	// (what the code was built for) or "-arch". Both are empty when
@@ -261,6 +267,8 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 	}
 	ids := identify(inside, key)
 	resolver := newResourceResolver(cap, r.Arch, kopts.census)
+	codeOf := resolver.codeSizes()
+	reuse := kernelstat.ReuseDistances(inside, codeOf)
 	uneven := 0
 	for _, st := range stats {
 		t, l := side.ops[st.Kernel], side.launches[st.Kernel]
@@ -282,8 +290,16 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 			MinNanos:          st.MinNanos,
 			MaxNanos:          st.MaxNanos,
 			Resources:         resolver.resolve(st.Resources, ids[st.Kernel]),
+			Code:              resolver.code(ids[st.Kernel]),
 			Configs:           l.configCounts(),
 			UnrecordedConfigs: l.unrecorded,
+		}
+		if name, ok := only(ids[st.Kernel].names); ok {
+			if module, ok := only(ids[st.Kernel].modules); ok {
+				if ru, ok := reuse[codeOf(timeline.Activity{Name: name, Module: module}).ID]; ok && ru.Reuses > 0 {
+					k.Code.Reuse = &ru
+				}
+			}
 		}
 		if r.Steps != nil {
 			per, err := st.PerStep(r.Steps.Steps)
@@ -315,6 +331,17 @@ func kernelReport(cap *cudacapture.Capture, re *regexp.Regexp, opts compareOptio
 	default:
 		r.Graphs = kernelstat.Graphs(replays)
 	}
+	nodes, err := kernelstat.Nodes(inside)
+	if err != nil && !errors.Is(err, kernelstat.ErrUnseparated) {
+		return nil, err
+	}
+	switch r.Edges, err = kernelstat.Edges(nodes); {
+	case errors.Is(err, kernelstat.ErrUnordered):
+		r.Coverage = append(r.Coverage, "graph node overlap is given per replay only, not per edge: "+err.Error())
+	case err != nil:
+		return nil, err
+	}
+	r.Code = codeReport(inside, nodes, sel, records, kopts.perStep, codeOf)
 	r.Coverage = append(r.Coverage, r.coverage(stats, outside, uneven, records)...)
 	return r, nil
 }
@@ -380,6 +407,12 @@ func (r *KernelReport) write(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM (%s); unknown is never a default.\n", arch)
 	fmt.Fprintln(w, "configs: distinct launch configurations, the most launched first; - when not recorded.")
+	code := r.Code.known()
+	if code {
+		fmt.Fprintln(w, "code: bytes of the kernel's .text section in its module image; const: its constants, not part of code; reuse: other kernels' code launched between two launches (see code, below).")
+	} else if r.Code != nil && r.Code.Window.Kernels > 0 {
+		fmt.Fprintln(w, "code: unknown for every kernel of the window: the capture holds no module image with a .text section for any of them.")
+	}
 	head := "launches\tsummed\texclusive\tmean\tmedian\tp90\tmin\tmax\t"
 	if r.Steps != nil {
 		fmt.Fprintf(w, "steps: %d (%s); /step columns divide launches and summed ns by it.\n", r.Steps.Steps, r.Steps.Source)
@@ -391,7 +424,11 @@ func (r *KernelReport) write(w io.Writer) error {
 	}
 	fmt.Fprintf(w, "order: %s\n", order)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, head+"regs\tsmem\tblk/SM\tconfigs\t  kernel")
+	head += "regs\tsmem\tblk/SM\t"
+	if code {
+		head += "code\tconst\treuse median\treuse max\t"
+	}
+	fmt.Fprintln(tw, head+"configs\t  kernel")
 	for _, k := range r.Kernels {
 		configs := "-"
 		if len(k.Configs) > 0 {
@@ -406,12 +443,23 @@ func (r *KernelReport) write(w io.Writer) error {
 			}
 			fmt.Fprintf(tw, "%s%s\t%s\t", strconv.FormatFloat(p.Launches, 'g', 6, 64), mark, strconv.FormatFloat(p.SumNanos, 'f', 1, 64))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t  %s\n", k.Resources.RegistersPerThread, k.Resources.sharedCell(), k.Resources.blocksCell(), configs, k.Kernel)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t", k.Resources.RegistersPerThread, k.Resources.sharedCell(), k.Resources.blocksCell())
+		if code {
+			reuseMedian, reuseMax := k.Code.reuseCells()
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t", bytesCell(k.Code.TextBytes), bytesCell(k.Code.ConstantBytes), reuseMedian, reuseMax)
+		}
+		fmt.Fprintf(tw, "%s\t  %s\n", configs, k.Kernel)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	return r.writeGraphs(w)
+	if err := r.writeGraphs(w); err != nil {
+		return err
+	}
+	if err := r.writeEdges(w); err != nil {
+		return err
+	}
+	return r.Code.write(w)
 }
 
 // writeGraphs prints the graph replay section.
@@ -481,9 +529,10 @@ func (r *KernelReport) writeLedger(w io.Writer) error {
 			}
 			return r.String()
 		}
-		fmt.Fprintf(&b, " regs=%s smem_static=%s smem_dynamic=%s threads=%s blocks_per_sm=%s %s module_sha256=%s source_sha256=%s kernel=%q",
+		reuseMedian, reuseMax := k.Code.reuseCells()
+		fmt.Fprintf(&b, " regs=%s smem_static=%s smem_dynamic=%s threads=%s blocks_per_sm=%s code_bytes=%s const_bytes=%s reuse_median_bytes=%s reuse_max_bytes=%s %s module_sha256=%s source_sha256=%s kernel=%q",
 			field(res.RegistersPerThread), field(res.StaticSharedBytes), field(res.DynamicSharedBytes), field(res.ThreadsPerBlock),
-			res.blocksCell(), made, unknown(res.ModuleSHA256), unknown(res.SourceSHA256), k.Kernel)
+			res.blocksCell(), bytesCell(k.Code.TextBytes), bytesCell(k.Code.ConstantBytes), reuseMedian, reuseMax, made, unknown(res.ModuleSHA256), unknown(res.SourceSHA256), k.Kernel)
 		if _, err := fmt.Fprintln(w, b.String()); err != nil {
 			return err
 		}

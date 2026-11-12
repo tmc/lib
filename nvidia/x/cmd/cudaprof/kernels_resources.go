@@ -177,8 +177,10 @@ type resourceResolver struct {
 	arch   string
 	census kernelCensus
 
-	// images caches the kernels each module image defines, by file name.
+	// images caches the kernels each module image defines, by file name,
+	// and sizes their section sizes.
 	images map[string]map[string]*cudaoccupancy.KernelResource
+	sizes  map[string]*sectionSizes
 }
 
 func newResourceResolver(cap *cudacapture.Capture, arch string, census kernelCensus) *resourceResolver {

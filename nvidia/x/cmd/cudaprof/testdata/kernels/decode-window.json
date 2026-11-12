@@ -131,6 +131,19 @@
 				"blocks_per_sm_limit": "none",
 				"blocks_per_sm_basis": "launch records"
 			},
+			"code": {
+				"text_bytes": null,
+				"constant_bytes": null,
+				"unknown": "the capture holds no one module image for the kernel",
+				"reuse": {
+					"reuses": 3,
+					"median_bytes": 0,
+					"max_bytes": 0,
+					"median_launches": 4,
+					"max_launches": 4,
+					"lower_bound": true
+				}
+			},
 			"configs": [
 				{
 					"grid": [
@@ -185,6 +198,19 @@
 				"blocks_per_sm": null,
 				"blocks_per_sm_unknown": "the shared memory an SM is charged is in the module image, which the capture does not hold"
 			},
+			"code": {
+				"text_bytes": null,
+				"constant_bytes": null,
+				"unknown": "the capture holds no one module image for the kernel",
+				"reuse": {
+					"reuses": 7,
+					"median_bytes": 0,
+					"max_bytes": 0,
+					"median_launches": 0,
+					"max_launches": 3,
+					"lower_bound": true
+				}
+			},
 			"configs": [
 				{
 					"grid": [
@@ -238,6 +264,19 @@
 				"blocks_per_sm": null,
 				"blocks_per_sm_unknown": "threads per block unknown"
 			},
+			"code": {
+				"text_bytes": null,
+				"constant_bytes": null,
+				"unknown": "the capture holds no one module image for the kernel",
+				"reuse": {
+					"reuses": 2,
+					"median_bytes": 0,
+					"max_bytes": 0,
+					"median_launches": 4,
+					"max_launches": 4,
+					"lower_bound": true
+				}
+			},
 			"unrecorded_configs": 3
 		},
 		{
@@ -276,6 +315,19 @@
 				"blocks_per_sm": null,
 				"blocks_per_sm_unknown": "threads per block unknown"
 			},
+			"code": {
+				"text_bytes": null,
+				"constant_bytes": null,
+				"unknown": "the capture holds no one module image for the kernel",
+				"reuse": {
+					"reuses": 3,
+					"median_bytes": 0,
+					"max_bytes": 0,
+					"median_launches": 4,
+					"max_launches": 4,
+					"lower_bound": true
+				}
+			},
 			"unrecorded_configs": 4
 		}
 	],
@@ -296,9 +348,35 @@
 			"idle_ns": 120
 		}
 	],
+	"code": {
+		"window": {
+			"kernels": 4,
+			"text_bytes": 0,
+			"unknown_kernels": 4
+		},
+		"steps": [
+			{
+				"steps": "graph 5",
+				"count": 4,
+				"median_kernels": 2,
+				"median_text_bytes": 0,
+				"max_text_bytes": 0,
+				"steps_with_unknown_kernels": 4
+			},
+			{
+				"steps": "nvtx:decode",
+				"count": 4,
+				"median_kernels": 4,
+				"median_text_bytes": 0,
+				"max_text_bytes": 0,
+				"steps_with_unknown_kernels": 4
+			}
+		]
+	},
 	"arch": "sm_121",
 	"arch_basis": "capture provenance",
 	"coverage": [
+		"graph node overlap is given per replay only, not per edge: graph node kernels do not identify their node: record 15 of capture.journal, graph 5, has no node id",
 		"6 device record(s) lie outside the selected window and are not counted.",
 		"1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.",
 		"the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count."

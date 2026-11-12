@@ -802,6 +802,50 @@ either one: only this table separates them.
 Node kernels are grouped into replays by the correlation id of the graph
 launch.
 
+When the node records carry the id of their node, a second table gives
+the overlap per edge. An edge is two nodes that started one after the
+other in a replay: adjacency in time, which the records give, and not a
+dependency edge of the graph, which they do not. `overlap` is the earlier
+node's end less the later node's start when that is positive, as when the
+later node is launched with programmatic dependent launch; `overlapped`
+counts the replays in which the edge overlapped, and `gap median` is the
+time between the two when they did not. The table lists the 20 edges of
+largest median overlap; JSON `graph_edges` holds every edge. Records
+without node ids give the per-replay overlap only, and a note says so.
+
+### Code bytes
+
+```
+  launches  ...     code    const  reuse median  reuse max  configs  kernel
+         2  ...     4096      256        >=1536     >=1536        -  attention
+         4  ...     1024        0         >=512     >=4096        -  gemv
+
+window: 4 distinct kernels, >=5632 bytes of text, 1 of unknown size
+  steps  kernels median  footprint median  footprint max  steps with unknown  step
+      2               3              5632           5632                   0  graph 5
+```
+
+- `code`: the size in bytes of the section `.text.<kernel>` of the module
+  image the kernel ran from. That is the one definition of code bytes
+  here. The section holds what the compiler emitted into it, a callee it
+  did not inline included; code the kernel reaches in another section is
+  not counted, because the image is not walked as a call graph.
+- `const`: the kernel's `.nv.constant*` sections, never added to `code`.
+- `reuse median`, `reuse max`: over the launches of a kernel after its
+  first, the text bytes of the distinct other kernels launched since its
+  previous launch, each counted once. A kernel launched back to back has
+  a reuse of 0.
+- footprint: the text bytes of the distinct kernels one step ran, each
+  counted once however often it ran. A step is a replay of a graph and,
+  with `-per-step nvtx:NAME`, a range of that name. The `window` line is
+  the same over every launch of the window.
+
+`>=` marks a figure that leaves out a kernel of unknown size, and a row
+that joins several kernels, as the instantiations of a template, has no
+size of its own: `-templates` gives each its row. A capture holding no
+module image prints one line saying so in place of the columns. The
+report prints bytes; it does not compare them with a cache size.
+
 ### Coverage
 
 The report says what its table does not show:
@@ -853,7 +897,7 @@ nothing else:
 
 ```
 cudaprof-ledger-capture window=decode window_ns=3600 busy_ns=660 coverage=0.1833 kernel_exclusive_ns=660 kernel_launches=19 unresolved_ns=0 capture_sha256=... cudaprof_revision=... agent_revision=... report_revision=...
-cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=... cudaprof_revision=... agent_revision=... module_sha256=... source_sha256=... kernel="attn"
+cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 code_bytes=4096 const_bytes=256 reuse_median_bytes=1536 reuse_max_bytes=1536 capture_sha256=... cudaprof_revision=... agent_revision=... module_sha256=... source_sha256=... kernel="attn"
 ```
 
 Every field is `key=value` with no spaces; the kernel name is quoted and
@@ -878,7 +922,8 @@ The statistics are in packages other tools can use, over the records
   `Selection.Activities`.
 - `cudaprof/kernelstat`: `Kernels` (per-launch statistics),
   `Stat.PerStep`, `Count`, `Replays` and `Graphs` (span, kernel sum,
-  busy, overlap and idle per replay and per graph).
+  busy, overlap and idle per replay and per graph), `CodeFootprint`,
+  `ReuseDistances`, `Nodes` and `Edges`.
 
 ## Qualify
 

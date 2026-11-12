@@ -1,0 +1,42 @@
+        window: capture span [1000000,3190000)  graph trace UNREAD
+        phase receipt UNREAD: no capture-range edges; window is first to last device activity
+Validity:
+  LivenessControls: 1 passed, 0 failed (zero_record_drops)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+note: blk/SM is computed for sm_121, the architecture the module images were built for; the capture does not record its device, and a later device of the family runs the same images. Name the device with -arch.
+note: the most launched kernel, gemv (4 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count.
+ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
+mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.
+regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM (sm_121, from module images); unknown is never a default.
+configs: distinct launch configurations, the most launched first; - when not recorded.
+code: bytes of the kernel's .text section in its module image; const: its constants, not part of code; reuse: other kernels' code launched between two launches (see code, below).
+order: summed time; -sort launches ranks by launch count
+  launches  summed  exclusive    mean  median     p90     min     max     regs             smem   blk/SM     code    const  reuse median  reuse max  configs  kernel
+         2  200000     200000  100000  100000  100000  100000  100000  unknown  unknown+unknown  unknown     4096      256        >=1536     >=1536        -  attention
+         4  165000     120000   41250   35000   50000   30000   50000  unknown  unknown+unknown  unknown     1024        0         >=512     >=4096        -  gemv
+         2   40000      40000   20000   20000   20000   20000   20000  unknown  unknown+unknown  unknown      512        0        >=5120     >=5120        -  k0
+         1   10000      10000   10000   10000   10000   10000   10000  unknown  unknown+unknown  unknown  unknown  unknown             -          -        -  k9
+
+graph replays. device span: first node start to last node end of one replay (or its envelope).
+kernel sum: the node durations added up; busy: the time at least one node ran.
+overlap: kernel sum - busy, time the sum counts more than once because nodes ran together.
+idle: span - busy, time inside a replay with no node running. Over resolved replays,
+kernel sum = span + overlap - idle; the kernel columns cover resolved replays only.
+  graph  replays  resolved  nodes  span sum  span median  kernel sum  kernel sum median    busy  overlap   idle
+      5        2         2      8    390000       190000      405000             200000  360000    45000  30000
+
+graph node overlap by edge. An edge is two nodes that started one after the other in a replay; it is adjacency
+in time, not a dependency edge of the graph. overlap: the earlier node's end less the later node's start, when positive.
+2 of 3 edges overlap in some replay; the 2 of largest median overlap:
+  graph  position  replays  overlapped  overlap median  overlap max  gap median  from -> to
+      5         0        2           2           10000        30000           0  attention [11] -> gemv [12]
+      5         2        2           1               0         5000           0  k0 [13] -> gemv [14]
+
+code. code: bytes of the kernel's .text section in its module image; const: its .nv.constant sections, not part of code.
+reuse: text bytes of the distinct other kernels launched between two launches of this one, median and max.
+footprint: text bytes of the distinct kernels one step ran, each counted once. >= marks a figure that leaves out kernels of unknown size.
+window: 4 distinct kernels, >=5632 bytes of text, 1 of unknown size
+  steps  kernels median  footprint median  footprint max  steps with unknown  step
+      2               3              5632           5632                   0  graph 5

@@ -6,6 +6,7 @@ Validity:
   Overhead:         external-posthoc
   Contention:       uncontended (host_cpu=clean)
   ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+note: graph node overlap is given per replay only, not per edge: graph node kernels do not identify their node: record 15 of capture.journal, graph 5, has no node id
 note: 6 device record(s) lie outside the selected window and are not counted.
 note: 1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.
 note: the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count.
@@ -13,6 +14,7 @@ ns. summed: raw launch durations added up; exclusive: each busy instant charged 
 mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.
 regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM (sm_121, from capture provenance); unknown is never a default.
 configs: distinct launch configurations, the most launched first; - when not recorded.
+code: unknown for every kernel of the window: the capture holds no module image with a .text section for any of them.
 steps: 4 (nvtx:decode); /step columns divide launches and summed ns by it.
 order: summed time; -sort launches ranks by launch count
   launches  summed  exclusive  mean  median  p90  min  max  launches/step  ns/step     regs             smem   blk/SM                             configs  kernel

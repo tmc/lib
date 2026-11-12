@@ -610,8 +610,8 @@ func TestCaseLedger(t *testing.T) {
 	made := "capture_sha256=" + sum + " cudaprof_revision=d4e5f6 agent_revision=a1b2c3"
 	want := []string{
 		"cudaprof-ledger-capture window=capture_span window_ns=150000 busy_ns=100000 coverage=0.6667 kernel_exclusive_ns=100000 kernel_launches=6 unresolved_ns=0 " + made + " report_revision=" + currentBuild().Revision,
-		"cudaprof-ledger window=capture_span launches=2 sum_ns=60000 exclusive_ns=60000 mean_ns=30000 median_ns=30000 min_ns=30000 max_ns=30000 steps=2 launches_per_step=1 ns_per_step=30000.0 regs=unknown smem_static=unknown smem_dynamic=unknown threads=unknown blocks_per_sm=unknown " + made + " module_sha256=unknown source_sha256=unknown kernel=\"k2\"",
-		"cudaprof-ledger window=capture_span launches=4 sum_ns=40000 exclusive_ns=40000 mean_ns=10000 median_ns=10000 min_ns=10000 max_ns=10000 steps=2 launches_per_step=2 ns_per_step=20000.0 regs=unknown smem_static=unknown smem_dynamic=unknown threads=unknown blocks_per_sm=unknown " + made + " module_sha256=unknown source_sha256=unknown kernel=\"k1\"",
+		"cudaprof-ledger window=capture_span launches=2 sum_ns=60000 exclusive_ns=60000 mean_ns=30000 median_ns=30000 min_ns=30000 max_ns=30000 steps=2 launches_per_step=1 ns_per_step=30000.0 regs=unknown smem_static=unknown smem_dynamic=unknown threads=unknown blocks_per_sm=unknown code_bytes=unknown const_bytes=unknown reuse_median_bytes=0 reuse_max_bytes=0 " + made + " module_sha256=unknown source_sha256=unknown kernel=\"k2\"",
+		"cudaprof-ledger window=capture_span launches=4 sum_ns=40000 exclusive_ns=40000 mean_ns=10000 median_ns=10000 min_ns=10000 max_ns=10000 steps=2 launches_per_step=2 ns_per_step=20000.0 regs=unknown smem_static=unknown smem_dynamic=unknown threads=unknown blocks_per_sm=unknown code_bytes=unknown const_bytes=unknown reuse_median_bytes=0 reuse_max_bytes=0 " + made + " module_sha256=unknown source_sha256=unknown kernel=\"k1\"",
 	}
 	got := strings.Split(strings.TrimRight(first.String(), "\n"), "\n")
 	if len(got) != len(want) {
