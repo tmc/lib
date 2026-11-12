@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -26,62 +27,84 @@ type captureSiginfo struct {
 	pad                     [7]uint64
 }
 
+// captureLibc holds libc entry points called through purego.SyscallN, which
+// returns the error number saved by the same thread transition that made the
+// call. Reading errno with a second call is wrong: between the two the Go
+// runtime may park the thread, and its timed waits leave ETIMEDOUT behind.
 var captureLibc struct {
 	once      sync.Once
 	err       error
-	waitid    func(int32, uint32, *captureSiginfo, int32) int32
-	sigaction func(int32, *captureSigaction, *captureSigaction) int32
-	errno     func() *int32
+	waitid    uintptr
+	sigaction uintptr
 }
 
 func captureLoadLibc() error {
 	captureLibc.once.Do(func() {
 		for _, s := range []struct {
 			name string
-			fn   any
-		}{{"waitid", &captureLibc.waitid}, {"sigaction", &captureLibc.sigaction}, {"__error", &captureLibc.errno}} {
+			addr *uintptr
+		}{{"waitid", &captureLibc.waitid}, {"sigaction", &captureLibc.sigaction}} {
 			addr, err := purego.Dlsym(purego.RTLD_DEFAULT, s.name)
 			if err != nil {
 				captureLibc.err = err
 				return
 			}
-			purego.RegisterFunc(s.fn, addr)
+			*s.addr = addr
 		}
 	})
 	return captureLibc.err
 }
+
+// captureErrno converts the error word SyscallN returns. errno is a C int,
+// and purego loads a full register from its address, so on a 64-bit host
+// the upper half is whatever follows errno in thread-local storage.
+func captureErrno(word uintptr) syscall.Errno { return syscall.Errno(uint32(word)) }
+
+// captureWaitid calls waitid(P_PID, pid, info, options).
+func captureWaitid(pid int, info *captureSiginfo, options uintptr) error {
+	rc, _, errno := purego.SyscallN(captureLibc.waitid, 1, uintptr(uint32(pid)), uintptr(unsafe.Pointer(info)), options)
+	runtime.KeepAlive(info)
+	if int32(rc) != 0 {
+		return captureErrno(errno)
+	}
+	return nil
+}
+
+// captureSigactionCall calls sigaction(sig, act, old).
+func captureSigactionCall(sig syscall.Signal, act, old *captureSigaction) error {
+	rc, _, errno := purego.SyscallN(captureLibc.sigaction, uintptr(sig), uintptr(unsafe.Pointer(act)), uintptr(unsafe.Pointer(old)))
+	runtime.KeepAlive(act)
+	runtime.KeepAlive(old)
+	if int32(rc) != 0 {
+		return captureErrno(errno)
+	}
+	return nil
+}
+
 func captureReapingPolicy() error {
 	if err := captureLoadLibc(); err != nil {
 		return err
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	var action captureSigaction
-	rc := captureLibc.sigaction(int32(syscall.SIGCHLD), nil, &action)
-	errno := syscall.Errno(*captureLibc.errno())
-	runtime.KeepAlive(&action)
-	if rc != 0 {
-		return errno
+	if err := captureSigactionCall(syscall.SIGCHLD, nil, &action); err != nil {
+		return err
 	}
 	return captureWaitablePolicy(action.handler, uint64(action.flags), 0x20)
 }
+
 func captureChildReady(pid int) (bool, error) {
 	if err := captureLoadLibc(); err != nil {
 		return false, err
 	}
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
 	for {
 		var info captureSiginfo
-		// P_PID1, WEXITED4 | WNOWAIT0x20 | WNOHANG1.
-		rc := captureLibc.waitid(1, uint32(pid), &info, 0x25)
-		errno := syscall.Errno(*captureLibc.errno())
-		runtime.KeepAlive(&info)
-		if rc != 0 {
-			if errno == syscall.EINTR {
-				continue
-			}
-			return false, errno
+		// WEXITED 4 | WNOWAIT 0x20 | WNOHANG 1.
+		err := captureWaitid(pid, &info, 0x25)
+		if err == syscall.EINTR {
+			continue
+		}
+		if err != nil {
+			return false, err
 		}
 		return captureExitObservation(pid, int(info.pid), info.code)
 	}
