@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -249,6 +250,9 @@ func TestFinalizeRequest(t *testing.T) {
 		if err := targetFailure(&got); err != nil {
 			t.Errorf("targetFailure: %v", err)
 		}
+		if err := checkCaptureCompletion(io.Discard, got, captureOptions{}); err != nil {
+			t.Errorf("capture would exit on %v, want exit 0", err)
+		}
 		if !strings.Contains(r.log.String(), "after its capture was finalized; the capture is complete") {
 			t.Errorf("log does not say the kill came after the finalize:\n%s", r.log.String())
 		}
@@ -267,6 +271,10 @@ func TestFinalizeRequest(t *testing.T) {
 		err := targetFailure(&got)
 		if err == nil || !strings.Contains(err.Error(), "--finalize-request") {
 			t.Errorf("targetFailure = %v, want a refusal that names --finalize-request", err)
+		}
+		var coded *exitCodeError
+		if err := checkCaptureCompletion(io.Discard, got, captureOptions{}); !errors.As(err, &coded) || coded.Code != 128 {
+			t.Errorf("capture would exit on %v, want status 128", err)
 		}
 	})
 

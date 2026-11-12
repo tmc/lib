@@ -170,11 +170,17 @@ func checkCaptureCompletion(stderr io.Writer, result captureResult, opts capture
 		partial = nil
 	}
 	if !targetEndAccepted(result) {
+		// For a process killed with records, say now what compare would
+		// say of this capture later.
+		reason := errors.New(targetFailureMessage(result))
+		if p := result.ProcessCompleteness; p != nil && p.KilledWithRecords > 0 {
+			reason = errors.New(targetFailureMessage(result) + ": " + p.Reason + killRemedy(result))
+		}
 		if result.TargetSignal != "" {
-			return &exitCodeError{Code: 128, Err: errors.New(targetFailureMessage(result))}
+			return &exitCodeError{Code: 128, Err: reason}
 		}
 		if result.TargetExitCode != 0 {
-			return &exitCodeError{Code: result.TargetExitCode, Err: errors.New(targetFailureMessage(result))}
+			return &exitCodeError{Code: result.TargetExitCode, Err: reason}
 		}
 	}
 	if partial != nil {
@@ -193,6 +199,10 @@ func checkCaptureCompletion(stderr io.Writer, result captureResult, opts capture
 		msg := "capture incomplete"
 		if result.CaptureError != "" {
 			msg = fmt.Sprintf("capture incomplete: %s", result.CaptureError)
+		}
+		// Say at capture time what compare would say later.
+		if p := result.ProcessCompleteness; p != nil && p.KilledWithRecords > 0 {
+			msg += killRemedy(result)
 		}
 		return &exitCodeError{Code: 2, Err: errors.New(msg)}
 	}

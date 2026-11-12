@@ -194,6 +194,10 @@ nothing, however many there are. A process that initialized CUDA and was
 then killed is `killed-with-records` even if it launched no kernel: CUPTI
 held its API records.
 
+Under the default preload injection every process the target starts is a
+generation, a shell's `dirname` and `sleep` included. One that exits
+normally is `finalized` with no activity; one that is killed is `empty`.
+
 The status carries the same account as `process_completeness` (schema 1:
 the six counts, `complete`, `reason`, and `generations` with `process`,
 `generation`, `role`, `command`, `state`, `selected`, `disposition`,
@@ -251,7 +255,8 @@ A capture whose receipt is complete is whole whatever happens to its
 processes afterwards: the target's SIGKILL is reported, `capture_success`
 stays true, the target is `killed-after-finalize`, and `capture` exits 0.
 Without the request the same kill leaves each process with device work
-`killed-with-records` and the capture refused.
+`killed-with-records` and the capture refused: `capture` exits 2 (128 when
+the target itself was killed) on a line naming the pids.
 
 What it does not do:
 

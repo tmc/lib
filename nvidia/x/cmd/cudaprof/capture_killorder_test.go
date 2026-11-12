@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -134,6 +136,49 @@ func TestCompareKillOrder(t *testing.T) {
 			for _, want := range tt.want {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("refusal %q does not say %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// TestCaptureExitNamesTheRemedy checks the line capture itself exits on:
+// the same process, the same loss and the same two ways out that compare
+// would name when it refused the capture later, and status 0 for a kill
+// that came after the finalize.
+func TestCaptureExitNamesTheRemedy(t *testing.T) {
+	const killed = "killed"
+	tests := []struct {
+		name   string
+		signal string
+		gens   []processGen
+		code   int // 0 when capture must exit 0
+		want   []string
+	}{
+		{name: "child killed before finalize", gens: []processGen{finalizedGen(41, "exit", 1), killedWithRecordsGen(45, 2)},
+			code: 2, want: []string{"pid 45", "--finalize-request", "--processes"}},
+		{name: "target killed before finalize", signal: killed, gens: []processGen{killedWithRecordsGen(41, 2)},
+			code: 128, want: []string{"target died by SIGKILL", "pid 41 killed-with-records", "--finalize-request"}},
+		{name: "target finalized then killed", signal: killed, gens: []processGen{finalizedGen(41, "controller", 2)}},
+		{name: "launcher and helpers killed, worker finalized", signal: killed, gens: []processGen{emptyGen(41), finalizedGen(42, "controller", 2), emptyGen(44)}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := observeProcesses(t, writeProcessSession(t, tt.gens...), observeOptions{}, tt.signal, 0)
+			err := checkCaptureCompletion(io.Discard, result, captureOptions{})
+			if tt.code == 0 {
+				if err != nil {
+					t.Fatalf("capture exits on %v, want status 0", err)
+				}
+				return
+			}
+			var coded *exitCodeError
+			if !errors.As(err, &coded) || coded.Code != tt.code {
+				t.Fatalf("capture exits on %v, want status %d", err, tt.code)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("exit line %q does not say %q", err, want)
 				}
 			}
 		})
