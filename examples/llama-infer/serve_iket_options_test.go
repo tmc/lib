@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"math"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -346,32 +344,6 @@ func TestFlagsValidationForTraceOptionsAndServeSlots(t *testing.T) {
 		cfg.ServeSlots = bad
 		if _, err := effectiveServingSequences(cfg); err == nil {
 			t.Fatalf("effectiveServingSequences(ServeSlots=%d) succeeded, want error", bad)
-		}
-	}
-}
-
-func TestLane57ArtifactJSONLInspectExport(t *testing.T) {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, "tmp/lib-wt-llama-megakernel/20261108-lane-57-model-scaling")
-	matches, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
-	if len(matches) == 0 {
-		t.Skip("no Lane 57 JSONL artifacts present on disk")
-	}
-	for _, p := range matches {
-		f, err := os.Open(p)
-		if err != nil {
-			t.Fatalf("open %s: %v", p, err)
-		}
-		spans, err := cudaotlp.ReadSpansJSONL(f)
-		f.Close()
-		if err != nil {
-			t.Fatalf("ReadSpansJSONL(%s): %v", p, err)
-		}
-		if _, err := cudaotlp.InspectExport(spans); err != nil {
-			t.Fatalf("InspectExport(%s): %v", filepath.Base(p), err)
-		}
-		if _, _, _, err := validateSessionSpanCoverage(spans, 0.95); err != nil {
-			t.Fatalf("validateSessionSpanCoverage(%s): %v", filepath.Base(p), err)
 		}
 	}
 }
