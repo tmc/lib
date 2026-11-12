@@ -68,10 +68,12 @@ func TestHostRace(t *testing.T) {
 // or a device. Built with NO_WAIT the consumers must read stale words;
 // built with NO_FENCE they may, so that run is only logged.
 func TestDeviceLitmus(t *testing.T) {
-	nvcc, err := exec.LookPath("nvcc")
-	if err != nil {
-		nvcc = filepath.Join(os.Getenv("CUDA_HOME"), "bin", "nvcc")
-		if _, err := os.Stat(nvcc); os.Getenv("CUDA_HOME") == "" || err != nil {
+	// CUDA_HOME's nvcc first: the one on PATH may be a distribution's
+	// older toolkit that does not know the device (on GB10, CUDA 12.0's
+	// /usr/bin/nvcc rejects compute_121 and the host's headers).
+	nvcc := filepath.Join(os.Getenv("CUDA_HOME"), "bin", "nvcc")
+	if _, err := os.Stat(nvcc); os.Getenv("CUDA_HOME") == "" || err != nil {
+		if nvcc, err = exec.LookPath("nvcc"); err != nil {
 			t.Skip("no nvcc")
 		}
 	}
