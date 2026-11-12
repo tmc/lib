@@ -25,7 +25,7 @@ func TestTargetMemoryGBps(t *testing.T) {
 			t.Errorf("targetMemoryGBps(%s) = %v, %v, want %v", tt.target, got, err, tt.want)
 		}
 	}
-	// Rubin has no profile, so it has no bandwidth to divide by, and
+	// Rubin has no listed bandwidth to divide by, and
 	// sm_90a's H100 and H200 differ, so it names no product's.
 	for _, target := range []string{"sm_107a", "sm_90a"} {
 		spec, err := LookupArchTarget(target)

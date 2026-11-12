@@ -295,13 +295,16 @@ func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (float64, erro
 
 // targetMemoryGBps returns the device memory bandwidth of spec's product,
 // or of its architecture's products when they agree, as cudadevicetable
-// lists it. An architecture without a profile, such as Rubin's sm_107, or
-// whose products differ with no product named, such as sm_89's L4 and L40S,
-// is an error.
+// lists it. An architecture without a listed bandwidth, such as Rubin's
+// sm_107, or whose products differ with no product named, such as sm_89's
+// L4 and L40S, is an error.
 func targetMemoryGBps(spec ArchTargetSpec) (float64, error) {
 	p, err := cudadevicetable.LookupDevice(spec.Product, spec.ComputeMajor, spec.ComputeMinor)
 	if err != nil {
 		return 0, fmt.Errorf("target memory bandwidth: %w", err)
+	}
+	if !p.MemoryGBps.Known() || p.MemoryGBps.Value <= 0 {
+		return 0, fmt.Errorf("target memory bandwidth: none listed for %s %s: %s", p.Target, p.Product, p.MemoryGBps.Note)
 	}
 	return float64(p.MemoryGBps.Value), nil
 }

@@ -31,7 +31,10 @@ func TestRooflineSpecForTwinProducts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spec := rooflineSpecFor("sm_90a", tt.device, h200, tt.products)
+			spec, err := rooflineSpecFor("sm_90a", tt.device, h200, tt.products)
+			if err != nil {
+				t.Fatal(err)
+			}
 			if spec.DeviceName != tt.wantName {
 				t.Fatalf("DeviceName = %q, want %q", spec.DeviceName, tt.wantName)
 			}

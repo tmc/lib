@@ -82,13 +82,14 @@ func ResolveHardwareRooflineSpec(device, arch string) (HardwareRooflineSpec, err
 	if err != nil {
 		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q: %v", errUnknownRooflineArch, arch, err)
 	}
-	return rooflineSpecFor(arch, device, p, cudadevicetable.TargetProfiles(p.Target)), nil
+	return rooflineSpecFor(arch, device, p, cudadevicetable.TargetProfiles(p.Target))
 }
 
 // rooflineSpecFor returns the spec for product p of arch, which device
 // names or which is the profile arch's products share when device is
-// empty; products are all of arch's products.
-func rooflineSpecFor(arch, device string, p cudadevicetable.Profile, products []cudadevicetable.Profile) HardwareRooflineSpec {
+// empty; products are all of arch's products. A spec with no memory
+// bandwidth is an error.
+func rooflineSpecFor(arch, device string, p cudadevicetable.Profile, products []cudadevicetable.Profile) (HardwareRooflineSpec, error) {
 	var spec HardwareRooflineSpec
 	if c, err := cudaroofline.LookupDeviceCeiling("NVIDIA "+p.Product, cudaroofline.DeviceResident); err == nil && (device != "" || len(products) == 1) {
 		spec = deviceRooflineSpec(arch, c)
@@ -106,10 +107,13 @@ func rooflineSpecFor(arch, device string, p cudadevicetable.Profile, products []
 			MemoryProvenance:     string(p.MemoryGBps.Source),
 		}
 	}
+	if spec.PeakHBMBandwidthGBps <= 0 {
+		return HardwareRooflineSpec{}, fmt.Errorf("resolve hardware roofline spec: %w %q: no memory bandwidth listed for %s", errUnknownRooflineArch, arch, spec.DeviceName)
+	}
 	if spec.PeakHBMBandwidthGBps > 0 && spec.PeakFP32GFLOPS > 0 {
 		spec.RidgePointFLOPPerByte = round2(spec.PeakFP32GFLOPS / spec.PeakHBMBandwidthGBps)
 	}
-	return spec
+	return spec, nil
 }
 
 // deviceRooflineSpec returns arch's spec from cudaroofline ceiling c. A

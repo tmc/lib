@@ -94,10 +94,15 @@ func TestOccupancyMapCliffTableAndConstants(t *testing.T) {
 // cudadevicetable profile is refused rather than drawn with another's limits.
 func TestOccupancyMapRefusesUnknownArch(t *testing.T) {
 	iters := []KernelStreamIteration{{Iteration: 0, MaxRegs: 64}}
-	for _, arch := range []string{"", "sm_107a", "sm_999", "h300"} {
+	for _, arch := range []string{"", "sm_999", "h300"} {
 		if rep, err := BuildOccupancyPhaseSpaceReport(arch, iters); err == nil {
 			t.Errorf("BuildOccupancyPhaseSpaceReport(%q) = %s %d B/SM, want error", arch, rep.Product, rep.MaxSharedMemPerSM)
 		}
+	}
+	// Rubin's per-SM limits are the programming guide's for 10.7.
+	rep, err := BuildOccupancyPhaseSpaceReport("sm_107a", iters)
+	if err != nil || rep.MaxSharedMemPerSM != 328<<10 || rep.MaxSharedMemPerCTA != 327<<10 || rep.MaxWarpsPerSM != 32 {
+		t.Errorf("BuildOccupancyPhaseSpaceReport(sm_107a) = %+v, %v; want 328 KB/SM, 327 KB/CTA, 32 warps", rep, err)
 	}
 }
 

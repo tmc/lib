@@ -63,7 +63,7 @@ func TestRooflineResolveHardwareSpec(t *testing.T) {
 // device of another architecture.
 func TestRooflineResolveHardwareSpecRefusesUnknown(t *testing.T) {
 	for _, tc := range []struct{ device, arch string }{
-		{"", ""}, {"", "sm_89"}, {"", "sm_90a"}, {"", "sm_130a"}, {"", "gb10"},
+		{"", ""}, {"", "sm_89"}, {"", "sm_90a"}, {"", "sm_107a"}, {"", "sm_130a"}, {"", "gb10"},
 		{"NVIDIA H200", "sm_121a"},
 	} {
 		t.Run(tc.device+tc.arch, func(t *testing.T) {
