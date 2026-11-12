@@ -80,9 +80,6 @@ func normalizePartitionConfig(cfg PartitionConfig) PartitionConfig {
 	if cfg.Mode == "" {
 		cfg.Mode = "simulate"
 	}
-	if cfg.TargetArch == "" {
-		cfg.TargetArch = "sm_121a"
-	}
 	defaultTrain, defaultServe, defaultSim := uint32(36), uint32(8), uint32(4)
 	if strings.HasPrefix(cfg.TargetArch, "sm_100") {
 		defaultTrain, defaultServe, defaultSim = 116, 24, 8
@@ -283,6 +280,9 @@ func formatPartitionServedTokens(tokens []int32) string {
 func RunPartitionedMegakernel(ctx context.Context, cfg PartitionConfig) (*PartitionReport, []byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if cfg.TargetArch == "" {
+		return nil, nil, errors.New("partition: no target arch")
 	}
 	cfg = normalizePartitionConfig(cfg)
 
@@ -662,7 +662,7 @@ func runPartitionCmd(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 
 	mode := fs.String("mode", "simulate", "Execution mode: simulate or native")
-	arch := fs.String("arch", "sm_121a", "Target GPU architecture (e.g. sm_121a, sm_100a, sm_90a)")
+	arch, device := targetFlags(fs)
 	trainSMs := fs.Uint("train-sms", 0, "Training SM count override (0 uses architecture default)")
 	serveSMs := fs.Uint("serve-sms", 0, "Serving SM count override (0 uses architecture default)")
 	simSMs := fs.Uint("sim-sms", 0, "Simulation/raycast SM count override (0 uses architecture default)")
@@ -675,6 +675,11 @@ func runPartitionCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 
 	cfg := PartitionConfig{
 		Mode:        *mode,

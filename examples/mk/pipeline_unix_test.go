@@ -74,7 +74,7 @@ func TestUnixFilterPipelineStdinStdoutChaining(t *testing.T) {
 
 	// Stage 3: FilterScoreAndPruneCost -> ranked .mkcand JSONL stream
 	var costStream bytes.Buffer
-	if err := FilterScoreAndPruneCost(bytes.NewReader(candStream.Bytes()), &costStream, "sm_103a", 6); err != nil {
+	if err := FilterScoreAndPruneCost(bytes.NewReader(candStream.Bytes()), &costStream, "NVIDIA H200", "sm_90a", 6); err != nil {
 		t.Fatalf("FilterScoreAndPruneCost failed: %v", err)
 	}
 
@@ -236,7 +236,7 @@ func TestUnixCLISubcommands(t *testing.T) {
 	// 3. `mk cost` reading from -in candFile
 	var costOut bytes.Buffer
 	stderr.Reset()
-	if code := run([]string{"cost", "-in", candFile, "-arch", "sm_103a", "-top", "6"}, &costOut, &stderr); code != 0 {
+	if code := run([]string{"cost", "-in", candFile, "-device", "NVIDIA H200", "-top", "6"}, &costOut, &stderr); code != 0 {
 		t.Fatalf("mk cost exit=%d stderr=%s", code, stderr.String())
 	}
 	if err := os.WriteFile(costFile, costOut.Bytes(), 0o644); err != nil {
@@ -246,7 +246,7 @@ func TestUnixCLISubcommands(t *testing.T) {
 	// 4. `mk bench` reading from -in costFile
 	var benchOut bytes.Buffer
 	stderr.Reset()
-	if code := run([]string{"bench", "-in", costFile}, &benchOut, &stderr); code != 0 {
+	if code := run([]string{"bench", "-in", costFile, "-device", "NVIDIA H200"}, &benchOut, &stderr); code != 0 {
 		t.Fatalf("mk bench exit=%d stderr=%s", code, stderr.String())
 	}
 	if err := os.WriteFile(resFile, benchOut.Bytes(), 0o644); err != nil {
@@ -256,7 +256,7 @@ func TestUnixCLISubcommands(t *testing.T) {
 	// 5. `mk stat` reading from -in resFile (text table and -json)
 	var statTextOut bytes.Buffer
 	stderr.Reset()
-	if code := run([]string{"stat", "-in", resFile}, &statTextOut, &stderr); code != 0 {
+	if code := run([]string{"stat", "-in", resFile, "-device", "NVIDIA H200"}, &statTextOut, &stderr); code != 0 {
 		t.Fatalf("mk stat exit=%d stderr=%s", code, stderr.String())
 	}
 	if !strings.Contains(statTextOut.String(), "geomean") {
@@ -265,7 +265,7 @@ func TestUnixCLISubcommands(t *testing.T) {
 
 	var statJSONOut bytes.Buffer
 	stderr.Reset()
-	if code := run([]string{"stat", "-in", resFile, "-json"}, &statJSONOut, &stderr); code != 0 {
+	if code := run([]string{"stat", "-in", resFile, "-json", "-device", "NVIDIA H200"}, &statJSONOut, &stderr); code != 0 {
 		t.Fatalf("mk stat -json exit=%d stderr=%s", code, stderr.String())
 	}
 	var parsedSummary StatSummaryReport
@@ -277,13 +277,29 @@ func TestUnixCLISubcommands(t *testing.T) {
 	}
 
 	// Also verify standalone `-synthetic` execution for each CLI subcommand.
-	for _, sub := range []string{"rewrite", "cost", "bench", "stat"} {
+	for _, args := range [][]string{
+		{"rewrite", "-synthetic"},
+		{"cost", "-synthetic", "-device", "NVIDIA H200"},
+		{"bench", "-synthetic", "-device", "NVIDIA H200"},
+		{"stat", "-synthetic", "-device", "NVIDIA H200"},
+	} {
 		var out, errBuf bytes.Buffer
-		if code := run([]string{sub, "-synthetic"}, &out, &errBuf); code != 0 {
-			t.Fatalf("mk %s -synthetic exit=%d stderr=%s", sub, code, errBuf.String())
+		if code := run(args, &out, &errBuf); code != 0 {
+			t.Fatalf("mk %v exit=%d stderr=%s", args, code, errBuf.String())
 		}
 		if out.Len() == 0 {
-			t.Fatalf("mk %s -synthetic produced empty output", sub)
+			t.Fatalf("mk %v produced empty output", args)
+		}
+	}
+
+	// Without a device or an arch there is nothing to price against.
+	for _, sub := range []string{"cost", "bench", "stat"} {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{sub, "-synthetic"}, &out, &errBuf); code == 0 {
+			t.Fatalf("mk %s -synthetic succeeded with no target", sub)
+		}
+		if !strings.Contains(errBuf.String(), "no target") {
+			t.Fatalf("mk %s -synthetic error = %q, want no target", sub, errBuf.String())
 		}
 	}
 }
@@ -397,6 +413,7 @@ func TestPipelineMultiSampleBenchAndStatWithNewKernels(t *testing.T) {
 	}
 	topo.DType = DTypeMXFP8
 	spec := NewPipelineSpec(topo, []int{1, 4, 8}, DTypeMXFP8)
+	spec.TargetArch, spec.Device = "sm_90a", "NVIDIA H200"
 	spec.Contract.AllowedQuantVariance = QuantVarianceBlock32MXFP8
 	spec.AuthoritativeContract = spec.Contract
 
@@ -438,7 +455,7 @@ func TestPipelineMultiSampleBenchAndStatWithNewKernels(t *testing.T) {
 
 	// 3. FilterCostRank -> ranked .mkcand (keep all clean candidates with topN=0)
 	var costBuf bytes.Buffer
-	if err := FilterCostRank(&candBuf, &costBuf, "sm_103a", 0); err != nil {
+	if err := FilterCostRank(&candBuf, &costBuf, "NVIDIA H200", "sm_90a", 0); err != nil {
 		t.Fatalf("FilterCostRank: %v", err)
 	}
 

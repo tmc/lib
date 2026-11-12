@@ -228,7 +228,7 @@ func TestPipelineSpecAllowedQuantVarianceEnforcement(t *testing.T) {
 	if err := FilterExpandRewrites(&irBuf, &candBuf, false); err != nil {
 		t.Fatalf("FilterExpandRewrites: %v", err)
 	}
-	if err := FilterScoreAndPruneCost(&candBuf, &costBuf, "sm_103a", 10); err != nil {
+	if err := FilterScoreAndPruneCost(&candBuf, &costBuf, "NVIDIA H200", "sm_90a", 10); err != nil {
 		t.Fatalf("FilterScoreAndPruneCost: %v", err)
 	}
 

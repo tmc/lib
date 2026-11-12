@@ -148,7 +148,7 @@ func TestPartitionDashboardEndpoints(t *testing.T) {
 
 func TestPartitionSubcommandCLI(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"partition", "-mode", "simulate", "-steps", "8", "-tokens", "8", "-frames", "4", "-json"}, &stdout, &stderr)
+	code := run([]string{"partition", "-mode", "simulate", "-arch", "sm_121a", "-steps", "8", "-tokens", "8", "-frames", "4", "-json"}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("mk partition exited %d: %s", code, stderr.String())
 	}
@@ -235,5 +235,16 @@ func TestRunPartitionedMegakernelNative(t *testing.T) {
 	}
 	if !bytes.Equal(natFrame, simFrame) {
 		t.Errorf("LastFrameRGB mismatch between native and simulate (%d bytes)", len(natFrame))
+	}
+}
+
+func TestPartitionRequiresTarget(t *testing.T) {
+	_, _, err := RunPartitionedMegakernel(context.Background(), PartitionConfig{Mode: "simulate", TrainSteps: 1, ServeTokens: 1, SimFrames: 1})
+	if err == nil || !strings.Contains(err.Error(), "no target arch") {
+		t.Fatalf("RunPartitionedMegakernel with no TargetArch: err = %v, want no target arch", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"partition", "-mode", "simulate"}, &stdout, &stderr); code == 0 || !strings.Contains(stderr.String(), "give -arch or -device") {
+		t.Fatalf("mk partition with no target: code %d stderr %q", code, stderr.String())
 	}
 }

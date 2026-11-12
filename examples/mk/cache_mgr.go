@@ -1909,7 +1909,7 @@ func runCacheCmd(args []string, stdout, stderr io.Writer) error {
 	batchConcurrency := fs.Int("batch-concurrency", 4, "concurrent request batch size for serving workload")
 	preset := fs.String("preset", "small", "structural topology preset (small, medium, extended)")
 	configPath := fs.String("config", "", "optional path to topology config.json")
-	arch := fs.String("arch", "sm_103a", "target SM architecture")
+	arch, device := targetFlags(fs)
 	dtypeFlag := fs.String("dtype", "mxfp8", "weight/KV dtype (bf16, fp8_e4m3, mxfp8)")
 	opSig := fs.String("op", DefaultMegakernelOpSignature, "operator signature")
 	bucket := fs.String("bucket", BatchBucketB2_4, "batch bucket for -mode put")
@@ -1924,6 +1924,11 @@ func runCacheCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 
 	dt, err := ParseDType(*dtypeFlag)
 	if err != nil {

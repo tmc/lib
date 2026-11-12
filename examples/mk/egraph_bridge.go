@@ -2206,8 +2206,7 @@ func runOptimizeCmd(args []string, stdout, stderr io.Writer) error {
 
 	configPath := fs.String("config", "", "optional path to topology JSON or model config.json")
 	preset := fs.String("preset", "small", "built-in topology preset (small, medium, extended)")
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
-	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
+	arch, device := targetFlags(fs)
 	targetAlias := fs.String("target", "", "alias for -arch")
 	beamWidth := fs.Int("beam", 8, "beam search width W for e-graph extraction")
 	epDegree := fs.Int("ep", 1, "expert parallel degree")
@@ -2224,6 +2223,10 @@ func runOptimizeCmd(args []string, stdout, stderr io.Writer) error {
 	targetArch := *arch
 	if *targetAlias != "" {
 		targetArch = *targetAlias
+	}
+	targetArch, err := resolveTarget(targetArch, *device)
+	if err != nil {
+		return err
 	}
 
 	topo, err := ResolveTopology(*configPath, *preset)

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"strconv"
 	"strings"
@@ -85,4 +87,36 @@ func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
 	d.Source = "cudadevicetable " + strings.Join(names, " ")
 	d.FP8Unknown = fmt.Sprintf("no FP8 peak for %s: cudaroofline has no ceiling for it", strings.Join(names, " or "))
 	return d, nil
+}
+
+// targetFlags defines -arch and -device on fs. Neither has a default: a
+// command costs or emits for the GPU its user names.
+func targetFlags(fs *flag.FlagSet) (arch, device *string) {
+	arch = fs.String("arch", "", "target SM architecture, such as sm_90a or sm_121a (or give -device)")
+	device = fs.String("device", "", "GPU product as NVML names it, such as \"NVIDIA H200\"; sets -arch, and is needed when -arch's products differ")
+	return arch, device
+}
+
+// resolveTarget returns the architecture arch names, or device's when arch
+// is empty. With neither, or a device the tables do not hold, it is an
+// error; so is a device of another architecture.
+func resolveTarget(arch, device string) (string, error) {
+	arch, device = strings.TrimSpace(arch), strings.TrimSpace(device)
+	if device == "" {
+		if arch == "" {
+			return "", errors.New("no target: give -arch or -device")
+		}
+		return arch, nil
+	}
+	p, err := cudadevicetable.LookupDeviceName(device)
+	if err != nil {
+		return "", fmt.Errorf("target device: %w", err)
+	}
+	if arch != "" && cudadevicetable.Normalize(arch) != cudadevicetable.Normalize(p.Target) {
+		return "", fmt.Errorf("target device %s is %s, not %s", device, p.Target, arch)
+	}
+	if arch == "" {
+		arch = p.Target
+	}
+	return arch, nil
 }

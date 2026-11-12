@@ -1091,8 +1091,7 @@ func runTraceCmd(args []string, stdout, stderr io.Writer) error {
 	steps := fs.Int("steps", 4, "number of prefill + speculative decode steps to trace")
 	specK := fs.Int("spec-k", 4, "number of speculative draft tokens K per verify step")
 	epDegree := fs.Int("ep", 4, "expert parallel degree")
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
-	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
+	arch, device := targetFlags(fs)
 	targetAlias := fs.String("target", "", "alias for -arch")
 	format := fs.String("format", "summary", "output format: summary, chrome, or jsonl")
 	outPath := fs.String("out", "", "optional file path to write trace output (defaults to stdout)")
@@ -1103,6 +1102,10 @@ func runTraceCmd(args []string, stdout, stderr io.Writer) error {
 	targetArch := *arch
 	if *targetAlias != "" {
 		targetArch = *targetAlias
+	}
+	targetArch, err := resolveTarget(targetArch, *device)
+	if err != nil {
+		return err
 	}
 	if *steps <= 0 {
 		return fmt.Errorf("trace: -steps (%d) must be positive", *steps)

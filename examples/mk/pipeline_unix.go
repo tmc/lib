@@ -73,11 +73,14 @@ type PipelineSpec struct {
 	BatchBuckets          []int                         `json:"batch_buckets"`
 	DType                 DType                         `json:"dtype"`
 	TargetArch            string                        `json:"target_arch"`
+	Device                string                        `json:"device,omitempty"` // as NVML names it; needed when TargetArch's products differ
 	AuthoritativeContract AuthoritativeWorkloadContract `json:"authoritative_contract"`
 	Contract              AuthoritativeWorkloadContract `json:"contract"`
 }
 
 // NewPipelineSpec constructs a PipelineSpec and populates AuthoritativeContract before search/verification.
+// It names no target: the caller sets TargetArch, and Device when the
+// architecture's products differ.
 // AllowedQuantVariance is set to QuantVarianceBlock32MXFP8 when dtype == DTypeMXFP8,
 // QuantVariancePerTokenFP8 when dtype == DTypeFP8E4M3, and QuantVarianceNone when dtype == DTypeBF16 or DTypeF32.
 func NewPipelineSpec(topo *Topology, batchBuckets []int, dtype DType) PipelineSpec {
@@ -113,7 +116,6 @@ func NewPipelineSpec(topo *Topology, batchBuckets []int, dtype DType) PipelineSp
 		Topology:              topo,
 		BatchBuckets:          buckets,
 		DType:                 dtype,
-		TargetArch:            "sm_103a",
 		AuthoritativeContract: contract,
 		Contract:              contract,
 	}
@@ -828,28 +830,28 @@ func isUnfusedBaselineFusion(fusion string) bool {
 	return fusion == "unfused" || fusion == "unfused_bf16"
 }
 
-// scoreCandidateAnalytically computes the analytical roofline cost for a CandidateRecord
-// at its BatchSize and target SM architecture, capturing weight-read amortization across
-// batch tokens when using multi-row or Tensor Core MMA / tcgen05 tiles.
-func scoreCandidateAnalytically(cand CandidateRecord, arch string) CostedCandidateRecord {
-	if strings.TrimSpace(arch) == "" {
-		arch = "sm_103a"
+// scoreCandidateAnalytically computes the analytical roofline cost for a
+// CandidateRecord at its BatchSize on device, as NVML names it, of
+// architecture arch, capturing weight-read amortization across batch tokens
+// when using multi-row or Tensor Core MMA / tcgen05 tiles. The bandwidth
+// and tensor peak, FP8 for an FP8 candidate and BF16 otherwise, are the
+// device tables' (see lookupDeviceCeilings); a device they do not resolve,
+// or a peak they do not hold, is an error.
+func scoreCandidateAnalytically(cand CandidateRecord, device, arch string) (CostedCandidateRecord, error) {
+	d, err := lookupDeviceCeilings(device, arch)
+	if err != nil {
+		return CostedCandidateRecord{}, fmt.Errorf("score %s: %w", cand.CandidateID, err)
 	}
-	hbmGBs := 8000.0
-	peakTFLOPS := 4500.0
-	switch arch {
-	case "sm_121a":
-		hbmGBs = 273.0
-		peakTFLOPS = 500.0
-	case "sm_90a":
-		hbmGBs = 3350.0
-		peakTFLOPS = 1979.0
-	case "sm_89":
-		hbmGBs = 864.0
-		peakTFLOPS = 733.0
-	case "sm_80":
-		hbmGBs = 2039.0
-		peakTFLOPS = 624.0
+	hbmGBs := d.MemBandwidthGBs
+	peakTFLOPS, precision := d.PeakBF16TFLOPS, "BF16"
+	if isFP8Candidate(cand) {
+		peakTFLOPS, precision = d.PeakFP8TFLOPS, "FP8"
+	}
+	switch {
+	case hbmGBs <= 0:
+		return CostedCandidateRecord{}, fmt.Errorf("score %s: no memory bandwidth for %s %s", cand.CandidateID, device, arch)
+	case peakTFLOPS <= 0:
+		return CostedCandidateRecord{}, fmt.Errorf("score %s: no %s tensor peak for %s (%s)", cand.CandidateID, precision, d.Source, arch)
 	}
 
 	elemBytes := int64(2)
@@ -999,12 +1001,21 @@ func scoreCandidateAnalytically(cand CandidateRecord, arch string) CostedCandida
 		WeightReuseFactor: weightReuse,
 		AnalyticalUs:      math.Round(analyticalUs*1000) / 1000,
 		AchievedSOLPct:    math.Round(solPct*100) / 100,
+	}, nil
+}
+
+// isFP8Candidate reports whether cand computes in FP8: an FP8 workload,
+// except its BF16 baseline, or an MXFP8 kernel.
+func isFP8Candidate(cand CandidateRecord) bool {
+	if cand.Tiling == "tcgen05_mxfp8" || cand.Fusion == "small_m_gemm_mxfp8" {
+		return true
 	}
+	return (cand.DType == "mxfp8" || cand.DType == "fp8_e4m3") && cand.Fusion != "unfused_bf16"
 }
 
 // FilterCostRank is the pipeline stage alias for FilterScoreAndPruneCost.
-func FilterCostRank(r io.Reader, w io.Writer, arch string, topN int) error {
-	return FilterScoreAndPruneCost(r, w, arch, topN)
+func FilterCostRank(r io.Reader, w io.Writer, device, arch string, topN int) error {
+	return FilterScoreAndPruneCost(r, w, device, arch, topN)
 }
 
 // FilterScoreAndPruneCost reads .mkcand JSONL records from r, scores each candidate
@@ -1012,7 +1023,7 @@ func FilterCostRank(r io.Reader, w io.Writer, arch string, topN int) error {
 // each (OpID, BatchSize) bucket, keeps the topN best candidates per bucket (plus any
 // baseline unfused reference, specialized kernel fusion, or mutant records so downstream
 // verification gates can test them), and writes CostedCandidateRecord JSONL lines to w.
-func FilterScoreAndPruneCost(r io.Reader, w io.Writer, arch string, topN int) error {
+func FilterScoreAndPruneCost(r io.Reader, w io.Writer, device, arch string, topN int) error {
 	if r == nil {
 		return errors.New("filter score and prune cost: nil reader")
 	}
@@ -1020,7 +1031,7 @@ func FilterScoreAndPruneCost(r io.Reader, w io.Writer, arch string, topN int) er
 		return errors.New("filter score and prune cost: nil writer")
 	}
 	if strings.TrimSpace(arch) == "" {
-		arch = "sm_103a"
+		return errors.New("filter score and prune cost: no target architecture")
 	}
 
 	scanner := bufio.NewScanner(r)
@@ -1047,7 +1058,10 @@ func FilterScoreAndPruneCost(r io.Reader, w io.Writer, arch string, topN int) er
 		if cand.CandidateID == "" || cand.OpID == "" {
 			return fmt.Errorf("filter score and prune cost line %d: missing candidate_id or op_id", lineNum)
 		}
-		scored := scoreCandidateAnalytically(cand, arch)
+		scored, err := scoreCandidateAnalytically(cand, device, arch)
+		if err != nil {
+			return fmt.Errorf("filter score and prune cost line %d: %w", lineNum, err)
+		}
 		key := bucketKey{opID: cand.OpID, batchSize: cand.BatchSize}
 		if _, exists := buckets[key]; !exists {
 			bucketOrder = append(bucketOrder, key)
@@ -2106,7 +2120,10 @@ func VerifyPipelineCandidates(spec PipelineSpec, candidates []CostedCandidateRec
 			if arch == "" {
 				arch = spec.TargetArch
 			}
-			cand = scoreCandidateAnalytically(cand.CandidateRecord, arch)
+			var err error
+			if cand, err = scoreCandidateAnalytically(cand.CandidateRecord, spec.Device, arch); err != nil {
+				return nil, fmt.Errorf("verify pipeline candidates: %w", err)
+			}
 		}
 		benchRes, verr := verifyAndTimeCandidateWithOptions(cand, opts, nativeSess)
 		if verr != nil {
@@ -2192,7 +2209,10 @@ func FilterVerifyAndBenchWithOptions(r io.Reader, w io.Writer, opts BenchVerifyO
 			return fmt.Errorf("filter verify and bench line %d: missing candidate_id or op_id", lineNum)
 		}
 		if cand.AnalyticalUs <= 0 {
-			cand = scoreCandidateAnalytically(cand.CandidateRecord, cand.TargetArch)
+			var err error
+			if cand, err = scoreCandidateAnalytically(cand.CandidateRecord, "", cand.TargetArch); err != nil {
+				return fmt.Errorf("filter verify and bench line %d: %w", lineNum, err)
+			}
 		}
 		benchRes, verr := verifyAndTimeCandidateWithOptions(cand, opts, nativeSess)
 		if verr != nil {
@@ -2582,13 +2602,18 @@ func runCostCmd(args []string, stdout, stderr io.Writer) error {
 	synthetic := fs.Bool("synthetic", false, "synthesize default .mkcand stream when no -in is provided")
 	preset := fs.String("preset", "small", "topology preset when synthesizing default stream")
 	batchesCSV := fs.String("batches", "1,4,8,16", "comma-separated batch buckets when synthesizing default stream")
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	arch, device := targetFlags(fs)
 	topN := fs.Int("top", 6, "keep top N clean candidates per (OpID, BatchSize) bucket")
 	includeMutants := fs.Bool("include-mutants", false, "include fault-injected mutants when synthesizing default stream")
 
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 
 	reader, closeFn, err := openPipelineInput(*inPath, *synthetic, func() (io.Reader, error) {
 		buckets, err := parseBatchBucketsCSV(*batchesCSV)
@@ -2617,7 +2642,7 @@ func runCostCmd(args []string, stdout, stderr io.Writer) error {
 		}
 	}()
 
-	return FilterScoreAndPruneCost(reader, stdout, *arch, *topN)
+	return FilterScoreAndPruneCost(reader, stdout, *device, *arch, *topN)
 }
 
 func runBenchCmd(args []string, stdout, stderr io.Writer) error {
@@ -2628,7 +2653,7 @@ func runBenchCmd(args []string, stdout, stderr io.Writer) error {
 	synthetic := fs.Bool("synthetic", false, "synthesize default ranked .mkcand stream when no -in is provided")
 	preset := fs.String("preset", "small", "topology preset when synthesizing default stream")
 	batchesCSV := fs.String("batches", "1,4,8,16", "comma-separated batch buckets when synthesizing default stream")
-	arch := fs.String("arch", "sm_103a", "target SM architecture when synthesizing default stream")
+	arch, device := targetFlags(fs)
 	topN := fs.Int("top", 6, "top N candidates per bucket when synthesizing default stream")
 	includeMutants := fs.Bool("include-mutants", true, "include fault-injected mutants when synthesizing default stream")
 	native := fs.Bool("native", false, "compile, verify, and event-time candidates on live GPU hardware (fails loudly if unavailable)")
@@ -2637,6 +2662,11 @@ func runBenchCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 	if *native && *sim {
 		return errors.New("mk bench: cannot specify both -native and -sim")
 	}
@@ -2657,7 +2687,7 @@ func runBenchCmd(args []string, stdout, stderr io.Writer) error {
 		if err := FilterExpandRewrites(&irBuf, &candBuf, *includeMutants); err != nil {
 			return nil, err
 		}
-		if err := FilterScoreAndPruneCost(&candBuf, &costBuf, *arch, *topN); err != nil {
+		if err := FilterScoreAndPruneCost(&candBuf, &costBuf, *device, *arch, *topN); err != nil {
 			return nil, err
 		}
 		return &costBuf, nil
@@ -2685,7 +2715,7 @@ func runStatCmd(args []string, stdout, stderr io.Writer) error {
 	synthetic := fs.Bool("synthetic", false, "synthesize default .mkres stream when no -in is provided")
 	preset := fs.String("preset", "small", "topology preset when synthesizing default stream")
 	batchesCSV := fs.String("batches", "1,4,8,16", "comma-separated batch buckets when synthesizing default stream")
-	arch := fs.String("arch", "sm_103a", "target SM architecture when synthesizing default stream")
+	arch, device := targetFlags(fs)
 	jsonOut := fs.Bool("json", false, "emit structured JSON summary instead of benchstat table")
 	native := fs.Bool("native", false, "require native GPU execution when synthesizing default .mkres stream")
 	sim := fs.Bool("sim", false, "explicitly label synthesized benchmark stream as host_simulated")
@@ -2693,6 +2723,11 @@ func runStatCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 	if *native && *sim {
 		return errors.New("mk stat: cannot specify both -native and -sim")
 	}
@@ -2713,7 +2748,7 @@ func runStatCmd(args []string, stdout, stderr io.Writer) error {
 		if err := FilterExpandRewrites(&irBuf, &candBuf, true); err != nil {
 			return nil, err
 		}
-		if err := FilterScoreAndPruneCost(&candBuf, &costBuf, *arch, 6); err != nil {
+		if err := FilterScoreAndPruneCost(&candBuf, &costBuf, *device, *arch, 6); err != nil {
 			return nil, err
 		}
 		if err := FilterVerifyAndBenchWithOptions(&costBuf, &benchBuf, BenchVerifyOptions{

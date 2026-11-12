@@ -944,7 +944,7 @@ func runPlanCmd(args []string, stdout, stderr io.Writer) error {
 	preset := fs.String("preset", "small", "built-in topology preset (small, medium, extended)")
 	batchM := fs.Int("m", 1, "active token batch / speculative verify size M")
 	epDegree := fs.Int("ep", 1, "expert parallel degree")
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	arch, device := targetFlags(fs)
 	targetAlias := fs.String("target", "", "alias for -arch")
 	jsonOut := fs.Bool("json", false, "emit execution plan as JSON")
 
@@ -954,6 +954,10 @@ func runPlanCmd(args []string, stdout, stderr io.Writer) error {
 	targetArch := *arch
 	if *targetAlias != "" {
 		targetArch = *targetAlias
+	}
+	targetArch, err := resolveTarget(targetArch, *device)
+	if err != nil {
+		return err
 	}
 
 	topo, err := ResolveTopology(*configPath, *preset)
@@ -1020,7 +1024,7 @@ func runCompileCmd(args []string, stdout, stderr io.Writer) error {
 
 	configPath := fs.String("config", "", "optional path to model config.json or topology JSON")
 	preset := fs.String("preset", "small", "built-in topology preset (small, medium, extended)")
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	arch, device := targetFlags(fs)
 	targetAlias := fs.String("target", "", "alias for -arch")
 	emit := fs.String("emit", "ptx", "artifact format to emit: ptx or cu")
 	tileM := fs.Int("tile-m", 64, "MMA tile M dimension")
@@ -1039,6 +1043,10 @@ func runCompileCmd(args []string, stdout, stderr io.Writer) error {
 	targetArch := *arch
 	if *targetAlias != "" {
 		targetArch = *targetAlias
+	}
+	targetArch, err := resolveTarget(targetArch, *device)
+	if err != nil {
+		return err
 	}
 
 	topo, err := ResolveTopology(*configPath, *preset)

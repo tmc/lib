@@ -719,10 +719,9 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("qualify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	arch := fs.String("arch", "sm_103a", "target SM architecture (sm_80, sm_89, sm_90a, sm_100a, sm_103a, sm_121a)")
+	arch, device := targetFlags(fs)
 	preset := fs.String("preset", "", "optional structural topology preset name")
 	configPath := fs.String("config", "", "optional topology config path")
-	device := fs.String("device", "", "GPU product as NVML names it (e.g. \"NVIDIA H200\"); needed when -arch's products differ")
 	hbmGiB := fs.Float64("hbm-gib", 0, "override HBM capacity in GiB")
 	nvlinkGBs := fs.Float64("nvlink-gbs", 0, "unidirectional NVLink bandwidth per GPU in GB/s (0 uses the device table)")
 	gpus := fs.Int("gpus", 8, "number of GPUs in domain")
@@ -733,6 +732,11 @@ func runQualifyCmd(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	a, err := resolveTarget(*arch, *device)
+	if err != nil {
+		return err
+	}
+	*arch = a
 	if *preset != "" || *configPath != "" {
 		// Preset/config flags accepted for CLI symmetry across subcommands.
 	}

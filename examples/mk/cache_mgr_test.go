@@ -330,7 +330,7 @@ func TestBatchBucketedServeRunnerAndCacheCLI(t *testing.T) {
 	// Test `mk cache` CLI in both text and JSON modes.
 	tmpStore := filepath.Join(t.TempDir(), "cli_cache_store.json")
 	var textOut, errOut bytes.Buffer
-	code := run([]string{"cache", "-mode", "demo", "-store", tmpStore, "-batch-concurrency", "4"}, &textOut, &errOut)
+	code := run([]string{"cache", "-mode", "demo", "-arch", "sm_103a", "-store", tmpStore, "-batch-concurrency", "4"}, &textOut, &errOut)
 	if code != 0 {
 		t.Fatalf("mk cache -mode demo failed (code=%d): %s", code, errOut.String())
 	}
@@ -347,7 +347,7 @@ func TestBatchBucketedServeRunnerAndCacheCLI(t *testing.T) {
 	}
 
 	var jsonBuf, jsonErr bytes.Buffer
-	code = run([]string{"cache", "-mode", "demo", "-store", tmpStore, "-batch-concurrency", "4", "-json"}, &jsonBuf, &jsonErr)
+	code = run([]string{"cache", "-mode", "demo", "-arch", "sm_103a", "-store", tmpStore, "-batch-concurrency", "4", "-json"}, &jsonBuf, &jsonErr)
 	if code != 0 {
 		t.Fatalf("mk cache -json failed (code=%d): %s", code, jsonErr.String())
 	}

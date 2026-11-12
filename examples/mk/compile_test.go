@@ -294,7 +294,7 @@ func TestPlanAndCompileCLISubcommands(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := runCompileCmd([]string{"-emit", "cu"}, &stdout, &stderr); err != nil {
+	if err := runCompileCmd([]string{"-arch", "sm_103a", "-emit", "cu"}, &stdout, &stderr); err != nil {
 		t.Fatalf("runCompileCmd (cu) failed: %v", err)
 	}
 	if !strings.Contains(stdout.String(), "mk_gemv_bf16_vec8") {

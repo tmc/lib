@@ -1,0 +1,56 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestResolveTarget(t *testing.T) {
+	tests := []struct {
+		name, arch, device string
+		want, wantErr      string
+	}{
+		{name: "arch", arch: "sm_90a", want: "sm_90a"},
+		{name: "device", device: "NVIDIA H200", want: "sm_90a"},
+		{name: "both agree", arch: "sm_90a", device: "NVIDIA H200", want: "sm_90a"},
+		{name: "both disagree", arch: "sm_100a", device: "NVIDIA H200", wantErr: "not sm_100a"},
+		{name: "neither", wantErr: "no target"},
+		{name: "unknown device", device: "NVIDIA Nonesuch", wantErr: "target device"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolveTarget(tt.arch, tt.device)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("resolveTarget(%q, %q) = %q, %v; want error containing %q", tt.arch, tt.device, got, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("resolveTarget(%q, %q) = %q, %v; want %q", tt.arch, tt.device, got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestScoreCandidatePeakPrecision(t *testing.T) {
+	bf16 := CandidateRecord{CandidateID: "bf16", Kind: "gate_up_swiglu_ffn", DType: "mxfp8", Fusion: "unfused_bf16", Tiling: "scalar", HiddenDim: 1024, InterDim: 4096, BatchSize: 1}
+	fp8 := CandidateRecord{CandidateID: "fp8", Kind: "gate_up_swiglu_ffn", DType: "mxfp8", Fusion: "small_m_gemm_mxfp8", Tiling: "tcgen05_mxfp8", HiddenDim: 1024, InterDim: 4096, BatchSize: 1}
+	if isFP8Candidate(bf16) {
+		t.Errorf("isFP8Candidate(unfused_bf16 baseline) = true, want false")
+	}
+	if !isFP8Candidate(fp8) {
+		t.Errorf("isFP8Candidate(mxfp8 kernel) = false, want true")
+	}
+	if _, err := scoreCandidateAnalytically(bf16, "NVIDIA H200", "sm_90a"); err != nil {
+		t.Errorf("score BF16 on H200: %v", err)
+	}
+	// The table holds no BF16 tensor peak for sm_103a's products, so a
+	// BF16 candidate there has nothing to be priced against.
+	if _, err := scoreCandidateAnalytically(bf16, "", "sm_103a"); err == nil || !strings.Contains(err.Error(), "no BF16 tensor peak") {
+		t.Errorf("score BF16 on sm_103a: err = %v, want no BF16 tensor peak", err)
+	}
+	if _, err := scoreCandidateAnalytically(bf16, "", ""); err == nil {
+		t.Errorf("score with no target succeeded")
+	}
+}

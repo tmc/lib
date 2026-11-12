@@ -1007,7 +1007,7 @@ func TestCLISubcommandMatrix(t *testing.T) {
 		},
 		{
 			name:       "compile_cu",
-			args:       []string{"compile", "-preset", "small", "-emit", "cu"},
+			args:       []string{"compile", "-preset", "small", "-arch", "sm_103a", "-emit", "cu"},
 			wantExit:   0,
 			wantStdout: "mk_gemv_bf16_vec8",
 		},

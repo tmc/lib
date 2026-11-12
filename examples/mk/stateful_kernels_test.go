@@ -403,9 +403,9 @@ func TestStrictNativeCLIFailureAndQualificationLabels(t *testing.T) {
 	t.Setenv("GPU_LOCK_HELD", "")
 
 	for _, cmdArgs := range [][]string{
-		{"compile", "-native"},
-		{"bench", "-native", "-synthetic"},
-		{"stat", "-native", "-synthetic"},
+		{"compile", "-native", "-arch", "sm_103a"},
+		{"bench", "-native", "-synthetic", "-device", "NVIDIA H200"},
+		{"stat", "-native", "-synthetic", "-device", "NVIDIA H200"},
 		{"search", "-native"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -420,7 +420,7 @@ func TestStrictNativeCLIFailureAndQualificationLabels(t *testing.T) {
 
 	// Verify explicit `-sim` mode produces unmistakable `host_simulated` qualification labels.
 	var ptxOut, ptxErr bytes.Buffer
-	if code := run([]string{"compile", "-sim", "-emit", "ptx"}, &ptxOut, &ptxErr); code != 0 {
+	if code := run([]string{"compile", "-sim", "-arch", "sm_103a", "-emit", "ptx"}, &ptxOut, &ptxErr); code != 0 {
 		t.Fatalf("mk compile -sim -emit ptx exit=%d stderr=%s", code, ptxErr.String())
 	}
 	if !strings.Contains(ptxOut.String(), "Qualification: host_simulated") {
@@ -428,7 +428,7 @@ func TestStrictNativeCLIFailureAndQualificationLabels(t *testing.T) {
 	}
 
 	var benchOut, benchErr bytes.Buffer
-	if code := run([]string{"bench", "-sim", "-synthetic", "-batches", "1,4"}, &benchOut, &benchErr); code != 0 {
+	if code := run([]string{"bench", "-sim", "-synthetic", "-device", "NVIDIA H200", "-batches", "1,4"}, &benchOut, &benchErr); code != 0 {
 		t.Fatalf("mk bench -sim -synthetic exit=%d stderr=%s", code, benchErr.String())
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(benchOut.Bytes()))
