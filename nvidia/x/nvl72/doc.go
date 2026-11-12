@@ -24,14 +24,17 @@
 //     ConnectX-7 400G = 50 GB/s) and GB300 (288 GB 12-Hi HBM3e, ConnectX-8
 //     800G PCIe Gen6 = 100 GB/s) multi-rack pod hierarchy with rack-deduped
 //     two-stage All-to-All dispatch and Two-Batch Overlap.
-//   - [PlanRubinNVL144] and [RubinNVL144Combine] model and emit Vera Rubin
+//   - [PlanRubinNVL144] and [RubinNVL144AllReduceResidualRMSNorm] model and emit Vera Rubin
 //     VR200 NVL144 single-rack (144 GPUs, NVLink 6 at 1800 GB/s unidirectional
 //     per GPU, HBM4 at 13.0 TB/s, Vera CPU LPDDR5X C2C at 900 GB/s) and NVL576
 //     4-rack Spectrum-X800 1600G RDMA scale-out pipelines with PTX ISA 9.4
 //     `multimem.ld_reduce.relaxed.sys.global.add.v4.bf16x2` collectives.
-//   - [NewFabricTensor] and [FabricMultimemKernel] provide 64-bit peer-mapped
-//     fabric tensor views (`cudaMemAllocationHandleTypeFabric`) across NVL72
-//     and NVL144 domains.
+//   - [RubinFabricAsyncTensorKernel] emits the PTX ISA 9.4
+//     fabric.try_{get,put,red}.async.tensor and fabric.try_atom.async
+//     transfers for Rubin. This package allocates no fabric memory: fabric
+//     handle allocation and exchange across nodes is
+//     [github.com/tmc/lib/nvidia/x/nvlshm.DistAllocFabric] and
+//     [github.com/tmc/lib/nvidia/x/nvlshm.DistAllocFabricMulticast].
 //   - [NVL72KVPageTransfer] streams paged KV or compressed MLA latent cache
 //     pages from prefill ranks to decode ranks over NVLink peer pointers with
 //     system-scope release/acquire ordering and optional C2C staging.
