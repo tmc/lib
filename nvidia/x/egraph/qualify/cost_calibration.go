@@ -1,6 +1,7 @@
 package qualify
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -540,6 +541,7 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 		candidates []StructuralBeamCandidate
 		seenSig    = make(map[string]bool)
 	)
+	var estErr error
 	addCandidate := func(expr *egraph.Expr, p *cudalower.Plan, mega *cudalower.Megakernel, tag string) {
 		if p == nil || len(p.Kernels) == 0 {
 			return
@@ -569,7 +571,11 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 				megaCopy = &mc
 			}
 		}
-		rawNs := estimateCandidateNs(renamed, megaCopy, normCfg)
+		rawNs, err := estimateCandidateNs(renamed, megaCopy, normCfg)
+		if err != nil {
+			estErr = cmp.Or(estErr, err)
+			return
+		}
 		calNs := cal.calibrateCandidateNs(expr, renamed, megaCopy, tag, sig, rawNs, normCfg)
 		candidates = append(candidates, StructuralBeamCandidate{
 			Name:          candName,
@@ -619,6 +625,9 @@ func ExtractCalibratedStructuralBeam(g *egraph.EGraph, root egraph.Id, k int, ca
 		}
 	}
 
+	if estErr != nil {
+		return nil, fmt.Errorf("extract calibrated structural beam: %w", estErr)
+	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("extract calibrated structural beam: no valid lowerable candidates for root %d", root)
 	}

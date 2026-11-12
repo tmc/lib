@@ -166,7 +166,10 @@ func TestStructuralBeamProfileExpansionAndPTXASPruning(t *testing.T) {
 		},
 	}
 
-	expanded := ExpandBeamWithProfile(beam, causal, stalls, 10)
+	expanded, err := ExpandBeamWithProfile(beam, causal, stalls, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(expanded) <= len(beam) {
 		t.Fatalf("ExpandBeamWithProfile returned %d candidates, want > %d (initial beam size)", len(expanded), len(beam))
 	}

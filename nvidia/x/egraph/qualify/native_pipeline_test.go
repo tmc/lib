@@ -167,7 +167,7 @@ func TestQualifyPipelineNativeClosedGateControl(t *testing.T) {
 		Name:          "unfused_cross_layer_baseline",
 		Plan:          fusedPlan,
 		PlanSignature: ComputePlanSignature(fusedPlan, nil),
-		EstimatedNs:   estimateCandidateNs(fusedPlan, nil, costCfg),
+		EstimatedNs:   mustEstimateCandidateNs(t, fusedPlan, nil, costCfg),
 		CostConfig:    costCfg,
 	}
 	megaCopy := crossMega
@@ -176,7 +176,7 @@ func TestQualifyPipelineNativeClosedGateControl(t *testing.T) {
 		Plan:          fusedPlan,
 		Megakernel:    &megaCopy,
 		PlanSignature: ComputePlanSignature(fusedPlan, &megaCopy),
-		EstimatedNs:   estimateCandidateNs(fusedPlan, &megaCopy, costCfg),
+		EstimatedNs:   mustEstimateCandidateNs(t, fusedPlan, &megaCopy, costCfg),
 		CostConfig:    costCfg,
 	}
 
@@ -445,7 +445,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		Name:          "unfused_cross_layer_baseline",
 		Plan:          fusedPlan,
 		PlanSignature: ComputePlanSignature(fusedPlan, nil),
-		EstimatedNs:   estimateCandidateNs(fusedPlan, nil, costCfg),
+		EstimatedNs:   mustEstimateCandidateNs(t, fusedPlan, nil, costCfg),
 		CostConfig:    costCfg,
 	}
 	megaCopy := crossMega
@@ -454,7 +454,7 @@ func TestQualifyPipelineNativeSM121A(t *testing.T) {
 		Plan:          fusedPlan,
 		Megakernel:    &megaCopy,
 		PlanSignature: ComputePlanSignature(fusedPlan, &megaCopy),
-		EstimatedNs:   estimateCandidateNs(fusedPlan, &megaCopy, costCfg),
+		EstimatedNs:   mustEstimateCandidateNs(t, fusedPlan, &megaCopy, costCfg),
 		CostConfig:    costCfg,
 	}
 
@@ -996,4 +996,13 @@ int main() {
 	)
 
 	return b.String(), unfusedUnit, megaUnit
+}
+
+func mustEstimateCandidateNs(t *testing.T, plan *cudalower.Plan, mega *cudalower.Megakernel, cfg cudalower.CostConfig) float64 {
+	t.Helper()
+	ns, err := estimateCandidateNs(plan, mega, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ns
 }

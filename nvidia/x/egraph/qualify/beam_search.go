@@ -1,13 +1,13 @@
 package qualify
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 
@@ -425,6 +425,7 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 		candidates []StructuralBeamCandidate
 		seenSig    = make(map[string]bool)
 	)
+	var estErr error
 	addCandidate := func(expr *egraph.Expr, p *cudalower.Plan, mega *cudalower.Megakernel, tag string) {
 		if p == nil || len(p.Kernels) == 0 {
 			return
@@ -454,7 +455,11 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 				megaCopy = &mc
 			}
 		}
-		estNs := estimateCandidateNs(renamed, megaCopy, normCfg)
+		estNs, err := estimateCandidateNs(renamed, megaCopy, normCfg)
+		if err != nil {
+			estErr = cmp.Or(estErr, err)
+			return
+		}
 		candidates = append(candidates, StructuralBeamCandidate{
 			Name:          candName,
 			Expr:          expr,
@@ -498,6 +503,9 @@ func ExtractStructuralPlanBeam(g *egraph.EGraph, root egraph.Id, name string, ou
 		}
 	}
 
+	if estErr != nil {
+		return nil, fmt.Errorf("extract structural plan beam %s: %w", name, estErr)
+	}
 	if len(candidates) == 0 {
 		return nil, fmt.Errorf("extract structural plan beam %s: no valid lowerable candidates for root %d", name, root)
 	}
@@ -519,19 +527,20 @@ func compareBeamCandidates(a, b StructuralBeamCandidate) int {
 	return strings.Compare(a.PlanSignature, b.PlanSignature)
 }
 
-func estimateCandidateNs(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg cudalower.CostConfig) float64 {
+// estimateCandidateNs prices plan, run as mega when mega is non-nil, on
+// cfg's device. A plan that cannot be priced there is an error; it is
+// neither priced as another device nor ranked last at +Inf.
+func estimateCandidateNs(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg cudalower.CostConfig) (float64, error) {
 	if plan == nil {
-		return math.Inf(1)
+		return 0, errors.New("estimate candidate: nil plan")
 	}
-	// A plan that cannot be priced on cfg's device ranks last; it is not
-	// priced as another device.
 	normCfg, err := cfg.Norm()
 	if err != nil {
-		return math.Inf(1)
+		return 0, fmt.Errorf("estimate candidate %s: %w", plan.Name, err)
 	}
 	est, err := plan.EstimateNs(normCfg)
 	if err != nil {
-		return math.Inf(1)
+		return 0, fmt.Errorf("estimate candidate %s: %w", plan.Name, err)
 	}
 	if mega != nil && len(plan.Kernels) > 1 {
 		launchNs := normCfg.LaunchNs
@@ -544,7 +553,7 @@ func estimateCandidateNs(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg c
 		savedPerTransition := max(launchNs-deviceBarrierNs, 0)
 		est = max(est-float64(len(plan.Kernels)-1)*savedPerTransition, 1.0)
 	}
-	return est
+	return est, nil
 }
 
 func promotePlanToMegakernel(plan *cudalower.Plan, megaName string) (*cudalower.Plan, cudalower.Megakernel, bool) {
@@ -626,9 +635,15 @@ func renamePlanForCandidate(plan *cudalower.Plan, candName string) *cudalower.Pl
 // variants proposed by [ProposeStepCandidates] from causal counter observations
 // and PC-sampling stalls, deduplicating by structural signature and keeping up
 // to maxTotal candidates.
-func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]KernelObservation, stalls map[string]StallSample, maxTotal int) []StructuralBeamCandidate {
+func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]KernelObservation, stalls map[string]StallSample, maxTotal int) ([]StructuralBeamCandidate, error) {
 	if len(beam) == 0 || maxTotal <= 0 {
-		return nil
+		return nil, nil
+	}
+	var estErr error
+	estimate := func(plan *cudalower.Plan, mega *cudalower.Megakernel, cfg cudalower.CostConfig) float64 {
+		ns, err := estimateCandidateNs(plan, mega, cfg)
+		estErr = cmp.Or(estErr, err)
+		return ns
 	}
 
 	var (
@@ -700,7 +715,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 					}
 				}
 				sig := ComputePlanSignature(modPlan, modMega)
-				estNs := estimateCandidateNs(modPlan, modMega, baseCopy.CostConfig)
+				estNs := estimate(modPlan, modMega, baseCopy.CostConfig)
 				addOrMerge(StructuralBeamCandidate{
 					Name:          variantName,
 					Expr:          baseCopy.Expr,
@@ -742,7 +757,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 				Plan:          combPlan,
 				Megakernel:    combMega,
 				PlanSignature: ComputePlanSignature(combPlan, combMega),
-				EstimatedNs:   estimateCandidateNs(combPlan, combMega, baseCopy.CostConfig),
+				EstimatedNs:   estimate(combPlan, combMega, baseCopy.CostConfig),
 				StepProposals: combProps,
 				CostConfig:    baseCopy.CostConfig,
 			})
@@ -763,7 +778,7 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 					Plan:          compat,
 					Megakernel:    &mega,
 					PlanSignature: ComputePlanSignature(compat, &mega),
-					EstimatedNs:   estimateCandidateNs(compat, &mega, baseCopy.CostConfig),
+					EstimatedNs:   estimate(compat, &mega, baseCopy.CostConfig),
 					StepProposals: slices.Clone(allProposals),
 					CostConfig:    baseCopy.CostConfig,
 				})
@@ -771,10 +786,13 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 		}
 	}
 
+	if estErr != nil {
+		return nil, fmt.Errorf("expand beam with profile: %w", estErr)
+	}
 	if len(expanded) > maxTotal {
 		expanded = expanded[:maxTotal]
 	}
-	return expanded
+	return expanded, nil
 }
 
 func applyStepProposalToPlan(plan *cudalower.Plan, idx int, newStep Step) {

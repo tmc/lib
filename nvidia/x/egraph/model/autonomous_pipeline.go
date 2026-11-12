@@ -686,7 +686,11 @@ func RunAutonomousFlightPipeline(
 		if maxExpanded <= 0 {
 			maxExpanded = max(beamWidth*3, len(beam)+6)
 		}
-		if expanded := qualify.ExpandBeamWithProfile(beam, req.CausalObservations, stalls, maxExpanded); len(expanded) > 0 {
+		expanded, err := qualify.ExpandBeamWithProfile(beam, req.CausalObservations, stalls, maxExpanded)
+		if err != nil {
+			return res, err
+		}
+		if len(expanded) > 0 {
 			beam = expanded
 		}
 	}
