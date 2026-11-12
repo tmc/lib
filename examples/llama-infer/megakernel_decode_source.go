@@ -373,8 +373,11 @@ __device__ __forceinline__ void serve_mega_linear_rows(
             for (int r = 0; r < M; ++r) {
                 acc[r] = 0.0f;
             }
+            // Each weight is read once per step and the step streams
+            // far more weight than L2 holds, so load weights evict-first
+            // (__ldcs) and leave L2 to the activations and KV cache.
             for (int v = lane; v < vec_len; v += MEGA_WARP) {
-                uint4 wv = wr4[v];
+                uint4 wv = __ldcs(wr4 + v);
                 #pragma unroll
                 for (int r = 0; r < M; ++r) {
                     uint4 xv = x4_base[(long long)r * x_stride4 + v];
@@ -454,8 +457,8 @@ __device__ __forceinline__ void serve_mega_gate_up_swiglu_rows(
                 up[r] = 0.0f;
             }
             for (int v = lane; v < vec_len; v += MEGA_WARP) {
-                uint4 wgv = wg4[v];
-                uint4 wuv = wu4[v];
+                uint4 wgv = __ldcs(wg4 + v);
+                uint4 wuv = __ldcs(wu4 + v);
                 #pragma unroll
                 for (int r = 0; r < M; ++r) {
                     uint4 xv = x4_base[(long long)r * vec_len + v];
@@ -550,7 +553,7 @@ __device__ __forceinline__ void serve_mega_head_argmax(
             const uint4* x4 = reinterpret_cast<const uint4*>(x_bf16);
             const uint4* w4 = reinterpret_cast<const uint4*>(w_bf16 + (long long)o * h);
             for (int v = lane; v < vec_len; v += MEGA_WARP) {
-                uint4 wv = w4[v];
+                uint4 wv = __ldcs(w4 + v);
                 #pragma unroll
                 for (int r = 0; r < M; ++r) {
                     acc[r] += mega_dot8_bf16(x4[(long long)r * vec_len + v], wv);

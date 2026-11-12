@@ -23,9 +23,9 @@ import (
 
 // TestServeMegakernelLaunchBoundsAB times ServePersistentDecodeMegakernel
 // as shipped, under __launch_bounds__(256, 1), against copies compiled
-// under (256, 2) and (256, 3) and an A/A copy of the shipped source, on
-// the same weights and inputs, in forward then reverse order, with each
-// launch's device duration taken from CUPTI. It also reports whether every
+// under (256, 2) and (256, 3), a copy with plain weight loads, and an A/A
+// copy of the shipped source, on the same weights and inputs, in forward
+// then reverse order, with each launch's device duration taken from CUPTI. It also reports whether every
 // arm decodes the same tokens and head keys as the shipped one.
 func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	if os.Getenv("LLAMA_MEGAKERNEL_BOUNDS_AB") != "1" {
@@ -68,16 +68,16 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	arms0 := []struct {
 		name string
 		lb   int
-		cs   bool   // weight loads through __ldcs (evict first)
+		cs   bool   // plain weight loads instead of the shipped __ldcs
 		ref  string // source read from this file as is, not derived from the shipped one
 	}{
 		{"LB1", 1, false, ""},
 		{"LB1b", 1, false, ""}, // A/A: the same source, its own step
 		{"LB2", 2, false, ""},
 		{"LB3", 3, false, ""},
-		{"CS", 1, true, ""},
+		{"PLAIN", 1, true, ""},
 	}
-	if os.Getenv("LLAMA_MEGAKERNEL_AB_CS") == "1" {
+	if os.Getenv("LLAMA_MEGAKERNEL_AB_LOADS") == "1" {
 		arms0 = []struct {
 			name string
 			lb   int
@@ -110,12 +110,12 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 		}
 		if spec.cs {
 			// The streaming weight loads of the linear, gate/up
-			// and head loops; norms and activations keep plain loads.
+			// and head loops, back to plain loads.
 			for _, r := range [][2]string{
-				{"uint4 wv = wr4[v];", "uint4 wv = __ldcs(wr4 + v);"},
-				{"uint4 wgv = wg4[v];", "uint4 wgv = __ldcs(wg4 + v);"},
-				{"uint4 wuv = wu4[v];", "uint4 wuv = __ldcs(wu4 + v);"},
-				{"uint4 wv = w4[v];", "uint4 wv = __ldcs(w4 + v);"},
+				{"uint4 wv = __ldcs(wr4 + v);", "uint4 wv = wr4[v];"},
+				{"uint4 wgv = __ldcs(wg4 + v);", "uint4 wgv = wg4[v];"},
+				{"uint4 wuv = __ldcs(wu4 + v);", "uint4 wuv = wu4[v];"},
+				{"uint4 wv = __ldcs(w4 + v);", "uint4 wv = w4[v];"},
 			} {
 				if strings.Count(src, r[0]) != 1 {
 					t.Fatalf("%s: %d matches for %q", spec.name, strings.Count(src, r[0]), r[0])
