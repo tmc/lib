@@ -107,7 +107,7 @@ type Op struct {
 
 // An Emit names the sample one operation of a step produces.
 type Emit struct {
-	Phase   byte   // 'A', 'B', or 'T' for the two together
+	Phase   byte   // 'A', 'B', or 'T' for the two together; of pf_code, 'F' or 'S' for the first or second pass
 	Probe   string // "P6a" ... "P6e"
 	Arm     string
 	Control string // arm compared against; empty for a control
@@ -116,12 +116,16 @@ type Emit struct {
 	IsNull  bool
 }
 
-// A Step is one launch and the samples taken from it, or, with Reset set
-// and no launch, a call of cuCtxResetPersistingL2Cache.
+// A Step is one launch and the samples taken from it: of pf_op, or with
+// Spell set of that spelling's pf_spell over Op.B, or with Code set of
+// the pf_code of that many statements. With Reset set there is no launch
+// but a call of cuCtxResetPersistingL2Cache.
 type Step struct {
 	Op    Op
 	Emit  []Emit
 	Reset bool
+	Spell string
+	Code  int
 }
 
 // An Arm is a sequence of launches. Needs names the features it uses.
@@ -350,8 +354,63 @@ func Plan(l2, sms int) ([]Arm, error) {
 			arms = append(arms, Arm{Name: "d." + v.name + "/" + size(s), Needs: v.needs, Steps: steps})
 		}
 	}
+
+	// d.spell: the stream of 2 L2 read with plain loads spelled each way
+	// in Spellings, over M loaded plain. The stream's time says what the
+	// spelling costs, M's reread whether its policy took.
+	for _, sp := range append([]Spelling{{Name: "plain-null"}}, Spellings...) {
+		spell, isNull := sp.Name, sp.Name == "plain-null"
+		if isNull {
+			spell = "plain"
+		}
+		emit := func(what string) []Emit {
+			e := Emit{Phase: 'B', Probe: "P6d-spell", Arm: "d.spell-" + what + "." + sp.Name,
+				Control: "d.spell-" + what + ".plain", Null: "d.spell-" + what + ".plain-null", IsNull: isNull}
+			if sp.Name == "plain" {
+				e.Control = ""
+			}
+			return []Emit{e}
+		}
+		arms = append(arms, Arm{Name: "d.spell." + sp.Name, Needs: []string{"spell:" + spell}, Steps: []Step{disturb, load(NoHint),
+			{Op: Op{B: Region{Buf: "W", Tiles: 2 * t}}, Spell: spell, Emit: emit("stream")},
+			{Op: read("M", m.Tiles), Emit: emit("stay")}}})
+	}
+
+	// d.code: the first pass of a kernel of straight-line code, after it
+	// ran and then something else did: nothing, a stream of 2 L2 plain
+	// or evict_first, or the 8-L2 stream. The second pass of the same
+	// launch is the time with the code where the first pass left it.
+	for _, n := range CodeSizes {
+		suffix := "/" + strconv.Itoa(n)
+		stream := func(hint int) Step { return Step{Op: Op{B: Region{Buf: "W", Tiles: 2 * t}, BHint: hint, Work: 1}} }
+		for _, v := range []struct {
+			name    string
+			needs   []string
+			between []Step
+		}{
+			{"plain", nil, []Step{stream(NoHint)}},
+			{"plain-null", nil, []Step{stream(NoHint)}},
+			{"first", hints, []Step{stream(EvictFirst)}},
+			{"disturbed", nil, []Step{disturb}},
+			{"again", nil, nil},
+		} {
+			e := Emit{Phase: 'F', Probe: "P6d-code", Arm: "d.code." + v.name + suffix,
+				Control: "d.code.plain" + suffix, Null: "d.code.plain-null" + suffix, IsNull: v.name == "plain-null"}
+			emit := []Emit{e}
+			if v.name == "plain" {
+				emit[0].Control = ""
+				e.Phase, e.Arm = 'S', "d.code.second-pass"+suffix
+				emit = append(emit, e)
+			}
+			steps := append([]Step{{Code: n}}, v.between...)
+			arms = append(arms, Arm{Name: "d.code." + v.name + suffix, Needs: v.needs, Steps: append(steps, Step{Code: n, Emit: emit})})
+		}
+	}
 	return arms, nil
 }
+
+// CodeSizes is the statement counts of the code kernels in the plan.
+var CodeSizes = []int{512, 4096}
 
 // Seed returns the fill seed of a buffer: pf_fill writes word i as
 // i*2654435761 + seed.

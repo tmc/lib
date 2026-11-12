@@ -36,6 +36,9 @@ func TestPlan(t *testing.T) {
 				persists = false
 				continue
 			}
+			if st.Spell != "" {
+				hinted = true
+			}
 			op := st.Op
 			for _, r := range []Region{op.A, op.B, op.P} {
 				if r.Off+r.Tiles > buf[r.Buf] {
@@ -79,7 +82,8 @@ func TestPlan(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"a.cold/1.5MiB", "a.warm/96MiB", "b.bulk/cpu/24MiB", "e.wrong/mem/12MiB", "b.copy/cpu/6MiB", "t.none/cpu/3MiB",
-		"c.ahead.warm/12MiB/work8", "d.stay.last-first/48MiB", "d.last-reset-disturbed"} {
+		"c.ahead.warm/12MiB/work8", "d.stay.last-first/48MiB", "d.last-reset-disturbed",
+		"d.spell-stay.ldcs", "d.code.first/4096", "d.code.second-pass/512"} {
 		if _, ok := emits[want]; !ok {
 			t.Errorf("plan has no sample %s", want)
 		}
@@ -168,5 +172,45 @@ func TestDefines(t *testing.T) {
 		if f.ID != i {
 			t.Errorf("feature %s has ID %d at index %d", f.Name, f.ID, i)
 		}
+	}
+}
+
+// TestCodeSource checks that the code kernel's source has one statement
+// per requested statement and that its model is deterministic.
+func TestCodeSource(t *testing.T) {
+	for _, n := range []int{1, 7, 512} {
+		src := CodeSource(n)
+		if got := strings.Count(src, ">> "); got != n {
+			t.Errorf("CodeSource(%d) has %d statements", n, got)
+		}
+		if CodeState(n, 5, 3) != CodeState(n, 5, 3) || CodeState(n, 5, 3) == CodeState(n, 5, 4) {
+			t.Errorf("CodeState(%d) does not depend on the block alone", n)
+		}
+	}
+}
+
+func TestSpellSource(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, s := range Spellings {
+		if seen[s.Name] {
+			t.Errorf("spelling %s appears twice", s.Name)
+		}
+		seen[s.Name] = true
+		src := SpellSource(s)
+		if strings.Contains(src, "#if 1") != s.Wide {
+			t.Errorf("spelling %s: wide loop = %v, want %v", s.Name, !s.Wide, s.Wide)
+		}
+		if !strings.Contains(src, s.Load) {
+			t.Errorf("spelling %s: source lacks its load", s.Name)
+		}
+		if got, want := strings.Contains(src, "if (1) asm"), strings.HasPrefix(s.Name, "policy-"); got != want {
+			t.Errorf("spelling %s: makes a policy = %v, want %v", s.Name, got, want)
+		}
+		if got := strings.Contains(src, "__restrict__"); got != s.Restrict {
+			t.Errorf("spelling %s: restrict = %v, want %v", s.Name, got, s.Restrict)
+		}
+	}
+	if got, want := SumAll(7, Region{Buf: "W", Tiles: 1}, 1), uint32(0); got == want {
+		t.Errorf("SumAll of a tile is zero")
 	}
 }

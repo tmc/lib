@@ -22,6 +22,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprobe/prefetchprobe"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
@@ -49,23 +50,39 @@ type Fact struct {
 
 // Facts is what the probe established about the device before measuring.
 type Facts struct {
-	Device     string `json:"device"`
-	Compute    string `json:"compute"`
-	SMs        int    `json:"sms"`
-	L2Bytes    int    `json:"l2_bytes"`                // cuDeviceGetAttribute(CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE)
-	Persisting int    `json:"max_persisting_l2_bytes"` // CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE
-	Driver     string `json:"driver"`
-	Toolkit    string `json:"toolkit"`
-	TimerMinNS int    `json:"timer_min_step_ns"` // smallest and largest step between
-	TimerMaxNS int    `json:"timer_max_step_ns"` // globaltimer reads that differ, of 4096
-	TimerRead  int    `json:"timer_4096_reads_ns"`
-	Features   []Fact `json:"features"`
+	Device     string      `json:"device"`
+	Compute    string      `json:"compute"`
+	SMs        int         `json:"sms"`
+	L2Bytes    int         `json:"l2_bytes"`                // cuDeviceGetAttribute(CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE)
+	Persisting int         `json:"max_persisting_l2_bytes"` // CU_DEVICE_ATTRIBUTE_MAX_PERSISTING_L2_CACHE_SIZE
+	Driver     string      `json:"driver"`
+	Toolkit    string      `json:"toolkit"`
+	TimerMinNS int         `json:"timer_min_step_ns"` // smallest and largest step between
+	TimerMaxNS int         `json:"timer_max_step_ns"` // globaltimer reads that differ, of 4096
+	TimerRead  int         `json:"timer_4096_reads_ns"`
+	Features   []Fact      `json:"features"`
+	Spellings  []SpellFact `json:"spellings"`
+}
+
+// A SpellFact is what the toolchain and the device did with one spelling
+// of a load.
+type SpellFact struct {
+	Spelling  string   `json:"spelling"`
+	Load      string   `json:"load"`
+	Outcome   string   `json:"outcome"` // as for a Fact
+	Detail    string   `json:"detail,omitempty"`
+	Registers int      `json:"registers"`  // of pf_spell, from the cubin
+	CodeBytes int      `json:"code_bytes"` // of pf_spell
+	SASS      []string `json:"sass"`       // the distinct global-load instructions nvdisasm shows in pf_spell
 }
 
 func (f Facts) have() map[string]bool {
 	m := make(map[string]bool)
 	for _, x := range f.Features {
 		m[x.Feature] = x.Outcome == "runs"
+	}
+	for _, x := range f.Spellings {
+		m["spell:"+x.Spelling] = x.Outcome == "runs"
 	}
 	return m
 }
@@ -119,6 +136,20 @@ func TestDevice(t *testing.T) {
 		}
 		t.Logf("%-28s %-18s %s", fact.Feature, fact.Outcome, fact.Detail)
 		facts.Features = append(facts.Features, fact)
+	}
+	for i, sp := range prefetchprobe.Spellings {
+		out := filepath.Join(dir, "child.json")
+		log, err := child(t, "spell", strconv.Itoa(i), out)
+		fact := SpellFact{Spelling: sp.Name, Load: sp.Load}
+		data, rerr := os.ReadFile(out)
+		os.Remove(out)
+		if rerr != nil {
+			fact.Outcome, fact.Detail = "does not run", fmt.Sprintf("%v: %s", err, tail(log))
+		} else if err := json.Unmarshal(data, &fact); err != nil {
+			t.Fatalf("spelling %s: %v", sp.Name, err)
+		}
+		t.Logf("%-34s %-18s %3d regs %5d bytes  %s  %s", fact.Spelling, fact.Outcome, fact.Registers, fact.CodeBytes, strings.Join(fact.SASS, " "), fact.Detail)
+		facts.Spellings = append(facts.Spellings, fact)
 	}
 	factsJSON, err := json.MarshalIndent(facts, "", "\t")
 	if err != nil {
@@ -230,6 +261,8 @@ func TestChild(t *testing.T) {
 	switch mode {
 	case "feature":
 		result = tryFeature(t, dev, arg)
+	case "spell":
+		result = trySpelling(t, dev, arg)
 	case "explore":
 		explore(t, dev)
 		return
@@ -362,6 +395,141 @@ func tryFeature(t *testing.T, dev *cuda.Device, id int) any {
 	return res
 }
 
+// errorLine returns the first line of a compiler log that reports an
+// error, or the log's tail.
+func errorLine(log string) string {
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, "error") {
+			return strings.TrimSpace(line)
+		}
+	}
+	return tail(log)
+}
+
+// loads returns the distinct global-load instructions in the disassembly
+// of the cubin's function fn, with their operands removed. It returns nil
+// if nvdisasm is not to be found under CUDA_HOME or on PATH.
+func loads(t *testing.T, cubin []byte, fn string) []string {
+	t.Helper()
+	tool := filepath.Join(os.Getenv("CUDA_HOME"), "bin", "nvdisasm")
+	if _, err := os.Stat(tool); err != nil {
+		if tool, err = exec.LookPath("nvdisasm"); err != nil {
+			return nil
+		}
+	}
+	path := filepath.Join(t.TempDir(), "k.cubin")
+	if err := os.WriteFile(path, cubin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(tool, "-c", path).CombinedOutput()
+	if err != nil {
+		t.Logf("nvdisasm: %v: %s", err, tail(string(out)))
+		return nil
+	}
+	var got []string
+	in := false
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.Contains(line, ".text.") {
+			in = strings.Contains(line, ".text."+fn)
+		}
+		if !in {
+			continue
+		}
+		for _, f := range strings.Fields(line) {
+			if strings.HasPrefix(f, "LDG") || strings.HasPrefix(f, "LD.") {
+				if !slices.Contains(got, f) {
+					got = append(got, f)
+				}
+			}
+		}
+	}
+	return got
+}
+
+// trySpelling compiles pf_spell for one spelling, reads its registers and
+// loads from the cubin, and runs it on one tile.
+func trySpelling(t *testing.T, dev *cuda.Device, i int) any {
+	sp := prefetchprobe.Spellings[i]
+	res := SpellFact{Spelling: sp.Name, Load: sp.Load}
+	compiled, err := nvrtcx.Compile(prefetchprobe.SpellSource(sp), nvrtcx.WithDeviceArch(dev), nvrtcx.WithNoCache())
+	if err != nil {
+		res.Outcome, res.Detail = "does not assemble", errorLine(err.Error())
+		return res
+	}
+	cubin := compiled.CUBIN()
+	infos, err := cudaoccupancy.ReadKernelInfoBytes(cubin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range infos {
+		if k.Name == prefetchprobe.SpellKernel {
+			res.Registers = k.Registers
+		}
+	}
+	if f, err := elf.NewFile(bytes.NewReader(cubin)); err == nil {
+		if sec := f.Section(".text." + prefetchprobe.SpellKernel); sec != nil {
+			res.CodeBytes = int(sec.Size)
+		}
+	}
+	res.SASS = loads(t, cubin, prefetchprobe.SpellKernel)
+	mod, err := compiled.LoadModule(dev)
+	if err != nil {
+		res.Outcome, res.Detail = "does not run", "load: "+err.Error()
+		return res
+	}
+	defer dev.WithContext(mod.Close)
+	fn, err := mod.Function(prefetchprobe.SpellKernel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := dev.NewStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.WithContext(stream.Close)
+	host := make([]uint32, prefetchprobe.Tile/4)
+	var want uint32
+	for i := range host {
+		host[i] = uint32(i)*2654435761 + 5
+		want += host[i]
+	}
+	src, err := cudamem.Alloc[uint32](dev, len(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.WithContext(src.Free)
+	stamps, err := cudamem.Alloc[uint64](dev, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.WithContext(stamps.Free)
+	sums, err := cudamem.Alloc[uint32](dev, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.WithContext(sums.Free)
+	if err := src.CopyFromHost(host); err != nil {
+		t.Fatal(err)
+	}
+	err = cudalaunch.OwnedKernel(fn).Grid(1, 1, 1).Block(256, 1, 1).On(stream).Launch(src, uint64(len(host)/4), stamps, sums)
+	if err == nil {
+		err = stream.Synchronize(nil)
+	}
+	got := make([]uint32, 1)
+	if err == nil {
+		err = sums.CopyToHost(got)
+	}
+	switch {
+	case err != nil:
+		res.Outcome, res.Detail = "does not run", err.Error()
+	case got[0] != want:
+		res.Outcome, res.Detail = "wrong result", fmt.Sprintf("sum %#x, want %#x", got[0], want)
+	default:
+		res.Outcome = "runs"
+	}
+	return res
+}
+
 // codeBytes returns the total size of the cubin's .text sections.
 func codeBytes(cubin []byte) (int, error) {
 	f, err := elf.NewFile(bytes.NewReader(cubin))
@@ -400,6 +568,114 @@ type rig struct {
 	want   map[string]uint32 // memo of prefetchprobe.Sum
 	code   int               // bytes of .text in the cubin
 	sha    string            // of the cubin
+
+	spell     map[string]*cuda.Kernel // pf_spell by spelling
+	codes     map[int]*cuda.Kernel    // pf_code by statement count
+	codeBytes map[int]int
+	codeOut   cudamem.Slice[uint64]
+}
+
+// load compiles src and returns its kernel fn and the size of fn's code.
+func (r *rig) load(src, fn string) (*cuda.Kernel, int) {
+	t := r.t
+	t.Helper()
+	compiled, err := nvrtcx.Compile(src, nvrtcx.WithDeviceArch(r.dev), nvrtcx.WithNoCache())
+	if err != nil {
+		t.Fatalf("compile %s: %v", fn, err)
+	}
+	size := 0
+	if f, err := elf.NewFile(bytes.NewReader(compiled.CUBIN())); err == nil {
+		if sec := f.Section(".text." + fn); sec != nil {
+			size = int(sec.Size)
+		}
+	}
+	mod, err := compiled.LoadModule(r.dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.dev.WithContext(mod.Close) })
+	k, err := mod.Function(fn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k, size
+}
+
+// runSpell streams g through the named spelling's kernel and returns its
+// time and the number of distinct SMs.
+func (r *rig) runSpell(name string, g prefetchprobe.Region) (phase, int) {
+	t := r.t
+	t.Helper()
+	b := r.bufs[g.Buf]
+	err := cudalaunch.OwnedKernel(r.spell[name]).Grid(uint32(r.sms), 1, 1).Block(256, 1, 1).On(r.stream).
+		Launch(b.Slice(g.Off*r.sms*prefetchprobe.Tile/4, b.Len()), uint64(g.Tiles*prefetchprobe.Tile/16), r.stamps, r.sums)
+	if err == nil {
+		err = r.stream.Synchronize(nil)
+	}
+	if err != nil {
+		t.Fatalf("spelling %s: %v", name, err)
+	}
+	stamps := make([]uint64, 8*r.sms)
+	if err := r.stamps.CopyToHost(stamps); err != nil {
+		t.Fatal(err)
+	}
+	sums := make([]uint32, 4*r.sms)
+	if err := r.sums.CopyToHost(sums); err != nil {
+		t.Fatal(err)
+	}
+	var p phase
+	var got uint32
+	var t0, t1 []uint64
+	seen := make(map[uint64]bool)
+	for k := range r.sms {
+		s := stamps[4*k:]
+		p.ns += float64(s[1]-s[0]) / float64(r.sms)
+		t0, t1 = append(t0, s[0]), append(t1, s[1])
+		seen[s[2]] = true
+		got += sums[k]
+	}
+	p.span = slices.Max(t1) - slices.Min(t0)
+	key := fmt.Sprint("all", g)
+	want, ok := r.want[key]
+	if !ok {
+		want = prefetchprobe.SumAll(prefetchprobe.Seed(g.Buf), g, r.sms)
+		r.want[key] = want
+	}
+	if got != want {
+		t.Fatalf("spelling %s over %+v summed to %#x, want %#x", name, g, got, want)
+	}
+	return p, len(seen)
+}
+
+// runCode launches the code kernel of n statements, one warp per SM, and
+// returns the time of its first and second pass.
+func (r *rig) runCode(n int) (first, second phase, sms int) {
+	t := r.t
+	t.Helper()
+	const seed = 99
+	err := cudalaunch.OwnedKernel(r.codes[n]).Grid(uint32(r.sms), 1, 1).Block(32, 1, 1).On(r.stream).Launch(r.codeOut, uint32(seed))
+	if err == nil {
+		err = r.stream.Synchronize(nil)
+	}
+	if err != nil {
+		t.Fatalf("code kernel of %d statements: %v", n, err)
+	}
+	out := make([]uint64, 4*r.sms)
+	if err := r.codeOut.CopyToHost(out); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[uint64]bool)
+	for k := range r.sms {
+		o := out[4*k:]
+		first.ns += float64(o[0]) / float64(r.sms)
+		second.ns += float64(o[1]) / float64(r.sms)
+		first.span, second.span = max(first.span, o[0]), max(second.span, o[1])
+		seen[o[2]] = true
+		if want := prefetchprobe.CodeState(n, seed, k); o[3] != want {
+			t.Fatalf("code kernel of %d statements: block %d ended in state %#x, want %#x", n, k, o[3], want)
+		}
+	}
+	return first, second, len(seen)
 }
 
 // A phase is the device time of one operation of a launch.
@@ -557,6 +833,20 @@ func newRig(t *testing.T, dev *cuda.Device, facts Facts) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { dev.WithContext(r.sums.Free) })
+	if r.codeOut, err = cudamem.Alloc[uint64](dev, 4*r.sms); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { dev.WithContext(r.codeOut.Free) })
+	r.spell = make(map[string]*cuda.Kernel)
+	for _, sp := range prefetchprobe.Spellings {
+		if have["spell:"+sp.Name] {
+			r.spell[sp.Name], _ = r.load(prefetchprobe.SpellSource(sp), prefetchprobe.SpellKernel)
+		}
+	}
+	r.codes, r.codeBytes = make(map[int]*cuda.Kernel), make(map[int]int)
+	for _, n := range prefetchprobe.CodeSizes {
+		r.codes[n], r.codeBytes[n] = r.load(prefetchprobe.CodeSource(n), prefetchprobe.CodeKernel)
+	}
 	return r
 }
 
@@ -598,7 +888,18 @@ func writeRound(t *testing.T, dev *cuda.Device, round int, path string) {
 					r.reset()
 					continue
 				}
-				a, b, sms := r.run(st.Op)
+				var a, b, first, second phase
+				var sms int
+				note := ""
+				switch {
+				case st.Spell != "":
+					b, sms = r.runSpell(st.Spell, st.Op.B)
+				case st.Code != 0:
+					first, second, sms = r.runCode(st.Code)
+					note = fmt.Sprintf("; code %d bytes", r.codeBytes[st.Code])
+				default:
+					a, b, sms = r.run(st.Op)
+				}
 				if rep < 2 {
 					continue
 				}
@@ -609,13 +910,17 @@ func writeRound(t *testing.T, dev *cuda.Device, round int, path string) {
 						p = a
 					case 'T':
 						p = phase{a.ns + b.ns, a.span + b.span}
+					case 'F':
+						p = first
+					case 'S':
+						p = second
 					}
 					err := log.Write(prefetchprobe.Sample{
 						Probe: e.Probe, Arm: e.Arm, Null: e.IsNull, Sample: round, NS: p.ns,
 						Unit: "device ns per operation, mean over blocks", SMs: sms,
 						CodeBytes: r.code, CubinSHA256: r.sha,
 						Driver: facts.Driver, Toolkit: facts.Toolkit,
-						Note: fmt.Sprintf("span %d ns; %s; from launch of %s", p.span, order, arm.Name),
+						Note: fmt.Sprintf("span %d ns; %s; from launch of %s%s", p.span, order, arm.Name, note),
 					})
 					if err != nil {
 						t.Fatal(err)
