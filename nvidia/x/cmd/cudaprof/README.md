@@ -631,8 +631,10 @@ in the directory but write no such file.
 
 | Question | Command |
 | --- | --- |
-| Each kernel's launch count, and mean, median and p90 device time per launch, in one capture | `cudaprof kernels capture.pprof` |
-| How each kernel's device time changed between two captures, and how much of the change is launch count and how much is time per launch | `cudaprof compare base.pprof target.pprof` |
+| Each kernel's launch count, and mean, median, p90, min and max device time per launch, in one capture | `cudaprof kernels capture.pprof` |
+| The same over one named window, and per workload step | `cudaprof kernels -window decode -per-step replays capture.pprof` |
+| How each kernel's device time changed between two captures, how much of the change is launch count and how much is time per launch, and the target/base ratio of time per launch | `cudaprof compare base.pprof target.pprof` |
+| The same per workload step | `cudaprof compare -per-step N base.pprof target.pprof` |
 | Whether the code of a kernel changed | `cudaprof diff base.pprof target.pprof` |
 
 `-top` gives each kernel's total only, and `diff` compares SASS, not time.
@@ -646,6 +648,20 @@ launches gained or lost in the `count` column and lists the kernel under
 `launch count changes`; only the `per-launch` column and the mean and
 median then compare like with like. The reports for two small captures are
 in `testdata/kerneltime`.
+
+A second table, `time per launch, target over base`, gives each kernel's
+mean and median on both sides and their ratio: 0.900 is a launch that
+takes nine tenths as long. The ratio is of time per launch, so running a
+kernel more or fewer times does not move it. A kernel that ran in one
+capture only has no ratio and is marked `base` or `target` in the `only`
+column (`presence` in JSON: `both`, `base_only`, `target_only`). A kernel
+that was renamed is two such rows; an `-ops` rule that maps both names to
+one op joins them. `-per-step` takes the values `kernels -per-step` does,
+resolves a step count for each capture, and adds launches and summed ns
+per step with their ratio, which does move when the launch count per step
+does. Rows keep the order of the per-op table, largest |Δ exclusive|
+first and then by name, so two runs print the same bytes; see
+`testdata/kernels/compare-ratio.txt`.
 
 ## Kernels
 
@@ -768,7 +784,20 @@ replays two ways. They are different quantities and the table labels both:
 - `kernel sum`: the node durations added up. Nodes that overlap on the
   device count once each, and idle between nodes is not counted, so the
   sum is over the span when dependent launches overlap and under it when
-  the device waits between nodes. `busy` is the time at least one node ran.
+  the device waits between nodes.
+- `busy`: the time at least one node ran.
+- `overlap`: kernel sum - busy, the time the sum counts more than once.
+- `idle`: span - busy, the time inside a replay with no node running.
+
+Over the replays whose nodes were recorded,
+
+	kernel sum = span + overlap - idle
+
+so a sum over the span is overlap and a sum under it is idle, and a replay
+can have both. Three nodes at [0,10), [8,20) and [20,25) us sum to 27 us
+over a span of 25 us with 2 us of overlap. A kernel sum that differs from
+a wall-clock time per step measured outside the capture is not by itself
+either one: only this table separates them.
 
 Node kernels are grouped into replays by the correlation id of the graph
 launch.
@@ -794,7 +823,15 @@ any record lacks the value. `-census FILE` reads a kernelbudget census
 hash of a kernel the capture does not have them for; a launch record wins
 over the census.
 
-`blk/SM` is `unknown` unless every input is known: the capture's
+The architecture `blk/SM` is computed for is the one the capture's
+provenance records. A capture that records none is read as the
+architecture its module images were built for, which the report says in a
+note, because a later device of the same family runs the same images;
+`-arch` names the device instead, and is refused when it contradicts what
+the capture records. The report prints the architecture and where it came
+from.
+
+`blk/SM` is `unknown` unless every input is known: the
 architecture, a device table a real device has confirmed
 (`cudaoccupancy.LookupProbedDevice`), one block size and one dynamic
 shared memory size over all launches, and the register count. A kernel
@@ -811,10 +848,12 @@ default.
 cudaprof kernels -window decode -per-step nvtx:decode -ledger capture.pprof
 ```
 
-`-ledger` writes one line per kernel and nothing else:
+`-ledger` writes one line for the capture, one line per kernel, and
+nothing else:
 
 ```
-cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=... module_sha256=... source_sha256=... kernel="attn"
+cudaprof-ledger-capture window=decode window_ns=3600 busy_ns=660 coverage=0.1833 kernel_exclusive_ns=660 kernel_launches=19 unresolved_ns=0 capture_sha256=... cudaprof_revision=... agent_revision=... report_revision=...
+cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=... cudaprof_revision=... agent_revision=... module_sha256=... source_sha256=... kernel="attn"
 ```
 
 Every field is `key=value` with no spaces; the kernel name is quoted and
@@ -822,7 +861,13 @@ last. `capture_sha256` is the SHA-256 of the capture file (`unknown` for a
 directory capture), `module_sha256` that of the module image the kernel
 ran from, and `source_sha256` that of its source, from the capture or the
 census. A hash the capture cannot establish, such as for a kernel symbol
-two modules define, is `unknown`.
+two modules define, is `unknown`. `cudaprof_revision` and `agent_revision`
+are the cudaprof and the agent that made the capture, from its capability
+record, and `report_revision` the cudaprof that wrote the line. On the
+capture line `coverage` is busy_ns/window_ns and the totals are the
+window's, whatever `-grep` keeps. The lines depend only on the capture and
+the flags: two runs write the same bytes, and `grep '^cudaprof-ledger '`
+keeps the kernels.
 
 ### Library
 
@@ -832,7 +877,8 @@ The statistics are in packages other tools can use, over the records
 - `cudaprof/window`: `FromRanges`, `FromPairs`, `Parse`, `Set.Select`,
   `Selection.Activities`.
 - `cudaprof/kernelstat`: `Kernels` (per-launch statistics),
-  `Stat.PerStep`, `Count`, `Replays` and `Graphs`.
+  `Stat.PerStep`, `Count`, `Replays` and `Graphs` (span, kernel sum,
+  busy, overlap and idle per replay and per graph).
 
 ## Qualify
 
@@ -907,6 +953,29 @@ cudaprof -top run.pprof                        # kernel totals
 cudaprof -http=127.0.0.1:8087 run.pprof        # upstream pprof web UI
 cudaprof view -html report.html run.pprof      # source, PTX and SASS side by side
 ```
+
+`-top` first prints a coverage line:
+
+```
+cudaprof: coverage: the profile measures 600ms of device time across a 1s span (60.0%); device records are busy 600ms of their 1s span, idle between launches 300ms (host API in flight), 100ms with no host activity
+```
+
+The second half splits the time from the first device record to the last:
+busy while any record ran, and otherwise idle between launches, which no
+ranking shows. Idle is split by whether a recorded host API call was in
+flight; idle with none is the host outside CUDA, or a call the capture
+did not record. When the capture recorded no host API call the idle is
+given whole and unattributed. A capture that dropped records says how
+many and gives no idle: a gap between its records may hold a dropped
+launch. `cudaprof gaps` attributes each gap.
+
+The pprof label flags work here too. `-tags` lists the labels samples
+carry (`graph_id`, `graph_node_id`, `nvtx`, `correlation`, `block`,
+`registers`, ...), and `-tagfocus` keeps the samples whose label matches a
+regexp. Anchor it: `-tagfocus=graph_id=^17$`. A bare number is read as a
+numeric range, not as a name, so `-tagfocus=graph_id=17` matches no
+sample. To bound a report to a named window rather than a label, use
+`cudaprof kernels -window`.
 
 `cudaprof help` lists the rest: `diff`, `lines`, `advise`, `cfg`,
 `pressure`, `inspect`, `explain`.

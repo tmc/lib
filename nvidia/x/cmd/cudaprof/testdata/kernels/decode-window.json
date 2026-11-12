@@ -288,14 +288,26 @@
 			"nodes": 12,
 			"device_span_sum_ns": 730,
 			"device_span_median_ns": 110,
+			"resolved_device_span_sum_ns": 730,
 			"kernel_sum_ns": 726,
 			"kernel_sum_median_ns": 92,
-			"kernel_busy_ns": 610
+			"kernel_busy_ns": 610,
+			"kernel_overlap_ns": 116,
+			"idle_ns": 120
 		}
 	],
+	"arch": "sm_121",
+	"arch_basis": "capture provenance",
 	"coverage": [
 		"6 device record(s) lie outside the selected window and are not counted.",
 		"1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps: they did not run the same number of times in every step.",
 		"the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count."
-	]
+	],
+	"cudaprof": {
+		"module": "",
+		"revision": "",
+		"time": "",
+		"modified": "",
+		"go_version": ""
+	}
 }

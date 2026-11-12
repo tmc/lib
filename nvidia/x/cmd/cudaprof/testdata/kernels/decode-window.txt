@@ -11,7 +11,7 @@ note: 1 kernel(s), marked *, have a launch count that is not a multiple of the 4
 note: the most launched kernel, mlp (8 launches), ranks 2 of 4 by summed time; -sort launches ranks by launch count.
 ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
 mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.
-regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM; unknown is never a default.
+regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM (sm_121, from capture provenance); unknown is never a default.
 configs: distinct launch configurations, the most launched first; - when not recorded.
 steps: 4 (nvtx:decode); /step columns divide launches and summed ns by it.
 order: summed time; -sort launches ranks by launch count
@@ -22,7 +22,9 @@ order: summed time; -sort launches ranks by launch count
          4      20         20     5       5    5    5    5              1      5.0  unknown  unknown+unknown  unknown                                   -  argmax
 
 graph replays. device span: first node start to last node end of one replay (or its envelope).
-kernel sum: the node durations added up. Overlapping nodes count twice and idle between nodes not at all,
-so the two differ; busy is the time at least one node ran. Kernel columns cover resolved replays only.
-  graph  replays  resolved  nodes  span sum  span median  kernel sum  kernel sum median  busy
-      5        4         4     12       730          110         726                 92   610
+kernel sum: the node durations added up; busy: the time at least one node ran.
+overlap: kernel sum - busy, time the sum counts more than once because nodes ran together.
+idle: span - busy, time inside a replay with no node running. Over resolved replays,
+kernel sum = span + overlap - idle; the kernel columns cover resolved replays only.
+  graph  replays  resolved  nodes  span sum  span median  kernel sum  kernel sum median  busy  overlap  idle
+      5        4         4     12       730          110         726                 92   610      116   120

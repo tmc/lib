@@ -139,7 +139,7 @@ func TestKernelWindows(t *testing.T) {
 			// Replay 3: span 400, sum 450, busy 400. The sum is under the
 			// span where the device idles between nodes and over it where
 			// they overlap.
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610}},
+			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
 			notes: []string{
 				"6 device record(s) lie outside the selected window",
 				"1 kernel(s), marked *, have a launch count that is not a multiple of the 4 steps",
@@ -154,7 +154,7 @@ func TestKernelWindows(t *testing.T) {
 				{kernel: "mlp", launches: 2, summed: 50, mean: 25, median: 20, min: 20, max: 30, launchesPerStep: 2, nanosPerStep: 50, whole: true, regs: "32", static: "64", dynamic: "0", threads: "128", blocks: "unknown", note: noImage},
 				{kernel: "argmax", launches: 1, summed: 5, mean: 5, median: 5, min: 5, max: 5, launchesPerStep: 1, nanosPerStep: 5, whole: true, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 			},
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 1, Resolved: 1, Nodes: 3, SpanSumNanos: 400, SpanMedianNanos: 400, KernelSumNanos: 450, KernelSumMedianNanos: 450, KernelBusyNanos: 400}},
+			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 1, Resolved: 1, Nodes: 3, SpanSumNanos: 400, SpanMedianNanos: 400, ResolvedSpanSumNanos: 400, KernelSumNanos: 450, KernelSumMedianNanos: 450, KernelBusyNanos: 400, KernelOverlapNanos: 50}},
 		},
 		{
 			// The warmup's slow attn is in the warmup window and nowhere
@@ -186,7 +186,7 @@ func TestKernelWindows(t *testing.T) {
 				{kernel: "sampler", launches: 3, summed: 30, mean: 10, median: 10, min: 10, max: 10, launchesPerStep: 0.375, nanosPerStep: 3.75, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 				{kernel: "argmax", launches: 4, summed: 20, mean: 5, median: 5, min: 5, max: 5, launchesPerStep: 0.5, nanosPerStep: 2.5, regs: "unknown", static: "unknown", dynamic: "unknown", threads: "unknown", blocks: "unknown", note: "threads per block unknown"},
 			},
-			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610}},
+			graphs: []kernelstat.Graph{{Journal: "capture.journal", GraphID: 5, Replays: 4, Resolved: 4, Nodes: 12, SpanSumNanos: 730, SpanMedianNanos: 110, ResolvedSpanSumNanos: 730, KernelSumNanos: 726, KernelSumMedianNanos: 92, KernelBusyNanos: 610, KernelOverlapNanos: 116, IdleNanos: 120}},
 		},
 		{name: "marker kernel steps", opts: windowOpts("decode"), kopts: kernelOptions{perStep: "kernel:^argmax$"}, nanos: 3600, steps: 4},
 		{name: "replay steps by graph", opts: windowOpts("decode"), kopts: kernelOptions{perStep: "replays:5"}, nanos: 3600, steps: 4},
@@ -369,7 +369,7 @@ func TestKernelWindowsGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Capture, r.CaptureSHA256 = "decode.pprof", strings.Repeat("c", 64)
-	r.Validity = Validity{}
+	r.Validity, r.Cudaprof = Validity{}, buildStamp{}
 	var text, ledger, list bytes.Buffer
 	if err := r.write(&text); err != nil {
 		t.Fatal(err)
@@ -442,7 +442,9 @@ func TestKernelsCommandWindows(t *testing.T) {
 			[]string{"4 526 526 131 42 400 40 400 1 131.5 40 0+0 6", "steps: 4 (nvtx:decode)", "5 4 4 12 730 110 726 92 610"}, []string{"compile_probe", "late"}, ""},
 		{"by launches", []string{"-window", "decode", "-sort", "launches", path}, []string{"order: launch count"}, nil, ""},
 		{"ledger", []string{"-window", "decode", "-per-step", "4", "-ledger", "-grep", "^attn$", path},
-			[]string{"cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=" + sum + " module_sha256=unknown source_sha256=unknown kernel=\"attn\""},
+			[]string{"cudaprof-ledger window=decode launches=4 sum_ns=526 exclusive_ns=526 mean_ns=131 median_ns=42 min_ns=40 max_ns=400 steps=4 launches_per_step=1 ns_per_step=131.5 regs=40 smem_static=0 smem_dynamic=0 threads=256 blocks_per_sm=6 capture_sha256=" + sum + " cudaprof_revision=unknown agent_revision=unknown module_sha256=unknown source_sha256=unknown kernel=\"attn\"",
+				// The capture line keeps the window's totals whatever -grep keeps.
+				"cudaprof-ledger-capture window=decode window_ns=3600 busy_ns=660 coverage=0.1833 kernel_exclusive_ns=660 kernel_launches=19 unresolved_ns=0 capture_sha256=" + sum},
 			[]string{"mlp", "Validity"}, ""},
 		{"json", []string{"-window", "decode", "-json", path}, []string{`"capture_sha256": "` + sum + `"`, `"min_ns": 40`, `"max_ns": 400`, `"device_span_sum_ns": 730`, `"kernel_sum_ns": 726`}, nil, ""},
 		{"names without window", []string{"-name-windows", "a,b", path}, nil, nil, "select one with -window"},

@@ -1,0 +1,82 @@
+base isolation:
+GPU isolation: unchecked
+  no bound observation receipt
+target isolation:
+GPU isolation: unchecked
+  no bound observation receipt
+base    DIR/base.pprof
+        window: phase 0 [999000,2715000)  graph trace UNREAD
+target  DIR/target.pprof
+        window: phase 0 [999000,2535000)  graph trace UNREAD
+gpu at range edges (NVML, read after each edge):
+        base: not recorded: the phase receipt holds no edges for the window
+        target: not recorded: the phase receipt holds no edges for the window
+note: base: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
+note: target: launch configuration (grid, block, dynamic shared memory) not recorded, so no op's configuration is compared
+note: no -ops file: every kernel is its own op, so kernels that differ in name between the captures do not join
+Validity:
+  LivenessControls: 1 passed, 0 failed (zero_record_drops)
+  Overhead:         external-posthoc
+  Contention:       uncontended (host_cpu=clean)
+  ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
+
+                           ns     base   target    delta
+                       window  1716000  1536000  -180000
+  lead-in (to first activity)     1000     1000       +0
+   tail (after last activity)     1000     1000       +0
+                         busy  1600000  1420000  -180000
+           kernel (exclusive)  1600000  1420000  -180000
+           memcpy (exclusive)        0        0       +0
+           memset (exclusive)        0        0       +0
+                         idle   116000   116000       +0
+                   unresolved        0        0       +0
+
+memcpy: count 0 -> 0, bytes 0 -> 0, kinds none -> none
+memcpy synchronous/pageable/legacy-stream: UNREAD (records carry copy kind and stream id only)
+memset: count 0 -> 0
+
+identity: Δwindow = ΣΔop + Δunmatched + Δmemcpy + Δmemset + Δidle + Δunresolved
+          -180000 = -180000 +0 +0 +0 +0 +0 (exact)
+coverage: (unmatched) is 0.0% of Σ|Δ| over the identity's terms
+
+per op, ns. exclusive: each busy instant charged once (kernel > memcpy > memset, then earliest start); it sums to busy.
+Δ split: Δ exclusive = count (launches gained or lost at the base's exclusive per launch) + per-launch (the rest).
+mean, median: raw launch duration; summed: raw durations added up, so overlapping launches count more than once.
+config: launch configuration (grid, block, dynamic shared memory) SAME, CHANGED, UNREAD (not recorded) or ONE_SIDED.
+  launches          exclusive                   Δ split               mean                  median           summed           
+      base  target       base  target        Δ    count  per-launch   base  target       Δ    base  target        Δ     config  op
+        10       0     500000       0  -500000  -500000          +0  50000       0  -50000   50000       0  -500000  ONE_SIDED  k2
+         0      10          0  500000  +500000  +500000          +0      0   50000  +50000       0   50000  +500000  ONE_SIDED  k2b
+       100     100    1000000  900000  -100000       +0     -100000  10000    9000   -1000   10000    9000  -100000     UNREAD  k1
+         5       0     100000       0  -100000  -100000          +0  20000       0  -20000   20000       0  -100000  ONE_SIDED  k3
+         0       5          0   20000   +20000   +20000          +0      0    4000   +4000       0    4000   +20000  ONE_SIDED  k4
+
+time per launch, target over base. ratio: below 1 the target is faster per launch; launching more or fewer
+times does not move it, and is priced in its own table below. only: the op ran in that capture alone, so it has no ratio.
+  launches           mean                 median                       
+      base  target   base  target  ratio    base  target  ratio    only  op
+        10       0  50000       0      -   50000       0      -    base  k2
+         0      10      0   50000      -       0   50000      -  target  k2b
+       100     100  10000    9000  0.900   10000    9000  0.900       -  k1
+         5       0  20000       0      -   20000       0      -    base  k3
+         0       5      0    4000      -       0    4000      -  target  k4
+
+launch configuration: 0 ops SAME, 0 CHANGED, 1 UNREAD (not recorded), 4 ONE_SIDED
+
+launch count changes, largest |Δ from count| first. * marks a ratio >= 1.5, or an op that ran on one side only.
+from count: Δ exclusive ns the count change alone explains; per-launch: the rest.
+  base  target    Δ  ratio  from count  per-launch     op
+    10       0  -10      -     -500000          +0  *  k2
+     0      10  +10      -     +500000          +0  *  k2b
+     5       0   -5      -     -100000          +0  *  k3
+     0       5   +5      -      +20000          +0  *  k4
+
+per-launch exclusive ns, nearest rank, for the 5 ops of largest |Δ exclusive|:
+Overlap and launch order affect exclusive charges; these are not launch durations or a critical path.
+   base                target              
+    p10    p50    p90     p10    p50    p90  op
+  50000  50000  50000       -      -      -  k2
+      -      -      -   50000  50000  50000  k2b
+  10000  10000  10000    9000   9000   9000  k1
+  20000  20000  20000       -      -      -  k3
+      -      -      -    4000   4000   4000  k4

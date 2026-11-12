@@ -20,6 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudalowering"
 	"github.com/tmc/lib/nvidia/x/cudaprof/gaps"
 	"github.com/tmc/lib/nvidia/x/cudaprof/isolation"
+	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
 	"github.com/tmc/lib/nvidia/x/cudaprof/quantile"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
 	"github.com/tmc/lib/nvidia/x/cudaprof/window"
@@ -150,6 +151,10 @@ type compareOptions struct {
 	// window, when set, selects each capture's window by name; see
 	// windowRequest.
 	window *windowRequest
+
+	// perStep, when set, is the -per-step value each side's step count is
+	// resolved from; see countSteps.
+	perStep string
 }
 
 // runCompareCommand implements "cudaprof compare".
@@ -206,7 +211,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
+const compareUsage = "usage: cudaprof compare [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof target.pprof"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -237,6 +242,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	iters.register(fs)
 	var wf windowFlags
 	wf.register(fs)
+	fs.StringVar(&opts.perStep, "per-step", "", "also divide each op by its capture's step count: `N`, replays, replays:ID (graph replays), nvtx:NAME (NVTX ranges) or kernel:RE (launches of a marker kernel)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprintln(stdout, compareUsage)
@@ -567,6 +573,12 @@ type CompareSide struct {
 	// GraphTraceMode is how the agent traced graph replays, or empty when
 	// the capture predates the key and the mode is UNREAD.
 	GraphTraceMode graphTraceMode `json:"graph_trace_mode,omitempty"`
+	// CudaprofRevision is the revision of the cudaprof that made the
+	// capture and AgentRevision that of its agent, as the capture's
+	// capability record states them; empty when it does not.
+	CudaprofRevision string `json:"capture_cudaprof_revision,omitempty"`
+	AgentRevision    string `json:"agent_revision,omitempty"`
+
 	// Memsets reports whether the agent collected memset activity, or is nil
 	// when the capture does not say. Without it a memset counts as idle.
 	Memsets *bool `json:"memsets,omitempty"`
@@ -589,6 +601,10 @@ type CompareSide struct {
 	BusyNanos       int64 `json:"busy_ns"`
 	IdleNanos       int64 `json:"idle_ns"`
 	UnresolvedNanos int64 `json:"unresolved_ns"`
+
+	// Steps is the step count -per-step resolved for this capture, which
+	// each op's per-step figures divide by.
+	Steps *StepCount `json:"steps,omitempty"`
 
 	// Selection is the named windows the side was measured over, when
 	// -window chose them. The window is then their union, StartTimestamp
@@ -823,6 +839,23 @@ type CompareOp struct {
 	DeltaFromCountNanos     int64 `json:"delta_from_count_ns"`
 	DeltaFromPerLaunchNanos int64 `json:"delta_from_per_launch_ns"`
 
+	// Presence is "both", or "base_only" or "target_only" for an op that
+	// ran in one capture. A renamed kernel is two one-sided rows unless an
+	// -ops rule maps both names to one op.
+	Presence string `json:"presence"`
+	// MeanRatio is the target's summed time per launch over the base's,
+	// and MedianRatio the same of the median launch durations: below 1
+	// the target is faster per launch. A launch count change moves
+	// neither. Both are nil for a one-sided op and for a zero base.
+	MeanRatio   *float64 `json:"mean_ratio,omitempty"`
+	MedianRatio *float64 `json:"median_ratio,omitempty"`
+	// BasePerStep and TargetPerStep divide each side's launches and
+	// summed time by its capture's step count, under -per-step, and
+	// PerStepRatio is the target's summed time per step over the base's.
+	BasePerStep   *kernelstat.PerStep `json:"base_per_step,omitempty"`
+	TargetPerStep *kernelstat.PerStep `json:"target_per_step,omitempty"`
+	PerStepRatio  *float64            `json:"per_step_ratio,omitempty"`
+
 	// LaunchCountChanged is set when the launch counts differ by a ratio
 	// of at least 1.5, or one of them is zero.
 	LaunchCountChanged bool `json:"launch_count_changed"`
@@ -921,6 +954,12 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		intDelta("unresolved", b.UnresolvedNanos, t.UnresolvedNanos),
 	}
 	c.Ops = joinOps(b.ops, t.ops, b.launches, t.launches)
+	if err := perStepOps(c.Ops, b.Steps, t.Steps); err != nil {
+		return nil, err
+	}
+	if b.Steps != nil && t.Steps != nil && b.Steps.Steps != t.Steps.Steps {
+		c.Notes = append(c.Notes, fmt.Sprintf("base holds %d steps and target %d: the totals compare different amounts of work, the per-step figures do not", b.Steps.Steps, t.Steps.Steps))
+	}
 	c.Replacements = pairReplacements(b.kernels, t.kernels, rules != nil)
 	for _, s := range []struct {
 		name string
@@ -1261,6 +1300,11 @@ func joinOps(base, target map[string]*opTotals, baseLaunches, targetLaunches map
 			TargetMeanNanos:      t.mean(),
 			DeltaMeanNanos:       t.mean() - b.mean(),
 			LaunchCountChanged:   launchCountChanged(b.launches, t.launches),
+			Presence:             presenceOf(b.launches, t.launches),
+		}
+		if b.launches > 0 && t.launches > 0 {
+			// Cross-multiplied, so the ratio of two equal means is exactly 1.
+			row.MeanRatio = ratioOf(float64(t.summed)*float64(b.launches), float64(b.summed)*float64(t.launches))
 		}
 		row.DeltaFromCountNanos = countDelta(b.launches, t.launches, b.exclusive, t.exclusive)
 		row.DeltaFromPerLaunchNanos = row.DeltaExclusiveNanos - row.DeltaFromCountNanos
@@ -1282,6 +1326,9 @@ func joinOps(base, target map[string]*opTotals, baseLaunches, targetLaunches map
 			row.BaseMedianNanos = medianNanos(bl.durations)
 			row.TargetMedianNanos = medianNanos(tl.durations)
 			row.DeltaMedianNanos = row.TargetMedianNanos - row.BaseMedianNanos
+			if b.launches > 0 && t.launches > 0 {
+				row.MedianRatio = ratioOf(float64(row.TargetMedianNanos), float64(row.BaseMedianNanos))
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -1293,6 +1340,50 @@ func joinOps(base, target map[string]*opTotals, baseLaunches, targetLaunches map
 		return rows[i].Op < rows[j].Op
 	})
 	return rows
+}
+
+// presenceOf says which captures an op ran in.
+func presenceOf(base, target int) string {
+	switch {
+	case base > 0 && target > 0:
+		return "both"
+	case base > 0:
+		return "base_only"
+	}
+	return "target_only"
+}
+
+// ratioOf returns num/den, or nil when den is not positive.
+func ratioOf(num, den float64) *float64 {
+	if den <= 0 {
+		return nil
+	}
+	r := num / den
+	return &r
+}
+
+// perStepOps fills the per-step figures of ops from each side's step count.
+// Both are nil without -per-step.
+func perStepOps(ops []CompareOp, base, target *StepCount) error {
+	if base == nil || target == nil {
+		return nil
+	}
+	for i := range ops {
+		o := &ops[i]
+		b, err := kernelstat.Stat{Kernel: o.Op, Launches: o.BaseLaunches, SumNanos: o.BaseSummedNanos}.PerStep(base.Steps)
+		if err != nil {
+			return fmt.Errorf("base: %w", err)
+		}
+		t, err := kernelstat.Stat{Kernel: o.Op, Launches: o.TargetLaunches, SumNanos: o.TargetSummedNanos}.PerStep(target.Steps)
+		if err != nil {
+			return fmt.Errorf("target: %w", err)
+		}
+		o.BasePerStep, o.TargetPerStep = &b, &t
+		if o.Presence == "both" {
+			o.PerStepRatio = ratioOf(float64(o.TargetSummedNanos)*float64(base.Steps), float64(o.BaseSummedNanos)*float64(target.Steps))
+		}
+	}
+	return nil
 }
 
 // countDelta returns the part of an op's exclusive delta its launch count
@@ -1337,6 +1428,16 @@ func measureCompareSide(cap *cudacapture.Capture, rules opRules, stages stageBou
 	if err := side.measure(records, rules, stages, opts); err != nil {
 		return nil, err
 	}
+	if opts.perStep != "" {
+		sel := side.selection()
+		inside, _, _, err := sel.Activities(records.Activities)
+		if err != nil {
+			return nil, err
+		}
+		if side.Steps, err = countSteps(opts.perStep, sel, inside, records); err != nil {
+			return nil, err
+		}
+	}
 	if side.UnresolvedNanos > 0 && !opts.allowUnresolved {
 		return nil, fmt.Errorf("%d ns of graph replay in the window is covered by no resolved record, so the per-op census is hidden (graph trace mode %s); capture with --graph-trace=node or graphs disabled, or pass -allow-unresolved for window totals only", side.UnresolvedNanos, side.graphTraceModeString())
 	}
@@ -1358,6 +1459,13 @@ func openCompareSide(cap *cudacapture.Capture, opts compareOptions) (*CompareSid
 	}
 	side.GraphTraceMode, _ = captureGraphTraceMode(status.Capability)
 	side.Memsets = captureMemsets(status.Capability)
+	side.AgentRevision = agentRevision(status.Capability)
+	var made struct {
+		Producer producerIdentity `json:"producer"`
+	}
+	if len(status.Capability) > 0 && json.Unmarshal(status.Capability, &made) == nil {
+		side.CudaprofRevision = made.Producer.Revision
+	}
 	if opts.window != nil {
 		if opts.phase >= 0 || opts.warmup != nil || opts.iterations != nil {
 			return nil, timeline.Records{}, errors.New("-window is exclusive with -phase, the warmup flags and the iteration flags")
@@ -1794,6 +1902,9 @@ func (c *Comparison) writeBody(w io.Writer) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := c.writeRatios(w); err != nil {
+		return err
+	}
 	if err := c.writeLaunches(w); err != nil {
 		return err
 	}
@@ -1836,6 +1947,49 @@ func (c *Comparison) writeBody(w io.Writer) error {
 			e.BaseLaunches, e.TargetLaunches,
 			e.BaseExclusiveNanos, e.TargetExclusiveNanos, e.DeltaExclusiveNanos,
 			e.BaseSummedNanos, e.TargetSummedNanos, e.Entry, e.Stage)
+	}
+	return tw.Flush()
+}
+
+// writeRatios prints each op's time per launch, and per step under
+// -per-step, as target over base, in the order of the per-op table.
+func (c *Comparison) writeRatios(w io.Writer) error {
+	steps := c.Base.Steps != nil && c.Target.Steps != nil
+	fmt.Fprintln(w, "\ntime per launch, target over base. ratio: below 1 the target is faster per launch; launching more or fewer")
+	fmt.Fprintln(w, "times does not move it, and is priced in its own table below. only: the op ran in that capture alone, so it has no ratio.")
+	head1, head2 := "launches\t\tmean\t\t\tmedian\t\t\t", "base\ttarget\tbase\ttarget\tratio\tbase\ttarget\tratio\t"
+	if steps {
+		fmt.Fprintf(w, "steps: base %d (%s), target %d (%s); /step divides summed ns by them, * marks a launch count that is not a multiple of the steps.\n",
+			c.Base.Steps.Steps, c.Base.Steps.Source, c.Target.Steps.Steps, c.Target.Steps.Source)
+		head1 += "launches/step\t\tns/step\t\t\t"
+		head2 += "base\ttarget\tbase\ttarget\tratio\t"
+	}
+	ratio := func(r *float64) string {
+		if r == nil {
+			return "-"
+		}
+		return strconv.FormatFloat(*r, 'f', 3, 64)
+	}
+	perStep := func(p *kernelstat.PerStep) (launches, ns string) {
+		launches = strconv.FormatFloat(p.Launches, 'g', 6, 64)
+		if !p.Whole {
+			launches += "*"
+		}
+		return launches, strconv.FormatFloat(p.SumNanos, 'f', 1, 64)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, head1+"\t")
+	fmt.Fprintln(tw, head2+"only\t  op")
+	for _, o := range c.Ops {
+		fmt.Fprintf(tw, "%d\t%d\t%d\t%d\t%s\t%d\t%d\t%s\t", o.BaseLaunches, o.TargetLaunches,
+			o.BaseMeanNanos, o.TargetMeanNanos, ratio(o.MeanRatio), o.BaseMedianNanos, o.TargetMedianNanos, ratio(o.MedianRatio))
+		if steps {
+			bl, bn := perStep(o.BasePerStep)
+			tl, tn := perStep(o.TargetPerStep)
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t", bl, tl, bn, tn, ratio(o.PerStepRatio))
+		}
+		only := map[string]string{"both": "-", "base_only": "base", "target_only": "target"}[o.Presence]
+		fmt.Fprintf(tw, "%s\t  %s\n", only, o.Op)
 	}
 	return tw.Flush()
 }

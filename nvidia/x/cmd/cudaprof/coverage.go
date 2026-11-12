@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -35,9 +36,99 @@ type coverage struct {
 	// neither time nor samples.
 	Counters []string
 
+	// Records splits the span of the capture's device records into busy
+	// and idle. It is nil when the capture holds no journal that decodes,
+	// and when the capture dropped records, whose journal package timeline
+	// refuses.
+	Records *recordSpan
+
+	// Dropped counts the records the capture says it lost, when
+	// DroppedKnown. A dropped record is device time the profile lacks.
+	Dropped      uint64
+	DroppedKnown bool
+
 	// Reason is empty exactly when the span's covered fraction is determined.
 	// A non-empty Reason means the fraction is unknown, not that it is small.
 	Reason string
+}
+
+// recordSpan splits the time from the first device record's start to the
+// last one's end. Busy is the time at least one record was running and the
+// rest is idle between launches, which nothing in a ranking shows:
+//
+//	Span == Busy + IdleHostAPI + IdleNoHost
+//
+// IdleHostAPI is the idle during which at least one recorded host API call
+// was in flight, and IdleNoHost the idle with none: the host was outside
+// CUDA, or the capture did not record the call. When APICalls is zero the
+// capture recorded no host API call at all, and the split says nothing.
+type recordSpan struct {
+	Span, Busy              time.Duration
+	IdleHostAPI, IdleNoHost time.Duration
+	APICalls                int
+}
+
+// recordSpanOf measures the device records of a decoded capture.
+func recordSpanOf(records timeline.Records) *recordSpan {
+	acts := records.Activities
+	if len(records.Graphs) != 0 && records.GraphNodes == 0 {
+		acts = append(acts[:len(acts):len(acts)], records.Graphs...)
+	}
+	var busy []timeline.Interval
+	var first, last uint64
+	for _, a := range acts {
+		if a.End <= a.Start || a.Start < 0 {
+			continue
+		}
+		iv := timeline.Interval{Start: uint64(a.Start), End: uint64(a.End)}
+		if len(busy) == 0 || iv.Start < first {
+			first = iv.Start
+		}
+		last = max(last, iv.End)
+		busy = append(busy, iv)
+	}
+	if len(busy) == 0 {
+		return nil
+	}
+	// The host calls are clipped to the span, so that the union of busy and
+	// host time less the busy time is the idle a host call covers.
+	either := busy[:len(busy):len(busy)]
+	for _, c := range records.Calls {
+		if c.End <= c.Start || c.Start < 0 {
+			continue
+		}
+		iv := timeline.Interval{Start: max(uint64(c.Start), first), End: min(uint64(c.End), last)}
+		if iv.End > iv.Start {
+			either = append(either, iv)
+		}
+	}
+	r := &recordSpan{Span: time.Duration(last - first), Busy: time.Duration(timeline.Union(busy)), APICalls: len(records.Calls)}
+	r.IdleHostAPI = time.Duration(timeline.Union(either)) - r.Busy
+	r.IdleNoHost = r.Span - r.Busy - r.IdleHostAPI
+	return r
+}
+
+// String renders the split for the coverage line.
+func (r *recordSpan) String() string {
+	s := fmt.Sprintf("device records are busy %s of their %s span", roundDuration(r.Busy), roundDuration(r.Span))
+	switch idle := r.IdleHostAPI + r.IdleNoHost; {
+	case idle == 0:
+		return s + ", with no idle between launches"
+	case r.APICalls == 0:
+		return s + fmt.Sprintf(", idle between launches %s (no host API call was recorded, so the idle is not attributed)", roundDuration(idle))
+	}
+	return s + fmt.Sprintf(", idle between launches %s (host API in flight), %s with no host activity", roundDuration(r.IdleHostAPI), roundDuration(r.IdleNoHost))
+}
+
+// roundDuration rounds d to about four significant digits.
+func roundDuration(d time.Duration) time.Duration {
+	switch {
+	case d >= time.Second:
+		return d.Round(time.Millisecond)
+	case d >= time.Millisecond:
+		return d.Round(time.Microsecond)
+	}
+	return d
 }
 
 // Determined reports whether the covered fraction of the span is known.
@@ -94,6 +185,16 @@ func (c coverage) String() string {
 	} else {
 		fmt.Fprintf(&b, "coverage: unknown -- %s", c.Reason)
 	}
+	// What the fraction leaves out is named, so that a low one reads as idle
+	// between launches or as lost records, and not as a slow kernel.
+	if c.Records != nil {
+		fmt.Fprintf(&b, "; %s", c.Records)
+	}
+	if c.DroppedKnown && c.Dropped > 0 {
+		// The journal of such a capture is refused, as gaps refuses it: a
+		// gap between its records may hold a launch that was dropped.
+		fmt.Fprintf(&b, "; %d records dropped, so device time is a lower bound and idle between launches is not measured: a gap may hold a dropped launch", c.Dropped)
+	}
 	// The sample count is named as the denominator only where it is one. A
 	// profile carrying device time is ranked by that, and calling its shares
 	// shares of samples would mislabel them in the act of labelling them.
@@ -142,25 +243,21 @@ func captureCoverage(cap *cudacapture.Capture) coverage {
 	// every activity's start and end. Saying the capture records no span
 	// while holding the file that does is how a reader gets told to re-run
 	// work already on disk.
-	if c.Span <= 0 {
-		if events, _, err := timeline.JournalEvents(cap); err == nil {
-			var first, last uint64
-			var have bool
-			for _, ev := range events {
-				if ev.End == 0 || ev.End <= ev.Start {
-					continue
-				}
-				if !have || ev.Start < first {
-					first, have = ev.Start, true
-				}
-				if ev.End > last {
-					last = ev.End
-				}
-			}
-			if have && last > first {
-				c.Span = time.Duration(last - first)
-			}
+	if journals, err := timeline.Journals(cap); err == nil {
+		if records, err := timeline.Decode(journals, timeline.MaxRecords, cudacapture.MaxCaptureInputBytes); err == nil {
+			c.Records = recordSpanOf(records)
 		}
+	}
+	if c.Span <= 0 && c.Records != nil {
+		c.Span = c.Records.Span
+	}
+	var status struct {
+		Status struct {
+			Dropped *uint64 `json:"dropped_records"`
+		} `json:"status"`
+	}
+	if data, ok := cap.Files["capture-status.json"]; ok && json.Unmarshal(data, &status) == nil && status.Status.Dropped != nil {
+		c.Dropped, c.DroppedKnown = *status.Status.Dropped, true
 	}
 	switch {
 	case c.Rows == 0:

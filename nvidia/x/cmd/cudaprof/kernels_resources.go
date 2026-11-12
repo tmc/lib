@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprof/kernelstat"
 	"github.com/tmc/lib/nvidia/x/cudaprof/timeline"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -115,6 +117,59 @@ func captureArch(cap *cudacapture.Capture) string {
 	return "sm_" + major + minor
 }
 
+// imageArch returns the architecture the capture's module images were built
+// for, read from each image's ELF header, or "" when the capture holds no
+// image that records one or its images disagree. That is the architecture
+// the code was compiled for, which a later device of the same family also
+// runs: it stands in for the device only when nothing records the device.
+func imageArch(cap *cudacapture.Capture) string {
+	arch := ""
+	files := []string{cap.Code.CUBIN}
+	for _, m := range cap.Modules {
+		files = append(files, m.Code.CUBIN)
+	}
+	for _, file := range files {
+		data := cap.Files[file]
+		if len(data) == 0 {
+			continue
+		}
+		sm, err := elfinspect.Arch(bytes.NewReader(data))
+		if err != nil {
+			continue
+		}
+		a := fmt.Sprintf("sm_%d", sm)
+		if arch != "" && a != arch {
+			return ""
+		}
+		arch = a
+	}
+	return arch
+}
+
+// resolveArch returns the architecture residency is computed for and where
+// it came from: the -arch flag, the capture's provenance, or its module
+// images. A flag that contradicts what the capture records is an error.
+func resolveArch(cap *cudacapture.Capture, flag string) (arch, basis string, err error) {
+	recorded, recordedBasis := captureArch(cap), "capture provenance"
+	if recorded == "" {
+		recorded, recordedBasis = imageArch(cap), "module images"
+	}
+	if flag == "" {
+		if recorded == "" {
+			return "", "", nil
+		}
+		return recorded, recordedBasis, nil
+	}
+	dev, err := cudaoccupancy.LookupDevice(flag)
+	if err != nil {
+		return "", "", fmt.Errorf("-arch: %w", err)
+	}
+	if recorded != "" && recorded != dev.Architecture {
+		return "", "", fmt.Errorf("-arch %s: the %s say %s", flag, recordedBasis, recorded)
+	}
+	return dev.Architecture, "-arch", nil
+}
+
 // A resourceResolver joins kernels to the module images and census a report
 // was given.
 type resourceResolver struct {
@@ -126,8 +181,8 @@ type resourceResolver struct {
 	images map[string]map[string]*cudaoccupancy.KernelResource
 }
 
-func newResourceResolver(cap *cudacapture.Capture, census kernelCensus) *resourceResolver {
-	return &resourceResolver{cap: cap, arch: captureArch(cap), census: census, images: make(map[string]map[string]*cudaoccupancy.KernelResource)}
+func newResourceResolver(cap *cudacapture.Capture, arch string, census kernelCensus) *resourceResolver {
+	return &resourceResolver{cap: cap, arch: arch, census: census, images: make(map[string]map[string]*cudaoccupancy.KernelResource)}
 }
 
 // image returns the kernels the named capture file defines, or nil when it
@@ -240,7 +295,7 @@ func (r *resourceResolver) resolve(res kernelstat.Resources, id *kernelIdentity)
 // blocks sets out's resident blocks per SM, or returns why it is unknown.
 func (r *resourceResolver) blocks(out *KernelResources, name string, elf *cudaoccupancy.KernelResource) string {
 	if r.arch == "" {
-		return "the capture records no device architecture"
+		return "the capture records no device architecture; name it with -arch"
 	}
 	dev, err := cudaoccupancy.LookupProbedDevice(r.arch)
 	if err != nil {

@@ -15,6 +15,10 @@ const usage = `Usage: cudaprof [pprof flags] capture.pprof
   -no_browser          serve without opening a browser
   -top                 show kernel totals (device time only; launch counts and time per launch: cudaprof kernels)
   -allow_unknown_coverage  rank a profile that carries no device time
+  -tags                list the labels samples carry: graph_id, graph_node_id, nvtx, correlation, block, registers, ...
+  -tagfocus=graph_id=^17$  keep only samples whose label matches the regexp; anchor it, because
+                       a bare number is read as a range: -tagfocus=graph_id=17 matches no sample.
+                       To bound a report to a named window instead: cudaprof kernels -window NAME
   -list=compute        show annotated source
   -disasm=compute      show PTX and SASS
   -cfg[=kernel]        print control flow graph (DOT format)
@@ -95,8 +99,9 @@ To inspect retained device-to-submission links:
   cudaprof correlate [-domain driver|runtime] capture.pprof
 
 To compare the device time of two captures by kernel (or, with -ops or -stages, by op or stage),
-each delta split into its launch-count and per-launch parts, in exact nanoseconds:
-  cudaprof compare [-phase i] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-templates] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
+each delta split into its launch-count and per-launch parts, in exact nanoseconds, with the
+target/base ratio of time per launch (and per step) and the kernels only one capture ran:
+  cudaprof compare [-phase i | -window NAME] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-templates] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
 
 To compare per-step decode and prefill op waterfalls across two or more engines or runs:
   cudaprof delta [-ops FILE|default|ds4] [-marker [ENGINE=]REGEX ...] [-token-kernel [ENGINE=]REGEX ...] [-digest ARM=DIGEST ...] [-position-start [ARM=]N ...] [-census] [-prefill-index N] [-servebench FILE] [-kernels REGEX] [-gaps] [-ncu DIR] [-otlp FILE] [-otlp-file FILE] [-json] A.pprof B.pprof [C.pprof...]
@@ -110,7 +115,7 @@ To capture a base, a target and a repeated-base control back to back, and compar
   cudaprof ab -o dir -base 'command' -target 'command' [-control] [-order base,target,control] [-quiet 'command'] [-compare 'flags'] [-- capture flags...]
 
 To list each kernel's launches, time per launch (mean, median, min, max), resources and launch configurations in one capture:
-  cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays|nvtx:NAME|kernel:RE] [-sort time|launches] [-ledger] [-templates] [-json] capture.pprof
+  cudaprof kernels [-grep RE] [-phase i] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-ledger] [-templates] [-json] capture.pprof
 
 To measure one named window of a capture (a profiler range, an NVTX range or a supplied window), so that
 startup, compilation, graph capture and warm-up stay out of the numbers:

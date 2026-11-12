@@ -41,6 +41,13 @@ config: launch configuration (grid, block, dynamic shared memory) SAME, CHANGED,
         16      12        282     176  -106      -71         -35    18      14  -4      20      10    -112  UNREAD  layernorm
          4       4        120     120    +0       +0          +0    30      30  +0      30      30      +0  UNREAD  gemm
 
+time per launch, target over base. ratio: below 1 the target is faster per launch; launching more or fewer
+times does not move it, and is priced in its own table below. only: the op ran in that capture alone, so it has no ratio.
+  launches          mean                 median                     
+      base  target  base  target  ratio    base  target  ratio  only  op
+        16      12    18      14  0.815      20      10  0.500     -  layernorm
+         4       4    30      30  1.000      30      30  1.000     -  gemm
+
 launch configuration: 0 ops SAME, 0 CHANGED, 2 UNREAD (not recorded), 0 ONE_SIDED
 
 launch count changes, largest |Δ from count| first. * marks a ratio >= 1.5, or an op that ran on one side only.

@@ -6,8 +6,11 @@ Validity:
   Contention:       uncontended (host_cpu=clean)
   ClockThrottle:    start=0MHz end=0MHz SwPowerCap=false HwThermalSlowdown=false (unthrottled)
 ns. summed: raw launch durations added up; exclusive: each busy instant charged once, as compare does.
+mean, median, p90, min, max: duration of one launch. For a fast kernel read the median.
+regs: registers per thread; smem: static+dynamic shared memory bytes; blk/SM: resident blocks per SM (no architecture named); unknown is never a default.
 configs: distinct launch configurations, the most launched first; - when not recorded.
-  launches  summed  exclusive  mean  median  p90  configs  kernel
-         6    1800       1800   300     300  300        -  gemv
-         5     500        500   100      80  180        -  saxpy
-         2      80         80    40      40   40        -  scale
+order: summed time; -sort launches ranks by launch count
+  launches  summed  exclusive  mean  median  p90  min  max     regs             smem   blk/SM  configs  kernel
+         6    1800       1800   300     300  300  300  300  unknown  unknown+unknown  unknown        -  gemv
+         5     500        500   100      80  180   80  180  unknown  unknown+unknown  unknown        -  saxpy
+         2      80         80    40      40   40   40   40  unknown  unknown+unknown  unknown        -  scale

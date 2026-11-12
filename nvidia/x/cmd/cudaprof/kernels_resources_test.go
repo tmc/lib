@@ -47,6 +47,11 @@ func TestResidentBlocks(t *testing.T) {
 		{"records", "sm_121", launch(known(40), known(0), known(0), known(256)), nil, 6, cudaoccupancy.LimitNone, "launch records", ""},
 		// 128 registers a thread are 32768 a block of 8 warps: 2 blocks.
 		{"register limited", "sm_121", launch(known(128), known(0), known(0), known(256)), nil, 2, cudaoccupancy.LimitRegisters, "launch records", ""},
+		// Regression case B3: 512 threads are 16 warps, of which 48 warps
+		// hold 3 blocks; 64 registers a thread are 32768 a block, of which
+		// 65536 hold 2.
+		{"64 registers 512 threads", "sm_121", launch(known(64), known(0), known(0), known(512)), nil, 2, cudaoccupancy.LimitRegisters, "launch records", ""},
+		{"32 registers 512 threads", "sm_121", launch(known(32), known(0), known(0), known(512)), nil, 3, cudaoccupancy.LimitNone, "launch records", ""},
 		// The image charges 9216 bytes a block and the launch adds 16384:
 		// 102400/25600 = 4 blocks, under the 12 that 4 warps allow.
 		{"image", "sm_121", launch(known(32), known(8192), known(16384), known(128)), image, 4, cudaoccupancy.LimitSharedMemory, "module image and launch records", ""},
@@ -144,7 +149,7 @@ func TestResolveModule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := newResourceResolver(tt.cap, nil).resolve(launches, tt.id)
+			got := newResourceResolver(tt.cap, captureArch(tt.cap), nil).resolve(launches, tt.id)
 			if got.ModuleSHA256 != tt.wantModule || got.SourceSHA256 != tt.wantSource {
 				t.Errorf("module %q source %q, want %q and %q", got.ModuleSHA256, got.SourceSHA256, tt.wantModule, tt.wantSource)
 			}
@@ -152,7 +157,7 @@ func TestResolveModule(t *testing.T) {
 	}
 	// The test image carries no register count for compute, so its blocks
 	// per SM are unknown rather than computed from the record's.
-	got := newResourceResolver(&cudacapture.Capture{Files: files, Code: code}, nil).resolve(launches, id("compute", 0))
+	got := newResourceResolver(&cudacapture.Capture{Files: files, Code: code}, "", nil).resolve(launches, id("compute", 0))
 	if got.BlocksPerSM != nil || got.BlocksPerSMUnknown == "" {
 		t.Errorf("image without a register count: blocks = %v, reason %q", got.BlocksPerSM, got.BlocksPerSMUnknown)
 	}
@@ -195,7 +200,7 @@ func TestCensus(t *testing.T) {
 	cap := &cudacapture.Capture{Files: map[string][]byte{"capture-provenance.json": provenanceFile("sm_121")}}
 	id := &kernelIdentity{names: map[string]bool{"Decode": true}, modules: map[uint32]bool{0: true}}
 	none := kernelstat.Resources{StaticSharedBytes: known(0), DynamicSharedBytes: known(0), ThreadsPerBlock: known(256)}
-	got := newResourceResolver(cap, census).resolve(none, id)
+	got := newResourceResolver(cap, "sm_121", census).resolve(none, id)
 	if got.RegistersPerThread != known(40) || got.RegistersBasis != "census" || got.SourceSHA256 != "aaaa" || got.SourceBasis != "census attn/decode" {
 		t.Errorf("census resolve = %+v", got)
 	}
@@ -204,11 +209,11 @@ func TestCensus(t *testing.T) {
 	}
 	recorded := none
 	recorded.RegistersPerThread = known(48)
-	got = newResourceResolver(cap, census).resolve(recorded, id)
+	got = newResourceResolver(cap, "sm_121", census).resolve(recorded, id)
 	if got.RegistersPerThread != known(48) || got.RegistersBasis != "launch records" {
 		t.Errorf("launch record overridden: %+v", got)
 	}
-	got = newResourceResolver(cap, nil).resolve(none, id)
+	got = newResourceResolver(cap, "sm_121", nil).resolve(none, id)
 	if got.RegistersPerThread.Known || got.SourceSHA256 != "" || got.BlocksPerSM != nil {
 		t.Errorf("without a census: %+v", got)
 	}
