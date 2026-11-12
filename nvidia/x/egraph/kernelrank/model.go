@@ -349,7 +349,26 @@ type arm struct {
 	d    Decision
 	c    Candidate
 	feat Features
-	ns   float64
+	ns   float64 // median time at the decision's boundary
+
+	// gaps reports whether ns holds time the device idled at launch
+	// boundaries that no record prices. fit is ns without the time at
+	// boundaries the device does have a record for.
+	gaps bool
+	fit  float64
+}
+
+// newArm returns the arm of c in d. A boundary that includes submission
+// gaps does not keep an arm out of the fits when every launch says how
+// it follows and the device records what that costs: the idle time is
+// then known and is taken out.
+func newArm(d Decision, c Candidate, f Features) arm {
+	a := arm{id: d.ID + "/" + c.Name, d: d, c: c, feat: f, ns: c.MedianNs()}
+	a.gaps, a.fit = d.Boundary.SubmitGaps, a.ns
+	if a.gaps && f.BoundaryN == f.LaunchN && f.BoundaryMissing == "" && f.BoundaryNs < a.ns {
+		a.gaps, a.fit = false, a.ns-f.BoundaryNs
+	}
+	return a
 }
 
 // Calibrate builds a model for product from the fit candidates of ds.
@@ -364,6 +383,12 @@ type arm struct {
 //   - the local-frame rate is the median residual per frame byte;
 //   - the launch gap is the median residual per launch where the
 //     boundary includes submission gaps.
+//
+// A candidate timed at a boundary that includes submission gaps is kept
+// out of every fit but the last, unless each of its launches says how it
+// follows the one before and the device records what that costs. The
+// recorded time is then taken out and the candidate is fitted like one
+// timed without gaps.
 //
 // Rates are fitted only on candidates priced as one part; a candidate
 // whose launches each record their own work is priced by the rates, not
@@ -387,16 +412,16 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 			if err != nil {
 				continue
 			}
-			arms = append(arms, arm{id: d.ID + "/" + c.Name, d: d, c: c, feat: f, ns: c.MedianNs()})
+			arms = append(arms, newArm(d, c, f))
 		}
 	}
 	ceiling := func(r *Rate, name string, x func(Features) float64) {
 		best, who := math.Inf(1), ""
 		for _, a := range arms {
-			if len(a.feat.Parts) != 1 || a.d.Boundary.SubmitGaps || a.feat.LocalBytes > 0 || x(a.feat) == 0 {
+			if len(a.feat.Parts) != 1 || a.gaps || a.feat.LocalBytes > 0 || x(a.feat) == 0 {
 				continue
 			}
-			if v := a.ns * a.feat.Coverage / x(a.feat); v < best {
+			if v := a.fit * a.feat.Coverage / x(a.feat); v < best {
 				best, who = v, a.id
 			}
 		}
@@ -431,7 +456,7 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 	}
 	ceiling(&m.Scalar, "scalar", func(f Features) float64 { return f.Scalar })
 	for _, a := range arms {
-		if v := a.ns / float64(a.feat.LaunchN); !a.d.Boundary.SubmitGaps && (!m.LaunchFloor.known() || v < m.LaunchFloor.NsPerUnit) {
+		if v := a.fit / float64(a.feat.LaunchN); !a.gaps && (!m.LaunchFloor.known() || v < m.LaunchFloor.NsPerUnit) {
 			m.LaunchFloor = Rate{NsPerUnit: v, Basis: CorpusFit, Note: "shortest fit launch: " + a.id}
 		}
 	}
@@ -459,11 +484,11 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 		*r = Rate{NsPerUnit: max(0, vs[len(vs)/2]), Basis: CorpusFit, Note: fmt.Sprintf("median residual of %d fit candidates per %s", len(vs), name)}
 	}
 	residual(&m.Local, "frame byte",
-		func(a arm) bool { return len(a.feat.Parts) == 1 && !a.d.Boundary.SubmitGaps && a.feat.LocalBytes > 0 },
-		func(a arm) float64 { return ((a.ns-floor(a.feat))*a.feat.Coverage - body(a.feat)) / a.feat.LocalBytes })
+		func(a arm) bool { return len(a.feat.Parts) == 1 && !a.gaps && a.feat.LocalBytes > 0 },
+		func(a arm) float64 { return ((a.fit-floor(a.feat))*a.feat.Coverage - body(a.feat)) / a.feat.LocalBytes })
 	residual(&m.Launch, "launch",
 		func(a arm) bool {
-			return len(a.feat.Parts) == 1 && a.d.Boundary.SubmitGaps && a.feat.LaunchN > 0 && a.feat.BoundaryN == 0
+			return len(a.feat.Parts) == 1 && a.gaps && a.feat.LaunchN > 0 && a.feat.BoundaryN == 0
 		},
 		func(a arm) float64 {
 			return (a.ns - floor(a.feat) - (body(a.feat)+a.feat.LocalBytes*m.Local.NsPerUnit)/a.feat.Coverage) / float64(a.feat.LaunchN)

@@ -248,11 +248,97 @@ func TestCalibrateLaunchGap(t *testing.T) {
 			Candidates: []kernelrank.Candidate{
 				cand("two", 2, "", 1000+2*500),
 				cand("four", 4, "", 1000+4*500),
-				cand("host", 4, kernelrank.HostWait, 1000+4*6768),
+				cand("host", 4, kernelrank.HostWait, 1040+4*6768),
 			}},
 	}
 	m := kernelrank.Calibrate(dev.Product, ds, true)
 	if !strings.Contains(m.Launch.Note, "2 fit candidates") || math.Abs(m.Launch.NsPerUnit-240) > 1e-6 {
 		t.Errorf("launch gap %+v; want 240 ns from the 2 candidates of no stated kind", m.Launch)
+	}
+}
+
+// TestCalibrateRecordedBoundary checks that a candidate timed with its
+// submission gaps is fitted when the device records what each of its
+// boundaries costs: a corpus timed only as graph replays gave no rate at
+// all, and a held-out candidate on it was declined.
+func TestCalibrateRecordedBoundary(t *testing.T) {
+	dev := gb10Device(t)
+	bare := dev
+	bare.Facts = map[string]kernelrank.Fact{}
+	for k, f := range dev.Facts {
+		if k != kernelrank.FactLaunchNs+kernelrank.GraphPDL {
+			bare.Facts[k] = f
+		}
+	}
+	zero := 0
+	cand := func(name string, launches int, follows string, frame int, ns int64) kernelrank.Candidate {
+		return kernelrank.Candidate{
+			Name: name, Split: kernelrank.Fit,
+			Launches: []kernelrank.Launch{{Kernel: "piece", Count: launches, Grid: [3]uint32{48, 1, 1}, Block: [3]uint32{128, 1, 1},
+				Registers: &zero, StaticShared: &zero, FrameBytes: &frame, Follows: follows}},
+			Work:    kernelrank.Work{ScalarFLOPs: 1 << 20, Derivation: "test"},
+			Samples: []kernelrank.Sample{{Ns: ns}, {Ns: ns}, {Ns: ns}},
+		}
+	}
+	span := kernelrank.Boundary{Kind: kernelrank.DeviceSpan, SubmitGaps: true}
+	replay := kernelrank.Decision{ID: "replay", Experiment: "replay", Device: dev, Boundary: span,
+		Candidates: []kernelrank.Candidate{
+			// 1000 ns of work; 260 ns a launch; 608 ns a replay boundary;
+			// a 49152-byte frame at 1/16 ns a byte.
+			cand("one", 1, kernelrank.GraphReplay, 0, 1000+608),
+			cand("four", 4, kernelrank.GraphReplay, 0, 1040+4*608),
+			cand("frame", 1, kernelrank.GraphReplay, 8, 1000+608+3072),
+		}}
+	held := cand("held", 2, kernelrank.GraphPDL, 0, 0)
+	held.Split = kernelrank.HeldOut
+	const want = 1000 + 2*260 + 2*448
+
+	m := kernelrank.Calibrate(dev.Product, []kernelrank.Decision{replay}, true)
+	if m.Scalar.NsPerUnit != 1000.0/(1<<20) || !strings.Contains(m.Scalar.Note, "replay/one") {
+		t.Errorf("scalar rate %+v; want 1000 ns over 2^20 from replay/one", m.Scalar)
+	}
+	if m.LaunchFloor.NsPerUnit != 260 || !strings.Contains(m.LaunchFloor.Note, "replay/four") {
+		t.Errorf("launch floor %+v; want 260 ns from replay/four", m.LaunchFloor)
+	}
+	if m.Local.NsPerUnit != 1.0/16 {
+		t.Errorf("local frame rate %+v; want 1/16 ns a byte", m.Local)
+	}
+	if m.Launch.Basis != "" {
+		t.Errorf("launch gap %+v; want none, since every launch states its kind", m.Launch)
+	}
+	if v, err := m.Predict(replay, held); err != nil || v != want {
+		t.Errorf("held-out candidate: %g, %v; want %d", v, err, want)
+	}
+
+	// Candidates that must stay out of the fits, each faster than any
+	// above if its time were read as work.
+	for _, tt := range []struct {
+		name string
+		d    kernelrank.Decision
+	}{
+		{"a launch of no stated kind", kernelrank.Decision{ID: "x", Experiment: "x", Device: dev, Boundary: span,
+			Candidates: []kernelrank.Candidate{cand("loose", 1, "", 0, 900)}}},
+		{"a kind the device has no record for", kernelrank.Decision{ID: "x", Experiment: "x", Device: bare, Boundary: span,
+			Candidates: []kernelrank.Candidate{cand("unrecorded", 1, kernelrank.GraphPDL, 0, 900)}}},
+		{"a time shorter than its boundaries", kernelrank.Decision{ID: "x", Experiment: "x", Device: dev, Boundary: span,
+			Candidates: []kernelrank.Candidate{cand("short", 4, kernelrank.HostWait, 0, 20000)}}},
+	} {
+		m := kernelrank.Calibrate(dev.Product, []kernelrank.Decision{replay, tt.d}, true)
+		if m.Scalar.NsPerUnit != 1000.0/(1<<20) || m.LaunchFloor.NsPerUnit != 260 {
+			t.Errorf("%s: scalar %+v, launch floor %+v; want them unchanged", tt.name, m.Scalar, m.LaunchFloor)
+		}
+	}
+	alone := kernelrank.Calibrate(dev.Product, []kernelrank.Decision{{ID: "x", Experiment: "x", Device: dev, Boundary: span,
+		Candidates: []kernelrank.Candidate{cand("loose", 1, "", 0, 900)}}}, true)
+	if _, err := alone.Predict(replay, held); !errors.Is(err, kernelrank.ErrUnknown) {
+		t.Errorf("fit on a launch of no stated kind alone: %v; want ErrUnknown", err)
+	}
+
+	// A timing that excludes the gaps has nothing to take out, whatever
+	// its launches say.
+	sum := kernelrank.Decision{ID: "sum", Experiment: "sum", Device: dev, Boundary: kernelrank.Boundary{Kind: kernelrank.KernelSum},
+		Candidates: []kernelrank.Candidate{cand("queued", 1, kernelrank.StreamQueued, 0, 1000)}}
+	if m := kernelrank.Calibrate(dev.Product, []kernelrank.Decision{sum}, true); m.Scalar.NsPerUnit != 1000.0/(1<<20) {
+		t.Errorf("kernel sum of a queued launch: scalar %+v; want 1000 ns over 2^20", m.Scalar)
 	}
 }
