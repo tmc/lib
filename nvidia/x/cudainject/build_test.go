@@ -91,6 +91,7 @@ while [ "$#" -gt 0 ]; do
 done
 test -n "$src"
 test -s "$src"
+test -s "$(dirname "$src")/api_referenced.h"
 test -s "$(dirname "$src")/cupti_memory.h"
 test -s "$(dirname "$src")/cupti_dependency.h"
 grep 'static void \*flush_worker' "$src" >/dev/null
@@ -101,7 +102,7 @@ printf 'compiler fixture, not a native shared object' > "$out"
 	}
 	run := exec.CommandContext(ctx, binary, compiler, root, filepath.Join(root, "build"))
 	run.Dir = root
-	if b, err := run.CombinedOutput(); err != nil || string(b) != "3\n" {
+	if b, err := run.CombinedOutput(); err != nil || string(b) != "4\n" {
 		t.Fatalf("installed consumer: %v %s", err, b)
 	}
 }
@@ -175,10 +176,10 @@ func TestBuildMaterializesSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(agent.Sources) != 3 {
+	if len(agent.Sources) != 4 {
 		t.Fatalf("sources %v", agent.Sources)
 	}
-	for _, name := range []string{"cupti_agent.c", "cupti_memory.h", "cupti_dependency.h"} {
+	for _, name := range []string{"cupti_agent.c", "api_referenced.h", "cupti_memory.h", "cupti_dependency.h"} {
 		if agent.Sources[name] == "" {
 			t.Fatalf("missing source %s", name)
 		}
