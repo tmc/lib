@@ -123,7 +123,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -273,7 +273,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -419,7 +419,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -565,7 +565,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -711,7 +711,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -861,7 +861,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1009,7 +1009,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1159,7 +1159,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1307,7 +1307,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1473,7 +1473,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1636,7 +1636,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1799,7 +1799,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -1962,7 +1962,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -2125,7 +2125,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {
@@ -2278,7 +2278,7 @@
         "tool": "ptxas",
         "toolVersion": "13.4.59",
         "ptxVersion": "9.0",
-        "host": "dgx",
+        "host": "gpu-host",
         "probedAt": "2026-11-09"
       },
       "features": {

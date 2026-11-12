@@ -234,3 +234,13 @@ func TestOptinIsCapacityLessReservation(t *testing.T) {
 		t.Skip("no probed device reports capacity, optin and reservation together")
 	}
 }
+
+// TestProbeHostsAreLabels checks that no committed probe names the machine
+// it ran on: the table is shared, so a probe's host is a generic label.
+func TestProbeHostsAreLabels(t *testing.T) {
+	for _, key := range Architectures() {
+		if p := table.Architectures[key].Probe; p != nil && p.Host != "gpu-host" {
+			t.Errorf("%s probe host = %q, want the label gpu-host", key, p.Host)
+		}
+	}
+}
