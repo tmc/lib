@@ -859,14 +859,15 @@ var miscSites = map[string]site{
 	"nvidia/x/cmd/cudabind/parse.go":                       {n: 1, skip: "not a kernel: in a string: the parser formats a kernel declaration for messages, not compiled"},
 	// One __global__ is a string libclang.Parse only parses, to check the
 	// headers (probeMain "libclang"); nothing compiles it.
-	"nvidia/x/cmd/cudadoctor/probe.go":            {n: 2, units: []string{"cudadoctor/smoke"}},
-	"nvidia/x/cmd/cudahotswap/demo.go":            {n: 1, units: []string{"cudahotswap/saxpy"}},
-	"nvidia/x/cmd/cudahotswap/doc.go":             {n: 1, skip: "not a kernel: in doc comments, not compiled"},
-	"nvidia/x/cmd/cudahotswap/main.go":            {n: 1, skip: "user-supplied: the retained baseline is fmt.Sprintf'd with the user's -entry name next to the user's candidate; unreachable: needs a package-level source"},
-	"nvidia/x/cmd/cudahotswap/sidecar_session.go": {n: 1, skip: "not a kernel: in a string: a token the sidecar matches in user source, not compiled"},
-	"nvidia/x/cmd/cudaprof/counter_gemv.go":       {n: 1, units: []string{"cudaprof/counter_gemv", "cudaprof/counter_gemv_unroll"}},
-	"nvidia/x/cmd/cudaprof/probe.go":              {n: 1, units: []string{"cudaprof/probe"}},
-	"nvidia/x/cmd/cudaprof/view.go":               {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
+	"nvidia/x/cmd/cudadevicetable/measure_cuda.go": {n: 1, units: []string{"cudadevicetable/measure"}},
+	"nvidia/x/cmd/cudadoctor/probe.go":             {n: 2, units: []string{"cudadoctor/smoke"}},
+	"nvidia/x/cmd/cudahotswap/demo.go":             {n: 1, units: []string{"cudahotswap/saxpy"}},
+	"nvidia/x/cmd/cudahotswap/doc.go":              {n: 1, skip: "not a kernel: in doc comments, not compiled"},
+	"nvidia/x/cmd/cudahotswap/main.go":             {n: 1, skip: "user-supplied: the retained baseline is fmt.Sprintf'd with the user's -entry name next to the user's candidate; unreachable: needs a package-level source"},
+	"nvidia/x/cmd/cudahotswap/sidecar_session.go":  {n: 1, skip: "not a kernel: in a string: a token the sidecar matches in user source, not compiled"},
+	"nvidia/x/cmd/cudaprof/counter_gemv.go":        {n: 1, units: []string{"cudaprof/counter_gemv", "cudaprof/counter_gemv_unroll"}},
+	"nvidia/x/cmd/cudaprof/probe.go":               {n: 1, units: []string{"cudaprof/probe"}},
+	"nvidia/x/cmd/cudaprof/view.go":                {n: 3, skip: "not a kernel: in comments, strings and a regexp that classify user source, not compiled"},
 
 	"nvidia/x/cuptipmsampling/dutycycle/dutycycle.go": {n: 1, units: []string{"dutycycle/duty_mma"}},
 	"nvidia/x/examples/cuptibench/kernels.cu":         {n: 3, skip: "test-only: embedded and compiled only by cuptibench/benchmark_test.go; the directory has no non-test Go file"},

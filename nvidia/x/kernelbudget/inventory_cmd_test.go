@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/x/cudaroofline/streamread"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -79,5 +80,36 @@ func cmdUnits() []unit {
 				{entry: "cudaprof_probe", block: 1, launcher: "nvidia/x/cmd/cudaprof/probe.go collectProbe"},
 			},
 		},
+		cudadevicetableUnit(),
+	}
+}
+
+// cudadevicetableUnit is the module cudadevicetable's cudaMeter.compile
+// (measure_cuda.go) builds: streamread.Source+sumSource, through
+// nvrtcx.WithPhysicalArch with no other compile options. StreamRead
+// sweeps the streamread kernels through streamread.Run over
+// streamread.DefaultConfigs; readMapping launches facts_sum_u32 with
+// 256 threads per block and no dynamic shared memory.
+func cudadevicetableUnit() unit {
+	sum := goConst("nvidia/x/cmd/cudadevicetable", "sumSource")
+	var block int
+	for _, c := range streamread.DefaultConfigs() {
+		block = max(block, c.Block)
+	}
+	var kernels []kernel
+	for _, u := range streamread.Unrolls {
+		kernels = append(kernels, kernel{entry: streamread.KernelName(u), block: block,
+			launcher: "nvidia/x/cudaroofline/streamread/measure.go measure"})
+	}
+	kernels = append(kernels, kernel{entry: "facts_sum_u32", block: 256,
+		launcher: "nvidia/x/cmd/cudadevicetable/measure_cuda.go cudaMeter.readMapping"})
+	return unit{
+		name:  "cudadevicetable/measure",
+		archs: allArchs, // WithPhysicalArch
+		source: func() (string, error) {
+			s, err := sum()
+			return streamread.Source + s, err
+		},
+		kernels: kernels,
 	}
 }
