@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
+	"github.com/tmc/lib/nvidia/x/moonep"
 )
 
 // GB200 NVL72 rack topology and 3-tier bandwidth constants.
@@ -347,13 +348,13 @@ func (k NVL72WideEPPlan) norm() (NVL72WideEPPlan, error) {
 }
 
 // MaxSlotsPerRank returns the worst-case number of token slots one
-// destination rank receives: R * S * K. The bound is reached when every
-// route of every rank names an expert of the same rank, which the plan
-// allows (it does not reject repeated expert IDs within a token).
-// Each rank's receive buffer must hold this many rows; see
-// [NVL72WideEPDispatch.ReferenceInto].
+// destination rank receives, [moonep.WorstCaseRecvRows]: R * S * K. The
+// bound is reached when every route of every rank names an expert of the
+// same rank, which the plan allows (it does not reject repeated expert
+// IDs within a token). A dispatch sized below it with RecvSlots reports
+// the routes that do not fit; see [NVL72WideEPDispatch].
 func (k NVL72WideEPPlan) MaxSlotsPerRank() int {
-	return k.Ranks * k.TokensPerRank * k.TopK
+	return moonep.WorstCaseRecvRows(k.Ranks, k.TokensPerRank, k.TopK)
 }
 
 func (k NVL72WideEPPlan) params() []string {
@@ -571,9 +572,16 @@ func (k NVL72WideEPPlan) Reference(topkIDs []int32) (tokensPerExpert, expertOffs
 
 // NVL72WideEPDispatch pushes each rank's local input tokens x [R, S, H] over
 // NVLink 5 directly into dest_rank's symmetric receive buffer
-// sym_recv_x [R, MaxSlots, H] with optional fused quantization scaling, while
-// recording provenance src_info [R, MaxSlots] = (r * S + s) * K + k and
-// recv_weights [R, MaxSlots] = topk_weights[r, s, k].
+// sym_recv_x [R, RecvSlots, H] with optional fused quantization scaling, while
+// recording provenance src_info [R, RecvSlots] = (r * S + s) * K + k and
+// recv_weights [R, RecvSlots] = topk_weights[r, s, k].
+//
+// A route whose expert ID is outside [0, E) is masked: it is not sent. A
+// route to a slot at or past RecvSlots does not fit: the kernel does not
+// write it and adds one to recv_overflow[r] for the sending rank r, and
+// the reference returns an error wrapping [ErrRecvOverflow]. Callers that
+// size RecvSlots below [NVL72WideEPPlan.MaxSlotsPerRank] must check
+// recv_overflow before using the outputs.
 type NVL72WideEPDispatch struct {
 	Name          string
 	TokensPerRank int             // S: tokens per rank
@@ -584,6 +592,7 @@ type NVL72WideEPDispatch struct {
 	DType         cudadtype.DType // F32 or BF16
 	QuantizeScale float32         // fused scale applied on dispatch (0 defaults to 1.0)
 	Threads       int             // threads per CTA
+	RecvSlots     int             // receive rows per rank (0 means MaxSlotsPerRank, the worst case)
 }
 
 func (k NVL72WideEPDispatch) norm() (NVL72WideEPDispatch, error) {
@@ -627,6 +636,12 @@ func (k NVL72WideEPDispatch) norm() (NVL72WideEPDispatch, error) {
 	if k.Threads < 32 || k.Threads > 1024 || k.Threads%32 != 0 {
 		return k, fmt.Errorf("nvl72 wide ep dispatch %s: threads %d must be a multiple of 32 in 32..1024", k.Name, k.Threads)
 	}
+	if k.RecvSlots == 0 {
+		k.RecvSlots = moonep.WorstCaseRecvRows(k.Ranks, k.TokensPerRank, k.TopK)
+	}
+	if k.RecvSlots < 1 {
+		return k, fmt.Errorf("nvl72 wide ep %s: recvSlots %d must be positive", k.Name, k.RecvSlots)
+	}
 	return k, nil
 }
 
@@ -640,6 +655,7 @@ func (k NVL72WideEPDispatch) params() []string {
 		ct + "* __restrict__ sym_recv_x",
 		"int32_t* __restrict__ src_info",
 		"float* __restrict__ recv_weights",
+		"uint32_t* __restrict__ recv_overflow",
 		"uint32_t* __restrict__ mc_barrier",
 		"uint32_t target_epoch",
 	}
@@ -663,7 +679,7 @@ func (k NVL72WideEPDispatch) CUDA() (string, error) {
 	}
 	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
-	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
+	maxSlots := k.RecvSlots
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: %d-rank GB200 NVL72 Wide-EP NVLink 5 token push (S=%d, H=%d, K=%d).\n",
 		k.Name, k.Ranks, k.TokensPerRank, k.HiddenSize, k.TopK)
@@ -681,7 +697,13 @@ func (k NVL72WideEPDispatch) CUDA() (string, error) {
             const size_t route_idx = ((size_t)r * S + (size_t)s) * K + (size_t)k;
             const int e = topk_ids[route_idx];
             const int slot = dest_slots[route_idx];
-            if (e < 0 || e >= E || slot < 0 || slot >= MAX_SLOTS) {
+            if (e < 0 || e >= E) {
+                continue; // masked route
+            }
+            if (slot < 0 || slot >= MAX_SLOTS) {
+                if (tid == 0) {
+                    recv_overflow[r] += 1u; // only rank r's CTA writes entry r
+                }
                 continue;
             }
             const int dest_rank = e / EPN;
@@ -746,27 +768,31 @@ func (k NVL72WideEPDispatch) Source() (string, error) {
 	return Prelude + "\n" + NVL72FabricHelpers() + "\n" + NVL72WideEPHelpers() + "\n" + src + "\n" + l, nil
 }
 
-// ErrRecvBufferTooSmall reports a receive buffer with fewer rows than the
-// worst case a dispatch can deliver; see [NVL72WideEPPlan.MaxSlotsPerRank].
-var ErrRecvBufferTooSmall = errors.New("receive buffer smaller than the worst case")
+// ErrRecvBufferTooSmall reports a receive buffer with fewer than
+// RecvSlots rows per rank.
+var ErrRecvBufferTooSmall = errors.New("receive buffer smaller than RecvSlots rows per rank")
+
+// ErrRecvOverflow reports routes that do not fit in the receive rows. It
+// is [moonep.ErrRecvOverflow].
+var ErrRecvOverflow = moonep.ErrRecvOverflow
 
 // MaxSlotsPerRank returns the worst-case number of rows one destination
 // rank receives, R * S * K; see [NVL72WideEPPlan.MaxSlotsPerRank].
 func (k NVL72WideEPDispatch) MaxSlotsPerRank() int {
-	return k.Ranks * k.TokensPerRank * k.TopK
+	return moonep.WorstCaseRecvRows(k.Ranks, k.TokensPerRank, k.TopK)
 }
 
 // NVL72WideEPRecv holds the receive buffers of every rank for
-// [NVL72WideEPDispatch.ReferenceInto]. Each rank owns MaxSlotsPerRank
+// [NVL72WideEPDispatch.ReferenceInto]. Each rank owns RecvSlots
 // consecutive rows.
 type NVL72WideEPRecv struct {
-	X       []float64 // [R, MaxSlotsPerRank, H]
-	SrcInfo []int32   // [R, MaxSlotsPerRank]
-	Weights []float32 // [R, MaxSlotsPerRank]
+	X       []float64 // [R, RecvSlots, H]
+	SrcInfo []int32   // [R, RecvSlots]
+	Weights []float32 // [R, RecvSlots]
 }
 
 // Reference computes the Go float64 reference for NVL72WideEPDispatch into
-// newly allocated receive buffers.
+// newly allocated receive buffers; see [NVL72WideEPDispatch.ReferenceInto].
 func (k NVL72WideEPDispatch) Reference(
 	x []float64,
 	topkIDs []int32,
@@ -777,7 +803,7 @@ func (k NVL72WideEPDispatch) Reference(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	rows := k.Ranks * k.MaxSlotsPerRank()
+	rows := k.Ranks * k.RecvSlots
 	recv := NVL72WideEPRecv{
 		X:       make([]float64, rows*k.HiddenSize),
 		SrcInfo: make([]int32, rows),
@@ -791,9 +817,12 @@ func (k NVL72WideEPDispatch) Reference(
 
 // ReferenceInto computes the Go float64 reference for NVL72WideEPDispatch
 // into the caller's receive buffers, which it clears first: unfilled rows
-// have SrcInfo -1. Every buffer must hold exactly R * MaxSlotsPerRank rows;
-// a shorter one is rejected with an error wrapping [ErrRecvBufferTooSmall]
-// before anything is written, even when the routes at hand would fit.
+// have SrcInfo -1. It checks everything before writing anything. Every
+// buffer must hold exactly R * RecvSlots rows; a shorter one is rejected
+// with an error wrapping [ErrRecvBufferTooSmall]. A routing that sends a
+// rank more than RecvSlots routes, counted from topkIDs alone, or a dest
+// slot outside the receive rows, is rejected with an error wrapping
+// [ErrRecvOverflow]. Routes to an expert outside [0, E) are masked.
 func (k NVL72WideEPDispatch) ReferenceInto(
 	recv NVL72WideEPRecv,
 	x []float64,
@@ -806,7 +835,6 @@ func (k NVL72WideEPDispatch) ReferenceInto(
 		return err
 	}
 	n := k.TokensPerRank * k.TopK
-	maxSlots := k.MaxSlotsPerRank()
 	if err := k.checkRecv(recv); err != nil {
 		return err
 	}
@@ -816,7 +844,11 @@ func (k NVL72WideEPDispatch) ReferenceInto(
 	if len(topkIDs) != k.Ranks*n || len(topkWeights) != k.Ranks*n || len(destSlots) != k.Ranks*n {
 		return fmt.Errorf("nvl72 wide ep dispatch %s reference: route slice length mismatch", k.Name)
 	}
+	if err := checkRoutes(k.Name, topkIDs, destSlots, k.Ranks, k.TotalExperts, k.RecvSlots); err != nil {
+		return err
+	}
 	epn := k.TotalExperts / k.Ranks
+	maxSlots := k.RecvSlots
 	symRecvX, srcInfo, recvWeights := recv.X, recv.SrcInfo, recv.Weights
 	clear(symRecvX)
 	clear(recvWeights)
@@ -829,12 +861,11 @@ func (k NVL72WideEPDispatch) ReferenceInto(
 			for rt := 0; rt < k.TopK; rt++ {
 				routeIdx := (r*k.TokensPerRank+s)*k.TopK + rt
 				e := int(topkIDs[routeIdx])
-				slot := int(destSlots[routeIdx])
-				if e < 0 || e >= k.TotalExperts || slot < 0 || slot >= maxSlots {
-					continue
+				if e < 0 || e >= k.TotalExperts {
+					continue // masked
 				}
 				destRank := e / epn
-				dstSlotIdx := destRank*maxSlots + slot
+				dstSlotIdx := destRank*maxSlots + int(destSlots[routeIdx])
 				srcInfo[dstSlotIdx] = int32(routeIdx)
 				recvWeights[dstSlotIdx] = topkWeights[routeIdx]
 				for c := 0; c < k.HiddenSize; c++ {
@@ -848,9 +879,35 @@ func (k NVL72WideEPDispatch) ReferenceInto(
 	return nil
 }
 
-// checkRecv reports whether recv holds exactly the worst-case rows.
+// checkRoutes reports routes that do not fit in rows receive rows per
+// rank. It counts each rank's routes from topkIDs alone, independent of
+// destSlots and of the kernels' slot checks, then checks that every
+// unmasked route's dest slot is a receive row.
+func checkRoutes(name string, topkIDs, destSlots []int32, ranks, experts, rows int) error {
+	tpe := make([]int32, ranks*experts)
+	n := len(topkIDs) / ranks
+	for i, e := range topkIDs {
+		if e >= 0 && int(e) < experts {
+			tpe[i/n*experts+int(e)]++
+		}
+	}
+	if err := moonep.CheckRecv(tpe, ranks, experts, rows); err != nil {
+		return fmt.Errorf("nvl72 wide ep %s: %w", name, err)
+	}
+	for i, e := range topkIDs {
+		if e < 0 || int(e) >= experts {
+			continue
+		}
+		if slot := destSlots[i]; slot < 0 || int(slot) >= rows {
+			return fmt.Errorf("nvl72 wide ep %s: route %d to expert %d has dest slot %d outside %d rows: %w", name, i, e, slot, rows, ErrRecvOverflow)
+		}
+	}
+	return nil
+}
+
+// checkRecv reports whether recv holds exactly RecvSlots rows per rank.
 func (k NVL72WideEPDispatch) checkRecv(recv NVL72WideEPRecv) error {
-	want := k.Ranks * k.MaxSlotsPerRank()
+	want := k.Ranks * k.RecvSlots
 	for _, b := range []struct {
 		name      string
 		len, cols int
@@ -861,8 +918,8 @@ func (k NVL72WideEPDispatch) checkRecv(recv NVL72WideEPRecv) error {
 	} {
 		switch {
 		case b.len < want*b.cols:
-			return fmt.Errorf("nvl72 wide ep dispatch %s: recv %s holds %d rows, need %d (%d ranks x %d worst-case slots): %w",
-				k.Name, b.name, b.len/b.cols, want, k.Ranks, k.MaxSlotsPerRank(), ErrRecvBufferTooSmall)
+			return fmt.Errorf("nvl72 wide ep dispatch %s: recv %s holds %d rows, need %d (%d ranks x %d slots): %w",
+				k.Name, b.name, b.len/b.cols, want, k.Ranks, k.RecvSlots, ErrRecvBufferTooSmall)
 		case b.len != want*b.cols:
 			return fmt.Errorf("nvl72 wide ep dispatch %s: recv %s len %d, want exactly %d", k.Name, b.name, b.len, want*b.cols)
 		}
@@ -884,6 +941,7 @@ type NVL72WideEPExpertScale struct {
 	Ranks         int
 	DType         cudadtype.DType
 	Threads       int
+	RecvSlots     int // receive rows per rank; must match the dispatch (0 means the worst case)
 }
 
 func (k NVL72WideEPExpertScale) norm() (NVL72WideEPExpertScale, error) {
@@ -918,6 +976,12 @@ func (k NVL72WideEPExpertScale) norm() (NVL72WideEPExpertScale, error) {
 	if k.Threads < 32 || k.Threads > 1024 || k.Threads%32 != 0 {
 		return k, fmt.Errorf("nvl72 wide ep expert scale %s: threads %d must be a multiple of 32 in 32..1024", k.Name, k.Threads)
 	}
+	if k.RecvSlots == 0 {
+		k.RecvSlots = moonep.WorstCaseRecvRows(k.Ranks, k.TokensPerRank, k.TopK)
+	}
+	if k.RecvSlots < 1 {
+		return k, fmt.Errorf("nvl72 wide ep %s: recvSlots %d must be positive", k.Name, k.RecvSlots)
+	}
 	return k, nil
 }
 
@@ -943,7 +1007,7 @@ func (k NVL72WideEPExpertScale) CUDA() (string, error) {
 	}
 	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
-	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
+	maxSlots := k.RecvSlots
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: %d-rank local expert scale + Grace NVLink-C2C cold-expert offload.\n", k.Name, k.Ranks)
 	fmt.Fprintf(&b, "__global__ void __launch_bounds__(%d) %s(\n    %s) {\n",
@@ -959,7 +1023,7 @@ func (k NVL72WideEPExpertScale) CUDA() (string, error) {
         const int32_t end_slot = expert_offsets[(size_t)r * (EPN + 1) + le + 1];
         const bool is_cold = (cold_expert_mask != nullptr) && (cold_expert_mask[e] != 0);
         const ` + ct + `* scale_row = expert_scales + (size_t)e * H;
-        for (int slot = start_slot; slot < end_slot; ++slot) {
+        for (int slot = start_slot; slot < end_slot && slot < MAX_SLOTS; ++slot) { // the dispatch counted the rest
             const size_t slot_idx = (size_t)r * MAX_SLOTS + (size_t)slot;
             const ` + ct + `* in_row = sym_recv_x + slot_idx * H;
             ` + ct + `* out_row = (is_cold ? c2c_cold_expert_out : expert_out) + slot_idx * H;
@@ -1019,6 +1083,7 @@ type NVL72WideEPCombine struct {
 	Eps           float32         // RMSNorm epsilon (0 defaults to 1e-5)
 	DType         cudadtype.DType // F32 or BF16
 	Threads       int             // threads per CTA
+	RecvSlots     int             // receive rows per rank; must match the dispatch (0 means the worst case)
 }
 
 func (k NVL72WideEPCombine) norm() (NVL72WideEPCombine, error) {
@@ -1062,6 +1127,12 @@ func (k NVL72WideEPCombine) norm() (NVL72WideEPCombine, error) {
 	if k.Threads < 32 || k.Threads > 1024 || k.Threads%32 != 0 {
 		return k, fmt.Errorf("nvl72 wide ep combine %s: threads %d must be a multiple of 32 in 32..1024", k.Name, k.Threads)
 	}
+	if k.RecvSlots == 0 {
+		k.RecvSlots = moonep.WorstCaseRecvRows(k.Ranks, k.TokensPerRank, k.TopK)
+	}
+	if k.RecvSlots < 1 {
+		return k, fmt.Errorf("nvl72 wide ep %s: recvSlots %d must be positive", k.Name, k.RecvSlots)
+	}
 	return k, nil
 }
 
@@ -1101,7 +1172,7 @@ func (k NVL72WideEPCombine) CUDA() (string, error) {
 	}
 	ct := k.DType.CType()
 	epn := k.TotalExperts / k.Ranks
-	maxSlots := k.Ranks * k.TokensPerRank * k.TopK
+	maxSlots := k.RecvSlots
 	per := (k.HiddenSize + k.Threads - 1) / k.Threads
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s: %d-rank GB200 NVL72 Wide-EP NVLink 5 + Grace C2C combine + residual RMSNorm.\n",
@@ -1253,7 +1324,7 @@ func (k NVL72WideEPCombine) Reference(
 		return nil, nil, err
 	}
 	n := k.TokensPerRank * k.TopK
-	maxSlots := k.Ranks * n
+	maxSlots := k.RecvSlots
 	totalTokenElems := k.Ranks * k.TokensPerRank * k.HiddenSize
 	if len(expertOut) != k.Ranks*maxSlots*k.HiddenSize {
 		return nil, nil, fmt.Errorf("nvl72 wide ep combine %s reference: expertOut len %d != %d", k.Name, len(expertOut), k.Ranks*maxSlots*k.HiddenSize)
@@ -1273,6 +1344,9 @@ func (k NVL72WideEPCombine) Reference(
 	if len(rmsWeight) != k.HiddenSize {
 		return nil, nil, fmt.Errorf("nvl72 wide ep combine %s reference: rmsWeight len %d != %d", k.Name, len(rmsWeight), k.HiddenSize)
 	}
+	if err := checkRoutes(k.Name, topkIDs, destSlots, k.Ranks, k.TotalExperts, k.RecvSlots); err != nil {
+		return nil, nil, err
+	}
 
 	epn := k.TotalExperts / k.Ranks
 	residualOut = make([]float64, totalTokenElems)
@@ -1289,8 +1363,8 @@ func (k NVL72WideEPCombine) Reference(
 					routeIdx := tokenIdx*k.TopK + rt
 					e := int(topkIDs[routeIdx])
 					slot := int(destSlots[routeIdx])
-					if e < 0 || e >= k.TotalExperts || slot < 0 || slot >= maxSlots {
-						continue
+					if e < 0 || e >= k.TotalExperts {
+						continue // masked
 					}
 					destRank := e / epn
 					w := topkWeights[routeIdx]
@@ -1339,6 +1413,7 @@ type NVL72WideEP struct {
 	DType         cudadtype.DType
 	QuantizeScale float32
 	Threads       int
+	RecvSlots     int // receive rows per rank (0 means the worst case); see [NVL72WideEPDispatch]
 }
 
 // Stages returns the four constituent kernel descriptors for w.
@@ -1368,6 +1443,7 @@ func (w NVL72WideEP) Stages() (NVL72WideEPPlan, NVL72WideEPDispatch, NVL72WideEP
 		DType:         w.DType,
 		QuantizeScale: w.QuantizeScale,
 		Threads:       w.Threads,
+		RecvSlots:     w.RecvSlots,
 	}).norm()
 	if err != nil {
 		return NVL72WideEPPlan{}, NVL72WideEPDispatch{}, NVL72WideEPExpertScale{}, NVL72WideEPCombine{}, err
@@ -1381,6 +1457,7 @@ func (w NVL72WideEP) Stages() (NVL72WideEPPlan, NVL72WideEPDispatch, NVL72WideEP
 		Ranks:         w.Ranks,
 		DType:         w.DType,
 		Threads:       w.Threads,
+		RecvSlots:     w.RecvSlots,
 	}).norm()
 	if err != nil {
 		return NVL72WideEPPlan{}, NVL72WideEPDispatch{}, NVL72WideEPExpertScale{}, NVL72WideEPCombine{}, err
@@ -1395,6 +1472,7 @@ func (w NVL72WideEP) Stages() (NVL72WideEPPlan, NVL72WideEPDispatch, NVL72WideEP
 		Eps:           w.Eps,
 		DType:         w.DType,
 		Threads:       w.Threads,
+		RecvSlots:     w.RecvSlots,
 	}).norm()
 	if err != nil {
 		return NVL72WideEPPlan{}, NVL72WideEPDispatch{}, NVL72WideEPExpertScale{}, NVL72WideEPCombine{}, err
@@ -1465,7 +1543,7 @@ func (w NVL72WideEP) Reference(
 	}
 
 	epn := w.TotalExperts / w.Ranks
-	maxSlots := w.Ranks * w.TokensPerRank * w.TopK
+	maxSlots := disp.RecvSlots
 	expertOut := make([]float64, w.Ranks*maxSlots*w.HiddenSize)
 	c2cColdOut := make([]float64, w.Ranks*maxSlots*w.HiddenSize)
 	for r := 0; r < w.Ranks; r++ {

@@ -4,6 +4,7 @@ package moonep
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -221,5 +222,20 @@ func TestNumSMsHasNoDefault(t *testing.T) {
 		if l.NumSMs != n {
 			t.Errorf("NumSMs=%d carried through as %d", n, l.NumSMs)
 		}
+	}
+}
+
+// TestLayoutCheckRecv checks that a Layout holds the balanced load and
+// rejects a routing that sends every route to one rank.
+func TestLayoutCheckRecv(t *testing.T) {
+	l, err := NewLayout(Config{S: 3, H: 64, K: 2, E: 8, R: 4, NumSMs: 1}, 2<<20, 2<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.NvSCapacity*l.R != WorstCaseRecvRows(l.R, l.S, l.K) {
+		t.Fatalf("NvSCapacity %d is not the worst case %d over %d ranks", l.NvSCapacity, WorstCaseRecvRows(l.R, l.S, l.K), l.R)
+	}
+	if err := l.CheckRecv(skewed(l.R, l.E, l.S, l.K)); !errors.Is(err, ErrRecvOverflow) {
+		t.Errorf("all routes to rank 0: err = %v, want ErrRecvOverflow", err)
 	}
 }

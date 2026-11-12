@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/nvidia/nccl"
+	"github.com/tmc/lib/nvidia/x/moonep"
 	"github.com/tmc/lib/nvidia/x/nccldev"
 )
 
@@ -102,6 +103,11 @@ func PlanGINMultiRackEP(gen RackGeneration, numRacks, tokensPerGPU, hiddenDim, t
 // nvl72_gin_hybrid_dispatch, which routes intra-rack tokens via direct LSA
 // symmetric peer stores and inter-rack tokens via rail-team one-sided GIN puts
 // and signals.
+//
+// Each rank receives into [moonep.WorstCaseRecvRows] rows. A route with a
+// negative destination rank is masked. A route to a rank past the last or
+// a slot outside the receive rows is not sent; the kernel adds one to
+// recv_overflow[src_rank] for it, if recv_overflow is not null.
 func GINHybridWideEPDispatch(tokensPerRank, hiddenDim, topK, ranksPerRack, numRacks int) (string, error) {
 	if tokensPerRank <= 0 {
 		return "", fmt.Errorf("nvl72: tokensPerRank %d must be > 0", tokensPerRank)
@@ -145,13 +151,14 @@ extern "C" __global__ void nvl72_gin_hybrid_dispatch(
     uint32_t* __restrict__ lsa_store_count,
     uint32_t* __restrict__ rail_put_count,
     uint32_t* __restrict__ rail_sig_arrived,
-    uint32_t* __restrict__ hybrid_barrier_epoch) {
+    uint32_t* __restrict__ hybrid_barrier_epoch,
+    uint32_t* __restrict__ recv_overflow) {
     constexpr int S = %d;
     constexpr int H = %d;
     constexpr int K = %d;
     constexpr int RANKS_PER_RACK = %d;
     constexpr int NUM_RACKS = %d;
-    constexpr int MAX_SLOTS_PER_RANK = S * K * RANKS_PER_RACK * NUM_RACKS;
+    constexpr int MAX_SLOTS_PER_RANK = %d; // moonep.WorstCaseRecvRows
 
     const int src_rack = src_rank / RANKS_PER_RACK;
     const int total_routes = S * K;
@@ -160,7 +167,13 @@ extern "C" __global__ void nvl72_gin_hybrid_dispatch(
         const int tok = route_idx / K;
         const int dst_rank = (int)dst_ranks[route_idx];
         const int dst_slot = (int)dst_slots[route_idx];
-        if (dst_rank < 0 || dst_slot < 0 || dst_slot >= MAX_SLOTS_PER_RANK) {
+        if (dst_rank < 0) {
+            continue; // masked route
+        }
+        if (dst_rank >= RANKS_PER_RACK * NUM_RACKS || dst_slot < 0 || dst_slot >= MAX_SLOTS_PER_RANK) {
+            if (threadIdx.x == 0 && recv_overflow != nullptr) {
+                nvl72_gin_atomic_inc_u32(&recv_overflow[src_rank]);
+            }
             continue;
         }
         const int dst_rack = dst_rank / RANKS_PER_RACK;
@@ -199,7 +212,8 @@ extern "C" __global__ void nvl72_gin_hybrid_dispatch(
     }
 }
 `, tokensPerRank, hiddenDim, topK, ranksPerRack, numRacks,
-		tokensPerRank, hiddenDim, topK, ranksPerRack, numRacks)
+		tokensPerRank, hiddenDim, topK, ranksPerRack, numRacks,
+		moonep.WorstCaseRecvRows(ranksPerRack*numRacks, tokensPerRank, topK))
 
 	return b.String(), nil
 }

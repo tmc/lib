@@ -67,7 +67,7 @@ type Config struct {
 type Layout struct {
 	Config          // with defaults applied
 	N           int // S*K flat top-k entries per rank
-	NvSCapacity int // S*K real slots
+	NvSCapacity int // S*K real slots: the balanced load, not the worst case; see [Layout.CheckRecv]
 	NvS         int // logical slots incl. token-padding headroom
 	NvSPadded   int // hidden_buf chunk dim0, VMM-granularity aligned
 	NumVBlocks  int // ceil(N / 2048) planning vblocks
@@ -145,7 +145,7 @@ func NewLayout(cfg Config, vmmGran, mcGran uintptr) (*Layout, error) {
 	if l.N <= 0 || l.N >= int32Max {
 		return nil, fmt.Errorf("moonep: S*K (%d) out of int32 range", l.N)
 	}
-	l.NvSCapacity = l.N
+	l.NvSCapacity = l.N // WorstCaseRecvRows(R, S, K) / R
 
 	// Each destination rank receives at most epn remote and epn local
 	// expert segments, each padded up to a multiple of TokenPadding, so
@@ -218,4 +218,13 @@ func NewLayout(cfg Config, vmmGran, mcGran uintptr) (*Layout, error) {
 		return nil, fmt.Errorf("moonep: R*NvS (%d) exceeds the int32 dst encoding", cfg.R*l.NvS)
 	}
 	return l, nil
+}
+
+// CheckRecv reports whether a routing fits in each rank's NvSCapacity
+// slots. tokensPerExpert is [R, E] as in the meta chunk's TPE region. The
+// layout holds the balanced load, S*K routes per rank; a skewed routing
+// can need up to [WorstCaseRecvRows], R times more, and is rejected with
+// an error wrapping [ErrRecvOverflow].
+func (l *Layout) CheckRecv(tokensPerExpert []int32) error {
+	return CheckRecv(tokensPerExpert, l.R, l.E, l.NvSCapacity)
 }

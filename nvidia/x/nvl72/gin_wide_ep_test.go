@@ -1,15 +1,18 @@
 package nvl72
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/nccl"
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/moonep"
 	"github.com/tmc/lib/nvidia/x/nccldev"
 )
 
@@ -165,7 +168,8 @@ func TestGINHybridWideEPDispatchHostEmu(t *testing.T) {
         lsa_store_count,
         rail_put_count,
         rail_sig_arrived,
-        hybrid_barrier_epoch);
+        hybrid_barrier_epoch,
+        recv_overflow);
 `, routesPerRank, srcRank, srcRank*tokensPerRank*hiddenDim, srcRank*routesPerRank, srcRank*routesPerRank)
 	}
 
@@ -183,6 +187,7 @@ func TestGINHybridWideEPDispatchHostEmu(t *testing.T) {
 			{Name: "rail_put_count", CType: "uint32_t", Data: make([]byte, numRacks*numRacks*4)},
 			{Name: "rail_sig_arrived", CType: "uint32_t", Data: make([]byte, totalRanks*4)},
 			{Name: "hybrid_barrier_epoch", CType: "uint32_t", Data: make([]byte, totalRanks*4)},
+			{Name: "recv_overflow", CType: "uint32_t", Data: make([]byte, totalRanks*4)},
 		},
 	})
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
@@ -198,6 +203,11 @@ func TestGINHybridWideEPDispatchHostEmu(t *testing.T) {
 	gotRailPuts := bytesU32(res["rail_put_count"])
 	gotRailSigs := bytesU32(res["rail_sig_arrived"])
 	gotEpochs := bytesU32(res["hybrid_barrier_epoch"])
+	for r, n := range bytesU32(res["recv_overflow"]) {
+		if n != 0 {
+			t.Fatalf("recv_overflow[%d] = %d for routes that fit", r, n)
+		}
+	}
 
 	for r := 0; r < totalRanks; r++ {
 		if gotLsaCount[r] != wantLsaStores[r] {
@@ -257,5 +267,56 @@ func TestGINHybridWideEPDispatchValidation(t *testing.T) {
 		if _, err := GINHybridWideEPDispatch(args[0], args[1], args[2], args[3], args[4]); err == nil {
 			t.Fatalf("case %d (%v): expected error", i, args)
 		}
+	}
+}
+
+// TestGINHybridWideEPDispatchOverflow checks that a route to a slot past
+// the receive rows, or to a rank past the last, is counted in
+// recv_overflow and not written, and that a masked route is neither.
+func TestGINHybridWideEPDispatchOverflow(t *testing.T) {
+	const S, H, K, perRack, racks = 2, 4, 2, 2, 1
+	const ranks = perRack * racks
+	maxSlots := moonep.WorstCaseRecvRows(ranks, S, K)
+	src, err := GINHybridWideEPDispatch(S, H, K, perRack, racks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dstRanks := []int32{1, ranks, -1, 1}
+	dstSlots := []int32{int32(maxSlots), 0, 0, -1}
+	recv := cudahostemu.Poison(ranks * maxSlots * H * 4)
+	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+		Source: src,
+		Launch: fmt.Sprintf(`
+    EG_LAUNCH(nvl72_gin_hybrid_dispatch, dim3(%d), dim3(16), 0, nullptr,
+        0, x, dst_ranks, dst_slots, lsa_sym_recv, gin_rail_recv,
+        lsa_store_count, rail_put_count, rail_sig_arrived, hybrid_barrier_epoch, recv_overflow);
+`, S*K),
+		Buffers: []cudahostemu.Buffer{
+			{Name: "x", CType: "float", Data: f32Bytes(make([]float32, S*H))},
+			{Name: "dst_ranks", CType: "int32_t", Data: i32Bytes(dstRanks)},
+			{Name: "dst_slots", CType: "int32_t", Data: i32Bytes(dstSlots)},
+			{Name: "lsa_sym_recv", CType: "float", Data: recv},
+			{Name: "gin_rail_recv", CType: "float", Data: recv},
+			{Name: "lsa_store_count", CType: "uint32_t", Data: make([]byte, ranks*4)},
+			{Name: "rail_put_count", CType: "uint32_t", Data: make([]byte, racks*racks*4)},
+			{Name: "rail_sig_arrived", CType: "uint32_t", Data: make([]byte, ranks*4)},
+			{Name: "hybrid_barrier_epoch", CType: "uint32_t", Data: make([]byte, ranks*4)},
+			{Name: "recv_overflow", CType: "uint32_t", Data: make([]byte, ranks*4)},
+		},
+	})
+	if errors.Is(err, cudahostemu.ErrNoCompiler) {
+		t.Skip(err)
+	}
+	if err != nil {
+		t.Fatalf("cudahostemu.Run: %v", err)
+	}
+	if got := bytesU32(res["recv_overflow"]); got[0] != 3 || got[1] != 0 {
+		t.Errorf("recv_overflow = %v, want [3 0]: a slot past the rows, a rank past the last, a negative slot", got)
+	}
+	if !bytes.Equal(res["lsa_sym_recv"], recv) || !bytes.Equal(res["gin_rail_recv"], recv) {
+		t.Error("an overflowed route was written")
+	}
+	if got := bytesU32(res["lsa_store_count"]); slices.ContainsFunc(got, func(n uint32) bool { return n != 0 }) {
+		t.Errorf("lsa_store_count = %v, want zeros", got)
 	}
 }

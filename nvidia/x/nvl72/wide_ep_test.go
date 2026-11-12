@@ -242,7 +242,7 @@ func TestNVL72WideEP(t *testing.T) {
 
 			launchCode := fmt.Sprintf(`
     nvl72_ep_plan_launch(topk_ids, tokens_per_expert, expert_offsets, dest_slots, mc_barrier, 0u, nullptr);
-    nvl72_ep_dispatch_launch(x, topk_ids, topk_weights, dest_slots, sym_recv_x, src_info, recv_weights, mc_barrier, 3u, nullptr);
+    nvl72_ep_dispatch_launch(x, topk_ids, topk_weights, dest_slots, sym_recv_x, src_info, recv_weights, recv_overflow, mc_barrier, 3u, nullptr);
     nvl72_ep_expert_scale_launch(sym_recv_x, expert_offsets, expert_scales, cold_expert_mask, expert_out, c2c_cold_expert_out, mc_barrier, 4u, nullptr);
     nvl72_ep_combine_launch(expert_out, c2c_cold_expert_out, cold_expert_mask, topk_ids, topk_weights, dest_slots, residual, rms_weight, residual_out, norm_out, mc_barrier, 5u, nullptr);
 `)
@@ -260,6 +260,7 @@ func TestNVL72WideEP(t *testing.T) {
 					{Name: "sym_recv_x", CType: ct, Data: make([]byte, tc.ranks*maxSlots*tc.hidden*elemBytes)},
 					{Name: "src_info", CType: "int32_t", Data: i32Bytes(initSrcInfo)},
 					{Name: "recv_weights", CType: "float", Data: make([]byte, tc.ranks*maxSlots*4)},
+					{Name: "recv_overflow", CType: "uint32_t", Data: u32Bytes(make([]uint32, tc.ranks))},
 					{Name: "expert_scales", CType: ct, Data: encodeVals(expertScalesF64)},
 					{Name: "cold_expert_mask", CType: "int32_t", Data: i32Bytes(coldExpertMask)},
 					{Name: "expert_out", CType: ct, Data: make([]byte, tc.ranks*maxSlots*tc.hidden*elemBytes)},
@@ -284,6 +285,12 @@ func TestNVL72WideEP(t *testing.T) {
 			for r, got := range gotBarrier {
 				if got != wantBarrierVal {
 					t.Fatalf("mc_barrier[rank=%d] = %d, want %d", r, got, wantBarrierVal)
+				}
+			}
+
+			for r, n := range bytesU32(res["recv_overflow"]) {
+				if n != 0 {
+					t.Fatalf("recv_overflow[rank=%d] = %d at the worst-case size", r, n)
 				}
 			}
 
