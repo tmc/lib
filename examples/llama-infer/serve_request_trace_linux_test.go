@@ -26,6 +26,13 @@ import (
 // model at LLAMA_MODEL_PATH.
 func requestTraceServer(t *testing.T) (*TelemetryServer, *serveBackend) {
 	t.Helper()
+	return requestTraceServerRing(t, 2)
+}
+
+// requestTraceServerRing is requestTraceServer with ring device trace
+// buffers.
+func requestTraceServerRing(t *testing.T, ring int) (*TelemetryServer, *serveBackend) {
+	t.Helper()
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" {
 		t.Skip("LLAMA_MODEL_PATH is empty")
@@ -33,7 +40,7 @@ func requestTraceServer(t *testing.T) (*TelemetryServer, *serveBackend) {
 	cfg := Llama3_2_1BConfig(path)
 	cfg.Precision = "bf16"
 	cfg.MaxSeqLen = 2048
-	cfg.TraceRequests = requestTraceOptions{Enabled: true, Dir: t.TempDir(), MaxConcurrent: 1, MaxStepsPerSecond: 1000, Ring: 2}
+	cfg.TraceRequests = requestTraceOptions{Enabled: true, Dir: t.TempDir(), MaxConcurrent: 1, MaxStepsPerSecond: 1000, Ring: ring}
 	eng, err := GetOrCompileEngine(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -162,7 +169,11 @@ func waitTraces(t *testing.T, tracer *requestTracer, n uint64) {
 // == 0 {", so serve_iket_prof is not nulled before an untraced step. The
 // test must then fail.
 func TestServeRequestTraceControl(t *testing.T) {
-	srv, b := requestTraceServer(t)
+	// A ring of 2 suppresses a step as ring_full when export falls two
+	// steps behind, which a loaded host does: the traced request then
+	// took part in 6 steps and its trace held 5. Give every step of the
+	// traced request its own buffer, so none can be suppressed.
+	srv, b := requestTraceServerRing(t, 8)
 	primeTraceBuffers(t, b.step.reqTrace)
 	const (
 		c           = 16
