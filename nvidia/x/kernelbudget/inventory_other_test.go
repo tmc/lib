@@ -575,10 +575,13 @@ func nvl72Units() []unit {
 			flags:  std17,
 			source: nvl72Router.Source,
 			kernels: []kernel{
-				{entry: "_Z13native_routerPKfS0_PiPfS1_S1_S1_S2_", block: routerBlock[0], launcher: "nvidia/x/nvl72/moe_router.go FusedMoERouter.Launcher"},
+				{entry: "_Z13native_routerPKfS0_PiPfS1_S1_S1_S2_S1_", block: routerBlock[0], launcher: "nvidia/x/nvl72/moe_router.go FusedMoERouter.Launcher"},
 			},
 			exceptions: map[string]exception{
-				sm100a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_": {frame: 32, why: "sm_100a only; known, not fixed in this lane"},
+				sm100a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_S1_": {frame: 32, why: "sm_100a only; known, not fixed in this lane"},
+				// The status word and non-finite check (a28de7f99) took
+				// sm_121a from 74 registers and no stack to 64 and a spill.
+				sm121a + " _Z13native_routerPKfS0_PiPfS1_S1_S1_S2_S1_": {frame: 16, stores: 32, loads: 32, why: "sm_121a only, since the non-finite check; not fixed in this lane"},
 			},
 		},
 		{
