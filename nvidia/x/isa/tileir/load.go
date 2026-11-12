@@ -78,6 +78,21 @@ func Load(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
 	return load(cudaJIT{}, dev.WithContext, bytecode)
 }
 
+// LoadLineInfo is like [Load] but asks the driver for line-number
+// information (CU_JIT_GENERATE_LINE_INFO), as tileiras --lineinfo does.
+// If bytecode has a debug section the CUBIN the driver compiles then has
+// a line table naming the files and lines of that section, and CUPTI
+// delivers that CUBIN to a subscriber of module loads. Measured with
+// cuda-compat 13.5 on a GB10: the instructions are those Load compiles;
+// without the option the driver ignores the debug section, and with the
+// option and no debug section the line table names the file "<unknown>".
+func LoadLineInfo(dev *cuda.Device, bytecode []byte) (*Loaded, error) {
+	if dev == nil {
+		return nil, errors.New("tileiras: nil device")
+	}
+	return load(cudaJIT{lineInfo: true}, dev.WithContext, bytecode)
+}
+
 // A jitDriver is the part of the CUDA driver Load uses; tests replace it.
 // load loads image, writing the driver's NUL-terminated info and error
 // logs into info and elog; unload unloads what it returned. Both run with
@@ -88,13 +103,18 @@ type jitDriver interface {
 	unload(driver.Module) error
 }
 
-type cudaJIT struct{}
+type cudaJIT struct {
+	lineInfo bool // pass CU_JIT_GENERATE_LINE_INFO
+}
 
 func (cudaJIT) version() (int, error) { return driver.DriverGetVersion() }
 
-func (cudaJIT) load(image, info, elog []byte) (driver.Module, error) {
+func (j cudaJIT) load(image, info, elog []byte) (driver.Module, error) {
 	opts := []driver.JITOption{driver.JITInfoLogBuffer, driver.JITInfoLogBufferSizeBytes, driver.JITErrorLogBuffer, driver.JITErrorLogBufferSizeBytes, driver.JITLogVerbose}
 	vals := []uintptr{uintptr(unsafe.Pointer(&info[0])), uintptr(len(info)), uintptr(unsafe.Pointer(&elog[0])), uintptr(len(elog)), 1}
+	if j.lineInfo {
+		opts, vals = append(opts, driver.JITGenerateLineInfo), append(vals, 1)
+	}
 	mod, err := driver.ModuleLoadDataEx(image, uint32(len(opts)), &opts[0], &vals[0])
 	runtime.KeepAlive(info)
 	runtime.KeepAlive(elog)
