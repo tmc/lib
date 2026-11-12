@@ -1,16 +1,16 @@
 package llamamodel
 
 import (
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 // CheckpointQKNorm reports whether the safetensors checkpoint in dir carries
@@ -62,13 +62,13 @@ func CheckpointQKNorm(dir string, layers int) (bool, error) {
 // from model.safetensors.index.json when present and from the headers of
 // its .safetensors files otherwise.
 func checkpointTensorNames(dir string) ([]string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "model.safetensors.index.json"))
+	data, err := os.ReadFile(filepath.Join(dir, safetensors.IndexFile))
 	if err == nil {
 		var index struct {
 			WeightMap map[string]string `json:"weight_map"`
 		}
 		if err := json.Unmarshal(data, &index); err != nil {
-			return nil, fmt.Errorf("parse model.safetensors.index.json: %w", err)
+			return nil, fmt.Errorf("parse %s: %w", safetensors.IndexFile, err)
 		}
 		names := make([]string, 0, len(index.WeightMap))
 		for name := range index.WeightMap {
@@ -96,35 +96,15 @@ func checkpointTensorNames(dir string) ([]string, error) {
 	return names, nil
 }
 
-// maxHeader bounds a safetensors header; real ones are well under a megabyte.
-const maxHeader = 100 << 20
-
 func safetensorsHeaderNames(file string) ([]string, error) {
-	f, err := os.Open(file)
+	f, err := safetensors.Open(file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	var n uint64
-	if err := binary.Read(f, binary.LittleEndian, &n); err != nil {
-		return nil, fmt.Errorf("header length: %w", err)
-	}
-	if n > maxHeader {
-		return nil, fmt.Errorf("header length %d is too large", n)
-	}
-	buf := make([]byte, n)
-	if _, err := io.ReadFull(f, buf); err != nil {
-		return nil, fmt.Errorf("header: %w", err)
-	}
-	var header map[string]json.RawMessage
-	if err := json.Unmarshal(buf, &header); err != nil {
-		return nil, fmt.Errorf("header: %w", err)
-	}
-	names := make([]string, 0, len(header))
-	for name := range header {
-		if name != "__metadata__" {
-			names = append(names, name)
-		}
+	names := make([]string, len(f.Tensors))
+	for i, t := range f.Tensors {
+		names[i] = t.Name
 	}
 	return names, nil
 }
