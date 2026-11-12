@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"math/rand/v2"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,11 @@ func TestBackgroundBlockTimesMeasured(t *testing.T) {
 		if !measured(d) {
 			t.Errorf("%s tile: no measured block times for source %s: rerun %s on each device and record them in blocktime.go", tile.name, d, tile.rerun)
 		}
+		for _, b := range cudamega.BlockTimes(d) {
+			if !nvrtcRE.MatchString(b.NVRTC) {
+				t.Errorf("row %v: NVRTC %q is not a major.minor version; no lookup can reach it", b.BlockKey, b.NVRTC)
+			}
+		}
 	}
 	for _, k := range cudamega.BlockTimeKernels() {
 		if !shipped[k] {
@@ -94,7 +100,7 @@ func trafficKinds() []cudamega.BackgroundTraffic {
 func unmeasuredKinds(rows func(kernel string) []cudamega.BlockTime) []cudamega.BackgroundTraffic {
 	var bad []cudamega.BackgroundTraffic
 	for _, k := range trafficKinds() {
-		d := cudamega.BackgroundTile{Traffic: k}.BlockKey("", 0).Kernel
+		d := cudamega.BackgroundTile{Traffic: k}.BlockKey("", "", 0).Kernel
 		if !slices.ContainsFunc(rows(d), func(b cudamega.BlockTime) bool { return b.Traffic == k }) {
 			bad = append(bad, k)
 		}
@@ -111,7 +117,7 @@ func TestBackgroundTrafficKindsMeasured(t *testing.T) {
 	}
 	for _, k := range unmeasuredKinds(cudamega.BlockTimes) {
 		t.Errorf("%v tile: no block time recorded for source %s: rerun TestNativeBackgroundTrafficBlockTime (or TestNativeBackgroundBlockTime for none) with CUDAMEGA_BG_TRAFFIC=%v and record it in blocktime.go",
-			k, cudamega.BackgroundTile{Traffic: k}.BlockKey("", 0).Kernel, k)
+			k, cudamega.BackgroundTile{Traffic: k}.BlockKey("", "", 0).Kernel, k)
 	}
 }
 
@@ -290,14 +296,20 @@ func TestDeviceWiring(t *testing.T) {
 	}
 }
 
+// gb10NVRTC is the NVRTC version the GB10 rows were measured under.
+const gb10NVRTC = "13.5"
+
+// nvrtcRE matches a [cudamega.BlockKey].NVRTC as NVRTCVersion forms it.
+var nvrtcRE = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+
 func TestLookupBlockTime(t *testing.T) {
 	const kernel = "05bc7728ba2541a2"
-	key := cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024}
+	key := cudamega.BlockKey{Kernel: kernel, NVRTC: gb10NVRTC, Arch: "sm_121", SMs: 48, Iters: 1024}
 	b, err := cudamega.LookupBlockTime(key)
-	if err != nil || b.Time != 12928*time.Nanosecond {
-		t.Errorf("LookupBlockTime(%v) = %+v, %v; want the GB10 sweep's 12.928µs", key, b, err)
+	if err != nil || b.Time != 12927*time.Nanosecond {
+		t.Errorf("LookupBlockTime(%v) = %+v, %v; want the GB10 sweep's 12.927µs", key, b, err)
 	}
-	if got := (cudamega.BackgroundTile{Iters: 1024}).BlockKey("sm_121", 48); got != key {
+	if got := (cudamega.BackgroundTile{Iters: 1024}).BlockKey(gb10NVRTC, "sm_121", 48); got != key {
 		t.Errorf("BlockKey of the compute-only tile = %+v, want %+v", got, key)
 	}
 	traffic := cudamega.BackgroundTrafficKernelDigest()
@@ -305,14 +317,16 @@ func TestLookupBlockTime(t *testing.T) {
 		name string
 		key  cudamega.BlockKey
 	}{
-		{"between measured points", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 40000}},
-		{"other SM count", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 24, Iters: 1024}},
-		{"other arch", cudamega.BlockKey{Kernel: kernel, Arch: "sm_100", SMs: 48, Iters: 1024}},
-		{"other kernel", cudamega.BlockKey{Kernel: "0000000000000000", Arch: "sm_121", SMs: 48, Iters: 1024}},
-		{"traffic on the compute kernel", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}},
-		{"sleep", cudamega.BackgroundTile{Traffic: cudamega.TrafficSleep, SleepNs: 10000}.BlockKey("sm_121", 48)},
-		{"l2", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}.BlockKey("sm_121", 48)},
-		{"dram", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096}.BlockKey("sm_121", 48)},
+		{"between measured points", cudamega.BlockKey{Kernel: kernel, NVRTC: gb10NVRTC, Arch: "sm_121", SMs: 48, Iters: 40000}},
+		{"other SM count", cudamega.BlockKey{Kernel: kernel, NVRTC: gb10NVRTC, Arch: "sm_121", SMs: 24, Iters: 1024}},
+		{"other arch", cudamega.BlockKey{Kernel: kernel, NVRTC: gb10NVRTC, Arch: "sm_100", SMs: 48, Iters: 1024}},
+		{"other nvrtc", cudamega.BlockKey{Kernel: kernel, NVRTC: "13.0", Arch: "sm_121", SMs: 48, Iters: 1024}},
+		{"no nvrtc", cudamega.BlockKey{Kernel: kernel, Arch: "sm_121", SMs: 48, Iters: 1024}},
+		{"other kernel", cudamega.BlockKey{Kernel: "0000000000000000", NVRTC: gb10NVRTC, Arch: "sm_121", SMs: 48, Iters: 1024}},
+		{"traffic on the compute kernel", cudamega.BlockKey{Kernel: kernel, NVRTC: gb10NVRTC, Arch: "sm_121", SMs: 48, Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}},
+		{"sleep", cudamega.BackgroundTile{Traffic: cudamega.TrafficSleep, SleepNs: 10000}.BlockKey(gb10NVRTC, "sm_121", 48)},
+		{"l2", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096}.BlockKey(gb10NVRTC, "sm_121", 48)},
+		{"dram", cudamega.BackgroundTile{Iters: 1024, Traffic: cudamega.TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096}.BlockKey(gb10NVRTC, "sm_121", 48)},
 	} {
 		if _, err := cudamega.LookupBlockTime(tt.key); !errors.Is(err, cudamega.ErrUnmeasured) {
 			t.Errorf("%s: LookupBlockTime(%v): %v, want ErrUnmeasured", tt.name, tt.key, err)
@@ -323,8 +337,8 @@ func TestLookupBlockTime(t *testing.T) {
 		{Traffic: cudamega.TrafficL2, Footprint: 1 << 20, ReadBytes: 4096},
 		{Traffic: cudamega.TrafficDRAM, Footprint: 1 << 30, ReadBytes: 4096},
 	} {
-		k := tile.BlockKey("sm_121", 48)
-		if k.Kernel != traffic || k.Traffic != tile.Traffic || k.Footprint != tile.Footprint || k.ReadBytes != tile.ReadBytes || k.SleepNs != tile.SleepNs {
+		k := tile.BlockKey(gb10NVRTC, "sm_121", 48)
+		if k.Kernel != traffic || k.NVRTC != gb10NVRTC || k.Traffic != tile.Traffic || k.Footprint != tile.Footprint || k.ReadBytes != tile.ReadBytes || k.SleepNs != tile.SleepNs {
 			t.Errorf("BlockKey of %+v = %+v: want the traffic kernel %s and the tile's parameters", tile, k, traffic)
 		}
 	}
@@ -334,9 +348,9 @@ func TestLookupBlockTime(t *testing.T) {
 	}{
 		{cudamega.BackgroundTile{Traffic: cudamega.TrafficSleep, SleepNs: 12000}, 12800 * time.Nanosecond},
 		{cudamega.BackgroundTile{Traffic: cudamega.TrafficL2, Footprint: 4 << 20, ReadBytes: 16384}, 2376 * time.Nanosecond},
-		{cudamega.BackgroundTile{Traffic: cudamega.TrafficDRAM, Footprint: 3 << 29, ReadBytes: 16384}, 4262 * time.Nanosecond},
+		{cudamega.BackgroundTile{Traffic: cudamega.TrafficDRAM, Footprint: 3 << 29, ReadBytes: 16384}, 4253 * time.Nanosecond},
 	} {
-		k := tt.tile.BlockKey("sm_121", 48)
+		k := tt.tile.BlockKey(gb10NVRTC, "sm_121", 48)
 		if b, err := cudamega.LookupBlockTime(k); err != nil || b.Time != tt.want {
 			t.Errorf("LookupBlockTime(%v) = %v, %v; want the GB10 run's %v", k, b.Time, err, tt.want)
 		}

@@ -106,13 +106,14 @@ func (t BackgroundTile) BlockBytes() int64 {
 }
 
 // BlockKey returns the key of t's measured block time on a device of sms
-// SMs with compile target arch: the digest of the kernel that runs t,
+// SMs with compile target arch, compiled by NVRTC version nvrtc (see
+// [NVRTCVersion]): the digest of the kernel that runs t,
 // [BackgroundKernelDigest] for [TrafficNone] and
 // [BackgroundTrafficKernelDigest] otherwise, and t's normalized
 // parameters. Budget is not part of the key.
-func (t BackgroundTile) BlockKey(arch string, sms int) BlockKey {
+func (t BackgroundTile) BlockKey(nvrtc, arch string, sms int) BlockKey {
 	t, _ = t.norm()
-	k := BlockKey{Arch: arch, SMs: sms, Iters: t.Iters, Traffic: t.Traffic, Footprint: t.Footprint, ReadBytes: t.ReadBytes, SleepNs: t.SleepNs}
+	k := BlockKey{NVRTC: nvrtc, Arch: arch, SMs: sms, Iters: t.Iters, Traffic: t.Traffic, Footprint: t.Footprint, ReadBytes: t.ReadBytes, SleepNs: t.SleepNs}
 	if t.Traffic == TrafficNone {
 		k.Kernel = BackgroundKernelDigest()
 	} else {

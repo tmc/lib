@@ -40,8 +40,9 @@ type GreenTile struct {
 // OpenGreenTile compiles the background tile for dev and loads it in
 // partition i of p. It compiles as TestNativeBackgroundBlockTime does and
 // refuses, with an error wrapping [ErrUnmeasured], a tile whose block
-// time on dev that test has not measured: the block time is the longest a
-// foreground waits for the tile to leave an SM.
+// time on dev, compiled by the NVRTC this process loads, that test has
+// not measured: the block time is the longest a foreground waits for the
+// tile to leave an SM.
 //
 // A tile with [BackgroundTraffic] is keyed by its parameters as well,
 // through [BackgroundTile.BlockKey], and a TrafficL2 or TrafficDRAM tile
@@ -74,7 +75,11 @@ func OpenGreenTile(ctx context.Context, dev driver.Device, p *cudagreen.Partitio
 		return nil, err
 	}
 	target := fmt.Sprintf("sm_%d%d", major, minor)
-	bt, err := LookupBlockTime(tile.BlockKey(target, int(sms)))
+	version, err := NVRTCVersion()
+	if err != nil {
+		return nil, err
+	}
+	bt, err := LookupBlockTime(tile.BlockKey(version, target, int(sms)))
 	if err != nil {
 		return nil, err
 	}

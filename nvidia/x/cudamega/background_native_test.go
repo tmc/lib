@@ -87,6 +87,13 @@ func TestNativeBackgroundBlockTime(t *testing.T) {
 	}
 	one, two := perBlock(iters), perBlock(2*iters)
 	t.Logf("%s, %d SMs: %d iters %v per block, %d iters %v per block", target, sms, iters, one, 2*iters, two)
+	for _, b := range []BlockTime{
+		{BackgroundTile{Iters: iters}.BlockKey(nd.nvrtc, target, sms), one},
+		{BackgroundTile{Iters: 2 * iters}.BlockKey(nd.nvrtc, target, sms), two},
+	} {
+		t.Logf("row: {BlockKey{Kernel: %q, NVRTC: %q, Arch: %q, SMs: %d, Iters: %d}, %d * time.Nanosecond},",
+			b.Kernel, b.NVRTC, b.Arch, b.SMs, b.Iters, b.Time.Nanoseconds())
+	}
 	if one > 20*time.Microsecond {
 		t.Errorf("a block of %d iters takes %v, over the 20 µs co-run limit", iters, one)
 	}
@@ -101,6 +108,7 @@ type nativeBackground struct {
 	stream *cuda.Stream
 	sms    int
 	target string
+	nvrtc  string // NVRTC version, as BlockKey records it
 	ctx    context.Context
 	kernel *cuda.Kernel
 }
@@ -131,6 +139,10 @@ func openNativeBackground(t *testing.T, src, entry string) nativeBackground {
 		t.Fatal(err)
 	}
 	target := nativeArch(t, dev)
+	version, err := NVRTCVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	cm, err := compilePartitionedKernel(ctx, src, target)
@@ -146,7 +158,7 @@ func openNativeBackground(t *testing.T, src, entry string) nativeBackground {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return nativeBackground{dev: dev, stream: stream, sms: int(sms), target: target, ctx: ctx, kernel: kernel}
+	return nativeBackground{dev: dev, stream: stream, sms: int(sms), target: target, nvrtc: version, ctx: ctx, kernel: kernel}
 }
 
 // TestNativeBackgroundTrafficBlockTime times a block of a tile with
@@ -281,10 +293,10 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 		return ds[len(ds)/2] / 256
 	}
 	one := perBlock(tile)
-	key := tile.BlockKey(nd.target, nd.sms)
+	key := tile.BlockKey(nd.nvrtc, nd.target, nd.sms)
 	t.Logf("%v: %v per block", key, one)
-	t.Logf("row: {BlockKey{Kernel: %q, Arch: %q, SMs: %d, Iters: %d, Traffic: %#v, Footprint: %d, ReadBytes: %d, SleepNs: %d}, %d * time.Nanosecond},",
-		key.Kernel, key.Arch, key.SMs, key.Iters, key.Traffic, key.Footprint, key.ReadBytes, key.SleepNs, one.Nanoseconds())
+	t.Logf("row: {BlockKey{Kernel: %q, NVRTC: %q, Arch: %q, SMs: %d, Iters: %d, Traffic: %#v, Footprint: %d, ReadBytes: %d, SleepNs: %d}, %d * time.Nanosecond},",
+		key.Kernel, key.NVRTC, key.Arch, key.SMs, key.Iters, key.Traffic, key.Footprint, key.ReadBytes, key.SleepNs, one.Nanoseconds())
 	if tile.Traffic == TrafficSleep {
 		if r := float64(one) / float64(tile.SleepNs); r < 0.8 || r > 1.2 {
 			t.Errorf("a block sleeping %d ns takes %v, %.2f times as long: want 0.8 to 1.2", tile.SleepNs, one, r)
