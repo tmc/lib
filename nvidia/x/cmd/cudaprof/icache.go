@@ -314,7 +314,17 @@ func (r *IcacheReport) write(w io.Writer) error {
 		_, err := fmt.Fprintf(w, "no counters: %s\n", r.Reason)
 		return err
 	}
-	fmt.Fprintf(w, "counters on %s from %d of %d launches (%.1f ms sampling)\n", r.Chip, r.Sampled, r.LaunchesSeen, float64(r.SampledNanos)/1e6)
+	if r.Sampled == 0 {
+		// Nothing was sampled, so no agent named a chip; the rows below
+		// still say which kernels launched and how often.
+		why := r.Reason
+		if why == "" {
+			why = "no launch was sampled"
+		}
+		fmt.Fprintf(w, "no counters from %d launches: %s\n", r.LaunchesSeen, why)
+	} else {
+		fmt.Fprintf(w, "counters on %s from %d of %d launches (%.1f ms sampling)\n", r.Chip, r.Sampled, r.LaunchesSeen, float64(r.SampledNanos)/1e6)
+	}
 	fmt.Fprintln(w, "cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed")
 	for _, u := range r.Unavailable {
 		fmt.Fprintf(w, "unavailable on %s: %s (%s)\n", r.Chip, u.Name, u.Error)

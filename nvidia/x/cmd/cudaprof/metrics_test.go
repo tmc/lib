@@ -1008,6 +1008,14 @@ func TestIcacheReportNoCounters(t *testing.T) {
 	}{
 		{"off", &captureMetrics{Reason: "off"}, "no counters: off\n"},
 		{"no request", nil, "no counters: the capture records no counter request; it predates counters or ran without an agent\n"},
+		// A run too short to sample still lists what launched, under its
+		// reason and not under a chip no agent named.
+		{"nothing sampled", &captureMetrics{Reason: "no kernel was sampled within the request's budget", LaunchesSeen: 600,
+			Kernels: []kernelMetrics{{Name: "k0", Launches: 600, State: "ok"}}},
+			"no counters from 600 launches: no kernel was sampled within the request's budget\n" +
+				"cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed\n" +
+				"KERNEL  LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% cold  warm  IDC MPKI cold  warm  GCC MPKI cold  warm  NOTE\n" +
+				"k0      600       0     -      -        -         -              -     -              -     -              -\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cap := testCapture(nil, map[string]any{"outcome": "collected"})
