@@ -9,6 +9,16 @@
 // sequence word. Every GPU of the tray, the leader included, waits for the
 // sequence word with a deadline, checks the header it reads, and records
 // the time from planned(s) to its acknowledged read.
+//
+// With FANOUT_VIRTUAL defined (host emulation only), each rank keeps its
+// own virtual clock instead of reading the host's: waiting until an
+// instant jumps the clock to it, each clock read advances it by
+// FANOUT_VIRTUAL_STEP_NS, and the leader stamps each slot it writes with
+// its clock, which a reader's clock catches up to when it reads the slot.
+// Every latency is then a function of the hop-1 delays and the protocol's
+// own steps, not of how the host schedules the emulated GPUs. Waits that
+// end by timing out need time to pass while a rank polls, so the planner's
+// deadline check and the drills are not available in this mode.
 
 #ifdef EG_EMU
 __device__ __forceinline__ long long fanout_now_ns() {
@@ -23,6 +33,21 @@ __device__ __forceinline__ long long fanout_now_ns() {
     return (long long)t;
 }
 
+#endif
+
+#ifdef FANOUT_VIRTUAL
+#ifndef EG_EMU
+#error FANOUT_VIRTUAL needs host emulation
+#endif
+#define FANOUT_VIRTUAL_STEP_NS 1
+// A virtual run gives up on a wait after this long on the host clock, so a
+// leader that never publishes ends the run instead of hanging it.
+#define FANOUT_VIRTUAL_BACKSTOP std::chrono::seconds(10)
+#define FANOUT_NOW() (vclk += FANOUT_VIRTUAL_STEP_NS)
+#define FANOUT_IDLE_UNTIL(t) (vclk = vclk > (t) ? vclk : (t))
+#else
+#define FANOUT_NOW() fanout_now_ns()
+#define FANOUT_IDLE_UNTIL(t) fanout_idle_until(t)
 #endif
 
 // fanout_idle_until returns at or shortly after t.
@@ -109,6 +134,7 @@ __global__ void rack_fanout(
     const unsigned char* net,        // [steps][slot_bytes] headers as hop 1 delivers them
     const long long* hop1_ns,        // [trays][steps] modeled hop-1 delay
     unsigned char* mailbox,          // [trays][FANOUT_RING][slot_bytes] tray memory
+    long long* stamp,                // [trays][FANOUT_RING] virtual time of each slot's write
     unsigned long long* seq,         // [trays][FANOUT_SEQ_STRIDE] steps published
     unsigned long long* ack,         // [ranks][FANOUT_SEQ_STRIDE] steps acknowledged
     unsigned* abort_word,            // [1] the planner's abort word
@@ -133,9 +159,16 @@ __global__ void rack_fanout(
 
     // Start every rank's clock from the same instant, 1 ms after the last
     // rank arrives.
+#ifdef FANOUT_VIRTUAL
+    long long vclk = 0;
+    const long long base = 1000000;
+    (void)start;
+    (void)bar;
+#else
     atomicMax(start, (unsigned long long)fanout_now_ns());
     eg_emu_nvlink_barrier(bar, eg_emu_num_ranks(), 1);
     const long long base = (long long)atomicAdd(start, 0ull) + 1000000;
+#endif
 
     // Thread 1 of rank 0 is the planner's deadline check; thread 0 of each
     // rank is the rank.
@@ -154,12 +187,27 @@ __global__ void rack_fanout(
             cause = FANOUT_ABORT_RANK_LOST;  // the tray is gone
             break;
         }
-        fanout_idle_until(planned);
+        FANOUT_IDLE_UNTIL(planned);
         if (leader && !(kind == FANOUT_CUT_TRAY && tray == target && s >= at)) {
             // Hop 1: the header arrives from the network.
-            fanout_idle_until(planned + hop1_ns[(size_t)tray * steps + s]);
+            FANOUT_IDLE_UNTIL(planned + hop1_ns[(size_t)tray * steps + s]);
+#ifdef FANOUT_VIRTUAL
+            // No period paces a virtual leader, so it reuses a slot only
+            // once every rank of the tray has acknowledged the step that
+            // used it.
+            if (s >= FANOUT_RING) {
+                const auto give_up = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
+                for (int q = tray * gpus_per_tray; q < (tray + 1) * gpus_per_tray && q < eg_emu_num_ranks(); ++q)
+                    while (vack[(size_t)q * FANOUT_SEQ_STRIDE] < (unsigned long long)(s - FANOUT_RING + 1) &&
+                           std::chrono::steady_clock::now() < give_up)
+                        __nanosleep(100);
+            }
+#endif
             // Hop 2: write it into tray memory, then publish.
             memcpy(box + (size_t)(s % FANOUT_RING) * slot_bytes, net + (size_t)s * slot_bytes, slot_bytes);
+#ifdef FANOUT_VIRTUAL
+            stamp[(size_t)tray * FANOUT_RING + s % FANOUT_RING] = FANOUT_NOW();
+#endif
             __threadfence();
             *tseq = (unsigned long long)s + 1;
         }
@@ -169,6 +217,19 @@ __global__ void rack_fanout(
         }
         int out = FANOUT_MISSED;
         long long now;
+#ifdef FANOUT_VIRTUAL
+        // Polling takes no virtual time; the read below catches up to the
+        // leader's write.
+        const auto give_up = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
+        while (*tseq <= (unsigned long long)s && std::chrono::steady_clock::now() < give_up) __nanosleep(100);
+        if (*tseq > (unsigned long long)s) {
+            __threadfence();
+            FANOUT_IDLE_UNTIL(stamp[(size_t)tray * FANOUT_RING + s % FANOUT_RING]);
+            out = fanout_check(box + (size_t)(s % FANOUT_RING) * slot_bytes, s, epoch);
+        }
+        now = FANOUT_NOW();
+        if (out == FANOUT_READ && now > deadline) out = FANOUT_MISSED;
+#else
         for (;;) {
             now = fanout_now_ns();
             if (abort_mode && *vabort != 0) {
@@ -191,6 +252,7 @@ __global__ void rack_fanout(
             }
             __nanosleep(100);
         }
+#endif
         lat_ns[(size_t)r * steps + s] = now - planned;
         outcome[(size_t)r * steps + s] = (unsigned char)out;
         if (out != FANOUT_STOPPED && cause == 0) vack[(size_t)r * FANOUT_SEQ_STRIDE] = (unsigned long long)s + 1;

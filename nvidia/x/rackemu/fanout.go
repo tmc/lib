@@ -48,6 +48,15 @@ type Config struct {
 	Abort bool
 	// Drill injects one failure.
 	Drill Drill
+	// VirtualClock times the run on a virtual clock per rank instead of
+	// the host's: waiting until an instant jumps a rank's clock to it,
+	// each clock read advances it by 1 ns, and a rank that reads a step
+	// catches its clock up to the leader's write. Latencies then depend
+	// on Hop1 and the protocol's own steps, not on the host's load, and
+	// the leader reuses a mailbox slot only once its tray has read it.
+	// A wait cannot time out while no virtual time passes, so a virtual
+	// run takes neither Abort nor a Drill.
+	VirtualClock bool
 
 	// flags are extra compiler flags, for mutants in tests.
 	flags []string
@@ -106,6 +115,8 @@ func (c *Config) validate() error {
 		return fmt.Errorf("deadline %v, want more than 0 and less than period %v", c.Deadline, c.Period)
 	case c.Drill.Kind < NoDrill || c.Drill.Kind > LateRank:
 		return fmt.Errorf("unknown drill %d", c.Drill.Kind)
+	case c.VirtualClock && (c.Abort || c.Drill.Kind != NoDrill):
+		return fmt.Errorf("a virtual clock takes neither the abort check nor a drill")
 	}
 	return nil
 }
@@ -318,11 +329,16 @@ func Run(ctx context.Context, c Config) (*Result, error) {
 	abort := make([]byte, 4)
 	abortAt := make([]byte, 8)
 	stop := make([]byte, 16*c.Ranks)
+	flags := c.flags
+	if c.VirtualClock {
+		flags = append(slices.Clone(flags), "-DFANOUT_VIRTUAL")
+	}
 	err := cudahostemu.RunMultiRank(ctx, fanoutSource, c.Ranks,
-		cudahostemu.Launch{Kernel: "rack_fanout", Block: cudahostemu.Dim3{X: 2}, Flags: c.flags},
+		cudahostemu.Launch{Kernel: "rack_fanout", Block: cudahostemu.Dim3{X: 2}, Flags: flags},
 		cudahostemu.BufferArg("net", "unsigned char", net),
 		cudahostemu.BufferArg("hop1", "long long", hop1),
 		cudahostemu.ZeroBufferArg("mailbox", "unsigned char", trays*ring*slot),
+		cudahostemu.ZeroBufferArg("stamp", "long long", 8*trays*ring),
 		cudahostemu.ZeroBufferArg("seq", "unsigned long long", 8*trays*seqStride),
 		cudahostemu.ZeroBufferArg("ack", "unsigned long long", 8*c.Ranks*seqStride),
 		cudahostemu.BufferArg("abort_word", "unsigned", abort),

@@ -25,6 +25,11 @@
 // says nothing about the fan-out here, and a drill here says nothing
 // about failover.
 //
+// With [Config.VirtualClock] set, each rank keeps a virtual clock instead
+// of reading the host's, so latencies follow from the hop-1 delays and the
+// protocol's own steps alone, whatever the host's load. It is how the
+// planted-delay test attributes a delay to its tray deterministically.
+//
 // Every time the package reports is host emulator latency. It bounds the
 // protocol and the code, not NIC, NVLink or Grace CPU latency.
 package rackemu
