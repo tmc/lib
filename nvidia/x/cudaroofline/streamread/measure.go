@@ -134,59 +134,81 @@ func measure(ctx driver.Context, s driver.Stream, sms int, cubin []byte, sw Swee
 		return nil, err
 	}
 	defer sink.Free()
+	var out []cudaroofline.BandwidthPoint
+	for _, c := range sw.Configs {
+		p, err := Time(mod, s, buf, sink, sw.BufferBytes, sms, c, sw.Runs)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Time returns the bandwidth of c reading the bytes bytes at src on sms
+// SMs: runs launches on s timed with CUDA events, after one warmup launch
+// that is not counted. Every launch reads all of src once.
+//
+// mod is [Source] loaded in the current context, which must own s. src may
+// be any device-readable range of a multiple of 16 bytes, such as a device
+// allocation or host memory registered with the device; sink is 4 writable
+// device bytes.
+func Time(mod driver.Module, s driver.Stream, src, sink driver.DevicePtr, bytes uint64, sms int, c Config, runs int) (cudaroofline.BandwidthPoint, error) {
+	var zero cudaroofline.BandwidthPoint
+	if err := c.Validate(); err != nil {
+		return zero, err
+	}
+	if bytes == 0 || bytes%16 != 0 || sms <= 0 || runs <= 0 {
+		return zero, fmt.Errorf("streamread: time %d bytes on %d SMs over %d runs", bytes, sms, runs)
+	}
 	start, err := driver.NewEvent(driver.EventDefault)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer start.Close()
 	stop, err := driver.NewEvent(driver.EventDefault)
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer stop.Close()
-
-	var out []cudaroofline.BandwidthPoint
-	for _, c := range sw.Configs {
-		fn, err := mod.Function(KernelName(c.Unroll))
-		if err != nil {
-			return nil, err
-		}
-		src, n16, snk := buf, sw.BufferBytes/16, sink
-		args := []unsafe.Pointer{unsafe.Pointer(&src), unsafe.Pointer(&n16), unsafe.Pointer(&snk)}
-		grid := driver.Dim3{X: uint32(c.Grid(sms)), Y: 1, Z: 1}
-		block := driver.Dim3{X: uint32(c.Block), Y: 1, Z: 1}
-		gbps := make([]float64, 0, sw.Runs)
-		for i := -1; i < sw.Runs; i++ { // i == -1 is the warmup
-			if err := start.Record(s); err != nil {
-				return nil, err
-			}
-			if err := fn.LaunchKernel(grid, block, 0, s, args); err != nil {
-				return nil, fmt.Errorf("launch %+v: %w", c, err)
-			}
-			if err := stop.Record(s); err != nil {
-				return nil, err
-			}
-			if err := stop.Synchronize(); err != nil {
-				return nil, fmt.Errorf("run %+v: %w", c, err)
-			}
-			ms, err := start.ElapsedTime(stop)
-			if err != nil {
-				return nil, err
-			}
-			if i >= 0 {
-				gbps = append(gbps, float64(sw.BufferBytes)/(float64(ms)*1e6))
-			}
-		}
-		lo, med, hi, err := Summary(gbps)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cudaroofline.BandwidthPoint{
-			SMs: sms, BytesInFlightPerSM: c.BytesInFlightPerSM(), Runs: sw.Runs,
-			MinGBps: lo, MedianGBps: med, MaxGBps: hi,
-		})
+	fn, err := mod.Function(KernelName(c.Unroll))
+	if err != nil {
+		return zero, err
 	}
-	return out, nil
+	n16 := bytes / 16
+	args := []unsafe.Pointer{unsafe.Pointer(&src), unsafe.Pointer(&n16), unsafe.Pointer(&sink)}
+	grid := driver.Dim3{X: uint32(c.Grid(sms)), Y: 1, Z: 1}
+	block := driver.Dim3{X: uint32(c.Block), Y: 1, Z: 1}
+	gbps := make([]float64, 0, runs)
+	for i := -1; i < runs; i++ { // i == -1 is the warmup
+		if err := start.Record(s); err != nil {
+			return zero, err
+		}
+		if err := fn.LaunchKernel(grid, block, 0, s, args); err != nil {
+			return zero, fmt.Errorf("launch %+v: %w", c, err)
+		}
+		if err := stop.Record(s); err != nil {
+			return zero, err
+		}
+		if err := stop.Synchronize(); err != nil {
+			return zero, fmt.Errorf("run %+v: %w", c, err)
+		}
+		ms, err := start.ElapsedTime(stop)
+		if err != nil {
+			return zero, err
+		}
+		if i >= 0 {
+			gbps = append(gbps, float64(bytes)/(float64(ms)*1e6))
+		}
+	}
+	lo, med, hi, err := Summary(gbps)
+	if err != nil {
+		return zero, err
+	}
+	return cudaroofline.BandwidthPoint{
+		SMs: sms, BytesInFlightPerSM: c.BytesInFlightPerSM(), Runs: runs,
+		MinGBps: lo, MedianGBps: med, MaxGBps: hi,
+	}, nil
 }
 
 // Arch returns dev's architecture as sm_XY, the form cudaroofline keys
