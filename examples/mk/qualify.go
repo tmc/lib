@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
 
 func init() {
@@ -44,6 +46,8 @@ type HardwareSnapshot struct {
 	HBMGiB             float64 `json:"hbm_gib"`
 	MemBandwidthGBs    float64 `json:"mem_bandwidth_gbs"`
 	PeakFP8TFLOPS      float64 `json:"peak_fp8_tflops"`
+	PeakBF16TFLOPS     float64 `json:"peak_bf16_tflops,omitempty"`
+	CeilingSource      string  `json:"ceiling_source,omitempty"` // cudaroofline device entry the ceilings came from, if any
 	NVLinkGen          int     `json:"nvlink_gen"`
 	NVLinkActiveLinks  int     `json:"nvlink_active_links"`
 	NVLinkBandwidthGBs float64 `json:"nvlink_bandwidth_gbs"`
@@ -160,6 +164,9 @@ func ParseHardwareSnapshot(inputs RawHardwareInputs) (*HardwareSnapshot, error) 
 }
 
 func inferArchFromName(gpuName, raw string) string {
+	if p, ok := productCeilings[normalizeProduct(gpuName)]; ok {
+		return p.arch
+	}
 	combined := strings.ToUpper(gpuName + " " + raw)
 	switch {
 	case strings.Contains(combined, "B300") || strings.Contains(combined, "GB300") || strings.Contains(combined, "SM_103"):
@@ -195,7 +202,46 @@ func inferNVLinkGen(links int, totalBW float64) int {
 	}
 }
 
+// productCeilings maps a product name, as normalizeProduct folds it, to
+// its architecture and cudaroofline device entry. A product listed here
+// takes its ceilings from that entry, not from its architecture's nominal
+// values: an L4 is sm_89, but the sm_89 defaults are the L40S's.
+var productCeilings = map[string]struct{ arch, device string }{
+	"nvidia l4": {"sm_89", "NVIDIA L4"},
+}
+
+func normalizeProduct(name string) string {
+	return strings.ToLower(strings.Join(strings.Fields(name), " "))
+}
+
+// applyProductCeiling fills snap's bandwidth and BF16 peak from the
+// cudaroofline entry for its product, and reports whether it had one. A
+// peak the entry lacks, such as the L4's FP8, stays zero.
+func applyProductCeiling(snap *HardwareSnapshot) bool {
+	p, ok := productCeilings[normalizeProduct(snap.GPUName)]
+	if !ok {
+		return false
+	}
+	c, err := cudaroofline.LookupDeviceCeiling(p.device, cudaroofline.DeviceResident)
+	if err != nil {
+		return false
+	}
+	if snap.MemBandwidthGBs == 0 {
+		snap.MemBandwidthGBs = c.PeakMemoryGBps
+	}
+	if snap.PeakBF16TFLOPS == 0 {
+		if pk, _, err := cudaroofline.NewModelWithCeiling(c).PeakTFLOPSFor(cudaroofline.BF16Tensor); err == nil {
+			snap.PeakBF16TFLOPS = pk
+		}
+	}
+	snap.CeilingSource = "cudaroofline " + c.Device
+	return true
+}
+
 func applyArchDefaults(snap *HardwareSnapshot) {
+	if applyProductCeiling(snap) {
+		return
+	}
 	switch snap.Arch {
 	case "sm_103a":
 		if snap.GPUName == "" {
