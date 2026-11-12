@@ -311,11 +311,16 @@ func TestServeMegakernelDecodeParityAndZeroMemset(t *testing.T) {
 // tensor, has top-two logit margins down to a few 1e-6, which one-ulp norm
 // differences flip.
 //
-// The token check cannot see a wrong token whose baseline logit is within
-// the rounding allowance of the right one: about 6e-5 on this fixture, where
-// substituting the baseline's runner-up (7.9e-5 behind) is caught at step 0
-// but a closer runner-up would pass. The final-norm check does not have that
-// gap.
+// The token check has a blind spot. It accepts a megakernel token g in place
+// of the baseline's w whenever z[w]-z[g]+shift <= slop, so it cannot tell a
+// bug that picks g from rounding when the baseline gap z[w]-z[g] is below
+// slop-shift. On this fixture (h=512) slop is 3.5e-5 to 6.3e-5, while the
+// top-two margins at the steps that agree are 4.6e-5 to 2.3e-4: a bug that
+// returned the baseline's runner-up is caught at step 0 (7.9e-5 behind,
+// against a slop of 6.3e-5) but would pass at a step whose margin is under
+// about 6e-5. Such a bug must also leave the final norms within
+// serveMegaNormULPs, so it lies after the norm, in choosing or placing the
+// token.
 func checkServeMegaParity(dev *cuda.Device, base, mega *serveStep, lm []float32, baseLogits func(n int) ([]float32, error), got, want []int32, logf func(string, ...any)) error {
 	h, vocab := base.cfg.HiddenSize, base.cfg.VocabSize
 	n := len(want)
