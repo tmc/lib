@@ -470,6 +470,9 @@ func runLocalGPUBenchmark(ctx context.Context, benchSrc, arch string, cfg LiveGP
 	}
 
 	cmdBuild := exec.CommandContext(ctx, nvcc, "-O3", "-arch="+arch, cuPath, "-o", binPath)
+	// A killed nvcc leaves cicc or ptxas holding its output open; stop
+	// waiting for them soon after ctx is done.
+	cmdBuild.WaitDelay = time.Second
 	var buildOut bytes.Buffer
 	cmdBuild.Stdout = &buildOut
 	cmdBuild.Stderr = &buildOut

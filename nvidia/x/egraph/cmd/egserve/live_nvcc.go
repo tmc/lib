@@ -204,6 +204,9 @@ func runLocalNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg LiveNVC
 
 	// 1. nvcc --cubin -lineinfo -arch=<arch> -Xptxas -v
 	cmdCubin := exec.CommandContext(ctx, nvcc, "--cubin", "-lineinfo", "-arch="+arch, "-Xptxas", "-v", cuPath, "-o", cubinPath)
+	// A killed nvcc leaves cicc or ptxas holding its output open; stop
+	// waiting for them soon after ctx is done.
+	cmdCubin.WaitDelay = time.Second
 	var cubinOut bytes.Buffer
 	cmdCubin.Stdout = &cubinOut
 	cmdCubin.Stderr = &cubinOut
@@ -214,6 +217,7 @@ func runLocalNVCCPipeline(ctx context.Context, cudaSrc, arch string, cfg LiveNVC
 
 	// 2. nvcc --ptx -lineinfo -arch=<arch>
 	cmdPTX := exec.CommandContext(ctx, nvcc, "--ptx", "-lineinfo", "-arch="+arch, cuPath, "-o", ptxPath)
+	cmdPTX.WaitDelay = time.Second
 	var ptxErr bytes.Buffer
 	cmdPTX.Stderr = &ptxErr
 	if err := cmdPTX.Run(); err == nil {
