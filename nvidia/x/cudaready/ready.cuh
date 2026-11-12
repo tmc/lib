@@ -42,6 +42,11 @@ __device__ __forceinline__ unsigned long long load_relaxed(const unsigned long l
   return v;
 }
 
+// fence.acquire.gpu suffices by the PTX memory model (the relaxed load
+// sees the producer's __threadfence + atomic through the atomicAdd chain;
+// the release half orders nothing here), but in the GB10 litmus (sm_121a,
+// 24 block pairs, 2000 epochs x 21 launches, 3 ABBA reps) it ran 3184-3368
+// ns/epoch against 3075 for acq_rel, 0 stale words in either.
 __device__ __forceinline__ void fence_acquire() {
   asm volatile("fence.acq_rel.gpu;" ::: "memory");
 }
