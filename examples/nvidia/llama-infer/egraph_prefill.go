@@ -165,16 +165,9 @@ func (eg *egraphDecoder) bindPrefill(dev *cuda.Device, cfg *ModelConfig, gpuW *G
 				eg.pages.Ptr(), pf.q.Ptr(), eg.kc[i].Ptr(), eg.vc[i].Ptr()},
 		})
 		// q, k_cache, v_cache, page_table, seqlens, draft_mask, out
-		for _, a := range []struct {
-			k  cudalower.MTPPagedAttention
-			ls *[]egraphLaunch
-		}{{pl.attn, &pf.attn}, {pl.narrowAttn, &pf.narrowAttn}} {
-			_, block := a.k.Grid(1)
-			*a.ls = append(*a.ls, egraphLaunch{
-				fn: eg.fns[a.k.Name], block: [3]uint32{uint32(block[0]), uint32(block[1]), uint32(block[2])}, epoch: -1,
-				args: []any{pf.q.Ptr(), eg.kc[i].Ptr(), eg.vc[i].Ptr(), pf.pages.Ptr(), pf.seqLens.Ptr(), driver.DevicePtr(0), pf.attnOut.Ptr()},
-			})
-		}
+		args := []any{pf.q.Ptr(), eg.kc[i].Ptr(), eg.vc[i].Ptr(), pf.pages.Ptr(), pf.seqLens.Ptr(), driver.DevicePtr(0), pf.attnOut.Ptr()}
+		pf.attn = append(pf.attn, mtpLaunch(eg.fns[pl.attn.Name], pl.attn, args))
+		pf.narrowAttn = append(pf.narrowAttn, mtpLaunch(eg.fns[pl.narrowAttn.Name], pl.narrowAttn, args))
 		if pl.flash != nil {
 			// q, k_cache, v_cache, page_table, start, n, out
 			_, block := pl.flash.Grid(1)
@@ -185,15 +178,25 @@ func (eg *egraphDecoder) bindPrefill(dev *cuda.Device, cfg *ModelConfig, gpuW *G
 		}
 	}
 	// Tile gemms use more dynamic shared memory than a launch gets by
-	// default.
-	for _, ls := range [][]egraphLaunch{pf.attnIn[0], pf.post[0], pf.narrowIn[0], pf.narrowPost[0]} {
+	// default; the attention kernels may.
+	for _, ls := range [][]egraphLaunch{pf.attnIn[0], pf.post[0], pf.narrowIn[0], pf.narrowPost[0], pf.attn[:1], pf.narrowAttn[:1]} {
 		for _, l := range ls {
 			if err := cudalaunch.Kernel(l.fn).SharedMem(l.smem).PrepareSharedMem(dev); err != nil {
-				return fmt.Errorf("prefill gemm shared memory: %w", err)
+				return fmt.Errorf("prefill shared memory: %w", err)
 			}
 		}
 	}
 	return nil
+}
+
+// mtpLaunch returns the launch of fn, the kernel of a, with args and a's
+// block and dynamic shared memory; prefill sets the grid per chunk.
+func mtpLaunch(fn driver.Function, a cudalower.MTPPagedAttention, args []any) egraphLaunch {
+	_, block := a.Grid(1)
+	return egraphLaunch{
+		fn: fn, block: [3]uint32{uint32(block[0]), uint32(block[1]), uint32(block[2])}, smem: uint32(a.SharedBytes()), epoch: -1,
+		args: args,
+	}
 }
 
 // chunkQTok returns the query rows per attention group of a chunk of n

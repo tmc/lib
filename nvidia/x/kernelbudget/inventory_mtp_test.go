@@ -30,10 +30,9 @@ const llamaEgraphProgram = "llama_egraph.cu"
 // CompileExtendedLayer, which emits Source and discards it, has no
 // non-test caller.
 //
-// bindPrefill launches both with no dynamic shared memory, where the
-// kernel declares SharedBytes: since f43c54a80 the warp kernel keeps sq,
-// sk and sv in dynamic shared memory, and llama-infer still sizes them as
-// static (prefillQTokens). That is a finding, not fixed here.
+// Since f43c54a80 the warp kernel keeps sq, sk and sv in dynamic shared
+// memory; bindPrefill launches both through mtpLaunch, with the kernel's
+// SharedBytes.
 func mtpUnits() []unit {
 	u := unit{
 		name:  "cudalower/llama1b-prefill-mtp-attn",
@@ -52,15 +51,16 @@ func mtpUnits() []unit {
 	if err != nil {
 		return fail(err)
 	}
-	smem, err := egraphLaunchSmem(llamaInferPackage, "egraph_prefill.go", "egraphDecoder.bindPrefill", "eg.fns[a.k.Name]")
+	smem, err := egraphLaunchSmem(llamaInferPackage, "egraph_prefill.go", "mtpLaunch", "fn")
 	if err != nil {
 		return fail(err)
 	}
-	const launcher = llamaInfer + "/egraph_prefill.go egraphDecoder.bindPrefill"
+	if smem != "" && smem != "uint32(a.SharedBytes())" {
+		return fail(fmt.Errorf("mtpLaunch launches the MTP attention with smem %s; update the inventory", smem))
+	}
+	const launcher = llamaInfer + "/egraph_prefill.go mtpLaunch"
 	src := cudalower.Prelude
 	u.nvrtc.exprs = []string{wide.Name, narrow.Name}
-	finding := "bindPrefill sets no smem for the MTP attention launch, so the kernel's sq, sk and sv, in dynamic shared memory since f43c54a80, get none; llama-infer's prefillQTokens still sizes them as static shared memory"
-	u.findings = make(map[string]string)
 	for _, a := range []cudalower.MTPPagedAttention{wide, narrow} {
 		cu, err := a.CUDA()
 		if err != nil {
@@ -71,20 +71,18 @@ func mtpUnits() []unit {
 		k := kernel{
 			entry:    mtpEntry(a),
 			block:    b[0] * b[1] * b[2],
-			smem:     smem,
 			declared: a.SharedBytes(),
 			launcher: launcher,
 		}
-		// The finding expects any refusal of the function but a spill,
-		// so a block the kernel does not fit would pass under it; the
-		// block must equal the kernel's launch bounds instead.
+		if smem != "" {
+			k.smem = a.SharedBytes()
+		}
+		// The census refuses only a block above the launch bounds; the
+		// block must equal them.
 		if bounds := launchBounds(cu)[a.Name]; k.block != bounds {
 			return fail(fmt.Errorf("%s: launched with %d threads per block, launch bounds %d", a.Name, k.block, bounds))
 		}
 		u.kernels = append(u.kernels, k)
-		for _, arch := range u.archs {
-			u.findings[arch+" "+k.entry] = finding
-		}
 	}
 	u.source = text(src)
 	return []unit{u}
@@ -164,17 +162,16 @@ func (p *goPackage) intConst(name string) (int, error) {
 	return int(n), nil
 }
 
-// egraphLaunchSmem returns the dynamic shared memory of the egraphLaunch
-// literal in function fn, in file of p, whose fn field is fnExpr: 0 if it
-// sets no smem. One that sets smem is an error, so that the inventory
-// follows a change to the launch.
-func egraphLaunchSmem(p *goPackage, file, fn, fnExpr string) (int, error) {
+// egraphLaunchSmem returns the smem field, as source text, of the
+// egraphLaunch literal in function fn, in file of p, whose fn field is
+// fnExpr: "" if it sets no smem.
+func egraphLaunchSmem(p *goPackage, file, fn, fnExpr string) (string, error) {
 	body, err := p.funcBody(file, fn)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	found := 0
-	var errs []error
+	expr := ""
 	ast.Inspect(body, func(n ast.Node) bool {
 		lit, ok := n.(*ast.CompositeLit)
 		if !ok {
@@ -203,15 +200,12 @@ func egraphLaunchSmem(p *goPackage, file, fn, fnExpr string) (int, error) {
 		}
 		found++
 		if smem != nil {
-			errs = append(errs, fmt.Errorf("%s/%s %s: the launch of %s sets smem to %s; update the inventory", p.dir, file, fn, fnExpr, exprString(smem)))
+			expr = exprString(smem)
 		}
 		return true
 	})
-	switch {
-	case found != 1:
-		return 0, fmt.Errorf("%s/%s %s: %d egraphLaunch literals launch %s, want 1", p.dir, file, fn, found, fnExpr)
-	case errs != nil:
-		return 0, errs[0]
+	if found != 1 {
+		return "", fmt.Errorf("%s/%s %s: %d egraphLaunch literals launch %s, want 1", p.dir, file, fn, found, fnExpr)
 	}
-	return 0, nil
+	return expr, nil
 }

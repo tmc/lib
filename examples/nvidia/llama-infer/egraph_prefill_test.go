@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudadtype"
@@ -238,4 +239,30 @@ func f32le(v []float32) []byte {
 		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
 	}
 	return b
+}
+
+// TestMTPLaunchSharedMem checks that the prefill attention launches of
+// Llama 3.2 1B, whose kernels keep their tiles in dynamic shared memory,
+// request the bytes each kernel declares.
+func TestMTPLaunchSharedMem(t *testing.T) {
+	p, err := buildEgraphPlans(&llama32_1B, false, egraphOptions{Profile: mustProfile(t, "GB10"), Attn: true, PrefillRows: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []cudalower.MTPPagedAttention{p.pf.attn, p.pf.narrowAttn} {
+		cu, err := a.CUDA()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(cu, "EG_DYNAMIC_SMEM") {
+			t.Errorf("%s: source declares no dynamic shared memory", a.Name)
+		}
+		want := a.SharedBytes()
+		if want == 0 {
+			t.Fatalf("%s: SharedBytes is 0", a.Name)
+		}
+		if l := mtpLaunch(0, a, nil); l.smem != uint32(want) {
+			t.Errorf("%s: launch requests %d bytes dynamic shared memory, kernel declares %d", a.Name, l.smem, want)
+		}
+	}
 }
