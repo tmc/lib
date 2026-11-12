@@ -208,6 +208,12 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 		tile.ReadBytes = uint32(env("CUDAMEGA_BG_READ_BYTES", 16384))
 	}
 	nd := openNativeBackground(t, BackgroundTrafficKernelSource(), BackgroundTrafficKernelEntry)
+	// Return any lines another context left persisting in L2 to normal,
+	// so that they neither warm this tile's reads nor shrink the L2 it
+	// reads from.
+	if err := nd.dev.WithContext(driver.CtxResetPersistingL2Cache); err != nil {
+		t.Fatalf("reset persisting L2 lines: %v", err)
+	}
 	tile, err := tile.norm()
 	if err != nil {
 		t.Fatal(err)
