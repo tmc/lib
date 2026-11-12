@@ -1,0 +1,351 @@
+package kernelrank_test
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
+)
+
+// corpusSHA256 pins testdata/l4-planted.jsonl. Every tally in this
+// package was counted on that file.
+const corpusSHA256 = "f02c3b2095e1d6f528eca6ddb17816d29ac3c9135c0619b4970e59916508d7bd"
+
+func TestCorpus(t *testing.T) {
+	ds := readCorpus(t)
+	var candidates, samples, fit, held int
+	experiments := make(map[string]bool)
+	for _, d := range ds {
+		experiments[d.Experiment] = true
+		for _, c := range d.Candidates {
+			candidates++
+			samples += len(c.Samples)
+			if c.Split == kernelrank.Fit {
+				fit++
+			} else {
+				held++
+			}
+		}
+		if d.Floor() <= 0 {
+			t.Errorf("%s: no noise floor: nothing was repeated", d.ID)
+		}
+		if d.Device.Product != l4 {
+			t.Errorf("%s: device %q", d.ID, d.Device.Product)
+		}
+	}
+	got := []int{len(ds), len(experiments), candidates, fit, held, samples}
+	want := []int{12, 11, 62, 36, 26, 186}
+	t.Logf("decisions %d, experiments %d, candidates %d (fit %d, held out %d), samples %d", len(ds), len(experiments), candidates, fit, held, samples)
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("corpus shape %v, want %v", got, want)
+		}
+	}
+	// The corpus must hold both outcomes and some ties, or a ranker that
+	// always says one thing scores well.
+	orders := make(map[kernelrank.Order]int)
+	for _, d := range ds {
+		for i, a := range d.Candidates {
+			for _, b := range d.Candidates[i+1:] {
+				o, _ := d.Truth(a, b)
+				orders[o]++
+			}
+		}
+	}
+	t.Logf("measured pairs: first faster %d, second faster %d, tie %d, unresolved %d",
+		orders[kernelrank.FirstFaster], orders[kernelrank.SecondFaster], orders[kernelrank.Tie], orders[kernelrank.Unresolved])
+	if orders[kernelrank.FirstFaster] == 0 || orders[kernelrank.SecondFaster] == 0 || orders[kernelrank.Tie] == 0 || orders[kernelrank.Unresolved] != 0 {
+		t.Errorf("measured orders %v: want both orders and ties, nothing unresolved", orders)
+	}
+	b, err := os.ReadFile("testdata/l4-planted.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != corpusSHA256 {
+		t.Errorf("corpus digest %s, want %s: regenerate with cmd/kernelrankcorpus and re-pin every tally", got, corpusSHA256)
+	}
+	for _, o := range kernelrank.Owed {
+		if experiments[o.Experiment] {
+			t.Errorf("experiment %s has records and is still listed as owed", o.Experiment)
+		}
+		t.Logf("owed: %s (0 records)", o.Experiment)
+	}
+}
+
+// TestCorpusSource ties every sample to the retained advisecheck corpus in
+// this repository: the capture digest must be the manifest's, and where the
+// committed advise report states a kernel's device time, the sample must
+// equal it.
+func TestCorpusSource(t *testing.T) {
+	dir := filepath.Join("..", "..", "cudaprof", "advise", "advisecheck", "testdata", "g2_l4")
+	var manifest struct {
+		Cases []struct {
+			ID     string `json:"id"`
+			SHA    string `json:"capture_sha256"`
+			Report string `json:"report"`
+		} `json:"cases"`
+	}
+	readJSON(t, filepath.Join(dir, "manifest.json"), &manifest)
+	sha, report := make(map[string]string), make(map[string]string)
+	for _, c := range manifest.Cases {
+		sha[c.ID], report[c.ID] = c.SHA, c.Report
+	}
+	var digests, times int
+	for _, d := range readCorpus(t) {
+		for _, c := range d.Candidates {
+			for _, s := range c.Samples {
+				if sha[s.Capture] == "" || sha[s.Capture] != s.CaptureSHA256 {
+					t.Errorf("%s/%s: capture %s digest %s is not the manifest's %q", d.ID, c.Name, s.Capture, s.CaptureSHA256, sha[s.Capture])
+					continue
+				}
+				digests++
+				if d.Boundary.Kind != kernelrank.KernelSum || len(c.Launches) != 1 {
+					continue
+				}
+				var rep struct {
+					Items []struct {
+						Rule     string `json:"rule"`
+						Location struct {
+							Kernel string `json:"kernel"`
+						} `json:"location"`
+						Ns int64 `json:"device_time_nanos"`
+					} `json:"items"`
+				}
+				readJSON(t, filepath.Join(dir, report[s.Capture]), &rep)
+				for _, it := range rep.Items {
+					if it.Rule != "family-dominance" || it.Location.Kernel != c.Launches[0].Kernel {
+						continue
+					}
+					times++
+					if it.Ns != s.Ns {
+						t.Errorf("%s/%s: capture %s: sample %d ns, committed report says %d", d.ID, c.Name, s.Capture, s.Ns, it.Ns)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d sample digests match the manifest; %d sample times match a committed report", digests, times)
+	if digests != 186 || times < 100 {
+		t.Errorf("checked %d digests and %d times; want 186 and at least 100", digests, times)
+	}
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+}
+
+func TestReadRejects(t *testing.T) {
+	b, err := os.ReadFile("testdata/l4-planted.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	if _, err := kernelrank.Read(strings.NewReader(line)); err != nil {
+		t.Fatalf("unmodified record: %v", err)
+	}
+	edit := func(f func(d map[string]any)) string {
+		var d map[string]any
+		if err := json.Unmarshal([]byte(line), &d); err != nil {
+			t.Fatal(err)
+		}
+		f(d)
+		out, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	cand := func(d map[string]any, i int) map[string]any { return d["candidates"].([]any)[i].(map[string]any) }
+	for _, tt := range []struct {
+		name, in, want string
+	}{
+		{"unknown field", edit(func(d map[string]any) { d["speedup"] = 2 }), "unknown field"},
+		{"unknown nested field", edit(func(d map[string]any) { cand(d, 0)["winner"] = true }), "unknown field"},
+		{"trailing data", line + " {}", "trailing data"},
+		{"duplicate id", line + "\n" + line, "duplicate decision"},
+		{"schema", edit(func(d map[string]any) { d["schema"] = 2 }), "schema"},
+		{"winner only", edit(func(d map[string]any) { d["candidates"] = d["candidates"].([]any)[:1] }), "at least 2"},
+		{"no retained capture", edit(func(d map[string]any) { cand(d, 1)["samples"].([]any)[0].(map[string]any)["capture_sha256"] = "" }), "capture sha256"},
+		{"no sample", edit(func(d map[string]any) { cand(d, 1)["samples"] = []any{} }), "needs a launch and a sample"},
+		{"device by architecture only", edit(func(d map[string]any) { d["device"].(map[string]any)["product"] = "" }), "product name"},
+		{"no toolchain", edit(func(d map[string]any) { d["toolchain"].(map[string]any)["compiler"] = "" }), "compiler"},
+		{"unmeasured boundary", edit(func(d map[string]any) { d["boundary"].(map[string]any)["method"] = "" }), "how it was measured"},
+		{"unknown boundary", edit(func(d map[string]any) { d["boundary"].(map[string]any)["kind"] = "tokens" }), "boundary kind"},
+		{"no split", edit(func(d map[string]any) { cand(d, 0)["split"] = "" }), "split"},
+		{"underived work", edit(func(d map[string]any) { cand(d, 0)["work"].(map[string]any)["derivation"] = "" }), "derivation"},
+		{"fact without basis", edit(func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["l2_bytes"].(map[string]any)["basis"] = "datasheet"
+		}), "basis"},
+		{"no provenance", edit(func(d map[string]any) { d["provenance"].(map[string]any)["contention"] = "" }), "provenance"},
+	} {
+		_, err := kernelrank.Read(strings.NewReader(tt.in))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want one containing %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// TestChecksBeforeRanking shows that legality, memory and missing records
+// are settled before any estimate: none of these pairs gets a ratio.
+func TestChecksBeforeRanking(t *testing.T) {
+	ds := readCorpus(t)
+	m := kernelrank.Calibrate(l4, ds, true)
+	var d kernelrank.Decision
+	for _, x := range ds {
+		if x.ID == "l4-planted/l2-thrash/kernel-sum" {
+			d = x
+		}
+	}
+	a, b := d.Candidates[0], d.Candidates[4]
+	if v := m.Rank(d, a, b); v.Call != kernelrank.PickFirst {
+		t.Fatalf("unmodified pair: %v (%s), want pick first", v.Call, v.Reason)
+	}
+	mutate := func(f func(d *kernelrank.Decision, c *kernelrank.Candidate)) (kernelrank.Decision, kernelrank.Candidate) {
+		dd, c := d, b
+		c.Launches = append([]kernelrank.Launch(nil), b.Launches...)
+		dd.Device.Facts = map[string]kernelrank.Fact{}
+		for k, v := range d.Device.Facts {
+			dd.Device.Facts[k] = v
+		}
+		f(&dd, &c)
+		return dd, c
+	}
+	huge := 1 << 20
+	for _, tt := range []struct {
+		name string
+		f    func(d *kernelrank.Decision, c *kernelrank.Candidate)
+		want kernelrank.Call
+		why  string
+	}{
+		{"block too large", func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].Block = [3]uint32{2048, 1, 1} }, kernelrank.Illegal, "threads per block"},
+		{"shared memory does not fit", func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].StaticShared = &huge }, kernelrank.Illegal, "no block fits"},
+		{"working set exceeds device memory", func(d *kernelrank.Decision, _ *kernelrank.Candidate) {
+			d.Device.Facts[kernelrank.FactMemoryBytes] = kernelrank.Fact{Value: 64 << 20, Basis: kernelrank.Measured, Note: "test"}
+		}, kernelrank.Illegal, "device memory"},
+		{"registers not recorded", func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].Registers = nil }, kernelrank.Unknown, "not recorded"},
+		{"no L2 capacity", func(d *kernelrank.Decision, _ *kernelrank.Candidate) { delete(d.Device.Facts, kernelrank.FactL2Bytes) }, kernelrank.Unknown, "L2 capacity"},
+		{"another device", func(d *kernelrank.Decision, _ *kernelrank.Candidate) { d.Device.Product = "NVIDIA GB10" }, kernelrank.Unknown, "calibrated for"},
+	} {
+		dd, c := mutate(tt.f)
+		v := m.Rank(dd, a, c)
+		if v.Call != tt.want || !strings.Contains(v.Reason, tt.why) || v.Ratio != 0 {
+			t.Errorf("%s: %v ratio %g (%s); want %v with no ratio, reason containing %q", tt.name, v.Call, v.Ratio, v.Reason, tt.want, tt.why)
+		}
+	}
+	// A rate nothing calibrated is unknown, not zero.
+	noL2 := *m
+	noL2.L2 = kernelrank.Rate{}
+	if v := noL2.Rank(d, a, b); v.Call != kernelrank.Unknown || !strings.Contains(v.Reason, "no L2 rate") {
+		t.Errorf("model without an L2 rate: %v (%s), want unknown", v.Call, v.Reason)
+	}
+	dev := kernelrank.LookupDeviceFacts(kernelrank.Device{Product: "NVIDIA RTX 4090", Arch: "sm_89"})
+	if dev.DRAM.Basis != "" || dev.Tensor.Basis != "" {
+		t.Errorf("an sm_89 product with no measured ceiling got rates %+v %+v", dev.DRAM, dev.Tensor)
+	}
+	if _, err := kernelrank.Extract(kernelrank.LookupDeviceFacts(d.Device), a, false); !errors.Is(err, kernelrank.ErrUnknown) {
+		t.Errorf("Extract with probed capacities only on an L4: %v, want ErrUnknown", err)
+	}
+	// Each unverified capacity is refused on its own.
+	facts := kernelrank.LookupDeviceFacts(d.Device)
+	probedLimits, probedSMs := facts, facts
+	probedLimits.LimitsBasis = kernelrank.Probed
+	probedSMs.SMs.Basis = kernelrank.Probed
+	for name, f := range map[string]kernelrank.DeviceFacts{"SM count": probedLimits, "residency limits": probedSMs} {
+		if _, err := kernelrank.Extract(f, a, false); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), name) {
+			t.Errorf("Extract with an unverified %s: %v, want ErrUnknown naming it", name, err)
+		}
+	}
+
+	// A grid that reaches one SM is priced over one SM. No fit pair
+	// differs in both work and coverage, so the pair has no band.
+	base := m.Rank(d, a, b)
+	dd, c := mutate(func(_ *kernelrank.Decision, c *kernelrank.Candidate) { c.Launches[0].Grid = [3]uint32{1, 1, 1} })
+	v := m.Rank(dd, a, c)
+	if want := base.Ratio / facts.SMs.Value; v.Call != kernelrank.Unknown || !strings.HasSuffix(v.Class, "|coverage") || math.Abs(v.Ratio/want-1) > 1e-9 {
+		t.Errorf("one-block grid: %v class %q ratio %g; want unknown, a coverage class and ratio %g", v.Call, v.Class, v.Ratio, want)
+	}
+}
+
+func TestTruth(t *testing.T) {
+	sample := func(ns ...int64) []kernelrank.Sample {
+		var out []kernelrank.Sample
+		for _, n := range ns {
+			out = append(out, kernelrank.Sample{Ns: n})
+		}
+		return out
+	}
+	a := kernelrank.Candidate{Name: "a", Samples: sample(100, 101, 102)}
+	for _, tt := range []struct {
+		name string
+		b    []int64
+		want kernelrank.Order
+	}{
+		{"inside the floor", []int64{102, 103, 103}, kernelrank.Tie},
+		{"slower", []int64{110, 111, 112}, kernelrank.SecondFaster - 1},
+		{"faster", []int64{90, 91, 92}, kernelrank.SecondFaster},
+	} {
+		d := kernelrank.Decision{Candidates: []kernelrank.Candidate{a, {Name: "b", Samples: sample(tt.b...)}}}
+		if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != tt.want {
+			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	d := kernelrank.Decision{Candidates: []kernelrank.Candidate{{Samples: sample(100)}, {Samples: sample(200)}}}
+	if got, _ := d.Truth(d.Candidates[0], d.Candidates[1]); got != kernelrank.Unresolved {
+		t.Errorf("single samples: %v, want unresolved", got)
+	}
+}
+
+// TestScoreHidesSamples checks that a ranker never sees a timing, and that
+// leave-one-out never trains on the experiment it scores.
+func TestScoreHidesSamples(t *testing.T) {
+	ds := readCorpus(t)
+	peek := func(d kernelrank.Decision, a, b kernelrank.Candidate) kernelrank.Verdict {
+		if len(a.Samples)+len(b.Samples)+len(d.Candidates) > 0 || d.Control != nil {
+			t.Fatalf("%s: ranker was handed samples, sibling candidates or the control", d.ID)
+		}
+		return kernelrank.Verdict{}
+	}
+	if tally, _ := kernelrank.Score(ds, peek, nil); tally.Pairs != 130 {
+		t.Errorf("scored %d pairs, want 130", tally.Pairs)
+	}
+	// A ranker that answers by position must do no better than a coin.
+	first := func(kernelrank.Decision, kernelrank.Candidate, kernelrank.Candidate) kernelrank.Verdict {
+		return kernelrank.Verdict{Call: kernelrank.PickFirst}
+	}
+	byPosition, _ := kernelrank.Score(ds, first, nil)
+	t.Logf("always picks first: %v", byPosition)
+	if ordered := byPosition.Correct + byPosition.Backwards; 3*byPosition.Correct > 2*ordered || 3*byPosition.Backwards > 2*ordered {
+		t.Errorf("always picking first is right on %d of %d ordered pairs: position leaks the measured order", byPosition.Correct, ordered)
+	}
+	folds := 0
+	kernelrank.LeaveOneOut(ds, func(train []kernelrank.Decision) kernelrank.Ranker {
+		folds++
+		in := make(map[string]bool)
+		for _, d := range train {
+			in[d.Experiment] = true
+		}
+		return func(d kernelrank.Decision, _, _ kernelrank.Candidate) kernelrank.Verdict {
+			if in[d.Experiment] {
+				t.Fatalf("%s: scored on an experiment in its own training set", d.ID)
+			}
+			return kernelrank.Verdict{}
+		}
+	})
+	if folds != 11 {
+		t.Errorf("%d folds, want 11", folds)
+	}
+}
