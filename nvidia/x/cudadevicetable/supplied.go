@@ -181,19 +181,7 @@ var profileAttrs = []string{
 // so, and is [Unknown] when the target is not listed or its products
 // differ. The values [Profile] holds that no record measures, such as the
 // L2 size, are Unknown.
-//
-// As in [LookupProfile], a [Reported] value of the listed product is
-// returned as Unknown.
 func (f Facts) Profile() (Profile, error) {
-	p, err := f.profile()
-	if err != nil {
-		return Profile{}, err
-	}
-	return withoutReported(p), nil
-}
-
-// profile is [Facts.Profile] with any [Reported] value kept.
-func (f Facts) profile() (Profile, error) {
 	if err := f.Validate(); err != nil {
 		return Profile{}, err
 	}
@@ -318,8 +306,7 @@ func suppliedArchitecture(key string, builtin Architecture, ok bool) (Facts, boo
 // table order, each with its probe and its supplied record applied, then
 // the products only a supplied record describes, by name. refused holds,
 // by product name in lower case, why a supplied record gave no profile.
-// Unless reported is true, each [Reported] value is made [Unknown].
-func profiles(reported bool) (ps []Profile, refused map[string]error, err error) {
+func profiles() (ps []Profile, refused map[string]error, err error) {
 	recs, err := Supplied()
 	ps = make([]Profile, len(datasheet))
 	for i, p := range datasheet {
@@ -327,7 +314,7 @@ func profiles(reported bool) (ps []Profile, refused map[string]error, err error)
 	}
 	var extra []Profile
 	for _, f := range recs {
-		p, perr := f.profile()
+		p, perr := f.Profile()
 		if perr != nil {
 			if refused == nil {
 				refused = map[string]error{}
@@ -346,13 +333,7 @@ func profiles(reported bool) (ps []Profile, refused map[string]error, err error)
 		}
 	}
 	sort.Slice(extra, func(i, j int) bool { return extra[i].Product < extra[j].Product })
-	ps = append(ps, extra...)
-	if !reported {
-		for i := range ps {
-			ps[i] = withoutReported(ps[i])
-		}
-	}
-	return ps, refused, err
+	return append(ps, extra...), refused, err
 }
 
 // A Difference is one value on which a record and the built-in table

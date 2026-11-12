@@ -39,7 +39,8 @@ func archCapability(arch string) (major, minor int, err error) {
 // on bandwidth. The bandwidth and peaks are cudaroofline's entry for the
 // product when it has one and the product is named or is arch's only one;
 // otherwise the bandwidth and NVLink are cudadevicetable's datasheet
-// figures and the peaks are unknown. GB10 has no NVLink, so its NVLinkGBs
+// figures, or reported ones, which Source then cites, and the peaks are
+// unknown. GB10 has no NVLink, so its NVLinkGBs
 // and NVLinkGen are zero; NVLinkGen is also zero where the table does not
 // state the generation.
 func lookupDeviceCeilings(device, arch string) (deviceCeilings, error) {
@@ -91,6 +92,9 @@ func ceilingsFor(device string, p cudadevicetable.Profile, products []cudadevice
 	}
 	d.MemBandwidthGBs = float64(p.MemoryGBps.Value)
 	d.Source = "cudadevicetable " + strings.Join(names, " ")
+	if p.MemoryGBps.Source == cudadevicetable.Reported {
+		d.Source += " (reported: " + p.MemoryGBps.Note + ")"
+	}
 	d.FP8Unknown = fmt.Sprintf("no FP8 peak for %s: cudaroofline has no ceiling for it", strings.Join(names, " or "))
 	return d
 }

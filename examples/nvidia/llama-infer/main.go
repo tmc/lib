@@ -565,7 +565,7 @@ func runGPUInference(
 			splits = 0
 		} else if splits < 0 {
 			splits = llamaegraph.AttnSplits(int(prof.SMs.Value), cfg.NumKeyValueHeads)
-			fmt.Printf("[E-Graph] decode attention: %d SMs / %d KV heads = %d splits per KV head\n", prof.SMs.Value, cfg.NumKeyValueHeads, splits)
+			fmt.Printf("[E-Graph] decode attention: %d SMs (%s) / %d KV heads = %d splits per KV head\n", prof.SMs.Value, prof.SMs.Source, cfg.NumKeyValueHeads, splits)
 		}
 		// Programmatic dependent launch needs sm_90; the generated
 		// kernels' griddepcontrol compiles away below it.

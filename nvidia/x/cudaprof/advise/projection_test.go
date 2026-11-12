@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/pprof/profile"
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 )
 
 // decodeCapture is a GB10 decode step: n kernels of d ns separated by gaps
@@ -41,12 +42,22 @@ func TestProjectTo(t *testing.T) {
 		// Gaps of 10 ns stay negligible anywhere.
 		{"no gaps", decodeCapture(300, 200_000, 10), "B200", "none"},
 	}
-	// sm_103a's GB300 and GB300 Max-Q differ in bandwidth, and the Max-Q's
-	// is only reported, so neither the target nor the Max-Q has one.
-	for _, target := range []string{"sm_103a", "NVIDIA GB300 Max-Q"} {
-		if err := (&Report{}).ProjectTo(decodeCapture(300, 20_000, 4_000), target); err == nil || !strings.Contains(err.Error(), "no memory bandwidth") {
-			t.Errorf("ProjectTo(%s) = %v, want no memory bandwidth", target, err)
-		}
+	// sm_103a's GB300 and GB300 Max-Q differ in bandwidth, so the target
+	// has none.
+	if err := (&Report{}).ProjectTo(decodeCapture(300, 20_000, 4_000), "sm_103a"); err == nil || !strings.Contains(err.Error(), "no memory bandwidth") {
+		t.Errorf("ProjectTo(sm_103a) = %v, want no memory bandwidth", err)
+	}
+	// The GB300 Max-Q's bandwidth is an outside report, and the projection
+	// says so.
+	r := &Report{}
+	if err := r.ProjectTo(decodeCapture(300, 20_000, 4_000), "NVIDIA GB300 Max-Q"); err != nil {
+		t.Fatal(err)
+	}
+	if r.Target.TargetGBps != 7545 || !strings.Contains(r.Target.BandwidthSource, "GB300 Max-Q reported (") || !strings.Contains(r.Target.BandwidthSource, "reported by an outside user") {
+		t.Errorf("GB300 Max-Q projection = %v GB/s from %q, want the reported 7545 cited", r.Target.TargetGBps, r.Target.BandwidthSource)
+	}
+	if c, ok := profileSMCount(mustLookup(t, "NVIDIA GB300 Max-Q")); !ok || c.n != 152 || !c.datasheet || !strings.Contains(c.describe(), "reported count (") {
+		t.Errorf("GB300 Max-Q SM count = %+v, %q; want 152 described as reported", c, c.describe())
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,4 +145,13 @@ func TestProjectToShortKernels(t *testing.T) {
 	if short == nil || short.EvidenceLevel != EvidenceModeled || !strings.Contains(short.ActionableRecommendation, "not its run time") {
 		t.Fatalf("items = %+v, want a modeled short-kernels finding", r.Items)
 	}
+}
+
+func mustLookup(t *testing.T, name string) cudadevicetable.Profile {
+	t.Helper()
+	p, err := cudadevicetable.LookupDeviceName(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

@@ -50,9 +50,12 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	h200.Product = "H200"
-	got, err := estimateTargetLatencyUs(cfg, h200)
+	got, basis, err := estimateTargetLatencyUs(cfg, h200)
 	if want := max(float64(bytes)/(4800*1e3), float64(flops)/(778*1e6)) + 2; err != nil || math.Abs(got-want) > 1e-9*want {
 		t.Errorf("H200 latency = %v, %v; want %v", got, err, want)
+	}
+	if !strings.Contains(basis, "4800 GB/s memory bandwidth (cudadevicetable unverified: [product] H200") {
+		t.Errorf("H200 latency basis = %q, want the datasheet bandwidth and its source", basis)
 	}
 	for i, tt := range tests {
 		u := bundle.Units[i]
@@ -69,6 +72,9 @@ func TestEstimateTargetLatencyUsesProductCeiling(t *testing.T) {
 		want := max(float64(bytes)/(tt.gbps*1e3), float64(flops)/(tt.tflops*1e6)) + 2
 		if u.LatencyUnknown != "" || math.Abs(u.EstimatedLatencyUs-want) > 1e-9*want {
 			t.Errorf("%s: latency %v (%s), want %v", tt.target, u.EstimatedLatencyUs, u.LatencyUnknown, want)
+		}
+		if !strings.Contains(u.LatencyBasis, "cudadevicetable unverified") {
+			t.Errorf("%s: latency basis %q names no bandwidth source", tt.target, u.LatencyBasis)
 		}
 	}
 }

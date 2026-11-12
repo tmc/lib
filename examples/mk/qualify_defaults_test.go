@@ -57,8 +57,7 @@ func TestHardwareRooflineParamsNoFP8Peak(t *testing.T) {
 		{HardwareRooflineParams{Arch: "sm_90a", Device: "NVIDIA H100 SXM"}, "no FP8 peak"},
 		{HardwareRooflineParams{Arch: "sm_103a"}, "differ in bandwidth"},
 		{HardwareRooflineParams{Arch: "sm_103a", Device: "NVIDIA GB300"}, "no FP8 peak"},
-		// The GB300 Max-Q's 7545 GB/s is reported, not listed.
-		{HardwareRooflineParams{Arch: "sm_103a", Device: "NVIDIA GB300 Max-Q", TFLOPS: 100}, "no memory bandwidth"},
+		{HardwareRooflineParams{Arch: "sm_103a", Device: "NVIDIA GB300 Max-Q"}, "no FP8 peak"},
 		{HardwareRooflineParams{Arch: "sm_121a"}, "no FP8 peak"},
 		{HardwareRooflineParams{Arch: "sm_121a", TFLOPS: 100, EPDegree: 2}, "no NVLink"},
 	} {
@@ -106,12 +105,15 @@ func TestSearchAndTraceNeedATarget(t *testing.T) {
 	if err != nil || c.PeakHBMGBs != 8000 {
 		t.Errorf("SearchCostModelConfigFor(GB300) = %+v, %v; want the GB300's 8000 GB/s", c, err)
 	}
-	// sm_103a's GB300 and GB300 Max-Q differ, and the Max-Q's reported
-	// rate is not priced with.
-	for _, device := range []string{"", "NVIDIA GB300 Max-Q"} {
-		if c, err := SearchCostModelConfigFor(device, "sm_103a"); err == nil {
-			t.Errorf("SearchCostModelConfigFor(%q, sm_103a) = %+v, want an error", device, c)
-		}
+	// sm_103a's products differ, so one must be named.
+	if c, err := SearchCostModelConfigFor("", "sm_103a"); err == nil || !strings.Contains(err.Error(), "name one of GB300, B300, GB300 Max-Q") {
+		t.Errorf("SearchCostModelConfigFor(\"\", sm_103a) = %+v, %v; want the products to choose from", c, err)
+	}
+	// The GB300 Max-Q's bandwidth is an outside report, and its ceilings
+	// say so.
+	d, err := lookupDeviceCeilings("NVIDIA GB300 Max-Q", "sm_103a")
+	if err != nil || d.MemBandwidthGBs != 7545 || !strings.Contains(d.Source, "cudadevicetable GB300 Max-Q (reported: ") || !strings.Contains(d.Source, "reported by an outside user") {
+		t.Errorf("lookupDeviceCeilings(GB300 Max-Q) = %v GB/s from %q, %v; want the reported 7545 cited", d.MemBandwidthGBs, d.Source, err)
 	}
 
 	topo, err := PresetTopology("small")

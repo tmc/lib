@@ -38,10 +38,9 @@ const (
 	// Reported means someone outside this repository measured the value,
 	// or read it from a driver, and reported it, and no row of it is held
 	// here: nothing in this module can reproduce it or check how it was
-	// taken. Note must say who reported it and when. [Value.Known] is
-	// false for it, and the profile lookups replace it with an [Unknown]
-	// value, so no planner prices with it by default;
-	// [LookupProfileReported] is the explicit opt-in that returns it.
+	// taken. Note must say who reported it and when. A reported value is
+	// used like any other; a result priced from one should carry its
+	// Source and Note, so a reader can see it rests on an outside report.
 	Reported Source = "reported"
 )
 
@@ -68,11 +67,9 @@ type Value struct {
 	Note string `json:"note,omitempty"`
 }
 
-// Known reports whether v holds a value this package stands behind: one
-// whose source is neither [Unknown] nor [Reported]. A reported value holds
-// a number, but one nothing here can reproduce; a caller that will act on
-// it must ask for it with [LookupProfileReported] and check Source itself.
-func (v Value) Known() bool { return v.Source != Unknown && v.Source != Reported }
+// Known reports whether v holds a value, that is, whether its source is
+// anything but [Unknown]. A [Reported] value is known.
+func (v Value) Known() bool { return v.Source != Unknown }
 
 // Probe identifies the device a record was read from. Without it a probed
 // value is unreproducible, which makes it indistinguishable from a datasheet

@@ -30,7 +30,6 @@ func TestGB300MaxQIsItsOwnProduct(t *testing.T) {
 		lookup func(string) (Profile, error)
 	}{
 		{"LookupProfile", LookupProfile},
-		{"LookupProfileReported", LookupProfileReported},
 		{"LookupDeviceName", LookupDeviceName},
 		{"LookupDevice", func(name string) (Profile, error) { return LookupDevice(name, 10, 3) }},
 		{"Facts.Profile", func(name string) (Profile, error) { return unlistedFacts(t, name, "10.3").Profile() }},
@@ -58,18 +57,18 @@ func TestGB300MaxQIsItsOwnProduct(t *testing.T) {
 			if tt.want == "GB300" && p.SMs.Value != 160 && l.name != "Facts.Profile" {
 				t.Errorf("%s(%q) SMs = %+v, want the GB300's 160", l.name, tt.name, p.SMs)
 			}
-			if tt.want != "GB300" && p.SMs.Value == 160 {
-				t.Errorf("%s(%q) SMs = %+v, the GB300's", l.name, tt.name, p.SMs)
+			if tt.want != "GB300" && l.name != "Facts.Profile" && p.SMs.Value != 152 {
+				t.Errorf("%s(%q) SMs = %+v, want the GB300 Max-Q's 152", l.name, tt.name, p.SMs)
 			}
 		}
 	}
 }
 
-// TestReportedIsRefusedByDefault checks that the lookups give each reported
-// value of the GB300 Max-Q as unknown, and that LookupProfileReported, the
-// opt-in, gives it as reported and still not known.
-func TestReportedIsRefusedByDefault(t *testing.T) {
-	refused := map[string]func() (Profile, error){
+// TestReportedIsUsedByDefault checks that every lookup returns each
+// reported value of the GB300 Max-Q as it is, labelled reported, known,
+// and citing the report.
+func TestReportedIsUsedByDefault(t *testing.T) {
+	lookups := map[string]func() (Profile, error){
 		"LookupProfile":    func() (Profile, error) { return LookupProfile("GB300 Max-Q") },
 		"LookupDevice":     func() (Profile, error) { return LookupDevice("NVIDIA GB300 Max-Q", 10, 3) },
 		"LookupDeviceName": func() (Profile, error) { return LookupDeviceName("NVIDIA GB300 Max-Q") },
@@ -82,83 +81,83 @@ func TestReportedIsRefusedByDefault(t *testing.T) {
 			return Profile{}, ErrUnknownDevice
 		},
 	}
-	for lookup, fn := range refused {
+	gb300, err := LookupProfile("GB300")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for lookup, fn := range lookups {
 		p, err := fn()
 		if err != nil {
 			t.Fatalf("%s: %v", lookup, err)
 		}
 		vs := p.values()
-		for name := range maxQReported {
+		for name, want := range maxQReported {
 			v := *vs[name]
-			if v.Source != Unknown || v.Value != 0 || v.Known() || !strings.Contains(v.Note, "LookupProfileReported") {
-				t.Errorf("%s: %s = %+v, want unknown, naming the opt-in", lookup, name, v)
+			if v.Source != Reported || v.Value != want || !v.Known() || !strings.HasSuffix(v.Note, gb300MaxQ) {
+				t.Errorf("%s: %s = %+v, want reported %d citing the report", lookup, name, v, want)
 			}
 		}
 		if err := p.Validate(); err != nil {
 			t.Errorf("%s: %v", lookup, err)
 		}
-	}
-
-	p, err := LookupProfileReported("NVIDIA GB300 Max-Q")
-	if err != nil {
-		t.Fatal(err)
-	}
-	vs := p.values()
-	for name, want := range maxQReported {
-		v := *vs[name]
-		if v.Source != Reported || v.Value != want || v.Known() || !strings.HasSuffix(v.Note, gb300MaxQ) {
-			t.Errorf("reported %s = %+v, want reported %d citing the report", name, v, want)
+		// The per-SM limits are compute capability 10.3's, as for the GB300.
+		if p.SharedPerBlockOptin != gb300.SharedPerBlockOptin || p.TMEMPerSM != gb300.TMEMPerSM || p.ClusterSizeOptin != gb300.ClusterSizeOptin {
+			t.Errorf("%s: per-SM limits differ from the GB300's: %+v", lookup, p)
+		}
+		if p.NVLinkGBps.Source != Unknown {
+			t.Errorf("%s: NVLink = %+v, want unknown", lookup, p.NVLinkGBps)
 		}
 	}
-	if err := p.Validate(); err != nil {
-		t.Error(err)
-	}
-	// The per-SM limits are compute capability 10.3's, as for the GB300.
-	gb300, _ := LookupProfile("GB300")
-	if p.SharedPerBlockOptin != gb300.SharedPerBlockOptin || p.TMEMPerSM != gb300.TMEMPerSM || p.ClusterSizeOptin != gb300.ClusterSizeOptin {
-		t.Errorf("per-SM limits differ from the GB300's: %+v", p)
-	}
-	if p.NVLinkGBps.Source != Unknown {
-		t.Errorf("NVLink = %+v, want unknown", p.NVLinkGBps)
-	}
 
-	// A record of the device replaces what it measured and leaves the
-	// reported values out, as the lookups do.
-	f := unlistedFacts(t, "NVIDIA GB300 Max-Q", "10.3")
-	fp, err := f.Profile()
+	// A record of the device replaces what it measured and keeps the
+	// reported values it did not.
+	fp, err := unlistedFacts(t, "NVIDIA GB300 Max-Q", "10.3").Profile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fp.SMs.Value != 40 || fp.SMs.Source != Probed || fp.ColdCodeL2Ns.Known() || fp.ColdCodeL2Ns.Value != 0 || fp.PeerGBps.Value != 0 {
+	if fp.SMs.Value != 40 || fp.SMs.Source != Probed || fp.ColdCodeL2Ns.Value != 580 || fp.ColdCodeL2Ns.Source != Reported || fp.PeerGBps.Value != 779 {
 		t.Errorf("record's profile = %+v", fp)
 	}
 }
 
-// TestReportedTarget checks what sm_103a's products agree on now that the
-// GB300 Max-Q is one: not the SM count or the bandwidths, and an unnamed
-// 10.3 device is no longer answered as a GB300.
-func TestReportedTarget(t *testing.T) {
-	for _, lookup := range []func(string) (Profile, error){LookupProfile, LookupProfileReported} {
-		p, err := lookup("sm_103a")
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name, v := range map[string]Value{"SMs": p.SMs, "MemoryGBps": p.MemoryGBps, "NVLinkGBps": p.NVLinkGBps, "MemoryBytes": p.MemoryBytes} {
-			if v.Source != Unknown {
-				t.Errorf("sm_103a %s = %+v, want unknown", name, v)
-			}
-		}
-		if p.SharedPerBlockOptin.Value != 227<<10 || p.TMEMPerSM.Value != 256<<10 {
-			t.Errorf("sm_103a per-SM limits = %+v", p)
+// TestUnnamedSM103a checks that a 10.3 device with no name is asked to
+// name one of the target's products, and that a device reporting its own
+// name never is.
+func TestUnnamedSM103a(t *testing.T) {
+	_, err := LookupDevice("", 10, 3)
+	if err == nil || !strings.Contains(err.Error(), "name one of GB300, B300, GB300 Max-Q") {
+		t.Errorf(`LookupDevice("", 10, 3) error = %v, want the products to choose from`, err)
+	}
+	for name, want := range map[string]string{
+		"NVIDIA GB300 Max-Q": "GB300 Max-Q",
+		"NVIDIA GB300":       "GB300",
+		"NVIDIA B300":        "B300",
+	} {
+		if p, err := LookupDevice(name, 10, 3); err != nil || p.Product != want {
+			t.Errorf("LookupDevice(%q, 10, 3) = %s, %v; want %s", name, p.Product, err, want)
 		}
 	}
-	if p, err := LookupDevice("", 10, 3); err == nil {
-		t.Errorf("LookupDevice of an unnamed 10.3 device = %s, want an error", p.Product)
+}
+
+// TestReportedTarget checks what sm_103a's products agree on now that the
+// GB300 Max-Q is one: not the SM count or the bandwidths.
+func TestReportedTarget(t *testing.T) {
+	p, err := LookupProfile("sm_103a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string]Value{"SMs": p.SMs, "MemoryGBps": p.MemoryGBps, "NVLinkGBps": p.NVLinkGBps, "MemoryBytes": p.MemoryBytes} {
+		if v.Source != Unknown {
+			t.Errorf("sm_103a %s = %+v, want unknown", name, v)
+		}
+	}
+	if p.SharedPerBlockOptin.Value != 227<<10 || p.TMEMPerSM.Value != 256<<10 {
+		t.Errorf("sm_103a per-SM limits = %+v", p)
 	}
 	// Whatever product comes first, a reported value it does not share
 	// is not the target's.
-	maxQ, _ := LookupProfileReported("GB300 Max-Q")
-	gb300, _ := LookupProfileReported("GB300")
+	maxQ, _ := LookupProfile("GB300 Max-Q")
+	gb300, _ := LookupProfile("GB300")
 	for _, ps := range [][]Profile{{maxQ, gb300}, {gb300, maxQ}} {
 		if c := commonProfile(ps); c.SMs.Source != Unknown || c.MemoryGBps.Source != Unknown {
 			t.Errorf("common profile of %s, %s: SMs %+v, bandwidth %+v", ps[0].Product, ps[1].Product, c.SMs, c.MemoryGBps)
@@ -175,7 +174,7 @@ func TestKnown(t *testing.T) {
 		{Derived, true},
 		{Unverified, true},
 		{Unknown, false},
-		{Reported, false},
+		{Reported, true},
 	} {
 		if got := (Value{Value: 1, Source: tt.s}).Known(); got != tt.want {
 			t.Errorf("Value{Source: %s}.Known() = %v, want %v", tt.s, got, tt.want)
@@ -222,7 +221,7 @@ func TestReportedValidate(t *testing.T) {
 // TestReportedRoundTrip checks that the GB300 Max-Q's profile, and a table
 // holding a reported value, survive JSON unchanged.
 func TestReportedRoundTrip(t *testing.T) {
-	p, err := LookupProfileReported("GB300 Max-Q")
+	p, err := LookupProfile("GB300 Max-Q")
 	if err != nil {
 		t.Fatal(err)
 	}

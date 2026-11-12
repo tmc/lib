@@ -46,7 +46,7 @@ func ExampleLookupDevice() {
 	// Output:
 	// L4 300
 	// L40S 864
-	// cudadevicetable: device "" is not one sm_89 product: L40S, L4, RTX 4090 differ in bandwidth
+	// cudadevicetable: device "" is not one sm_89 product, and they differ in bandwidth: name one of L40S, L4, RTX 4090
 }
 
 func ExampleLookupDeviceName() {
@@ -62,20 +62,4 @@ func ExampleLookupDeviceName() {
 	// H100 SXM 132
 	// A100 SXM4 40GB 108
 	// cudadevicetable: device "NVIDIA H100" names no listed product: unknown device
-}
-
-func ExampleLookupProfileReported() {
-	p, err := cudadevicetable.LookupProfile("NVIDIA GB300 Max-Q")
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(p.Product, p.SMs.Value, p.SMs.Source)
-	p, err = cudadevicetable.LookupProfileReported("NVIDIA GB300 Max-Q")
-	if err != nil {
-		panic(err)
-	}
-	fmt.Println(p.Product, p.SMs.Value, p.SMs.Source, p.SMs.Known())
-	// Output:
-	// GB300 Max-Q 0 unknown
-	// GB300 Max-Q 152 reported false
 }

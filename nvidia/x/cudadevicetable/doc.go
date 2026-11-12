@@ -75,10 +75,9 @@
 //
 // A value someone outside this repository measured, or read from a driver,
 // and reported is [Reported], with a note citing the report. Nothing here
-// can reproduce it, so it is not [Value.Known], and [LookupProfile],
-// [LookupDevice], [LookupDeviceName] and [TargetProfiles] return it as
-// [Unknown]: a planner that has not asked for it never prices with it.
-// [LookupProfileReported] is the opt-in that returns it. The GB300 Max-Q's
+// can reproduce it, but the lookups return it and planners use it like a
+// datasheet figure; a result priced from it carries its Source and Note,
+// so a reader can see it rests on an outside report. The GB300 Max-Q's
 // SM count, L2 size, memory size, memory read rate, cold-code launch
 // costs and copy rates are reported values.
 //

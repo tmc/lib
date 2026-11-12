@@ -1,6 +1,11 @@
 package model
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudadevicetable"
+)
 
 // TestTargetMemoryGBps pins the bandwidth the multi-arch latency estimate
 // divides by for each target whose products agree.
@@ -56,8 +61,8 @@ func TestTargetMemoryGBpsProduct(t *testing.T) {
 		{9, 0, "", 0},     // H100 and H200 differ
 		{10, 0, "", 8000},
 		{10, 3, "GB300", 8000},
-		{10, 3, "NVIDIA GB300 Max-Q", 0}, // its 7545 GB/s is reported, not listed
-		{10, 3, "", 0},                   // GB300 and GB300 Max-Q differ
+		{10, 3, "NVIDIA GB300 Max-Q", 7545}, // reported; see TestTargetMemoryReported
+		{10, 3, "", 0},                      // GB300 and GB300 Max-Q differ
 		{7, 0, "", 0},
 	}
 	for _, tt := range tests {
@@ -71,6 +76,15 @@ func TestTargetMemoryGBpsProduct(t *testing.T) {
 		if err != nil || got != tt.want {
 			t.Errorf("targetMemoryGBps(%d.%d %q) = %v, %v, want %v", tt.major, tt.minor, tt.product, got, err, tt.want)
 		}
+	}
+}
+
+// TestTargetMemoryReported checks that the GB300 Max-Q's bandwidth keeps
+// its source, an outside report, on the way to a cost.
+func TestTargetMemoryReported(t *testing.T) {
+	v, err := targetMemory(ArchTargetSpec{ComputeMajor: 10, ComputeMinor: 3, Product: "NVIDIA GB300 Max-Q"})
+	if err != nil || v.Value != 7545 || v.Source != cudadevicetable.Reported || !strings.Contains(v.Note, "reported by an outside user") {
+		t.Errorf("targetMemory(GB300 Max-Q) = %+v, %v; want the reported 7545 GB/s with its note", v, err)
 	}
 }
 

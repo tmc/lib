@@ -22,8 +22,9 @@ type smCount struct {
 	// names the profile it was read from, such as "the B200 datasheet".
 	source string
 
-	// datasheet reports that n is not from a device: an [cudadevicetable.Unverified]
-	// figure, which findings built on it state and are weighed as suspected.
+	// datasheet reports that n is not from a device here: an
+	// [cudadevicetable.Unverified] or [cudadevicetable.Reported] figure,
+	// which findings built on it state and are weighed as suspected.
 	datasheet bool
 }
 
@@ -73,8 +74,11 @@ func profileSMCount(p cudadevicetable.Profile) (smCount, bool) {
 	if p.SMs.Value <= 0 {
 		return smCount{}, false
 	}
-	if p.SMs.Source == cudadevicetable.Probed {
+	switch p.SMs.Source {
+	case cudadevicetable.Probed:
 		return smCount{n: int(p.SMs.Value), source: "the probed " + p.Product}, true
+	case cudadevicetable.Reported:
+		return smCount{n: int(p.SMs.Value), source: "the " + p.Product + "'s reported count (" + p.SMs.Note + ")", datasheet: true}, true
 	}
 	return smCount{n: int(p.SMs.Value), source: "the " + p.Product + " datasheet", datasheet: true}, true
 }

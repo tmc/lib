@@ -6,8 +6,8 @@ package cudadevicetable
 // entry is [Unverified] and cites its source, and [LookupProfile] replaces
 // an entry with the probed value wherever a probe of that product exists.
 // The exception is a value someone outside this repository measured or
-// read from a driver and reported: it is [Reported], its note cites the
-// report, and the lookups leave it out (see [LookupProfileReported]).
+// read from a driver and reported: it is [Reported], and its note cites
+// the report.
 //
 // Sources, abbreviated in the notes:
 //
@@ -167,7 +167,7 @@ var datasheet = []Profile{
 	product("sm_103a", "GB300", hopperBlackwellDC, func(p *Profile) {
 		p.TMEMPerSM = sheet(256<<10, "[ultra] 256 KB of TMEM per SM")
 		p.ClusterSizeOptin = sheet(16, "uncertain: [bw] documents 16 for B200; assumed unchanged at 10.3")
-		p.SMs = sheet(160, "uncertain: [ultra] gives 160 SMs for the full Blackwell Ultra chip, not the count enabled on GB300")
+		p.SMs = sheet(160, "uncertain: NVIDIA's published upper bound; [ultra] gives up to 160 SMs for the Blackwell Ultra GPU, not the count enabled on GB300")
 		p.MemoryGBps = sheet(8000, "[ultra] 8 TB/s HBM3e per GPU")
 		p.NVLinkGBps = sheet(1800, "[ultra] NVLink 5, 1.8 TB/s per GPU (18 links × 100 GB/s)")
 		p.NVLinkGen = sheet(5, "[ultra] NVLink 5")

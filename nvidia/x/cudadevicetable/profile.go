@@ -19,8 +19,9 @@ import (
 // generator that must not act on a datasheet figure can check Source, and
 // one that plans offline for hardware it cannot attach can still plan.
 //
-// A value someone outside this repository reported is [Reported]. The
-// lookups give it as [Unknown]; only [LookupProfileReported] returns it.
+// A value someone outside this repository reported is [Reported], and its
+// Note cites the report. It is used like a datasheet figure; a result
+// priced from it should carry its Source and Note.
 type Profile struct {
 	Target  string // PTX target the generator emits for, such as "sm_103a"
 	Product string // product the per-product values describe, such as "GB300"
@@ -90,11 +91,9 @@ func (p Profile) Validate() error {
 	return nil
 }
 
-// Unknown returns the names of the values of p that are not known (see
-// [Value.Known]), sorted, as devices.json spells them: the [Unknown] ones,
-// and the [Reported] ones of a profile from [LookupProfileReported]. A
-// caller about to act on one of these values must check, since an unknown
-// value reads as zero.
+// Unknown returns the names of the values of p that are [Unknown], sorted,
+// as devices.json spells them. A caller about to act on one of these
+// values must check, since an unknown value reads as zero.
 func (p Profile) Unknown() []string {
 	var names []string
 	for name, v := range p.values() {
@@ -140,17 +139,6 @@ func (p *Profile) unrecord(note string) {
 	}
 }
 
-// withoutReported returns p with each [Reported] value replaced by an
-// [Unknown] one whose note keeps the report.
-func withoutReported(p Profile) Profile {
-	for name, v := range p.values() {
-		if v.Source == Reported {
-			*v = Value{Source: Unknown, Note: name + " is reported, not measured here, and left out; LookupProfileReported returns it: " + v.Note}
-		}
-	}
-	return p
-}
-
 // LookupProfile returns the profile named by name: a product such as
 // "GB300" or "NVIDIA GB10", in any case, or a PTX target such as
 // "sm_103a". Where the table holds a probe of that product (see [Lookup]),
@@ -167,26 +155,12 @@ func withoutReported(p Profile) Profile {
 // the table nor a record knows is an error wrapping [ErrUnknownDevice].
 //
 // A product name must be the product's whole name: "GB300" is not the
-// GB300 Max-Q, and "GB300 Max-Q" is not the GB300. A [Reported] value is
-// returned as [Unknown]; see [LookupProfileReported].
+// GB300 Max-Q, and "GB300 Max-Q" is not the GB300.
 func LookupProfile(name string) (Profile, error) {
-	return lookupProfile(name, false)
-}
-
-// LookupProfileReported is [LookupProfile] for a caller that accepts
-// [Reported] values: each is returned as reported, where LookupProfile
-// returns it as [Unknown]. A reported value is someone else's measurement
-// that nothing here reproduces, so the caller that prices with it owns
-// that choice; [Value.Known] stays false for it.
-func LookupProfileReported(name string) (Profile, error) {
-	return lookupProfile(name, true)
-}
-
-func lookupProfile(name string, reported bool) (Profile, error) {
 	key := strings.ToLower(strings.TrimSpace(name))
 	key = strings.TrimPrefix(key, "nvidia ")
 	key = strings.TrimPrefix(key, "geforce ")
-	all, refused, err := profiles(reported)
+	all, refused, err := profiles()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -224,7 +198,7 @@ func commonProfile(ps []Profile) Profile {
 	vs := p.values()
 	for _, q := range ps[1:] {
 		for name, v := range q.values() {
-			if vs[name].Source != Unknown && vs[name].Value != v.Value {
+			if vs[name].Known() && vs[name].Value != v.Value {
 				*vs[name] = Value{Source: Unknown, Note: fmt.Sprintf("%s products %s differ; look one up by name", p.Target, strings.Join(products, ", "))}
 			}
 		}
@@ -276,11 +250,9 @@ func TargetName(major, minor int) string {
 // supplied product takes part in the agreement test like a listed one. A
 // compute capability with no profile at all is an error wrapping
 // [ErrUnknownDevice].
-//
-// As in [LookupProfile], a [Reported] value is returned as [Unknown].
 func LookupDevice(name string, major, minor int) (Profile, error) {
 	target := TargetName(major, minor)
-	all, refused, err := profiles(false)
+	all, refused, err := profiles()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -317,7 +289,7 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 			for _, p := range ps {
 				products = append(products, p.Product)
 			}
-			return Profile{}, fmt.Errorf("cudadevicetable: device %q is not one %s product: %s differ in bandwidth", name, target, strings.Join(products, ", "))
+			return Profile{}, fmt.Errorf("cudadevicetable: device %q is not one %s product, and they differ in bandwidth: name one of %s", name, target, strings.Join(products, ", "))
 		}
 	}
 	return ps[0], nil
@@ -333,10 +305,9 @@ func LookupDevice(name string, major, minor int) (Profile, error) {
 // is "NVIDIA H100", which names none of the H100 SXM, PCIe and NVL parts,
 // and so is a PTX target such as "sm_90a", which names an instruction set
 // and not a product. Where the device's compute capability is known, use
-// [LookupDevice]. As in [LookupProfile], a [Reported] value is
-// returned as [Unknown].
+// [LookupDevice].
 func LookupDeviceName(name string) (Profile, error) {
-	ps, refused, err := profiles(false)
+	ps, refused, err := profiles()
 	if err != nil {
 		return Profile{}, err
 	}
@@ -416,7 +387,7 @@ func hasWords(words map[string]bool, product string) bool {
 // sorted, including the products supplied records add.
 func ProfileNames() []string {
 	seen := map[string]bool{}
-	ps, _, _ := profiles(false)
+	ps, _, _ := profiles()
 	for _, p := range ps {
 		seen[p.Target] = true
 		seen[p.Product] = true
@@ -432,11 +403,10 @@ func ProfileNames() []string {
 // TargetProfiles returns the profile of every listed product for target,
 // in table order, then of each product a supplied record adds. The
 // products of one target can differ in SM count and bandwidth but not in
-// instruction set or per-SM limits. As in [LookupProfile], a [Reported]
-// value is returned as [Unknown].
+// instruction set or per-SM limits.
 func TargetProfiles(target string) []Profile {
 	var out []Profile
-	ps, _, _ := profiles(false)
+	ps, _, _ := profiles()
 	for _, p := range ps {
 		if strings.EqualFold(p.Target, target) {
 			out = append(out, p)

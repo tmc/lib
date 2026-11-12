@@ -228,6 +228,11 @@ type MultiArchTargetUnit struct {
 	CUDASource         string
 	EstimatedLatencyUs float64 // zero when LatencyUnknown is set
 	LatencyUnknown     string  // why no latency could be estimated, if none was
+
+	// LatencyBasis names the bandwidth and tensor peak the estimate
+	// divides by and where each came from, such as a datasheet or an
+	// outside report; empty when LatencyUnknown is set.
+	LatencyBasis string
 }
 
 // MultiArchBundle packages per-target specialized CUDA kernel units and a
@@ -271,26 +276,27 @@ func (b *MultiArchBundle) NVCCFlags() [][]string {
 // bytes over the product's memory bandwidth or its FLOPs over the product's
 // BF16 tensor peak, whichever is longer, plus 2 us of launch. It is an error
 // when the product has no listed bandwidth or no BF16 tensor peak; it never
-// borrows another product's.
-func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (float64, error) {
+// borrows another product's. basis names both divisors and their sources.
+func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (latency float64, basis string, err error) {
 	bytes, flops, err := layerTraffic(cfg, 1, 1024)
 	if err != nil {
-		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
+		return 0, "", fmt.Errorf("estimate %s latency: %w", spec.Target, err)
 	}
 	if bytes == 0 {
-		return 0, fmt.Errorf("estimate %s latency: layer moves no bytes", spec.Target)
+		return 0, "", fmt.Errorf("estimate %s latency: layer moves no bytes", spec.Target)
 	}
-	bwGBps, err := targetMemoryGBps(spec)
+	bw, err := targetMemory(spec)
 	if err != nil {
-		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
+		return 0, "", fmt.Errorf("estimate %s latency: %w", spec.Target, err)
 	}
 	tflops, err := targetTensorTFLOPS(spec)
 	if err != nil {
-		return 0, fmt.Errorf("estimate %s latency: %w", spec.Target, err)
+		return 0, "", fmt.Errorf("estimate %s latency: %w", spec.Target, err)
 	}
-	memUs := float64(bytes) / (bwGBps * 1e3)
+	memUs := float64(bytes) / (float64(bw.Value) * 1e3)
 	compUs := float64(flops) / (tflops * 1e6)
-	return max(memUs, compUs) + 2.0, nil
+	basis = fmt.Sprintf("%d GB/s memory bandwidth (cudadevicetable %s: %s); %.2f TFLOPS BF16 tensor peak (cudaroofline)", bw.Value, bw.Source, bw.Note, tflops)
+	return max(memUs, compUs) + 2.0, basis, nil
 }
 
 // targetMemoryGBps returns the device memory bandwidth of spec's product,
@@ -299,14 +305,20 @@ func estimateTargetLatencyUs(cfg ArchConfig, spec ArchTargetSpec) (float64, erro
 // sm_107, or whose products differ with no product named, such as sm_89's
 // L4 and L40S, is an error.
 func targetMemoryGBps(spec ArchTargetSpec) (float64, error) {
+	v, err := targetMemory(spec)
+	return float64(v.Value), err
+}
+
+// targetMemory is [targetMemoryGBps] with the value's provenance.
+func targetMemory(spec ArchTargetSpec) (cudadevicetable.Value, error) {
 	p, err := cudadevicetable.LookupDevice(spec.Product, spec.ComputeMajor, spec.ComputeMinor)
 	if err != nil {
-		return 0, fmt.Errorf("target memory bandwidth: %w", err)
+		return cudadevicetable.Value{}, fmt.Errorf("target memory bandwidth: %w", err)
 	}
 	if !p.MemoryGBps.Known() || p.MemoryGBps.Value <= 0 {
-		return 0, fmt.Errorf("target memory bandwidth: none listed for %s %s: %s", p.Target, p.Product, p.MemoryGBps.Note)
+		return cudadevicetable.Value{}, fmt.Errorf("target memory bandwidth: none listed for %s %s: %s", p.Target, p.Product, p.MemoryGBps.Note)
 	}
-	return float64(p.MemoryGBps.Value), nil
+	return p.MemoryGBps, nil
 }
 
 // targetTensorTFLOPS returns the BF16 tensor peak cudaroofline holds for
@@ -469,10 +481,10 @@ func BuildMultiArchBundle(layerName string, cfg ArchConfig, targets []string) (*
 			EntrySymbol: entry,
 			CUDASource:  cudaSrc,
 		}
-		if latency, err := estimateTargetLatencyUs(cfg, spec); err != nil {
+		if latency, basis, err := estimateTargetLatencyUs(cfg, spec); err != nil {
 			u.LatencyUnknown = err.Error()
 		} else {
-			u.EstimatedLatencyUs = latency
+			u.EstimatedLatencyUs, u.LatencyBasis = latency, basis
 		}
 		units = append(units, u)
 		launcher := fmt.Sprintf("launch_%s_%s", cleanName, spec.Target)
