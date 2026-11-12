@@ -5,9 +5,6 @@ import (
 	"fmt"
 	"sync"
 	"sync/atomic"
-	"time"
-
-	"github.com/tmc/lib/nvidia/x/cuda"
 )
 
 type completionState struct {
@@ -57,59 +54,6 @@ func (s *completionState) Wait(ctx context.Context) error {
 	}
 
 	return s.result
-}
-
-// newEventCompletion creates a Completion backed by a CUDA stream and event.
-func newEventCompletion(dev *cuda.Device, stream *cuda.Stream, event *cuda.Event, releases []func()) (*Completion, error) {
-	s := &completionState{
-		releases: releases,
-		destroy: func() error {
-			if event != nil {
-				return event.Close()
-			}
-			return nil
-		},
-	}
-
-	s.wait = func(ctx context.Context) error {
-		if stream == nil || event == nil {
-			return nil
-		}
-
-		if ctx == nil || ctx.Done() == nil {
-			return event.Synchronize(nil)
-		}
-
-		// Context-aware wait with backoff polling
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-
-		backoff := 50 * time.Microsecond
-		maxBackoff := 5 * time.Millisecond
-
-		for {
-			idle, err := event.Query()
-			if err != nil {
-				return err
-			}
-			if idle {
-				return nil
-			}
-
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-time.After(backoff):
-				backoff *= 2
-				if backoff > maxBackoff {
-					backoff = maxBackoff
-				}
-			}
-		}
-	}
-
-	return &Completion{state: s}, nil
 }
 
 // newHostCompletion creates a completion for an owned drain function.
