@@ -36,15 +36,22 @@
 // over the knee is a candidate to look at, not a refusal. Run the tests
 // with -text-report to log the entry functions over 64 KiB.
 //
-// A unit may also list stages: the parts of a kernel that run on their
-// own block ranges, such as a megakernel's stages, each with the distinct
-// text bytes it executes per step as whoever measured it reports.
-// testdata/icache.json records, for each device whose instruction cache
-// sharing has been measured, the groups of SMs that share one cache, the
-// SM each block lands on, and the knee; the GB10 record is held there
-// until the device's topology probe emits it. On a target such a device
-// runs, the stages whose blocks reach one group may together execute at
-// most the knee's clean figure. Stages are not judged on other targets.
+// testdata/stages.json holds stage rows: the text bytes each part of a
+// kernel executes per step on one target, with the block range it runs
+// on, the variant it belongs to when only one of several bodies runs in a
+// step (the serve megakernel's row count m), and its source. A row is
+// derived, an upper bound from line info that counts untaken branches,
+// or measured; a function with any measured row is judged by those
+// alone. A cooperative unit, whose every block runs every stage, takes
+// rows without block ranges. testdata/icache.json records, for each
+// device whose instruction cache sharing has been measured, the groups
+// of SMs that share one cache, the SM each block of the first wave lands
+// on, and the knee; the GB10 record is held there until the device's
+// topology probe emits it. The test checks the rows against the census
+// and the inventory. -text-report lists the per-step bodies whose text in
+// one SM group is over the knee; that is not yet a gate, since the time
+// it costs these kernels has not been measured.
+//
 // TestKernelSites scans the whole repository and fails by file when a
 // kernel is declared that no unit covers, no reason skips and no gap
 // lists. A skip names its kind: not a kernel, test-only, not built by any

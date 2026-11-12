@@ -89,13 +89,11 @@ type unit struct {
 	// of the unit may have on any target.
 	maxText int
 
-	// stages, if any, are the parts of a kernel that run on disjoint
-	// block ranges, such as a megakernel's stages, with the text bytes
-	// each executes. Where the census's device record for a target maps
-	// blocks to the SM groups that share an instruction cache, the test
-	// refuses a group whose stages execute more distinct text than the
-	// device's knee (see checkStages).
-	stages []stage
+	// cooperative reports that every block of the unit's kernels runs
+	// every stage, as a cooperative megakernel's do, so each SM group
+	// executes the whole per-step body; otherwise stages may own block
+	// ranges. See testdata/stages.json.
+	cooperative bool
 
 	// findings are the functions the test refuses for any other reason,
 	// keyed and checked as exceptions are: a static shared memory limit
@@ -660,14 +658,12 @@ func checkUnit(t testing.TB, h *header, r *record, u unit, arch string) []string
 			t.Errorf("%s: kernel row names no compiled entry function", rows[key].entry)
 		}
 	}
-	if len(u.stages) > 0 {
-		devs, err := readICache(icachePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range checkStages(u.stages, arch, devs) {
-			refuse(p.entry, "%s", p.msg)
-		}
+	stages, err := censusStages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, msg := range checkStageRows(stages[u.name], u, arch, r.Text) {
+		t.Errorf("%s", msg)
 	}
 
 	_, err = cudacompilecheck.Check(tu, res)

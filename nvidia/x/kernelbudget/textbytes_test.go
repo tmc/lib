@@ -7,20 +7,111 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// A stage is a part of a kernel that runs on its own range of blocks,
-// such as one stage of a megakernel, and the text bytes it executes each
-// step. The figures come from whoever measured them (line info against
-// the stage's code span, or PC samples by stage); source says which.
+// A stage is the text bytes one part of a kernel executes per step on
+// one target, as whoever reported it derived or measured them: a stage of
+// a megakernel, the code one switch case instantiates, or the code all
+// cases share. The rows are in testdata/stages.json.
 type stage struct {
-	entry  string // the kernel, as its kernel row names it
-	name   string
-	first  int // first block
-	blocks int // number of blocks
-	text   int // distinct text bytes the stage executes per step
-	source string
+	Unit  string `json:"unit"`
+	Arch  string `json:"arch"`
+	Entry string `json:"entry"` // the function, as the census names it
+
+	// Variant, if not empty, names one of several bodies only one of
+	// which runs in a step, such as "m=4" of a kernel that switches on
+	// its row count. A row with no variant runs in every step.
+	Variant string `json:"variant,omitempty"`
+
+	Stage string `json:"stage"`
+
+	// First and Blocks are the block range the stage runs on. Blocks
+	// zero means every block, the only form a cooperative unit's rows
+	// take.
+	First  int `json:"first,omitempty"`
+	Blocks int `json:"blocks,omitempty"`
+
+	Text int `json:"text"`
+
+	// Measured reports that Text was measured executing (PC samples by
+	// stage); otherwise it is derived (line info), an upper bound. An
+	// entry function with any measured row is judged by those rows
+	// alone.
+	Measured bool   `json:"measured,omitempty"`
+	Source   string `json:"source"`
+}
+
+// stagesPath is the stage rows, for the units that have them.
+const stagesPath = "testdata/stages.json"
+
+// readStages reads the stage rows at path, by unit.
+func readStages(path string) (map[string][]stage, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var rows []stage
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	m := make(map[string][]stage)
+	for _, s := range rows {
+		m[s.Unit] = append(m[s.Unit], s)
+	}
+	return m, nil
+}
+
+// censusStages reads stagesPath once.
+var censusStages = sync.OnceValues(func() (map[string][]stage, error) { return readStages(stagesPath) })
+
+// checkStageRows reports what is wrong with unit u's stage rows on arch,
+// given the census's text bytes for it: a row must name a compiled
+// function, a stage, a source and a block range the unit's kind allows,
+// and one function's rows of one kind may not overlap in blocks within a
+// step or add up to more text than the function has.
+func checkStageRows(rows []stage, u unit, arch string, text map[string]int) []string {
+	var errs []string
+	sum := make(map[string]int) // by entry and kind
+	for _, s := range rows {
+		if s.Arch != arch {
+			continue
+		}
+		where := fmt.Sprintf("stage row %s %s %s", s.Entry, s.Variant, s.Stage)
+		switch {
+		case s.Stage == "" || s.Source == "" || s.Text <= 0:
+			errs = append(errs, fmt.Sprintf("%s: %d text bytes, source %q: want a stage, text and a source", where, s.Text, s.Source))
+		case s.First < 0 || s.Blocks < 0 || s.Blocks == 0 && s.First != 0:
+			errs = append(errs, fmt.Sprintf("%s: first block %d, %d blocks: want a block range, or none for every block", where, s.First, s.Blocks))
+		case u.cooperative && s.Blocks != 0:
+			errs = append(errs, fmt.Sprintf("%s: block range in a cooperative unit, whose every block runs every stage", where))
+		}
+		n, ok := text[s.Entry]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("%s: census records no text bytes for %s", where, s.Entry))
+			continue
+		}
+		key := fmt.Sprint(s.Entry, s.Measured)
+		sum[key] += s.Text
+		if sum[key] > n {
+			errs = append(errs, fmt.Sprintf("%s: rows of %s add up to %d text bytes, more than its %d", where, s.Entry, sum[key], n))
+		}
+	}
+	for j, a := range rows {
+		for _, b := range rows[:j] {
+			if a.Arch != arch || b.Arch != arch || a.Entry != b.Entry || a.Measured != b.Measured || a.Blocks == 0 || b.Blocks == 0 {
+				continue
+			}
+			if a.Variant != b.Variant && a.Variant != "" && b.Variant != "" {
+				continue
+			}
+			if a.First < b.First+b.Blocks && b.First < a.First+a.Blocks {
+				errs = append(errs, fmt.Sprintf("stage rows %s %s and %s overlap in blocks", a.Entry, b.Stage, a.Stage))
+			}
+		}
+	}
+	return errs
 }
 
 // An icacheDevice is what one device's instruction cache shares, as
@@ -100,72 +191,115 @@ func (d *icacheDevice) check() error {
 	return nil
 }
 
-// group returns the group block b runs in.
-func (d *icacheDevice) group(b int) int {
-	sm := d.BlockOrder[b%len(d.BlockOrder)]
-	for i, g := range d.Groups {
-		if slices.Contains(g, sm) {
-			return i
+// groups returns the groups the blocks of s run in: all of them if s
+// runs on every block or on blocks past the first wave, whose placement
+// was not measured.
+func (d *icacheDevice) groups(s stage) []bool {
+	in := make([]bool, len(d.Groups))
+	if s.Blocks == 0 || s.First+s.Blocks > len(d.BlockOrder) {
+		for g := range in {
+			in[g] = true
+		}
+		return in
+	}
+	for b := s.First; b < s.First+s.Blocks; b++ {
+		sm := d.BlockOrder[b]
+		for g, sms := range d.Groups {
+			if slices.Contains(sms, sm) {
+				in[g] = true
+			}
 		}
 	}
-	panic("unreachable: checked partition")
+	return in
 }
 
-// A stageProblem is a refusal of a kernel's stages.
-type stageProblem struct {
-	entry, msg string
+// A body is the text each SM group executes in one step of one function:
+// one variant's rows and the rows every variant shares.
+type body struct {
+	entry, variant string
+	measured       bool
+	text           []int      // by group
+	stages         [][]string // by group
 }
 
-// checkStages judges stages on arch against the device of devs that runs
-// arch, if any: each SM group's stages together may execute at most the
-// group's clean knee of distinct text per step. Each stage's text is
-// counted as distinct from the others'.
-func checkStages(stages []stage, arch string, devs []icacheDevice) []stageProblem {
+// bodies returns the per-step bodies of rows on arch, judged against the
+// device of devs that runs arch, and that device; none if no device does.
+// Each stage's text is counted as distinct from the others'.
+func bodies(rows []stage, arch string, devs []icacheDevice) ([]body, *icacheDevice) {
 	i := slices.IndexFunc(devs, func(d icacheDevice) bool { return slices.Contains(d.Archs, arch) })
 	if i < 0 {
-		return nil
+		return nil, nil
 	}
 	d := &devs[i]
-	var ps []stageProblem
 	byEntry := make(map[string][]stage)
-	for _, s := range stages {
-		if s.first < 0 || s.blocks <= 0 || s.text <= 0 || s.source == "" {
-			ps = append(ps, stageProblem{s.entry, fmt.Sprintf("stage %s: first block %d, %d blocks, %d text bytes, source %q: want a block range, text and a source", s.name, s.first, s.blocks, s.text, s.source)})
-			continue
+	for _, s := range rows {
+		if s.Arch == arch {
+			byEntry[s.Entry] = append(byEntry[s.Entry], s)
 		}
-		byEntry[s.entry] = append(byEntry[s.entry], s)
 	}
+	var out []body
 	for _, entry := range sortedKeys(byEntry) {
 		ss := byEntry[entry]
-		for j, a := range ss {
-			for _, b := range ss[:j] {
-				if a.first < b.first+b.blocks && b.first < a.first+a.blocks {
-					ps = append(ps, stageProblem{entry, fmt.Sprintf("stages %s and %s overlap in blocks", b.name, a.name)})
-				}
-			}
-		}
-		text := make([]int, len(d.Groups))
-		names := make([][]string, len(d.Groups))
+		measured := slices.ContainsFunc(ss, func(s stage) bool { return s.Measured })
+		ss = slices.DeleteFunc(ss, func(s stage) bool { return s.Measured != measured })
+		var variants []string
 		for _, s := range ss {
-			in := make([]bool, len(d.Groups))
-			for b := s.first; b < s.first+s.blocks; b++ {
-				in[d.group(b)] = true
-			}
-			for g := range in {
-				if in[g] {
-					text[g] += s.text
-					names[g] = append(names[g], s.name)
-				}
+			if s.Variant != "" && !slices.Contains(variants, s.Variant) {
+				variants = append(variants, s.Variant)
 			}
 		}
-		for g, n := range text {
-			if n > d.Knee.Clean {
-				ps = append(ps, stageProblem{entry, fmt.Sprintf("SM group %d of %s (SMs %v) executes %d distinct text bytes per step in stages %s, above %d, the most measured clean (%d paid the penalty)",
-					g, d.Device, d.Groups[g], n, strings.Join(names[g], ", "), d.Knee.Clean, d.Knee.Penalized)})
+		if variants == nil {
+			variants = []string{""}
+		}
+		for _, v := range variants {
+			b := body{entry: entry, variant: v, measured: measured, text: make([]int, len(d.Groups)), stages: make([][]string, len(d.Groups))}
+			for _, s := range ss {
+				if s.Variant != "" && s.Variant != v {
+					continue
+				}
+				for g, in := range d.groups(s) {
+					if in {
+						b.text[g] += s.Text
+						b.stages[g] = append(b.stages[g], s.Stage)
+					}
+				}
 			}
+			out = append(out, b)
 		}
 	}
-	return ps
+	return out, d
+}
+
+// overKnee returns a line for each body whose groups execute more text
+// than the device's clean knee, one per distinct set of stages.
+func overKnee(bs []body, d *icacheDevice) []string {
+	var lines []string
+	for _, b := range bs {
+		kind := "derived upper bound"
+		if b.measured {
+			kind = "measured"
+		}
+		name := b.entry
+		if b.variant != "" {
+			name += " " + b.variant
+		}
+		var done []int
+		for g, n := range b.text {
+			if n <= d.Knee.Clean || slices.Contains(done, g) {
+				continue
+			}
+			same := []string{fmt.Sprint(g)}
+			for h := g + 1; h < len(b.text); h++ {
+				if b.text[h] == n && slices.Equal(b.stages[h], b.stages[g]) {
+					same = append(same, fmt.Sprint(h))
+					done = append(done, h)
+				}
+			}
+			lines = append(lines, fmt.Sprintf("%s: SM groups %s of %s each execute %d text bytes per step (%s; %.2fx the %d measured clean) in %s",
+				name, strings.Join(same, ","), d.Device, n, kind, float64(n)/float64(d.Knee.Clean), d.Knee.Clean, strings.Join(b.stages[g], ", ")))
+		}
+	}
+	return lines
 }
 
 var textReport = flag.Bool("text-report", false, "log the entry functions of the census with more than 64 KiB of text, by target")
@@ -215,7 +349,44 @@ func TestTextBytesReport(t *testing.T) {
 		}
 		fmt.Fprintf(&b, "%-8s %9.1f %5s  %s  %s\n", r.arch, float64(r.bytes)/1024, over, r.unit, r.fn)
 	}
+	devs, err := readICache(icachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages, err := censusStages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Fprintf(&b, "\nper-step text by SM group, from %s, against %s; a report, not a gate: the time cost of crossing the knee in these kernels has not been measured\n", stagesPath, icachePath)
+	for _, name := range sortedKeys(stages) {
+		archs := make(map[string]bool)
+		for _, s := range stages[name] {
+			archs[s.Arch] = true
+		}
+		for _, arch := range sortedKeys(archs) {
+			bs, d := bodies(stages[name], arch, devs)
+			if d == nil {
+				fmt.Fprintf(&b, "%s %s: no device record; not judged\n", name, arch)
+				continue
+			}
+			over := overKnee(bs, d)
+			fmt.Fprintf(&b, "%s %s: %d of %d per-step bodies over the knee\n", name, arch, countBodies(over), len(bs))
+			for _, l := range over {
+				fmt.Fprintf(&b, "\t%s\n", l)
+			}
+		}
+	}
 	t.Log("\n" + b.String())
+}
+
+// countBodies returns the number of distinct bodies in overKnee's lines.
+func countBodies(lines []string) int {
+	seen := make(map[string]bool)
+	for _, l := range lines {
+		name, _, _ := strings.Cut(l, ": SM groups")
+		seen[name] = true
+	}
+	return len(seen)
 }
 
 // entryNames returns the entry functions ptxas reports in r.
@@ -232,9 +403,10 @@ func entryNames(r *record) []string {
 }
 
 // TestCheckStages checks the per-group judgment against the GB10 record:
-// blocks 12k..12k+11 run in one group, so stages on whole runs of 12 are
-// judged apart and a stage on a range that crosses runs adds its text to
-// each group it reaches.
+// blocks 12k..12k+11 of the first wave run in one group, so stages on
+// whole runs of 12 are judged apart, a stage that crosses runs adds its
+// text to each group it reaches, and one past the first wave or on every
+// block adds it to all of them.
 func TestCheckStages(t *testing.T) {
 	devs, err := readICache(icachePath)
 	if err != nil {
@@ -242,37 +414,122 @@ func TestCheckStages(t *testing.T) {
 	}
 	const kb = 1024
 	st := func(name string, first, blocks, text int) stage {
-		return stage{entry: "mega", name: name, first: first, blocks: blocks, text: text, source: "test"}
+		return stage{Arch: sm121a, Entry: "mega", Stage: name, First: first, Blocks: blocks, Text: text, Source: "test"}
+	}
+	m := func(v string, text int) stage {
+		s := st("case "+v, 0, 0, text)
+		s.Variant = v
+		return s
+	}
+	measured := func(s stage) stage { s.Measured = true; return s }
+	arch := func(a string, ss ...stage) []stage {
+		for i := range ss {
+			ss[i].Arch = a
+		}
+		return ss
 	}
 	tests := []struct {
 		name   string
-		arch   string
 		stages []stage
-		want   []string // substrings, one per problem
+		want   []string // substrings, one per group over the knee
 	}{
-		{"one group each", sm121a, []stage{st("a", 0, 12, 100*kb), st("b", 12, 12, 100*kb), st("c", 24, 12, 100*kb), st("d", 36, 12, 100*kb)}, nil},
-		{"two stages share a group", sm121a, []stage{st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)}, []string{"SM group 0 of NVIDIA GB10"}},
-		{"overlapping ranges", sm121a, []stage{st("a", 0, 12, 100*kb), st("b", 6, 12, 20*kb)}, []string{"overlap"}},
-		{"crossing stage adds to both", sm121a, []stage{st("a", 0, 6, 60*kb), st("b", 18, 6, 60*kb), st("c", 6, 12, 70*kb)}, []string{"SM group 0", "SM group 1"}},
-		{"under the knee", sm121a, []stage{st("a", 0, 6, 63*kb), st("b", 6, 6, 63*kb)}, nil},
-		{"over by the clean knee", sm121a, []stage{st("a", 0, 6, 64*kb), st("b", 6, 6, 129024-64*kb+1)}, []string{"129024"}},
-		{"wraps every 48 blocks", sm121a, []stage{st("a", 0, 12, 100*kb), st("b", 48, 12, 100*kb)}, []string{"SM group 0"}},
-		{"sm_121 is the same device", "sm_121", []stage{st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)}, []string{"SM group 0"}},
-		{"no knee measured", sm90a, []stage{st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)}, nil},
-		{"no source", sm121a, []stage{{entry: "mega", name: "a", blocks: 12, text: kb}}, []string{"want a block range, text and a source"}},
+		{"one group each", []stage{st("a", 0, 12, 100*kb), st("b", 12, 12, 100*kb), st("c", 24, 12, 100*kb), st("d", 36, 12, 100*kb)}, nil},
+		{"two stages share a group", []stage{st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)}, []string{"SM groups 0 of NVIDIA GB10"}},
+		{"crossing stage adds to both", []stage{st("a", 0, 6, 60*kb), st("b", 18, 6, 60*kb), st("c", 6, 12, 70*kb)}, []string{"SM groups 0 ", "SM groups 1 "}},
+		{"under the knee", []stage{st("a", 0, 6, 63*kb), st("b", 6, 6, 63*kb)}, nil},
+		{"over by one byte", []stage{st("a", 0, 6, 64*kb), st("b", 6, 6, 129024-64*kb+1)}, []string{"129024"}},
+		{"past the first wave counts everywhere", []stage{st("a", 0, 12, 100*kb), st("b", 48, 12, 100*kb)}, []string{"SM groups 0 "}},
+		{"every block counts everywhere", []stage{st("a", 0, 0, 70*kb), st("b", 0, 0, 70*kb)}, []string{"SM groups 0,1,2,3 "}},
+		{"variants are judged apart", []stage{st("shared", 0, 0, 13*kb), m("m=1", 100*kb), m("m=4", 120*kb)}, []string{"mega m=4: SM groups 0,1,2,3 "}},
+		{"measured rows win", []stage{st("a", 0, 0, 200*kb), measured(st("a", 0, 0, 100*kb))}, nil},
+		{"derived rows when none is measured", []stage{st("a", 0, 0, 200*kb)}, []string{"derived upper bound"}},
+		{"sm_121 is the same device", arch("sm_121", st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)), []string{"SM groups 0 "}},
+		{"no knee measured", arch(sm90a, st("a", 0, 6, 100*kb), st("b", 6, 6, 100*kb)), nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ps := checkStages(tt.stages, tt.arch, devs)
-			if len(ps) != len(tt.want) {
-				t.Fatalf("checkStages = %q, want %d problems containing %q", ps, len(tt.want), tt.want)
+			bs, d := bodies(tt.stages, tt.stages[0].Arch, devs)
+			var got []string
+			if d != nil {
+				got = overKnee(bs, d)
+			}
+			if len(got) != len(tt.want) {
+				t.Fatalf("overKnee = %q, want %d lines containing %q", got, len(tt.want), tt.want)
 			}
 			for i, w := range tt.want {
-				if !strings.Contains(ps[i].msg, w) {
-					t.Errorf("problem %d = %q, want it to contain %q", i, ps[i].msg, w)
+				if !strings.Contains(got[i], w) {
+					t.Errorf("line %d = %q, want it to contain %q", i, got[i], w)
 				}
 			}
 		})
+	}
+}
+
+// TestCheckStageRows checks that malformed stage rows are errors.
+func TestCheckStageRows(t *testing.T) {
+	text := map[string]int{"mega": 1000}
+	ok := stage{Arch: sm121a, Entry: "mega", Stage: "a", Text: 100, Source: "test"}
+	with := func(f func(*stage)) stage { s := ok; f(&s); return s }
+	tests := []struct {
+		name string
+		coop bool
+		rows []stage
+		want []string
+	}{
+		{"good", false, []stage{ok, with(func(s *stage) { s.First, s.Blocks = 0, 12 })}, nil},
+		{"good cooperative", true, []stage{ok}, nil},
+		{"no source", false, []stage{with(func(s *stage) { s.Source = "" })}, []string{"want a stage, text and a source"}},
+		{"no text", false, []stage{with(func(s *stage) { s.Text = 0 })}, []string{"want a stage, text and a source"}},
+		{"first without blocks", false, []stage{with(func(s *stage) { s.First = 4 })}, []string{"want a block range"}},
+		{"range in a cooperative unit", true, []stage{with(func(s *stage) { s.Blocks = 12 })}, []string{"cooperative unit"}},
+		{"unknown function", false, []stage{with(func(s *stage) { s.Entry = "other" })}, []string{"census records no text bytes for other"}},
+		{"more than the function", false, []stage{with(func(s *stage) { s.Text = 600 }), with(func(s *stage) { s.Text = 600 })}, []string{"more than its 1000"}},
+		{"kinds add up apart", false, []stage{with(func(s *stage) { s.Text = 600 }), with(func(s *stage) { s.Text = 600; s.Measured = true })}, nil},
+		{"overlap", false, []stage{with(func(s *stage) { s.Blocks = 12 }), with(func(s *stage) { s.First, s.Blocks = 6, 12 })}, []string{"overlap"}},
+		{"variants may share blocks", false, []stage{with(func(s *stage) { s.Blocks, s.Variant = 12, "m=1" }), with(func(s *stage) { s.Blocks, s.Variant = 12, "m=2" })}, nil},
+		{"other target not checked", false, []stage{with(func(s *stage) { s.Arch, s.Source = sm90a, "" })}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := checkStageRows(tt.rows, unit{cooperative: tt.coop}, sm121a, text)
+			if len(got) != len(tt.want) {
+				t.Fatalf("checkStageRows = %q, want %d errors containing %q", got, len(tt.want), tt.want)
+			}
+			for i, w := range tt.want {
+				if !strings.Contains(got[i], w) {
+					t.Errorf("error %d = %q, want it to contain %q", i, got[i], w)
+				}
+			}
+		})
+	}
+}
+
+// TestStageRowsInventoried checks that every stage row names an
+// inventoried unit and one of its targets, so no row goes unchecked, and
+// that a unit not marked cooperative gives some stage a block range.
+func TestStageRowsInventoried(t *testing.T) {
+	stages, err := censusStages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stages) == 0 {
+		t.Fatalf("%s has no rows", stagesPath)
+	}
+	for _, name := range sortedKeys(stages) {
+		i := slices.IndexFunc(units(), func(u unit) bool { return u.name == name })
+		if i < 0 {
+			t.Errorf("%s: stage rows for a unit not in the inventory", name)
+			continue
+		}
+		u := units()[i]
+		for _, s := range stages[name] {
+			if !slices.Contains(u.archs, s.Arch) {
+				t.Errorf("%s: stage row %s on %s, not one of the unit's targets %q", name, s.Stage, s.Arch, u.archs)
+			}
+		}
+		if !u.cooperative && !slices.ContainsFunc(stages[name], func(s stage) bool { return s.Blocks != 0 }) {
+			t.Errorf("%s: no stage row has a block range; a unit whose every block runs every stage is cooperative", name)
+		}
 	}
 }
 

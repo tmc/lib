@@ -645,8 +645,9 @@ func cudaUnitsC() []unit {
 			// cudaprofile.cuh and iket.cuh next to the source; they are
 			// inlined here. Without CUDAHOSTEMU the device branches compile.
 			// Config and options: llama_test.go:130 with EnableIKET.
-			name:  "cudamega/llama-decode",
-			archs: allArchs,
+			name:        "cudamega/llama-decode",
+			cooperative: true,
+			archs:       allArchs,
 			source: func() (string, error) {
 				src, err := cudamega.LlamaDecodeSource(cudamega.LlamaDecodeConfig{
 					NumLayers: 2, BatchM: 4, HiddenDim: 32, IntermediateDim: 64,
@@ -858,9 +859,10 @@ func cudaUnitsD() []unit {
 		{
 			// launchDecoderLayerWithPayloadExpr prepends the payload define,
 			// then the device-IKET define (iket_decoder.go:546-551).
-			name:  "cudalayer/iket-decoder",
-			archs: allArchs,
-			flags: []string{"-std=c++17"},
+			name:        "cudalayer/iket-decoder",
+			cooperative: true,
+			archs:       allArchs,
+			flags:       []string{"-std=c++17"},
 			source: func() (string, error) {
 				src, _, err := cudalayer.InstrumentDecoderKernelSource(iketCfg)
 				src = "#define CUDALAYER_USE_IKET_DEVICE 1\n" +
@@ -872,20 +874,22 @@ func cudaUnitsD() []unit {
 			},
 		},
 		{
-			name:   "cudalayer/llama1b-bf16",
-			archs:  allArchs,
-			flags:  []string{"-std=c++17"},
-			source: llama(cudalayer.WeightDTypeBF16),
+			name:        "cudalayer/llama1b-bf16",
+			cooperative: true,
+			archs:       allArchs,
+			flags:       []string{"-std=c++17"},
+			source:      llama(cudalayer.WeightDTypeBF16),
 			kernels: []kernel{
 				{entry: "Llama1BDecodeMegakernel", block: llamaThreads, launcher: llamaLauncher},
 				specVerify,
 			},
 		},
 		{
-			name:   "cudalayer/llama1b-fp8",
-			archs:  allArchs,
-			flags:  []string{"-std=c++17"},
-			source: llama(cudalayer.WeightDTypeFP8),
+			name:        "cudalayer/llama1b-fp8",
+			cooperative: true,
+			archs:       allArchs,
+			flags:       []string{"-std=c++17"},
+			source:      llama(cudalayer.WeightDTypeFP8),
 			kernels: []kernel{
 				{entry: "llama1b_decode_megakernel_fp8", block: llamaThreads, launcher: llamaLauncher},
 				specVerify,

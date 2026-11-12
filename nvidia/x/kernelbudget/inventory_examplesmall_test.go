@@ -363,10 +363,11 @@ func exampleSmallUnits() []unit {
 			// (megakernel_decode_cuda.go:109). Its 16 row-count
 			// instantiations need more memory than the census image's
 			// VM has, so it is recorded natively (testdata/native_gen.sh).
-			name:   "ex-llama-infer/serve-megakernel",
-			archs:  allArchs,
-			flags:  std17,
-			source: exMegakernelSource,
+			name:        "ex-llama-infer/serve-megakernel",
+			cooperative: true,
+			archs:       allArchs,
+			flags:       std17,
+			source:      exMegakernelSource,
 			kernels: []kernel{
 				{entry: "ServePersistentDecodeMegakernel", block: exLlamaPackage.int("serveMegaThreads"), launcher: exLlamaLaunch("megakernel_decode_cuda.go", "(*serveMegakernel).ops")},
 			},
