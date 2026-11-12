@@ -205,13 +205,7 @@ int main() {
 // will not exit, not a recovery mechanism. It cannot stop a resident CTA that
 // will not yield; the poll bound compiled into the kernel is what does that.
 func TestNativePersistentReference(t *testing.T) {
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1")
-	}
-	// See cudashared/native_test.go: the lock exports the holder's pid, not "1".
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 requires running under the GPU lock")
-	}
+	cudamega.RequireNative(t)
 	nvcc, _ := cudatest.NVCC(t)
 	target := nativeDeviceTarget(t)
 	dir := t.TempDir()

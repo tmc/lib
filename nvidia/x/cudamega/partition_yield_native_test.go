@@ -39,12 +39,7 @@ import (
 // word" to apply to the role; the test then fails if it finds nothing
 // wrong.
 func TestNativePartitionedYield(t *testing.T) {
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
-	}
+	requireNative(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("load cuda driver: %v", err)
 	}
@@ -224,12 +219,7 @@ func TestNativePartitionedYield(t *testing.T) {
 // with [ErrNotResident], a split whose CTAs the device cannot hold at once:
 // 8 CTAs of 1024 threads on every SM.
 func TestNativePartitionNotResident(t *testing.T) {
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
-	}
+	requireNative(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("load cuda driver: %v", err)
 	}

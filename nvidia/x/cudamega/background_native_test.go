@@ -311,12 +311,15 @@ func TestNativeBackgroundTrafficBlockTime(t *testing.T) {
 
 // requireNative skips t unless the native tests are opted into, and
 // fails it if they are but the GPU lock is not held.
+// requireNative skips t unless CUDAMEGA_NATIVE_TEST=1, the package's one
+// opt-in for tests that need a device, and fails it outside the GPU lock.
 func requireNative(t *testing.T) {
 	t.Helper()
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
+	if os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
+		t.Skip("native qualification opt-in: CUDAMEGA_NATIVE_TEST=1")
 	}
+	// The lock exports the holder's pid, not "1".
 	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
+		t.Fatal("CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
 	}
 }

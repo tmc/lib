@@ -33,12 +33,7 @@ func partitionNativeTarget(t *testing.T, dev *cuda.Device) string {
 
 func requirePartitionNativeGate(t *testing.T) {
 	t.Helper()
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
-	}
+	cudamega.RequireNative(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("load cuda driver: %v", err)
 	}

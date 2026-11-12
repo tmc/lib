@@ -125,12 +125,7 @@ extern "C" __global__ void bg_pause_latency(unsigned int* words, unsigned int* a
 // names one of epochMutants to apply; the test then fails if it finds
 // nothing wrong.
 func TestNativeBackgroundPauseLatency(t *testing.T) {
-	if os.Getenv("CUDA_MEGA_NATIVE") != "1" && os.Getenv("CUDAMEGA_NATIVE_TEST") != "1" {
-		t.Skip("native qualification opt-in: CUDA_MEGA_NATIVE=1 or CUDAMEGA_NATIVE_TEST=1")
-	}
-	if os.Getenv("GPU_LOCK_HELD") == "" {
-		t.Fatal("CUDA_MEGA_NATIVE=1 / CUDAMEGA_NATIVE_TEST=1 requires running under the GPU lock")
-	}
+	requireNative(t)
 	if err := driver.Load(""); err != nil {
 		t.Fatalf("load cuda driver: %v", err)
 	}

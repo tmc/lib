@@ -12,3 +12,6 @@ func CUDASourceBackend(p *Program) Backend { return &cudaSource{p: p} }
 // RequireGIN is the capability check [LaunchPartitionedProgramNCCLGin]
 // applies before compiling or launching anything.
 var RequireGIN = requireGIN
+
+// RequireNative is requireNative, the package's native-test gate.
+var RequireNative = requireNative
