@@ -142,3 +142,76 @@ func TestSessionCloseUnattributedHandoff(t *testing.T) {
 		})
 	}
 }
+
+// TestSessionCloseUnattributedFinalBatch checks that the batch CUPTI leaves
+// in the configured buffer at disable is counted with the rest.
+func TestSessionCloseUnattributedFinalBatch(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		batches      []testBatch
+		finalPC      bool
+		samples      uint64
+		unattributed bool
+	}{
+		{"final batch all non-user", nil, false, 9, true},
+		{"read and final batch all non-user", []testBatch{{total: 4, nonUser: 4}}, false, 13, true},
+		{"PC only in the final batch", []testBatch{{total: 4, nonUser: 4}}, true, 9, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := startSession(5, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, testBatches(tt.batches...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range tt.batches {
+				if _, err := s.Read(); err != nil {
+					t.Fatalf("Read %d: %v", i, err)
+				}
+			}
+			s.core.control.api.disable = func(*cupti.PCSamplingDisableParams) error {
+				out := s.core.control.config.output
+				if tt.finalPC {
+					out.data.TotalNumPcs, out.data.TotalSamples = 1, 5
+					out.pcs[0].FunctionName = 22
+					return nil
+				}
+				out.data.TotalSamples, out.data.NonUsrKernelsTotalSamples = 9, 9
+				return nil
+			}
+			err = s.Close()
+			if errors.Is(err, ErrNoUserPCs) != tt.unattributed || (err != nil) != tt.unattributed {
+				t.Fatalf("Close = %v, want unattributed %v", err, tt.unattributed)
+			}
+			if final, ok := s.Final(); !ok || !final.Valid {
+				t.Fatalf("Final = %+v, %v", final, ok)
+			}
+			if info := s.Info(); info.TotalSamples != tt.samples {
+				t.Errorf("Info.TotalSamples = %d, want %d", info.TotalSamples, tt.samples)
+			}
+		})
+	}
+}
+
+// TestSessionInvalidBatchNotCounted checks that a batch that fails
+// validation adds nothing to the totals: its failure is the error, and its
+// counts are not evidence of what was attributed.
+func TestSessionInvalidBatchNotCounted(t *testing.T) {
+	query := func(p *cupti.PCSamplingGetDataParams) error {
+		d := (*cupti.PCSamplingData)(nativePointer(p.PcSamplingData))
+		d.TotalSamples, d.NonUsrKernelsTotalSamples = 9, 9
+		d.HardwareBufferFull = 2 // not a value CUPTI defines
+		return nil
+	}
+	s, err := startSession(5, testPublicConfig(), testPublicControlAPI(), testPublicInventory, testPublicNames, query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := s.Read(); err == nil || b.Valid {
+		t.Fatalf("Read = %+v, %v; want an invalid batch", b, err)
+	}
+	if err := s.Close(); err == nil || errors.Is(err, ErrNoUserPCs) {
+		t.Fatalf("Close = %v, want the read failure alone", err)
+	}
+	if info := s.Info(); info.TotalSamples != 0 || info.NonUserSamples != 0 {
+		t.Errorf("Info counts an invalid batch: %d samples, %d non-user", info.TotalSamples, info.NonUserSamples)
+	}
+}
