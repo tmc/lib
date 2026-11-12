@@ -174,7 +174,9 @@ func traceScenario(t *testing.T) []CoordinatorEvent {
 	prompt := append(seqTokens(1000, 512), seqTokens(90000, 64)...)
 	var events []CoordinatorEvent
 	c := &Coordinator{
-		ActiveRanks: []int{0, 1, 2, 3, 4, 5, 6, 7},
+		// The second tray's ranks are out of ascending order in the
+		// ring, so ring order differs from argument and sorted order.
+		ActiveRanks: []int{0, 1, 2, 3, 6, 4, 7, 5},
 		SpareRanks:  []int{70, 9, 71, 72, 73},
 		RadixTrees:  map[int]*RadixPageAllocator{0: nil},
 		Trace:       func(e CoordinatorEvent) { events = append(events, e) },

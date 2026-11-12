@@ -249,7 +249,7 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			active:     []int{0, 1, 2, 3, 4, 5, 6, 7},
 			spares:     []int{68, 69, 70, 71},
 			tray:       tray1,
-			want:       TrayFailover{Active: []int{0, 1, 2, 3, 68, 69, 70, 71}, Replaced: map[int]int{4: 68, 5: 69, 6: 70, 7: 71}},
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 68, 69, 70, 71}, Replaced: []Replacement{{4, 68}, {5, 69}, {6, 70}, {7, 71}}},
 			wantSpares: []int{},
 		},
 		{
@@ -257,14 +257,14 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			active:     []int{0, 1, 2, 3, 4, 5, 6, 7},
 			spares:     []int{70},
 			tray:       tray1,
-			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}, Dropped: []int{5, 6, 7}},
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: []Replacement{{4, 70}}, Dropped: []int{5, 6, 7}},
 			wantSpares: []int{},
 		},
 		{
 			name:       "no spares",
 			active:     []int{0, 4, 1, 5, 2, 6, 3, 7},
 			tray:       tray1,
-			want:       TrayFailover{Active: []int{0, 1, 2, 3}, Replaced: map[int]int{}, Dropped: []int{4, 5, 6, 7}},
+			want:       TrayFailover{Active: []int{0, 1, 2, 3}, Replaced: []Replacement{}, Dropped: []int{4, 5, 6, 7}},
 			wantSpares: []int{},
 		},
 		{
@@ -272,7 +272,7 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			active:     []int{0, 1, 2, 3, 4, 5},
 			spares:     []int{6, 7, 70},
 			tray:       tray1,
-			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}, Dropped: []int{5}},
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: []Replacement{{4, 70}}, Dropped: []int{5}},
 			wantSpares: []int{},
 		},
 		{
@@ -280,8 +280,17 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 			active:     []int{0, 1, 2, 3, 4},
 			spares:     []int{70, 71},
 			tray:       tray1,
-			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: map[int]int{4: 70}},
+			want:       TrayFailover{Active: []int{0, 1, 2, 3, 70}, Replaced: []Replacement{{4, 70}}},
 			wantSpares: []int{71},
+		},
+		{
+			// Ring order, ascending order and argument order all differ.
+			name:       "ring order",
+			active:     []int{0, 6, 1, 4, 2, 7, 3, 5},
+			spares:     []int{71, 70, 69},
+			tray:       []int{5, 7, 4, 6},
+			want:       TrayFailover{Active: []int{0, 71, 1, 70, 2, 69, 3}, Replaced: []Replacement{{6, 71}, {4, 70}, {7, 69}}, Dropped: []int{5}},
+			wantSpares: []int{},
 		},
 		{
 			name:       "tray not active",
@@ -308,7 +317,7 @@ func TestCoordinatorFailoverTray(t *testing.T) {
 					t.Errorf("failed FailoverTray changed the coordinator: active %v", c.ActiveRanks)
 				}
 			} else {
-				if !slices.Equal(got.Active, tt.want.Active) || !maps.Equal(got.Replaced, tt.want.Replaced) || !slices.Equal(got.Dropped, tt.want.Dropped) {
+				if !slices.Equal(got.Active, tt.want.Active) || !slices.Equal(got.Replaced, tt.want.Replaced) || !slices.Equal(got.Dropped, tt.want.Dropped) {
 					t.Errorf("FailoverTray(%v) = %+v, want %+v", tt.tray, got, tt.want)
 				}
 				if !slices.Equal(c.ActiveRanks, tt.want.Active) {
@@ -345,5 +354,5 @@ func ExampleCoordinator_FailoverTray() {
 		log.Fatal(err)
 	}
 	fmt.Println(f.Active, f.Replaced, f.Dropped)
-	// Output: [0 1 2 3 8] map[4:8] [5 6 7]
+	// Output: [0 1 2 3 8] [{4 8}] [5 6 7]
 }

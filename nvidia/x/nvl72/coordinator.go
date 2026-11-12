@@ -287,11 +287,16 @@ func (c *Coordinator) FailoverRank(faultedRank, xidCode int) (newActiveRanks []i
 type TrayFailover struct {
 	// Active is a copy of the new active ranks.
 	Active []int
-	// Replaced maps each lost rank that a spare replaced to its spare.
-	Replaced map[int]int
+	// Replaced lists, in ring order, each lost rank a spare replaced.
+	Replaced []Replacement
 	// Dropped lists, in ring order, the lost ranks no spare was left for.
 	// They are gone from Active, so the group is that much smaller.
 	Dropped []int
+}
+
+// A Replacement is a lost rank and the spare that took its place.
+type Replacement struct {
+	Rank, Spare int
 }
 
 // FailoverTray takes every rank of a lost tray out of service. Each active
@@ -311,10 +316,8 @@ func (c *Coordinator) FailoverTray(trayRanks []int) (f TrayFailover, err error) 
 		args := append([]int{}, trayRanks...)
 		defer func() {
 			var result []int
-			for _, r := range before.Active {
-				if s, ok := f.Replaced[r]; ok {
-					result = append(result, r, s)
-				}
+			for _, p := range f.Replaced {
+				result = append(result, p.Rank, p.Spare)
 			}
 			c.emit("failover_tray", before, args, result, err)
 		}()
@@ -324,14 +327,14 @@ func (c *Coordinator) FailoverTray(trayRanks []int) (f TrayFailover, err error) 
 		return TrayFailover{}, fmt.Errorf("failover tray %v: %w", trayRanks, ErrRankNotActive)
 	}
 	spares := slices.DeleteFunc(slices.Clone(c.SpareRanks), lost)
-	f = TrayFailover{Replaced: make(map[int]int)}
+	f = TrayFailover{Replaced: []Replacement{}}
 	active := c.ActiveRanks[:0]
 	for _, r := range c.ActiveRanks {
 		switch {
 		case !lost(r):
 			active = append(active, r)
 		case len(spares) > 0:
-			f.Replaced[r] = spares[0]
+			f.Replaced = append(f.Replaced, Replacement{r, spares[0]})
 			active = append(active, spares[0])
 			spares = spares[1:]
 		default:
