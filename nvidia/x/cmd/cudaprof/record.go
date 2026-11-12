@@ -132,7 +132,8 @@ func runRawCommand(kind string, args []string) error {
 		}
 		dir := filepath.Dir(exe)
 		if o.inject = findAgent(dir, os.Getenv); o.inject == "" {
-			return fmt.Errorf("%s: %s", kind, missingAgent(agentCandidates(dir, os.Getenv)))
+			// record and stream have no uninstrumented mode to offer.
+			return fmt.Errorf("%s requires an injection library (specify --inject /path/to/agent.so or CUDAPROF_INJECT)%s", kind, agentSearchNote(agentCandidates(dir, os.Getenv)))
 		}
 	}
 	agent, err := filepath.Abs(o.inject)

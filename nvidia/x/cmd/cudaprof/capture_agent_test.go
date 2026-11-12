@@ -260,7 +260,7 @@ func TestRawCommandReportsSearchedPaths(t *testing.T) {
 			}
 			continue
 		}
-		for _, want := range []string{kind + ": " + noAgent, "\n\tsearched for " + agentName + " in order:", filepath.Join(gobin, agentName), "cudaprof agent -build"} {
+		for _, want := range []string{kind + " requires an injection library (specify --inject /path/to/agent.so or CUDAPROF_INJECT)\n", "\n\tsearched for " + agentName + " in order:", filepath.Join(gobin, agentName), "cudaprof agent -build"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("%s: error %q does not hold %q", kind, err, want)
 			}
