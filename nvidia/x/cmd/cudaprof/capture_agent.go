@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // The agent is C, links against the CUDA toolkit's CUPTI, and is built
@@ -15,12 +16,12 @@ import (
 // internal/cudainject's generate directive builds it.
 const agentName = "cupti_agent.so"
 
-// findAgent looks for the injected agent beside the command and then where
-// go install puts binaries, so an agent built by internal/cudainject and
-// copied next to the rest of a toolchain is found without naming its path.
-// It returns an empty string when no candidate exists, which leaves the
-// capture to report that nothing was injected.
-func findAgent(exeDir string, getenv func(string) string) string {
+// agentCandidates returns the paths searched for the injected agent, in
+// search order: beside the command, then where go install puts binaries,
+// which is $GOBIN, the bin directory of each $GOPATH entry, and, when
+// GOPATH is unset, $HOME/go/bin. A directory that is not known, such as
+// an empty exeDir or an empty GOPATH entry, contributes no path.
+func agentCandidates(exeDir string, getenv func(string) string) []string {
 	dirs := []string{exeDir}
 	if bin := getenv("GOBIN"); bin != "" {
 		dirs = append(dirs, bin)
@@ -38,14 +39,42 @@ func findAgent(exeDir string, getenv func(string) string) string {
 			dirs = append(dirs, filepath.Join(home, "go", "bin"))
 		}
 	}
+	var paths []string
 	for _, dir := range dirs {
-		if dir == "" {
-			continue
+		if dir != "" {
+			paths = append(paths, filepath.Join(dir, agentName))
 		}
-		path := filepath.Join(dir, agentName)
+	}
+	return paths
+}
+
+// findAgent looks for the injected agent beside the command and then where
+// go install puts binaries, so an agent built by internal/cudainject and
+// copied next to the rest of a toolchain is found without naming its path.
+// It returns an empty string when no candidate exists, which leaves the
+// capture to report that nothing was injected.
+func findAgent(exeDir string, getenv func(string) string) string {
+	for _, path := range agentCandidates(exeDir, getenv) {
 		if fi, err := os.Stat(path); err == nil && !fi.IsDir() {
 			return path
 		}
 	}
 	return ""
+}
+
+// agentSearchNote returns the lines a capture appends to its report that
+// nothing was injected: each path a failed search tried, in order, and how
+// to get an agent. It returns an empty string when no search was made,
+// which is when the agent was named or injection was turned off.
+func agentSearchNote(searched []string) string {
+	if len(searched) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\tsearched for " + agentName + " in order:")
+	for _, path := range searched {
+		b.WriteString("\n\t\t" + path)
+	}
+	b.WriteString("\n\tbuild one with: cudaprof agent -build -o NEW_DIR, then pass --inject NEW_DIR/" + agentName + " or copy it beside the cudaprof binary")
+	return b.String()
 }

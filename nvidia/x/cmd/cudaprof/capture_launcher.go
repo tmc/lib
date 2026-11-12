@@ -453,6 +453,10 @@ type captureOptions struct {
 	Timeout, DrainTimeout time.Duration
 	Output                string
 	Inject                string
+	// agentSearched lists the paths the default search for the agent tried
+	// when it found none. It is empty when the agent was named, found, or
+	// not wanted.
+	agentSearched []string
 	// InjectMode is how the agent is loaded: injectModePreload, the
 	// default when empty, or injectModeCUDA.
 	InjectMode     string
@@ -1222,7 +1226,9 @@ func parseCaptureArgs(args []string) (captureOptions, error) {
 			if exe, err := os.Executable(); err == nil {
 				dir = filepath.Dir(exe)
 			}
-			o.Inject = findAgent(dir, os.Getenv)
+			if o.Inject = findAgent(dir, os.Getenv); o.Inject == "" {
+				o.agentSearched = agentCandidates(dir, os.Getenv)
+			}
 		}
 	}
 	if o.Inject != "" {
@@ -1664,7 +1670,7 @@ func runCapture(ctx context.Context, o captureOptions) (captureResult, error) {
 		}
 	}
 	if o.Inject == "" && !o.NoInject {
-		result.CaptureError = "no injection library configured (specify --inject /path/to/agent.so, CUDAPROF_INJECT, or pass --no-inject to run uninstrumented)"
+		result.CaptureError = "no injection library configured (specify --inject /path/to/agent.so, CUDAPROF_INJECT, or pass --no-inject to run uninstrumented)" + agentSearchNote(o.agentSearched)
 		result.RunCompleteness = runUnknown
 		return result, nil
 	}
