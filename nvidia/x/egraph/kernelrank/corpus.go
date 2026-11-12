@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 )
@@ -65,6 +66,14 @@ type Fact struct {
 	Value float64 `json:"value"`
 	Basis Basis   `json:"basis"`
 	Note  string  `json:"note"`
+
+	// Source names what produced the rows a measured fact was computed
+	// from, in terms a reader of the repository can follow: the probe
+	// package, its commit, the arm and the run. SourceSHA256 identifies
+	// the bytes. A fact marked measured without both is rejected, and so
+	// is a Source that is a path on someone's machine.
+	Source       string `json:"source,omitempty"`
+	SourceSHA256 string `json:"source_sha256,omitempty"`
 }
 
 // A Toolchain records what compiled and observed the candidates.
@@ -159,7 +168,27 @@ type Launch struct {
 	// launch, when it was asked.
 	ResidentBlocks *int `json:"resident_blocks_measured,omitempty"`
 	GraphReplay    bool `json:"graph_replay,omitempty"`
+
+	// Follows says how this launch reaches the device after the work
+	// before it: one of [Follows]. Empty means the record does not say.
+	Follows string `json:"follows,omitempty"`
 }
+
+// How a launch follows the work before it. The device idles for a
+// different time at each kind of boundary, so the cost of a launch is
+// keyed by it; see [FactLaunchNs].
+const (
+	StreamQueued      = "stream_queued"      // queued on the stream before the previous kernel ends
+	GraphReplay       = "graph_replay"       // a node of a replayed graph
+	GraphPDL          = "graph_pdl"          // a graph node on a programmatic dependent launch edge, triggered when the previous kernel ends
+	GraphPDLEarly     = "graph_pdl_early"    // the same, triggered at the previous kernel's entry
+	Persistent        = "persistent"         // the next stage of one kernel that never exits
+	PersistentBarrier = "persistent_barrier" // the same, with every block waiting on a flag between stages
+	HostWait          = "host_wait"          // launched after the host waits for the previous kernel
+)
+
+// Follows lists the launch boundary kinds.
+var Follows = []string{StreamQueued, GraphReplay, GraphPDL, GraphPDLEarly, Persistent, PersistentBarrier, HostWait}
 
 // Work is the modelled work of one sample of a candidate, derived from the
 // kernel source and launch parameters. It is arithmetic, not measurement.
@@ -315,6 +344,15 @@ func (d Decision) Validate() error {
 		if !f.Basis.valid() || f.Note == "" {
 			return fail("device fact %q needs a basis and a note", name)
 		}
+		if f.Basis == Measured && (f.Source == "" || len(f.SourceSHA256) != 64) {
+			return fail("measured device fact %q needs its source and the source's sha256", name)
+		}
+		if local(f.Source) {
+			return fail("device fact %q: source %q is a local path or a session name, not a producer", name, f.Source)
+		}
+		if kind, ok := strings.CutPrefix(name, FactLaunchNs); ok && !slices.Contains(Follows, kind) {
+			return fail("device fact %q: unknown launch boundary %q", name, kind)
+		}
 	}
 	switch d.Provenance.Custody {
 	case Local:
@@ -365,6 +403,9 @@ func (d Decision) Validate() error {
 			if l.Kernel == "" || l.Count <= 0 || (l.blocks() == 0) != (l.threads() == 0) {
 				return fail("candidate %q: incomplete launch %+v", c.Name, l)
 			}
+			if l.Follows != "" && !slices.Contains(Follows, l.Follows) {
+				return fail("candidate %q: unknown launch boundary %q", c.Name, l.Follows)
+			}
 		}
 		for _, s := range c.Samples {
 			switch {
@@ -386,6 +427,28 @@ func (d Decision) Validate() error {
 		return fail("record falls short on %v and waives %v; they must match", missing, d.Provenance.Waived)
 	}
 	return nil
+}
+
+// messageDir is the directory name working sessions exchange files
+// under. It is spelled in two parts so that a search of the tree for the
+// name finds only places that use it by mistake.
+const messageDir = "agent" + "-collab"
+
+// local reports whether a source names a place on one machine or one
+// working session rather than something in the repository: a home or
+// absolute path, a message directory, or a bare session identifier.
+func local(source string) bool {
+	if strings.HasPrefix(source, "~") || strings.HasPrefix(source, "/") || strings.Contains(source, messageDir) {
+		return true
+	}
+	for _, tok := range strings.FieldsFunc(source, func(r rune) bool {
+		return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		if len(tok) == 8 && strings.Trim(tok, "0123456789ABCDEF") == "" && strings.Trim(tok, "0123456789") != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (l Launch) blocks() int  { return int(l.Grid[0]) * int(l.Grid[1]) * int(l.Grid[2]) }

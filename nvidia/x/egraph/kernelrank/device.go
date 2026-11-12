@@ -2,6 +2,7 @@ package kernelrank
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
@@ -27,6 +28,11 @@ func (b Basis) valid() bool {
 const (
 	FactL2Bytes     = "l2_bytes"     // L2 cache capacity
 	FactMemoryBytes = "memory_bytes" // device memory capacity
+
+	// FactLaunchNs, followed by one of [Follows], names the device time
+	// that passes at one launch boundary of that kind, in nanoseconds:
+	// from the end of the work before it to the start of the launch.
+	FactLaunchNs = "launch_ns:"
 )
 
 // DeviceFacts are the device numbers a model divides by, each with its
@@ -45,6 +51,11 @@ type DeviceFacts struct {
 	// a record has no entry: one precision's rate is not another's.
 	DRAM   Rate
 	Tensor map[cudaroofline.Precision]Rate
+
+	// LaunchNs holds the device's record of the time one launch boundary
+	// costs, keyed by how the launch follows the work before it. A kind
+	// with no entry is unknown; one kind's cost is not another's.
+	LaunchNs map[string]Fact
 }
 
 // LookupDeviceFacts collects what the tree records about dev. Capacities
@@ -53,6 +64,14 @@ type DeviceFacts struct {
 // product. Nothing is taken from another product or from the architecture.
 func LookupDeviceFacts(dev Device) DeviceFacts {
 	f := DeviceFacts{Product: dev.Product, L2Bytes: dev.Facts[FactL2Bytes], MemoryBytes: dev.Facts[FactMemoryBytes]}
+	for name, fact := range dev.Facts {
+		if kind, ok := strings.CutPrefix(name, FactLaunchNs); ok {
+			if f.LaunchNs == nil {
+				f.LaunchNs = make(map[string]Fact)
+			}
+			f.LaunchNs[kind] = fact
+		}
+	}
 	if p, err := cudadevicetable.LookupProfile(dev.Product); err == nil && p.SMs.Value > 0 {
 		f.SMs = Fact{Value: float64(p.SMs.Value), Basis: Unverified, Note: "cudadevicetable: " + p.SMs.Note}
 		if p.SMs.Source == cudadevicetable.Probed {

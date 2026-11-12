@@ -47,6 +47,15 @@ type Features struct {
 	Precision  cudaroofline.Precision // operand precision of Tensor
 	Scalar     float64                // scalar FLOPs
 
+	// BoundaryN counts the launches whose record says how they follow
+	// the work before them, and BoundaryNs is the device time those
+	// boundaries cost by the device's record. BoundaryMissing names a
+	// kind the device has no usable record for; a model that prices
+	// boundaries declines such a candidate.
+	BoundaryN       int
+	BoundaryNs      float64
+	BoundaryMissing string
+
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
 	// the candidate is ranked unchecked.
@@ -108,6 +117,14 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.Coverage = lf.Coverage
 		f.Launches = append(f.Launches, lf)
 		f.LaunchN += l.Count
+		if l.Follows != "" {
+			f.BoundaryN += l.Count
+			if fact := dev.LaunchNs[l.Follows]; usable(fact.Basis, allowUnverified) {
+				f.BoundaryNs += float64(l.Count) * fact.Value
+			} else if f.BoundaryMissing == "" {
+				f.BoundaryMissing = l.Follows
+			}
+		}
 		f.LocalBytes += float64(*l.FrameBytes) * float64(l.threads()) * float64(l.blocks()) * float64(l.Count)
 	}
 	w := c.Work

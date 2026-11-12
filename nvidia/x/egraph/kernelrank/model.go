@@ -41,7 +41,12 @@ const MinBandPairs = 2
 // where memory is DRAM and L2 bytes at their rates, compute is tensor and
 // scalar FLOPs at theirs, local is frame bytes, and coverage is the share
 // of SMs the grid reaches. Every launch costs the launch floor, and a
-// submission gap as well when the timing boundary includes them.
+// submission gap as well when the timing boundary includes them. A
+// launch whose record says how it follows the work before it (queued on
+// a stream, a graph node, a dependent-launch edge, a stage of a
+// persistent kernel, after a host wait) is charged the device's record
+// for that kind of boundary, [FactLaunchNs], instead of the fitted gap;
+// with no record for the kind the candidate is declined.
 //
 // Occupancy decides legality and is extracted with waves and fill for
 // other models to read, but it is not a factor here: on the L4 corpus a
@@ -154,11 +159,17 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 		}
 	}
 	if b.SubmitGaps {
-		gap, err := need("launch gap", float64(f.LaunchN), m.Launch)
+		// A launch whose record says how it follows the one before is
+		// priced at the device's record for that kind of boundary; the
+		// fitted gap covers only launches that do not say.
+		if f.BoundaryMissing != "" {
+			return estimate{}, fmt.Errorf("%w: no %s%s record for %s", ErrUnknown, FactLaunchNs, f.BoundaryMissing, m.Product)
+		}
+		gap, err := need("launch gap", float64(f.LaunchN-f.BoundaryN), m.Launch)
 		if err != nil {
 			return estimate{}, err
 		}
-		terms[5] += gap
+		terms[5] += gap + f.BoundaryNs
 	}
 	mem, cpu := terms[0]+terms[1], terms[2]+terms[3]
 	if mem+cpu == 0 {
@@ -197,7 +208,7 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if err != nil {
 		return 0, "", fmt.Errorf("%s: %w", b.Name, err)
 	}
-	if sameWork(fa, fb) {
+	if sameWork(d.Boundary, fa, fb) {
 		// Nothing priced differs, so no rate is needed: only the share
 		// of the device each grid reaches can separate them.
 		switch depth := depthRatio(fa, fb); {
@@ -246,7 +257,13 @@ func depthRatio(x, y Features) float64 {
 	return y.Depth / x.Depth
 }
 
-func sameWork(x, y Features) bool {
+// sameWork reports whether nothing the model prices differs between x and
+// y. Launch boundaries count only when the timing boundary includes the
+// time the device idles at them.
+func sameWork(b Boundary, x, y Features) bool {
+	if b.SubmitGaps && (x.BoundaryN != y.BoundaryN || x.BoundaryNs != y.BoundaryNs || x.BoundaryMissing != y.BoundaryMissing) {
+		return false
+	}
 	return x.DRAMBytes == y.DRAMBytes && x.L2Bytes == y.L2Bytes && x.Tensor == y.Tensor && x.Precision == y.Precision &&
 		x.Scalar == y.Scalar && x.LocalBytes == y.LocalBytes && x.LaunchN == y.LaunchN
 }
@@ -394,7 +411,7 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 		func(a arm) bool { return !a.d.Boundary.SubmitGaps && a.feat.LocalBytes > 0 },
 		func(a arm) float64 { return ((a.ns-floor(a.feat))*a.feat.Coverage - body(a.feat)) / a.feat.LocalBytes })
 	residual(&m.Launch, "launch",
-		func(a arm) bool { return a.d.Boundary.SubmitGaps && a.feat.LaunchN > 0 },
+		func(a arm) bool { return a.d.Boundary.SubmitGaps && a.feat.LaunchN > 0 && a.feat.BoundaryN == 0 },
 		func(a arm) float64 {
 			return (a.ns - floor(a.feat) - (body(a.feat)+a.feat.LocalBytes*m.Local.NsPerUnit)/a.feat.Coverage) / float64(a.feat.LaunchN)
 		})

@@ -1,0 +1,15 @@
+{
+  "product": "NVIDIA GB10",
+  "arch": "sm_121",
+  "driver": "580.173.02; cuda driver api 13050",
+  "marking": "retained",
+  "facts": {
+    "launch_ns:stream_queued": {"value": 736, "basis": "measured", "note": "arm gap:stream/all/fill/small/80: median of 20 chains of 16 pieces of 80 us on 48 blocks, device idle; samples 736 to 736 ns on a 32 ns timer", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:graph_replay": {"value": 608, "basis": "measured", "note": "arm gap:graph/all/fill/small/80: median of 20, samples 608 to 768 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:graph_pdl": {"value": 448, "basis": "measured", "note": "arm gap:gpdl-late/all/fill/small/80: median of 20, samples 448 to 800 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:graph_pdl_early": {"value": 336, "basis": "measured", "note": "arm gap:gpdl-early/all/fill/small/80: median of 20, samples 320 to 352 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:persistent": {"value": 64, "basis": "measured", "note": "arm gap:persist-free/all/fill/small/80: median of 20, samples 32 to 96 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:persistent_barrier": {"value": 448, "basis": "measured", "note": "arm gap:persist-barrier/all/fill/small/80: median of 20, samples 416 to 448 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"},
+    "launch_ns:host_wait": {"value": 6768, "basis": "measured", "note": "arm gap:hostsync/all/fill/small/80: median of 20, samples 6208 to 8416 ns; the largest single boundary of a chain reached 303392 ns", "source": "nvidia/x/cudaprobe/launchprobe at 85100abd9, probe N9, run1 rows n9-00 to n9-09 concatenated in name order", "source_sha256": "1bdae1807b35bb05e3f75e68963d1509e3b1603b98178a0033ab7077b9167f5f"}
+  }
+}

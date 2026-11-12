@@ -159,6 +159,12 @@ func TestReadRejects(t *testing.T) {
 	if _, err := kernelrank.Read(strings.NewReader(line)); err != nil {
 		t.Fatalf("unmodified record: %v", err)
 	}
+	source := func(s string) func(d map[string]any) {
+		return func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["launch_ns:graph_pdl"] = map[string]any{
+				"value": 448, "basis": "measured", "note": "x", "source": s, "source_sha256": strings.Repeat("0", 64)}
+		}
+	}
 	control := func(candidate string) func(d map[string]any) {
 		return func(d map[string]any) {
 			d["control"] = map[string]any{"kernel": "k", "candidate": candidate, "ns": []any{100, 101, 102}}
@@ -182,6 +188,12 @@ func TestReadRejects(t *testing.T) {
 	for _, in := range []string{
 		edit(func(d map[string]any) { control(cand(d, 0)["name"].(string))(d) }),
 		edit(func(d map[string]any) { d["boundary"].(map[string]any)["kind"] = kernelrank.KernelSpan }),
+		edit(func(d map[string]any) {
+			// A package path, a 9-digit commit and an 8-digit number
+			// are not a session name.
+			source("nvidia/x/cudaprobe/launchprobe at 85100abd9, run 20261112, arm gap:gpdl-late")(d)
+			cand(d, 0)["launches"].([]any)[0].(map[string]any)["follows"] = kernelrank.GraphPDL
+		}),
 	} {
 		if _, err := kernelrank.Read(strings.NewReader(in)); err != nil {
 			t.Errorf("valid edit rejected: %v", err)
@@ -226,6 +238,19 @@ func TestReadRejects(t *testing.T) {
 		{"fact without basis", edit(func(d map[string]any) {
 			d["device"].(map[string]any)["facts"].(map[string]any)["l2_bytes"].(map[string]any)["basis"] = "datasheet"
 		}), "basis"},
+		{"measured fact without its rows", edit(func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["l2_bytes"].(map[string]any)["basis"] = "measured"
+		}), "needs its source"},
+		{"fact sourced from a home path", edit(source("~/run1/rows.jsonl")), "not a producer"},
+		{"fact sourced from an absolute path", edit(source("/home/someone/run1/rows.jsonl")), "not a producer"},
+		{"fact sourced from a message directory", edit(source("notes/agent" + "-collab/x/rows.jsonl")), "not a producer"},
+		{"fact sourced from a session", edit(source("probe run by 0A1B2C3D")), "not a producer"},
+		{"launch fact of no known kind", edit(func(d map[string]any) {
+			d["device"].(map[string]any)["facts"].(map[string]any)["launch_ns:teleport"] = map[string]any{"value": 1, "basis": "unverified", "note": "x"}
+		}), "unknown launch boundary"},
+		{"launch of no known kind", edit(func(d map[string]any) {
+			cand(d, 0)["launches"].([]any)[0].(map[string]any)["follows"] = "teleport"
+		}), "unknown launch boundary"},
 		{"control repeating no candidate", edit(control("nobody")), "not a candidate"},
 		{"no provenance", edit(func(d map[string]any) { d["provenance"].(map[string]any)["contention"] = "" }), "provenance"},
 	} {
