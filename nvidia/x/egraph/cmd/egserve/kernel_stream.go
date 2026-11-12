@@ -3673,9 +3673,9 @@ const inspectorHTMLPage = `<!DOCTYPE html>
         card.innerHTML =
           '<div style="display:flex;justify-content:space-between;align-items:center">' +
             '<strong style="color:var(--accent)">' + t.arch + ' — ' + t.device_name + '</strong>' +
-            '<span class="badge badge-delta">' + t.relative_speedup_vs_sm90.toFixed(2) + 'x vs H200 | SOL ' + t.sol_pct.toFixed(1) + '%</span>' +
+            (t.metrics_unknown ? '<span class="badge badge-spill" title="' + t.metrics_unknown + '">metrics unknown</span>' : '') +
           '</div>' +
-          '<div style="color:var(--fg-1)">Gen: <strong style="color:var(--fg-0)">' + t.generation + '</strong> | Latency: <strong style="color:var(--emerald)">' + t.estimated_latency_us.toFixed(2) + ' us</strong> | Regs: ' + t.registers_per_thread + ' | Occ: ' + t.occupancy_ctas_per_sm + ' CTA</div>' +
+          '<div style="color:var(--fg-1)">Gen: <strong style="color:var(--fg-0)">' + t.generation + '</strong> | Latency: <strong style="color:var(--emerald)">' + (t.estimated_latency_us ? t.estimated_latency_us.toFixed(2) + ' us' : 'unknown') + '</strong> | Regs: ' + (t.registers_per_thread || 'unknown') + ' | Occ: ' + (t.occupancy_ctas_per_sm ? t.occupancy_ctas_per_sm + ' CTA' : 'unknown') + '</div>' +
           '<div>Tensor Core: <code style="color:#bae6fd">' + t.tensor_core_instruction + '</code></div>' +
           '<div>Async Copy: <code style="color:#bae6fd">' + t.async_copy_primitive + '</code></div>' +
           '<div>Memory Policy: <span style="color:var(--emerald)">' + t.memory_hierarchy_policy + '</span></div>' +

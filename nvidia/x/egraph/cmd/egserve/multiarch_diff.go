@@ -11,6 +11,10 @@ import (
 
 // ArchTargetCodegen summarizes target-specialized CUDA C++, PTX, and SASS
 // extraction for one GPU architecture from a unified e-graph equivalence class.
+//
+// Registers, occupancy and latency are the source iteration's, and so are
+// known only for the target it ran on. For any other target they are zero
+// and MetricsUnknown says why: nothing here models or measures them.
 type ArchTargetCodegen struct {
 	Arch                  string              `json:"arch"`
 	DeviceName            string              `json:"device_name"`
@@ -19,11 +23,10 @@ type ArchTargetCodegen struct {
 	AsyncCopyPrimitive    string              `json:"async_copy_primitive"`
 	MemoryHierarchyPolicy string              `json:"memory_hierarchy_policy"`
 	ClusterBarrierMode    string              `json:"cluster_barrier_mode"`
-	RegistersPerThread    int                 `json:"registers_per_thread"`
-	OccupancyCTAsPerSM    int                 `json:"occupancy_ctas_per_sm"`
-	EstimatedLatencyUs    float64             `json:"estimated_latency_us"`
-	RelativeSpeedupVsSM90 float64             `json:"relative_speedup_vs_sm90"`
-	SOLPct                float64             `json:"sol_pct"`
+	RegistersPerThread    int                 `json:"registers_per_thread,omitempty"`
+	OccupancyCTAsPerSM    int                 `json:"occupancy_ctas_per_sm,omitempty"`
+	EstimatedLatencyUs    float64             `json:"estimated_latency_us,omitempty"`
+	MetricsUnknown        string              `json:"metrics_unknown,omitempty"` // why the zero metrics above are unknown
 	CUDALines             []string            `json:"cuda_lines"`
 	PTXSnippet            string              `json:"ptx_snippet"`
 	SASSInsts             []AnnotatedSASSInst `json:"sass_insts"`
@@ -52,24 +55,17 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 		phase = "cugraphexec_zero_host_promoted"
 	}
 
-	sm121Latency := it.LatencyUs
-	if sm121Latency <= 0 {
-		sm121Latency = 7.96
-	}
-	sm90Latency := round2(sm121Latency * 0.86)
-	sm100Latency := round2(sm121Latency * 0.49)
-	sm130Latency := round2(sm121Latency * 0.27)
-
+	const noModel = "no model or measurement of this target; the source iteration ran on sm_121a"
 	sm121Lines := ensure30CUDALines(it.CUDALines, phase)
 	sm121PTX := extractIterationPTX(it)
 	sm121SASS := extractIterationSASS(it)
-	sm121Regs := it.MaxRegs
-	if sm121Regs <= 0 {
-		sm121Regs = 72
-	}
-	sm121Occ := 4
-	if len(it.Stages) > 0 && it.Stages[0].OccupancyCTAsPerSM > 0 {
+	sm121Occ := 0
+	if len(it.Stages) > 0 {
 		sm121Occ = it.Stages[0].OccupancyCTAsPerSM
+	}
+	var sm121Unknown string
+	if it.LatencyUs <= 0 || it.MaxRegs <= 0 || sm121Occ <= 0 {
+		sm121Unknown = "the source iteration does not record all of latency, registers and occupancy"
 	}
 
 	targets := []ArchTargetCodegen{
@@ -81,11 +77,7 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 			AsyncCopyPrimitive:    "cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier",
 			MemoryHierarchyPolicy: "DSMEM 2-CTA Cluster + L2::evict_last",
 			ClusterBarrierMode:    "mbarrier.arrive.expect_tx.shared::cluster.b64 + bar.sync.defer_blocking",
-			RegistersPerThread:    max(64, sm121Regs-8),
-			OccupancyCTAsPerSM:    3,
-			EstimatedLatencyUs:    sm90Latency,
-			RelativeSpeedupVsSM90: 1.00,
-			SOLPct:                84.6,
+			MetricsUnknown:        noModel,
 			CUDALines:             buildSM90CUDALines(phase),
 			PTXSnippet: strings.Join([]string{
 				"cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [%r_smem], [%rd_tmap, {%r_x, %r_y}], [%r_mbar];",
@@ -110,11 +102,7 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 			AsyncCopyPrimitive:    "tcgen05.cp.cta_group::2.warpx4",
 			MemoryHierarchyPolicy: "256 KB Tensor Memory (TMEM) + NVLink-C2C",
 			ClusterBarrierMode:    "tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64",
-			RegistersPerThread:    max(48, sm121Regs-20),
-			OccupancyCTAsPerSM:    4,
-			EstimatedLatencyUs:    sm100Latency,
-			RelativeSpeedupVsSM90: round2(sm90Latency / max(sm100Latency, 0.01)),
-			SOLPct:                91.8,
+			MetricsUnknown:        noModel,
 			CUDALines:             buildSM100CUDALines(phase),
 			PTXSnippet: strings.Join([]string{
 				"tcgen05.alloc.cta_group::2.sync.aligned.shared::cta.b32 [%r_tmem_ptr], 512;",
@@ -139,11 +127,10 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 			AsyncCopyPrimitive:    "cp.async.cg.shared.global + L2::evict_last",
 			MemoryHierarchyPolicy: "Swizzle128B (LOP3.LUT) + Grace C2C LPDDR5X Prefetch",
 			ClusterBarrierMode:    "bar.sync 0 + cp.async.wait_group 1 (CTA-local)",
-			RegistersPerThread:    sm121Regs,
-			OccupancyCTAsPerSM:    sm121Occ,
-			EstimatedLatencyUs:    sm121Latency,
-			RelativeSpeedupVsSM90: round2(sm90Latency / max(sm121Latency, 0.01)),
-			SOLPct:                88.4,
+			RegistersPerThread:    max(it.MaxRegs, 0),
+			OccupancyCTAsPerSM:    max(sm121Occ, 0),
+			EstimatedLatencyUs:    max(it.LatencyUs, 0),
+			MetricsUnknown:        sm121Unknown,
 			CUDALines:             sm121Lines,
 			PTXSnippet:            sm121PTX,
 			SASSInsts:             sm121SASS,
@@ -156,11 +143,7 @@ func BuildMultiArchComparison(it KernelStreamIteration) (*MultiArchComparisonRep
 			AsyncCopyPrimitive:    "cp.async.bulk.tensor.3d.hbm4 + fma.rn.x2.f32",
 			MemoryHierarchyPolicy: "HBM4 22 TB/s + Vera C2C 1.8 TB/s Coherent Arena",
 			ClusterBarrierMode:    "cluster.barrier.arrive.4cta.relaxed + tcgen06.wait::ld",
-			RegistersPerThread:    44,
-			OccupancyCTAsPerSM:    6,
-			EstimatedLatencyUs:    sm130Latency,
-			RelativeSpeedupVsSM90: round2(sm90Latency / max(sm130Latency, 0.01)),
-			SOLPct:                94.7,
+			MetricsUnknown:        noModel,
 			CUDALines:             buildSM130CUDALines(phase),
 			PTXSnippet: strings.Join([]string{
 				"cp.async.bulk.tensor.3d.shared::cluster.global.hbm4.mbarrier [%r_smem], [%rd_tmap3d, {%r_x,%r_y,%r_z}], [%r_mbar];",

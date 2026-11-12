@@ -81,6 +81,26 @@ func TestMultiArchComparisonBuild(t *testing.T) {
 		seenMem[tgt.MemoryHierarchyPolicy] = tgt.Arch
 	}
 
+	// Only sm_121a, where the iteration ran, has metrics; the others are
+	// unknown rather than ratios of sm_121a's.
+	for i, tgt := range rep.Targets {
+		if tgt.Arch == "sm_121a" {
+			if tgt.MetricsUnknown != "" || tgt.EstimatedLatencyUs != promoted.LatencyUs || tgt.RegistersPerThread != promoted.MaxRegs {
+				t.Errorf("sm_121a metrics = %v us, %d regs (%q); want the iteration's %v us, %d regs", tgt.EstimatedLatencyUs, tgt.RegistersPerThread, tgt.MetricsUnknown, promoted.LatencyUs, promoted.MaxRegs)
+			}
+			continue
+		}
+		if tgt.MetricsUnknown == "" || tgt.EstimatedLatencyUs != 0 || tgt.RegistersPerThread != 0 || tgt.OccupancyCTAsPerSM != 0 {
+			t.Errorf("Targets[%d] (%s) metrics = %v us, %d regs, %d CTAs (%q); want unknown", i, tgt.Arch, tgt.EstimatedLatencyUs, tgt.RegistersPerThread, tgt.OccupancyCTAsPerSM, tgt.MetricsUnknown)
+		}
+	}
+	// An iteration with no latency leaves sm_121a's unknown too, not 7.96 us.
+	bare := promoted
+	bare.LatencyUs = 0
+	if r, err := BuildMultiArchComparison(bare); err != nil || r.Targets[2].EstimatedLatencyUs != 0 || r.Targets[2].MetricsUnknown == "" {
+		t.Errorf("no-latency sm_121a = %+v, %v; want unknown", r.Targets[2].EstimatedLatencyUs, err)
+	}
+
 	// Verify sm_121a preserves the input iteration's 30 CUDA lines.
 	sm121 := rep.Targets[2]
 	for idx := range sm121.CUDALines {
