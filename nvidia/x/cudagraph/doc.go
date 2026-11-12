@@ -4,7 +4,10 @@
 // CUDA Graphs define dependency DAGs of kernel launches and memory copies once
 // and replay the instantiated graph. Whether replay reduces launch overhead is
 // workload- and device-dependent; this package does not promise a latency bound.
-// The repository does not currently use this package in a production path.
+// Packages cudaplan, cudahotswap and cuptibench build on it, the serving
+// examples in this repository replay their steps through it, and package
+// cudasteprun measures a list of launches replayed as a graph against the
+// same launches issued directly.
 //
 // # Stream Capture
 //
