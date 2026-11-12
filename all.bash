@@ -1,11 +1,14 @@
 #!/bin/bash
 # all.bash vets every tracked Go module standalone, with GOWORK=off.
+# With the nvidia module it also runs the kernel budget tests,
+# TestKernelSites and TestKernelBudgets in nvidia/x/kernelbudget.
 #
 # Usage: ./all.bash [moduledir...]
 #
 # A module whose go.mod has a local replace target that does not exist
-# is reported as SKIP, not PASS. The summary counts always sum to the
-# number of modules checked.
+# is reported as SKIP, not PASS; for nvidia the kernel budget tests are
+# then not run. The summary counts always sum to the number of checks:
+# one per module, and one for the kernel budget tests when they run.
 
 set -u
 
@@ -57,8 +60,26 @@ main() {
 			echo "$out" | head -20 | sed 's/^/    /'
 			fail=$((fail + 1))
 		fi
+		[ "$m" = nvidia ] || continue
+		# The kernel budget tests read files outside the nvidia module,
+		# such as kernels under examples/, which the go command's test
+		# cache does not see: a cached pass would miss a kernel added
+		# there. -count=1 runs them every time.
+		n=$((n + 1))
+		t0=$(date +%s)
+		if out=$(cd nvidia && GOWORK=off go test -count=1 -run '^(TestKernelSites|TestKernelBudgets)$' ./x/kernelbudget 2>&1); then
+			echo "PASS  nvidia/x/kernelbudget kernel budgets  $(($(date +%s) - t0))s"
+			pass=$((pass + 1))
+		else
+			echo "FAIL  nvidia/x/kernelbudget kernel budgets"
+			# Drop the coverage table and the refusals the inventory
+			# expects, so that the errors show.
+			echo "$out" | grep -Ev 'refused, as the inventory expects|occurrences by area|^ +area +shipped|^ +[^ ]+ +[0-9]+ +[0-9]+ +[0-9]+' |
+				head -20 | sed 's/^/    /'
+			fail=$((fail + 1))
+		fi
 	done
-	echo "all.bash: $pass passed, $fail failed, $skip skipped, $n modules"
+	echo "all.bash: $pass passed, $fail failed, $skip skipped, $n checks"
 	[ "$fail" -eq 0 ] && [ "$n" -gt 0 ]
 }
 
