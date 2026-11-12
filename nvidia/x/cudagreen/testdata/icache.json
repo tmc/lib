@@ -5,7 +5,7 @@
 			"sm_121",
 			"sm_121a"
 		],
-		"source": "9A2FD2D3 icacheprobe on work/ultrafast: knee from TestSizeKnee (e2c5dd5c7, 55e3590dc; 129,024 text bytes ran at 0.98x, 131,072 at 1.19x, about 2.1x from 144 KiB); sharing groups from every ordered pair of the 48 SMs, 3 processes, 0 violations in 2256 pairs (407bc742d); block order from 10 of 10 launches in one process. NVRTC 13.0, driver API 13050. Held here until the smtopology probe emits the device record.",
+		"source": "icacheprobe on work/ultrafast: knee from TestSizeKnee (e2c5dd5c7, 55e3590dc; 129,024 text bytes ran at 0.98x, 131,072 at 1.19x, about 2.1x from 144 KiB); sharing groups from every ordered pair of the 48 SMs, 3 processes, 0 violations in 2256 pairs (407bc742d); block order from 10 of 10 launches in one process. NVRTC 13.0, driver API 13050. Held here until the smtopology probe emits the device record.",
 		"sms": 48,
 		"groups": [
 			[
