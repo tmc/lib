@@ -3876,7 +3876,7 @@ const inspectorHTMLPage = `<!DOCTYPE html>
             '<strong style="color:var(--accent)">TP=' + t.tensor_parallel_degree + ' (' + t.topology_label + ')</strong>' +
             '<span class="badge badge-delta">' + t.fusion_speedup.toFixed(2) + 'x</span>' +
           '</div>' +
-          '<div>Fabric: <strong>' + t.interconnect_bw_gbps.toFixed(0) + ' GB/s</strong> | Overlap: <strong>' + t.comm_overlap_pct.toFixed(1) + '%</strong></div>' +
+          '<div>Fabric: <strong>' + (t.interconnect_bw_gbps ? t.interconnect_bw_gbps.toFixed(0) + ' GB/s' : 'none') + '</strong> | Overlap: <strong>' + t.comm_overlap_pct.toFixed(1) + '%</strong></div>' +
           '<div>Unfused (GEMV+NCCL): <span style="color:var(--rose)">' + t.unfused_total_us.toFixed(2) + ' us</span> (' + t.unfused_gemv_us.toFixed(2) + '+' + t.unfused_nccl_allreduce_us.toFixed(2) + 'us)</div>' +
           '<div>Fused NVLS Multimem: <strong style="color:var(--emerald)">' + t.fused_multimem_total_us.toFixed(2) + ' us</strong> | C2C KV: ' + t.grace_c2c_kv_prefetch_us.toFixed(2) + ' us</div>' +
           '<pre class="ptx-inline" style="max-height:76px;overflow:auto">' + (t.ptx_multimem_snippet || '') + '</pre>' +

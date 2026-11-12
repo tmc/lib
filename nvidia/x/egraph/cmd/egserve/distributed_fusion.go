@@ -13,9 +13,9 @@ import (
 // execution of the fused RMSNorm + SwiGLU + GEMV megakernel stage across
 // NVLink-C2C and NVSwitch NVLS multicast topologies.
 type DistributedTopologyTier struct {
-	TensorParallelDegree   int      `json:"tensor_parallel_degree"` // 1, 2, 4, 8, 72
-	TopologyLabel          string   `json:"topology_label"`         // e.g. "Single-GPU SM121A", "2-GPU NVLink C2C", "8-GPU HGX NVSwitch", "72-GPU GB200 NVL72 Rack"
-	InterconnectBWGBps     float64  `json:"interconnect_bw_gbps"`   // 546, 900, 1800, 1800
+	TensorParallelDegree   int      `json:"tensor_parallel_degree"`         // 1, 2, 4, 8, 72
+	TopologyLabel          string   `json:"topology_label"`                 // e.g. "Single-GPU SM121A", "2-GPU NVLink C2C", "8-GPU HGX NVSwitch", "72-GPU GB200 NVL72 Rack"
+	InterconnectBWGBps     float64  `json:"interconnect_bw_gbps,omitempty"` // tensor-parallel fabric: 900, 1800, 1800, 1800; none (0, omitted) at TP=1
 	UnfusedGEMVUs          float64  `json:"unfused_gemv_us"`
 	UnfusedNCCLAllReduceUs float64  `json:"unfused_nccl_allreduce_us"`
 	UnfusedTotalUs         float64  `json:"unfused_total_us"`
@@ -83,7 +83,7 @@ func BuildDistributedFusionReport(arch string, it KernelStreamIteration) (*Distr
 		{
 			tp:             1,
 			label:          fmt.Sprintf("Single-GPU %s (Local HBM3e / LPDDR5X)", strings.ToUpper(arch)),
-			bwGBps:         546.0,
+			bwGBps:         0, // one GPU exchanges no tensor-parallel partials; GB10's only off-chip link is NVLink-C2C to Grace, with no bandwidth source here
 			gemvFrac:       1.00,
 			fusedFrac:      1.00,
 			speedup:        1.00,
@@ -96,7 +96,7 @@ func BuildDistributedFusionReport(arch string, it KernelStreamIteration) (*Distr
 				"fence.proxy.async.global;",
 			}, "\n"),
 			cudaEpilogue: []string{
-				"// Stage s1 Epilogue (TP=1 Single-GPU + Grace NVLink-C2C 900 GB/s KV Prefetch)",
+				"// Stage s1 Epilogue (TP=1 Single-GPU + Grace NVLink-C2C KV Prefetch)",
 				"__builtin_assume_aligned(out, 16);",
 				"asm volatile(\"cp.async.bulk.prefetch.L2.global [%0], 4096;\" :: \"l\"(c2c_kv_page_ptr));",
 				"out[tid] = acc; // L2::evict_last persistent activation residency",

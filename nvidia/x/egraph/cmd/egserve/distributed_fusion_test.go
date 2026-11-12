@@ -77,7 +77,10 @@ func TestDistributedFusionReportBuilder(t *testing.T) {
 		if strings.TrimSpace(tier.TopologyLabel) == "" {
 			t.Fatalf("tier[%d] empty TopologyLabel", i)
 		}
-		if tier.InterconnectBWGBps <= 0 {
+		switch {
+		case tier.TensorParallelDegree == 1 && tier.InterconnectBWGBps != 0:
+			t.Fatalf("TP=1 InterconnectBWGBps = %.1f, want 0: one GPU has no tensor-parallel fabric", tier.InterconnectBWGBps)
+		case tier.TensorParallelDegree > 1 && tier.InterconnectBWGBps <= 0:
 			t.Fatalf("tier[%d].InterconnectBWGBps = %.1f, want > 0", i, tier.InterconnectBWGBps)
 		}
 		wantSp := wantSpeedups[tier.TensorParallelDegree]
