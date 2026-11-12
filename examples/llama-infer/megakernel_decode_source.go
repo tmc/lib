@@ -246,15 +246,42 @@ __device__ __forceinline__ void serve_mega_rmsnorm_row(
     }
 }
 
+#if defined(CUDAHOSTEMU)
+#define SERVE_MEGA_NOINLINE __attribute__((noinline))
+#else
+#define SERVE_MEGA_NOINLINE __noinline__
+#endif
+__device__ SERVE_MEGA_NOINLINE void serve_mega_record_stop(unsigned int* abort_code, unsigned long long* ready_epoch, int stage_slot, unsigned int bar, unsigned int cur_epoch) {
+    if (atomicCAS(abort_code, 0u, MEGA_ABORT_DEADLINE) == 0u) {
+        volatile unsigned int* vabort = (volatile unsigned int*)abort_code;
+        const unsigned long long now = *(volatile unsigned long long*)ready_epoch;
+        vabort[1] = (unsigned int)stage_slot;
+        vabort[2] = bar;
+        vabort[3] = (unsigned int)(now >> 32) == cur_epoch ? (unsigned int)now : 0u;
+    }
+}
+
 // Epoch-tagged 64-bit monotonic grid barrier with optional CTA-0 %globaltimer
 // stage/barrier accounting when prof_ns != nullptr.
 //
 // It returns true, in every thread of the CTA, when the grid must stop: the
 // abort word is nonzero because the host stored a cause into it or because
 // some CTA's barrier wait outlived sync_budget_ns of %globaltimer and stored
-// MEGA_ABORT_DEADLINE. The wait checks the word on every poll, so no CTA
-// waits forever for a peer that never arrives. After a stop the ready
-// counter is mid-epoch and the host must reset it before the next launch.
+// MEGA_ABORT_DEADLINE. After a stop the ready counter is mid-epoch and the
+// host must reset it before the next launch.
+//
+// The abort word is in mapped host memory, so every read of it is slow.
+// Thread 0 reads it once right after arriving, where the read overlaps the
+// wait, and while waiting checks it on every 64th poll only, so a stop is
+// noticed up to 64 polls late. The deadline, which costs only a read of
+// %globaltimer, is checked on every poll, so no CTA waits forever for a
+// peer that never arrives. Checking it only with the abort word let a
+// budget shorter than 64 polls go unnoticed: %globaltimer advances in
+// steps of about a microsecond, so a first-poll check alone did not
+// fire either. Each CTA stores the number of the barrier it
+// reaches into its arrival word without first reading the abort word; a CTA
+// that reaches the stop barrier after the stop is recorded as arrived. The
+// stop record is written out of line.
 __device__ __forceinline__ bool serve_mega_grid_sync(
     unsigned long long* ready_epoch,
     unsigned int* abort_code,
@@ -273,15 +300,16 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
         prof_ns[stage_slot] += (t_sync0 - *t_cursor);
     }
     volatile unsigned int* vabort = (volatile unsigned int*)abort_code;
-    if (omit_sync == 0 && gridDim.x > 1u) {
+    unsigned int held = 0u, stop = 0u;
+    const bool synced = omit_sync == 0 && gridDim.x > 1u;
+    if (synced) {
         if (threadIdx.x == 0u) {
             const unsigned int bar = s_stop[1] + 1u;
             s_stop[1] = bar;
-            if (*vabort == 0u) {
-                vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
-            }
+            vabort[MEGA_ABORT_CTA0 + blockIdx.x] = bar;
             __threadfence();
             unsigned long long prev = atomicAdd(ready_epoch, 1ULL);
+            held = *vabort;
             unsigned int cur_epoch = (unsigned int)(prev >> 32);
             unsigned int next_epoch = cur_epoch + 1u;
             unsigned int count = (unsigned int)(prev & 0xffffffffULL) + 1u;
@@ -292,17 +320,13 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
             } else {
                 volatile unsigned long long* vready = (volatile unsigned long long*)ready_epoch;
                 const unsigned long long t_wait0 = mega_globaltimer();
-                while ((unsigned int)(*vready >> 32) == cur_epoch) {
-                    if (*vabort != 0u) {
+                for (unsigned int spins = 1u; (unsigned int)(*vready >> 32) == cur_epoch; ++spins) {
+                    if ((spins & 63u) == 0u && (stop = *vabort) != 0u) {
                         break;
                     }
                     if (mega_globaltimer() - t_wait0 > sync_budget_ns) {
-                        if (atomicCAS(abort_code, 0u, MEGA_ABORT_DEADLINE) == 0u) {
-                            const unsigned long long now = *vready;
-                            vabort[1] = (unsigned int)stage_slot;
-                            vabort[2] = bar;
-                            vabort[3] = (unsigned int)(now >> 32) == cur_epoch ? (unsigned int)now : 0u;
-                        }
+                        serve_mega_record_stop(abort_code, ready_epoch, stage_slot, bar, cur_epoch);
+                        stop = *vabort;
                         break;
                     }
                     __nanosleep(32);
@@ -312,7 +336,7 @@ __device__ __forceinline__ bool serve_mega_grid_sync(
         }
     }
     if (threadIdx.x == 0u) {
-        s_stop[0] = *vabort;
+        s_stop[0] = synced ? (stop != 0u ? stop : held) : *vabort;
     }
     __syncthreads();
     if (do_prof) {
@@ -814,7 +838,10 @@ __device__ __forceinline__ void serve_mega_run_layers(
     }
 }
 
-extern "C" __global__ void __launch_bounds__(256, 3) ServePersistentDecodeMegakernel(
+// The bound allows one CTA per SM, so the grid is one CTA per SM at
+// every row count. On GB10 a grid of three per SM spent more time in its
+// barriers than it gained from the extra warps.
+extern "C" __global__ void __launch_bounds__(256, 1) ServePersistentDecodeMegakernel(
     const mega_bf16* __restrict__ embed,
     const int* __restrict__ tokens,
     const int* __restrict__ slots,

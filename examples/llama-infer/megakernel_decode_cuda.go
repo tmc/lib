@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	serveMegaThreads      = 256
-	serveMegaMinCTAsPerSM = 3
-	serveMegaProfSlots    = 11
+	serveMegaThreads   = 256
+	serveMegaProfSlots = 11
 
 	// serveMegaSyncBudget bounds each grid-barrier wait in device time.
 	// It is far above a legitimate wait, which lasts as long as the
