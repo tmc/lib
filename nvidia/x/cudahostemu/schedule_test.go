@@ -34,6 +34,7 @@ func TestScheduleFlags(t *testing.T) {
 		{Schedule{Order: ShuffleOrder, Seed: 7, Points: true}, "-DEG_EMU_BLOCK_ORDER=2 -DEG_EMU_SEED=7ull -DEG_EMU_SCHED_POINTS=1"},
 		{Schedule{Concurrent: true, Stall: true, StallBlock: 0}, "-DEG_EMU_CONCURRENT=1 -DEG_EMU_STALL_BLOCK=0"},
 		{Schedule{ClockStep: time.Microsecond}, "-DEG_EMU_CLOCK_STEP_NS=1000ull"},
+		{Schedule{Fibers: true, Order: ReverseOrder}, "-DEG_EMU_BLOCK_ORDER=1 -DEG_EMU_FIBERS=1"},
 	} {
 		if got := tt.s.String(); got != tt.want {
 			t.Errorf("%#v.String() = %q, want %q", tt.s, got, tt.want)

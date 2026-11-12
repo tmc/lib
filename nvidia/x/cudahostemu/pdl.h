@@ -173,12 +173,23 @@ inline void eg_emu_pdl_wait(uint32_t stage_id = 1) {
         std::unique_lock<std::mutex> lock(b->bar_mu);
         const uint64_t g = b->delay_gen;
         ++b->delaying;
-        eg_emu_release_delayers(b);
-        if (!b->mbar_cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return b->delay_gen != g; })) {
-            if (b->delay_gen == g && b->delaying > 0) {
-                --b->delaying;
-                eg_emu_release_delayers(b);
+        while (b->delay_gen == g) {
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->runnable_mask != (1u << eg_emu_lane)) {
+                eg_emu_cur_warp->yield_mbar(lock);
+                continue;
             }
+            eg_emu_release_delayers(b);
+            if (b->delay_gen != g) break;
+            if (!b->mbar_cv.wait_for(lock, std::chrono::milliseconds(50), [&] { return b->delay_gen != g; })) {
+                if (b->delay_gen == g && b->delaying > 0) {
+                    --b->delaying;
+                    eg_emu_release_delayers(b);
+                }
+                break;
+            }
+        }
+        if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode) {
+            eg_emu_cur_warp->finish_mbar(lock);
         }
     }
     std::lock_guard<std::mutex> lock(eg_emu_pdl_mu);

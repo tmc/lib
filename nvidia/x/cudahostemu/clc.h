@@ -153,6 +153,10 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
         ++b->delaying;
         const auto t0 = std::chrono::steady_clock::now();
         while (b->delay_gen == gen) {
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->runnable_mask != (1u << eg_emu_lane)) {
+                eg_emu_cur_warp->yield_mbar(lock);
+                continue;
+            }
             if (eg_emu_quiescent(b)) {
                 ++b->delay_gen;
                 b->delaying = 0;
@@ -164,6 +168,9 @@ inline void eg_emu_clc_wait(uint64_t* mbar, int phase = 0) {
                 break;
             }
             b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
+        }
+        if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode) {
+            eg_emu_cur_warp->finish_mbar(lock);
         }
     }
 

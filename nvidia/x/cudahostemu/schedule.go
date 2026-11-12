@@ -62,6 +62,13 @@ type Schedule struct {
 	Stall      bool
 	StallBlock int
 
+	// Fibers runs the launch on the fiber engine (EG_EMU_FIBERS): on
+	// arm64 the lanes of each warp run as fibers on one host thread and
+	// switch only where they synchronize or wait; elsewhere threads come
+	// from a pool kept between launches, not started per launch. Results
+	// do not change for a program free of data races.
+	Fibers bool
+
 	// ClockStep, if positive, makes eg_emu_now_ns a virtual clock that
 	// every read advances by ClockStep, the rule of
 	// [github.com/tmc/lib/nvidia/x/virtualclock].
@@ -85,6 +92,9 @@ func (s Schedule) Flags() []string {
 	}
 	if s.Stall {
 		f = append(f, fmt.Sprintf("-DEG_EMU_STALL_BLOCK=%d", s.StallBlock))
+	}
+	if s.Fibers {
+		f = append(f, "-DEG_EMU_FIBERS=1")
 	}
 	if s.ClockStep > 0 {
 		f = append(f, fmt.Sprintf("-DEG_EMU_CLOCK_STEP_NS=%dull", int64(s.ClockStep)))

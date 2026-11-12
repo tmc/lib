@@ -551,15 +551,20 @@ func TestWGMMAAsync(t *testing.T) {
 		flags []string
 		early string // what the early read (D+512) must see: "", "nan" or "done"
 		final string // "done" or "wrong"
+		env   string // EG_EMU_SYNC_WGMMA
 	}{
-		{"protocol", 0, nil, "", "done"},
-		{"read before wait", 1, nil, "nan", "done"},
-		{"chain across groups", 2, nil, "nan", "done"},
-		{"uncommitted ops stay pending", 5, nil, "nan", "done"},
-		{"operand overwritten in flight", 3, nil, "", "wrong"},
-		{"sync control", 1, []string{"-DEG_EMU_SYNC_WGMMA"}, "done", "done"},
+		{"protocol", 0, nil, "", "done", ""},
+		{"read before wait", 1, nil, "nan", "done", ""},
+		{"chain across groups", 2, nil, "nan", "done", ""},
+		{"uncommitted ops stay pending", 5, nil, "nan", "done", ""},
+		{"operand overwritten in flight", 3, nil, "", "wrong", ""},
+		{"sync control", 1, []string{"-DEG_EMU_SYNC_WGMMA"}, "done", "done", ""},
+		{"sync control from the environment", 1, nil, "done", "done", "1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("EG_EMU_SYNC_WGMMA", tt.env)
+			}
 			d, err := runWGMMA(t, tt.mode, tt.flags...)
 			if err != nil {
 				t.Fatal(err)

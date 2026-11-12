@@ -289,3 +289,62 @@ func outcome(ok bool, err error) string {
 	}
 	return "wrong output"
 }
+
+// TestSyncMBarControl checks EG_EMU_SYNC_MBAR, as a macro and as an
+// environment variable of the running program: a bulk copy's destination
+// read before the wait holds the data under it, and NaN without it.
+func TestSyncMBarControl(t *testing.T) {
+	if _, err := Compiler(); err != nil {
+		t.Skip(err)
+	}
+	const src = `
+__global__ void k(const float* in, float* early, float* late) {
+    __shared__ uint64_t bar;
+    float* s = (float*)eg_emu_dynamic_smem();
+    eg_emu_mbar_init(&bar, 1);
+    eg_emu_mbar_arrive_expect_tx(&bar, 32 * 4);
+    eg_emu_cp_async_bulk(s, in, 32 * 4, &bar);
+    for (int i = 0; i < 32; ++i) early[i] = s[i];
+    eg_emu_mbar_wait(&bar, 0);
+    for (int i = 0; i < 32; ++i) late[i] = s[i];
+}`
+	in := make([]byte, 32*4)
+	for i := range 32 {
+		binary.LittleEndian.PutUint32(in[4*i:], math.Float32bits(float32(i+1)))
+	}
+	for _, tt := range []struct {
+		name  string
+		flags []string
+		env   string // EG_EMU_SYNC_MBAR
+		sync  bool
+	}{
+		{"adversarial", nil, "", false},
+		{"macro", []string{"-DEG_EMU_SYNC_MBAR"}, "", true},
+		{"environment", nil, "1", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv("EG_EMU_SYNC_MBAR", tt.env)
+			}
+			res, err := Run(context.Background(), t.TempDir(), Program{Source: src, Flags: tt.flags,
+				Launch:  "eg_emu_launch(dim3(1), dim3(1), 32 * 4, k, in, early, late)",
+				Buffers: []Buffer{{"in", "float", in}, {"early", "float", zeros(32 * 4)}, {"late", "float", zeros(32 * 4)}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			early, late := f32s(res["early"]), f32s(res["late"])
+			for i := range 32 {
+				want := float32(i + 1)
+				if late[i] != want {
+					t.Fatalf("late[%d] = %v, want %v", i, late[i], want)
+				}
+				if tt.sync && early[i] != want {
+					t.Fatalf("early[%d] = %v, want %v: the copy did not land at issue", i, early[i], want)
+				}
+				if !tt.sync && !math.IsNaN(float64(early[i])) {
+					t.Fatalf("early[%d] = %v, want NaN: the copy landed before the wait", i, early[i])
+				}
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -12,14 +13,14 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
-// The engine that patchHostEmuHeader puts into eg_emu_run_group runs each
-// warp's lanes as fibers on one host thread (on arm64; elsewhere one thread
-// per lane from a pool). These tests hold it to cudahostemu's schedule
-// control: block order, concurrent launches, stalled blocks, the virtual
-// clock and schedule points must mean the same under it as under
-// cudahostemu.Run, which runs the unpatched header.
+// runProgram runs every program on cudahostemu's fiber engine
+// (EG_EMU_FIBERS), which runs each warp's lanes as fibers on one host
+// thread (on arm64; elsewhere one thread per lane from a pool). These tests
+// hold it to cudahostemu's schedule control: block order, concurrent
+// launches, stalled blocks, the virtual clock and schedule points must mean
+// the same under it as under cudahostemu.Run's default engine.
 
-// fiberRun runs p through the patched engine.
+// fiberRun runs p through runProgram, on the fiber engine.
 func fiberRun(t *testing.T, p cudahostemu.Program) map[string][]byte {
 	t.Helper()
 	out, err := runProgram(t, p)
@@ -234,55 +235,57 @@ __global__ void k(unsigned* flag, unsigned* ok) {
 	}
 }
 
-// TestEmuPatchesApply checks that every edit of patchHostEmuHeader and
-// every rewrite of fastEmuSource applies to the sources it is for, and
-// that a source whose target has changed is an error naming the edit.
-func TestEmuPatchesApply(t *testing.T) {
-	hdr, err := cudahostemu.Source(cudahostemu.Header)
-	if err != nil {
-		t.Fatal(err)
+// TestRunProgramFibers checks that runProgram selects the fiber engine:
+// on arm64 a lane runs as a fiber, and elsewhere the pooled engine runs it.
+func TestRunProgramFibers(t *testing.T) {
+	const src = `
+__global__ void k(unsigned* out) {
+    out[threadIdx.x] = EG_EMU_FIBERS * 2u + (eg_emu_cur_warp->fiber_mode ? 1u : 0u);
+}`
+	p := cudahostemu.Program{Source: src, Launch: "eg_emu_launch(dim3(1), dim3(32), 0, k, out)",
+		Buffers: []cudahostemu.Buffer{{Name: "out", CType: "unsigned", Data: make([]byte, 4*32)}}}
+	want := uint32(2)
+	if runtime.GOARCH == "arm64" {
+		want = 3
 	}
-	if _, err := patchHostEmuHeader(string(hdr)); err != nil {
-		t.Fatalf("patchHostEmuHeader: %v", err)
+	for i, got := range le32s(fiberRun(t, p)["out"]) {
+		if got != want {
+			t.Fatalf("lane %d: EG_EMU_FIBERS*2+fiber_mode = %d, want %d", i, got, want)
+		}
 	}
-	// A changed target fails with the edit's name.
-	const syncthreads = "inline void __syncthreads() {\n    eg_emu_sched_point();\n"
-	if !strings.Contains(string(hdr), syncthreads) {
-		t.Fatalf("header has no %q", syncthreads)
+	// The control: cudahostemu.Run's default engine runs no fibers.
+	for i, got := range le32s(threadRun(t, p)["out"]) {
+		if got != 0 {
+			t.Fatalf("default engine, lane %d: %d, want 0", i, got)
+		}
 	}
-	changed := strings.Replace(string(hdr), syncthreads, "inline void __syncthreads() {\n", 1)
-	if _, err := patchHostEmuHeader(changed); err == nil || !strings.Contains(err.Error(), "(__syncthreads)") {
-		t.Errorf("patchHostEmuHeader of a changed __syncthreads: %v, want an error naming the edit", err)
-	}
+}
 
+// TestFastEmuSource checks that fastEmuSource rewrites Prelude's warp
+// reductions and a skinny GEMM's reduction loop, and that a changed target
+// is an error naming the rewrite.
+func TestFastEmuSource(t *testing.T) {
 	gemm, err := SkinnyGEMM{Name: "g", N: 8, K: 256, MaxM: 4, Weight: WeightBF16, Out: BF16}.Source()
 	if err != nil {
 		t.Fatal(err)
 	}
-	// pdlPrelude's no-op eg_emu_pdl_wait follows the real one, as in a PDL
-	// chain's source; the rewrite must leave it alone.
-	src := Prelude + cudahostemu.PDLHeader() + cudahostemu.CLCHeader() + pdlPrelude + gemm
-	got, err := fastEmuSource(src)
+	got, err := fastEmuSource(Prelude + gemm)
 	if err != nil {
 		t.Fatalf("fastEmuSource: %v", err)
 	}
 	for _, want := range []string{
-		"w->fiber_mode && w->active_mask == 0xffffffffu",
-		"eg_warp_sum_many(&acc[0][0], R * M);",
-		"eg_emu_cur_warp->yield_mbar(lock);",
+		"return eg_emu_warp_butterfly(v, [](float a, float b) { return a + b; });",
+		"return eg_emu_warp_butterfly(v, [](float a, float b) { return fmaxf(a, b); });",
+		"eg_emu_warp_sum_many(&acc[0][0], R * M);",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("fastEmuSource output lacks %q", want)
 		}
 	}
-	if n := strings.Count(got, "eg_emu_cur_warp->finish_mbar(lock);"); n != 2 {
-		t.Errorf("fastEmuSource rewrote %d of the PDL and CLC waits, want 2", n)
-	}
 	for _, tt := range []struct {
 		name, src, old, new string
 	}{
-		{"CLC wait", cudahostemu.CLCHeader(), "if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(5)) {", "if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(6)) {"},
-		{"PDL wait", cudahostemu.PDLHeader(), "++b->delaying;\n        eg_emu_release_delayers(b);", "++b->delaying;\n        eg_emu_wake_delayers();"},
+		{"warp reductions", Prelude, "v = fmaxf(v, __shfl_xor_sync(0xffffffffu, v, m));", "v = fmaxf(__shfl_xor_sync(0xffffffffu, v, m), v);"},
 		{"skinny reduction loop", gemm, "#pragma unroll\n        for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum", "        for (int m = 0; m < M; ++m) acc[r][m] = eg_warp_sum"},
 	} {
 		if !strings.Contains(tt.src, tt.old) {

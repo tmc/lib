@@ -132,7 +132,57 @@ constexpr int warpSize = 32;
 
 // --- blocks, warps and clusters --------------------------------------------
 
+inline thread_local int eg_emu_lane;
 inline void eg_emu_wake_delayers();
+inline void eg_emu_warp_deadlock(uint32_t mask);
+inline void eg_emu_swap_lane_tls(int prev, int next);
+
+struct eg_emu_ctx {
+    uint64_t regs[22] = {};
+};
+
+#if defined(__aarch64__)
+__attribute__((naked)) inline void eg_emu_ctx_swap(eg_emu_ctx* from, const eg_emu_ctx* to) {
+    asm volatile(
+        "stp x19, x20, [x0, #0]\n\t"
+        "stp x21, x22, [x0, #16]\n\t"
+        "stp x23, x24, [x0, #32]\n\t"
+        "stp x25, x26, [x0, #48]\n\t"
+        "stp x27, x28, [x0, #64]\n\t"
+        "stp x29, x30, [x0, #80]\n\t"
+        "mov x2, sp\n\t"
+        "str x2, [x0, #96]\n\t"
+        "stp d8, d9, [x0, #104]\n\t"
+        "stp d10, d11, [x0, #120]\n\t"
+        "stp d12, d13, [x0, #136]\n\t"
+        "stp d14, d15, [x0, #152]\n\t"
+        "ldp x19, x20, [x1, #0]\n\t"
+        "ldp x21, x22, [x1, #16]\n\t"
+        "ldp x23, x24, [x1, #32]\n\t"
+        "ldp x25, x26, [x1, #48]\n\t"
+        "ldp x27, x28, [x1, #64]\n\t"
+        "ldp x29, x30, [x1, #80]\n\t"
+        "ldr x2, [x1, #96]\n\t"
+        "mov sp, x2\n\t"
+        "ldp d8, d9, [x1, #104]\n\t"
+        "ldp d10, d11, [x1, #120]\n\t"
+        "ldp d12, d13, [x1, #136]\n\t"
+        "ldp d14, d15, [x1, #152]\n\t"
+        "ret\n\t"
+    );
+}
+
+__attribute__((naked)) inline void eg_emu_fiber_trampoline() {
+    asm volatile(
+        "mov x0, x20\n\t"
+        "blr x19\n\t"
+        "brk #0\n\t"
+    );
+}
+#else
+inline void eg_emu_ctx_swap(eg_emu_ctx*, const eg_emu_ctx*) {}
+inline void eg_emu_fiber_trampoline() {}
+#endif
 
 struct eg_emu_warp {
     std::mutex mu;
@@ -142,22 +192,160 @@ struct eg_emu_warp {
     uint32_t target_mask[32] = {};
     uint32_t released_eff[32] = {};
     unsigned lane_gen[32] = {};
-    uint64_t val[32] = {};
-    const void* ptr[32] = {};
-    uint32_t regs[32][8] = {};
+    unsigned full_gen = 0;
+    unsigned ldmat_gen = 0xffffffffu;
+    uint64_t val[2][32] = {};
+    uint64_t div_val[32] = {};
+    const void* ptr[2][32] = {};
+    uint32_t ldmat_out[2][32][4] = {};
+    uint32_t regs[2][32][8] = {};
+    std::vector<float> bulk_val[2][32];
     std::atomic<int>* stalled = nullptr;  // the block's count of lanes blocked here
 
+    bool fiber_mode = false;
+    int cur_fiber = -1;
+    int local_stalled = 0;
+    int local_sync_arrived = 0;
+    uint32_t runnable_mask = 0;
+    uint32_t sync_mask = 0;
+    uint32_t mbar_mask = 0;
+    uint32_t cluster_mask = 0;
+    uint32_t named_mask[16] = {};
+    eg_emu_ctx sched_ctx;
+    eg_emu_ctx fiber_ctx[32];
+    dim3 lane_tidx[32];
+    dim3 lane_bidx[32];
+
     explicit eg_emu_warp(int n)
-        : active_mask(n >= 32 ? 0xffffffffu : ((1u << n) - 1u)) {}
+        : active_mask(n >= 32 ? 0xffffffffu : ((1u << n) - 1u)),
+          runnable_mask(active_mask) {}
+
+    int next_runnable(int after_lane) const {
+        uint32_t higher = (after_lane < 31) ? (runnable_mask & ~((1u << (after_lane + 1)) - 1u)) : 0u;
+        return __builtin_ctz(higher ? higher : runnable_mask);
+    }
+
+    void flush_stalled() {
+        if (local_stalled != 0 && stalled) {
+            stalled->fetch_add(local_stalled);
+            local_stalled = 0;
+        }
+    }
+
+    void switch_to(int next) {
+        int prev = cur_fiber;
+        if (next == prev) return;
+        if (prev >= 0) {
+            lane_tidx[prev] = threadIdx;
+            lane_bidx[prev] = blockIdx;
+        }
+        eg_emu_swap_lane_tls(prev, next);
+        cur_fiber = next;
+        if (next >= 0) {
+            eg_emu_lane = next;
+            threadIdx = lane_tidx[next];
+            blockIdx = lane_bidx[next];
+        }
+        eg_emu_ctx* from = (prev >= 0) ? &fiber_ctx[prev] : &sched_ctx;
+        const eg_emu_ctx* to = (next >= 0) ? &fiber_ctx[next] : &sched_ctx;
+        eg_emu_ctx_swap(from, to);
+    }
+
+    void yield_runnable() {
+        if (!fiber_mode || runnable_mask == 0) return;
+        int next = next_runnable(cur_fiber);
+        if (next != cur_fiber) switch_to(next);
+    }
+
+    void yield_mbar(std::unique_lock<std::mutex>& lock) {
+        flush_stalled();
+        const uint32_t bit = 1u << cur_fiber;
+        mbar_mask |= bit;
+        runnable_mask &= ~bit;
+        if (runnable_mask != 0) {
+            int next = next_runnable(cur_fiber);
+            lock.unlock();
+            switch_to(next);
+            lock.lock();
+        }
+    }
+
+    void finish_mbar(std::unique_lock<std::mutex>& lock) {
+        const uint32_t bit = 1u << cur_fiber;
+        mbar_mask &= ~bit;
+        runnable_mask |= bit;
+        if (mbar_mask != 0) {
+            int next = __builtin_ctz(mbar_mask);
+            mbar_mask &= ~(1u << next);
+            runnable_mask |= (1u << next);
+            lock.unlock();
+            switch_to(next);
+            lock.lock();
+        }
+    }
 
     uint32_t sync(uint32_t mask, int lane) {
-        std::unique_lock<std::mutex> lock(mu);
         const uint32_t bit = 1u << lane;
         if (!(mask & bit)) {
             std::fprintf(stderr, "cudahostemu: lane %d not in warp sync mask %#x\n", lane, mask);
             std::fflush(stderr);
             std::_Exit(3);
         }
+        if (fiber_mode) {
+            uint32_t eff = mask & active_mask;
+            for (uint32_t m = eff & arrived_mask; m; m &= m - 1) {
+                int k = __builtin_ctz(m);
+                if ((target_mask[k] & active_mask) != eff) {
+                    std::fprintf(stderr, "cudahostemu: conflicting warp sync masks %#x (lane %d) and %#x (lane %d)\n",
+                                 mask, lane, target_mask[k], k);
+                    std::fflush(stderr);
+                    std::_Exit(3);
+                }
+            }
+            arrived_mask |= bit;
+            target_mask[lane] = mask;
+            unsigned g = lane_gen[lane];
+            if ((arrived_mask & eff) == eff) {
+                arrived_mask &= ~eff;
+                if (eff == 0xffffffffu) ++full_gen;
+                for (uint32_t m = eff; m; m &= m - 1) {
+                    int k = __builtin_ctz(m);
+                    target_mask[k] = 0;
+                    released_eff[k] = eff;
+                    ++lane_gen[k];
+                }
+                int released_others = __builtin_popcount(eff) - 1;
+                local_stalled -= released_others;
+                if (local_stalled < 0) {
+                    if (stalled) stalled->fetch_add(local_stalled);
+                    local_stalled = 0;
+                }
+                runnable_mask |= eff;
+                int next = __builtin_ctz(runnable_mask);
+                if (next != lane) switch_to(next);
+                return eff;
+            }
+            runnable_mask &= ~bit;
+            ++local_stalled;
+            while (lane_gen[lane] == g) {
+                if (runnable_mask != 0) {
+                    switch_to(next_runnable(lane));
+                    continue;
+                }
+                if (mbar_mask != 0) {
+                    flush_stalled();
+                    int next = __builtin_ctz(mbar_mask);
+                    mbar_mask &= ~(1u << next);
+                    runnable_mask |= (1u << next);
+                    switch_to(next);
+                    continue;
+                }
+                flush_stalled();
+                eg_emu_warp_deadlock(mask);
+            }
+            return released_eff[lane];
+        }
+        std::unique_lock<std::mutex> lock(mu);
         uint32_t eff = mask & active_mask;
         for (uint32_t m = eff & arrived_mask; m; m &= m - 1) {
             int k = __builtin_ctz(m);
@@ -173,6 +361,7 @@ struct eg_emu_warp {
         unsigned g = lane_gen[lane];
         if ((arrived_mask & eff) == eff) {
             arrived_mask &= ~eff;
+            if (eff == 0xffffffffu) ++full_gen;
             for (uint32_t m = eff; m; m &= m - 1) {
                 int k = __builtin_ctz(m);
                 target_mask[k] = 0;
@@ -192,6 +381,32 @@ struct eg_emu_warp {
     }
 
     void drop(int lane) {
+        if (fiber_mode) {
+            active_mask &= ~(1u << lane);
+            runnable_mask &= ~(1u << lane);
+            for (int k = 0; k < 32; ++k) {
+                if (!(arrived_mask & (1u << k))) continue;
+                uint32_t eff = target_mask[k] & active_mask;
+                if (eff && (arrived_mask & eff) == eff) {
+                    arrived_mask &= ~eff;
+                    for (uint32_t m = eff; m; m &= m - 1) {
+                        int j = __builtin_ctz(m);
+                        target_mask[j] = 0;
+                        released_eff[j] = eff;
+                        ++lane_gen[j];
+                    }
+                    int released = __builtin_popcount(eff);
+                    local_stalled -= released;
+                    if (local_stalled < 0) {
+                        if (stalled) stalled->fetch_add(local_stalled);
+                        local_stalled = 0;
+                    }
+                    runnable_mask |= eff;
+                }
+            }
+            flush_stalled();
+            return;
+        }
         std::lock_guard<std::mutex> lock(mu);
         active_mask &= ~(1u << lane);
         bool woke = false;
@@ -363,7 +578,6 @@ struct eg_emu_cluster {
 inline thread_local eg_emu_block* eg_emu_cur_block;
 inline thread_local eg_emu_warp* eg_emu_cur_warp;
 inline thread_local eg_emu_cluster* eg_emu_cur_cluster;
-inline thread_local int eg_emu_lane;
 inline thread_local int eg_emu_rank;
 inline thread_local int& eg_emu_cluster_rank = eg_emu_rank;
 
@@ -393,6 +607,12 @@ inline thread_local int& eg_emu_cluster_rank = eg_emu_rank;
 // for a few microseconds by the draw. A seed replays the same draws, not
 // the host's exact interleaving.
 //
+// EG_EMU_FIBERS 1 selects the fiber engine, which runs the lanes of a warp
+// as fibers on one host thread (on arm64; elsewhere it runs threads from a
+// pool) instead of starting a host thread per emulated thread. Lanes then
+// switch only where they synchronize or wait; results do not change for a
+// program free of data races.
+//
 // EG_EMU_CLOCK_STEP_NS n > 0 makes eg_emu_now_ns a virtual clock: one
 // process-wide counter that every read advances by n, so a bounded wait
 // times out after a number of polls instead of host time. It is the rule
@@ -412,6 +632,9 @@ inline thread_local int& eg_emu_cluster_rank = eg_emu_rank;
 #endif
 #ifndef EG_EMU_SCHED_POINTS
 #define EG_EMU_SCHED_POINTS 0
+#endif
+#ifndef EG_EMU_FIBERS
+#define EG_EMU_FIBERS 0
 #endif
 #ifndef EG_EMU_CLOCK_STEP_NS
 #define EG_EMU_CLOCK_STEP_NS 0
@@ -572,6 +795,7 @@ template <class F> bool eg_emu_spin_until(F done) {
                 break;
             }
         }
+        if (eg_emu_cur_warp) eg_emu_cur_warp->yield_runnable();
         std::this_thread::yield();
         eg_emu_sched_point();
     }
@@ -590,9 +814,79 @@ inline void eg_emu_sync_release(eg_emu_block* b, int waiters) {
     b->sync_cv.notify_all();
 }
 
+inline void eg_emu_warp_deadlock(uint32_t mask) {
+    if (eg_emu_block* b = eg_emu_cur_block) {
+        std::lock_guard<std::mutex> lock(b->bar_mu);
+        eg_emu_check_deadlock(b, "warp sync");
+    }
+    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) warp deadlock in sync mask %#x\n",
+                 blockIdx.x, blockIdx.y, blockIdx.z, mask);
+    std::fflush(stderr);
+    std::_Exit(3);
+}
+
 inline void __syncthreads() {
     eg_emu_sched_point();
     eg_emu_block* b = eg_emu_cur_block;
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (w && w->fiber_mode) {
+        const uint32_t bit = 1u << eg_emu_lane;
+        w->sync_mask |= bit;
+        w->runnable_mask &= ~bit;
+        ++w->local_sync_arrived;
+        if (w->runnable_mask != 0) {
+            w->switch_to(w->next_runnable(eg_emu_lane));
+            return;
+        }
+        w->flush_stalled();
+        std::unique_lock<std::mutex> lock(b->bar_mu);
+        const unsigned g = b->sync_gen;
+        for (;;) {
+            if (w->local_sync_arrived > 0) {
+                int arr = w->local_sync_arrived;
+                w->local_sync_arrived = 0;
+                b->sync_arrived += arr;
+                if (b->sync_arrived == b->live_threads) {
+                    eg_emu_sync_release(b, b->sync_arrived - arr);
+                    break;
+                }
+                b->waiting_sync += arr;
+            }
+            if (b->sync_gen != g) break;
+            if (w->runnable_mask != 0) {
+                int next = w->next_runnable(eg_emu_lane);
+                lock.unlock();
+                w->switch_to(next);
+                if (b->sync_gen != g) return;
+                lock.lock();
+                continue;
+            }
+            if (w->mbar_mask != 0) {
+                int next = __builtin_ctz(w->mbar_mask);
+                w->mbar_mask &= ~(1u << next);
+                w->runnable_mask |= (1u << next);
+                lock.unlock();
+                w->switch_to(next);
+                if (b->sync_gen != g) return;
+                lock.lock();
+                continue;
+            }
+            eg_emu_check_deadlock(b, "__syncthreads");
+            eg_emu_release_delayers(b);
+            b->sync_cv.wait(lock, [&] { return b->sync_gen != g; });
+        }
+        if (w->sync_mask != 0) {
+            w->runnable_mask |= w->sync_mask;
+            w->sync_mask = 0;
+            int next = __builtin_ctz(w->runnable_mask);
+            if (next != eg_emu_lane) {
+                lock.unlock();
+                w->switch_to(next);
+                return;
+            }
+        }
+        return;
+    }
     std::unique_lock<std::mutex> lock(b->bar_mu);
     if (++b->sync_arrived == b->live_threads) {
         eg_emu_sync_release(b, b->sync_arrived - 1);
@@ -628,6 +922,7 @@ inline void eg_emu_bar_sync(int id, int count) {
         std::fflush(stderr);
         std::_Exit(3);
     }
+    eg_emu_warp* w = eg_emu_cur_warp;
     ++nb.arrived;
     ++b->waiting_named;
     if (nb.arrived == nb.expected) {
@@ -636,6 +931,64 @@ inline void eg_emu_bar_sync(int id, int count) {
         nb.expected = 0;
         ++nb.gen;
         nb.cv.notify_all();
+        if (w && w->fiber_mode && w->named_mask[id] != 0) {
+            w->runnable_mask |= w->named_mask[id];
+            w->named_mask[id] = 0;
+            int next = __builtin_ctz(w->runnable_mask);
+            if (next != eg_emu_lane) {
+                lock.unlock();
+                w->switch_to(next);
+                return;
+            }
+        }
+        return;
+    }
+    unsigned g = nb.gen;
+    if (w && w->fiber_mode) {
+        w->flush_stalled();
+        const uint32_t bit = 1u << eg_emu_lane;
+        w->named_mask[id] |= bit;
+        w->runnable_mask &= ~bit;
+        if (w->runnable_mask != 0) {
+            int next = w->next_runnable(eg_emu_lane);
+            lock.unlock();
+            w->switch_to(next);
+            return;
+        }
+        while (nb.gen == g) {
+            if (w->mbar_mask != 0) {
+                int next = __builtin_ctz(w->mbar_mask);
+                w->mbar_mask &= ~(1u << next);
+                w->runnable_mask |= (1u << next);
+                lock.unlock();
+                w->switch_to(next);
+                if (nb.gen != g) return;
+                lock.lock();
+                continue;
+            }
+            for (int j = 0; j < 16; ++j) {
+                auto& m = b->named[j];
+                if (m.arrived > 0 && (b->live_threads < m.expected || b->waiting_named == b->live_threads)) {
+                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived)\n",
+                                 blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
+                    std::fflush(stderr);
+                    std::_Exit(3);
+                }
+            }
+            eg_emu_check_deadlock(b, "named barrier");
+            eg_emu_release_delayers(b);
+            nb.cv.wait(lock, [&] { return nb.gen != g; });
+        }
+        if (w->named_mask[id] != 0) {
+            w->runnable_mask |= w->named_mask[id];
+            w->named_mask[id] = 0;
+            int next = __builtin_ctz(w->runnable_mask);
+            if (next != eg_emu_lane) {
+                lock.unlock();
+                w->switch_to(next);
+                return;
+            }
+        }
         return;
     }
     for (int j = 0; j < 16; ++j) {
@@ -649,7 +1002,6 @@ inline void eg_emu_bar_sync(int id, int count) {
     }
     eg_emu_check_deadlock(b, "named barrier");
     eg_emu_release_delayers(b);
-    unsigned g = nb.gen;
     nb.cv.wait(lock, [&] { return nb.gen != g; });
 }
 inline void bar_sync(int id, int count) { eg_emu_bar_sync(id, count); }
@@ -673,6 +1025,27 @@ inline void eg_emu_cluster_sync() {
         std::fprintf(stderr, "cudahostemu: cluster_sync outside cluster\n");
         std::fflush(stderr);
         std::_Exit(3);
+    }
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (w && w->fiber_mode) {
+        w->flush_stalled();
+        const uint32_t bit = 1u << eg_emu_lane;
+        w->cluster_mask |= bit;
+        w->runnable_mask &= ~bit;
+        if (w->runnable_mask != 0) {
+            w->switch_to(w->next_runnable(eg_emu_lane));
+            return;
+        }
+        int cnt = __builtin_popcount(w->cluster_mask);
+        eg_emu_cur_block->cluster_stalled.fetch_add(cnt);
+        eg_emu_wake_delayers();
+        eg_emu_cur_cluster->bar.arrive_and_wait();
+        eg_emu_cur_block->cluster_stalled.fetch_sub(cnt);
+        w->runnable_mask |= w->cluster_mask;
+        w->cluster_mask = 0;
+        int next = __builtin_ctz(w->runnable_mask);
+        if (next != eg_emu_lane) w->switch_to(next);
+        return;
     }
     eg_emu_cur_block->cluster_stalled.fetch_add(1);
     eg_emu_wake_delayers();
@@ -945,13 +1318,70 @@ template <typename T> T eg_emu_exchange(unsigned mask, T v, int src) {
     eg_emu_warp* w = eg_emu_cur_warp;
     uint64_t bits = 0;
     std::memcpy(&bits, &v, sizeof(T));
-    w->val[eg_emu_lane] = bits;
+    if (w->fiber_mode && mask == 0xffffffffu && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->val[slot][eg_emu_lane] = bits;
+        w->sync(0xffffffffu, eg_emu_lane);
+        uint64_t got = w->val[slot][src & 31];
+        T r;
+        std::memcpy(&r, &got, sizeof(T));
+        return r;
+    }
+    w->div_val[eg_emu_lane] = bits;
     w->sync(mask, eg_emu_lane);
-    uint64_t got = w->val[src & 31];
+    uint64_t got = w->div_val[src & 31];
     w->sync(mask, eg_emu_lane);
     T r;
     std::memcpy(&r, &got, sizeof(T));
     return r;
+}
+// eg_emu_warp_butterfly reduces v by op over a full warp as a butterfly of
+// __shfl_xor_sync with masks 16, 8, 4, 2 and 1 does, and returns the result
+// in every lane. Under fibers it does so in one warp exchange, not five.
+template <class Op> float eg_emu_warp_butterfly(float v, Op op) {
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (w->fiber_mode && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->val[slot][eg_emu_lane] = __float_as_uint(v);
+        w->sync(0xffffffffu, eg_emu_lane);
+        float b[32];
+        for (int i = 0; i < 32; ++i) b[i] = __uint_as_float((uint32_t)w->val[slot][i]);
+        for (int m = 16; m > 0; m >>= 1) {
+            float nxt[32];
+            for (int i = 0; i < 32; ++i) nxt[i] = op(b[i], b[i ^ m]);
+            for (int i = 0; i < 32; ++i) b[i] = nxt[i];
+        }
+        return b[eg_emu_lane];
+    }
+    for (int m = 16; m > 0; m >>= 1) v = op(v, eg_emu_exchange(0xffffffffu, v, eg_emu_lane ^ m));
+    return v;
+}
+
+// eg_emu_warp_sum_many sums each of v[0:n] over a full warp, as
+// eg_emu_warp_butterfly does one value.
+inline void eg_emu_warp_sum_many(float* v, int n) {
+    eg_emu_warp* w = eg_emu_cur_warp;
+    if (w->fiber_mode && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->bulk_val[slot][eg_emu_lane].assign(v, v + n);
+        w->sync(0xffffffffu, eg_emu_lane);
+        for (int k = 0; k < n; ++k) {
+            float b[32];
+            for (int i = 0; i < 32; ++i) b[i] = w->bulk_val[slot][i][k];
+            for (int m = 16; m > 0; m >>= 1) {
+                float nxt[32];
+                for (int i = 0; i < 32; ++i) nxt[i] = b[i] + b[i ^ m];
+                for (int i = 0; i < 32; ++i) b[i] = nxt[i];
+            }
+            v[k] = b[eg_emu_lane];
+        }
+        return;
+    }
+    for (int k = 0; k < n; ++k) {
+        float x = v[k];
+        for (int m = 16; m > 0; m >>= 1) x += eg_emu_exchange(0xffffffffu, x, eg_emu_lane ^ m);
+        v[k] = x;
+    }
 }
 template <typename T> T __shfl_xor_sync(unsigned mask, T v, int m, int = 32) {
     return eg_emu_exchange(mask, v, eg_emu_lane ^ m);
@@ -972,12 +1402,23 @@ template <typename T> T __shfl_up_sync(unsigned mask, T v, int d, int width = 32
 
 inline unsigned __ballot_sync(unsigned mask, int pred) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    w->val[eg_emu_lane] = pred != 0;
+    if (w->fiber_mode && mask == 0xffffffffu && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->val[slot][eg_emu_lane] = pred != 0;
+        uint32_t eff = w->sync(0xffffffffu, eg_emu_lane);
+        unsigned r = 0;
+        for (uint32_t m = eff; m; m &= m - 1) {
+            int i = __builtin_ctz(m);
+            r |= (unsigned)(w->val[slot][i] & 1) << i;
+        }
+        return r;
+    }
+    w->div_val[eg_emu_lane] = pred != 0;
     uint32_t eff = w->sync(mask, eg_emu_lane);
     unsigned r = 0;
     for (uint32_t m = eff; m; m &= m - 1) {
         int i = __builtin_ctz(m);
-        r |= (unsigned)(w->val[i] & 1) << i;
+        r |= (unsigned)(w->div_val[i] & 1) << i;
     }
     w->sync(mask, eg_emu_lane);
     return r;
@@ -987,12 +1428,23 @@ inline int __any_sync(unsigned mask, int pred) {
 }
 inline int __all_sync(unsigned mask, int pred) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    w->val[eg_emu_lane] = pred != 0;
+    if (w->fiber_mode && mask == 0xffffffffu && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->val[slot][eg_emu_lane] = pred != 0;
+        uint32_t eff = w->sync(0xffffffffu, eg_emu_lane);
+        int r = 1;
+        for (uint32_t m = eff; m; m &= m - 1) {
+            int i = __builtin_ctz(m);
+            if (!(w->val[slot][i] & 1)) r = 0;
+        }
+        return r;
+    }
+    w->div_val[eg_emu_lane] = pred != 0;
     uint32_t eff = w->sync(mask, eg_emu_lane);
     int r = 1;
     for (uint32_t m = eff; m; m &= m - 1) {
         int i = __builtin_ctz(m);
-        if (!(w->val[i] & 1)) r = 0;
+        if (!(w->div_val[i] & 1)) r = 0;
     }
     w->sync(mask, eg_emu_lane);
     return r;
@@ -1051,7 +1503,19 @@ inline void eg_emu_cp_async_wait(int n) {
 // not wait for a stage to be released therefore overwrites it, with 0xff,
 // before its consumer reads. A thread that waits forever, and an exit with
 // transaction bytes outstanding, fail loudly. With EG_EMU_SYNC_MBAR defined,
-// copies land at issue and waits return when satisfied.
+// as a macro or as an environment variable of the running program, copies
+// land at issue and waits return when satisfied.
+
+// eg_emu_sync_mbar reports whether EG_EMU_SYNC_MBAR is defined, as a macro
+// or in the environment, which it reads once.
+inline bool eg_emu_sync_mbar() {
+#if defined(EG_EMU_SYNC_MBAR)
+    return true;
+#else
+    static const bool sync = std::getenv("EG_EMU_SYNC_MBAR") != nullptr;
+    return sync;
+#endif
+}
 
 inline eg_emu_mbar& eg_emu_mbar_get(eg_emu_block* b, uint64_t* bar, const char* op) {
     auto it = b->mbars.find(bar);
@@ -1079,9 +1543,7 @@ inline void eg_emu_mbar_advance(eg_emu_block* b, eg_emu_mbar& m) {
         w->done = true;
         w->gen = b->delay_gen;
         --b->waiting_mbar;
-#if !defined(EG_EMU_SYNC_MBAR)
-        ++b->delaying;
-#endif
+        if (!eg_emu_sync_mbar()) ++b->delaying;
     }
     m.waiters.swap(rest);
     b->mbar_cv.notify_all();
@@ -1169,20 +1631,15 @@ inline void eg_emu_mbar_arrive(uint64_t* bar) { eg_emu_mbar_arrive_tx(bar, 0, "e
 // with the block's barrier mutex held.
 inline void eg_emu_mbar_arrive_effect(uint64_t* bar, std::function<void()> effect) {
     eg_emu_block* b = eg_emu_cur_block;
-#if defined(EG_EMU_SYNC_MBAR)
-    {
+    if (eg_emu_sync_mbar()) {
         std::lock_guard<std::mutex> lock(b->bar_mu);
         effect();
-    }
-    eg_emu_mbar_arrive_tx(bar, 0, "eg_emu_mbar_arrive_effect");
-#else
-    {
+    } else {
         std::lock_guard<std::mutex> lock(b->bar_mu);
         eg_emu_mbar& m = eg_emu_mbar_get(b, bar, "eg_emu_mbar_arrive_effect");
         m.effects.push_back({m.phase, std::move(effect)});
     }
     eg_emu_mbar_arrive_tx(bar, 0, "eg_emu_mbar_arrive_effect");
-#endif
 }
 
 // eg_emu_mbar_arrive_expect_tx is mbarrier.arrive.expect_tx: the phase
@@ -1209,9 +1666,7 @@ inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
     if ((m.phase & 1) != phase_parity) {
         c = m.phase - 1;
         gen = b->delay_gen;
-#if !defined(EG_EMU_SYNC_MBAR)
-        ++b->delaying;
-#endif
+        if (!eg_emu_sync_mbar()) ++b->delaying;
     } else {
         eg_emu_mbar_waiter w{m.phase};
         m.waiters.push_back(&w);
@@ -1219,23 +1674,43 @@ inline void eg_emu_mbar_wait(uint64_t* bar, int phase_parity) {
         eg_emu_check_deadlock(b, "mbarrier wait");
         eg_emu_release_delayers(b);
         while (!w.done) {
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->runnable_mask != (1u << eg_emu_lane)) {
+                eg_emu_cur_warp->yield_mbar(lock);
+                continue;
+            }
+            eg_emu_check_deadlock(b, "mbarrier wait");
+            eg_emu_release_delayers(b);
             b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
-            if (!w.done) eg_emu_check_deadlock(b, "mbarrier wait");
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->mbar_mask != 0) {
+                eg_emu_cur_warp->runnable_mask |= eg_emu_cur_warp->mbar_mask;
+                eg_emu_cur_warp->mbar_mask = 0;
+            }
         }
         c = w.target;
         gen = w.gen;
     }
-#if !defined(EG_EMU_SYNC_MBAR)
-    while (b->delay_gen == gen) {
-        if (eg_emu_quiescent(b)) {
-            ++b->delay_gen;
-            b->delaying = 0;
-            b->mbar_cv.notify_all();
-            break;
+    if (!eg_emu_sync_mbar()) {
+        while (b->delay_gen == gen) {
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->runnable_mask != (1u << eg_emu_lane)) {
+                eg_emu_cur_warp->yield_mbar(lock);
+                continue;
+            }
+            if (eg_emu_quiescent(b)) {
+                ++b->delay_gen;
+                b->delaying = 0;
+                b->mbar_cv.notify_all();
+                break;
+            }
+            b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
+            if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode && eg_emu_cur_warp->mbar_mask != 0) {
+                eg_emu_cur_warp->runnable_mask |= eg_emu_cur_warp->mbar_mask;
+                eg_emu_cur_warp->mbar_mask = 0;
+            }
         }
-        b->mbar_cv.wait_for(lock, std::chrono::microseconds(200));
     }
-#endif
+    if (eg_emu_cur_warp && eg_emu_cur_warp->fiber_mode) {
+        eg_emu_cur_warp->finish_mbar(lock);
+    }
     eg_emu_mbar_deliver(b, m, c);
 }
 
@@ -1272,14 +1747,14 @@ inline void eg_emu_bulk_issue(unsigned char* dst, std::vector<unsigned char> dat
         m.tx = 0;
         eg_emu_mbar_advance(b, m);
     }
-#if defined(EG_EMU_SYNC_MBAR)
-    std::memcpy(dst, data.data(), n);
-#else
-    std::memset(dst, 0xff, n);
-    const uint64_t seq = ++b->bulk_seq;
-    b->bulk.emplace(dst, eg_emu_bulk{bar, m.phase, seq, std::move(data)});
-    m.copies.push_back({dst, seq});
-#endif
+    if (eg_emu_sync_mbar()) {
+        std::memcpy(dst, data.data(), n);
+    } else {
+        std::memset(dst, 0xff, n);
+        const uint64_t seq = ++b->bulk_seq;
+        b->bulk.emplace(dst, eg_emu_bulk{bar, m.phase, seq, std::move(data)});
+        m.copies.push_back({dst, seq});
+    }
     m.tx -= rest;
     eg_emu_mbar_advance(b, m);
 }
@@ -1489,14 +1964,35 @@ inline uint32_t eg_emu_prmt(uint32_t a, uint32_t b, uint32_t sel) {
 // 2(l%4) and 2(l%4)+1.
 inline void eg_emu_ldmatrix_x4(uint32_t r[4], const void* row, bool trans) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    w->ptr[eg_emu_lane] = row;
+    if (w->fiber_mode && w->active_mask == 0xffffffffu) {
+        unsigned slot = w->full_gen & 1u;
+        w->ptr[slot][eg_emu_lane] = row;
+        w->sync(0xffffffffu, eg_emu_lane);
+        if (w->ldmat_gen != w->full_gen) {
+            w->ldmat_gen = w->full_gen;
+            for (int l = 0; l < 32; ++l) {
+                for (int j = 0; j < 4; ++j) {
+                    uint16_t h[2];
+                    for (int k = 0; k < 2; ++k) {
+                        int rr = l / 4, cc = 2 * (l % 4) + k;
+                        if (trans) std::swap(rr, cc);
+                        std::memcpy(&h[k], (const uint16_t*)w->ptr[slot][8 * j + rr] + cc, 2);
+                    }
+                    w->ldmat_out[slot][l][j] = h[0] | ((uint32_t)h[1] << 16);
+                }
+            }
+        }
+        for (int j = 0; j < 4; ++j) r[j] = w->ldmat_out[slot][eg_emu_lane][j];
+        return;
+    }
+    w->ptr[0][eg_emu_lane] = row;
     w->sync(0xffffffffu, eg_emu_lane);
     for (int j = 0; j < 4; ++j) {
         uint16_t h[2];
         for (int k = 0; k < 2; ++k) {
             int rr = eg_emu_lane / 4, cc = 2 * (eg_emu_lane % 4) + k;
             if (trans) std::swap(rr, cc);
-            std::memcpy(&h[k], (const uint16_t*)w->ptr[8 * j + rr] + cc, 2);
+            std::memcpy(&h[k], (const uint16_t*)w->ptr[0][8 * j + rr] + cc, 2);
         }
         r[j] = h[0] | ((uint32_t)h[1] << 16);
     }
@@ -1512,7 +2008,8 @@ inline float eg_emu_f16(uint32_t reg, int half) { return eg_emu_f16_value(half ?
 template <float (*eg_emu_elem)(uint32_t, int)>
 inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2], const float c[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    uint32_t* mine = w->regs[eg_emu_lane];
+    unsigned slot = (w->fiber_mode && w->active_mask == 0xffffffffu) ? (w->full_gen & 1u) : 0u;
+    uint32_t* mine = w->regs[slot][eg_emu_lane];
     for (int i = 0; i < 4; ++i) mine[i] = a[i];
     mine[4] = b[0];
     mine[5] = b[1];
@@ -1520,11 +2017,11 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
     auto A = [&](int row, int col) {
         int lane = (row % 8) * 4 + (col % 8) / 2;
         int reg = (row / 8) + 2 * (col / 8);
-        return eg_emu_elem(w->regs[lane][reg], col & 1);
+        return eg_emu_elem(w->regs[slot][lane][reg], col & 1);
     };
     auto B = [&](int k, int col) {
         int lane = col * 4 + (k % 8) / 2;
-        return eg_emu_elem(w->regs[lane][4 + k / 8], k & 1);
+        return eg_emu_elem(w->regs[slot][lane][4 + k / 8], k & 1);
     };
     int g = eg_emu_lane / 4, t = eg_emu_lane % 4;
     float out[4];
@@ -1534,7 +2031,7 @@ inline void eg_emu_mma_16816(float d[4], const uint32_t a[4], const uint32_t b[2
         for (int k = 0; k < 16; ++k) acc += A(row, k) * B(k, col);
         out[i] = acc;
     }
-    w->sync(0xffffffffu, eg_emu_lane);
+    if (!w->fiber_mode || w->active_mask != 0xffffffffu) w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];
 }
 
@@ -1550,7 +2047,8 @@ inline void eg_emu_mma_f16_16816(float d[4], const uint32_t a[4], const uint32_t
 // a2 (g, 4t+16..), a3 (g+8, 4t+16..); b0 (k 4t.., n g), b1 (k 4t+16.., n g).
 inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_t b[2], const float c[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    uint32_t* mine = w->regs[eg_emu_lane];
+    unsigned slot = (w->fiber_mode && w->active_mask == 0xffffffffu) ? (w->full_gen & 1u) : 0u;
+    uint32_t* mine = w->regs[slot][eg_emu_lane];
     for (int i = 0; i < 4; ++i) mine[i] = a[i];
     mine[4] = b[0];
     mine[5] = b[1];
@@ -1558,11 +2056,11 @@ inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_
     auto A = [&](int row, int col) {
         int lane = (row % 8) * 4 + (col % 16) / 4;
         int reg = (row / 8) + 2 * (col / 16);
-        return eg_emu_e4m3((w->regs[lane][reg] >> (8 * (col % 4))) & 0xff);
+        return eg_emu_e4m3((w->regs[slot][lane][reg] >> (8 * (col % 4))) & 0xff);
     };
     auto B = [&](int k, int col) {
         int lane = col * 4 + (k % 16) / 4;
-        return eg_emu_e4m3((w->regs[lane][4 + k / 16] >> (8 * (k % 4))) & 0xff);
+        return eg_emu_e4m3((w->regs[slot][lane][4 + k / 16] >> (8 * (k % 4))) & 0xff);
     };
     int g = eg_emu_lane / 4, t = eg_emu_lane % 4;
     float out[4];
@@ -1572,7 +2070,7 @@ inline void eg_emu_mma_e4m3_16832(float d[4], const uint32_t a[4], const uint32_
         for (int k = 0; k < 32; ++k) acc += A(row, k) * B(k, col);
         out[i] = acc;
     }
-    w->sync(0xffffffffu, eg_emu_lane);
+    if (!w->fiber_mode || w->active_mask != 0xffffffffu) w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];
 }
 
@@ -1615,7 +2113,8 @@ inline float eg_emu_nvfp4_accumulate(float c, const float a[64], const float b[6
 // eg_emu_nvfp4_accumulate.
 inline void eg_emu_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32_t b[2], uint32_t sfa, uint32_t sfb) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    uint32_t* mine = w->regs[eg_emu_lane];
+    unsigned slot = (w->fiber_mode && w->active_mask == 0xffffffffu) ? (w->full_gen & 1u) : 0u;
+    uint32_t* mine = w->regs[slot][eg_emu_lane];
     for (int i = 0; i < 4; ++i) mine[i] = a[i];
     mine[4] = b[0];
     mine[5] = b[1];
@@ -1629,17 +2128,17 @@ inline void eg_emu_mma_nvfp4_16864(float d[4], const uint32_t a[4], const uint32
         float av[64], bv[64], sav[4], sbv[4];
         for (int k = 0; k < 64; ++k) {
             const int alane = (row % 8) * 4 + (k % 32) / 8, areg = (row / 8) + 2 * (k / 32);
-            av[k] = eg_emu_e2m1((w->regs[alane][areg] >> (4 * (k % 8))) & 0xfu);
+            av[k] = eg_emu_e2m1((w->regs[slot][alane][areg] >> (4 * (k % 8))) & 0xfu);
             const int blane = col * 4 + (k % 32) / 8;
-            bv[k] = eg_emu_e2m1((w->regs[blane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
+            bv[k] = eg_emu_e2m1((w->regs[slot][blane][4 + k / 32] >> (4 * (k % 8))) & 0xfu);
         }
         for (int blk = 0; blk < 4; ++blk) {
-            sav[blk] = eg_emu_e4m3((w->regs[(row % 8) * 4 + (row / 8)][6] >> (8 * blk)) & 0xffu);
-            sbv[blk] = eg_emu_e4m3((w->regs[col * 4][7] >> (8 * blk)) & 0xffu);
+            sav[blk] = eg_emu_e4m3((w->regs[slot][(row % 8) * 4 + (row / 8)][6] >> (8 * blk)) & 0xffu);
+            sbv[blk] = eg_emu_e4m3((w->regs[slot][col * 4][7] >> (8 * blk)) & 0xffu);
         }
         out[i] = eg_emu_nvfp4_accumulate(d[i], av, bv, sav, sbv);
     }
-    w->sync(0xffffffffu, eg_emu_lane);
+    if (!w->fiber_mode || w->active_mask != 0xffffffffu) w->sync(0xffffffffu, eg_emu_lane);
     for (int i = 0; i < 4; ++i) d[i] = out[i];
 }
 
@@ -1703,7 +2202,8 @@ inline float eg_emu_wgmma_smem_elem(eg_emu_wg_kind kind, uint64_t desc, int r, i
 // and an operand overwritten before the wait changes the result. Ops on
 // the same accumulator chain, as a k-loop does, in issue order. A thread
 // that returns with ops pending is an error. Without eg_emu_wgmma_fence, or
-// with EG_EMU_SYNC_WGMMA defined, mma_async completes at once.
+// with EG_EMU_SYNC_WGMMA defined, as a macro or as an environment variable
+// of the running program, mma_async completes at once.
 struct eg_emu_wg_op {
     eg_emu_wg_kind kind;
     float* d;
@@ -1720,9 +2220,73 @@ struct eg_emu_wg_acc {
     int pending;
 };
 inline thread_local bool eg_emu_wg_async;
+
+// eg_emu_sync_wgmma reports whether EG_EMU_SYNC_WGMMA is defined, as a
+// macro or in the environment, which it reads once.
+inline bool eg_emu_sync_wgmma() {
+#if defined(EG_EMU_SYNC_WGMMA)
+    return true;
+#else
+    static const bool sync = std::getenv("EG_EMU_SYNC_WGMMA") != nullptr;
+    return sync;
+#endif
+}
 inline thread_local std::vector<eg_emu_wg_op> eg_emu_wg_pending;
 inline thread_local std::vector<eg_emu_wg_acc> eg_emu_wg_accs;
 inline thread_local int eg_emu_wg_committed;
+
+struct eg_emu_warp_tls_bank {
+    std::vector<eg_emu_cp> cp_pending[32];
+    int cp_committed[32] = {};
+    bool wg_async[32] = {};
+    std::vector<eg_emu_wg_op> wg_pending[32];
+    std::vector<eg_emu_wg_acc> wg_accs[32];
+    int wg_committed[32] = {};
+    uint64_t sched_state[32] = {};
+    // reset clears the lanes of warp w of the block at linear index block,
+    // and seeds their schedule points as eg_emu_run_group seeds a thread's.
+    void reset(int nlanes, uint64_t block, int w) {
+        for (int i = 0; i < nlanes; ++i) {
+            sched_state[i] = (uint64_t)EG_EMU_SEED ^ (block << 20) ^ (uint64_t)(32 * w + i);
+            eg_emu_mix(sched_state[i]);
+            cp_pending[i].clear();
+            cp_committed[i] = 0;
+            wg_async[i] = false;
+            wg_pending[i].clear();
+            wg_accs[i].clear();
+            wg_committed[i] = 0;
+        }
+    }
+};
+inline thread_local eg_emu_warp_tls_bank eg_emu_tls_bank;
+
+inline void eg_emu_swap_lane_tls(int prev, int next) {
+    auto& b = eg_emu_tls_bank;
+    if (prev >= 0) {
+        if (!eg_emu_cp_pending.empty() || !b.cp_pending[prev].empty())
+            b.cp_pending[prev].swap(eg_emu_cp_pending);
+        b.cp_committed[prev] = eg_emu_cp_committed;
+        b.wg_async[prev] = eg_emu_wg_async;
+        if (!eg_emu_wg_pending.empty() || !b.wg_pending[prev].empty())
+            b.wg_pending[prev].swap(eg_emu_wg_pending);
+        if (!eg_emu_wg_accs.empty() || !b.wg_accs[prev].empty())
+            b.wg_accs[prev].swap(eg_emu_wg_accs);
+        b.wg_committed[prev] = eg_emu_wg_committed;
+        b.sched_state[prev] = eg_emu_sched_state;
+    }
+    if (next >= 0) {
+        if (!eg_emu_cp_pending.empty() || !b.cp_pending[next].empty())
+            eg_emu_cp_pending.swap(b.cp_pending[next]);
+        eg_emu_cp_committed = b.cp_committed[next];
+        eg_emu_wg_async = b.wg_async[next];
+        if (!eg_emu_wg_pending.empty() || !b.wg_pending[next].empty())
+            eg_emu_wg_pending.swap(b.wg_pending[next]);
+        if (!eg_emu_wg_accs.empty() || !b.wg_accs[next].empty())
+            eg_emu_wg_accs.swap(b.wg_accs[next]);
+        eg_emu_wg_committed = b.wg_committed[next];
+        eg_emu_sched_state = b.sched_state[next];
+    }
+}
 
 // eg_emu_wgmma_math computes wgmma.mma_async m64nNk16 (bf16/f16) or m64nNk32
 // (e4m3) for one thread's elements. Thread i of the warpgroup holds
@@ -1751,9 +2315,7 @@ inline void eg_emu_wgmma_bf16_math(float* d, uint64_t da, uint64_t db, int n) {
 }
 
 inline void eg_emu_wgmma_fence() {
-#if !defined(EG_EMU_SYNC_WGMMA)
-    eg_emu_wg_async = true;
-#endif
+    if (!eg_emu_sync_wgmma()) eg_emu_wg_async = true;
 }
 
 inline void eg_emu_wgmma_issue(eg_emu_wg_op op) {
@@ -1776,7 +2338,8 @@ inline void eg_emu_wgmma_issue(eg_emu_wg_op op) {
 
 inline void eg_emu_wgmma_fill_reg_a(eg_emu_wg_op& op, const uint32_t a[4]) {
     eg_emu_warp* w = eg_emu_cur_warp;
-    for (int i = 0; i < 4; ++i) w->regs[eg_emu_lane][i] = a[i];
+    unsigned slot = (w->fiber_mode && w->active_mask == 0xffffffffu) ? (w->full_gen & 1u) : 0u;
+    for (int i = 0; i < 4; ++i) w->regs[slot][eg_emu_lane][i] = a[i];
     w->sync(0xffffffffu, eg_emu_lane);
     const int g = eg_emu_lane / 4;
     if (op.kind == eg_emu_wg_kind_e4m3) {
@@ -1784,18 +2347,18 @@ inline void eg_emu_wgmma_fill_reg_a(eg_emu_wg_op& op, const uint32_t a[4]) {
             for (int k = 0; k < 32; ++k) {
                 int lane = g * 4 + (k % 16) / 4;
                 int reg = r + 2 * (k / 16);
-                op.a_rows[r][k] = eg_emu_e4m3((w->regs[lane][reg] >> (8 * (k % 4))) & 0xffu);
+                op.a_rows[r][k] = eg_emu_e4m3((w->regs[slot][lane][reg] >> (8 * (k % 4))) & 0xffu);
             }
     } else {
         for (int r = 0; r < 2; ++r)
             for (int k = 0; k < 16; ++k) {
                 int lane = g * 4 + (k % 8) / 2;
                 int reg = r + 2 * (k / 8);
-                uint32_t word = w->regs[lane][reg];
+                uint32_t word = w->regs[slot][lane][reg];
                 op.a_rows[r][k] = (op.kind == eg_emu_wg_kind_f16) ? eg_emu_f16(word, k & 1) : eg_emu_bf16(word, k & 1);
             }
     }
-    w->sync(0xffffffffu, eg_emu_lane);
+    if (!w->fiber_mode || w->active_mask != 0xffffffffu) w->sync(0xffffffffu, eg_emu_lane);
 }
 
 inline void eg_emu_wgmma_bf16(float* d, uint64_t da, uint64_t db, int n, int trans_a = 0, int trans_b = 0, int scale_d = 1) {
@@ -1942,10 +2505,300 @@ template <typename K> cudaError_t cudaOccupancyMaxActiveBlocksPerMultiprocessor(
 // tests of launchers that size it.
 inline dim3 eg_emu_last_grid;
 
+#if EG_EMU_FIBERS
+// eg_emu_batch_pool runs batches of tasks on threads it keeps between
+// launches, one thread per task of the largest batch so far.
+struct eg_emu_batch_pool {
+    std::mutex mu;
+    std::condition_variable start_cv, done_cv;
+    std::vector<std::thread> threads;
+    std::function<void(int)> task;
+    uint64_t batch_id = 0;
+    int active_count = 0;
+    int remaining = 0;
+    bool stop = false;
+
+    void ensure(int total) {
+        while ((int)threads.size() < total) {
+            int tid = (int)threads.size();
+            threads.emplace_back([this, tid] {
+                uint64_t seen = 0;
+                for (;;) {
+                    std::function<void(int)> fn;
+                    {
+                        std::unique_lock<std::mutex> lk(mu);
+                        start_cv.wait(lk, [&] { return stop || (batch_id > seen && tid < active_count); });
+                        if (stop) return;
+                        seen = batch_id;
+                        fn = task;
+                    }
+                    fn(tid);
+                    {
+                        std::lock_guard<std::mutex> lk(mu);
+                        if (--remaining == 0) done_cv.notify_one();
+                    }
+                }
+            });
+        }
+    }
+    void run(int total, std::function<void(int)> fn) {
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            ensure(total);
+            task = std::move(fn);
+            active_count = total;
+            remaining = total;
+            ++batch_id;
+        }
+        start_cv.notify_all();
+        std::unique_lock<std::mutex> lk(mu);
+        done_cv.wait(lk, [&] { return remaining == 0; });
+    }
+    ~eg_emu_batch_pool() {
+        { std::lock_guard<std::mutex> lk(mu); stop = true; }
+        start_cv.notify_all();
+        for (auto& t : threads) if (t.joinable()) t.join();
+    }
+};
+
+// eg_emu_run_group runs body on every thread of the blocks ids, all at
+// once: one cluster, or a concurrent launch's whole grid. Blocks start in
+// the order of ids; the threads of block stall, if it is one of ids, start
+// only once every other block's have exited.
+//
+// This is the fiber engine (EG_EMU_FIBERS): on arm64 each warp runs on one
+// pooled host thread, its lanes as fibers that switch at warp and block
+// synchronization, spin-wait polls and mbarrier waits; elsewhere each
+// thread runs on a pooled host thread.
+template <typename F>
+void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, bool grid, long stall, F& body) {
+    const long n = (long)block.x * block.y * block.z;
+    const int count = (int)ids.size();
+    const int nwarps = (int)((n + 31) / 32);
+#if defined(__aarch64__)
+    const bool use_fibers = true;
+#else
+    const bool use_fibers = false;
+#endif
+    std::memset(eg_emu_shared_start, eg_emu_smem_fill, eg_emu_shared_end - eg_emu_shared_start);
+    eg_emu_cluster cl(use_fibers ? (nwarps * count) : (int)(n * count));
+    cl.grid = grid;
+    std::vector<std::unique_ptr<eg_emu_block>> blocks;
+    for (int r = 0; r < count; ++r) {
+        blocks.emplace_back(new eg_emu_block((int)n));
+        eg_emu_block& b = *blocks.back();
+        b.smem.assign(smem + 16, eg_emu_smem_fill);
+        for (int w = 0; w * 32 < n; ++w) {
+            int wl = std::min(32, (int)n - 32 * w);
+            b.warps.emplace_back(new eg_emu_warp(wl));
+            b.warps.back()->stalled = &b.warp_stalled;
+            b.warps.back()->fiber_mode = use_fibers;
+            for (int l = 0; l < wl; ++l) {
+                int ti = w * 32 + l;
+                b.warps.back()->lane_tidx[l] = dim3(ti % block.x, (ti / block.x) % block.y, ti / (block.x * block.y));
+                b.warps.back()->lane_bidx[l] = ids[r];
+            }
+        }
+        cl.blocks.push_back(&b);
+    }
+    auto linear = [&](int r) {
+        return ((uint64_t)ids[r].z * gridDim.y + ids[r].y) * gridDim.x + ids[r].x;
+    };
+    // run_warp runs warp w_idx of block r, one fiber per lane.
+    auto run_warp = [&](int r, int w_idx) {
+        eg_emu_block& b = *blocks[r];
+        eg_emu_warp* w = b.warps[w_idx].get();
+        const int wl = std::min(32, (int)n - 32 * w_idx);
+        blockIdx = ids[r];
+        eg_emu_cur_block = &b;
+        eg_emu_cur_warp = w;
+        eg_emu_cur_cluster = &cl;
+        eg_emu_rank = grid ? 0 : r;
+        eg_emu_tls_bank.reset(wl, linear(r), w_idx);
+        eg_emu_cp_pending.clear();
+        eg_emu_cp_committed = 0;
+        eg_emu_wg_async = false;
+        eg_emu_wg_pending.clear();
+        eg_emu_wg_accs.clear();
+        eg_emu_wg_committed = 0;
+
+        static thread_local std::vector<uint64_t> fiber_stacks(32 * 8192);
+        auto lane_fn = [&]() {
+            int i = w_idx * 32 + eg_emu_lane;
+            body();
+            if (!eg_emu_wg_pending.empty()) {
+                std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread %d returned with %zu wgmma ops pending (no wgmma.wait_group)\n",
+                             blockIdx.x, blockIdx.y, blockIdx.z, i, eg_emu_wg_pending.size());
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+            w->drop(eg_emu_lane);
+            std::unique_lock<std::mutex> lock(b.bar_mu);
+            --b.live_threads;
+            if (w->local_sync_arrived > 0 && w->runnable_mask == 0) {
+                int arr = w->local_sync_arrived;
+                w->local_sync_arrived = 0;
+                b.sync_arrived += arr;
+                b.waiting_sync += arr;
+            }
+            for (int j = 0; j < 16; ++j) {
+                auto& m = b.named[j];
+                if (m.arrived > 0 && (b.live_threads < m.expected || b.waiting_named == b.live_threads)) {
+                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived before exit)\n",
+                                 blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
+                    std::fflush(stderr);
+                    std::_Exit(3);
+                }
+            }
+            if (b.sync_arrived > 0 && b.sync_arrived == b.live_threads) {
+                eg_emu_sync_release(&b, b.sync_arrived);
+                if (w->sync_mask != 0) {
+                    w->runnable_mask |= w->sync_mask;
+                    w->sync_mask = 0;
+                }
+            }
+            if (w->runnable_mask != 0) {
+                int next = w->next_runnable(eg_emu_lane);
+                lock.unlock();
+                w->switch_to(next);
+            }
+            if (w->mbar_mask != 0) {
+                int next = __builtin_ctz(w->mbar_mask);
+                w->mbar_mask &= ~(1u << next);
+                w->runnable_mask |= (1u << next);
+                lock.unlock();
+                w->switch_to(next);
+            }
+            if (w->sync_mask != 0) {
+                const unsigned g = b.sync_gen;
+                eg_emu_check_deadlock(&b, "thread exit");
+                eg_emu_release_delayers(&b);
+                b.sync_cv.wait(lock, [&] { return b.sync_gen != g; });
+                w->runnable_mask |= w->sync_mask;
+                w->sync_mask = 0;
+                int next = __builtin_ctz(w->runnable_mask);
+                lock.unlock();
+                w->switch_to(next);
+            }
+            for (int j = 0; j < 16; ++j) {
+                if (w->named_mask[j] != 0) {
+                    auto& nb = b.named[j];
+                    const unsigned g = nb.gen;
+                    eg_emu_check_deadlock(&b, "thread exit");
+                    eg_emu_release_delayers(&b);
+                    nb.cv.wait(lock, [&] { return nb.gen != g; });
+                    w->runnable_mask |= w->named_mask[j];
+                    w->named_mask[j] = 0;
+                    int next = __builtin_ctz(w->runnable_mask);
+                    lock.unlock();
+                    w->switch_to(next);
+                }
+            }
+            if (w->arrived_mask != 0) {
+                int next = __builtin_ctz(w->arrived_mask);
+                lock.unlock();
+                w->switch_to(next);
+            }
+            eg_emu_check_deadlock(&b, "thread exit");
+            eg_emu_release_delayers(&b);
+            lock.unlock();
+            w->switch_to(-1);
+        };
+        using LaneFn = decltype(lane_fn);
+        auto tramp = +[](void* arg) { (*static_cast<LaneFn*>(arg))(); };
+        for (int l = 0; l < wl; ++l) {
+            uint64_t sp = reinterpret_cast<uint64_t>(fiber_stacks.data() + (l + 1) * 8192) & ~15ULL;
+            w->fiber_ctx[l].regs[0] = reinterpret_cast<uint64_t>(tramp);
+            w->fiber_ctx[l].regs[1] = reinterpret_cast<uint64_t>(&lane_fn);
+            w->fiber_ctx[l].regs[10] = 0;
+            w->fiber_ctx[l].regs[11] = reinterpret_cast<uint64_t>(&eg_emu_fiber_trampoline);
+            w->fiber_ctx[l].regs[12] = sp;
+        }
+        w->switch_to(0);
+        cl.bar.arrive_and_drop();
+    };
+    // run_thread runs thread i of block r.
+    auto run_thread = [&](int r, int i) {
+        eg_emu_block& b = *blocks[r];
+        threadIdx = dim3(i % block.x, (i / block.x) % block.y, i / (block.x * block.y));
+        blockIdx = ids[r];
+        eg_emu_cur_block = &b;
+        eg_emu_cur_warp = b.warps[i / 32].get();
+        eg_emu_cur_cluster = &cl;
+        eg_emu_lane = i % 32;
+        eg_emu_rank = grid ? 0 : r;
+        eg_emu_sched_state = (uint64_t)EG_EMU_SEED ^ (linear(r) << 20) ^ (uint64_t)i;
+        eg_emu_mix(eg_emu_sched_state);
+        eg_emu_cp_pending.clear();
+        eg_emu_cp_committed = 0;
+        eg_emu_wg_async = false;
+        eg_emu_wg_pending.clear();
+        eg_emu_wg_accs.clear();
+        eg_emu_wg_committed = 0;
+        body();
+        if (!eg_emu_wg_pending.empty()) {
+            std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) thread %d returned with %zu wgmma ops pending (no wgmma.wait_group)\n",
+                         blockIdx.x, blockIdx.y, blockIdx.z, i, eg_emu_wg_pending.size());
+            std::fflush(stderr);
+            std::_Exit(3);
+        }
+        eg_emu_cur_warp->drop(eg_emu_lane);
+        {
+            std::lock_guard<std::mutex> lock(b.bar_mu);
+            --b.live_threads;
+            for (int j = 0; j < 16; ++j) {
+                auto& m = b.named[j];
+                if (m.arrived > 0 && (b.live_threads < m.expected || b.waiting_named == b.live_threads)) {
+                    std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) named barrier %d incomplete (%d of %d threads arrived before exit)\n",
+                                 blockIdx.x, blockIdx.y, blockIdx.z, j, m.arrived, m.expected);
+                    std::fflush(stderr);
+                    std::_Exit(3);
+                }
+            }
+            if (b.sync_arrived > 0 && b.sync_arrived == b.live_threads) eg_emu_sync_release(&b, b.sync_arrived);
+            eg_emu_check_deadlock(&b, "thread exit");
+            eg_emu_release_delayers(&b);
+        }
+        cl.bar.arrive_and_drop();
+    };
+    // Blocks start in the order of ids; block stall, if it is one of ids,
+    // starts only once every other block has exited.
+    static eg_emu_batch_pool pool;
+    auto start = [&](const std::vector<int>& rs) {
+        if (rs.empty()) return;
+        if (use_fibers) {
+            pool.run((int)rs.size() * nwarps, [&](int k) { run_warp(rs[k / nwarps], k % nwarps); });
+        } else {
+            pool.run((int)(rs.size() * n), [&](int k) { run_thread(rs[k / n], k % n); });
+        }
+    };
+    std::vector<int> first, last;
+    for (int r = 0; r < count; ++r) ((long)linear(r) == stall ? last : first).push_back(r);
+    start(first);
+    start(last);
+    for (int r = 0; r < count; ++r) {
+        eg_emu_block& b = *blocks[r];
+        for (auto& [bar, m] : b.mbars) {
+            bool inflight = m.tx != 0;
+            for (auto& [dst, seq] : m.copies) {
+                auto it = b.bulk.find(dst);
+                if (it != b.bulk.end() && it->second.seq == seq && it->second.phase >= m.phase) inflight = true;
+            }
+            if (inflight) {
+                std::fprintf(stderr, "cudahostemu: block (%u,%u,%u) exited with mbarrier %p phase %lld incomplete: %lld transaction bytes outstanding\n",
+                             ids[r].x, ids[r].y, ids[r].z, (void*)bar, (long long)m.phase, (long long)m.tx);
+                std::fflush(stderr);
+                std::_Exit(3);
+            }
+        }
+    }
+}
+#else
 // eg_emu_run_group runs body on every thread of the blocks ids, all at
 // once: one cluster, or a concurrent launch's whole grid. Threads start in
 // block order; the threads of block stall, if it is one of ids, start only
-// once every other block's have exited.
+// once every other block's have exited. Each thread is a host thread
+// started for this group.
 template <typename F>
 void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, bool grid, long stall, F& body) {
     const long n = (long)block.x * block.y * block.z;
@@ -2043,6 +2896,7 @@ void eg_emu_run_group(const std::vector<dim3>& ids, dim3 block, size_t smem, boo
         }
     }
 }
+#endif
 
 // eg_emu_run runs body on every thread of grid × block, cluster blocks at a
 // time along x, under the schedule the EG_EMU_* macros choose (see schedule
