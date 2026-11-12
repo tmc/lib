@@ -68,7 +68,7 @@ func encodeFor(e *astEncoder, body []byte, spec opSpec, attrs map[string]string,
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	body, err = encodeASTAttrs(body, spec, attrs, nil, e.bm, e.version, nil)
+	body, err = encodeASTAttrs(body, "cuda_tile.for", spec, attrs, nil, e.bm, e.version, nil)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -78,9 +78,11 @@ func encodeFor(e *astEncoder, body []byte, spec opSpec, attrs map[string]string,
 // decodeFor reads the attributes and operands of cuda_tile.for into op.
 func decodeFor(d *astDecoder, op *Operation, spec opSpec, results []Type) (args, carried []Type, err error) {
 	c := &d.c
-	flags, err := c.uint()
-	if err != nil || flags>>len(spec.Flags) != 0 {
-		return nil, nil, fmt.Errorf("tileir: invalid operation flags")
+	var flags uint64
+	if spec.flagsAt(d.version) {
+		if flags, err = c.uint(); err != nil || flags>>len(spec.Flags) != 0 {
+			return nil, nil, fmt.Errorf("tileir: invalid operation flags")
+		}
 	}
 	if flags != 0 {
 		op.Attributes = "{unsignedCmp}"

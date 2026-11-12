@@ -23,7 +23,9 @@ func (m *Module) CheckOpTable() error {
 // An operation must be spelled "cuda_tile.<mnemonic>", name an opSpecs
 // entry, and exist at v. Its attributes must be a dictionary whose keys
 // are attributes of that operation that exist at v, and it must set every
-// attribute the table requires at v. Its result count must be the
+// attribute the table requires at v. A required attribute newer than v
+// may be set to its default, which a reader of version v supplies. Its
+// result count must be the
 // table's, and its operand count must lie between the operation's plain
 // operands and its plain plus optional operands (with no upper bound for a
 // variadic operand). Every parameter and result type must parse.
@@ -96,8 +98,11 @@ func checkOpTable(op *Operation, v BytecodeVersion) error {
 		if i < 0 {
 			return fmt.Errorf("%s has no attribute %q in the cuda-tile operation table", op.OpCode, name)
 		}
-		if a := spec.Attributes[i]; !versionAtLeast(v, a.Since) {
+		if a := spec.Attributes[i]; !versionAtLeast(v, a.Since) && !omittable(op.OpCode, a, attrs[name]) {
 			return fmt.Errorf("%s attribute %q requires bytecode version %s, checking %s", op.OpCode, name, a.Since, v)
+		}
+		if since, ok := astEnumSince[name][attrs[name]]; ok && !versionAtLeast(v, since) {
+			return fmt.Errorf("%s attribute %q = %s requires bytecode version %s, checking %s", op.OpCode, name, attrs[name], since, v)
 		}
 	}
 	for _, a := range spec.Attributes {
@@ -138,6 +143,12 @@ func checkOpTable(op *Operation, v BytecodeVersion) error {
 		return fmt.Errorf("%s has %d operands, want %d to %d", op.OpCode, n, lo, hi)
 	}
 	return checkRegions(op, spec, v)
+}
+
+// astEnumSince holds the bytecode version of each enum value newer than
+// its enum (AttrDefs.td:847). The encoder writes no operation with one.
+var astEnumSince = map[string]map[string]BytecodeVersion{
+	"rounding_mode": {"nearest_away": {Major: 13, Minor: 4}},
 }
 
 func attrIndex(spec opSpec, name string) int {

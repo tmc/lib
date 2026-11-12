@@ -262,10 +262,23 @@ func astResultType(op *Operation) (Type, error) {
 }
 
 // astVersions are the bytecode versions the AST encoder writes, oldest
-// first. Function bodies in its subset are the same bytes in both; the
-// function table entry differs (see funcFormVersion), and a file's version
-// decides which operations and attributes it may contain.
-var astVersions = []BytecodeVersion{{Major: 13, Minor: 4}, {Major: 13, Minor: 5}}
+// first. A file's version decides which operations, attributes and enum
+// values it may contain, and these parts of its encoding:
+//
+//   - An operation whose optional fields are all newer than the file has
+//     no flags varint (opSpec.flagsSince), and a required attribute newer
+//     than the file is left out if it has the value an older reader
+//     supplies (omittable).
+//   - Before 13.3 the padding value of a partition view is preceded by its
+//     own presence varint; from 13.3 presence is a bitfield after the type
+//     tag (encodePartitionView), which a pointer and a tensor view gain at
+//     13.4 (ptrAttrSinceVersion).
+//   - Before 13.3 there is no producer section.
+//   - Before 13.4 an i1 constant whose elements are all equal is one
+//     byte, 0xff or 0x00 (legacyI1Constant).
+//   - From 13.5 a function table entry has the form layout
+//     (funcFormVersion).
+var astVersions = []BytecodeVersion{{Major: 13, Minor: 2}, {Major: 13, Minor: 3}, {Major: 13, Minor: 4}, {Major: 13, Minor: 5}}
 
 func astVersion(v BytecodeVersion) bool {
 	for _, w := range astVersions {
@@ -292,8 +305,13 @@ func astModule(m *Module, version BytecodeVersion) (*BytecodeModule, error) {
 		return nil, astUnsupported("global or debug sections")
 	}
 	bm := &BytecodeModule{Version: version, Producer: m.Producer}
-	if m.Producer != "" {
-		registerString(&bm.Strings, m.Producer)
+	if !versionAtLeast(version, producerVersion) {
+		// The vendor's writer drops the producer rather than refuse it
+		// (BytecodeWriter.cpp:1870).
+		bm.Producer = ""
+	}
+	if bm.Producer != "" {
+		registerString(&bm.Strings, bm.Producer)
 	}
 	names := make(map[string]bool)
 	for _, fn := range m.Functions {
@@ -474,7 +492,7 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	if memoryOp(op.OpCode) {
 		body, err = encodeMemoryAttrs(body, op, attrs, values, e.valueTypes)
 	} else {
-		body, err = encodeASTAttrs(body, spec, attrs, result, bm, version, groups)
+		body, err = encodeASTAttrs(body, op.OpCode, spec, attrs, result, bm, version, groups)
 	}
 	if err != nil {
 		return nil, err
@@ -644,14 +662,14 @@ var astBoolArrays = map[string]bool{"inbounds": true}
 // encodeASTAttrs appends the flags and the attributes of an operation.
 // groups holds the sizes of its operand groups if they are written in
 // attribute-sized segments and is nil otherwise.
-func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule, version BytecodeVersion, groups []int) ([]byte, error) {
-	for name := range attrs {
+func encodeASTAttrs(body []byte, opcode string, spec opSpec, attrs map[string]string, result Type, bm *BytecodeModule, version BytecodeVersion, groups []int) ([]byte, error) {
+	for name, value := range attrs {
 		found := false
 		for _, a := range spec.Attributes {
 			if a.Name == name {
 				found = true
-				if !versionAtLeast(version, a.Since) {
-					return nil, astUnsupported("attribute %s requires bytecode version %s, writing %s", name, a.Since, version)
+				if !versionAtLeast(version, a.Since) && !omittable(opcode, a, value) {
+					return nil, astUnsupported("%s attribute %s requires bytecode version %s, writing %s", opcode, name, a.Since, version)
 				}
 			}
 		}
@@ -681,8 +699,10 @@ func encodeASTAttrs(body []byte, spec opSpec, attrs map[string]string, result Ty
 			flags |= 1 << i
 		}
 	}
-	if spec.HasFlags() {
+	if spec.flagsAt(version) {
 		body = appendVarInt(body, flags)
+	} else if flags != 0 {
+		return nil, astUnsupported("%s has optional fields that require bytecode version %s, writing %s", opcode, spec.flagsSince(), version)
 	}
 	for _, a := range spec.Attributes {
 		value, present := attrs[a.Name]
@@ -1047,10 +1067,15 @@ func (d *astDecoder) op() (*Operation, error) {
 		result = resultTuple(results)
 	}
 	var flags uint64
-	if spec.HasFlags() {
+	if spec.flagsAt(d.version) {
 		flags, err = c.uint()
 		if err != nil || flags>>len(spec.Flags) != 0 {
 			return nil, fmt.Errorf("tileir: invalid operation flags")
+		}
+		for bit, f := range spec.Flags {
+			if !f.Operand && flags&(1<<bit) != 0 && !versionAtLeast(d.version, spec.Attributes[f.Index].Since) {
+				return nil, fmt.Errorf("tileir: %s flag %s in a version %s body", name, f.Name, d.version)
+			}
 		}
 	}
 	if memoryOp(name) && flags&3 != 0 {
@@ -1059,7 +1084,15 @@ func (d *astDecoder) op() (*Operation, error) {
 	var attrs []string
 	arrays := -1 // the length of the operation's dense bool arrays, if it has any
 	for i, a := range spec.Attributes {
-		if a.Optional && !a.Unit && memoryOp(name) || !versionAtLeast(d.version, a.Since) {
+		if a.Optional && !a.Unit && memoryOp(name) {
+			continue
+		}
+		if !versionAtLeast(d.version, a.Since) {
+			// A reader gives an attribute its file is too old to hold
+			// the default.
+			if def, ok := attrDefaults[name][a.Name]; ok && !a.Optional {
+				attrs = append(attrs, a.Name+" = "+def)
+			}
 			continue
 		}
 		if a.Optional && !a.Unit {

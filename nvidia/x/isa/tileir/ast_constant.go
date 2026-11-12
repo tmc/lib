@@ -43,6 +43,12 @@ func encodeConstantAttr(body []byte, bm *BytecodeModule, result Type, value stri
 	if err != nil {
 		return nil, err
 	}
+	if tile := result.(*TileType); tile.ElementType.Kind() == KindInt1 && !versionAtLeast(bm.Version, canonicalI1Version) {
+		length, n := binary.Uvarint(data)
+		elems, _ := astElements(tile)
+		legacy := legacyI1Constant(elems, data[n:n+int(length)])
+		data = append(appendVarInt(nil, uint64(len(legacy))), legacy...)
+	}
 	index := len(bm.Constants)
 	for i, old := range bm.Constants {
 		if bytes.Equal(old, data) {
@@ -79,7 +85,63 @@ func (d *astDecoder) constantAttr(index uint64, result Type) (string, error) {
 	if err := checkConstantBytes(tile, count, width, pool[n:]); err != nil {
 		return "", err
 	}
-	return `value = dense<"0x` + hex.EncodeToString(pool[n:]) + `">`, nil
+	data := pool[n:]
+	if tile.ElementType.Kind() == KindInt1 && !versionAtLeast(d.version, canonicalI1Version) {
+		data = packedI1Constant(count, data)
+	}
+	return `value = dense<"0x` + hex.EncodeToString(data) + `">`, nil
+}
+
+// i1Splat reports whether data, the bytes of an i1 constant of n
+// elements, has every element equal, and to what. The bytes are the
+// elements packed, element i in bit i%8 of byte i/8, or one byte, 0xff
+// or 0x00, for all true or all false.
+func i1Splat(n int, data []byte) (value, ok bool) {
+	if len(data) == 1 && (data[0] == 0xff || data[0] == 0) && (n != 8 || data[0] == 0) {
+		return data[0] == 0xff, true
+	}
+	if n == 0 || len(data) != (n+7)/8 {
+		return false, false
+	}
+	value = data[0]&1 != 0
+	for i := range n {
+		if (data[i/8]>>(i%8)&1 != 0) != value {
+			return false, false
+		}
+	}
+	return value, true
+}
+
+// legacyI1Constant returns the bytes of an i1 constant of n elements as
+// a file older than canonicalI1Version holds them: one byte, 0xff or
+// 0x00, if the elements are all equal, and data, the packed elements,
+// otherwise (BytecodeWriter.cpp:596-622).
+func legacyI1Constant(n int, data []byte) []byte {
+	value, ok := i1Splat(n, data)
+	switch {
+	case !ok:
+		return data
+	case value:
+		return []byte{0xff}
+	}
+	return []byte{0}
+}
+
+// packedI1Constant is the inverse of legacyI1Constant: the packed
+// elements of an i1 constant of n elements read from a file older than
+// canonicalI1Version.
+func packedI1Constant(n int, data []byte) []byte {
+	value, ok := i1Splat(n, data)
+	if !ok {
+		return data
+	}
+	packed := make([]byte, (n+7)/8)
+	if value {
+		for i := range n {
+			packed[i/8] |= 1 << (i % 8)
+		}
+	}
+	return packed
 }
 
 func constantWidth(kind TypeKind) int {

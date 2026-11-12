@@ -296,10 +296,26 @@ func TestTypeEqualViews(t *testing.T) {
 // i32 5, tile<i32> 6, the signature 7, token 8, the tensor view 9, the
 // partition view 10 and tile<1x2xf32> 11.
 func TestViewBodyBytes(t *testing.T) {
-	m := viewCopy(2, true, PadZero)
-	m.Functions[0].Operations[4].Attributes = "{memory_ordering_semantics = weak, inbounds = [false, true]}"
 	for _, version := range astVersions {
+		// A file older than 13.4 has no inbounds: not the attribute's
+		// bytes, and not an access that is in bounds.
+		inbounds := versionAtLeast(version, BytecodeVersion{Major: 13, Minor: 4})
+		field := func(elems ...byte) []byte {
+			if !inbounds {
+				return nil
+			}
+			return append([]byte{byte(len(elems))}, elems...)
+		}
+		m := viewCopy(2, true, PadZero)
+		m.Functions[0].Operations[4].Attributes = "{memory_ordering_semantics = weak, inbounds = [false, true]}"
 		bm, err := m.ToBytecodeVersion(version)
+		if !inbounds {
+			if !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), `"inbounds" requires bytecode version 13.4`) {
+				t.Fatalf("%s: inbounds = [false, true] encodes: %v", version, err)
+			}
+			m.Functions[0].Operations[4].Attributes = "{memory_ordering_semantics = weak, inbounds = [false, false]}"
+			bm, err = m.ToBytecodeVersion(version)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -314,11 +330,11 @@ func TestViewBodyBytes(t *testing.T) {
 			// load_view_tko: opcode 62, two result types, flags with the
 			// token bit, weak, inbounds [false, false], the view, two
 			// indices, the token.
-			[]byte{0x3e, 2, 11, 8, 4, 0, 2, 0, 0, 7, 2, 3, 4, 5},
+			[]byte{0x3e, 2, 11, 8, 4, 0}, field(0, 0), []byte{7, 2, 3, 4, 5},
 			// store_view_tko: opcode 102, one result type, flags with the
 			// token bit, weak, inbounds [false, true], the tile, the view,
 			// two indices, the token.
-			[]byte{0x66, 1, 8, 4, 0, 2, 0, 1, 8, 7, 2, 3, 4, 9},
+			[]byte{0x66, 1, 8, 4, 0}, field(0, 1), []byte{8, 7, 2, 3, 4, 9},
 			// return: opcode, no results, no operands.
 			[]byte{0x5c, 0, 0},
 		)
@@ -353,7 +369,7 @@ func TestViewRoundTrip(t *testing.T) {
 				for _, padding := range []string{"", PadZero, PadNaN} {
 					name := fmt.Sprintf("%s/rank%d/dynamic=%v/padding=%s", version, rank, dynamic, padding)
 					m := viewCopy(rank, dynamic, padding)
-					if rank == 3 {
+					if rank == 3 && versionAtLeast(version, BytecodeVersion{Major: 13, Minor: 4}) {
 						inbounds := "{memory_ordering_semantics = weak, inbounds = [true, false, true]}"
 						m.Functions[0].Operations[3].Attributes = inbounds
 					}

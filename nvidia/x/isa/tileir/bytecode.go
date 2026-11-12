@@ -784,8 +784,9 @@ func EncodeBytecode(bm *BytecodeModule) ([]byte, error) {
 		writeSection(SectionType, typePayload)
 	}
 
-	// 6. Producer section (SectionProducer = 0x07)
-	if bm.Producer != "" {
+	// 6. Producer section (SectionProducer = 0x07), which a file older
+	// than producerVersion does not have.
+	if bm.Producer != "" && versionAtLeast(fileVersion, producerVersion) {
 		prodIdx := -1
 		for i, s := range bm.Strings {
 			if s == bm.Producer {
@@ -896,6 +897,14 @@ var (
 	unifiedBitfieldVersion = BytecodeVersion{Major: 13, Minor: 3}
 	ptrAttrSinceVersion    = BytecodeVersion{Major: 13, Minor: 4}
 )
+
+// producerVersion is the first bytecode version with a producer section
+// (BytecodeWriter.cpp:1868).
+var producerVersion = BytecodeVersion{Major: 13, Minor: 3}
+
+// canonicalI1Version is the first bytecode version whose i1 constants
+// are always bit-packed (Version.cpp:82, BytecodeWriter.cpp:596).
+var canonicalI1Version = BytecodeVersion{Major: 13, Minor: 4}
 
 // versionAtLeast reports whether v is at or past want, ignoring the tag.
 func versionAtLeast(v, want BytecodeVersion) bool {
@@ -1162,7 +1171,7 @@ var ErrRegions = errors.New("tileir: operations with regions are not encoded fro
 
 // DefaultBytecodeVersion is the version Module.ToBytecode and
 // Module.EncodeBytecode write: 13.4, which both the CUDA 13.4 and 13.5
-// tileiras read. A 13.4 tileiras refuses a 13.5 file.
+// tileiras read. A tileiras refuses a file newer than itself.
 var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 
 // ToBytecode serializes the supported straight-line numeric, token, vector and
@@ -1181,8 +1190,10 @@ func (m *Module) ToBytecode() (*BytecodeModule, error) {
 }
 
 // ToBytecodeVersion is like ToBytecode but writes bytecode version v, which
-// must be one of ASTBytecodeVersions. It refuses an operation or attribute
-// that v does not contain.
+// must be one of ASTBytecodeVersions. It refuses an operation, attribute
+// or enum value that v does not contain; a required attribute newer than
+// v must have its default value, and is not written. A producer is
+// dropped from a file older than 13.3, which has no place for one.
 func (m *Module) ToBytecodeVersion(v BytecodeVersion) (*BytecodeModule, error) {
 	return astModule(m, v)
 }
@@ -1211,7 +1222,10 @@ func ASTBytecodeVersions() []BytecodeVersion {
 
 // ChooseBytecodeVersion returns the newest version in ASTBytecodeVersions that
 // a reader lists in readable, such as the output of tileiras
-// --list-versions ("13.4", "13.5").
+// --list-versions ("13.4", "13.5"). That listing is the way to choose:
+// an older tileiras has accepted an empty module of a version whose
+// function bodies it then refused, so assembling a probe module of each
+// version says less than the listing does.
 func ChooseBytecodeVersion(readable []string) (BytecodeVersion, error) {
 	for _, v := range slices.Backward(astVersions) {
 		if slices.Contains(readable, v.String()) {

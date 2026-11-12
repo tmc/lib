@@ -1,5 +1,7 @@
 package tileir
 
+import "slices"
+
 // operandKind says how one operand position is encoded.
 type operandKind uint8
 
@@ -94,8 +96,63 @@ type opSpec struct {
 	NumRegions int
 }
 
-// HasFlags reports whether the operation writes a flags varint.
+// HasFlags reports whether the operation writes a flags varint in the
+// newest bytecode version.
 func (s opSpec) HasFlags() bool { return len(s.Flags) > 0 }
+
+// flagsSince returns the bytecode version from which the operation writes
+// its flags varint: that of its oldest optional field. An operation whose
+// optional fields are all newer than it writes no flags varint in a file
+// older than the first of them (BytecodeGen.cpp:445-470). The table does
+// not record the version of an operand, so an optional operand counts as
+// being as old as its operation. That is wrong only of the token of
+// print_tko (13.2, Ops.td:4237), which is older than every version the
+// encoder writes.
+func (s opSpec) flagsSince() BytecodeVersion {
+	since := BytecodeVersion{Major: 255}
+	for _, f := range s.Flags {
+		v := s.Since
+		if !f.Operand {
+			v = s.Attributes[f.Index].Since
+		}
+		if !versionAtLeast(v, since) {
+			since = v
+		}
+	}
+	return since
+}
+
+// flagsAt reports whether the operation writes a flags varint in a file
+// of bytecode version v.
+func (s opSpec) flagsAt(v BytecodeVersion) bool {
+	return s.HasFlags() && versionAtLeast(v, s.flagsSince())
+}
+
+// attrDefaults holds the default value of each required attribute that
+// is newer than its operation, as the encoder's text spells it. In a file
+// older than the attribute the writer omits it, refusing any other value,
+// and the reader supplies it (BytecodeGen.cpp:541-571).
+var attrDefaults = map[string]map[string]string{
+	"cuda_tile.exp":  {"rounding_mode": "full"}, // Ops.td:1936
+	"cuda_tile.negi": {"overflow": "none"},      // Ops.td:3891
+	"cuda_tile.tanh": {"rounding_mode": "full"}, // Ops.td:5274
+}
+
+// omittable reports whether value, the value of the attribute a of the
+// operation named op, is the one a reader older than a supplies, so that
+// a file older than a can hold the operation without it. A dense bool
+// array is rebuilt all false (BytecodeGenUtilities.cpp:108-114).
+func omittable(op string, a attrSpec, value string) bool {
+	if a.Optional {
+		return false
+	}
+	if astBoolArrays[a.Name] {
+		array, err := parseBoolArray(value)
+		return err == nil && !slices.Contains(array, true)
+	}
+	def, ok := attrDefaults[op][a.Name]
+	return ok && value == def
+}
 
 // lookupOpSpec returns the encoding shape for a dialect-qualified mnemonic.
 func lookupOpSpec(mnemonic string) (opSpec, bool) {

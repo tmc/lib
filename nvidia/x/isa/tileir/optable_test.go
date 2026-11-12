@@ -47,7 +47,20 @@ func TestCheckOpTable(t *testing.T) {
 		// exp's rounding_mode arrived in 13.3: required from then on.
 		{"exp needs rounding mode", op("cuda_tile.exp", "", 1, "%a"), v134, `missing required attribute "rounding_mode"`},
 		{"exp before 13.3", op("cuda_tile.exp", "", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, ""},
-		{"exp rounding mode before 13.3", op("cuda_tile.exp", "{rounding_mode = full}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, `"rounding_mode" requires bytecode version 13.3`},
+		{"exp default rounding mode before 13.3", op("cuda_tile.exp", "{rounding_mode = full}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, ""},
+		{"exp rounding mode before 13.3", op("cuda_tile.exp", "{rounding_mode = approx}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, `"rounding_mode" requires bytecode version 13.3`},
+
+		// The gates of the versions: an operation of each of 13.2, 13.3
+		// and 13.4, refused one version earlier and not at its own.
+		{"atan2 at 13.1", op("cuda_tile.atan2", "", 1, "%a", "%b"), BytecodeVersion{Major: 13, Minor: 1}, "cuda_tile.atan2 requires bytecode version 13.2"},
+		{"atan2 at 13.2", op("cuda_tile.atan2", "", 1, "%a", "%b"), BytecodeVersion{Major: 13, Minor: 2}, ""},
+		{"pack at 13.2", op("cuda_tile.pack", "", 1, "%a"), BytecodeVersion{Major: 13, Minor: 2}, "cuda_tile.pack requires bytecode version 13.3"},
+		{"pack at 13.3", op("cuda_tile.pack", "", 1, "%a"), BytecodeVersion{Major: 13, Minor: 3}, ""},
+		{"insert at 13.3", op("cuda_tile.insert", "", 1, "%a", "%b"), BytecodeVersion{Major: 13, Minor: 3}, "cuda_tile.insert requires bytecode version 13.4"},
+		{"insert at 13.4", op("cuda_tile.insert", "", 1, "%a", "%b"), v134, ""},
+		{"ftoi saturating at 13.3", op("cuda_tile.ftoi", "{signedness = signed, rounding_mode = nearest_int_to_zero, saturating}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 3}, `"saturating" requires bytecode version 13.4`},
+		{"nearest_away at 13.3", op("cuda_tile.ftof", "{rounding_mode = nearest_away}", 1, "%a"), BytecodeVersion{Major: 13, Minor: 3}, `"rounding_mode" = nearest_away requires bytecode version 13.4`},
+		{"nearest_away at 13.4", op("cuda_tile.ftof", "{rounding_mode = nearest_away}", 1, "%a"), v134, ""},
 
 		// atomic_red_view_tko's inbounds arrived in 13.5.
 		{"inbounds at 13.4", op("cuda_tile.atomic_red_view_tko", "{memory_ordering_semantics = weak, memory_scope = device, mode = add, inbounds = true}", 1, "%v", "%i", "%x"), v134, `"inbounds" requires bytecode version 13.5`},
