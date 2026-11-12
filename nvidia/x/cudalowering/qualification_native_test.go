@@ -109,7 +109,7 @@ func TestAddrSpaceQualification_Prepare(t *testing.T) {
 	ctx := testdeadline.Context(t)
 	run := func(name string, args ...string) []byte {
 		build.Commands = append(build.Commands, append([]string{tools[name]}, args...))
-		out, err := exec.CommandContext(ctx, tools[name], args...).CombinedOutput()
+		out, err := testdeadline.Command(ctx, tools[name], args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %v: %v\n%s", name, args, testdeadline.Err(ctx, err), out)
 		}

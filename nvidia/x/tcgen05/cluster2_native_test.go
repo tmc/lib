@@ -2,7 +2,6 @@ package tcgen05
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -76,7 +75,7 @@ func TestTCGen05Cluster2NativeCompile(t *testing.T) {
 	run := func(t *testing.T, name string, args ...string) []byte {
 		t.Helper()
 		ctx := testdeadline.Context(t)
-		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+		out, err := testdeadline.Command(ctx, name, args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %s (CUDA %s): %v\n%s", filepath.Base(name), strings.Join(args, " "), cudaVer, testdeadline.Err(ctx, err), out)
 		}
