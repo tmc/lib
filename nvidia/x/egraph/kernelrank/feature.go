@@ -32,19 +32,38 @@ type LaunchFeatures struct {
 	Depth          float64 // warps resident on each SM that holds a block
 }
 
+// A Part is work that is priced together: the work of a whole candidate
+// whose launches reach the same share of the device, or of one launch
+// when each launch records its own.
+type Part struct {
+	Kernel     string  // empty for a whole candidate
+	Coverage   float64 // share of SMs the part's grid reaches
+	DRAMBytes  float64
+	L2Bytes    float64
+	LocalBytes float64
+	Tensor     float64
+	Precision  cudaroofline.Precision
+	Scalar     float64
+}
+
 // Features are the structural features of a candidate: what the model
 // reads. They come from the compiled artifact, the launch and the device
 // record, never from a timing.
 type Features struct {
-	Launches   []LaunchFeatures
+	Launches []LaunchFeatures
+
+	// Parts is the candidate's work as it is priced: one part, or one
+	// per launch. The work fields below are their sums.
+	Parts []Part
+
 	LaunchN    int                    // launches per sample
-	Coverage   float64                // share of SMs the grid reaches; common to all launches
+	Coverage   float64                // share of SMs the grid reaches; 0 when launches differ
 	Depth      float64                // warps resident on each SM the grid reaches; 0 when launches differ
 	DRAMBytes  float64                // bytes that cross the DRAM interface
 	L2Bytes    float64                // bytes served by L2
 	LocalBytes float64                // frame bytes over all threads of all launches
 	Tensor     float64                // tensor-core FLOPs
-	Precision  cudaroofline.Precision // operand precision of Tensor
+	Precision  cudaroofline.Precision // operand precision of Tensor; empty when parts differ
 	Scalar     float64                // scalar FLOPs
 
 	// BoundaryN counts the launches whose record says how they follow
@@ -92,6 +111,11 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	}
 	sms := int(dev.SMs.Value)
 	f.Coverage = -1
+	var (
+		mixed bool      // launches reach different shares of the device
+		own   int       // launches that record their own work
+		local []float64 // frame bytes of each launch
+	)
 	for _, l := range c.Launches {
 		if l.blocks() == 0 {
 			return f, fmt.Errorf("%w: %s: launch geometry not recorded", ErrUnknown, l.Kernel)
@@ -127,9 +151,13 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			f.Depth = 0
 		}
 		if f.Coverage >= 0 && f.Coverage != lf.Coverage {
-			return f, fmt.Errorf("%w: launches reach different shares of the device", ErrUnknown)
+			mixed = true
 		}
 		f.Coverage = lf.Coverage
+		if l.Work != nil {
+			own++
+		}
+		local = append(local, float64(*l.FrameBytes)*float64(l.threads())*float64(l.blocks())*float64(l.Count))
 		f.Launches = append(f.Launches, lf)
 		f.LaunchN += l.Count
 		if l.Follows != "" {
@@ -140,7 +168,6 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 				f.BoundaryMissing = l.Follows
 			}
 		}
-		f.LocalBytes += float64(*l.FrameBytes) * float64(l.threads()) * float64(l.blocks()) * float64(l.Count)
 	}
 	for _, l := range c.Launches {
 		if l.ReuseBytes == nil {
@@ -161,15 +188,69 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		f.MemoryChecked = true
 	}
-	f.Tensor, f.Scalar, f.Precision = w.TensorFLOPs, w.ScalarFLOPs, w.TensorPrecision
+	switch {
+	case own != 0 && own != len(c.Launches):
+		return f, fmt.Errorf("%w: %d of %d launches record their own work", ErrUnknown, own, len(c.Launches))
+	case own == 0 && mixed:
+		// The share of the device a launch reaches divides its own
+		// time. Work stated for the candidate as a whole cannot be
+		// divided among launches that reach different shares.
+		return f, fmt.Errorf("%w: launches reach different shares of the device and work is recorded only for the candidate as a whole", ErrUnknown)
+	case own == 0:
+		p, err := part(dev, w, allowUnverified)
+		if err != nil {
+			return f, err
+		}
+		p.Coverage = f.Coverage
+		for _, b := range local {
+			p.LocalBytes += b
+		}
+		f.Parts = []Part{p}
+	default:
+		for i, l := range c.Launches {
+			if usable(dev.MemoryBytes.Basis, allowUnverified) && float64(l.Work.WorkingSetBytes) > dev.MemoryBytes.Value {
+				return f, fmt.Errorf("%w: %s: working set %d bytes exceeds device memory", ErrIllegal, l.Kernel, l.Work.WorkingSetBytes)
+			}
+			p, err := part(dev, *l.Work, allowUnverified)
+			if err != nil {
+				return f, fmt.Errorf("%s: %w", l.Kernel, err)
+			}
+			p.Kernel, p.Coverage, p.LocalBytes = l.Kernel, f.Launches[i].Coverage, local[i]
+			f.Parts = append(f.Parts, p)
+		}
+	}
+	if mixed {
+		f.Coverage = 0
+	}
+	precisions := 0
+	for _, p := range f.Parts {
+		f.DRAMBytes += p.DRAMBytes
+		f.L2Bytes += p.L2Bytes
+		f.LocalBytes += p.LocalBytes
+		f.Tensor += p.Tensor
+		f.Scalar += p.Scalar
+		if p.Tensor > 0 && (precisions == 0 || p.Precision != f.Precision) {
+			f.Precision = p.Precision
+			precisions++
+		}
+	}
+	if precisions > 1 {
+		f.Precision = ""
+	}
+	return f, nil
+}
+
+// part splits w's bytes by the memory level that serves them.
+func part(dev DeviceFacts, w Work, allowUnverified bool) (Part, error) {
+	p := Part{Tensor: w.TensorFLOPs, Scalar: w.ScalarFLOPs, Precision: w.TensorPrecision}
 	total := float64(w.ReadBytes + w.WriteBytes)
 	first := min(total, float64(w.WorkingSetBytes))
-	f.DRAMBytes = first
+	p.DRAMBytes = first
 	if again := total - first; again > 0 {
 		// Bytes touched again are served by L2 only while the working
 		// set is still there, which takes the cache's capacity to say.
 		if !usable(dev.L2Bytes.Basis, allowUnverified) {
-			return f, fmt.Errorf("%w: L2 capacity of %s is %s", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis))
+			return p, fmt.Errorf("%w: L2 capacity of %s is %s", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis))
 		}
 		hit := 0.0
 		switch ws := float64(w.WorkingSetBytes); {
@@ -178,12 +259,12 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		case w.Access == Random:
 			hit = dev.L2Bytes.Value / ws
 		case w.Access != Sweep:
-			return f, fmt.Errorf("%w: access pattern of a working set larger than L2", ErrUnknown)
+			return p, fmt.Errorf("%w: access pattern of a working set larger than L2", ErrUnknown)
 		}
-		f.L2Bytes = again * hit
-		f.DRAMBytes += again * (1 - hit)
+		p.L2Bytes = again * hit
+		p.DRAMBytes += again * (1 - hit)
 	}
-	return f, nil
+	return p, nil
 }
 
 // Where a candidate's kernel text stands against the instruction-cache

@@ -169,6 +169,12 @@ type Launch struct {
 	ResidentBlocks *int `json:"resident_blocks_measured,omitempty"`
 	GraphReplay    bool `json:"graph_replay,omitempty"`
 
+	// Work is the work of this launch alone, over all Count executions
+	// in a sample. A candidate whose launches reach different shares of
+	// the device can be priced only when every launch states its own;
+	// the candidate's Work must then be their sum.
+	Work *Work `json:"work,omitempty"`
+
 	// CodeBytes is the size of the kernel's text: sh_size of the ELF
 	// section .text.<kernel> in the cubin the launch used. Constant
 	// sections are not counted.
@@ -410,6 +416,9 @@ func (d Decision) Validate() error {
 		if c.Work.TensorFLOPs > 0 && c.Work.TensorPrecision == "" {
 			return fail("candidate %q: tensor FLOPs without an operand precision", c.Name)
 		}
+		if err := c.launchWork(); err != nil {
+			return fail("candidate %q: %v", c.Name, err)
+		}
 		for _, l := range c.Launches {
 			// A launch with neither grid nor block records no geometry;
 			// one with only one of them is incomplete.
@@ -462,6 +471,41 @@ func local(source string) bool {
 		}
 	}
 	return false
+}
+
+// launchWork checks work recorded per launch: all launches or none, each
+// derived, and summing to the candidate's totals.
+func (c Candidate) launchWork() error {
+	var sum Work
+	n := 0
+	for _, l := range c.Launches {
+		w := l.Work
+		if w == nil {
+			continue
+		}
+		n++
+		if w.Derivation == "" {
+			return fmt.Errorf("launch %s: work has no derivation", l.Kernel)
+		}
+		if w.TensorFLOPs > 0 && w.TensorPrecision == "" {
+			return fmt.Errorf("launch %s: tensor FLOPs without an operand precision", l.Kernel)
+		}
+		sum.ReadBytes += w.ReadBytes
+		sum.WriteBytes += w.WriteBytes
+		sum.TensorFLOPs += w.TensorFLOPs
+		sum.ScalarFLOPs += w.ScalarFLOPs
+	}
+	near := func(a, b float64) bool { return math.Abs(a-b) <= 1e-9*max(math.Abs(a), math.Abs(b)) }
+	switch {
+	case n == 0:
+		return nil
+	case n != len(c.Launches):
+		return fmt.Errorf("%d of %d launches record their own work; all or none must", n, len(c.Launches))
+	case sum.ReadBytes != c.Work.ReadBytes || sum.WriteBytes != c.Work.WriteBytes ||
+		!near(sum.TensorFLOPs, c.Work.TensorFLOPs) || !near(sum.ScalarFLOPs, c.Work.ScalarFLOPs):
+		return fmt.Errorf("work of the launches does not sum to the candidate's work")
+	}
+	return nil
 }
 
 func (l Launch) blocks() int  { return int(l.Grid[0]) * int(l.Grid[1]) * int(l.Grid[2]) }

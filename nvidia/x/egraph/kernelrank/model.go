@@ -136,20 +136,29 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 		}
 		return x * r.NsPerUnit, nil
 	}
+	// Each part is priced at its own share of the device: a launch
+	// that reaches a quarter of the SMs takes four times as long for
+	// its work, whatever the launch beside it reaches.
 	var terms [6]float64
+	var work float64
 	var err error
-	for i, t := range []struct {
-		name string
-		x    float64
-		r    Rate
-	}{
-		{"DRAM", f.DRAMBytes, m.DRAM}, {"L2", f.L2Bytes, m.L2},
-		{string(f.Precision), f.Tensor, m.Tensor[f.Precision]}, {"scalar", f.Scalar, m.Scalar},
-		{"local frame", f.LocalBytes, m.Local},
-	} {
-		if terms[i], err = need(t.name, t.x, t.r); err != nil {
-			return estimate{}, err
+	for _, p := range f.Parts {
+		var part [5]float64
+		for i, t := range []struct {
+			name string
+			x    float64
+			r    Rate
+		}{
+			{"DRAM", p.DRAMBytes, m.DRAM}, {"L2", p.L2Bytes, m.L2},
+			{string(p.Precision), p.Tensor, m.Tensor[p.Precision]}, {"scalar", p.Scalar, m.Scalar},
+			{"local frame", p.LocalBytes, m.Local},
+		} {
+			if part[i], err = need(t.name, t.x, t.r); err != nil {
+				return estimate{}, err
+			}
+			terms[i] += part[i]
 		}
+		work += (max(part[0]+part[1], part[2]+part[3]) + part[4]) / p.Coverage
 	}
 	if f.LaunchN > 1 {
 		// One launch per candidate is the same floor on both sides of
@@ -190,7 +199,7 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	if b.SubmitGaps {
 		class += "+gaps"
 	}
-	return estimate{feat: f, ns: (max(mem, cpu)+terms[4])/f.Coverage + terms[5], class: class}, nil
+	return estimate{feat: f, ns: work + terms[5], class: class}, nil
 }
 
 // compare returns the predicted time ratio of a over b and the pair's
@@ -211,13 +220,16 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	if sameWork(d.Boundary, fa, fb) {
 		// Nothing priced differs, so no rate is needed: only the share
 		// of the device each grid reaches can separate them.
-		switch depth := depthRatio(fa, fb); {
-		case fa.Coverage == fb.Coverage && fa.Depth == fb.Depth:
+		// When the work is in several parts that reach different
+		// shares, how much each part weighs takes the rates.
+		switch depth, shares := depthRatio(fa, fb), sameShares(fa, fb); {
+		case shares && fa.Depth == fb.Depth:
 			return 1, "identical", nil
+		case shares:
+			return depth, "depth", nil
+		case len(fa.Parts) != 1:
 		case fa.Depth == fb.Depth:
 			return fb.Coverage / fa.Coverage, "coverage", nil
-		case fa.Coverage == fb.Coverage:
-			return depth, "depth", nil
 		default:
 			return fb.Coverage / fa.Coverage * depth, "coverage|depth", nil
 		}
@@ -233,7 +245,7 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 	cs := []string{ea.class, eb.class}
 	sort.Strings(cs)
 	class = strings.Join(cs, "|")
-	if fa.Coverage != fb.Coverage {
+	if !sameShares(fa, fb) {
 		class += "|coverage"
 	}
 	if fa.Code != fb.Code || fa.Code == CodeOver {
@@ -276,8 +288,31 @@ func sameWork(b Boundary, x, y Features) bool {
 	if x.Code != y.Code || x.Code == CodeOver || x.ColdLaunches != y.ColdLaunches {
 		return false
 	}
-	return x.DRAMBytes == y.DRAMBytes && x.L2Bytes == y.L2Bytes && x.Tensor == y.Tensor && x.Precision == y.Precision &&
-		x.Scalar == y.Scalar && x.LocalBytes == y.LocalBytes && x.LaunchN == y.LaunchN
+	if len(x.Parts) != len(y.Parts) || x.LaunchN != y.LaunchN {
+		return false
+	}
+	for i, p := range x.Parts {
+		q := y.Parts[i]
+		if p.DRAMBytes != q.DRAMBytes || p.L2Bytes != q.L2Bytes || p.Tensor != q.Tensor || p.Precision != q.Precision ||
+			p.Scalar != q.Scalar || p.LocalBytes != q.LocalBytes {
+			return false
+		}
+	}
+	return true
+}
+
+// sameShares reports whether the parts of x and y reach the same shares
+// of the device, part for part.
+func sameShares(x, y Features) bool {
+	if len(x.Parts) != len(y.Parts) {
+		return false
+	}
+	for i, p := range x.Parts {
+		if p.Coverage != y.Parts[i].Coverage {
+			return false
+		}
+	}
+	return true
 }
 
 // Rank calls the pair (a, b) of d. Legality and memory are checked before
@@ -330,6 +365,10 @@ type arm struct {
 //   - the launch gap is the median residual per launch where the
 //     boundary includes submission gaps.
 //
+// Rates are fitted only on candidates priced as one part; a candidate
+// whose launches each record their own work is priced by the rates, not
+// used to find them.
+//
 // A rate no fit candidate exercises stays unknown.
 func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 	m := &Model{Product: product, AllowUnverified: allowUnverified, Bands: make(map[string]Band)}
@@ -354,7 +393,7 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 	ceiling := func(r *Rate, name string, x func(Features) float64) {
 		best, who := math.Inf(1), ""
 		for _, a := range arms {
-			if a.d.Boundary.SubmitGaps || a.feat.LocalBytes > 0 || x(a.feat) == 0 {
+			if len(a.feat.Parts) != 1 || a.d.Boundary.SubmitGaps || a.feat.LocalBytes > 0 || x(a.feat) == 0 {
 				continue
 			}
 			if v := a.ns * a.feat.Coverage / x(a.feat); v < best {
@@ -420,10 +459,12 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 		*r = Rate{NsPerUnit: max(0, vs[len(vs)/2]), Basis: CorpusFit, Note: fmt.Sprintf("median residual of %d fit candidates per %s", len(vs), name)}
 	}
 	residual(&m.Local, "frame byte",
-		func(a arm) bool { return !a.d.Boundary.SubmitGaps && a.feat.LocalBytes > 0 },
+		func(a arm) bool { return len(a.feat.Parts) == 1 && !a.d.Boundary.SubmitGaps && a.feat.LocalBytes > 0 },
 		func(a arm) float64 { return ((a.ns-floor(a.feat))*a.feat.Coverage - body(a.feat)) / a.feat.LocalBytes })
 	residual(&m.Launch, "launch",
-		func(a arm) bool { return a.d.Boundary.SubmitGaps && a.feat.LaunchN > 0 && a.feat.BoundaryN == 0 },
+		func(a arm) bool {
+			return len(a.feat.Parts) == 1 && a.d.Boundary.SubmitGaps && a.feat.LaunchN > 0 && a.feat.BoundaryN == 0
+		},
 		func(a arm) float64 {
 			return (a.ns - floor(a.feat) - (body(a.feat)+a.feat.LocalBytes*m.Local.NsPerUnit)/a.feat.Coverage) / float64(a.feat.LaunchN)
 		})
