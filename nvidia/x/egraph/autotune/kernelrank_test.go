@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -264,5 +265,163 @@ func TestTwinKernelrankFacts(t *testing.T) {
 	}
 	if facts := (autotune.HardwareTwin{Target: "none"}).DeviceFacts(); len(facts) != 0 {
 		t.Errorf("empty twin has facts %v", facts)
+	}
+}
+
+// TestDaemonPredictOption checks that a configured predictor orders the
+// candidates not yet measured, that the weights break its ties and order
+// what it declines, and that a time that is not a time counts as declined.
+func TestDaemonPredictOption(t *testing.T) {
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	cands, syn := tmaCandidates()
+	price := map[string]float64{"s6": 1, "s3": 5, "s2_swz": 5, "s2_sparse": 0, "s2_cta2": math.Inf(1)}
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: len(cands), Builder: knobBuilder{twin},
+		Predict: func(c autotune.ScheduleCandidate) (float64, error) {
+			us, ok := price[c.Name]
+			if !ok {
+				// A time returned beside an error is not a price.
+				return 0.5, fmt.Errorf("no price for %s", c.Name)
+			}
+			return us, nil
+		}}, syn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Step(context.Background(), cands); err != nil {
+		t.Fatal(err)
+	}
+	// The analytical baseline first, as always; then the priced ones,
+	// s3 ahead of s2_swz because the weights by then prefer three
+	// stages; then the declined ones in the weights' order.
+	if got, want := strings.Join(syn.sampled, " "), "s2 s6 s3 s2_swz s4 s2_cta2 s2_sparse"; got != want {
+		t.Errorf("sampled %s, want %s", got, want)
+	}
+
+	// Without the option the weights alone give another order.
+	cands, syn = tmaCandidates()
+	d, err = autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: len(cands), Builder: knobBuilder{twin}}, syn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Step(context.Background(), cands); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(syn.sampled, " "), "s2 s3 s4 s2_swz s2_cta2 s2_sparse s6"; got != want {
+		t.Errorf("sampled %s without a predictor, want %s", got, want)
+	}
+}
+
+// TestKernelrankPredict checks the adapter from a kernelrank predictor to
+// the daemon's option: the candidate is priced as described, in
+// microseconds, and a candidate that cannot be described or priced is
+// declined.
+func TestKernelrankPredict(t *testing.T) {
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	spec := syntheticSpec(twin)
+	dec := kernelrank.Decision{Device: spec.Device, Boundary: spec.Boundary}
+	rate := kernelrank.Rate{NsPerUnit: 2, Basis: kernelrank.CorpusFit, Note: "test"}
+	m := &kernelrank.Model{Product: spec.Device.Product, AllowUnverified: true, Scalar: rate, LaunchFloor: rate}
+	describe := func(v autotune.Variant) ([]kernelrank.Launch, kernelrank.Work, error) {
+		if v.Candidate.TileK == 0 {
+			return nil, kernelrank.Work{}, fmt.Errorf("no tile")
+		}
+		zero := 0
+		return []kernelrank.Launch{{Kernel: "gemm", Count: 1, Grid: [3]uint32{uint32(twin.SMCount), 1, 1}, Block: [3]uint32{256, 1, 1},
+				Registers: &zero, StaticShared: &zero, FrameBytes: &zero}},
+			kernelrank.Work{ScalarFLOPs: float64(v.Candidate.TileK) * 1000, Derivation: "invented"}, nil
+	}
+	predict := autotune.KernelrankPredict(m.Predict, dec, describe)
+	for _, tt := range []struct {
+		k    int
+		want float64 // microseconds
+	}{{16, 32}, {64, 128}} {
+		if us, err := predict(autotune.ScheduleCandidate{Name: "c", TileK: tt.k}); err != nil || us != tt.want {
+			t.Errorf("TileK %d: %g us, %v; want %g", tt.k, us, err, tt.want)
+		}
+	}
+	if _, err := predict(autotune.ScheduleCandidate{Name: "flat"}); err == nil || !strings.Contains(err.Error(), "describe flat: no tile") {
+		t.Errorf("candidate that cannot be described: %v", err)
+	}
+	other := *m
+	other.Product = "another device"
+	if _, err := autotune.KernelrankPredict(other.Predict, dec, describe)(autotune.ScheduleCandidate{Name: "c", TileK: 16}); !errors.Is(err, kernelrank.ErrUnknown) {
+		t.Errorf("model for another device: %v, want ErrUnknown", err)
+	}
+
+	// The daemon follows it: fewer FLOPs first, after the baseline.
+	cands := []autotune.ScheduleCandidate{
+		{Name: "base", Stages: 2, CTAGroup: 1, TileK: 64, AnalyticalCostUS: 1},
+		{Name: "k64", Stages: 2, CTAGroup: 1, TileK: 64, AnalyticalCostUS: 2},
+		{Name: "k16", Stages: 2, CTAGroup: 1, TileK: 16, AnalyticalCostUS: 4},
+		{Name: "k32", Stages: 2, CTAGroup: 1, TileK: 32, AnalyticalCostUS: 3},
+	}
+	syn := &synthetic{us: map[string]float64{"base": 9, "k64": 8, "k16": 2, "k32": 4}, stalls: map[string]autotune.StallHistogram{}, metrics: map[string]autotune.RangeMetrics{}}
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 2, Builder: knobBuilder{twin}, Predict: predict}, syn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Step(context.Background(), cands); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(syn.sampled, " "), "base k16"; got != want {
+		t.Errorf("sampled %s, want %s: the analytical order would take k64 second", got, want)
+	}
+}
+
+// TestRankersOnSyntheticModel scores the daemon's weights and kernelrank's
+// structural model on the same decision, taken from the synthetic device.
+// The numbers are invented, so the tallies say how the two machines
+// connect and nothing about a device.
+func TestRankersOnSyntheticModel(t *testing.T) {
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	cands, syn := tmaCandidates()
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: len(cands), Builder: knobBuilder{twin}}, repeating{syn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Step(context.Background(), cands); err != nil {
+		t.Fatal(err)
+	}
+	dec, _, err := d.Decision(syntheticSpec(twin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds := []kernelrank.Decision{dec}
+	model := kernelrank.Calibrate(dec.Device.Product, ds, true)
+	for _, tt := range []struct {
+		name string
+		rank kernelrank.Ranker
+		want kernelrank.Tally
+	}{
+		// The analytical cost orders shallow pipelines first, and the
+		// synthetic device is fastest at four stages.
+		{"analytical cost", autotune.ScheduleWeights{}.Predictor(cands).Ranker(0), kernelrank.Tally{Pairs: 21, Correct: 3, Backwards: 18}},
+		// One histogram per sampled candidate moves the weights toward
+		// four stages and turns 9 of the 18 around.
+		{"weights after the loop", d.Weights().Predictor(cands).Ranker(0), kernelrank.Tally{Pairs: 21, Correct: 12, Backwards: 9}},
+		// Every candidate does the same described work on the same
+		// grid: kernelrank has no term for stages, cluster size or
+		// swizzle, so it separates none of them.
+		{"kernelrank structural", model.Rank, kernelrank.Tally{Pairs: 21, TooClose: 21}},
+	} {
+		got, _ := kernelrank.Score(ds, tt.rank, nil)
+		if got != tt.want {
+			t.Errorf("%s:\n got %v\nwant %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// TestWeightsPredictor checks the weights as a kernelrank predictor: the
+// penalized analytical cost in nanoseconds, by candidate name.
+func TestWeightsPredictor(t *testing.T) {
+	cands := []autotune.ScheduleCandidate{{Name: "a", Stages: 2, AnalyticalCostUS: 10}, {Name: "b", Stages: 4, AnalyticalCostUS: 14}}
+	p := autotune.ScheduleWeights{PreferStages: 4}.Predictor(cands)
+	for name, want := range map[string]float64{"a": 10 * (1 + 2*autotune.StagePenalty) * 1000, "b": 14000} {
+		if ns, err := p(kernelrank.Decision{}, kernelrank.Candidate{Name: name}); err != nil || ns != want {
+			t.Errorf("%s: %g ns, %v; want %g", name, ns, err, want)
+		}
+	}
+	if _, err := p(kernelrank.Decision{}, kernelrank.Candidate{Name: "c"}); !errors.Is(err, kernelrank.ErrUnknown) {
+		t.Errorf("a candidate the predictor was not given: %v, want ErrUnknown", err)
 	}
 }

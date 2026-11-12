@@ -32,6 +32,12 @@
 // models of package kernelrank. The caller supplies the device, boundary
 // and each candidate's launches and work, which the daemon does not
 // record; the decision lists what the loop did not measure as waived.
+// In the other direction DaemonConfig.Predict lets a model order the
+// candidates not yet measured, and [KernelrankPredict] adapts a kernelrank
+// predictor to it; the default is still [ScheduleWeights.Predict]. A
+// kernelrank model prices launches, bytes and FLOPs. It has no term for
+// TMA stages, cluster size or swizzle, so candidates that differ only in
+// those get one time from it and the weights order them.
 //
 // [NVRTCBuilder] compiles candidates with NVRTC to a cubin and counts STL
 // and LDL instructions in its SASS with nvdisasm ([CountSpills]); spilling

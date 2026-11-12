@@ -182,3 +182,46 @@ func (t HardwareTwin) DeviceFacts() map[string]kernelrank.Fact {
 	}
 	return facts
 }
+
+// KernelrankPredict returns a [DaemonConfig.Predict] that prices a
+// candidate with p, as a candidate of d described by describe. It lets a
+// model calibrated on a kernelrank corpus choose what the daemon samples
+// next. The decision supplies the device and boundary p prices at; its
+// own candidates are not read.
+//
+// A candidate p declines, or describe cannot describe, is an error, which
+// the daemon orders after the candidates p prices. p sees only launches
+// and work: two candidates that differ in nothing describe reports get
+// the same time, and the daemon then orders them by its weights.
+func KernelrankPredict(p kernelrank.Predictor, d kernelrank.Decision, describe func(v Variant) ([]kernelrank.Launch, kernelrank.Work, error)) func(ScheduleCandidate) (float64, error) {
+	return func(c ScheduleCandidate) (float64, error) {
+		launches, work, err := describe(Variant{Candidate: c})
+		if err != nil {
+			return 0, fmt.Errorf("describe %s: %w", c.Name, err)
+		}
+		ns, err := p(d, kernelrank.Candidate{Name: c.Name, Split: kernelrank.HeldOut, Launches: launches, Work: work})
+		if err != nil {
+			return 0, fmt.Errorf("predict %s: %w", c.Name, err)
+		}
+		return ns / 1000, nil
+	}
+}
+
+// Predictor returns [ScheduleWeights.Predict] over candidates as a
+// kernelrank predictor, so the weights can be scored on a decision
+// beside any other model. It matches a decision's candidates by name and
+// returns an error wrapping [kernelrank.ErrUnknown] for one it was not
+// given.
+func (w ScheduleWeights) Predictor(candidates []ScheduleCandidate) kernelrank.Predictor {
+	byName := make(map[string]ScheduleCandidate, len(candidates))
+	for _, c := range candidates {
+		byName[c.Name] = c
+	}
+	return func(_ kernelrank.Decision, c kernelrank.Candidate) (float64, error) {
+		sc, ok := byName[c.Name]
+		if !ok {
+			return 0, fmt.Errorf("%w: no schedule candidate named %s", kernelrank.ErrUnknown, c.Name)
+		}
+		return w.Predict(sc) * 1000, nil
+	}
+}

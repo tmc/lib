@@ -134,6 +134,13 @@ type DaemonConfig struct {
 	NewEpochCollector func() (LiveCollector, io.Closer, error)                    // optional factory creating an isolated per-step profiling collector closed before Swap
 	Throttle          func() bool                                                 // optional gate; returning false defers Step with ErrThrottled
 	ThrottleGate      ThrottleGate                                                // optional gate interface; Allow() == false defers Step with ErrThrottled
+
+	// Predict, when set, orders the candidates not yet measured by the
+	// time it returns, lowest first, in place of
+	// [ScheduleWeights.Predict]. A candidate it returns an error for is
+	// tried after every candidate it prices. Ties, and the candidates it
+	// declines, are ordered by the weights. See [KernelrankPredict].
+	Predict func(c ScheduleCandidate) (us float64, err error)
 }
 
 // A Trial is one candidate sampled by [Daemon.Step].
@@ -396,7 +403,7 @@ func (d *Daemon) Step(ctx context.Context, candidates []ScheduleCandidate) (res 
 
 // next returns the next candidate to sample: the analytical baseline if
 // unmeasured, else the unmeasured candidate with the lowest predicted cost
-// under the current weights.
+// under the configured predictor, or the current weights without one.
 func (d *Daemon) next(valid []ScheduleCandidate, baseline ScheduleCandidate) (ScheduleCandidate, bool) {
 	if d.measured[baseline.Name] == nil {
 		return baseline, true
@@ -415,7 +422,28 @@ func (d *Daemon) next(valid []ScheduleCandidate, baseline ScheduleCandidate) (Sc
 	if len(rest) == 0 {
 		return ScheduleCandidate{}, false
 	}
+	// priced[i] is the configured predictor's time for rest[i]; a
+	// candidate it declines sorts after all it prices.
+	priced := make(map[string]float64)
+	if d.cfg.Predict != nil {
+		for _, c := range rest {
+			if us, err := d.cfg.Predict(c); err == nil && finite(us) && us > 0 {
+				priced[c.Name] = us
+			}
+		}
+	}
 	return slices.MinFunc(rest, func(a, b ScheduleCandidate) int {
+		pa, oka := priced[a.Name]
+		pb, okb := priced[b.Name]
+		switch {
+		case oka != okb && oka:
+			return -1
+		case oka != okb:
+			return 1
+		}
+		if c := cmp.Compare(pa, pb); c != 0 {
+			return c
+		}
 		if c := cmp.Compare(d.weights.Predict(a), d.weights.Predict(b)); c != 0 {
 			return c
 		}
