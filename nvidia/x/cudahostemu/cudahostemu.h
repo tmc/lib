@@ -142,48 +142,58 @@ struct eg_emu_ctx {
 };
 
 #if defined(__aarch64__)
-__attribute__((naked)) inline void eg_emu_ctx_swap(eg_emu_ctx* from, const eg_emu_ctx* to) {
-    asm volatile(
-        "stp x19, x20, [x0, #0]\n\t"
-        "stp x21, x22, [x0, #16]\n\t"
-        "stp x23, x24, [x0, #32]\n\t"
-        "stp x25, x26, [x0, #48]\n\t"
-        "stp x27, x28, [x0, #64]\n\t"
-        "stp x29, x30, [x0, #80]\n\t"
-        "mov x2, sp\n\t"
-        "str x2, [x0, #96]\n\t"
-        "stp d8, d9, [x0, #104]\n\t"
-        "stp d10, d11, [x0, #120]\n\t"
-        "stp d12, d13, [x0, #136]\n\t"
-        "stp d14, d15, [x0, #152]\n\t"
-        "ldp x19, x20, [x1, #0]\n\t"
-        "ldp x21, x22, [x1, #16]\n\t"
-        "ldp x23, x24, [x1, #32]\n\t"
-        "ldp x25, x26, [x1, #48]\n\t"
-        "ldp x27, x28, [x1, #64]\n\t"
-        "ldp x29, x30, [x1, #80]\n\t"
-        "ldr x2, [x1, #96]\n\t"
-        "mov sp, x2\n\t"
-        "ldp d8, d9, [x1, #104]\n\t"
-        "ldp d10, d11, [x1, #120]\n\t"
-        "ldp d12, d13, [x1, #136]\n\t"
-        "ldp d14, d15, [x1, #152]\n\t"
-        "ret\n\t"
-    );
-}
-
-__attribute__((naked)) inline void eg_emu_fiber_trampoline() {
-    asm volatile(
-        "mov x0, x20\n\t"
-        "blr x19\n\t"
-        "brk #0\n\t"
-    );
-}
+// eg_emu_ctx_swap saves the callee-saved registers, the frame and link
+// registers and the stack pointer into from and loads them from to, so
+// that it returns into the fiber to was saved from. eg_emu_fiber_trampoline,
+// the first return into a new fiber, calls x19 with x20. Both are written in
+// file-scope assembly, not as naked functions: GCC spills a naked
+// function's arguments at -O0, which moves the stack pointer it saves.
+// Each is a weak hidden symbol, so a program that includes this header
+// in more than one translation unit links.
+extern "C" void eg_emu_ctx_swap(eg_emu_ctx* from, const eg_emu_ctx* to) __asm__("eg_emu_ctx_swap");
+extern "C" void eg_emu_fiber_trampoline() __asm__("eg_emu_fiber_trampoline");
+#if defined(__APPLE__)
+#define EG_EMU_ASM_FUNC(name) ".globl " name "\n.weak_definition " name "\n.private_extern " name "\n.p2align 2\n" name ":\n"
+#else
+#define EG_EMU_ASM_FUNC(name) ".weak " name "\n.hidden " name "\n.type " name ", %function\n.p2align 2\n" name ":\n"
+#endif
+__asm__(
+    ".text\n"
+    EG_EMU_ASM_FUNC("eg_emu_ctx_swap")
+    "stp x19, x20, [x0, #0]\n"
+    "stp x21, x22, [x0, #16]\n"
+    "stp x23, x24, [x0, #32]\n"
+    "stp x25, x26, [x0, #48]\n"
+    "stp x27, x28, [x0, #64]\n"
+    "stp x29, x30, [x0, #80]\n"
+    "mov x2, sp\n"
+    "str x2, [x0, #96]\n"
+    "stp d8, d9, [x0, #104]\n"
+    "stp d10, d11, [x0, #120]\n"
+    "stp d12, d13, [x0, #136]\n"
+    "stp d14, d15, [x0, #152]\n"
+    "ldp x19, x20, [x1, #0]\n"
+    "ldp x21, x22, [x1, #16]\n"
+    "ldp x23, x24, [x1, #32]\n"
+    "ldp x25, x26, [x1, #48]\n"
+    "ldp x27, x28, [x1, #64]\n"
+    "ldp x29, x30, [x1, #80]\n"
+    "ldr x2, [x1, #96]\n"
+    "mov sp, x2\n"
+    "ldp d8, d9, [x1, #104]\n"
+    "ldp d10, d11, [x1, #120]\n"
+    "ldp d12, d13, [x1, #136]\n"
+    "ldp d14, d15, [x1, #152]\n"
+    "ret\n"
+    EG_EMU_ASM_FUNC("eg_emu_fiber_trampoline")
+    "mov x0, x20\n"
+    "blr x19\n"
+    "brk #0\n");
+#undef EG_EMU_ASM_FUNC
 #else
 inline void eg_emu_ctx_swap(eg_emu_ctx*, const eg_emu_ctx*) {}
 inline void eg_emu_fiber_trampoline() {}
 #endif
-
 struct eg_emu_warp {
     std::mutex mu;
     std::condition_variable cv;
