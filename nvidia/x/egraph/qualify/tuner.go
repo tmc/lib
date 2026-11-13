@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/pairedtiming"
@@ -441,8 +442,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 		rowsPerBlock := max(v.Launch.RowsPerBlock, 1)
 		splitK := max(v.Launch.SplitK, 1)
 		rv.NumCTAs = max(((meta.n+rowsPerBlock-1)/rowsPerBlock)*splitK, 1)
-		rv.FractionalWaves = float64(rv.NumCTAs) / float64(slots)
-		rv.Waves = max((rv.NumCTAs+slots-1)/slots, 1)
+		rv.FractionalWaves, rv.Waves = cudaoccupancy.Waves(rv.NumCTAs, slots)
 
 		wBytes := weightFormatBytes(meta.weight, meta.n, meta.k)
 		xBytes := uint64(m*meta.k*2) * uint64(splitK)
@@ -482,8 +482,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 		} else {
 			rv.NumCTAs = totalTiles
 		}
-		rv.FractionalWaves = float64(rv.NumCTAs) / float64(slots)
-		rv.Waves = max((rv.NumCTAs+slots-1)/slots, 1)
+		rv.FractionalWaves, rv.Waves = cudaoccupancy.Waves(rv.NumCTAs, slots)
 
 		nout := meta.n
 		if meta.glu {
@@ -543,8 +542,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 		workNs := max(float64(baseBytes)/bw, float64(rv.WorkloadFLOPs)/(tflops*1000.0))
 		waveFactor := float64(rv.Waves) / rv.FractionalWaves
 		if v.Launch.StreamK > 0 {
-			smFrac := float64(rv.NumCTAs) / float64(max(cfg.SMs, 1))
-			smWaves := max((rv.NumCTAs+cfg.SMs-1)/max(cfg.SMs, 1), 1)
+			smFrac, smWaves := cudaoccupancy.Waves(rv.NumCTAs, max(cfg.SMs, 1))
 			waveFactor = float64(smWaves) / smFrac
 		}
 		combineNs := float64(rv.CombineBytes) / bw
@@ -575,8 +573,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 		}
 		splits = max(splits, 1)
 		rv.NumCTAs = max(batch*(a.Hkv/hpb)*splits, 1)
-		rv.FractionalWaves = float64(rv.NumCTAs) / float64(slots)
-		rv.Waves = max((rv.NumCTAs+slots-1)/slots, 1)
+		rv.FractionalWaves, rv.Waves = cudaoccupancy.Waves(rv.NumCTAs, slots)
 
 		tokens := batch * qlen
 		qBytes := uint64(tokens * a.Hq * headDim * a.QBits / 8)
@@ -617,8 +614,7 @@ func scoreVariant(v Variant, shape TuningShape, cfg CostConfig) (RankedVariant, 
 	}
 
 	rv.NumCTAs = 1
-	rv.Waves = 1
-	rv.FractionalWaves = 1.0 / float64(slots)
+	rv.FractionalWaves, rv.Waves = cudaoccupancy.Waves(rv.NumCTAs, slots)
 	rv.EstimatedNs = cfg.LaunchNs
 	return rv, nil
 }

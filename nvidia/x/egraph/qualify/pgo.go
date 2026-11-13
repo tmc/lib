@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/ptxasinfo"
 )
 
@@ -73,9 +74,7 @@ func ClassifyBottlenecks(obs KernelObservation) []BottleneckKind {
 		out = append(out, BottleneckMemoryBoundKV)
 	}
 	if obs.GridBlocks > 0 && obs.DeviceSMs > 0 {
-		waves := float64(obs.GridBlocks) / float64(obs.DeviceSMs)
-		tail := waves - math.Floor(waves)
-		if waves > 1.0 && tail > 0 && tail <= 0.35+1e-9 {
+		if waveTail(obs.GridBlocks, obs.DeviceSMs) {
 			out = append(out, BottleneckWaveTail)
 		}
 	}
@@ -83,6 +82,14 @@ func ClassifyBottlenecks(obs KernelObservation) []BottleneckKind {
 		out = append(out, BottleneckLaunchOverhead)
 	}
 	return out
+}
+
+// waveTail reports whether blocks spill past a full wave of slots into a
+// last wave at most 35% full, leaving most of the device idle for it.
+func waveTail(blocks, slots int) bool {
+	ratio, _ := cudaoccupancy.Waves(blocks, slots)
+	tail := ratio - math.Floor(ratio)
+	return ratio > 1 && tail > 0 && tail <= 0.35+1e-9
 }
 
 // ObservationFromPTXAS constructs a [KernelObservation] from a parsed
@@ -670,10 +677,8 @@ func RefinePagedAttentionKnobs(a PagedAttentionKnobs, batch, maxKeys int, obs Ke
 			}
 			splits := (maxKeys + c - 1) / c
 			ctas := units * splits
-			waves := float64(ctas) / float64(obs.DeviceSMs)
-			tail := waves - math.Floor(waves)
 			bestChunk = c
-			if waves >= 1.0 && (tail == 0 || tail > 0.35) {
+			if ratio, _ := cudaoccupancy.Waves(ctas, obs.DeviceSMs); ratio >= 1 && !waveTail(ctas, obs.DeviceSMs) {
 				break
 			}
 		}

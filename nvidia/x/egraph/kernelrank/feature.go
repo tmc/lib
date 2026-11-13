@@ -248,8 +248,8 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			Kernel: l.Kernel, Blocks: l.blocks(), Threads: l.threads(),
 			Registers: *l.Registers, SharedBytes: *l.StaticShared + l.DynamicShared, FrameBytes: *l.FrameBytes,
 			ResidentBlocks: r.ActiveBlocks, Limit: r.LimitingFactor, Occupancy: r.Occupancy,
-			Waves: float64(l.blocks()) / float64(share*r.ActiveBlocks),
 		}
+		lf.Waves, _ = cudaoccupancy.Waves(l.blocks(), share*r.ActiveBlocks)
 		lf.Fill = min(1, lf.Waves)
 		lf.Coverage = float64(min(l.blocks(), share)) / float64(sms)
 		// Blocks beyond one per SM stack on the SMs already reached,
