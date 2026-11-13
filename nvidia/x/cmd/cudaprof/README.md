@@ -1431,6 +1431,22 @@ The report says what its table does not show:
   interval of one sets aside the records of all. A capture that sampled
   launches and lists no intervals is refused. `compare` adds a note when
   one capture sampled and the other did not.
+
+  `gaps` sets the same records aside and reports the intervals as
+  `set aside`, outside its span, so that span is still active plus idle;
+  the idle before an interval has no launch after it and is classed
+  unmatched. `iterations` measures an iteration that overlaps an interval
+  and does not count it as steady, and a note lists those iterations. The
+  coverage line every command prints gives the time set aside as its own
+  term beside busy and idle. `export-compare`, `memory` and `dependency`
+  read every journal record and print `SAMPLED LAUNCHES MAY REMAIN IN THE
+  FIGURES` on standard error for a sampled capture.
+
+  `-include-sampled`, on `kernels`, `compare`, `gaps` and `iterations`,
+  sets nothing aside: the sampled launches, the profiler's kernels and the
+  host time around each sample count as workload, a note says so (JSON
+  `set_aside.included`), and a capture that lists no intervals is read
+  rather than refused. The coverage line takes no such flag.
 - Memsets, when the agent did not collect them: a memset reads as idle.
 
 ### Resources

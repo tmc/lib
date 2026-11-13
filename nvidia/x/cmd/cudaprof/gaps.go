@@ -30,6 +30,9 @@ type gapOptions struct {
 	json         bool
 	limits       cudaprof.Limits
 	rank         rankSelector
+	// includeSampled keeps what a capture's hardware counter sampling set
+	// aside; see SetAside.
+	includeSampled bool
 }
 
 // runGapsCommand implements "cudaprof gaps".
@@ -151,6 +154,8 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 				return gapOptions{}, errors.New("empty -rank-pattern selector")
 			}
 			opts.rank.rankPattern = raw
+		case arg == "--include-sampled" || arg == "-include-sampled":
+			opts.includeSampled = true
 		case strings.HasPrefix(arg, "--warmup-ms=") || strings.HasPrefix(arg, "-warmup-ms="):
 			v, err := strconv.ParseFloat(arg[strings.IndexByte(arg, '=')+1:], 64)
 			if err != nil || v < 0 {
@@ -197,7 +202,7 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 		return gapOptions{}, err
 	}
 	if opts.capturePath == "" {
-		return gapOptions{}, errors.New("usage: cudaprof gaps [--process=PID | --rank=NAME [--rank-pattern=RE]] [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--json] capture.pprof")
+		return gapOptions{}, errors.New("usage: cudaprof gaps [--process=PID | --rank=NAME [--rank-pattern=RE]] [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--include-sampled] [--json] capture.pprof")
 	}
 	return opts, nil
 }
@@ -256,6 +261,9 @@ Options:
                     1048576 and what the capture records)
   --journal-bytes=N maximum decompressed bytes per journal (default: the larger
                     of 536870912 and what the capture records)
+  --include-sampled count the launches a capture sampled for hardware counters,
+                    the profiler's own kernels and the time around them as
+                    workload; by default they are set aside
   --json            write the report as JSON
 `)
 }
@@ -355,7 +363,15 @@ func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 		return nil, err
 	}
 	opts.maxRecords, opts.journalBytes = decodeLimits(filtered, opts.maxRecords, opts.journalBytes)
-	r, err := cudaprof.AnalyzeGaps(filtered, opts.analysis())
+	var aside *SetAside
+	if !opts.includeSampled {
+		if aside, err = captureSetAside(filtered); err != nil {
+			return nil, err
+		}
+	}
+	analysis := opts.analysis()
+	analysis.SetAside = aside.intervals()
+	r, err := cudaprof.AnalyzeGaps(filtered, analysis)
 	if err != nil {
 		return nil, withRemedy(filtered, decodeRemedy(filtered, err, opts.maxRecords, opts.journalBytes))
 	}
@@ -444,6 +460,9 @@ func writeGapStats(b *strings.Builder, s *cudaprof.GapStats) {
 	fmt.Fprintf(b, "  timeline span     %12s\n", millis(s.SpanNanos))
 	fmt.Fprintf(b, "  device active     %12s  (%.2f%% of span)\n", millis(s.ActiveNanos), pct(s.ActiveNanos, s.SpanNanos))
 	fmt.Fprintf(b, "  device idle       %12s  (%.2f%% of span)\n", millis(s.IdleNanos), pct(s.IdleNanos, s.SpanNanos))
+	if s.SetAsideNanos > 0 {
+		fmt.Fprintf(b, "  set aside         %12s  (sampled for hardware counters; not in the span, active or idle)\n", millis(s.SetAsideNanos))
+	}
 	fmt.Fprintf(b, "  duty cycle        %11.2f%%\n", s.DutyCyclePct)
 	fmt.Fprintf(b, "  activities %d, merged intervals %d, gaps %d\n", s.Activities, s.MergedIntervals, s.GapCount)
 	d := s.Distribution

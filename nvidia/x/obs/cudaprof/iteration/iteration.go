@@ -54,6 +54,13 @@ type Options struct {
 	// unless there is one step per marker and every kernel in the steady
 	// window has one.
 	Steps []int
+
+	// SetAside is intervals of the timeline that are not the workload's,
+	// such as those a capture spent sampling hardware counters. An
+	// iteration that overlaps one is measured and is not steady: its
+	// launches and its idle time are the sampler's as much as the
+	// workload's. The launch gate then counts iterations, not Steps.
+	SetAside []timeline.Span
 }
 
 // A Report is a capture measured iteration by iteration.
@@ -91,6 +98,10 @@ type Report struct {
 	// submission order. Its boundaries are the steady iterations' markers
 	// under DeviceStart, and the steady window's two edges under NVTXStep.
 	StreamOrder StreamOrder `json:"stream_order"`
+
+	// SetAsideIterations counts the iterations past the warm-up that are
+	// not steady because they overlap an interval of Options.SetAside.
+	SetAsideIterations int `json:"set_aside_iterations,omitempty"`
 
 	Gate Gate `json:"gate"`
 }
@@ -130,6 +141,9 @@ type Iteration struct {
 	Start  int64 `json:"start"`
 	End    int64 `json:"end"`
 	Steady bool  `json:"steady"`
+	// SetAside reports an iteration past the warm-up that is not steady
+	// because it overlaps an interval of Options.SetAside.
+	SetAside bool `json:"set_aside,omitempty"`
 	Totals
 }
 
@@ -359,8 +373,17 @@ func Analyze(records timeline.Records, opts Options) (*Report, error) {
 		it := &r.Iterations[i]
 		it.Index, it.Start, it.End = i, marks[i], marks[i+1]
 		it.Steady = i >= opts.Skip
+		for _, s := range opts.SetAside {
+			if it.Steady && s.Start < it.End && s.End > it.Start {
+				it.Steady, it.SetAside = false, true
+				r.SetAsideIterations++
+			}
+		}
 		it.Iterations = 1
 		it.WindowNanos = it.End - it.Start
+	}
+	if n := nIter - opts.Skip; n > 0 && n == r.SetAsideIterations {
+		r.fail("all %d iterations after the first %d overlap an interval set aside, so none is steady", n, opts.Skip)
 	}
 	// iterationAt returns the iteration holding time t, or -1.
 	iterationAt := func(t int64) int {
@@ -688,6 +711,9 @@ func (r *Report) gateLaunches(records timeline.Records, opts Options, marks []in
 	first := min(opts.Skip, nIter)
 	lo, hi := marks[first], marks[nIter]
 	steps := r.stepCounts(records, opts.Steps, len(marks), lo, hi)
+	if steps != nil && len(opts.SetAside) > 0 {
+		steps, r.StepFallback = nil, "intervals are set aside, which name iterations and not steps"
+	}
 	var boundaries []int64
 	if steps != nil {
 		r.Boundaries = NVTXStep

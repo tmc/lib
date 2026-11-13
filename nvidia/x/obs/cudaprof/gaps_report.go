@@ -52,6 +52,12 @@ type GapReport struct {
 	// to the device-active time beside it.
 	UnnamedKernelRecords int `json:"unnamed_kernel_records,omitempty"`
 
+	// SetAsideRecords counts the records left out because they overlap one
+	// of the SetAsideIntervals intervals of GapOptions.SetAside. They are in
+	// no figure of the report, Activities and Kernels included.
+	SetAsideRecords   int `json:"set_aside_records,omitempty"`
+	SetAsideIntervals int `json:"set_aside_intervals,omitempty"`
+
 	// OpaqueGraphReplays reports that the capture held graph replay envelopes
 	// and no device record naming a graph id, so the replays are counted as
 	// device activity from their envelopes alone. The idle inside them is not
@@ -89,19 +95,23 @@ type GapStats struct {
 	Window string `json:"window"`
 	// UnknownCauseNanos is all gap time. API timing and overlapping host spans
 	// describe evidence but cannot establish the cause of a device gap.
-	UnknownCauseNanos int64           `json:"unknown_cause_ns"`
-	Label             string          `json:"label"`
-	Activities        int             `json:"activities"`
-	MergedIntervals   int             `json:"merged_intervals"`
-	SpanNanos         int64           `json:"span_ns"`
-	ActiveNanos       int64           `json:"active_ns"`
-	IdleNanos         int64           `json:"idle_ns"`
-	DutyCyclePct      float64         `json:"duty_cycle_pct"`
-	GapCount          int             `json:"gap_count"`
-	Distribution      GapDistribution `json:"distribution_ns"`
-	Concurrency       []Class         `json:"host_concurrency"`
-	Attribution       Attribution     `json:"idle_attribution_ns"`
-	Overlay           Overlay         `json:"idle_overlay_ns"`
+	UnknownCauseNanos int64  `json:"unknown_cause_ns"`
+	Label             string `json:"label"`
+	Activities        int    `json:"activities"`
+	MergedIntervals   int    `json:"merged_intervals"`
+	SpanNanos         int64  `json:"span_ns"`
+	ActiveNanos       int64  `json:"active_ns"`
+	IdleNanos         int64  `json:"idle_ns"`
+	// SetAsideNanos is the time of the intervals of GapOptions.SetAside
+	// between the first activity and the last. SpanNanos leaves it out, so
+	// that SpanNanos is ActiveNanos plus IdleNanos.
+	SetAsideNanos int64           `json:"set_aside_ns,omitempty"`
+	DutyCyclePct  float64         `json:"duty_cycle_pct"`
+	GapCount      int             `json:"gap_count"`
+	Distribution  GapDistribution `json:"distribution_ns"`
+	Concurrency   []Class         `json:"host_concurrency"`
+	Attribution   Attribution     `json:"idle_attribution_ns"`
+	Overlay       Overlay         `json:"idle_overlay_ns"`
 }
 
 // Overlay measures gap time overlapping journal spans. The overlap is

@@ -27,6 +27,13 @@ type GapOptions struct {
 	// JournalBytes bounds the decompressed bytes of each journal. Zero means
 	// [cudacapture.MaxCaptureInputBytes].
 	JournalBytes int64
+
+	// SetAside is intervals of the timeline that are not the workload's,
+	// such as those a capture spent sampling hardware counters: disjoint
+	// and ordered by start. A record overlapping one is left out, and the
+	// time of an interval is neither active nor idle. A Span's Device is
+	// not consulted: an interval is set aside on every device.
+	SetAside []timeline.Span
 }
 
 // Analyze reconstructs the device timeline of cap from its journals and
@@ -81,6 +88,18 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		records.Activities = append(records.Activities, records.Graphs...)
 		records.Graphs = nil
 	}
+	var setAside int
+	if len(opts.SetAside) > 0 {
+		kept := records.Activities[:0:0]
+		for _, a := range records.Activities {
+			if overlapsAny(opts.SetAside, a.Start, a.End) {
+				setAside++
+				continue
+			}
+			kept = append(kept, a)
+		}
+		records.Activities = kept
+	}
 	sort.SliceStable(records.Activities, func(i, j int) bool {
 		a, b := records.Activities[i], records.Activities[j]
 		if a.Start != b.Start {
@@ -113,6 +132,8 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		OpaqueGraphReplays:  graphsAreOpaque,
 		UnresolvedSyncs:     records.UnresolvedSyncs,
 		UnresolvedSyncNanos: records.UnresolvedNanos,
+		SetAsideRecords:     setAside,
+		SetAsideIntervals:   len(opts.SetAside),
 	}
 	if opts.APIDomain == "auto" {
 		report.APISelection = &coverage
@@ -148,6 +169,7 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 			overhead: records.Overheads,
 			sync:     spansForDevice(records.Syncs, d),
 			graph:    graphSpansForDevice(records.Graphs, d),
+			aside:    opts.SetAside,
 		}
 		steady := Steady(acts, warmupNanos, warmupUntil)
 		entry := Device{Device: d, Overall: computeStats(acts, apis, "overall", spans), SteadyActivities: len(steady)}
@@ -254,6 +276,9 @@ func kernelCensus(acts []timeline.Activity) ([]GapKernel, int) {
 type mergedInterval struct {
 	start, end int64
 	first      timeline.Activity
+	// aside marks an interval set aside rather than one of occupancy. The
+	// idle before it has no launch after it to be classified against.
+	aside bool
 }
 
 // mergeIntervals collapses overlapping and touching activity intervals into
@@ -282,6 +307,37 @@ func mergeIntervals(acts []timeline.Activity) []mergedInterval {
 // gapSpans are the non-device spans offered to one device's timeline.
 type gapSpans struct {
 	overhead, sync, graph []timeline.Span
+	// aside is the intervals set aside; see GapOptions.SetAside.
+	aside []timeline.Span
+}
+
+// overlapsAny reports whether the record [start, end) overlaps one of
+// spans, or, for a record of no duration, lies in one.
+func overlapsAny(spans []timeline.Span, start, end int64) bool {
+	for _, s := range spans {
+		if start == end && s.Start <= start && start <= s.End || start < s.End && end > s.Start {
+			return true
+		}
+	}
+	return false
+}
+
+// withAside returns merged with the intervals set aside that lie between
+// its first start and last end inserted in order, each marked aside. No
+// activity overlaps an interval set aside, so the result is still disjoint.
+func withAside(merged []mergedInterval, aside []timeline.Span) []mergedInterval {
+	if len(aside) == 0 || len(merged) == 0 {
+		return merged
+	}
+	lo, hi := merged[0].start, merged[len(merged)-1].end
+	out := append([]mergedInterval(nil), merged...)
+	for _, s := range aside {
+		if s.Start >= lo && s.End <= hi && s.End > s.Start {
+			out = append(out, mergedInterval{start: s.Start, end: s.End, aside: true})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
 }
 
 // graphSpansForDevice is spansForDevice over the graph envelopes, which are
@@ -361,7 +417,15 @@ func computeStats(acts []timeline.Activity, apis func(timeline.Activity) (timeli
 	// measured inside it, and "% of span" then exceeds 100. merged already
 	// carries a running maximum, so its last end is the true one.
 	stats.SpanNanos = merged[len(merged)-1].end - merged[0].start
+	merged = withAside(merged, spans.aside)
 	for _, m := range merged {
+		if m.aside {
+			// Time set aside is no part of the span the workload is
+			// measured over: the span stays active plus idle.
+			stats.SetAsideNanos += m.end - m.start
+			stats.SpanNanos -= m.end - m.start
+			continue
+		}
 		stats.ActiveNanos += m.end - m.start
 	}
 	classGaps := map[string][]int64{}
@@ -376,6 +440,9 @@ func computeStats(acts []timeline.Activity, apis func(timeline.Activity) (timeli
 		gaps = append(gaps, gap)
 		idle = append(idle, timeline.Span{Start: prevEnd, End: nextStart})
 		api, ok := apis(merged[i+1].first)
+		if merged[i+1].aside {
+			ok = false
+		}
 		if !ok {
 			classGaps[ClassUnmatched] = append(classGaps[ClassUnmatched], gap)
 			stats.Attribution.UnattributedNanos += gap

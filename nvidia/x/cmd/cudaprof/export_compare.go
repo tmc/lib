@@ -317,6 +317,9 @@ func loadAlignmentArm(ctx context.Context, opts exportCompareOptions, i int) (al
 	if err != nil {
 		return arm, err
 	}
+	if note := remainNote(status.Metrics); note != "" {
+		fmt.Fprintf(os.Stderr, "note: %s: %s\n", arm.Path, note)
+	}
 	if opts.summary {
 		report := detailOverview(cudaprof.AnalyzeOverview(records, opts.summaryDomain, opts.summaryMarker), opts.detail)
 		arm.overview = &report

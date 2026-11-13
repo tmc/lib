@@ -126,6 +126,9 @@ type compareOptions struct {
 	stagesPath      string
 	json            bool
 	allowUnresolved bool
+	// includeSampled keeps what a capture's hardware counter sampling set
+	// aside; see SetAside.
+	includeSampled bool
 	// stageEntries reports each entry of a stage on its own row.
 	stageEntries bool
 	// templates keeps template arguments in the name ops join by.
@@ -232,7 +235,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -255,6 +258,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.BoolVar(&opts.json, "json", false, "write the comparison as JSON")
 	fs.BoolVar(&opts.templates, "templates", false, "keep template arguments in kernel names, so each instantiation is its own op")
 	fs.StringVar(&opts.by, "by", "", "also group kernels by the NVTX ranges open at their launch: `phase` (forward, backward, optimizer) range (the innermost range) or module (the innermost range with layer indices folded to *)")
+	fs.BoolVar(&opts.includeSampled, "include-sampled", false, "count the launches a capture sampled for hardware counters, the profiler's own kernels and the time around them as workload")
 	fs.BoolVar(&opts.allowUnresolved, "allow-unresolved", false, "report window totals even when graph replay hides the per-op census")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode per capture (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
@@ -1046,7 +1050,7 @@ func compareSides(b, t *CompareSide, rules opRules, stages stageBoundaries, opts
 		for _, n := range s.side.SetAside.notes() {
 			c.Notes = append(c.Notes, s.name+": "+n)
 		}
-		if s.side.SetAside != nil && s.other.SetAside == nil {
+		if s.side.SetAside != nil && !s.side.SetAside.Included && s.other.SetAside == nil {
 			c.Notes = append(c.Notes, fmt.Sprintf("only %s sampled launches for hardware counters: the two captures were not taken the same way. What %s set aside is out of its figures; any cost of sampling outside those intervals is in them and is not measured here.", s.name, s.name))
 		}
 	}
@@ -1563,7 +1567,7 @@ func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, 
 		return nil, timeline.Records{}, err
 	}
 	side := &CompareSide{PhaseIndex: -1, Process: chosen.Process, Rank: chosen.Label, TargetEnd: targetEndNote(status)}
-	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities); err != nil {
+	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities, opts.includeSampled); err != nil {
 		return nil, timeline.Records{}, err
 	}
 	if data, ok := cap.Files["capture-provenance.json"]; ok {

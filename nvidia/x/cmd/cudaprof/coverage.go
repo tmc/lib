@@ -56,7 +56,13 @@ type coverage struct {
 // last one's end. Busy is the time at least one record was running and the
 // rest is idle between launches, which nothing in a ranking shows:
 //
-//	Span == Busy + IdleHostAPI + IdleNoHost
+//	Span == Busy + IdleHostAPI + IdleNoHost + SetAside
+//
+// SetAside is the time inside the span that a capture sampling hardware
+// counters set aside: the records in it are in none of the terms, and the
+// time is not idle. SetAsideError says why a sampled capture's intervals
+// could not be read; the split then counts the profiler's work as the
+// workload's.
 //
 // IdleHostAPI is the idle during which at least one recorded host API call
 // was in flight, and IdleNoHost the idle with none: the host was outside
@@ -66,14 +72,18 @@ type recordSpan struct {
 	Span, Busy              time.Duration
 	IdleHostAPI, IdleNoHost time.Duration
 	APICalls                int
+	SetAside                time.Duration
+	SetAsideError           string
 }
 
-// recordSpanOf measures the device records of a decoded capture.
-func recordSpanOf(records timeline.Records) *recordSpan {
+// recordSpanOf measures the device records of a decoded capture, leaving
+// out what aside sets aside.
+func recordSpanOf(records timeline.Records, aside *SetAside) *recordSpan {
 	acts := records.Activities
 	if len(records.Graphs) != 0 && records.GraphNodes == 0 {
 		acts = append(acts[:len(acts):len(acts)], records.Graphs...)
 	}
+	acts = aside.drop(acts)
 	var busy []timeline.Interval
 	var first, last uint64
 	for _, a := range acts {
@@ -102,14 +112,38 @@ func recordSpanOf(records timeline.Records) *recordSpan {
 			either = append(either, iv)
 		}
 	}
+	// No record touches an interval set aside, so the intervals clipped to
+	// the span are disjoint from the busy time.
+	var held []timeline.Interval
+	for _, iv := range aside.intervals() {
+		if lo, hi := max(uint64(iv.Start), first), min(uint64(iv.End), last); lo < hi {
+			held = append(held, timeline.Interval{Start: lo, End: hi})
+		}
+	}
 	r := &recordSpan{Span: time.Duration(last - first), Busy: time.Duration(timeline.Union(busy)), APICalls: len(records.Calls)}
-	r.IdleHostAPI = time.Duration(timeline.Union(either)) - r.Busy
-	r.IdleNoHost = r.Span - r.Busy - r.IdleHostAPI
+	r.SetAside = time.Duration(timeline.Union(held))
+	r.IdleHostAPI = time.Duration(timeline.Union(append(either, held...))) - r.Busy - r.SetAside
+	r.IdleNoHost = r.Span - r.Busy - r.SetAside - r.IdleHostAPI
 	return r
 }
 
 // String renders the split for the coverage line.
 func (r *recordSpan) String() string {
+	return r.split() + r.setAside()
+}
+
+// setAside says what the split leaves out for hardware counter sampling.
+func (r *recordSpan) setAside() string {
+	switch {
+	case r.SetAsideError != "":
+		return "; SAMPLED LAUNCHES MAY REMAIN IN THESE FIGURES: " + r.SetAsideError
+	case r.SetAside > 0:
+		return fmt.Sprintf("; %s of the span is set aside as sampled for hardware counters and is neither busy nor idle", roundDuration(r.SetAside))
+	}
+	return ""
+}
+
+func (r *recordSpan) split() string {
 	s := fmt.Sprintf("device records are busy %s of their %s span", roundDuration(r.Busy), roundDuration(r.Span))
 	switch idle := r.IdleHostAPI + r.IdleNoHost; {
 	case idle == 0:
@@ -245,7 +279,11 @@ func captureCoverage(cap *cudaprof.Capture) coverage {
 	// work already on disk.
 	if journals, err := timeline.Journals(cap); err == nil {
 		if records, err := timeline.Decode(journals, timeline.MaxRecords, cudaprof.MaxCaptureInputBytes); err == nil {
-			c.Records = recordSpanOf(records)
+			aside, err := captureSetAside(cap)
+			c.Records = recordSpanOf(records, aside)
+			if err != nil && c.Records != nil {
+				c.Records.SetAsideError = err.Error()
+			}
 		}
 	}
 	if c.Span <= 0 && c.Records != nil {

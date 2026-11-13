@@ -48,6 +48,9 @@ func runMemoryCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	if note := remainNote(status.Metrics); note != "" {
+		fmt.Fprintln(os.Stderr, "note:", note)
+	}
 	gapStatus, _ := readGapStatus(cap)
 	report := summarizeMemory(records, gapStatus.Capability)
 	report.Capture = fs.Arg(0)

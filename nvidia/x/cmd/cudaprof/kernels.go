@@ -20,7 +20,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/obs/cudaprof/timeline"
 )
 
-const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-process PID | -rank NAME [-rank-pattern RE]] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-census FILE] [-ledger] [-templates] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
+const kernelsUsage = "usage: cudaprof kernels [-grep RE] [-process PID | -rank NAME [-rank-pattern RE]] [-window NAME | -phase i] [-windows] [-name-windows a,b] [-window-file FILE] [-warmup-until=RE | -warmup-ms=N] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-sort time|launches] [-arch ARCH] [-census FILE] [-ledger] [-templates] [-include-sampled] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] capture.pprof"
 
 // KernelStat is one kernel's launches inside a capture's window.
 //
@@ -118,6 +118,7 @@ func runKernelsCommand(rawArgs []string, stdout io.Writer) error {
 	fs.IntVar(&opts.phase, "phase", -1, "index of the capture-range phase, required when the capture has several and -window names none")
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.BoolVar(&opts.templates, "templates", false, "keep template arguments in kernel names")
+	fs.BoolVar(&opts.includeSampled, "include-sampled", false, "count the launches a capture sampled for hardware counters, the profiler's own kernels and the time around them as workload")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
 	fs.Float64Var(&warmup.warmupMS, "warmup-ms", 0, "start the window `N` ms after its first device activity, as gaps does")

@@ -75,6 +75,9 @@ func runDependencyCommand(args []string) error {
 	if err != nil {
 		return err
 	}
+	if note := remainNote(status.Metrics); note != "" {
+		fmt.Fprintln(os.Stderr, "note:", note)
+	}
 	graph, endpoints := dependencyInventory(records)
 	var invariant *cudaprof.DependencySelection
 	if *token >= 0 {

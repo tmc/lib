@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -277,7 +278,7 @@ func TestSetAsideTouches(t *testing.T) {
 		{Name: "point out", Subtype: "kernel", Start: 401, End: 401}, // no duration, past it
 		{Name: "other", Subtype: "kernel", Start: 350, End: 360},     // in the interval of process 2
 	}
-	kept, aside, err := dropSetAside(m, acts)
+	kept, aside, err := dropSetAside(m, acts, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,13 +294,241 @@ func TestSetAsideTouches(t *testing.T) {
 		t.Errorf("set aside = %+v; want 6 records, 2 intervals, 250 ns, 60 ns of kernels", *aside)
 	}
 
-	if kept, aside, err := dropSetAside(nil, acts); err != nil || aside != nil || len(kept) != len(acts) {
+	if kept, aside, err := dropSetAside(nil, acts, false); err != nil || aside != nil || len(kept) != len(acts) {
 		t.Errorf("no metrics: kept %d, set aside %v, err %v", len(kept), aside, err)
 	}
-	if kept, aside, err := dropSetAside(&captureMetrics{LaunchesSeen: 9}, acts); err != nil || aside != nil || len(kept) != len(acts) {
+	if kept, aside, err := dropSetAside(&captureMetrics{LaunchesSeen: 9}, acts, false); err != nil || aside != nil || len(kept) != len(acts) {
 		t.Errorf("nothing sampled: kept %d, set aside %v, err %v", len(kept), aside, err)
 	}
-	if _, _, err := dropSetAside(&captureMetrics{Sampled: 1, SetAside: &metricsSetAside{Windows: []metricsWindow{{Start: 9, End: 8}}}}, acts); err == nil {
+	if _, _, err := dropSetAside(&captureMetrics{Sampled: 1, SetAside: &metricsSetAside{Windows: []metricsWindow{{Start: 9, End: 8}}}}, acts, false); err == nil {
 		t.Error("a window that ends before it starts was accepted")
+	}
+}
+
+// TestCaseSetAsideCoverage checks the split of the record span that every
+// command's coverage line prints. Set aside, the span of sampledCapture is
+// 30 us busy, 30 us idle and 8030 us set aside; read whole, the profiler's
+// kernel is busy time and its wait is idle.
+func TestCaseSetAsideCoverage(t *testing.T) {
+	r := captureCoverage(sampledCapture(sampledMetrics())).Records
+	if r == nil {
+		t.Fatal("no record span")
+	}
+	if r.Span != 8090*us || r.Busy != 30*us || r.SetAside != 8030*us || r.IdleHostAPI+r.IdleNoHost != 30*us {
+		t.Errorf("span %d, busy %d, set aside %d, idle %d; want 8090000, 30000, 8030000, 30000", r.Span, r.Busy, r.SetAside, r.IdleHostAPI+r.IdleNoHost)
+	}
+	if r.Span != r.Busy+r.IdleHostAPI+r.IdleNoHost+r.SetAside {
+		t.Errorf("span %d is not the sum of its parts", r.Span)
+	}
+	if s := r.String(); !strings.Contains(s, "8.03ms of the span is set aside") || strings.Contains(s, "MAY REMAIN") {
+		t.Errorf("coverage line: %s", s)
+	}
+
+	c := captureCoverage(sampledCapture(nil)).Records
+	if c.Span != 8090*us || c.Busy != 146*us || c.SetAside != 0 || c.IdleHostAPI+c.IdleNoHost != 7944*us || strings.Contains(c.String(), "set aside") {
+		t.Errorf("unsampled status: span %d, busy %d, set aside %d, idle %d: %s", c.Span, c.Busy, c.SetAside, c.IdleHostAPI+c.IdleNoHost, c)
+	}
+
+	// The coverage line refuses nothing, so a sampled capture that does
+	// not say where is read whole and says so.
+	u := captureCoverage(sampledCapture(map[string]any{"sampled": 1})).Records
+	if u.Busy != 146*us || !strings.Contains(u.String(), "SAMPLED LAUNCHES MAY REMAIN") {
+		t.Errorf("unlocated samples: busy %d: %s", u.Busy, u)
+	}
+}
+
+// TestCaseSetAsideGaps checks cudaprof gaps on the same capture.
+func TestCaseSetAsideGaps(t *testing.T) {
+	r, err := analyzeGaps(sampledCapture(sampledMetrics()), gapOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.SetAsideRecords != 4 || r.SetAsideIntervals != 1 || r.Activities != 3 || len(r.Devices) != 1 {
+		t.Fatalf("%d records in %d intervals set aside, %d activities, %d devices; want 4, 1, 3, 1", r.SetAsideRecords, r.SetAsideIntervals, r.Activities, len(r.Devices))
+	}
+	if s := r.Devices[0].Overall; s.SpanNanos != 60*us || s.ActiveNanos != 30*us || s.IdleNanos != 30*us || s.SetAsideNanos != 8030*us || s.GapCount != 3 {
+		t.Errorf("span %d, active %d, idle %d, set aside %d, %d gaps; want 60000, 30000, 30000, 8030000, 3", s.SpanNanos, s.ActiveNanos, s.IdleNanos, s.SetAsideNanos, s.GapCount)
+	}
+	for _, k := range r.Kernels {
+		if k.Name == "sampler_wait" || k.Name == "k2" {
+			t.Errorf("the census lists %s", k.Name)
+		}
+	}
+
+	c, err := analyzeGaps(sampledCapture(nil), gapOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := c.Devices[0].Overall; c.SetAsideRecords != 0 || s.SpanNanos != 8090*us || s.ActiveNanos != 146*us || s.IdleNanos != 7944*us || s.SetAsideNanos != 0 {
+		t.Errorf("unsampled status: %d set aside, span %d, active %d, idle %d", c.SetAsideRecords, s.SpanNanos, s.ActiveNanos, s.IdleNanos)
+	}
+	if _, err := analyzeGaps(sampledCapture(map[string]any{"sampled": 1}), gapOptions{}); err == nil || !strings.Contains(err.Error(), "set_aside") {
+		t.Errorf("unlocated samples: err = %v, want a refusal naming set_aside", err)
+	}
+}
+
+// TestCaseSetAsideIterations checks cudaprof iterations on six iterations
+// of 100 us, each a marker kernel m and a kernel k, in which k of
+// iteration 2 was sampled: its neighbours are the m at 1200 us and the m
+// at 1300 us, so the interval runs from 1200 to 1310 us.
+func TestCaseSetAsideIterations(t *testing.T) {
+	capture := func(metrics map[string]any) *cudaprof.Capture {
+		j := newCaseJournal()
+		for i := range int64(7) {
+			at := (1000 + 100*i) * us
+			j.kernel("m", at, 10*us)
+			if i < 6 {
+				j.kernel("k", at+20*us, 30*us)
+			}
+			if i == 2 {
+				j.b.append(wire.KindActivity, map[string]any{
+					"kind": "activity", "subtype": "kernel", "valid": true, "name": "sampler_wait",
+					"start": at + 60*us, "end": at + 90*us, "correlation": j.corr,
+				})
+			}
+		}
+		status := completeStatus()
+		if metrics != nil {
+			status["metrics"] = metrics
+		}
+		return j.capture(status)
+	}
+	metrics := map[string]any{"sampled": 1, "set_aside": map[string]any{
+		"records": 4, "sampled": 1, "windows": []map[string]any{{"process": 1, "start": 1200 * us, "end": 1310 * us}},
+	}}
+	marker := regexp.MustCompile(`^m$`)
+
+	res, err := measureIterations(capture(metrics), marker, nil, iterationsOptions{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := res.Report
+	// The markers at 1200 and 1300 us are set aside with the sample, so
+	// five markers remain and the second iteration runs from 1100 to
+	// 1400 us, over the interval: four iterations, three of them steady.
+	if len(r.Iterations) != 4 || r.SetAsideIterations != 1 || !r.Iterations[1].SetAside || r.Steady.Iterations != 3 || !r.Gate.Pass {
+		t.Errorf("%d iterations, %d set aside, iteration 1 set aside %v, %d steady, gate %+v; want 4, 1, true, 3, pass",
+			len(r.Iterations), r.SetAsideIterations, len(r.Iterations) > 1 && r.Iterations[1].SetAside, r.Steady.Iterations, r.Gate)
+	}
+	if r.Steady.Launches != 6 || r.Steady.WindowNanos != 300*us || r.Steady.BusyNanos != 120*us {
+		t.Errorf("steady: %d launches, window %d, busy %d; want 6, 300000, 120000", r.Steady.Launches, r.Steady.WindowNanos, r.Steady.BusyNanos)
+	}
+	for _, k := range r.Kernels {
+		if strings.Contains(k.Kernel, "sampler_wait") {
+			t.Errorf("steady kernels list %s", k.Kernel)
+		}
+	}
+	if len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "1 iteration(s) past the warm-up that overlap one are measured and not steady [1]") {
+		t.Errorf("notes %q", res.Notes)
+	}
+
+	// The control: read whole, the profiler's kernel is a launch of
+	// iteration 2 and the launch gate fails.
+	c, err := measureIterations(capture(nil), marker, nil, iterationsOptions{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Report.Gate.Pass || len(c.Report.Iterations) != 6 || len(c.Notes) != 0 {
+		t.Errorf("unsampled status: gate pass %v, %d iterations, notes %q; want a failed gate, 6, none", c.Report.Gate.Pass, len(c.Report.Iterations), c.Notes)
+	}
+	if _, err := measureIterations(capture(map[string]any{"sampled": 1}), marker, nil, iterationsOptions{}, nil); err == nil || !strings.Contains(err.Error(), "set_aside") {
+		t.Errorf("unlocated samples: err = %v, want a refusal naming set_aside", err)
+	}
+
+	// -include-sampled reads either sampled capture as the control does,
+	// and says that it did.
+	for _, m := range []map[string]any{metrics, {"sampled": 1}} {
+		in, err := measureIterations(capture(m), marker, nil, iterationsOptions{includeSampled: true}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := in.Report; r.Gate.Pass || len(r.Iterations) != 6 || r.SetAsideIterations != 0 {
+			t.Errorf("-include-sampled: gate pass %v, %d iterations, %d set aside; want a failed gate, 6, 0", r.Gate.Pass, len(r.Iterations), r.SetAsideIterations)
+		}
+		if len(in.Notes) != 1 || !strings.HasPrefix(in.Notes[0], "-include-sampled: the capture sampled 1 launch(es)") {
+			t.Errorf("-include-sampled: notes %q", in.Notes)
+		}
+	}
+	if in, err := measureIterations(capture(nil), marker, nil, iterationsOptions{includeSampled: true}, nil); err != nil || len(in.Notes) != 0 {
+		t.Errorf("-include-sampled on an unsampled capture: notes %v, err %v", in, err)
+	}
+}
+
+func TestRemainNote(t *testing.T) {
+	if n := remainNote(nil); n != "" {
+		t.Errorf("no metrics: %q", n)
+	}
+	if n := remainNote(&captureMetrics{LaunchesSeen: 9}); n != "" {
+		t.Errorf("nothing sampled: %q", n)
+	}
+	if n := remainNote(&captureMetrics{Sampled: 3}); !strings.Contains(n, "SAMPLED LAUNCHES MAY REMAIN") || !strings.Contains(n, "sampled 3 launch(es)") {
+		t.Errorf("sampled: %q", n)
+	}
+}
+
+// TestCaseIncludeSampled checks that -include-sampled reads a sampled
+// capture whole, says so, and needs no interval to be recorded.
+func TestCaseIncludeSampled(t *testing.T) {
+	dir := t.TempDir()
+	sampled := writeCaseCapture(t, dir, "sampled.pprof", sampledCapture(sampledMetrics()))
+	unlocated := writeCaseCapture(t, dir, "unlocated.pprof", sampledCapture(map[string]any{"sampled": 1}))
+	plain := writeCaseCapture(t, dir, "plain.pprof", sampledCapture(nil))
+
+	for _, path := range []string{sampled, unlocated} {
+		r := kernelsJSON(t, "-include-sampled", path)
+		var wait int
+		for _, k := range r.Kernels {
+			if k.Kernel == "sampler_wait" {
+				wait = k.Launches
+			}
+		}
+		s := r.Side
+		if wait != 1 || s.KernelCount != 7 || s.WindowNanos != 8090*us || s.BusyNanos != 146*us {
+			t.Errorf("%s: %d launches of the profiler's kernel, %d kernels, window %d, busy %d; want 1, 7, 8090000, 146000", path, wait, s.KernelCount, s.WindowNanos, s.BusyNanos)
+		}
+		if a := s.SetAside; a == nil || !a.Included || a.Records != 0 || a.Sampled != 1 {
+			t.Errorf("%s: set aside = %+v, want included, 1 sampled, no record dropped", path, a)
+		}
+		var text bytes.Buffer
+		if err := runKernelsCommand([]string{"-include-sampled", path}, &text); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text.String(), "-include-sampled: the capture sampled 1 launch(es)") || strings.Contains(text.String(), "are set aside") {
+			t.Errorf("%s: notes:\n%s", path, text.String())
+		}
+	}
+	// A capture that sampled nothing reads the same with the flag and says
+	// nothing about it.
+	counted := writeCaseCapture(t, dir, "counted.pprof", sampledCapture(map[string]any{"launches_seen": 6}))
+	for _, path := range []string{plain, counted} {
+		if r := kernelsJSON(t, "-include-sampled", path); r.Side.SetAside != nil || r.Side.KernelCount != 7 {
+			t.Errorf("%s: set aside %+v, %d kernels; want none, 7", path, r.Side.SetAside, r.Side.KernelCount)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := runCompareCommand([]string{"-include-sampled", sampled, plain}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "base: -include-sampled") || strings.Contains(out.String(), "only base sampled") {
+		t.Errorf("compare -include-sampled notes:\n%s", out.String())
+	}
+
+	for _, metrics := range []map[string]any{sampledMetrics(), {"sampled": 1}} {
+		g, err := analyzeGaps(sampledCapture(metrics), gapOptions{includeSampled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := g.Devices[0].Overall; g.SetAsideRecords != 0 || g.Activities != 7 || s.ActiveNanos != 146*us || s.SetAsideNanos != 0 {
+			t.Errorf("gaps: %d set aside, %d activities, active %d, set aside %d ns; want 0, 7, 146000, 0", g.SetAsideRecords, g.Activities, s.ActiveNanos, s.SetAsideNanos)
+		}
+	}
+	for _, flag := range []string{"--include-sampled", "-include-sampled"} {
+		if opts, err := parseGapsArgs([]string{flag, "c.pprof"}); err != nil || !opts.includeSampled {
+			t.Errorf("gaps %s: %+v, %v", flag, opts, err)
+		}
+	}
+	if opts, err := parseGapsArgs([]string{"c.pprof"}); err != nil || opts.includeSampled {
+		t.Errorf("gaps with no flag: %+v, %v", opts, err)
 	}
 }

@@ -43,6 +43,9 @@ type iterationsOptions struct {
 	batch        int
 	context      int
 	rank         rankSelector
+	// includeSampled keeps what a capture's hardware counter sampling set
+	// aside; see SetAside.
+	includeSampled bool
 }
 
 // parseIterationsArgs returns a nil path and a nil error when help was
@@ -67,6 +70,7 @@ func parseIterationsArgs(rawArgs []string, stdout io.Writer) (iterationsOptions,
 	fs.StringVar(&opts.modelCeiling, "model-ceiling", "", "add model weight bytes per op against the read ceiling, from the JSON report of cudaprof modelceiling -json in `file`")
 	batch := fs.Int("batch", 1, "with -model-ceiling, the `N` sequences decoded per iteration; one steady iteration must be one decode step of N sequences")
 	context := fs.Int("context", -1, "with -model-ceiling, the context length `C` of the report row to use (default: the report's only context)")
+	fs.BoolVar(&opts.includeSampled, "include-sampled", false, "count the launches a capture sampled for hardware counters, the profiler's own kernels and the time around them as workload")
 	fs.BoolVar(&opts.json, "json", false, "write the report as JSON")
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
@@ -198,13 +202,21 @@ func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRul
 	if err := timeline.CheckSingleProcess(records, "iterations"); err != nil {
 		return nil, err
 	}
+	var aside *SetAside
+	if !opts.includeSampled {
+		if aside, err = newSetAside(status.Metrics); err != nil {
+			return nil, err
+		}
+	}
+	records.Activities = aside.drop(records.Activities)
 	r, err := iteration.Analyze(records, iteration.Options{
-		Marker: marker,
-		NVTX:   opts.nvtx,
-		Skip:   opts.skip,
-		Expect: opts.expect,
-		MinGap: opts.gaps.Nanoseconds(),
-		Host:   host,
+		SetAside: aside.intervals(),
+		Marker:   marker,
+		NVTX:     opts.nvtx,
+		Skip:     opts.skip,
+		Expect:   opts.expect,
+		MinGap:   opts.gaps.Nanoseconds(),
+		Host:     host,
 		Group: func(name string) string {
 			op, _ := rules.kernelOp(sass.MatchKey(name))
 			return op
@@ -214,6 +226,22 @@ func measureIterations(cap *cudaprof.Capture, marker *regexp.Regexp, rules opRul
 		return nil, err
 	}
 	res := &iterationsResult{Process: chosen.Process, Rank: chosen.Label, Report: r, Advice: r.Advise()}
+	if opts.includeSampled {
+		res.Notes = append(res.Notes, includedSetAside(status.Metrics).notes()...)
+	}
+	if aside != nil {
+		var which []string
+		for _, it := range r.Iterations {
+			if it.SetAside {
+				which = append(which, fmt.Sprint(it.Index))
+			}
+		}
+		res.Notes = append(res.Notes, fmt.Sprintf("the capture sampled %d launch(es) for hardware counters: %d device record(s) in %d interval(s) spanning %d ns are set aside, and the %d iteration(s) past the warm-up that overlap one are measured and not steady [%s]",
+			aside.Sampled, aside.Records, aside.Intervals, aside.IntervalNanos, r.SetAsideIterations, strings.Join(which, " ")))
+		if aside.Unmatched > 0 || aside.Incomplete {
+			res.Notes = append(res.Notes, aside.notes()[1])
+		}
+	}
 	if note := memsetNote(status, r); note != "" {
 		res.Notes = append(res.Notes, note)
 	}
