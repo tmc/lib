@@ -71,3 +71,39 @@ func TestGapsByPartition(t *testing.T) {
 		t.Errorf("partitions reported without --by:\n%s", plain)
 	}
 }
+
+// TestGapsByPartitionColumns checks that the partition table's rows line up
+// under its header whatever the journal is called. A capture names its
+// journal after the worker process, which is longer than a fixed column.
+func TestGapsByPartitionColumns(t *testing.T) {
+	for _, journal := range []string{
+		"capture.journal",
+		"worker-process-4242-2762450634692775-capture.journal",
+	} {
+		t.Run(journal, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "split.pprof")
+			writeTestCaptureFile(t, path, testCapture(map[string][]byte{journal: twoStreamJournal()}, completeStatus()))
+			text := captureStdout(t, func() error { return runGapsCommand([]string{"--by", "partition", "--warmup-ms=0", path}) })
+			// Each device section prints a table: a header and one row
+			// per stream.
+			var header string
+			var headers, rows int
+			for line := range strings.Lines(text) {
+				line = strings.TrimRight(line, "\n")
+				switch {
+				case strings.HasPrefix(strings.TrimSpace(line), "journal ") && strings.Contains(line, " overlapped"):
+					header = line
+					headers++
+				case header != "" && strings.Contains(line, journal):
+					rows++
+					if len(line) != len(header) {
+						t.Errorf("row is %d bytes, header %d:\n%s\n%s", len(line), len(header), header, line)
+					}
+				}
+			}
+			if headers == 0 || rows != 2*headers {
+				t.Fatalf("found %d tables and %d rows, want 2 rows each:\n%s", headers, rows, text)
+			}
+		})
+	}
+}

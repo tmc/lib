@@ -534,14 +534,20 @@ func writeGapStats(b *strings.Builder, s *cudaprof.GapStats) {
 
 func writePartitions(b *strings.Builder, p *cudaprof.Partitioning) {
 	fmt.Fprintf(b, "  partitions by %s: %s\n", p.Key, p.Meaning)
-	fmt.Fprintf(b, "    %-16s %8s %-12s %10s %12s %8s %12s %12s\n", "journal", "context", "streams", "activities", "busy", "of span", "idle", "overlapped")
+	// A capture's journal names run to 60 bytes or so, which a fixed width
+	// would let push every row's columns out from under the header.
+	w := 16
+	for _, q := range p.Partitions {
+		w = max(w, len(q.Journal))
+	}
+	fmt.Fprintf(b, "    %-*s %8s %-12s %10s %12s %8s %12s %12s\n", w, "journal", "context", "streams", "activities", "busy", "of span", "idle", "overlapped")
 	for _, q := range p.Partitions {
 		streams := make([]string, len(q.Streams))
 		for i, s := range q.Streams {
 			streams[i] = strconv.FormatUint(uint64(s), 10)
 		}
-		fmt.Fprintf(b, "    %-16s %8d %-12s %10d %12s %7.2f%% %12s %12s\n",
-			q.Journal, q.Context, strings.Join(streams, ","), q.Activities, millis(q.BusyNanos), pct(q.BusyNanos, p.SpanNanos), millis(q.IdleNanos), millis(q.OverlapNanos))
+		fmt.Fprintf(b, "    %-*s %8d %-12s %10d %12s %7.2f%% %12s %12s\n",
+			w, q.Journal, q.Context, strings.Join(streams, ","), q.Activities, millis(q.BusyNanos), pct(q.BusyNanos, p.SpanNanos), millis(q.IdleNanos), millis(q.OverlapNanos))
 	}
 	fmt.Fprintf(b, "    union of partition busy %12s  (the device active time)\n", millis(p.UnionNanos))
 	fmt.Fprintf(b, "    2 or more busy          %12s  (%.2f%% of span, at most %d at once)\n", millis(p.ConcurrentNanos), pct(p.ConcurrentNanos, p.SpanNanos), p.MaxConcurrent)
