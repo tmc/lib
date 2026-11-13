@@ -45,6 +45,7 @@ const (
 	tkinfoFields      = 6
 	tkinfoToolName    = 2
 	tkinfoToolVersion = 3
+	tkinfoToolOptions = 5
 )
 
 // ReadToolchains returns the distinct toolchain stamps in a CUDA ELF image,
@@ -157,26 +158,7 @@ func nextNote(b []byte, order binary.ByteOrder) (name string, typ uint32, desc, 
 // measured here it holds the unexpanded placeholder "Build system must define
 // TOOLS_VERSION_EXTENDED" rather than a branch, so it cannot be relied on.
 func parseTKInfo(desc []byte, order binary.ByteOrder) (Toolchain, error) {
-	const table = tkinfoFields * 4
-	if len(desc) < table {
-		return Toolchain{}, errors.New("truncated tkinfo descriptor")
-	}
-	if v := order.Uint32(desc[0:4]); v != tkinfoVersion {
-		return Toolchain{}, fmt.Errorf("tkinfo descriptor version %d, want %d", v, tkinfoVersion)
-	}
-	blob := desc[table:]
-	str := func(field int) (string, error) {
-		off := uint64(order.Uint32(desc[field*4:]))
-		if off >= uint64(len(blob)) {
-			return "", fmt.Errorf("tkinfo field %d offset %d past %d-byte string blob", field, off, len(blob))
-		}
-		s := blob[off:]
-		n := bytes.IndexByte(s, 0)
-		if n < 0 {
-			return "", fmt.Errorf("tkinfo field %d is unterminated", field)
-		}
-		return string(s[:n]), nil
-	}
+	str := func(field int) (string, error) { return tkinfoString(desc, order, field) }
 	tool, err := str(tkinfoToolName)
 	if err != nil {
 		return Toolchain{}, err
@@ -192,4 +174,26 @@ func parseTKInfo(desc []byte, order binary.ByteOrder) (Toolchain, error) {
 		return Toolchain{}, fmt.Errorf("tkinfo tool name %q is not a tool name", tool)
 	}
 	return Toolchain{Tool: tool, Version: version}, nil
+}
+
+// tkinfoString returns string field of a .note.nv.tkinfo descriptor.
+func tkinfoString(desc []byte, order binary.ByteOrder, field int) (string, error) {
+	const table = tkinfoFields * 4
+	if len(desc) < table {
+		return "", errors.New("truncated tkinfo descriptor")
+	}
+	if v := order.Uint32(desc[0:4]); v != tkinfoVersion {
+		return "", fmt.Errorf("tkinfo descriptor version %d, want %d", v, tkinfoVersion)
+	}
+	blob := desc[table:]
+	off := uint64(order.Uint32(desc[field*4:]))
+	if off >= uint64(len(blob)) {
+		return "", fmt.Errorf("tkinfo field %d offset %d past %d-byte string blob", field, off, len(blob))
+	}
+	s := blob[off:]
+	n := bytes.IndexByte(s, 0)
+	if n < 0 {
+		return "", fmt.Errorf("tkinfo field %d is unterminated", field)
+	}
+	return string(s[:n]), nil
 }

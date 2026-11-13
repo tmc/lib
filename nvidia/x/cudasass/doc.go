@@ -149,6 +149,11 @@
 // more than one stamp. ptxas codegen differs between CUDA minor releases;
 // nothing here claims a performance consequence for that.
 //
+// The same note records the ptxas options. [ReadTarget] reads the -arch
+// option from it, since e_flags carry the SM number but not the "a" or "f"
+// suffix, and [Target.RunsOn] applies NVIDIA's documented rule for which
+// compute capabilities a target's code may run on.
+//
 // Only tki_toolName and tki_toolVersion are reported. tki_toolBranch is not:
 // in the cubin under testdata it holds the unexpanded placeholder "Build
 // system must define TOOLS_VERSION_EXTENDED" while nvdisasm-13.0-sm121.json
