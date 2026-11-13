@@ -96,10 +96,29 @@ func TestPreloadSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	undone := strings.Replace(launcher, "    const eg_pl_tmap eg_pl_w = eg_preload_map(w, 512, 32, 256, 32);\n", "", 1)
-	undone = strings.Replace(undone, ", epoch, eg_pl_w);", ", epoch);", 1)
-	if !strings.Contains(launcher, ", epoch, eg_pl_w);") || undone != plainLauncher {
-		t.Errorf("launcher is\n%s\nwant the plain launcher encoding the map and passing it last", launcher)
+	// The launcher differs from the plain one in encoding the map, passing
+	// it last and returning an error.
+	undone := launcher
+	for _, e := range [][2]string{
+		{"inline cudaError_t rg_mega_launch(", "inline void rg_mega_launch("},
+		{"    eg_pl_tmap eg_pl_w;\n", ""},
+		{"    cudaError_t eg_err = eg_preload_map(&eg_pl_w, w, 512, 32, 256, 32);\n", ""},
+		{"    if (eg_err != cudaSuccess) return eg_err;\n", ""},
+		{", epoch, eg_pl_w);", ", epoch);"},
+		{"    return cudaPeekAtLastError();\n", ""},
+		{"inline cudaError_t rg_mega_run(", "inline void rg_mega_run("},
+		{"    return rg_mega_launch(", "    rg_mega_launch("},
+	} {
+		if strings.Count(undone, e[0]) != 1 {
+			t.Errorf("launcher has %d of %q, want 1", strings.Count(undone, e[0]), e[0])
+		}
+		undone = strings.Replace(undone, e[0], e[1], 1)
+	}
+	if undone != plainLauncher {
+		t.Errorf("launcher is\n%s\nwant the plain launcher encoding the map, passing it last and returning an error", launcher)
+	}
+	if strings.Contains(plainLauncher, "cudaError_t rg_mega_") || strings.Contains(plainLauncher, "return") {
+		t.Errorf("the plain launcher returns a value:\n%s", plainLauncher)
 	}
 }
 
@@ -277,6 +296,137 @@ func TestPreloadHostEmu(t *testing.T) {
 	}
 	if !slices.Equal(got[0], want[0]) {
 		t.Error("output differs from the plain megakernel's")
+	}
+}
+
+// TestPreloadLauncherErrors checks what the launcher of a megakernel with
+// L2 preloads returns: the launch status when its tensor maps encode, and
+// otherwise the encoder's error, without launching. A launcher or an
+// encoder with a check removed must not pass.
+func TestPreloadLauncherErrors(t *testing.T) {
+	m := implRowGEMM(t)
+	m.Stages = slices.Clone(m.Stages)
+	m.Stages[1].Impl.Preload = []Preload{{"w", LoadL2}, {"bias", LoadL2}}
+	src, err := m.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := m.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	maps, err := m.l2Preloads()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(maps) != 2 {
+		t.Fatalf("megakernel has %d tensor maps, want 2", len(maps))
+	}
+
+	var bufs []emuBuf
+	for _, in := range m.Inputs {
+		bufs = append(bufs, emuBuf{in.Name, in.DType.cType(), make([]byte, size(in.Shape)*in.DType.Bits()/8)})
+	}
+	for _, tmp := range m.Temps {
+		bufs = append(bufs, emuBuf{tmp.Name, tmp.DType.cType(), make([]byte, size(tmp.Shape)*tmp.DType.Bits()/8)})
+	}
+	bufs = append(bufs,
+		emuBuf{m.Output.Name, m.Output.DType.cType(), make([]byte, size(m.Output.Shape)*m.Output.DType.Bits()/8)},
+		emuBuf{"ready", "unsigned long long", make([]byte, m.ReadyBytes())})
+	// call returns a call of fn with no tensor for the input named null.
+	call := func(fn, null string) string {
+		var args []string
+		for _, in := range m.Inputs {
+			if in.Name == null {
+				args = append(args, "(const "+in.DType.cType()+"*)nullptr")
+			} else {
+				args = append(args, in.Name)
+			}
+		}
+		for _, tmp := range m.Temps {
+			args = append(args, tmp.Name)
+		}
+		args = append(args, m.Output.Name, "ready", "1u", "nullptr")
+		return fmt.Sprintf("%s(%s)", fn, strings.Join(args, ", "))
+	}
+	const launched = 9 // launchMark's
+	calls := []struct {
+		name, call string
+		want       uint32
+	}{
+		{"maps encode", call("rg_mega_launch", ""), launched},
+		{"run", call("rg_mega_run", ""), launched},
+		{"first map of nothing", call("rg_mega_launch", maps[0].Name), 1},
+		{"second map of nothing", call("rg_mega_launch", maps[1].Name), 1},
+		{"run with a map of nothing", call("rg_mega_run", maps[1].Name), 1},
+	}
+	// refuse is an encoder that refuses every map, with an error no other
+	// path of the launcher returns.
+	const refuse = "#define eg_preload_map(...) cudaErrorMemoryAllocation\n"
+	run := func(t *testing.T, src, overrides, l string) ([]uint32, error) {
+		t.Helper()
+		var launch []string
+		for i, c := range calls {
+			launch = append(launch, fmt.Sprintf("cudaGetLastError(); status[%d] = %s", i, c.call))
+		}
+		res, err := runEmuErr(t, "\n"+src+"\n"+launchMark+overrides+l, strings.Join(launch, ";\n    "),
+			append(slices.Clone(bufs), emuBuf{"status", "uint32_t", make([]byte, 4*len(calls))})...)
+		if err != nil {
+			return nil, err
+		}
+		return bytesU32(res["status"]), nil
+	}
+	var want, wantRefused []uint32
+	for _, c := range calls {
+		want = append(want, c.want)
+		wantRefused = append(wantRefused, 2)
+	}
+	got, err := run(t, src, "", l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("launcher returns %v, want %v", got, want)
+	}
+	got, err = run(t, src, refuse, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, wantRefused) {
+		t.Errorf("launcher with a refusing encoder returns %v, want %v", got, wantRefused)
+	}
+
+	for _, tt := range []struct {
+		name, overrides string
+		in              *string
+		old, new        string
+		want            []uint32
+	}{
+		{"launcher ignores a refused map", refuse, &l, "    if (eg_err != cudaSuccess) return eg_err;\n", "", wantRefused},
+		{"launcher ignores a map of nothing", "", &l, "    if (eg_err != cudaSuccess) return eg_err;\n", "", want},
+		{"second map hides the first's error", "", &l, "    if (eg_err == cudaSuccess) eg_err = eg_preload_map(", "    eg_err = eg_preload_map(", want},
+		{"encoder maps nothing", "", &src, "    if (!map || !base) return cudaErrorInvalidValue;\n", "", want},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			msrc, ml := src, l
+			mut := strings.Replace(*tt.in, tt.old, tt.new, 1)
+			if mut == *tt.in {
+				t.Fatalf("mutation site %q not found", tt.old)
+			}
+			if tt.in == &src {
+				msrc = mut
+			} else {
+				ml = mut
+			}
+			got, err := run(t, msrc, tt.overrides, ml)
+			if err != nil {
+				t.Logf("emulation failed: %.200s", err)
+				return
+			}
+			if slices.Equal(got, tt.want) {
+				t.Errorf("mutation %q went undetected", tt.name)
+			}
+		})
 	}
 }
 

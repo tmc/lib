@@ -826,6 +826,12 @@ func (m Megakernel) LineInfoCUDA() (string, []StageLineSpan, error) {
 //	void Name_run(<inputs...>, <temps...>, <output>, unsigned long long* ready, unsigned int epoch, cudaStream_t stream)
 //
 // that launch the persistent megakernel for the given epoch.
+//
+// A megakernel with an L2 preload takes a tensor map for each tensor it
+// preloads, which its launcher encodes on every call. Its two functions
+// return cudaError_t: the error of a tensor map the launcher cannot encode,
+// without a launch, and otherwise the launch status from
+// cudaPeekAtLastError.
 func (m Megakernel) Launcher() (string, error) {
 	if len(m.Stages) == 0 || !cIdent(m.Name) {
 		return "", fmt.Errorf("megakernel: invalid megakernel %q", m.Name)
@@ -842,29 +848,44 @@ func (m Megakernel) Launcher() (string, error) {
 	grid, block := m.Grid()
 	smem := m.SharedBytes()
 
+	// A launcher that encodes tensor maps has an error of its own to
+	// report; the others report as they always have.
+	ret, launchRet, tail := "void", "", "}\n"
+	if len(preloads) > 0 {
+		ret, launchRet, tail = "cudaError_t", "return ", "    return cudaPeekAtLastError();\n}\n"
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "inline void %s_launch(%s, cudaStream_t stream) {\n",
-		m.Name, strings.Join(params, ", "))
+	fmt.Fprintf(&b, "inline %s %s_launch(%s, cudaStream_t stream) {\n",
+		ret, m.Name, strings.Join(params, ", "))
 	args := slices.Clone(names)
-	for _, t := range preloads {
+	for i, t := range preloads {
 		inner, outer, boxInner, boxOuter, _ := preloadMap(t)
-		fmt.Fprintf(&b, "    const eg_pl_tmap %s = eg_preload_map(%s, %d, %d, %d, %d);\n",
+		fmt.Fprintf(&b, "    eg_pl_tmap %s;\n", preloadParam(t.Name))
+		encode := fmt.Sprintf("eg_preload_map(&%s, %s, %d, %d, %d, %d);\n",
 			preloadParam(t.Name), t.Name, inner, outer, boxInner, boxOuter)
+		if i == 0 {
+			b.WriteString("    cudaError_t eg_err = " + encode)
+		} else {
+			b.WriteString("    if (eg_err == cudaSuccess) eg_err = " + encode)
+		}
 		args = append(args, preloadParam(t.Name))
+	}
+	if len(preloads) > 0 {
+		b.WriteString("    if (eg_err != cudaSuccess) return eg_err;\n")
 	}
 	if smem > 0 {
 		fmt.Fprintf(&b, "    constexpr int smem = %d;\n", smem)
 		fmt.Fprintf(&b, "    static const cudaError_t attr = cudaFuncSetAttribute(%s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);\n    (void)attr;\n", m.Name)
 		fmt.Fprintf(&b, "    const dim3 grid(%d), block(%d);\n", grid[0], block[0])
-		fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, smem, stream, %s);\n}\n",
-			m.Name, strings.Join(args, ", "))
+		fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, smem, stream, %s);\n%s",
+			m.Name, strings.Join(args, ", "), tail)
 	} else {
 		fmt.Fprintf(&b, "    const dim3 grid(%d), block(%d);\n", grid[0], block[0])
-		fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, 0, stream, %s);\n}\n",
-			m.Name, strings.Join(args, ", "))
+		fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, 0, stream, %s);\n%s",
+			m.Name, strings.Join(args, ", "), tail)
 	}
-	fmt.Fprintf(&b, "\ninline void %s_run(%s, cudaStream_t stream) {\n    %s_launch(%s, stream);\n}\n",
-		m.Name, strings.Join(params, ", "), m.Name, strings.Join(names, ", "))
+	fmt.Fprintf(&b, "\ninline %s %s_run(%s, cudaStream_t stream) {\n    %s%s_launch(%s, stream);\n}\n",
+		ret, m.Name, strings.Join(params, ", "), launchRet, m.Name, strings.Join(names, ", "))
 	return b.String(), nil
 }
 

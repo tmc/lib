@@ -156,27 +156,18 @@ EG_DEV void eg_preload_l2(const eg_pl_tmap* map, int inner, int outer, int box_i
 }
 
 #if !defined(__CUDACC_RTC__)
-// eg_preload_map encodes the byte tensor map eg_preload_l2 reads.
-static inline eg_pl_tmap eg_preload_map(const void* base, uint64_t inner, uint64_t outer, uint32_t box_inner, uint32_t box_outer) {
+#if !defined(EG_HOST_EMU) && !defined(EG_EMU)
+` + tensorMapEncode + `#endif
+// eg_preload_map encodes in map the byte tensor map eg_preload_l2 reads.
+// It returns an error, and no map, for a tensor it cannot encode.
+static inline cudaError_t eg_preload_map(eg_pl_tmap* map, const void* base, uint64_t inner, uint64_t outer, uint32_t box_inner, uint32_t box_outer) {
+    if (!map || !base) return cudaErrorInvalidValue;
 #if defined(EG_HOST_EMU) || defined(EG_EMU)
     (void)inner; (void)outer; (void)box_inner; (void)box_outer;
-    return eg_pl_tmap{base};
+    *map = eg_pl_tmap{base};
+    return cudaSuccess;
 #else
-    typedef CUresult (*encode_fn)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
-                                  const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
-                                  CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
-    static encode_fn encode = nullptr;
-    if (!encode) {
-        cudaDriverEntryPointQueryResult q;
-        cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", (void**)&encode, 12000, cudaEnableDefault, &q);
-    }
-    CUtensorMap m;
-    const cuuint64_t dims[2] = {inner, outer}, strides[1] = {inner};
-    const cuuint32_t box[2] = {box_inner, box_outer}, elem[2] = {1, 1};
-    encode(&m, CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, const_cast<void*>(base), dims, strides, box, elem,
-           CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE,
-           CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-    return m;
+    return eg_tmap_encode_2d(map, base, 1, inner, outer, inner, box_inner, box_outer, false, false);
 #endif
 }
 #endif // !__CUDACC_RTC__
