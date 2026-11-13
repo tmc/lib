@@ -1,43 +1,19 @@
 package cudaoptim
 
+//go:generate go run github.com/tmc/lib/nvidia/x/cmd/devlayout -header layoutHeader layout.devlayout
+
 // blockThreads is the block size of every kernel in kernelSource.
 const blockThreads = 256
 
-// kernelSource holds the three kernels a step launches. The struct layouts
-// must match tensorEntry, chunkEntry and State.
+// kernelSource holds the three kernels a step launches. The structs it
+// shares with the host are generated from layout.devlayout.
 //
 // Both reductions are deterministic: each block sums its chunk in a fixed
 // thread order and a fixed shuffle tree, and a single block then sums the
 // per-chunk partials in the same way. No atomics touch a value that is read
 // back.
 const kernelSource = `#include "cudablock.cuh"
-
-struct cudaoptim_tensor {
-    float* p;
-    const float* g;
-    float* m;
-    float* v;
-    long long n;
-    float lr_scale;
-    float weight_decay;
-};
-
-struct cudaoptim_chunk {
-    int tensor;
-    int pad;
-    long long start;
-};
-
-struct cudaoptim_state {
-    int step;
-    int nonfinite;
-    float lr;
-    float norm;
-    float clip_scale;
-    float bias1;
-    float inv_sqrt_bias2;
-    int pad;
-};
+#include "cudaoptim_layout.h"
 
 #define THREADS 256
 

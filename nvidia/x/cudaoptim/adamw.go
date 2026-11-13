@@ -52,46 +52,6 @@ type Config struct {
 	MaxNorm float32
 }
 
-// State is the optimizer state kept in device memory. Kernels read the
-// learning rate from it and write the other fields, so a step captured in a
-// CUDA graph uses the current values each time it is replayed.
-type State struct {
-	// Step counts the updates applied.
-	Step int32
-
-	// Nonfinite is nonzero once a gradient norm has been NaN or infinite,
-	// which is the case whenever any gradient element is. It stays set: every
-	// later [AdamW.Step] leaves the parameters, the moments and Step
-	// unchanged until [AdamW.ClearNonfinite].
-	Nonfinite int32
-
-	// LR is the learning rate the next update uses.
-	LR float32
-
-	// Norm is the global L2 norm of the gradients at the last step, before
-	// clipping, and ClipScale the factor the gradients were multiplied by.
-	Norm      float32
-	ClipScale float32
-
-	bias1        float32
-	invSqrtBias2 float32
-	_            int32
-}
-
-// tensorEntry mirrors struct cudaoptim_tensor.
-type tensorEntry struct {
-	p, g, m, v  driver.DevicePtr
-	n           int64
-	lrScale, wd float32
-}
-
-// chunkEntry mirrors struct cudaoptim_chunk.
-type chunkEntry struct {
-	tensor int32
-	_      int32
-	start  int64
-}
-
 // AdamW updates a fixed list of tensors with the AdamW algorithm of
 // torch.optim.AdamW, after clipping the gradients by their global norm.
 //
@@ -125,6 +85,7 @@ func NewAdamW(dev *cuda.Device, groups []Group, cfg Config) (_ *AdamW, err error
 		nvrtcx.WithName("cudaoptim.cu"),
 		nvrtcx.WithDeviceArch(dev),
 		nvrtcx.WithHeader("cudablock.cuh", cudablock.Header),
+		nvrtcx.WithHeader("cudaoptim_layout.h", layoutHeader),
 		nvrtcx.WithToolkitIncludes())
 	if err != nil {
 		return nil, fmt.Errorf("cudaoptim: compile kernels: %w", err)

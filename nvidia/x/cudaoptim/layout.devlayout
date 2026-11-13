@@ -1,0 +1,48 @@
+// Structs the cudaoptim kernels share with the host.
+
+// tensorEntry is one row of the tensor table: one tensor's parameters,
+// gradient and moments, with its group's learning-rate scale and weight
+// decay.
+struct tensorEntry cudaoptim_tensor {
+	p       p            *float32
+	g       g            *const float32
+	m       m            *float32
+	v       v            *float32
+	n       n            int64
+	lrScale lr_scale     float32
+	wd      weight_decay float32
+}
+
+// chunkEntry is one row of the chunk table: the first element of a chunk
+// of ChunkSize elements of one tensor.
+struct chunkEntry cudaoptim_chunk {
+	tensor tensor int32
+	_      pad    int32
+	start  start  int64
+}
+
+// State is the optimizer state kept in device memory. Kernels read the
+// learning rate from it and write the other fields, so a step captured in a
+// CUDA graph uses the current values each time it is replayed.
+struct State cudaoptim_state {
+	// Step counts the updates applied.
+	Step step int32
+
+	// Nonfinite is nonzero once a gradient norm has been NaN or infinite,
+	// which is the case whenever any gradient element is. It stays set: every
+	// later [AdamW.Step] leaves the parameters, the moments and Step
+	// unchanged until [AdamW.ClearNonfinite].
+	Nonfinite nonfinite int32
+
+	// LR is the learning rate the next update uses.
+	LR lr float32
+
+	// Norm is the global L2 norm of the gradients at the last step, before
+	// clipping, and ClipScale the factor the gradients were multiplied by.
+	Norm      norm       float32
+	ClipScale clip_scale float32
+
+	bias1        bias1          float32
+	invSqrtBias2 inv_sqrt_bias2 float32
+	_            pad            int32
+}
