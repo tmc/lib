@@ -118,6 +118,13 @@ func statement(s string, i int) string {
 	return s[j:]
 }
 
+// polls reports whether text holds a load that sees other agents'
+// stores: a match of poll, or of deref, which matches a dereference of a
+// variable declared volatile and may be nil.
+func polls(text string, deref *regexp.Regexp) bool {
+	return poll.MatchString(text) || deref != nil && deref.MatchString(text)
+}
+
 // withoutLoops blanks the loops nested in a loop's text after its first
 // character, so that an outer loop is judged by its own polls and
 // bounds; the nested ones are judged on their own.
@@ -145,11 +152,12 @@ func withoutLoops(text string) string {
 // Waits returns the polling loops in CUDA source src, whose first line is
 // line 1, in source order.
 //
-// A polling loop is a while, do-while or for(;;) loop whose own text, its
+// A polling loop is a while, do-while or for loop whose own text, its
 // condition and body without the loops nested in it, holds a load that
 // sees other agents' stores: a volatile pointer or a variable declared
 // as one, a PTX ld with acquire, relaxed or volatile semantics, or an
-// acquire-load helper. A counted for loop is not one. The loop is bounded
+// acquire-load helper. A for loop is one only if it has no condition or
+// its condition holds such a load, so a counted for loop is not one. The loop is bounded
 // if its text names a clock, a deadline or budget, or a spin count, as
 // eg_wait_ge and eg_grid_barrier from [Header] do. Comments neither hide
 // a loop nor bound one.
@@ -180,10 +188,17 @@ func Waits(src string) []Wait {
 		var text string
 		switch rest := strings.TrimLeft(src[shut+1:], " \t\r\n"); {
 		case src[m[2]:m[3]] == "for":
-			if !foreverFor.MatchString(cond) {
+			if foreverFor.MatchString(cond) {
+				text = statement(src, shut+1)
+				break
+			}
+			// A for loop whose condition polls waits as a while
+			// loop does; one whose condition only counts does not.
+			clauses := strings.Split(cond[1:len(cond)-1], ";")
+			if len(clauses) != 3 || !polls(clauses[1], deref) {
 				continue
 			}
-			text = statement(src, shut+1)
+			text = cond + statement(src, shut+1)
 		case strings.HasPrefix(rest, ";"):
 			// The tail of a do-while: the body is the block before it.
 			end := strings.LastIndexByte(src[:m[0]], '}')
@@ -196,7 +211,7 @@ func Waits(src string) []Wait {
 			text = cond + statement(src, shut+1)
 		}
 		text = withoutLoops(text)
-		if !poll.MatchString(text) && (deref == nil || !deref.MatchString(text)) {
+		if !polls(text, deref) {
 			continue
 		}
 		fn := ""

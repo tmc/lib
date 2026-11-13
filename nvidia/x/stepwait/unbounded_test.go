@@ -54,6 +54,11 @@ func TestWaits(t *testing.T) {
 		{"counted for", `__device__ void w(volatile unsigned* p, int n) {
     for (int i = 0; i < n; ++i) { p[i] = 0u; }
 }`, nil},
+		{"polling for condition", `__device__ void w(const unsigned* p, unsigned long long deadline) {
+    volatile const unsigned* vp = p;
+    for (unsigned n = 1u; *vp == 0u; ++n) { if ((n & 63u) == 0u && now() > deadline) break; }
+    for (int i = 0; *vp == 0u; ++i) {}
+}`, []Wait{{3, "w", true}, {4, "w", false}}},
 		{"CAS retry", `__device__ void w(unsigned long long* p, unsigned long long x) {
     unsigned long long old = *p;
     while (true) {
