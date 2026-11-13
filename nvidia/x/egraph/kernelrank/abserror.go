@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // A Predictor estimates the time of one candidate at its decision's
@@ -29,35 +30,60 @@ type Predictor func(d Decision, c Candidate) (ns float64, err error)
 // again. A candidate that records no code bytes at all is priced: the
 // record is silent, and the time stands as the lower bound it already is.
 func (m *Model) Predict(d Decision, c Candidate) (float64, error) {
+	p, err := m.Price(d, c)
+	return p.Ns, err
+}
+
+// A Price is a predicted time with what it rests on.
+type Price struct {
+	Ns    float64
+	Class string // what binds the candidate
+
+	// Reported lists the device facts the time rests on that are held
+	// only as an outside report; see [Features.Reported].
+	Reported []string
+}
+
+// String returns the time, marked when it rests on a reported fact.
+func (p Price) String() string {
+	s := fmt.Sprintf("%.0f ns (%s)", p.Ns, p.Class)
+	if len(p.Reported) > 0 {
+		s += "; rests on reported " + strings.Join(p.Reported, "; ")
+	}
+	return s
+}
+
+// Price is [Model.Predict] with what the time rests on.
+func (m *Model) Price(d Decision, c Candidate) (Price, error) {
 	if d.Device.Product != m.Product {
-		return 0, fmt.Errorf("%w: model is calibrated for %q, not %q", ErrUnknown, m.Product, d.Device.Product)
+		return Price{}, fmt.Errorf("%w: model is calibrated for %q, not %q", ErrUnknown, m.Product, d.Device.Product)
 	}
 	dev := LookupDeviceFacts(d.Device)
 	f, err := Extract(dev, c, m.AllowUnverified)
 	if err != nil {
-		return 0, err
+		return Price{}, err
 	}
 	// The model has no rate for what kernel text costs past the
 	// instruction-cache knee or when it is fetched again, so a time for
 	// such a candidate would leave that cost out.
 	switch {
 	case f.Code == CodeOver:
-		return 0, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, and %s pays a penalty from %.0f; the penalty is not priced",
+		return Price{}, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, and %s pays a penalty from %.0f; the penalty is not priced",
 			ErrUnknown, f.CodeBytes, dev.Product, dev.CodePenalized.Value)
 	case f.Code == CodeUnknown && f.CodeExact:
-		return 0, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, between the %.0f measured clean and the %.0f measured penalized on %s",
+		return Price{}, fmt.Errorf("%w: one SM group cycles through %d bytes of kernel text, between the %.0f measured clean and the %.0f measured penalized on %s",
 			ErrUnknown, f.CodeBytes, dev.CodeClean.Value, dev.CodePenalized.Value, dev.Product)
 	case f.Code == CodeUnknown && f.CodeBytes > 0:
-		return 0, fmt.Errorf("%w: the candidate's kernels hold %d bytes of text, over the %.0f measured clean on %s, and the record does not say how much one SM group executes",
+		return Price{}, fmt.Errorf("%w: the candidate's kernels hold %d bytes of text, over the %.0f measured clean on %s, and the record does not say how much one SM group executes",
 			ErrUnknown, f.CodeBytes, dev.CodeClean.Value, dev.Product)
 	case f.ColdLaunches > 0:
-		return 0, fmt.Errorf("%w: %d launches run after more than the L2 capacity of other traffic; fetching their text again is not priced", ErrUnknown, f.ColdLaunches)
+		return Price{}, fmt.Errorf("%w: %d launches run after more than the L2 capacity of other traffic; fetching their text again is not priced", ErrUnknown, f.ColdLaunches)
 	}
 	e, err := m.estimate(d.Boundary, f)
 	if err != nil {
-		return 0, err
+		return Price{}, err
 	}
-	return e.ns, nil
+	return Price{Ns: e.ns, Class: e.class, Reported: f.Reported}, nil
 }
 
 // Ranker returns a [Ranker] with no band: it picks the smaller predicted

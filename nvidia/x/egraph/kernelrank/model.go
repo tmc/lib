@@ -117,6 +117,10 @@ type Verdict struct {
 	Band   float64 // the class's band as a ratio (>= 1); 0 when none applies
 	Class  string  // what binds each candidate
 	Reason string  // why the call is Unknown, Illegal or Benchmark
+
+	// Reported lists the device facts the call rests on that are held
+	// only as an outside report; see [Features.Reported].
+	Reported []string
 }
 
 type estimate struct {
@@ -206,17 +210,30 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 // compare returns the predicted time ratio of a over b and the pair's
 // class, without consulting the bands.
 func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string, err error) {
+	ratio, class, _, err = m.compareOn(d, a, b)
+	return ratio, class, err
+}
+
+// compareOn is compare, and also returns the reported device facts the
+// two candidates' features rest on.
+func (m *Model) compareOn(d Decision, a, b Candidate) (ratio float64, class string, reported []string, err error) {
 	if d.Device.Product != m.Product {
-		return 0, "", fmt.Errorf("%w: model is calibrated for %q, not %q", ErrUnknown, m.Product, d.Device.Product)
+		return 0, "", nil, fmt.Errorf("%w: model is calibrated for %q, not %q", ErrUnknown, m.Product, d.Device.Product)
 	}
 	dev := LookupDeviceFacts(d.Device)
 	fa, err := Extract(dev, a, m.AllowUnverified)
 	if err != nil {
-		return 0, "", fmt.Errorf("%s: %w", a.Name, err)
+		return 0, "", nil, fmt.Errorf("%s: %w", a.Name, err)
 	}
 	fb, err := Extract(dev, b, m.AllowUnverified)
 	if err != nil {
-		return 0, "", fmt.Errorf("%s: %w", b.Name, err)
+		return 0, "", nil, fmt.Errorf("%s: %w", b.Name, err)
+	}
+	reported = slices.Clone(fa.Reported)
+	for _, r := range fb.Reported {
+		if i, ok := slices.BinarySearch(reported, r); !ok {
+			reported = slices.Insert(reported, i, r)
+		}
 	}
 	if sameWork(d.Boundary, fa, fb) {
 		// Nothing priced differs, so no rate is needed: only the share
@@ -225,23 +242,23 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 		// shares, how much each part weighs takes the rates.
 		switch depth, shares := depthRatio(fa, fb), sameShares(fa, fb); {
 		case shares && fa.Depth == fb.Depth:
-			return 1, "identical", nil
+			return 1, "identical", reported, nil
 		case shares:
-			return depth, "depth", nil
+			return depth, "depth", reported, nil
 		case len(fa.Parts) != 1:
 		case fa.Depth == fb.Depth:
-			return fb.Coverage / fa.Coverage, "coverage", nil
+			return fb.Coverage / fa.Coverage, "coverage", reported, nil
 		default:
-			return fb.Coverage / fa.Coverage * depth, "coverage|depth", nil
+			return fb.Coverage / fa.Coverage * depth, "coverage|depth", reported, nil
 		}
 	}
 	ea, err := m.estimate(d.Boundary, fa)
 	if err != nil {
-		return 0, "", fmt.Errorf("%s: %w", a.Name, err)
+		return 0, "", nil, fmt.Errorf("%s: %w", a.Name, err)
 	}
 	eb, err := m.estimate(d.Boundary, fb)
 	if err != nil {
-		return 0, "", fmt.Errorf("%s: %w", b.Name, err)
+		return 0, "", nil, fmt.Errorf("%s: %w", b.Name, err)
 	}
 	cs := []string{ea.class, eb.class}
 	sort.Strings(cs)
@@ -269,7 +286,7 @@ func (m *Model) compare(d Decision, a, b Candidate) (ratio float64, class string
 		// pairs that differ the same way.
 		class += "|depth"
 	}
-	return ea.ns / eb.ns, class, nil
+	return ea.ns / eb.ns, class, reported, nil
 }
 
 // depthRatio returns the time ratio of x over y that their resident warps
@@ -334,21 +351,21 @@ func sameShares(x, y Features) bool {
 // Rank calls the pair (a, b) of d. Legality and memory are checked before
 // anything is priced. Rank does not read samples.
 func (m *Model) Rank(d Decision, a, b Candidate) Verdict {
-	ratio, class, err := m.compare(d, a, b)
+	ratio, class, reported, err := m.compareOn(d, a, b)
 	switch {
 	case errors.Is(err, ErrIllegal):
 		return Verdict{Call: Illegal, Reason: err.Error()}
 	case err != nil:
 		return Verdict{Call: Unknown, Reason: err.Error()}
 	case class == "identical":
-		return Verdict{Call: Benchmark, Ratio: 1, Class: class, Reason: "no modelled feature separates them"}
+		return Verdict{Call: Benchmark, Ratio: 1, Class: class, Reason: "no modelled feature separates them", Reported: reported}
 	}
 	band, ok := m.Bands[class]
 	if !ok || band.Pairs < MinBandPairs {
-		return Verdict{Call: Unknown, Ratio: ratio, Class: class,
+		return Verdict{Call: Unknown, Ratio: ratio, Class: class, Reported: reported,
 			Reason: fmt.Sprintf("%d fit pairs of class %s; need %d to state a band", band.Pairs, class, MinBandPairs)}
 	}
-	v := Verdict{Ratio: ratio, Band: math.Exp(band.Log), Class: class}
+	v := Verdict{Ratio: ratio, Band: math.Exp(band.Log), Class: class, Reported: reported}
 	switch {
 	case math.Abs(math.Log(ratio)) <= band.Log:
 		v.Call, v.Reason = Benchmark, "predicted ratio is inside the band"

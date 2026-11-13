@@ -18,18 +18,27 @@ const (
 	Probed     Basis = "probed"     // read from a device of this product
 	Unverified Basis = "unverified" // a datasheet figure or a source comment
 	CorpusFit  Basis = "corpus_fit" // fitted on the fit part of a corpus
+
+	// Reported is a number someone outside this repository measured or
+	// read from a device and reported; no row of it is held here. It is
+	// used like a probed one, and whatever is priced from it says so:
+	// see [Features.Reported].
+	Reported Basis = "reported"
 )
 
 // rank orders bases by how much a number on them is worth: a measurement
-// over a reading from the device, either over a fit, and anything over a
-// datasheet figure. The zero Basis ranks below all of them.
+// over a reading from the device, either over a fit, a fit over an outside
+// report nothing here can check, and anything over a datasheet figure. The
+// zero Basis ranks below all of them.
 func (b Basis) rank() int {
 	switch b {
 	case Measured:
-		return 4
+		return 5
 	case Probed:
-		return 3
+		return 4
 	case CorpusFit:
+		return 3
+	case Reported:
 		return 2
 	case Unverified:
 		return 1
@@ -38,7 +47,7 @@ func (b Basis) rank() int {
 }
 
 func (b Basis) valid() bool {
-	return b == Measured || b == Probed || b == Unverified || b == CorpusFit
+	return b == Measured || b == Probed || b == Unverified || b == CorpusFit || b == Reported
 }
 
 // Names of the facts a [Device] may carry in its record.
@@ -113,12 +122,8 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 	// better basis: a product the table does not know, or knows only
 	// from a datasheet, is not declined when the device was asked.
 	f.SMs = dev.Facts[FactSMCount]
-	if p, err := cudadevicetable.LookupProfile(dev.Product); err == nil && p.SMs.Value > 0 {
-		table := Fact{Value: float64(p.SMs.Value), Basis: Unverified, Note: "cudadevicetable: " + p.SMs.Note}
-		if p.SMs.Source == cudadevicetable.Probed {
-			table.Basis, table.Note = Probed, "cudadevicetable: "+p.SMs.Instrument
-		}
-		if table.Basis.rank() > f.SMs.Basis.rank() {
+	if p, err := cudadevicetable.LookupProfile(dev.Product); err == nil {
+		if table, ok := tableFact(p.SMs); ok && table.Basis.rank() > f.SMs.Basis.rank() {
 			f.SMs = table
 		}
 	}
@@ -131,6 +136,43 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 		f.DRAM, f.Tensor = measuredRates(c)
 	}
 	return f
+}
+
+// tableFact returns a cudadevicetable value as a fact on the basis its
+// source gives it: probed, reported, or unverified for a datasheet figure
+// and for a value derived from others. A value the table does not know,
+// or holds as zero, is no fact.
+func tableFact(v cudadevicetable.Value) (Fact, bool) {
+	if !v.Known() || v.Value <= 0 {
+		return Fact{}, false
+	}
+	f := Fact{Value: float64(v.Value), Basis: Unverified, Note: "cudadevicetable: " + v.Note}
+	switch v.Source {
+	case cudadevicetable.Probed:
+		f.Basis, f.Note = Probed, "cudadevicetable: "+v.Instrument
+	case cudadevicetable.Reported:
+		f.Basis = Reported
+	}
+	return f, true
+}
+
+// TableFacts returns what cudadevicetable holds of product's SM count, L2
+// size and device memory as facts for a [Device] record, each on the
+// basis the table's source gives it. A decision built from them carries
+// that basis: a product the table knows only from an outside report has
+// facts marked [Reported], with the table's note of who reported them.
+func TableFacts(product string) (map[string]Fact, error) {
+	p, err := cudadevicetable.LookupProfile(product)
+	if err != nil {
+		return nil, fmt.Errorf("kernelrank: table facts: %w", err)
+	}
+	facts := make(map[string]Fact)
+	for name, v := range map[string]cudadevicetable.Value{FactSMCount: p.SMs, FactL2Bytes: p.L2Bytes, FactMemoryBytes: p.MemoryBytes} {
+		if f, ok := tableFact(v); ok {
+			facts[name] = f
+		}
+	}
+	return facts, nil
 }
 
 // measuredRates returns the rates c holds as measured: a zero DRAM rate and
@@ -155,5 +197,5 @@ func measuredRates(c cudaroofline.Ceiling) (dram Rate, tensor map[cudaroofline.P
 
 // usable reports whether a fact with basis b may be used under the policy.
 func usable(b Basis, allowUnverified bool) bool {
-	return b == Measured || b == Probed || b == CorpusFit || (b == Unverified && allowUnverified)
+	return b == Measured || b == Probed || b == CorpusFit || b == Reported || (b == Unverified && allowUnverified)
 }

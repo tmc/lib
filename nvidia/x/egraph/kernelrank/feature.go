@@ -3,6 +3,7 @@ package kernelrank
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaroofline"
@@ -97,6 +98,11 @@ type Features struct {
 	// last ran.
 	ColdLaunches int
 
+	// Reported lists the device facts the features rest on that are
+	// held only as an outside report, each as its name and its note, in
+	// name order. A time or a call made from the features carries it.
+	Reported []string
+
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
 	// the candidate is ranked unchecked.
@@ -116,6 +122,17 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	if !usable(dev.SMs.Basis, allowUnverified) {
 		return f, fmt.Errorf("%w: SM count of %s is %s", ErrUnknown, dev.Product, orNone(dev.SMs.Basis))
 	}
+	// rests records that the features read fact.
+	rests := func(name string, fact Fact) {
+		if fact.Basis != Reported {
+			return
+		}
+		s := name + ": " + fact.Note
+		if i, ok := slices.BinarySearch(f.Reported, s); !ok {
+			f.Reported = slices.Insert(f.Reported, i, s)
+		}
+	}
+	rests(FactSMCount, dev.SMs)
 	sms := int(dev.SMs.Value)
 	f.Coverage = -1
 	var (
@@ -178,6 +195,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 				}
 			} else if fact := dev.LaunchNs[l.Follows]; usable(fact.Basis, allowUnverified) {
 				f.BoundaryNs += float64(l.Count) * fact.Value
+				rests(FactLaunchNs+l.Follows, fact)
 			} else if f.BoundaryMissing == "" {
 				f.BoundaryMissing = l.Follows
 			}
@@ -193,8 +211,12 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		if float64(*l.ReuseBytes) >= dev.L2Bytes.Value {
 			f.ColdLaunches += l.Count
 		}
+		rests(FactL2Bytes, dev.L2Bytes)
 	}
-	f.Code, f.CodeBytes, f.CodeExact = codeState(dev, c, allowUnverified)
+	if f.Code, f.CodeBytes, f.CodeExact = codeState(dev, c, allowUnverified); f.Code != "" {
+		rests(FactCodeCleanBlockBytes, dev.CodeClean)
+		rests(FactCodePenalizedBlockBytes, dev.CodePenalized)
+	}
 	f.Policy = c.policy()
 	w := c.Work
 	if usable(dev.MemoryBytes.Basis, allowUnverified) {
@@ -202,6 +224,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			return f, fmt.Errorf("%w: working set %d bytes exceeds device memory", ErrIllegal, w.WorkingSetBytes)
 		}
 		f.MemoryChecked = true
+		rests(FactMemoryBytes, dev.MemoryBytes)
 	}
 	switch {
 	case own != 0 && own != len(c.Launches):
@@ -212,9 +235,12 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		// divided among launches that reach different shares.
 		return f, fmt.Errorf("%w: launches reach different shares of the device and work is recorded only for the candidate as a whole", ErrUnknown)
 	case own == 0:
-		p, err := part(dev, w, allowUnverified)
+		p, l2, err := part(dev, w, allowUnverified)
 		if err != nil {
 			return f, err
+		}
+		if l2 {
+			rests(FactL2Bytes, dev.L2Bytes)
 		}
 		p.Coverage = f.Coverage
 		for _, b := range local {
@@ -226,9 +252,12 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			if usable(dev.MemoryBytes.Basis, allowUnverified) && float64(l.Work.WorkingSetBytes) > dev.MemoryBytes.Value {
 				return f, fmt.Errorf("%w: %s: working set %d bytes exceeds device memory", ErrIllegal, l.Kernel, l.Work.WorkingSetBytes)
 			}
-			p, err := part(dev, *l.Work, allowUnverified)
+			p, l2, err := part(dev, *l.Work, allowUnverified)
 			if err != nil {
 				return f, fmt.Errorf("%s: %w", l.Kernel, err)
+			}
+			if l2 {
+				rests(FactL2Bytes, dev.L2Bytes)
 			}
 			p.Kernel, p.Coverage, p.LocalBytes = l.Kernel, f.Launches[i].Coverage, local[i]
 			f.Parts = append(f.Parts, p)
@@ -255,9 +284,10 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	return f, nil
 }
 
-// part splits w's bytes by the memory level that serves them.
-func part(dev DeviceFacts, w Work, allowUnverified bool) (Part, error) {
-	p := Part{Tensor: w.TensorFLOPs, Scalar: w.ScalarFLOPs, Precision: w.TensorPrecision}
+// part splits w's bytes by the memory level that serves them, and reports
+// whether the split read the device's L2 capacity.
+func part(dev DeviceFacts, w Work, allowUnverified bool) (p Part, l2 bool, err error) {
+	p = Part{Tensor: w.TensorFLOPs, Scalar: w.ScalarFLOPs, Precision: w.TensorPrecision}
 	total := float64(w.ReadBytes + w.WriteBytes)
 	first := min(total, float64(w.WorkingSetBytes))
 	p.DRAMBytes = first
@@ -265,7 +295,7 @@ func part(dev DeviceFacts, w Work, allowUnverified bool) (Part, error) {
 		// Bytes touched again are served by L2 only while the working
 		// set is still there, which takes the cache's capacity to say.
 		if !usable(dev.L2Bytes.Basis, allowUnverified) {
-			return p, fmt.Errorf("%w: L2 capacity of %s is %s", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis))
+			return p, false, fmt.Errorf("%w: L2 capacity of %s is %s", ErrUnknown, dev.Product, orNone(dev.L2Bytes.Basis))
 		}
 		hit := 0.0
 		switch ws := float64(w.WorkingSetBytes); {
@@ -274,12 +304,13 @@ func part(dev DeviceFacts, w Work, allowUnverified bool) (Part, error) {
 		case w.Access == Random:
 			hit = dev.L2Bytes.Value / ws
 		case w.Access != Sweep:
-			return p, fmt.Errorf("%w: access pattern of a working set larger than L2", ErrUnknown)
+			return p, false, fmt.Errorf("%w: access pattern of a working set larger than L2", ErrUnknown)
 		}
+		l2 = true
 		p.L2Bytes = again * hit
 		p.DRAMBytes += again * (1 - hit)
 	}
-	return p, nil
+	return p, l2, nil
 }
 
 // Where a candidate's kernel text stands against the instruction-cache

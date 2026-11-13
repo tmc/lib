@@ -49,6 +49,9 @@ func (p PairResult) String() string {
 	if p.Verdict.Reason != "" {
 		s += " (" + p.Verdict.Reason + ")"
 	}
+	if len(p.Verdict.Reported) > 0 {
+		s += "; rests on reported " + strings.Join(p.Verdict.Reported, "; ")
+	}
 	return s
 }
 
