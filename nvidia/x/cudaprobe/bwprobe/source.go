@@ -109,10 +109,16 @@ func Decode(words []uint64, window uint64) (Launch, string) {
 }
 
 // Overlap returns the share of a window of the given length during which
-// both launches were counting chunks.
-func Overlap(a, b Launch, window uint64) float64 {
-	lo, hi := max(a.Start, b.Start), min(a.End, b.End)
-	if hi <= lo || window == 0 {
+// every one of the launches was counting chunks.
+func Overlap(window uint64, ls ...Launch) float64 {
+	if len(ls) == 0 || window == 0 {
+		return 0
+	}
+	lo, hi := ls[0].Start, ls[0].End
+	for _, l := range ls[1:] {
+		lo, hi = max(lo, l.Start), min(hi, l.End)
+	}
+	if hi <= lo {
 		return 0
 	}
 	return float64(hi-lo) / float64(window)

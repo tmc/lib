@@ -22,8 +22,11 @@
 // Then it runs beside a second launch in a green context of the other
 // groups: the same copy, a copy over a working set well under the L2
 // size, and multiply-adds that touch no memory, the control that should
-// not interfere through memory. An A/A arm runs one alone arm again under
-// another name.
+// not interfere through memory. Then, for every way to divide all the
+// groups into shares ([Splits]), the DRAM copy runs on each share at
+// once. That is n launches on n disjoint pools that together hold every
+// group, and the record keeps their total rate per split. An A/A arm runs
+// one alone arm again under another name.
 //
 // The green contexts are contiguous runs of the groups the driver's split
 // returns, as cudagreen.Open combines them. They are not drawn along

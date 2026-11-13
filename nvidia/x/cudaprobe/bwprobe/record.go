@@ -33,6 +33,7 @@ type Record struct {
 	Works      []WorkSpec `json:"works"`
 	Alone      []Alone    `json:"alone"`
 	Pairs      []Pair     `json:"pairs"`
+	Streams    []Streams  `json:"streams"`
 	AA         AA         `json:"aa"`
 
 	// NotMeasured names what a reader might expect here and the probe
@@ -118,6 +119,18 @@ type Pair struct {
 	OfUnion  *Spread `json:"of_union,omitempty"` // same work: the sum over that work alone on both shares
 	Overlap  Spread  `json:"overlap"`            // share of the window both were counting
 	Discards int     `json:"discards"`
+}
+
+// Streams is n DRAM copies at once, each in its own green context, the
+// contexts together holding every group the driver makes.
+type Streams struct {
+	Launches int    `json:"launches"` // n
+	Equal    bool   `json:"equal"`    // every share holds as many SMs
+	Shares   []Side `json:"shares"`
+	Total    Spread `json:"total"` // bytes per second: the shares' rates added, per process
+	N        int    `json:"n"`     // processes
+	Overlap  Spread `json:"overlap"`
+	Discards int    `json:"discards"`
 }
 
 // AA is the control: an alone arm run again under another name, as the
@@ -242,6 +255,49 @@ func (r Record) Validate() error {
 		if (p.OfUnion != nil) != (p.A.Work == p.B.Work) || (p.OfUnion != nil && !p.OfUnion.valid()) {
 			return fail("%s: a ratio to the union is present exactly when both sides do one work", name)
 		}
+	}
+	launches := make(map[int]bool)
+	for _, x := range r.Streams {
+		parts := make([]Part, len(x.Shares))
+		for i, sh := range x.Shares {
+			parts[i] = Part{SMs: sh.SMs}
+		}
+		name := StreamsName(parts)
+		if seen[name] {
+			return fail("%s repeated", name)
+		}
+		seen[name] = true
+		if x.Launches < 1 || x.Launches != len(x.Shares) {
+			return fail("%s: %d launches, %d shares", name, x.Launches, len(x.Shares))
+		}
+		total, equal := 0, true
+		for i, sh := range x.Shares {
+			if sh.Work != WorkDRAM || sh.SMs < g.Granule || sh.SMs%g.Granule != 0 || !sh.Rate.valid() || !sh.OfAlone.valid() {
+				return fail("%s: share %+v", name, sh)
+			}
+			if err := checkSMs(sh.SMsSeen, sh.SMs, d.SMs); err != nil {
+				return fail("%s: share %d: %v", name, i, err)
+			}
+			for _, other := range x.Shares[:i] {
+				for _, sm := range sh.SMsSeen {
+					if _, ok := slices.BinarySearch(other.SMsSeen, sm); ok {
+						return fail("%s: SM %d ran blocks of two shares", name, sm)
+					}
+				}
+			}
+			total += sh.SMs
+			equal = equal && sh.SMs == x.Shares[0].SMs
+		}
+		if total != g.Granule*g.Groups || equal != x.Equal {
+			return fail("%s: shares hold %d SMs of %d in groups, equal %v", name, total, g.Granule*g.Groups, x.Equal)
+		}
+		if x.N <= 0 || x.N > c.Processes || x.Discards < 0 || !x.Total.valid() || !x.Overlap.valid() || x.Overlap.Max > 1 {
+			return fail("%s: n %d, total %+v, overlap %+v", name, x.N, x.Total, x.Overlap)
+		}
+		launches[x.Launches] = true
+	}
+	if !launches[1] || !launches[2] {
+		return fail("streams of 1 and 2 launches are required, have %v", launches)
 	}
 	if r.AA.Arm == "" || !seen[r.AA.Of] || r.AA.N <= 0 || r.AA.N > c.Processes || !r.AA.Ratio.valid() {
 		return fail("A/A control %+v", r.AA)

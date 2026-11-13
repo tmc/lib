@@ -24,6 +24,10 @@ const (
 	KindAlone = "alone" // one launch
 	KindPair  = "pair"  // two launches on disjoint green contexts, sharing a window
 	KindAA    = "aa"    // an alone arm again, under another name
+
+	// KindStreams is n DRAM copies at once, each in its own green
+	// context, the contexts together holding every group.
+	KindStreams = "streams"
 )
 
 // A Part is one launch of an arm.
@@ -38,7 +42,7 @@ type Part struct {
 type Arm struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
-	Parts []Part `json:"parts"` // one, or two for a pair
+	Parts []Part `json:"parts"` // one, two for a pair, or one per share
 }
 
 // AloneName returns the name of the alone arm of p.
@@ -49,6 +53,40 @@ func AloneName(p Part) string {
 // PairName returns the name of the pair arm of a and b.
 func PairName(a, b Part) string {
 	return fmt.Sprintf("%s/%s+%s/%d+%d", KindPair, a.Work, b.Work, a.SMs, b.SMs)
+}
+
+// StreamsName returns the name of the streams arm of the given parts.
+func StreamsName(parts []Part) string {
+	sms := make([]string, len(parts))
+	for i, p := range parts {
+		sms[i] = fmt.Sprint(p.SMs)
+	}
+	return fmt.Sprintf("%s/%s/%s", KindStreams, WorkDRAM, strings.Join(sms, "+"))
+}
+
+// Splits returns every way to divide groups into shares of whole groups,
+// each as its shares' sizes in non-increasing order, in order of the
+// number of shares and then from the most even split down.
+func Splits(groups int) [][]int {
+	var out [][]int
+	var rec func(left, most int, cur []int)
+	rec = func(left, most int, cur []int) {
+		if left == 0 {
+			out = append(out, slices.Clone(cur))
+			return
+		}
+		for k := min(left, most); k >= 1; k-- {
+			rec(left-k, k, append(cur, k))
+		}
+	}
+	rec(groups, groups, nil)
+	slices.SortStableFunc(out, func(a, b []int) int {
+		if len(a) != len(b) {
+			return len(a) - len(b)
+		}
+		return slices.Max(a) - slices.Max(b)
+	})
+	return out
 }
 
 // GridSMs returns the SM counts the grid arms use on a device of sms SMs
@@ -80,7 +118,9 @@ func GridSMs(sms, granule int) []int {
 //   - an A/A arm: the DRAM copy by grid on every SM again;
 //   - for every split of the groups into k and groups-k, a pair of the
 //     DRAM copy with each of the DRAM copy, the L2 copy and the
-//     multiply-adds, the other launch on the k groups.
+//     multiply-adds, the other launch on the k groups;
+//   - for every way to divide all the groups into shares ([Splits]), the
+//     DRAM copy on each share at once.
 func Plan(sms, granule, groups int) ([]Arm, error) {
 	if sms < 2 || granule < 1 || groups < 2 || granule*groups > sms {
 		return nil, fmt.Errorf("plan: %d SMs in %d groups of %d", sms, groups, granule)
@@ -110,6 +150,13 @@ func Plan(sms, granule, groups int) ([]Arm, error) {
 			a, b := green(w, k), green(WorkDRAM, groups-k)
 			arms = append(arms, Arm{Name: PairName(a, b), Kind: KindPair, Parts: []Part{a, b}})
 		}
+	}
+	for _, split := range Splits(groups) {
+		var parts []Part
+		for _, k := range split {
+			parts = append(parts, green(WorkDRAM, k))
+		}
+		arms = append(arms, Arm{Name: StreamsName(parts), Kind: KindStreams, Parts: parts})
 	}
 	return arms, nil
 }

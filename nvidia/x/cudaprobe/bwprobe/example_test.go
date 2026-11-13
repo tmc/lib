@@ -12,7 +12,7 @@ func ExamplePlan() {
 	if err != nil {
 		panic(err)
 	}
-	for _, i := range []int{0, 9, 15, 25, 26, 40} {
+	for _, i := range []int{0, 9, 15, 25, 26, 40, 41, 43, 51} {
 		fmt.Println(arms[i].Name)
 	}
 	fmt.Println(len(arms), "arms")
@@ -23,7 +23,10 @@ func ExamplePlan() {
 	// aa/grid/dram/48
 	// pair/dram+dram/8+40
 	// pair/fma+dram/40+8
-	// 41 arms
+	// streams/dram/48
+	// streams/dram/32+16
+	// streams/dram/8+8+8+8+8+8
+	// 52 arms
 }
 
 // Two blocks, on SMs 3 and 7, each counted 500 chunks in the last

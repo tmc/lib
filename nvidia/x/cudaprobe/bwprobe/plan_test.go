@@ -48,8 +48,9 @@ func TestPlan(t *testing.T) {
 			}
 		}
 	}
-	// 9 grid, 6 green DRAM, 5 L2, 5 FMA alone; one A/A; 3 times 5 pairs.
-	if count[KindAlone] != 25 || count[KindAA] != 1 || count[KindPair] != 15 {
+	// 9 grid, 6 green DRAM, 5 L2, 5 FMA alone; one A/A; 3 times 5
+	// pairs; 11 ways to divide 6 groups.
+	if count[KindAlone] != 25 || count[KindAA] != 1 || count[KindPair] != 15 || count[KindStreams] != 11 {
 		t.Errorf("arms by kind %v", count)
 	}
 	if !names["aa/grid/dram/48"] || !names["alone/grid/dram/48"] {
@@ -59,6 +60,17 @@ func TestPlan(t *testing.T) {
 		if _, err := Plan(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("Plan%v succeeded", bad)
 		}
+	}
+}
+
+func TestSplits(t *testing.T) {
+	got := Splits(4)
+	want := [][]int{{4}, {2, 2}, {3, 1}, {2, 1, 1}, {1, 1, 1, 1}}
+	if !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("Splits(4) = %v, want %v", got, want)
+	}
+	if n := len(Splits(6)); n != 11 {
+		t.Errorf("Splits(6) has %d splits, want 11", n)
 	}
 }
 

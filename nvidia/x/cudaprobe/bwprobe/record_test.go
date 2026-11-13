@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ func validRecord() Record {
 		Provenance: Provenance{Commit: "09b201f70", Date: time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC), Raw: "samples.jsonl",
 			RawSHA256: strings.Repeat("a", 64), SourceSHA256: SourceSHA256(), CubinSHA256: strings.Repeat("b", 64)},
 	}
-	r.Alone, r.Pairs, r.AA = Reduce(synth(5))
+	r.Alone, r.Pairs, r.Streams, r.AA = Reduce(synth(5))
 	return r
 }
 
@@ -119,6 +120,25 @@ func TestDecodeRecordMutated(t *testing.T) {
 		{"fma pair with a sum", func(r *Record) { s := Spread{1, 1, 1}; pair(r, WorkFMA).Sum = &s }},
 		{"l2 pair with a union ratio", func(r *Record) { s := Spread{1, 1, 1}; pair(r, WorkL2).OfUnion = &s }},
 		{"dram pair without a union ratio", func(r *Record) { pair(r, WorkDRAM).OfUnion = nil }},
+		{"no streams of 2", func(r *Record) {
+			var keep []Streams
+			for _, x := range r.Streams {
+				if x.Launches != 2 {
+					keep = append(keep, x)
+				}
+			}
+			r.Streams = keep
+		}},
+		{"streams launches not shares", func(r *Record) { r.Streams[1].Launches = 3 }},
+		{"streams not covering the groups", func(r *Record) { r.Streams[1].Shares = r.Streams[1].Shares[:1]; r.Streams[1].Launches = 1 }},
+		{"streams equal flag wrong", func(r *Record) { r.Streams[0].Equal = false }},
+		{"streams share not DRAM", func(r *Record) { r.Streams[1].Shares[0].Work = WorkL2 }},
+		{"streams shares share an SM", func(r *Record) {
+			x := &r.Streams[len(r.Streams)-1]
+			x.Shares[1].SMsSeen = slices.Clone(x.Shares[0].SMsSeen)
+		}},
+		{"streams no total", func(r *Record) { r.Streams[0].Total = Spread{} }},
+		{"streams overlap over one", func(r *Record) { r.Streams[0].Overlap.Max = 1.5 }},
 		{"no A/A", func(r *Record) { r.AA = AA{} }},
 		{"A/A of an arm not measured", func(r *Record) { r.AA.Of = "alone/grid/dram/15" }},
 		{"dirty commit", func(r *Record) { r.Provenance.Commit = "09b201f70+dirty" }},

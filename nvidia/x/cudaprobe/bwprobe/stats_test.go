@@ -42,9 +42,7 @@ func synth(processes int) []Sample {
 				_, unit := PerUnit(q.Work)
 				x.Parts = append(x.Parts, Measured{Part: q, Rate: rate * (1 + float64(p)/1000), Unit: unit, SMsSeen: seen})
 			}
-			if a.Kind == KindPair {
-				x.Overlap = 0.99
-			}
+			x.Overlap = 0.99
 			out = append(out, x)
 		}
 	}
@@ -52,15 +50,24 @@ func synth(processes int) []Sample {
 }
 
 func TestReduce(t *testing.T) {
+	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 	samples := synth(5)
 	// A discarded run counts toward its arm's discards and nothing else.
 	samples = append(samples, Sample{Arm: "pair/dram+dram/4+12", Kind: KindPair, Process: 0, Discard: DiscardLate,
 		Parts: []Measured{{Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 4, Groups: 1}, Rate: 1e9}, {Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 12, Groups: 3}, Rate: 1e9}}})
-	alone, pairs, aa := Reduce(samples)
-	if len(alone) != 6+4+3+3 || len(pairs) != 9 {
-		t.Fatalf("%d alone, %d pairs", len(alone), len(pairs))
+	alone, pairs, streams, aa := Reduce(samples)
+	if len(alone) != 6+4+3+3 || len(pairs) != 9 || len(streams) != 5 {
+		t.Fatalf("%d alone, %d pairs, %d streams", len(alone), len(pairs), len(streams))
 	}
-	near := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+	for _, x := range streams {
+		// The model gives 100 in all to any split of the 16 SMs.
+		if !near(x.Total.Min, 100) || x.Launches != len(x.Shares) || x.N != 5 {
+			t.Errorf("streams %+v", x)
+		}
+		if x.Launches == 2 && (x.Equal != (x.Shares[0].SMs == 8) || x.Shares[1].SMsSeen[0] != x.Shares[0].SMs) {
+			t.Errorf("streams of 2: %+v", x)
+		}
+	}
 	for _, a := range alone {
 		if a.Work == WorkDRAM && a.Restrict == ByGrid && a.SMs == 8 {
 			if a.N != 5 || !near(a.Rate.Median, 80*1.002) || !near(a.Rate.Min, 80) || !near(a.Rate.Max, 80*1.004) {

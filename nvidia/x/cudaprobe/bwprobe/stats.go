@@ -46,7 +46,7 @@ type Sample struct {
 	Discard     string     `json:"discard,omitempty"`
 	WindowNS    uint64     `json:"window_ns"`
 	Parts       []Measured `json:"parts,omitempty"`
-	Overlap     float64    `json:"overlap,omitempty"` // pairs: share of the window both counted
+	Overlap     float64    `json:"overlap,omitempty"` // share of the window every part was counting
 	CubinSHA256 string     `json:"cubin_sha256"`
 	Driver      string     `json:"driver"`
 	Toolkit     string     `json:"toolkit"`
@@ -204,14 +204,15 @@ func byArm(samples []Sample) (map[string]*perProcess, map[string]Arm, []string) 
 }
 
 // Reduce turns samples into the measured part of a record: the alone
-// arms, the pairs and the A/A control. A value is a median over processes
+// arms, the pairs, the streams and the A/A control. A streams total is
+// the shares' rates added within each process. A value is a median over processes
 // of each process's mean over its counted samples. A pair side's ratio to
 // alone is taken within each process, against the alone arm of the same
 // work in a green context of the same size; a pair of the same work on
 // both sides also gets the ratio of its sum to that work alone on the
 // union of the two shares. An arm without counted samples is left out; a
 // pair whose alone arm has none has no ratio.
-func Reduce(samples []Sample) (alone []Alone, pairs []Pair, aa AA) {
+func Reduce(samples []Sample) (alone []Alone, pairs []Pair, streams []Streams, aa AA) {
 	pp, arms, names := byArm(samples)
 	procs := func(p *perProcess) []int {
 		var out []int
@@ -294,7 +295,26 @@ func Reduce(samples []Sample) (alone []Alone, pairs []Pair, aa AA) {
 				x.OfUnion = ratio(p, 0, true, pp[AloneName(union)])
 			}
 			pairs = append(pairs, x)
+		case KindStreams:
+			x := Streams{Launches: len(a.Parts), Equal: true, N: len(p.rates), Discards: p.discards,
+				Total: col(p, func(r []float64, _ int) float64 {
+					sum := 0.0
+					for _, v := range r {
+						sum += v
+					}
+					return sum
+				}),
+				Overlap: col(p, func(_ []float64, k int) float64 { return p.overlap[k] })}
+			for i, q := range a.Parts {
+				sh := Side{Work: q.Work, SMs: q.SMs, SMsSeen: p.sms[i], Rate: col(p, func(r []float64, _ int) float64 { return r[i] })}
+				if r := ratio(p, i, false, pp[AloneName(q)]); r != nil {
+					sh.OfAlone = *r
+				}
+				x.Shares = append(x.Shares, sh)
+				x.Equal = x.Equal && q.SMs == a.Parts[0].SMs
+			}
+			streams = append(streams, x)
 		}
 	}
-	return alone, pairs, aa
+	return alone, pairs, streams, aa
 }

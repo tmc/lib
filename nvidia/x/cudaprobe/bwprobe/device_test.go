@@ -225,7 +225,7 @@ func TestDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rec.Alone, rec.Pairs, rec.AA = bwprobe.Reduce(all)
+	rec.Alone, rec.Pairs, rec.Streams, rec.AA = bwprobe.Reduce(all)
 	t.Logf("%d samples in all, %d discarded; other compute processes: %d", len(all), countDiscards(all), others)
 	logTable(t, rec)
 	enc, err := rec.Encode()
@@ -267,6 +267,13 @@ func logTable(t *testing.T, r bwprobe.Record) {
 			fmt.Fprintf(&b, " (%.3f of union alone)", p.OfUnion.Median)
 		}
 		fmt.Fprintf(&b, "; overlap %.3f; n %d, %d discarded\n", p.Overlap.Median, p.N, p.Discards)
+	}
+	for _, x := range r.Streams {
+		fmt.Fprintf(&b, "streams %d:", x.Launches)
+		for _, sh := range x.Shares {
+			fmt.Fprintf(&b, " %d SMs %s (%.3f of alone)", sh.SMs, gb(sh.Rate), sh.OfAlone.Median)
+		}
+		fmt.Fprintf(&b, "; total %s G/s; overlap %.3f; n %d, %d discarded\n", gb(x.Total), x.Overlap.Median, x.N, x.Discards)
 	}
 	fmt.Fprintf(&b, "A/A %s over %s: %.4f [%.4f, %.4f], n %d\n", r.AA.Arm, r.AA.Of, r.AA.Ratio.Median, r.AA.Ratio.Min, r.AA.Ratio.Max, r.AA.N)
 	t.Logf("rates in 1e9 units per second, median [min, max] over processes:\n%s", b.String())
@@ -405,13 +412,12 @@ type rig struct {
 	fmaFn    driver.Function
 	sha      string
 	stream   *cuda.Stream
-	dram     [2][2]cudamem.Slice[uint32] // per side of a pair: src, dst
-	l2       [2]cudamem.Slice[uint32]    // src, dst
-	out      [2]cudamem.Slice[uint64]
+	dram     [][2]cudamem.Slice[uint32] // per part of an arm: src, dst
+	l2       [2]cudamem.Slice[uint32]   // src, dst
+	out      []cudamem.Slice[uint64]    // per part of an arm
 	ctl      cudamem.Slice[uint64]
 	zero     []uint64
-	alone    map[int]*cudagreen.Partitions     // by groups
-	pairs    map[int]*cudagreen.Partitions     // by groups of the first partition
+	green    map[string]*cudagreen.Partitions  // by groupsKey of the arm's parts
 	verified map[*cudagreen.Partitions][][]int // SMs each partition's probe saw
 	log      *bwprobe.Log
 }
@@ -438,7 +444,7 @@ func filled(r *rig, words int64) cudamem.Slice[uint32] {
 func runJob(t *testing.T, dev *cuda.Device, j job) {
 	f := j.Facts
 	r := &rig{t: t, dev: dev, job: j, sms: f.SMs, zero: make([]uint64, f.SMs*bwprobe.OutWords),
-		alone: make(map[int]*cudagreen.Partitions), pairs: make(map[int]*cudagreen.Partitions),
+		green:    make(map[string]*cudagreen.Partitions),
 		verified: make(map[*cudagreen.Partitions][][]int)}
 	r.module()
 	var err error
@@ -446,12 +452,20 @@ func runJob(t *testing.T, dev *cuda.Device, j job) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { dev.WithContext(r.stream.Close) })
-	for side := range 2 {
+	parts := 0
+	for _, a := range j.Arms {
+		parts = max(parts, len(a.Parts))
+	}
+	r.dram = make([][2]cudamem.Slice[uint32], parts)
+	r.out = make([]cudamem.Slice[uint64], parts)
+	for i := range parts {
 		for k := range 2 {
-			r.dram[side][k] = filled(r, dramBytes(f)/4)
+			r.dram[i][k] = filled(r, dramBytes(f)/4)
 		}
-		r.l2[side] = filled(r, l2Bytes(f)/4)
-		r.out[side] = alloc[uint64](r, len(r.zero))
+		r.out[i] = alloc[uint64](r, len(r.zero))
+	}
+	for k := range 2 {
+		r.l2[k] = filled(r, l2Bytes(f)/4)
 	}
 	r.ctl = alloc[uint64](r, 1)
 	r.openGreen()
@@ -460,10 +474,10 @@ func runJob(t *testing.T, dev *cuda.Device, j job) {
 	}
 	defer r.log.Close()
 
-	// One untimed run of every pair warms the kernels, the buffers and
-	// the green contexts.
+	// One untimed run of every pair and streams arm warms the kernels,
+	// the buffers and the green contexts.
 	for _, a := range j.Arms {
-		if a.Kind == bwprobe.KindPair {
+		if a.Kind == bwprobe.KindPair || a.Kind == bwprobe.KindStreams {
 			r.run(a)
 		}
 	}
@@ -567,19 +581,29 @@ func (r *rig) openGreen() {
 		return p
 	}
 	for _, a := range r.job.Arms {
-		switch {
-		case a.Kind == bwprobe.KindPair:
-			k := a.Parts[0].Groups
-			if r.pairs[k] == nil {
-				r.pairs[k] = open(k, a.Parts[1].Groups)
-			}
-		case a.Parts[0].Restrict == bwprobe.ByGreen:
-			k := a.Parts[0].Groups
-			if r.alone[k] == nil {
-				r.alone[k] = open(k)
-			}
+		if a.Parts[0].Restrict != bwprobe.ByGreen {
+			continue
+		}
+		var groups []int
+		for _, p := range a.Parts {
+			groups = append(groups, p.Groups)
+		}
+		if key := groupsKey(a); r.green[key] == nil {
+			r.green[key] = open(groups...)
 		}
 	}
+}
+
+// groupsKey names the green contexts arm a runs in: the groups of each
+// part, in order.
+func groupsKey(a bwprobe.Arm) string {
+	return fmt.Sprint(a.Parts[0].Restrict, " ", func() []int {
+		var g []int
+		for _, p := range a.Parts {
+			g = append(g, p.Groups)
+		}
+		return g
+	}())
 }
 
 // run runs arm a once and returns its sample.
@@ -608,15 +632,11 @@ func (r *rig) run(a bwprobe.Arm) bwprobe.Sample {
 		default:
 			r.t.Fatalf("unknown work %q", p.Work)
 		}
-		switch {
-		case p.Restrict == bwprobe.ByGrid:
+		if p.Restrict == bwprobe.ByGrid {
 			l.stream = r.stream.Raw()
-		case a.Kind == bwprobe.KindPair:
-			g := r.pairs[a.Parts[0].Groups]
+		} else {
+			g := r.green[groupsKey(a)]
 			l.stream, l.allowed = g.Stream(i), r.verified[g][i]
-		default:
-			g := r.alone[p.Groups]
-			l.stream, l.allowed = g.Stream(0), r.verified[g][0]
 		}
 	}
 	words := make([][]uint64, len(ls))
@@ -678,15 +698,18 @@ func (r *rig) run(a bwprobe.Arm) bwprobe.Sample {
 		}
 		dec = append(dec, l)
 	}
-	if x.Discard == "" && len(dec) == 2 {
-		switch {
-		case dec[0].Deadline != dec[1].Deadline:
-			x.Discard = bwprobe.DiscardDeadline
-		case !bwprobe.Disjoint(dec[0], dec[1]):
-			x.Discard = bwprobe.DiscardPlacement
-		default:
-			x.Overlap = bwprobe.Overlap(dec[0], dec[1], r.job.WindowNS)
+	for i := 1; x.Discard == "" && i < len(dec); i++ {
+		for _, other := range dec[:i] {
+			switch {
+			case dec[i].Deadline != other.Deadline:
+				x.Discard = bwprobe.DiscardDeadline
+			case !bwprobe.Disjoint(dec[i], other):
+				x.Discard = bwprobe.DiscardPlacement
+			}
 		}
+	}
+	if x.Discard == "" {
+		x.Overlap = bwprobe.Overlap(r.job.WindowNS, dec...)
 	}
 	if x.Discard != "" {
 		for i := range x.Parts {

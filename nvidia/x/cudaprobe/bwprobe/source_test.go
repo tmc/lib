@@ -66,10 +66,13 @@ func TestRate(t *testing.T) {
 func TestOverlapDisjoint(t *testing.T) {
 	a := Launch{SMs: []int{0, 1}, Start: 100, End: 1100}
 	b := Launch{SMs: []int{2, 3}, Start: 150, End: 1100}
-	if got := Overlap(a, b, 1000); got != 0.95 {
+	if got := Overlap(1000, a, b); got != 0.95 {
 		t.Errorf("Overlap = %g, want 0.95", got)
 	}
-	if got := Overlap(a, Launch{Start: 2000, End: 3000}, 1000); got != 0 {
+	if got := Overlap(1000, a, b, Launch{Start: 120, End: 1000}); got != 0.85 {
+		t.Errorf("Overlap of three = %g, want 0.85", got)
+	}
+	if got := Overlap(1000, a, Launch{Start: 2000, End: 3000}); got != 0 {
 		t.Errorf("Overlap of disjoint spans = %g, want 0", got)
 	}
 	if !Disjoint(a, b) {
