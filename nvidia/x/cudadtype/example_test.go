@@ -96,3 +96,10 @@ func ExamplePlan() {
 	// 256 256
 	// plan: no site "moe.shared"
 }
+
+func ExampleIndexE4M3NaN() {
+	codes := []byte{0x38, 0xb8, 0x7e, 0xff, 0x00}
+	fmt.Println(cudadtype.IndexE4M3NaN(codes), cudadtype.IndexE4M3NaN(codes[:3]))
+	// Output:
+	// 3 -1
+}
