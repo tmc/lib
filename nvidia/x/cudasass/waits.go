@@ -3,6 +3,7 @@ package cudasass
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -86,12 +87,28 @@ type Wait struct {
 // depends on a definition inside the loop that depends on itself across
 // iterations, such as a spin counter, is [WaitCounted].
 //
+// A call to a subroutine of the same function is followed: the dependence
+// search continues from each of the subroutine's returns back through its
+// body, and from its entry back to the instructions before the call, so a
+// register the subroutine leaves alone on some path is still traced to its
+// definition before the call. A load inside the subroutine counts even if
+// the loop stores to the same operand text, which names other registers
+// there. A cycle of dependences counts as carried only if it passes
+// through the loop's own instructions, not one that stays inside a loop of
+// the subroutine.
+//
 // The analysis refuses to guess. A dependence through an opcode outside
 // the covered subset ([Classify]), an mbarrier try-wait without a deadline
-// (whose producer may be in the same CTA or not), a call inside an
-// unbounded loop, or a loop in a function whose graph is degenerate or
-// irreducible is unclassified. A loop that reads no memory and calls
-// nothing is not a wait and is not reported.
+// (whose producer may be in the same CTA or not), a call the analysis
+// cannot follow inside an unbounded loop, or a loop in a function whose
+// graph is degenerate or irreducible is unclassified. A call cannot be
+// followed if its target is outside the function, or if the subroutine
+// calls one, reaches the call or overlaps the loop, is entered other than
+// by a call, can leave the function or run off its end, never returns, or
+// has an instruction outside the covered subset. (An indirect branch
+// anywhere in the function makes its graph degenerate.) A loop
+// that reads no memory and calls nothing is not a wait and is not
+// reported.
 //
 // BAR (other than BAR.ARV and BAR.RED, which do not wait) and DEPBAR are
 // reported as [WaitLocal], one per instruction.
@@ -155,8 +172,134 @@ func loopReads(g *CFG, l Loop) bool {
 	return false
 }
 
-// A site is one instruction of a CFG: block and index.
-type site struct{ block, index int }
+// A site is one instruction of a CFG: block and index, and the block ending
+// in the CALL through which a subroutine's instruction was reached, or -1
+// for an instruction of the loop. A subroutine called from two places in a
+// loop has two sites for each instruction, so that a dependence entering
+// it from one call does not leave it through the other.
+type site struct{ block, index, call int }
+
+// A subroutine is the body a CALL enters: the blocks reachable from its
+// entry without returning, and those of them that end in RET.
+type subroutine struct {
+	entry  int
+	blocks map[int]bool
+	rets   []int
+}
+
+// subroutine returns the body of the subroutine the CALL ending block b
+// enters, or why the analysis cannot follow it.
+func (g *CFG) subroutine(b int) (*subroutine, string) {
+	s := g.subroutineBlocks(b)
+	if s == nil {
+		return nil, "its target is not in the function"
+	}
+	if s.blocks[b] {
+		return nil, "it reaches its own call"
+	}
+	// In address order, so that the reason given is the same each time.
+	for _, x := range slices.Sorted(maps.Keys(s.blocks)) {
+		insts := g.Blocks[x].Instructions
+		for _, inst := range insts {
+			_, ok := Classify(inst.Opcode)
+			switch base := BaseOpcode(inst.Opcode); {
+			case !ok:
+				return nil, fmt.Sprintf("it has %s, outside the covered subset", inst.Opcode)
+			case base == "CALL":
+				return nil, "it calls a subroutine"
+			case base == "EXIT" || base == "KILL":
+				return nil, "it can leave the function"
+			}
+		}
+		if !slices.Contains(s.rets, x) && len(g.Successors(x)) == 0 {
+			return nil, "it runs off the end of the function"
+		}
+	}
+	if len(s.rets) == 0 {
+		return nil, "it never returns"
+	}
+	for _, e := range g.Edges {
+		if s.blocks[e.To] && !s.blocks[e.From] && (e.Kind != Call || e.To != s.entry) {
+			return nil, "it is entered other than by a call"
+		}
+	}
+	return s, ""
+}
+
+// subroutineBlocks returns the blocks reachable from the target of the
+// CALL ending block b without a call or a return, or nil if the target is
+// not a block of g.
+func (g *CFG) subroutineBlocks(b int) *subroutine {
+	s := &subroutine{entry: -1, blocks: make(map[int]bool)}
+	for _, e := range g.Edges {
+		if e.From == b && e.Kind == Call {
+			s.entry = e.To
+		}
+	}
+	if s.entry < 0 {
+		return nil
+	}
+	work := []int{s.entry}
+	for len(work) > 0 {
+		x := work[len(work)-1]
+		work = work[:len(work)-1]
+		if s.blocks[x] {
+			continue
+		}
+		s.blocks[x] = true
+		insts := g.Blocks[x].Instructions
+		if BaseOpcode(insts[len(insts)-1].Opcode) == "RET" {
+			s.rets = append(s.rets, x)
+		}
+		for _, e := range g.Edges {
+			if e.From == x && e.Kind != Call {
+				work = append(work, e.To)
+			}
+		}
+	}
+	slices.Sort(s.rets)
+	return s
+}
+
+// A loopScope is a natural loop's blocks and the subroutines its calls
+// enter.
+type loopScope struct {
+	in   map[int]bool
+	subs map[int]*subroutine // by the loop block whose CALL enters it
+	why  map[int]string      // why a loop block's CALL cannot be followed
+}
+
+func (g *CFG) loopScope(l Loop) *loopScope {
+	sc := &loopScope{
+		in:   make(map[int]bool, len(l.Blocks)),
+		subs: make(map[int]*subroutine),
+		why:  make(map[int]string),
+	}
+	for _, b := range l.Blocks {
+		sc.in[b] = true
+	}
+	for _, b := range l.Blocks {
+		insts := g.Blocks[b].Instructions
+		if BaseOpcode(insts[len(insts)-1].Opcode) != "CALL" {
+			continue
+		}
+		sub, why := g.subroutine(b)
+		if sub != nil {
+			for x := range sub.blocks {
+				if sc.in[x] {
+					sub, why = nil, "it overlaps the loop"
+					break
+				}
+			}
+		}
+		if sub == nil {
+			sc.why[b] = why
+			continue
+		}
+		sc.subs[b] = sub
+	}
+	return sc
+}
 
 // exitSources is what one loop exit's condition depends on.
 type exitSources struct {
@@ -172,12 +315,9 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 		return Wait{}, false
 	}
 	w := Wait{Function: g.Function, Address: g.Blocks[l.Header].Start}
-	in := make(map[int]bool, len(l.Blocks))
-	for _, b := range l.Blocks {
-		in[b] = true
-	}
+	sc := g.loopScope(l)
+	in := sc.in
 	stored := make(map[string]bool)
-	calls := false
 	for _, b := range l.Blocks {
 		for _, inst := range g.Blocks[b].Instructions {
 			c, _ := Classify(inst.Opcode)
@@ -186,7 +326,13 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 					stored[tok] = true
 				}
 			}
-			calls = calls || BaseOpcode(inst.Opcode) == "CALL"
+		}
+	}
+	// The first call the analysis cannot follow, in address order.
+	var calls string
+	for _, b := range l.Blocks {
+		if why, ok := sc.why[b]; ok && calls == "" {
+			calls = why
 		}
 	}
 	var exits []exitSources
@@ -222,7 +368,7 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 				}
 			}
 		}
-		src := g.sources(in, site{b, last}, preds, stored)
+		src := g.sources(sc, site{b, last, -1}, preds, stored)
 		src.leaves = leaves
 		if leaves {
 			exits = append(exits, src)
@@ -246,13 +392,13 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 		}
 	}
 	if !isWait && !mbarrier {
-		if unknown == "" && !calls {
+		if unknown == "" && calls == "" {
 			return Wait{}, false
 		}
 		if unknown != "" {
-			w.Reason = fmt.Sprintf("an exit condition depends on %s, outside the covered subset", unknown)
+			w.Reason = "an exit condition depends on " + unknown
 		} else {
-			w.Reason = "the loop calls a subroutine"
+			w.Reason = "the loop calls a subroutine the analysis cannot follow: " + calls
 		}
 		return w, true
 	}
@@ -276,9 +422,9 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 	case counted:
 		w.Class, w.Reason = WaitCounted, "no deadline found, but an exit depends on a value the loop carries, such as a spin count"
 	case unknown != "":
-		w.Reason = fmt.Sprintf("no deadline found, and an exit condition depends on %s, outside the covered subset", unknown)
-	case calls:
-		w.Reason = "no deadline found, and the loop calls a subroutine"
+		w.Reason = "no deadline found, and an exit condition depends on " + unknown
+	case calls != "":
+		w.Reason = "no deadline found, and the loop calls a subroutine the analysis cannot follow: " + calls
 	case !isWait:
 		w.Reason = "mbarrier try-wait without a deadline; its producer is not visible in SASS"
 	default:
@@ -291,7 +437,7 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 // through their definitions inside the loop in, and returns the loads,
 // timer reads and mbarrier waits they depend on, and whether some
 // definition depends on itself, as a counter does through the back edge.
-func (g *CFG) sources(in map[int]bool, at site, regs []Register, stored map[string]bool) exitSources {
+func (g *CFG) sources(sc *loopScope, at site, regs []Register, stored map[string]bool) exitSources {
 	var src exitSources
 	type item struct {
 		at  site
@@ -311,7 +457,7 @@ func (g *CFG) sources(in map[int]bool, at site, regs []Register, stored map[stri
 			continue
 		}
 		seen[it] = true
-		defs, unknown := g.reachingDefs(in, it.at, it.reg)
+		defs, unknown := g.reachingDefs(sc, it.at, it.reg)
 		if unknown != "" && src.unknown == "" {
 			src.unknown = unknown
 		}
@@ -333,7 +479,7 @@ func (g *CFG) sources(in map[int]bool, at site, regs []Register, stored map[stri
 			}
 			c, ok := Classify(inst.Opcode)
 			if c.Loads && base != "LDC" && base != "LDCU" {
-				if tok, ok := memoryOperand(inst); !ok || !stored[tok] {
+				if tok, ok := memoryOperand(inst); !ok || d.call >= 0 || !stored[tok] {
 					src.loads = append(src.loads, d)
 				}
 				continue
@@ -341,7 +487,7 @@ func (g *CFG) sources(in map[int]bool, at site, regs []Register, stored map[stri
 			_, uses, ok := DefsUses(inst)
 			if !ok {
 				if src.unknown == "" {
-					src.unknown = inst.Opcode
+					src.unknown = inst.Opcode + ", outside the covered subset"
 				}
 				continue
 			}
@@ -354,73 +500,138 @@ func (g *CFG) sources(in map[int]bool, at site, regs []Register, stored map[stri
 	return src
 }
 
-// cyclic reports whether the graph deps has a cycle.
+// cyclic reports whether the graph deps has a cycle through a site of the
+// loop itself. A cycle that stays inside a subroutine is a loop of the
+// subroutine, which ends or not within one call; it carries nothing from
+// one iteration of the calling loop to the next.
 func cyclic(deps map[site][]site) bool {
-	const (
-		unseen = iota
-		active
-		done
-	)
-	state := make(map[site]int)
-	var visit func(site) bool
-	visit = func(s site) bool {
-		state[s] = active
+	// Tarjan's strongly connected components.
+	index := make(map[site]int)
+	low := make(map[site]int)
+	onStack := make(map[site]bool)
+	var stack []site
+	found := false
+	var visit func(site)
+	visit = func(s site) {
+		index[s] = len(index)
+		low[s] = index[s]
+		stack = append(stack, s)
+		onStack[s] = true
+		self := false
 		for _, t := range deps[s] {
-			switch state[t] {
-			case active:
-				return true
-			case unseen:
-				if visit(t) {
-					return true
-				}
+			if t == s {
+				self = true
+			}
+			if _, ok := index[t]; !ok {
+				visit(t)
+				low[s] = min(low[s], low[t])
+			} else if onStack[t] {
+				low[s] = min(low[s], index[t])
 			}
 		}
-		state[s] = done
-		return false
-	}
-	for s := range deps {
-		if state[s] == unseen && visit(s) {
-			return true
+		if low[s] != index[s] {
+			return
+		}
+		var scc []site
+		for {
+			t := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			onStack[t] = false
+			scc = append(scc, t)
+			if t == s {
+				break
+			}
+		}
+		if len(scc) == 1 && !self {
+			return
+		}
+		for _, t := range scc {
+			if t.call < 0 {
+				found = true
+			}
 		}
 	}
-	return false
+	for s := range deps {
+		if _, ok := index[s]; !ok {
+			visit(s)
+		}
+	}
+	return found
 }
 
-// reachingDefs returns the definitions of r inside the loop in that reach
-// the instruction at at without passing through another definition. A
-// predicated definition does not stop the search. It also returns the
-// first opcode on the way whose definitions it cannot see.
-func (g *CFG) reachingDefs(in map[int]bool, at site, r Register) ([]site, string) {
+// reachingDefs returns the definitions of r inside the loop, or inside a
+// subroutine the loop calls, that reach the instruction at at without
+// passing through another definition. A predicated definition does not
+// stop the search, and neither does a predicated call. It also returns
+// what first stopped the search on the way: an opcode whose definitions it
+// cannot see, or a call it cannot follow.
+func (g *CFG) reachingDefs(sc *loopScope, at site, r Register) ([]site, string) {
 	var defs []site
 	var unknown string
-	visited := make(map[int]bool)
-	var walk func(b, from int)
-	walk = func(b, from int) {
+	// A block walked from its end in one context (call), or with call
+	// == before, the loop block of a CALL walked from just before it.
+	const before = -2
+	type key struct{ block, call int }
+	visited := make(map[key]bool)
+	var walk func(b, from, call int)
+	enter := func(b, from, call int, k key) {
+		if !visited[k] {
+			visited[k] = true
+			walk(b, from, call)
+		}
+	}
+	walk = func(b, from, call int) {
 		insts := g.Blocks[b].Instructions
 		for i := from - 1; i >= 0; i-- {
+			if call < 0 && BaseOpcode(insts[i].Opcode) == "CALL" {
+				sub := sc.subs[b]
+				if sub == nil {
+					if unknown == "" {
+						unknown = "a call the analysis cannot follow: " + sc.why[b]
+					}
+					return
+				}
+				// The value after the call is the one some
+				// return leaves; a path through the subroutine
+				// that leaves r alone continues before the
+				// call, from its entry.
+				for _, ret := range sub.rets {
+					enter(ret, len(g.Blocks[ret].Instructions), b, key{ret, b})
+				}
+				if always, _ := guard(insts[i].Predicate); always {
+					return
+				}
+				continue
+			}
 			d, known := defines(insts[i], r)
 			if !known {
 				if unknown == "" {
-					unknown = insts[i].Opcode
+					unknown = insts[i].Opcode + ", outside the covered subset"
 				}
 				return
 			}
 			if d {
-				defs = append(defs, site{b, i})
+				defs = append(defs, site{b, i, call})
 				if always, _ := guard(insts[i].Predicate); always {
 					return
 				}
 			}
 		}
+		if call >= 0 && b == sc.subs[call].entry {
+			last := len(g.Blocks[call].Instructions) - 1
+			enter(call, last, -1, key{call, before})
+		}
 		for _, e := range g.Edges {
-			if e.To != b || !in[e.From] || visited[e.From] {
+			if e.To != b || e.Kind == Call {
 				continue
 			}
-			visited[e.From] = true
-			walk(e.From, len(g.Blocks[e.From].Instructions))
+			if call < 0 && !sc.in[e.From] || call >= 0 && !sc.subs[call].blocks[e.From] {
+				continue
+			}
+			enter(e.From, len(g.Blocks[e.From].Instructions), call, key{e.From, call})
 		}
 	}
-	walk(at.block, at.index)
+	walk(at.block, at.index, at.call)
 	return defs, unknown
 }
 

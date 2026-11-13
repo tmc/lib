@@ -1,0 +1,292 @@
+digraph f {
+subgraph "cluster_spin_call_twice" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"spin_call_twice"
+[label="{<entry>	.global		spin_call_twice\l	.type		spin_call_twice,@function\l	.size		spin_call_twice,(.L_x_29\ -\ spin_call_twice)\l	.other		spin_call_twice,\<no\ object\>\lspin_call_twice:\l.text.spin_call_twice:\l0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ HFMA2\ R0,\ -RZ,\ RZ,\ 0,\ 0\ ;\l0020:\ \ \ MOV\ R2,\ 0x50\ ;\l0030:\ \ \ LDCU\ UR5,\ c\[0x0\]\[0x388\]\ ;\l|<exit0>0040:\ \ \ CALL.REL.NOINC\ `($spin_call_twice$_Z12ready_branchii)\ ;\l}"]
+"spin_call_twice":exit0:s -> "BB0":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB0"
+[label="{<entry>0050:\ \ \ ISETP.NE.U32.AND\ P0,\ PT,\ R0,\ RZ,\ PT\ ;\l0060:\ \ \ LDCU.64\ UR6,\ c\[0x0\]\[0x358\]\ ;\l0070:\ \ \ MOV\ R5,\ RZ\ ;\l|<exit0>0080:\ \ \ @P0\ BRA\ `(.L_x_0)\ ;\l}"]
+"BB0":exit0:e -> ".L_x_0":entry:n [style=solid];
+"BB0":exit0:s -> "BB1":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB1"
+[label="{<entry>0090:\ \ \ HFMA2\ R5,\ -RZ,\ RZ,\ 0,\ 0\ ;\l}"]
+"BB1":entry:s -> ".L_x_1":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_1"
+[label="{<entry>.L_x_1:\l00a0:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x380\]\ ;\l00b0:\ \ \ LDG.E.STRONG.SYS\ R0,\ desc\[UR6\]\[R2.64\]\ ;\l00c0:\ \ \ MOV\ R2,\ 0xe0\ ;\l|<exit0>00d0:\ \ \ CALL.REL.NOINC\ `($spin_call_twice$_Z12ready_branchii)\ ;\l}"]
+".L_x_1":exit0:s -> "BB2":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB2"
+[label="{<entry>00e0:\ \ \ ISETP.NE.U32.AND\ P0,\ PT,\ R0,\ RZ,\ PT\ ;\l|<exit0>00f0:\ \ \ @P0\ BRA\ `(.L_x_0)\ ;\l}"]
+"BB2":exit0:e -> ".L_x_0":entry:n [style=solid];
+"BB2":exit0:s -> "BB3":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB3"
+[label="{<entry>0100:\ \ \ IADD\ R0,\ R5,\ 0x1\ ;\l0110:\ \ \ MOV\ R2,\ 0x140\ ;\l0120:\ \ \ MOV\ R5,\ R0\ ;\l|<exit0>0130:\ \ \ CALL.REL.NOINC\ `($spin_call_twice$_Z12ready_branchii)\ ;\l}"]
+"BB3":exit0:s -> "BB4":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB4"
+[label="{<entry>0140:\ \ \ ISETP.NE.U32.AND\ P0,\ PT,\ R0,\ RZ,\ PT\ ;\l|<exit0>0150:\ \ \ @!P0\ BRA\ `(.L_x_1)\ ;\l}"]
+"BB4":exit0:e -> ".L_x_1":entry:n [style=solid];
+"BB4":exit0:s -> ".L_x_0":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_0"
+[label="{<entry>.L_x_0:\l0160:\ \ \ S2R\ R7,\ SR_TID.X\ ;\l0170:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x390\]\ ;\l0180:\ \ \ IMAD.WIDE.U32\ R2,\ R7,\ 0x4,\ R2\ ;\l0190:\ \ \ STG.E\ desc\[UR6\]\[R2.64\],\ R5\ ;\l}"]
+".L_x_0":entry:s -> ".L_x_24":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_24"
+[label="{<entry>.L_x_24:\l|<exit0>01a0:\ \ \ EXIT\ ;\l}"]
+}
+subgraph "cluster_$spin_call_twice$_Z12ready_branchii" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"$spin_call_twice$_Z12ready_branchii"
+[label="{<entry>	.type		$spin_call_twice$_Z12ready_branchii,@function\l	.size		$spin_call_twice$_Z12ready_branchii,(.L_x_29\ -\ $spin_call_twice$_Z12ready_branchii)\l$spin_call_twice$_Z12ready_branchii:\l01b0:\ \ \ ISETP.GT.AND\ P0,\ PT,\ R0,\ UR5,\ PT\ ;\l|<exit0>01c0:\ \ \ @!P0\ BRA\ `(.L_x_2)\ ;\l}"]
+"$spin_call_twice$_Z12ready_branchii":exit0:e -> ".L_x_2":entry:n [style=solid];
+"$spin_call_twice$_Z12ready_branchii":exit0:s -> "BB5":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB5"
+[label="{<entry>01d0:\ \ \ UISETP.GE.AND\ UP0,\ UPT,\ UR5,\ 0x1,\ UPT\ ;\l01e0:\ \ \ HFMA2\ R0,\ -RZ,\ RZ,\ 0,\ 0\ ;\l|<exit0>01f0:\ \ \ BRA.U\ !UP0,\ `(.L_x_2)\ ;\l}"]
+"BB5":exit0:e -> ".L_x_2":entry:n [style=solid];
+"BB5":exit0:s -> "BB6":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB6"
+[label="{<entry>0200:\ \ \ MOV\ R0,\ RZ\ ;\l0210:\ \ \ MOV\ R3,\ 0xffffffff\ ;\l0220:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ -UR5,\ URZ,\ URZ\ ;\l}"]
+"BB6":entry:s -> ".L_x_3":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_3"
+[label="{<entry>.L_x_3:\l0230:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ UR4,\ 0x1,\ URZ\ ;\l0240:\ \ \ IADD\ R3,\ R3,\ 0x1\ ;\l0250:\ \ \ MOV\ R4,\ R0\ ;\l0260:\ \ \ UISETP.NE.U32.AND\ UP0,\ UPT,\ UR4,\ URZ,\ UPT\ ;\l0270:\ \ \ IMAD\ R0,\ R0,\ 0x3,\ R3\ ;\l|<exit0>0280:\ \ \ BRA.U\ UP0,\ `(.L_x_3)\ ;\l}"]
+".L_x_3":exit0:e -> ".L_x_3":entry:n [style=solid];
+".L_x_3":exit0:s -> "BB7":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB7"
+[label="{<entry>0290:\ \ \ IMAD\ R0,\ R4,\ 0x3,\ R3\ ;\l}"]
+"BB7":entry:s -> ".L_x_2":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_2"
+[label="{<entry>.L_x_2:\l02a0:\ \ \ MOV\ R3,\ 0x0\ ;\l02b0:\ \ \ LOP3.LUT\ R0,\ R0,\ 0x1,\ RZ,\ 0xc0,\ !PT\ ;\l|<exit0>02c0:\ \ \ RET.REL.NODEC\ R2\ `(spin_call_twice)\ ;\l}"]
+}
+subgraph "cluster_count_call" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"count_call"
+[label="{<entry>	.global		count_call\l	.type		count_call,@function\l	.size		count_call,(.L_x_30\ -\ count_call)\l	.other		count_call,\<no\ object\>\lcount_call:\l.text.count_call:\l0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ LDCU.64\ UR6,\ c\[0x0\]\[0x358\]\ ;\l0020:\ \ \ UMOV\ UR4,\ URZ\ ;\l}"]
+"count_call":entry:s -> ".L_x_5":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_5"
+[label="{<entry>.L_x_5:\l0030:\ \ \ MOV\ R7,\ UR4\ ;\l0040:\ \ \ MOV\ R2,\ 0x60\ ;\l|<exit0>0050:\ \ \ CALL.REL.NOINC\ `($count_call$_Z5readyi)\ ;\l}"]
+".L_x_5":exit0:s -> "BB8":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB8"
+[label="{<entry>0060:\ \ \ UISETP.NE.U32.AND\ UP0,\ UPT,\ UR5,\ URZ,\ UPT\ ;\l0070:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ UR4,\ 0x1,\ URZ\ ;\l|<exit0>0080:\ \ \ BRA.U\ !UP0,\ `(.L_x_5)\ ;\l}"]
+"BB8":exit0:e -> ".L_x_5":entry:n [style=solid];
+"BB8":exit0:s -> "BB9":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB9"
+[label="{<entry>0090:\ \ \ S2R\ R5,\ SR_TID.X\ ;\l00a0:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x380\]\ ;\l00b0:\ \ \ IMAD.WIDE.U32\ R2,\ R5,\ 0x4,\ R2\ ;\l00c0:\ \ \ STG.E\ desc\[UR6\]\[R2.64\],\ R7\ ;\l}"]
+"BB9":entry:s -> ".L_x_25":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_25"
+[label="{<entry>.L_x_25:\l|<exit0>00d0:\ \ \ EXIT\ ;\l}"]
+}
+subgraph "cluster_$count_call$_Z5readyi" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"$count_call$_Z5readyi"
+[label="{<entry>	.type		$count_call$_Z5readyi,@function\l	.size		$count_call$_Z5readyi,(.L_x_30\ -\ $count_call$_Z5readyi)\l$count_call$_Z5readyi:\l00e0:\ \ \ UISETP.GT.AND\ UP0,\ UPT,\ UR4,\ 0x3,\ UPT\ ;\l00f0:\ \ \ HFMA2\ R3,\ -RZ,\ RZ,\ 0,\ 0\ ;\l0100:\ \ \ USEL\ UR5,\ URZ,\ 0x1,\ !UP0\ ;\l|<exit0>0110:\ \ \ RET.REL.NODEC\ R2\ `(count_call)\ ;\l}"]
+}
+subgraph "cluster_spin_div" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"spin_div"
+[label="{<entry>	.global		spin_div\l	.type		spin_div,@function\l	.size		spin_div,(.L_x_31\ -\ spin_div)\l	.other		spin_div,\<no\ object\>\lspin_div:\l.text.spin_div:\l0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ LDC\ R5,\ c\[0x0\]\[0x388\]\ ;\l0020:\ \ \ LDCU.64\ UR4,\ c\[0x0\]\[0x358\]\ ;\l}"]
+"spin_div":entry:s -> ".L_x_8":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_8"
+[label="{<entry>.L_x_8:\l0030:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x380\]\ ;\l0040:\ \ \ LDG.E.STRONG.SYS\ R0,\ desc\[UR4\]\[R2.64\]\ ;\l0050:\ \ \ MUFU.RCP\ R4,\ R5\ ;\l0060:\ \ \ FFMA\ R7,\ R4,\ -R5,\ 1\ ;\l0070:\ \ \ FFMA\ R7,\ R4,\ R7,\ R4\ ;\l0080:\ \ \ FCHK\ P0,\ R0,\ R5\ ;\l0090:\ \ \ FFMA\ R4,\ R0,\ R7,\ RZ\ ;\l00a0:\ \ \ FFMA\ R6,\ R4,\ -R5,\ R0\ ;\l00b0:\ \ \ FFMA\ R4,\ R7,\ R6,\ R4\ ;\l|<exit0>00c0:\ \ \ @!P0\ BRA\ `(.L_x_7)\ ;\l}"]
+".L_x_8":exit0:e -> ".L_x_7":entry:n [style=solid];
+".L_x_8":exit0:s -> "BB10":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB10"
+[label="{<entry>00d0:\ \ \ MOV\ R2,\ 0xf0\ ;\l|<exit0>00e0:\ \ \ CALL.REL.NOINC\ `($__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath)\ ;\l}"]
+"BB10":exit0:s -> "BB11":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB11"
+[label="{<entry>00f0:\ \ \ MOV\ R4,\ R7\ ;\l}"]
+"BB11":entry:s -> ".L_x_7":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_7"
+[label="{<entry>.L_x_7:\l0100:\ \ \ FSETP.GEU.AND\ P0,\ PT,\ R4,\ 1,\ PT\ ;\l|<exit0>0110:\ \ \ @!P0\ BRA\ `(.L_x_8)\ ;\l}"]
+".L_x_7":exit0:e -> ".L_x_8":entry:n [style=solid];
+".L_x_7":exit0:s -> "BB12":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB12"
+[label="{<entry>0120:\ \ \ S2R\ R5,\ SR_TID.X\ ;\l0130:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x390\]\ ;\l0140:\ \ \ HFMA2\ R7,\ -RZ,\ RZ,\ 1.875,\ 0\ ;\l0150:\ \ \ IMAD.WIDE.U32\ R2,\ R5,\ 0x4,\ R2\ ;\l0160:\ \ \ STG.E\ desc\[UR4\]\[R2.64\],\ R7\ ;\l}"]
+"BB12":entry:s -> ".L_x_26":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_26"
+[label="{<entry>.L_x_26:\l|<exit0>0170:\ \ \ EXIT\ ;\l}"]
+}
+subgraph "cluster_$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath"
+[label="{<entry>	.type		$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath,@function\l	.size		$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath,(.L_x_31\ -\ $__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath)\l$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath:\l0180:\ \ \ LDC\ R3,\ c\[0x0\]\[0x388\]\ ;\l0190:\ \ \ SHF.R.U32.HI\ R4,\ RZ,\ 0x17,\ R0\ ;\l01a0:\ \ \ MOV\ R7,\ R0\ ;\l01b0:\ \ \ LOP3.LUT\ R4,\ R4,\ 0xff,\ RZ,\ 0xc0,\ !PT\ ;\l01c0:\ \ \ LDC\ R8,\ c\[0x0\]\[0x388\]\ ;\l01d0:\ \ \ IADD\ R10,\ R4,\ -0x1\ ;\l01e0:\ \ \ SHF.R.U32.HI\ R6,\ RZ,\ 0x17,\ R3\ ;\l01f0:\ \ \ LOP3.LUT\ R6,\ R6,\ 0xff,\ RZ,\ 0xc0,\ !PT\ ;\l0200:\ \ \ IADD\ R11,\ R6,\ -0x1\ ;\l0210:\ \ \ ISETP.GT.U32.AND\ P0,\ PT,\ R11,\ 0xfd,\ PT\ ;\l0220:\ \ \ ISETP.GT.U32.OR\ P0,\ PT,\ R10,\ 0xfd,\ P0\ ;\l0230:\ \ \ @!P0\ MOV\ R9,\ RZ\ ;\l|<exit0>0240:\ \ \ @!P0\ BRA\ `(.L_x_9)\ ;\l}"]
+"$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath":exit0:e -> ".L_x_9":entry:n [style=solid];
+"$__internal_0_$__cuda_sm3x_div_rn_noftz_f32_slowpath":exit0:s -> "BB13":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB13"
+[label="{<entry>0250:\ \ \ FSETP.GTU.FTZ.AND\ P1,\ PT,\ \|R3\|,\ +INF\ ,\ PT\ ;\l0260:\ \ \ FSETP.GTU.FTZ.AND\ P0,\ PT,\ \|R0\|,\ +INF\ ,\ PT\ ;\l0270:\ \ \ PLOP3.LUT\ P0,\ PT,\ P0,\ P1,\ PT,\ 0xf8,\ 0x8f\ ;\l|<exit0>0280:\ \ \ @P0\ BRA\ `(.L_x_10)\ ;\l}"]
+"BB13":exit0:e -> ".L_x_10":entry:n [style=solid];
+"BB13":exit0:s -> "BB14":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB14"
+[label="{<entry>0290:\ \ \ LOP3.LUT\ P0,\ RZ,\ R8,\ 0x7fffffff,\ R7,\ 0xc8,\ !PT\ ;\l|<exit0>02a0:\ \ \ @!P0\ BRA\ `(.L_x_11)\ ;\l}"]
+"BB14":exit0:e -> ".L_x_11":entry:n [style=solid];
+"BB14":exit0:s -> "BB15":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB15"
+[label="{<entry>02b0:\ \ \ FSETP.NEU.FTZ.AND\ P2,\ PT,\ \|R0\|.reuse,\ +INF\ ,\ PT\ ;\l02c0:\ \ \ FSETP.NEU.FTZ.AND\ P1,\ PT,\ \|R3\|,\ +INF\ ,\ PT\ ;\l02d0:\ \ \ FSETP.NEU.FTZ.AND\ P0,\ PT,\ \|R0\|,\ +INF\ ,\ PT\ ;\l|<exit0>02e0:\ \ \ @!P1\ BRA\ !P2,\ `(.L_x_11)\ ;\l}"]
+"BB15":exit0:e -> ".L_x_11":entry:n [style=solid];
+"BB15":exit0:s -> "BB16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB16"
+[label="{<entry>02f0:\ \ \ LOP3.LUT\ P2,\ RZ,\ R7,\ 0x7fffffff,\ RZ,\ 0xc0,\ !PT\ ;\l0300:\ \ \ PLOP3.LUT\ P1,\ PT,\ P1,\ P2,\ PT,\ 0x2f,\ 0xf2\ ;\l|<exit0>0310:\ \ \ @P1\ BRA\ `(.L_x_12)\ ;\l}"]
+"BB16":exit0:e -> ".L_x_12":entry:n [style=solid];
+"BB16":exit0:s -> "BB17":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB17"
+[label="{<entry>0320:\ \ \ LOP3.LUT\ P1,\ RZ,\ R8,\ 0x7fffffff,\ RZ,\ 0xc0,\ !PT\ ;\l0330:\ \ \ PLOP3.LUT\ P0,\ PT,\ P0,\ P1,\ PT,\ 0x2f,\ 0xf2\ ;\l|<exit0>0340:\ \ \ @P0\ BRA\ `(.L_x_13)\ ;\l}"]
+"BB17":exit0:e -> ".L_x_13":entry:n [style=solid];
+"BB17":exit0:s -> "BB18":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB18"
+[label="{<entry>0350:\ \ \ ISETP.GE.AND\ P0,\ PT,\ R10,\ RZ,\ PT\ ;\l0360:\ \ \ ISETP.GE.AND\ P1,\ PT,\ R11,\ RZ,\ PT\ ;\l0370:\ \ \ @P0\ MOV\ R9,\ RZ\ ;\l0380:\ \ \ @!P0\ MOV\ R9,\ 0xffffffc0\ ;\l0390:\ \ \ @!P0\ FFMA\ R7,\ R0,\ 1.84467440737095516160e+19,\ RZ\ ;\l03a0:\ \ \ @!P1\ FFMA\ R8,\ R3,\ 1.84467440737095516160e+19,\ RZ\ ;\l03b0:\ \ \ @!P1\ IADD\ R9,\ R9,\ 0x40\ ;\l}"]
+"BB18":entry:s -> ".L_x_9":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_9"
+[label="{<entry>.L_x_9:\l03c0:\ \ \ LEA\ R3,\ R6,\ 0xc0800000,\ 0x17\ ;\l03d0:\ \ \ IADD\ R4,\ R4,\ -0x7f\ ;\l03e0:\ \ \ IADD\ R3,\ -R3,\ R8\ ;\l03f0:\ \ \ IMAD\ R0,\ R4.reuse,\ -0x800000,\ R7\ ;\l0400:\ \ \ IADD3\ R4,\ PT,\ PT,\ R4,\ 0x7f,\ -R6\ ;\l0410:\ \ \ MUFU.RCP\ R8,\ R3\ ;\l0420:\ \ \ FADD.FTZ\ R11,\ -R3,\ -RZ\ ;\l0430:\ \ \ IADD\ R4,\ R4,\ R9\ ;\l0440:\ \ \ FFMA\ R13,\ R8,\ R11,\ 1\ ;\l0450:\ \ \ FFMA\ R10,\ R8,\ R13,\ R8\ ;\l0460:\ \ \ FFMA\ R7,\ R0,\ R10,\ RZ\ ;\l0470:\ \ \ FFMA\ R8,\ R11,\ R7,\ R0\ ;\l0480:\ \ \ FFMA\ R13,\ R10,\ R8,\ R7\ ;\l0490:\ \ \ FFMA\ R8,\ R11,\ R13,\ R0\ ;\l04a0:\ \ \ FFMA\ R7,\ R10,\ R8,\ R13\ ;\l04b0:\ \ \ SHF.R.U32.HI\ R0,\ RZ,\ 0x17,\ R7\ ;\l04c0:\ \ \ LOP3.LUT\ R0,\ R0,\ 0xff,\ RZ,\ 0xc0,\ !PT\ ;\l04d0:\ \ \ IADD\ R6,\ R0,\ R4\ ;\l04e0:\ \ \ IADD\ R0,\ R6,\ -0x1\ ;\l04f0:\ \ \ ISETP.GE.U32.AND\ P0,\ PT,\ R0,\ 0xfe,\ PT\ ;\l|<exit0>0500:\ \ \ @!P0\ BRA\ `(.L_x_14)\ ;\l}"]
+".L_x_9":exit0:e -> ".L_x_14":entry:n [style=solid];
+".L_x_9":exit0:s -> "BB19":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB19"
+[label="{<entry>0510:\ \ \ ISETP.GT.AND\ P0,\ PT,\ R6,\ 0xfe,\ PT\ ;\l|<exit0>0520:\ \ \ @P0\ BRA\ `(.L_x_15)\ ;\l}"]
+"BB19":exit0:e -> ".L_x_15":entry:n [style=solid];
+"BB19":exit0:s -> "BB20":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB20"
+[label="{<entry>0530:\ \ \ ISETP.GE.AND\ P0,\ PT,\ R6,\ 0x1,\ PT\ ;\l|<exit0>0540:\ \ \ @P0\ BRA\ `(.L_x_16)\ ;\l}"]
+"BB20":exit0:e -> ".L_x_16":entry:n [style=solid];
+"BB20":exit0:s -> "BB21":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB21"
+[label="{<entry>0550:\ \ \ ISETP.GE.AND\ P0,\ PT,\ R6,\ -0x18,\ PT\ ;\l0560:\ \ \ LOP3.LUT\ R7,\ R7,\ 0x80000000,\ RZ,\ 0xc0,\ !PT\ ;\l|<exit0>0570:\ \ \ @!P0\ BRA\ `(.L_x_16)\ ;\l}"]
+"BB21":exit0:e -> ".L_x_16":entry:n [style=solid];
+"BB21":exit0:s -> "BB22":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB22"
+[label="{<entry>0580:\ \ \ FFMA.RZ\ R0,\ R10,\ R8.reuse,\ R13.reuse\ ;\l0590:\ \ \ IADD\ R9,\ R6,\ 0x20\ ;\l05a0:\ \ \ FFMA.RM\ R3,\ R10,\ R8,\ R13\ ;\l05b0:\ \ \ ISETP.NE.AND\ P1,\ PT,\ R6.reuse,\ RZ,\ PT\ ;\l05c0:\ \ \ ISETP.NE.AND\ P2,\ PT,\ R6,\ RZ,\ PT\ ;\l05d0:\ \ \ LOP3.LUT\ R0,\ R0,\ 0x7fffff,\ RZ,\ 0xc0,\ !PT\ ;\l05e0:\ \ \ IADD\ R6,\ -R6,\ RZ\ ;\l05f0:\ \ \ LOP3.LUT\ R4,\ R0,\ 0x800000,\ RZ,\ 0xfc,\ !PT\ ;\l0600:\ \ \ FFMA.RP\ R0,\ R10,\ R8,\ R13\ ;\l0610:\ \ \ SHF.L.U32\ R9,\ R4,\ R9,\ RZ\ ;\l0620:\ \ \ FSETP.NEU.FTZ.AND\ P0,\ PT,\ R0,\ R3,\ PT\ ;\l0630:\ \ \ SEL\ R3,\ R6,\ RZ,\ P2\ ;\l0640:\ \ \ ISETP.NE.AND\ P1,\ PT,\ R9,\ RZ,\ P1\ ;\l0650:\ \ \ SHF.R.U32.HI\ R3,\ RZ,\ R3,\ R4\ ;\l0660:\ \ \ PLOP3.LUT\ P0,\ PT,\ P0,\ P1,\ PT,\ 0xf8,\ 0x8f\ ;\l0670:\ \ \ SHF.R.U32.HI\ R9,\ RZ,\ 0x1,\ R3\ ;\l0680:\ \ \ SEL\ R0,\ RZ,\ 0x1,\ !P0\ ;\l0690:\ \ \ LOP3.LUT\ R0,\ R0,\ 0x1,\ R9,\ 0xf8,\ !PT\ ;\l06a0:\ \ \ LOP3.LUT\ R0,\ R0,\ R3,\ RZ,\ 0xc0,\ !PT\ ;\l06b0:\ \ \ IADD\ R0,\ R9,\ R0\ ;\l06c0:\ \ \ LOP3.LUT\ R7,\ R0,\ R7,\ RZ,\ 0xfc,\ !PT\ ;\l|<exit0>06d0:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+"BB22":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_15"
+[label="{<entry>.L_x_15:\l06e0:\ \ \ LOP3.LUT\ R7,\ R7,\ 0x80000000,\ RZ,\ 0xc0,\ !PT\ ;\l06f0:\ \ \ LOP3.LUT\ R7,\ R7,\ 0x7f800000,\ RZ,\ 0xfc,\ !PT\ ;\l|<exit0>0700:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+".L_x_15":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_14"
+[label="{<entry>.L_x_14:\l0710:\ \ \ IMAD\ R7,\ R4,\ 0x800000,\ R7\ ;\l|<exit0>0720:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+".L_x_14":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_13"
+[label="{<entry>.L_x_13:\l0730:\ \ \ LOP3.LUT\ R7,\ R8,\ 0x80000000,\ R7,\ 0x48,\ !PT\ ;\l0740:\ \ \ LOP3.LUT\ R7,\ R7,\ 0x7f800000,\ RZ,\ 0xfc,\ !PT\ ;\l|<exit0>0750:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+".L_x_13":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_12"
+[label="{<entry>.L_x_12:\l0760:\ \ \ LOP3.LUT\ R7,\ R8,\ 0x80000000,\ R7,\ 0x48,\ !PT\ ;\l|<exit0>0770:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+".L_x_12":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_11"
+[label="{<entry>.L_x_11:\l0780:\ \ \ MUFU.RSQ\ R7,\ -QNAN\ \ ;\l|<exit0>0790:\ \ \ BRA\ `(.L_x_16)\ ;\l}"]
+".L_x_11":exit0:e -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_10"
+[label="{<entry>.L_x_10:\l07a0:\ \ \ FADD.FTZ\ R7,\ R0,\ R3\ ;\l}"]
+".L_x_10":entry:s -> ".L_x_16":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_16"
+[label="{<entry>.L_x_16:\l07b0:\ \ \ HFMA2\ R3,\ -RZ,\ RZ,\ 0,\ 0\ ;\l|<exit0>07c0:\ \ \ RET.REL.NODEC\ R2\ `(spin_div)\ ;\l}"]
+}
+subgraph "cluster_spin_call_branch" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"spin_call_branch"
+[label="{<entry>	.global		spin_call_branch\l	.type		spin_call_branch,@function\l	.size		spin_call_branch,(.L_x_32\ -\ spin_call_branch)\l	.other		spin_call_branch,\<no\ object\>\lspin_call_branch:\l.text.spin_call_branch:\l0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ LDCU.64\ UR6,\ c\[0x0\]\[0x358\]\ ;\l}"]
+"spin_call_branch":entry:s -> ".L_x_18":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_18"
+[label="{<entry>.L_x_18:\l0020:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x380\]\ ;\l0030:\ \ \ LDG.E.STRONG.SYS\ R2,\ desc\[UR6\]\[R2.64\]\ ;\l0040:\ \ \ MOV\ R4,\ 0x60\ ;\l|<exit0>0050:\ \ \ CALL.REL.NOINC\ `($spin_call_branch$_Z12ready_branchii)\ ;\l}"]
+".L_x_18":exit0:s -> "BB23":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB23"
+[label="{<entry>0060:\ \ \ ISETP.NE.U32.AND\ P0,\ PT,\ R0,\ RZ,\ PT\ ;\l|<exit0>0070:\ \ \ @!P0\ BRA\ `(.L_x_18)\ ;\l}"]
+"BB23":exit0:e -> ".L_x_18":entry:n [style=solid];
+"BB23":exit0:s -> "BB24":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB24"
+[label="{<entry>0080:\ \ \ S2R\ R5,\ SR_TID.X\ ;\l0090:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x390\]\ ;\l00a0:\ \ \ HFMA2\ R7,\ -RZ,\ RZ,\ 0,\ 5.9604644775390625e-08\ ;\l00b0:\ \ \ IMAD.WIDE.U32\ R2,\ R5,\ 0x4,\ R2\ ;\l00c0:\ \ \ STG.E\ desc\[UR6\]\[R2.64\],\ R7\ ;\l}"]
+"BB24":entry:s -> ".L_x_27":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_27"
+[label="{<entry>.L_x_27:\l|<exit0>00d0:\ \ \ EXIT\ ;\l}"]
+}
+subgraph "cluster_$spin_call_branch$_Z12ready_branchii" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"$spin_call_branch$_Z12ready_branchii"
+[label="{<entry>	.type		$spin_call_branch$_Z12ready_branchii,@function\l	.size		$spin_call_branch$_Z12ready_branchii,(.L_x_32\ -\ $spin_call_branch$_Z12ready_branchii)\l$spin_call_branch$_Z12ready_branchii:\l00e0:\ \ \ LDCU\ UR4,\ c\[0x0\]\[0x388\]\ ;\l00f0:\ \ \ ISETP.GT.AND\ P0,\ PT,\ R2,\ UR4,\ PT\ ;\l|<exit0>0100:\ \ \ @!P0\ BRA\ `(.L_x_19)\ ;\l}"]
+"$spin_call_branch$_Z12ready_branchii":exit0:e -> ".L_x_19":entry:n [style=solid];
+"$spin_call_branch$_Z12ready_branchii":exit0:s -> "BB25":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB25"
+[label="{<entry>0110:\ \ \ UISETP.GE.AND\ UP0,\ UPT,\ UR4,\ 0x1,\ UPT\ ;\l0120:\ \ \ MOV\ R2,\ RZ\ ;\l|<exit0>0130:\ \ \ BRA.U\ !UP0,\ `(.L_x_19)\ ;\l}"]
+"BB25":exit0:e -> ".L_x_19":entry:n [style=solid];
+"BB25":exit0:s -> "BB26":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB26"
+[label="{<entry>0140:\ \ \ HFMA2\ R0,\ -RZ,\ RZ,\ 0,\ 0\ ;\l0150:\ \ \ MOV\ R3,\ 0xffffffff\ ;\l0160:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ -UR4,\ URZ,\ URZ\ ;\l}"]
+"BB26":entry:s -> ".L_x_20":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_20"
+[label="{<entry>.L_x_20:\l0170:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ UR4,\ 0x1,\ URZ\ ;\l0180:\ \ \ IADD\ R3,\ R3,\ 0x1\ ;\l0190:\ \ \ MOV\ R2,\ R0\ ;\l01a0:\ \ \ UISETP.NE.U32.AND\ UP0,\ UPT,\ UR4,\ URZ,\ UPT\ ;\l01b0:\ \ \ IMAD\ R0,\ R0,\ 0x3,\ R3\ ;\l|<exit0>01c0:\ \ \ BRA.U\ UP0,\ `(.L_x_20)\ ;\l}"]
+".L_x_20":exit0:e -> ".L_x_20":entry:n [style=solid];
+".L_x_20":exit0:s -> "BB27":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB27"
+[label="{<entry>01d0:\ \ \ IMAD\ R2,\ R2,\ 0x3,\ R3\ ;\l}"]
+"BB27":entry:s -> ".L_x_19":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_19"
+[label="{<entry>.L_x_19:\l01e0:\ \ \ LOP3.LUT\ R0,\ R2,\ 0x1,\ RZ,\ 0xc0,\ !PT\ ;\l01f0:\ \ \ HFMA2\ R3,\ -RZ,\ RZ,\ 0,\ 0\ ;\l0200:\ \ \ MOV\ R2,\ R4\ ;\l|<exit0>0210:\ \ \ RET.REL.NODEC\ R2\ `(spin_call_branch)\ ;\l}"]
+}
+subgraph "cluster_spin_call" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"spin_call"
+[label="{<entry>	.global		spin_call\l	.type		spin_call,@function\l	.size		spin_call,(.L_x_33\ -\ spin_call)\l	.other		spin_call,\<no\ object\>\lspin_call:\l.text.spin_call:\l0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ LDCU.64\ UR4,\ c\[0x0\]\[0x358\]\ ;\l}"]
+"spin_call":entry:s -> ".L_x_22":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_22"
+[label="{<entry>.L_x_22:\l0020:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x380\]\ ;\l0030:\ \ \ LDG.E.STRONG.SYS\ R2,\ desc\[UR4\]\[R2.64\]\ ;\l0040:\ \ \ MOV\ R0,\ 0x60\ ;\l|<exit0>0050:\ \ \ CALL.REL.NOINC\ `($spin_call$_Z5readyi)\ ;\l}"]
+".L_x_22":exit0:s -> "BB28":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB28"
+[label="{<entry>0060:\ \ \ ISETP.NE.U32.AND\ P0,\ PT,\ R4,\ RZ,\ PT\ ;\l|<exit0>0070:\ \ \ @!P0\ BRA\ `(.L_x_22)\ ;\l}"]
+"BB28":exit0:e -> ".L_x_22":entry:n [style=solid];
+"BB28":exit0:s -> "BB29":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"BB29"
+[label="{<entry>0080:\ \ \ S2R\ R5,\ SR_TID.X\ ;\l0090:\ \ \ LDC.64\ R2,\ c\[0x0\]\[0x388\]\ ;\l00a0:\ \ \ HFMA2\ R7,\ -RZ,\ RZ,\ 0,\ 5.9604644775390625e-08\ ;\l00b0:\ \ \ IMAD.WIDE.U32\ R2,\ R5,\ 0x4,\ R2\ ;\l00c0:\ \ \ STG.E\ desc\[UR4\]\[R2.64\],\ R7\ ;\l}"]
+"BB29":entry:s -> ".L_x_28":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+".L_x_28"
+[label="{<entry>.L_x_28:\l|<exit0>00d0:\ \ \ EXIT\ ;\l}"]
+}
+subgraph "cluster_$spin_call$_Z5readyi" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"$spin_call$_Z5readyi"
+[label="{<entry>	.type		$spin_call$_Z5readyi,@function\l	.size		$spin_call$_Z5readyi,(.L_x_33\ -\ $spin_call$_Z5readyi)\l$spin_call$_Z5readyi:\l00e0:\ \ \ ISETP.GT.AND\ P0,\ PT,\ R2,\ 0x3,\ PT\ ;\l00f0:\ \ \ MOV\ R2,\ R0\ ;\l0100:\ \ \ HFMA2\ R3,\ -RZ,\ RZ,\ 0,\ 0\ ;\l0110:\ \ \ SEL\ R4,\ RZ,\ 0x1,\ !P0\ ;\l|<exit0>0120:\ \ \ RET.REL.NODEC\ R2\ `(spin_call)\ ;\l}"]
+}
+}

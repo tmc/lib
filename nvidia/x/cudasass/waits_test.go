@@ -93,7 +93,8 @@ const mbarrierWait = waitHeader +
 	".L_x_1:\n" +
 	"        /*0060*/                   BRA `(.L_x_1);\n"
 
-// callingLoop is a counted loop that calls a subroutine, which may wait.
+// callingLoop is a counted loop that calls a subroutine. The subroutine
+// loads, but no exit depends on the load.
 const callingLoop = waitHeader +
 	"        /*0030*/                   MOV R0, RZ ;\n" +
 	".L_x_0:\n" +
@@ -107,6 +108,59 @@ const callingLoop = waitHeader +
 	"        /*00a0*/                   RET.REL.NODEC R20 `(k) ;\n" +
 	".L_x_1:\n" +
 	"        /*00b0*/                   BRA `(.L_x_1);\n"
+
+// spinBesideCalledLoop spins on the flag, and also leaves when a
+// subroutine returns 0. The subroutine counts R4 up to R5 in a loop of
+// its own, so the exit through it depends on nothing the spin carries
+// from one iteration to the next: it is not a spin count.
+const spinBesideCalledLoop = waitHeader +
+	".L_x_0:\n" +
+	"        /*0030*/                   LDG.E.STRONG.SYS R0, [R2.64] ;\n" +
+	"        /*0040*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;\n" +
+	"        /*0050*/               @P0 EXIT ;\n" +
+	"        /*0060*/                   CALL.REL.NOINC `(.L_x_9) ;\n" +
+	"        /*0070*/                   ISETP.NE.AND P1, PT, R4, RZ, PT ;\n" +
+	"        /*0080*/               @P1 BRA `(.L_x_0) ;\n" +
+	"        /*0090*/                   EXIT ;\n" +
+	".L_x_9:\n" +
+	"        /*00a0*/                   MOV R4, RZ ;\n" +
+	".L_x_8:\n" +
+	"        /*00b0*/                   IADD3 R4, R4, 0x1, RZ ;\n" +
+	"        /*00c0*/                   ISETP.LT.AND P2, PT, R4, R5, PT ;\n" +
+	"        /*00d0*/               @P2 BRA `(.L_x_8) ;\n" +
+	"        /*00e0*/                   RET.REL.NODEC R20 `(k) ;\n" +
+	".L_x_1:\n" +
+	"        /*00f0*/                   BRA `(.L_x_1);\n"
+
+// spinCallingLoad spins on a flag the subroutine it calls loads, at an
+// address the loop also stores to.
+const spinCallingLoad = waitHeader +
+	".L_x_0:\n" +
+	"        /*0030*/                   STG.E [R2.64], RZ ;\n" +
+	"        /*0040*/                   CALL.REL.NOINC `(.L_x_9) ;\n" +
+	"        /*0050*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;\n" +
+	"        /*0060*/              @!P0 BRA `(.L_x_0) ;\n" +
+	"        /*0070*/                   EXIT ;\n" +
+	".L_x_9:\n" +
+	"        /*0080*/                   LDG.E.STRONG.SYS R0, [R2.64] ;\n" +
+	"        /*0090*/                   RET.REL.NODEC R20 `(k) ;\n" +
+	".L_x_1:\n" +
+	"        /*00a0*/                   BRA `(.L_x_1);\n"
+
+// spinPredicatedCall spins on a flag, and when P3 holds, calls a
+// subroutine that overwrites the loaded value with zero.
+const spinPredicatedCall = waitHeader +
+	".L_x_0:\n" +
+	"        /*0030*/                   LDG.E.STRONG.SYS R0, [R2.64] ;\n" +
+	"        /*0040*/               @P3 CALL.REL.NOINC `(.L_x_9) ;\n" +
+	"        /*0050*/                   ISETP.NE.AND P0, PT, R0, RZ, PT ;\n" +
+	"        /*0060*/              @!P0 BRA `(.L_x_0) ;\n" +
+	"        /*0070*/                   EXIT ;\n" +
+	".L_x_9:\n" +
+	"        /*0080*/                   MOV R0, RZ ;\n" +
+	"        /*0090*/                   RET.REL.NODEC R20 `(k) ;\n" +
+	".L_x_1:\n" +
+	"        /*00a0*/                   BRA `(.L_x_1);\n"
 
 // indirectLoop spins on the flag but jumps through a register.
 const indirectLoop = waitHeader +
@@ -207,8 +261,52 @@ func TestWaits(t *testing.T) {
 			Function: "k", Address: 0x30,
 			Reason: "mbarrier try-wait without a deadline; its producer is not visible in SASS",
 		}}},
-		{"loop with a call", callingLoop, []cudasass.Wait{{
-			Function: "k", Address: 0x40, Reason: "the loop calls a subroutine",
+		{"loop with a call", callingLoop, nil},
+		// A subroutine that calls another cannot be followed, and the
+		// loop might wait inside it.
+		{"loop with a nested call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "CALL.REL.NOINC `(.L_x_1)", 1), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it calls a subroutine",
+		}}},
+		// An exit that does not depend on what the call defines still
+		// leaves the call unread: the loop might wait inside it.
+		{"exit beside a call that cannot be followed", strings.NewReplacer(
+			"LDG.E R12, [R2.64]", "CALL.REL.NOINC `(.L_x_1)",
+			"IADD3 R0, R0, 0x1, RZ", "MOV R0, 0x10").Replace(callingLoop), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "the loop calls a subroutine the analysis cannot follow: it calls a subroutine",
+		}}},
+		// The recursion is a loop of its own, through the Call edge.
+		{"loop with a recursive call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "CALL.REL.NOINC `(.L_x_9)", 1), []cudasass.Wait{
+			{Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it calls a subroutine"},
+			{Function: "k", Address: 0x90, Reason: "the loop calls a subroutine the analysis cannot follow: it reaches its own call"},
+		}},
+		{"subroutine that branches into the loop", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "@P1 BRA `(.L_x_0)", 1), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it reaches its own call",
+		}}},
+		{"subroutine that exits", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "@P1 EXIT", 1), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it can leave the function",
+		}}},
+		{"loop with an uncovered call", strings.Replace(callingLoop, "LDG.E R12, [R2.64]", "F2I.FTZ.U32.TRUNC.NTZ R12, R2", 1), []cudasass.Wait{{
+			Function: "k", Address: 0x40, Reason: "an exit condition depends on a call the analysis cannot follow: it has F2I.FTZ.U32.TRUNC.NTZ, outside the covered subset",
+		}}},
+		// A loop inside the subroutine is not a spin count of the loop
+		// that calls it.
+		{"spin beside a called loop", spinBesideCalledLoop, []cudasass.Wait{{
+			Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded,
+			Reason: "no exit condition depends on a %globaltimer read inside the loop",
+			Loads:  []uint64{0x30},
+		}}},
+		// The operand text [R2.64] the loop stores to is not taken to
+		// name what the subroutine loads.
+		{"spin on a load in a subroutine", spinCallingLoad, []cudasass.Wait{{
+			Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded,
+			Reason: "no exit condition depends on a %globaltimer read inside the loop",
+			Loads:  []uint64{0x80},
+		}}},
+		// A call that may not happen does not hide the load before it.
+		{"spin past a predicated call", spinPredicatedCall, []cudasass.Wait{{
+			Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded,
+			Reason: "no exit condition depends on a %globaltimer read inside the loop",
+			Loads:  []uint64{0x30},
 		}}},
 		{"indirect branch", indirectLoop, []cudasass.Wait{{
 			Function: "k", Address: 0x30, Reason: "graph is degenerate: it has an indirect branch",
@@ -303,13 +401,14 @@ k:
 // BatchArgmax and CausalFlashAttentionDecode are two of the kernels a
 // Llama-3.2-1B serving capture launched (see testdata/README.md). Their
 // loops step through rows, keys and reduction strides; no exit depends on
-// a load, so none is a wait, except the CausalFlashAttentionDecode loop
+// a load, so none is a wait, including the CausalFlashAttentionDecode loop
 // that calls the division slow path. The softmax loops, through FMNMX and
 // MUFU.EX2, compare a key index, not a score.
 //
 // spin.cu's waits reach their flag only through those opcodes, and must
 // stay unbounded: covering an opcode must not hide the load an exit
-// depends on.
+// depends on. call.cu's reach it only through a called subroutine, and
+// must stay unbounded too: following a call must not hide the load.
 func TestWaitsOfRealKernels(t *testing.T) {
 	unbounded := func(fn string, addr uint64, loads ...uint64) cudasass.Wait {
 		return cudasass.Wait{
@@ -323,10 +422,7 @@ func TestWaitsOfRealKernels(t *testing.T) {
 		want []cudasass.Wait
 	}{
 		{"testdata/liverange/batchargmax.sm_121a.wide.sass", nil},
-		{"testdata/waits/causalflashattentiondecode.sm_121.sass", []cudasass.Wait{{
-			Function: "CausalFlashAttentionDecode", Address: 0x15c0,
-			Reason: "the loop calls a subroutine",
-		}}},
+		{"testdata/waits/causalflashattentiondecode.sm_121.sass", nil},
 		{"testdata/waits/spin.sm_121a.sass", []cudasass.Wait{
 			{
 				Function: "walk", Address: 0x110, Class: cudasass.WaitCounted,
@@ -339,6 +435,18 @@ func TestWaitsOfRealKernels(t *testing.T) {
 			unbounded("spin_fmnmx", 0x40, 0x40),
 			unbounded("spin_half", 0x40, 0x40),
 			unbounded("spin_fsetp", 0x40, 0x40),
+		}},
+		{"testdata/waits/call.sm_121a.sass", []cudasass.Wait{
+			// One call passes the counter n, the other the flag;
+			// the exit after the first depends on n alone.
+			{
+				Function: "spin_call_twice", Address: 0xa0, Class: cudasass.WaitCounted,
+				Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
+				Loads:  []uint64{0xb0},
+			},
+			unbounded("spin_div", 0x30, 0x40),
+			unbounded("spin_call_branch", 0x20, 0x30),
+			unbounded("spin_call", 0x20, 0x30),
 		}},
 	}
 	for _, tt := range tests {

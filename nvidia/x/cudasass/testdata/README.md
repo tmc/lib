@@ -185,13 +185,21 @@ which marks each register an instruction reads (v), writes (^) or both
 (x). TestDefsUsesAgreesWithWideLifeRanges holds DefsUses to those marks
 instruction by instruction. The kernels exercise the opcodes the wait
 classifier most often met outside the covered subset: LEA, ULEA, FSETP,
-FSEL, FMNMX, MUFU, FCHK, HADD2, VIMNMX, IMNMX and USHF. gen.sh records
-them, and liverange/tcgen05.cta1.sm_100a.wide.sass, the same listing of
+FSEL, FMNMX, MUFU, FCHK, HADD2, VIMNMX, IMNMX and USHF. div64_probe's
+64-bit division subroutines add the forms of IADD, IMAD and SEL that write
+a carry-out or name register pairs, USEL, and RET, which reads the pair
+holding its return address. mulhi_probe adds IMAD.HI.U32 without a
+carry-out, whose addend is a pair too: ptxas loads c into its high
+register and zeroes the low one. liverange/defsuses.sm_121a.bbcfg.dot is
+nvdisasm -bbcfg -poff of the same sm_121a build, which draws each
+subroutine as a cluster of its own; TestSubroutineMatchesNvdisasm holds
+the blocks a CALL enters to those clusters. gen.sh records them, and
+liverange/tcgen05.cta1.sm_100a.wide.sass, the same listing of
 ../../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 13.5 for sm_100a, the only witness for R2UR. These were recorded with the
 commands in gen.sh on a linux/arm64 host with CUDA 13.5 (V13.5.37)
-installed, not in the image; rerunning gen.sh in the image reproduces them
-byte for byte.
+installed, not in the image; rerunning those commands there reproduces
+them byte for byte. The image itself has not been run on them.
 
 liverange/batchargmax.sm_121a.wide.sass is BatchArgmax, from
 examples/llama-infer/forward.cu, as NVRTC built it for a Llama-3.2-1B f32
@@ -212,7 +220,11 @@ c8e82bb2bb9e47b90334fb1b0968656af82e1cc2a9cf34d25dd282279377293f), which
 holds CausalFlashAttentionDecode alone. waits/spin.sm_121a.sass is spin.cu
 built for sm_121a and disassembled by nvdisasm 13.5; waits/gen.sh records
 it, and it was recorded as the life-range witnesses were.
-TestWaitsOfRealKernels classifies the loops of both and of BatchArgmax.
+waits/call.sm_121a.sass is call.cu, whose waits call subroutines, recorded
+the same way, and waits/call.sm_121a.bbcfg.dot is nvdisasm -bbcfg -poff of
+the same build. TestWaitsOfRealKernels classifies the loops of all three
+and of BatchArgmax; TestSubroutineMatchesNvdisasm checks the subroutines
+of call.cu against the graph.
 
 # Effect fixtures
 

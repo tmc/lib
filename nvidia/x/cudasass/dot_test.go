@@ -159,6 +159,16 @@ func FuzzDOTGraphs(f *testing.F) {
 		f.Fatalf("read bbcfg fixture: %v", err)
 	}
 	f.Add(string(b), "addk")
+	for _, seed := range []struct{ path, name string }{
+		{"testdata/waits/call.sm_121a.bbcfg.dot", "spin_call"},
+		{"testdata/liverange/defsuses.sm_121a.bbcfg.dot", "div64_probe"},
+	} {
+		b, err := os.ReadFile(filepath.FromSlash(seed.path))
+		if err != nil {
+			f.Fatalf("read bbcfg fixture: %v", err)
+		}
+		f.Add(string(b), seed.name)
+	}
 	f.Add(sampleDOT, "vector_add")
 	f.Add("", "")
 
