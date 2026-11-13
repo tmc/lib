@@ -21,6 +21,8 @@ type Config struct {
 	// the kernel. It appends an identity footer; ordinary attachment is opt-in.
 	ProcessGeneration   bool
 	processLeaderOffset uint32
+	selectedProcesses   bool
+	selectionFD         int
 	// UserStack captures up to eight user instruction addresses in a bounded
 	// 1024-entry stack map. Symbols and Go goroutine identities are not inferred.
 	UserStack bool

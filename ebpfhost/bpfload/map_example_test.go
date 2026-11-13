@@ -19,3 +19,21 @@ func ExampleObject_NextKey() {
 	fmt.Println(object.NextKey(nil, next) != nil)
 	// Output: true
 }
+
+func ExampleCreateTaskStorage() {
+	// Creation requires kernel BPF privileges; entries must be bounded by the
+	// owner. The function returns an owned map descriptor on supported kernels.
+	create := bpfload.CreateTaskStorage
+	fmt.Println(create != nil)
+	// Output: true
+}
+func ExampleObject_InsertTaskStorage() {
+	var object bpfload.Object
+	fmt.Println(object.InsertTaskStorage(-1, 0) != nil)
+	// Output: true
+}
+func ExampleObject_DeleteTaskStorage() {
+	var object bpfload.Object
+	fmt.Println(object.DeleteTaskStorage(-1) != nil)
+	// Output: true
+}

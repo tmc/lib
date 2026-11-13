@@ -9,6 +9,13 @@ import (
 // SystemConfig requests system-wide attachment on explicit CPUs. Hotplug is
 // not followed. MaxAttachments bounds perf descriptors, including additions.
 type SystemConfig struct {
+	// SelectedProcesses restricts capture in BPF to pidfd-authorized TGID
+	// leaders before any argument or user-memory observation. It requires task
+	// storage helpers for KPROBE programs (upstream Linux 5.13 or later).
+	// Kernel refusals remain errors even on newer versions.
+	SelectedProcesses bool
+	// MaxProcesses bounds admitted pidfd handles; selected zero uses 4096.
+	MaxProcesses   int
 	CPUs           []int
 	Capacity       int
 	MaxAttachments int
@@ -27,6 +34,7 @@ type SystemGroup struct {
 	images           map[string][]systemAttachment
 	pairs            map[string][]uint64
 	usedPairs        map[uint64]bool
+	processes        map[int]uint64
 	epoch            uint64
 	count            int
 	disabled, closed bool
@@ -41,6 +49,8 @@ type systemBackend interface {
 	attach(Config, int) (systemAttachment, error)
 	close() error
 	forgetTask(uint64, uint64, uint64) (int, error)
+	allowProcess(int, uint64) error
+	removeProcess(int) error
 }
 
 func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
@@ -64,6 +74,16 @@ func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
 	if c.MaxAttachments < 1 || c.MaxAttachments > 65536 {
 		return c, errors.New("bpf probe: maximum attachments outside 1..65536")
 	}
+	if c.SelectedProcesses {
+		if c.MaxProcesses == 0 {
+			c.MaxProcesses = 4096
+		}
+		if c.MaxProcesses < 1 || c.MaxProcesses > 4096 {
+			return c, errors.New("bpf probe: maximum processes outside 1..4096")
+		}
+	} else if c.MaxProcesses != 0 {
+		return c, errors.New("bpf probe: process limit requires selected mode")
+	}
 	return c, nil
 }
 
@@ -79,7 +99,7 @@ func AttachSystemGroup(config SystemConfig) (*SystemGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SystemGroup{Probe: p, config: c, backend: b, images: make(map[string][]systemAttachment), pairs: make(map[string][]uint64), usedPairs: make(map[uint64]bool)}, nil
+	return &SystemGroup{Probe: p, config: c, backend: b, images: make(map[string][]systemAttachment), pairs: make(map[string][]uint64), usedPairs: make(map[uint64]bool), processes: make(map[int]uint64)}, nil
 }
 
 // Add attaches configs on all owner CPUs under a unique image id. Failure
@@ -280,6 +300,7 @@ func (g *SystemGroup) Close() error {
 		errs = append(errs, g.backend.close())
 	}
 	g.images = nil
+	g.processes = nil
 	g.pairs = nil
 	g.count = 0
 	g.epoch++
@@ -304,4 +325,64 @@ func (g *SystemGroup) ForgetTask(pidtgid, generation, exec uint64) (int, error) 
 		return 0, errors.New("bpf probe: system group inactive")
 	}
 	return g.backend.forgetTask(pidtgid, generation, exec)
+}
+
+// AllowProcess admits the TGID leader referenced by pidfd with a nonzero
+// cookie. Pass a process pidfd, not a thread pidfd. The caller retains its
+// descriptor, which must remain stable during this call. The group owns a
+// duplicate until RemoveProcess or Close, so
+// caller descriptor reuse cannot retarget revocation. No child process is
+// admitted implicitly. An unsupported kernel returns an error, never a
+// numeric-PID fallback. A duplicate task entry is refused.
+func (g *SystemGroup) AllowProcess(pidfd int, cookie uint64) error {
+	if g == nil {
+		return errors.New("bpf probe: nil system group")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.disabled || g.backend == nil || !g.config.SelectedProcesses {
+		return errors.New("bpf probe: selected group required")
+	}
+	if pidfd < 0 || uint64(pidfd) > 1<<31-1 || cookie == 0 {
+		return errors.New("bpf probe: invalid process authorization")
+	}
+	if _, ok := g.processes[pidfd]; ok {
+		return errors.New("bpf probe: pidfd handle already admitted")
+	}
+	if len(g.processes) >= g.config.MaxProcesses {
+		return errors.New("bpf probe: process limit exceeded")
+	}
+	g.epoch++
+	if err := g.backend.allowProcess(pidfd, cookie); err != nil {
+		return err
+	}
+	if g.processes == nil {
+		g.processes = make(map[int]uint64)
+	}
+	g.processes[pidfd] = cookie
+	return nil
+}
+
+// RemoveProcess revokes only the admission owned under the original caller
+// pidfd handle. It uses the group's duplicate, so a reused caller fd number
+// cannot select a different task. Existing queued records remain readable;
+// callers must retain this coverage boundary in their accounting.
+func (g *SystemGroup) RemoveProcess(pidfd int) error {
+	if g == nil {
+		return errors.New("bpf probe: nil system group")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.backend == nil || !g.config.SelectedProcesses {
+		return errors.New("bpf probe: selected group required")
+	}
+	if _, ok := g.processes[pidfd]; !ok {
+		return errors.New("bpf probe: unknown pidfd handle")
+	}
+	g.epoch++
+	if err := g.backend.removeProcess(pidfd); err != nil {
+		return err
+	}
+	delete(g.processes, pidfd)
+	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ func TestNativeSystemGroup(t *testing.T) {
 	if os.Getenv("EBPFHOST_NATIVE_SYSTEM") != "1" {
 		t.Skip("native system-wide CPU uprobe admission is opt-in")
 	}
+	selected := os.Getenv("EBPFHOST_NATIVE_SELECTED") == "1"
 	cpus := nativeAllowedCPUs(t)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "system.c")
@@ -92,11 +94,33 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		}
 	}()
 	start() // Existing process; the worker thread has not been created yet.
-	g, err := AttachSystemGroup(SystemConfig{CPUs: cpus, Capacity: 65536, MaxAttachments: len(cpus) * 3})
+	g, err := AttachSystemGroup(SystemConfig{CPUs: cpus, Capacity: 65536, MaxAttachments: len(cpus) * 3, SelectedProcesses: selected})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	var selectedPIDFD *os.File
+	if selected {
+		fd, _, errno := syscall.Syscall(434, uintptr(cmds[0].Process.Pid), 0, 0) // pidfd_open
+		if errno != 0 {
+			t.Fatal(errno)
+		}
+		selectedPIDFD = os.NewFile(fd, "fixture-pidfd")
+		defer selectedPIDFD.Close()
+		if err := g.AllowProcess(int(fd), 123); err != nil {
+			t.Fatal(err)
+		}
+		second, err := duplicateProcessHandle(int(fd))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer second.Close()
+		if err := g.AllowProcess(int(second.Fd()), 124); err == nil {
+			t.Fatal("duplicate task admitted through second pidfd")
+		}
+
+	}
+
 	c := []Config{
 		{Path: bin, Offset: offsets["inspect"], Tag: 1, MemoryRead: &MemoryRead{Size: 128}},
 		{Path: bin, Offset: offsets["fill"], Tag: 2, CorrelationTag: 99, MemoryRead: &MemoryRead{Argument: 10, Size: 128, AtReturn: true, SuccessOnly: true}},
@@ -125,7 +149,11 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		t.Fatal(err)
 	}
 	submitted, dropped, err := g.Counts()
-	if err != nil || submitted != 6 || dropped != 0 {
+	wantSubmitted := uint64(6)
+	if selected {
+		wantSubmitted = 3
+	}
+	if err != nil || submitted != wantSubmitted || dropped != 0 {
 		t.Fatalf("counts %d/%d %v", submitted, dropped, err)
 	}
 	failures, err := g.OutputFailures()
@@ -169,9 +197,18 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		}
 		seen[e.PIDTGID>>32]++
 	}
-	for _, cmd := range cmds {
-		if seen[uint64(cmd.Process.Pid)] != 3 {
+	for i, cmd := range cmds {
+		want := 3
+		if selected && i == 1 {
+			want = 0
+		}
+		if seen[uint64(cmd.Process.Pid)] != want {
 			t.Fatal("missing process coverage", seen)
+		}
+	}
+	if selected {
+		if err := g.RemoveProcess(int(selectedPIDFD.Fd())); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if err := g.Remove("fixture"); err != nil {

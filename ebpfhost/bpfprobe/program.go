@@ -92,6 +92,21 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	}
 	emit(0xb7, 9, 0, 0, 0) // output acquisition flags survive helper calls
 	emit(0xbf, 6, 1, 0, 0) // preserve pt_regs
+	if c.selectedProcesses {
+		// Preserve the verifier's task_struct pointer type. probe_read_kernel
+		// would turn group_leader into an untyped scalar and cannot be used here.
+		emit(0x85, 0, 0, 0, 158) // bpf_get_current_task_btf
+		emit(0x79, 2, 0, int16(c.processLeaderOffset), 0)
+		jump(0x15, 2, 0, 0, "exit")
+		imm64(1, 1, uint64(c.selectionFD))
+		emit(0xb7, 3, 0, 0, 0)
+		emit(0xb7, 4, 0, 0, 0)
+		emit(0x85, 0, 0, 0, 156) // bpf_task_storage_get, no CREATE
+		jump(0x15, 0, 0, 0, "exit")
+		emit(0x79, 0, 0, 0, 0)
+		jump(0x15, 0, 0, 0, "exit")
+	}
+
 	emit(0x85, 0, 0, 0, 5)
 	emit(0x7b, 10, 0, -168, 0) // ktime
 	emit(0x62, 10, 0, -24, 0)

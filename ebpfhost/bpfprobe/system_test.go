@@ -35,6 +35,8 @@ func (b *fakeSystemBackend) attach(c Config, cpu int) (systemAttachment, error) 
 	return a, nil
 }
 func (b *fakeSystemBackend) close() error                                   { b.closed++; return nil }
+func (b *fakeSystemBackend) allowProcess(int, uint64) error                 { return nil }
+func (b *fakeSystemBackend) removeProcess(int) error                        { return nil }
 func (b *fakeSystemBackend) forgetTask(uint64, uint64, uint64) (int, error) { return 2, nil }
 func fakeSystem(t *testing.T, max int) (*SystemGroup, *fakeSystemBackend, string) {
 	t.Helper()
@@ -185,5 +187,70 @@ func TestForgetExactTask(t *testing.T) {
 	n, err := forgetTaskMap(m, 40, 1, 2, 3)
 	if err != nil || n != 1 || len(m.keys) != 3 {
 		t.Fatal(n, err, len(m.keys))
+	}
+}
+
+func TestSystemProcessAdmission(t *testing.T) {
+	g, _, _ := fakeSystem(t, 4)
+	g.config.SelectedProcesses = true
+	g.config.MaxProcesses = 1
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	if g.Epoch() != 1 || len(g.processes) != 1 {
+		t.Fatal("admission boundary missing")
+	}
+	if err := g.AllowProcess(11, 456); err == nil {
+		t.Fatal("duplicate caller handle accepted")
+	}
+	if err := g.AllowProcess(12, 456); err == nil {
+		t.Fatal("process limit ignored")
+	}
+	if err := g.RemoveProcess(12); err == nil {
+		t.Fatal("foreign admission removed")
+	}
+	if err := g.RemoveProcess(11); err != nil {
+		t.Fatal(err)
+	}
+	if g.Epoch() != 2 || len(g.processes) != 0 {
+		t.Fatal("revocation boundary missing")
+	}
+	if err := g.AllowProcess(12, 0); err == nil {
+		t.Fatal("zero cookie accepted")
+	}
+	if err := g.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.AllowProcess(12, 123); err == nil {
+		t.Fatal("admission after disable")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RemoveProcess(11); err == nil {
+		t.Fatal("revocation on closed owner")
+	}
+	all, _, _ := fakeSystem(t, 4)
+	if err := all.AllowProcess(11, 123); err == nil {
+		t.Fatal("all-node owner admitted process")
+	}
+}
+
+func TestSystemSelectorConfiguration(t *testing.T) {
+	config := SystemConfig{CPUs: []int{0}, MaxAttachments: 4, SelectedProcesses: true}
+	validated, err := validateSystemConfig(config)
+	if err != nil || validated.MaxProcesses != 4096 {
+		t.Fatal(validated, err)
+	}
+	for _, limit := range []int{-1, 4097} {
+		config.MaxProcesses = limit
+		if _, err := validateSystemConfig(config); err == nil {
+			t.Fatal("accepted process bound", limit)
+		}
+	}
+	config.SelectedProcesses = false
+	config.MaxProcesses = 1
+	if _, err := validateSystemConfig(config); err == nil {
+		t.Fatal("accepted process bound without selector")
 	}
 }

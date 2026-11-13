@@ -11,14 +11,18 @@ import (
 // model checked memory and bounded map operations; they do not load kernel BPF.
 // This validates wire layout and ABI selection, not verifier admission.
 type probeVM struct {
-	t             *testing.T
-	mem           map[uint64]byte
-	maps          map[uint64]map[string][]byte
-	next          uint64
-	record        []byte
-	failUpdate    bool
-	maxStackDepth int
-	mapPointers   map[uint64]struct {
+	t                        *testing.T
+	mem                      map[uint64]byte
+	maps                     map[uint64]map[string][]byte
+	next                     uint64
+	record                   []byte
+	failUpdate               bool
+	maxStackDepth            int
+	allowNoRecord            bool
+	userReads, registerReads int
+	selectedCookies          map[uint64]uint64
+	helpers                  []int32
+	mapPointers              map[uint64]struct {
 		fd  uint64
 		key string
 	}
@@ -117,6 +121,9 @@ func (v *probeVM) run(code []byte) Event {
 		case 0x77:
 			r[d] >>= uint32(imm)
 		case 0x79:
+			if r[s] >= 0x2000 && r[s] < 0x2200 {
+				v.registerReads++
+			}
 			if s == 10 {
 				v.checkStack(r[s]+uint64(int64(off)), 8)
 			}
@@ -174,7 +181,19 @@ func (v *probeVM) run(code []byte) Event {
 			}
 		case 0x85:
 			result := uint64(0)
+			v.helpers = append(v.helpers, imm)
 			switch imm {
+			case 158:
+				result = 0x4000
+			case 156:
+				if r[1] != 5 || r[3] != 0 || r[4] != 0 {
+					v.t.Fatal("selector helper arguments", r)
+				}
+				if cookie, ok := v.selectedCookies[r[2]]; ok {
+					v.next += 64
+					v.put64(v.next, cookie)
+					result = v.next
+				}
 			case 5:
 				result = 100
 			case 35:
@@ -182,6 +201,9 @@ func (v *probeVM) run(code []byte) Event {
 			case 14:
 				result = 1<<32 | 2
 			case 112, 113:
+				if imm == 112 {
+					v.userReads++
+				}
 				v.checkStack(r[1], int(r[2]))
 				b, ok := v.read(r[3], int(r[2]))
 				if !ok {
@@ -238,6 +260,9 @@ func (v *probeVM) run(code []byte) Event {
 			}
 			r[0] = result
 		case 0x95:
+			if len(v.record) == 0 && v.allowNoRecord {
+				return Event{}
+			}
 			e, err := DecodeEvent(v.record)
 			if err != nil {
 				v.t.Fatal(err)
@@ -580,6 +605,50 @@ func TestProgramLargeMemory(t *testing.T) {
 					})
 				}
 			}
+		}
+	}
+}
+
+func TestProgramSelectedBeforeObservation(t *testing.T) {
+	for name, abi := range testABIs() {
+		for _, mode := range []string{"allowed", "absent", "zero_cookie", "pid_reused", "child", "task_address_reused", "null_leader"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				v := newProbeVM(t)
+				v.allowNoRecord = true
+				var args [11]uint64
+				args[0] = 0x5000
+				v.registers(abi, args, 0)
+				v.put(0x5000, bytes.Repeat([]byte{9}, 128))
+				v.put64(0x4010, 0x6000)
+				v.put64(0x6000, 900)
+				v.selectedCookies = map[uint64]uint64{0x6000: 123}
+				switch mode {
+				case "absent":
+					v.selectedCookies = nil
+				case "zero_cookie":
+					v.selectedCookies[0x6000] = 0
+				case "pid_reused", "child":
+					v.put64(0x4010, 0x7000)
+					v.put64(0x7000, 901)
+				case "task_address_reused":
+					delete(v.selectedCookies, 0x6000)
+					v.put64(0x6000, 901)
+				case "null_leader":
+					v.put64(0x4010, 0)
+				}
+				c := Config{ProcessGeneration: true, selectedProcesses: true, selectionFD: 5, MemoryRead: &MemoryRead{Size: 128}}
+				e := v.run(testProgram(c, abi))
+				if len(v.helpers) == 0 || v.helpers[0] != 158 {
+					t.Fatal("selector did not run first", v.helpers)
+				}
+				if mode == "allowed" {
+					if !e.MemoryKnown || len(e.Memory) != 128 || v.userReads == 0 || v.registerReads == 0 {
+						t.Fatalf("allowed event %+v", e)
+					}
+				} else if len(v.record) != 0 || v.userReads != 0 || v.registerReads != 0 {
+					t.Fatalf("unselected task was observed: record%d user%d regs%d", len(v.record), v.userReads, v.registerReads)
+				}
+			})
 		}
 	}
 }

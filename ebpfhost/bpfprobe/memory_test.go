@@ -187,3 +187,14 @@ func TestDecodeWireLayouts(t *testing.T) {
 		}
 	}
 }
+
+func ExampleSystemGroup_AllowProcess() {
+	var group SystemGroup
+	fmt.Println(group.AllowProcess(-1, 0) != nil)
+	// Output: true
+}
+func ExampleSystemGroup_RemoveProcess() {
+	var group SystemGroup
+	fmt.Println(group.RemoveProcess(-1) != nil)
+	// Output: true
+}

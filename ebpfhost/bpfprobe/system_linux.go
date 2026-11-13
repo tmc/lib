@@ -4,13 +4,19 @@ package bpfprobe
 
 import (
 	"errors"
-	"github.com/tmc/lib/ebpfhost/bpfload"
+	"fmt"
 	"os"
+	"syscall"
+
+	"github.com/tmc/lib/ebpfhost/bpfload"
 )
 
 type linuxSystemBackend struct {
 	probe                         *Probe
 	events, counts, output, depth *os.File
+	selection                     *bpfload.Object
+	selectionFile                 *os.File
+	selector                      *processSelector
 }
 
 func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
@@ -50,6 +56,22 @@ func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
 		return nil, nil, err
 	}
 	b.output, b.depth = files[0], files[1]
+	if c.SelectedProcesses {
+		if layout.leader > 32767 {
+			return nil, nil, errors.New("bpf probe: task leader offset exceeds typed-load bound")
+		}
+		b.selection, err = bpfload.CreateTaskStorage()
+		if err != nil {
+			return nil, nil, err
+		}
+		p.extras = append(p.extras, b.selection)
+		b.selectionFile, err = b.selection.File()
+		if err != nil {
+			return nil, nil, err
+		}
+		b.selector = &processSelector{storage: b.selection, duplicate: duplicateProcessHandle}
+	}
+
 	return p, b, nil
 }
 func (b *linuxSystemBackend) attach(c Config, cpu int) (systemAttachment, error) {
@@ -58,6 +80,11 @@ func (b *linuxSystemBackend) attach(c Config, cpu int) (systemAttachment, error)
 	c.processLeaderOffset = b.probe.TaskGroupLeaderOffset
 	c.execOffset = b.probe.TaskExecOffset
 	c.execSize = b.probe.TaskExecSize
+	if b.selectionFile != nil {
+		c.selectedProcesses = true
+		c.selectionFD = int(b.selectionFile.Fd())
+	}
+
 	p := &Probe{}
 	if err := attachAt(c, p, int(b.events.Fd()), int(b.counts.Fd()), int(b.output.Fd()), int(b.depth.Fd()), -1, -1, cpu); err != nil {
 		return nil, errors.Join(err, p.Close())
@@ -66,11 +93,12 @@ func (b *linuxSystemBackend) attach(c Config, cpu int) (systemAttachment, error)
 }
 func (b *linuxSystemBackend) close() error {
 	var errs []error
-	for _, f := range []*os.File{b.events, b.counts, b.output, b.depth} {
+	for _, f := range []*os.File{b.events, b.counts, b.output, b.depth, b.selectionFile} {
 		if f != nil {
 			errs = append(errs, f.Close())
 		}
 	}
+	errs = append(errs, b.selector.close())
 	errs = append(errs, b.probe.Close())
 	return errors.Join(errs...)
 }
@@ -85,4 +113,24 @@ func (b *linuxSystemBackend) forgetTask(pidtgid, generation, exec uint64) (int, 
 		}
 	}
 	return count, nil
+}
+
+func duplicateProcessHandle(pidfd int) (processHandle, error) {
+	duplicate, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(pidfd), syscall.F_DUPFD_CLOEXEC, 0)
+	if errno != 0 {
+		return nil, fmt.Errorf("bpf probe: duplicate pidfd: %w", errno)
+	}
+	return os.NewFile(duplicate, "bpf-process-pidfd"), nil
+}
+func (b *linuxSystemBackend) allowProcess(pidfd int, cookie uint64) error {
+	if b.selector == nil {
+		return errors.New("bpf probe: task selector unavailable")
+	}
+	return b.selector.allow(pidfd, cookie)
+}
+func (b *linuxSystemBackend) removeProcess(pidfd int) error {
+	if b.selector == nil {
+		return errors.New("bpf probe: task selector unavailable")
+	}
+	return b.selector.remove(pidfd)
 }
