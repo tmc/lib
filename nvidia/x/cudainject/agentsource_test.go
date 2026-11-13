@@ -243,4 +243,5 @@ func ExampleWriteAgentSource() {
 	// cupti_agent.c
 	// cupti_dependency.h
 	// cupti_memory.h
+	// cupti_metrics.h
 }

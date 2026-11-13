@@ -107,7 +107,7 @@ func TestAgentBuildRunsTheCompiler(t *testing.T) {
 	if line := "built " + filepath.Join(dir, "cupti_agent.so") + " revision " + revision + "\n"; !strings.HasSuffix(out.String(), line) {
 		t.Errorf("output %q does not end with %q", out.String(), line)
 	}
-	for _, name := range []string{"cupti_agent.c", "api_referenced.h", "cupti_memory.h", "cupti_dependency.h", "build.sh", "build.log", "cupti_agent.so"} {
+	for _, name := range []string{"cupti_agent.c", "api_referenced.h", "cupti_memory.h", "cupti_dependency.h", "cupti_metrics.h", "build.sh", "build.log", "cupti_agent.so"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Error(err)
 		}
@@ -142,7 +142,7 @@ func TestAgentWritesSourcesAndCommand(t *testing.T) {
 		t.Fatalf("the compiler ran without -build: %v", err)
 	}
 	revision, _ := cudainject.SourceRevision()
-	want := "wrote " + dir + ": api_referenced.h build.sh cupti_agent.c cupti_dependency.h cupti_memory.h\n" +
+	want := "wrote " + dir + ": api_referenced.h build.sh cupti_agent.c cupti_dependency.h cupti_memory.h cupti_metrics.h\n" +
 		"revision " + revision + "\n" +
 		"to build, where there is a C compiler and the CUDA toolkit (no Go, no git):\n" +
 		"\tCUDA_HOME=" + home + " TARGET=sbsa-linux sh " + dir + "/build.sh\n" +
