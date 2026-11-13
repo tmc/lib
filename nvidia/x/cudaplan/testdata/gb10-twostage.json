@@ -1,0 +1,2356 @@
+{
+	"version": 1,
+	"scope": "one device; synthetic steps; see preregistered",
+	"device": {
+		"name": "NVIDIA GB10",
+		"compute_capability": "12.1",
+		"sms": 48,
+		"l2_bytes": 25165824
+	},
+	"conditions": {
+		"cuda_driver": 13050,
+		"kernel_driver": "580.173.02",
+		"nvrtc": "13.0",
+		"kernels": "PTX sm_121a loaded by the CUDA driver (cudaplan); NVRTC is not used",
+		"platform": "linux/arm64",
+		"processes": 12,
+		"reps": 2,
+		"other_compute_processes": 0
+	},
+	"workload": {
+		"memory_steps": 2,
+		"memory_step_bytes": 268435456,
+		"memory_elements": 2097152,
+		"loads": 8,
+		"slice_elements": 1474560,
+		"compute_steps": 2,
+		"compute_elements": 1474560,
+		"compute_fmas": 12288,
+		"pools": "cudagreen.OpenGroups over the driver's 24 groups (granularity of cudagreen.DeviceSplit); unit u is groups [4u, 4u+4); every pool is whole units; stage_sms in rows lists the SMs each stage's blocks ran on, by %smid"
+	},
+	"preregistered_sha256": "294e61e3e4b0df64303746206ad581f44ce09b14be26b7ed597128cec009dc59",
+	"preregistered_at": "nvidia/x/cudaplan/testdata/twostage-prereg.txt",
+	"characterization": {
+		"memory_ms": [
+			{
+				"sms": 8,
+				"value": {
+					"median": 2.455226,
+					"min": 2.4254,
+					"max": 2.52402
+				}
+			},
+			{
+				"sms": 16,
+				"value": {
+					"median": 2.445508,
+					"min": 2.423572,
+					"max": 2.491956
+				}
+			},
+			{
+				"sms": 24,
+				"value": {
+					"median": 2.456674,
+					"min": 2.435736,
+					"max": 2.504092
+				}
+			},
+			{
+				"sms": 32,
+				"value": {
+					"median": 2.45984,
+					"min": 2.448036,
+					"max": 2.54236
+				}
+			},
+			{
+				"sms": 40,
+				"value": {
+					"median": 2.4633580000000004,
+					"min": 2.4479879999999996,
+					"max": 2.5409680000000003
+				}
+			},
+			{
+				"sms": 48,
+				"value": {
+					"median": 2.4718400000000003,
+					"min": 2.449268,
+					"max": 2.509076
+				}
+			}
+		],
+		"compute_ms": [
+			{
+				"sms": 8,
+				"value": {
+					"median": 14.874922000000002,
+					"min": 14.87204,
+					"max": 14.877896
+				}
+			},
+			{
+				"sms": 16,
+				"value": {
+					"median": 7.445844,
+					"min": 7.442019999999999,
+					"max": 7.471972
+				}
+			},
+			{
+				"sms": 24,
+				"value": {
+					"median": 4.970975999999999,
+					"min": 4.966516,
+					"max": 4.980916
+				}
+			},
+			{
+				"sms": 32,
+				"value": {
+					"median": 3.732526,
+					"min": 3.728516,
+					"max": 3.746388
+				}
+			},
+			{
+				"sms": 40,
+				"value": {
+					"median": 2.988544,
+					"min": 2.984812,
+					"max": 2.993868
+				}
+			},
+			{
+				"sms": 48,
+				"value": {
+					"median": 2.4926440000000003,
+					"min": 2.490864,
+					"max": 2.499548
+				}
+			}
+		],
+		"memory_8_over_48": 0.9932786911774224,
+		"memory_bound": true,
+		"compute_scaling": [
+			{
+				"sms": 8,
+				"value": {
+					"median": 0.9945879422278779,
+					"min": 0.9945879422278779,
+					"max": 0.9945879422278779
+				}
+			},
+			{
+				"sms": 16,
+				"value": {
+					"median": 0.9957089740853486,
+					"min": 0.9957089740853486,
+					"max": 0.9957089740853486
+				}
+			},
+			{
+				"sms": 24,
+				"value": {
+					"median": 0.9971291528192551,
+					"min": 0.9971291528192551,
+					"max": 0.9971291528192551
+				}
+			},
+			{
+				"sms": 32,
+				"value": {
+					"median": 0.998277598673002,
+					"min": 0.998277598673002,
+					"max": 0.998277598673002
+				}
+			},
+			{
+				"sms": 40,
+				"value": {
+					"median": 0.9991211473974355,
+					"min": 0.9991211473974355,
+					"max": 0.9991211473974355
+				}
+			}
+		],
+		"compute_bound": true,
+		"balance": 1.0084164023561395,
+		"balance_in_range": true,
+		"drift_parts": [
+			{
+				"arm": "char/mem/last8",
+				"of": "char/mem/8",
+				"ratio": {
+					"median": 0.9991270047187927,
+					"min": 0.9686658584321836,
+					"max": 1.0244974503356892
+				},
+				"n": 12
+			},
+			{
+				"arm": "char/mem/last24",
+				"of": "char/mem/24",
+				"ratio": {
+					"median": 0.9978384274509977,
+					"min": 0.9821875554093061,
+					"max": 1.0048163058656365
+				},
+				"n": 12
+			},
+			{
+				"arm": "char/comp/last8",
+				"of": "char/comp/8",
+				"ratio": {
+					"median": 1.0006177452600822,
+					"min": 1.0001847271765136,
+					"max": 1.0017247323881235
+				},
+				"n": 12
+			},
+			{
+				"arm": "char/comp/last24",
+				"of": "char/comp/24",
+				"ratio": {
+					"median": 1.0004559789098684,
+					"min": 0.9970559632003431,
+					"max": 1.001257992151223
+				},
+				"n": 12
+			}
+		],
+		"drift": 0.0021615725490022886
+	},
+	"aa": [
+		{
+			"arm": "aa/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 0.9984939804381661,
+				"min": 0.994207662352849,
+				"max": 1.003174628844972
+			},
+			"predicted_balanced": 1,
+			"predicted_facts": 1,
+			"predicted_char": 1,
+			"verdict": "control"
+		},
+		{
+			"arm": "aa/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 0.9984753704828806,
+				"min": 0.9956992243072285,
+				"max": 1.0085289386165148
+			},
+			"predicted_balanced": 1,
+			"predicted_facts": 1,
+			"predicted_char": 1,
+			"verdict": "control"
+		}
+	],
+	"ratios": [
+		{
+			"arm": "spatial/m8+c40/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 0.8543956111412782,
+				"min": 0.8500242293692153,
+				"max": 0.8676200876532197
+			},
+			"predicted_balanced": 0.8500000000000001,
+			"predicted_facts": 0.8514666982510167,
+			"predicted_char": 0.8492638912724868,
+			"verdict": "faster"
+		},
+		{
+			"arm": "spatial/m16+c32/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 1.0038541571764736,
+				"min": 0.9960177678675836,
+				"max": 1.010318089941559
+			},
+			"predicted_balanced": 1,
+			"predicted_facts": 1.002095283215738,
+			"predicted_char": 0.9981460308865936,
+			"verdict": "unresolved"
+		},
+		{
+			"arm": "spatial/m24+c24/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 1.2526359368808238,
+				"min": 1.2474439433093112,
+				"max": 1.2602112106608014
+			},
+			"predicted_balanced": 1.25,
+			"predicted_facts": 1.253142924823607,
+			"predicted_char": 1.2487325973857504,
+			"verdict": "slower"
+		},
+		{
+			"arm": "swapped/c8+m40/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 3.250191273468375,
+				"min": 3.2269471849655527,
+				"max": 3.256680790503606
+			},
+			"predicted_balanced": 3.25,
+			"predicted_facts": 3.261524057686559,
+			"predicted_char": 3.2443655775705995,
+			"verdict": "slower"
+		},
+		{
+			"arm": "swapped/c16+m32/2",
+			"of": "temporal/2",
+			"microbatches": 2,
+			"n": 12,
+			"ratio": {
+				"median": 1.7512503216043358,
+				"min": 1.7377974059425925,
+				"max": 1.7608844684108054
+			},
+			"predicted_balanced": 1.75,
+			"predicted_facts": 1.7552382080393447,
+			"predicted_char": 1.7475661116039451,
+			"verdict": "slower"
+		},
+		{
+			"arm": "spatial/m8+c40/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 0.7263719949059539,
+				"min": 0.7239425591857028,
+				"max": 0.7315959866650086
+			},
+			"predicted_balanced": 0.725,
+			"predicted_facts": 0.726990519054951,
+			"predicted_char": 0.7256243549178524,
+			"verdict": "faster"
+		},
+		{
+			"arm": "spatial/m16+c32/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 0.8778542546016826,
+				"min": 0.8745023025377074,
+				"max": 0.8837252277369001
+			},
+			"predicted_balanced": 0.875,
+			"predicted_facts": 0.8776191040196725,
+			"predicted_char": 0.8749958706685327,
+			"verdict": "faster"
+		},
+		{
+			"arm": "spatial/m24+c24/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 1.1277754767998354,
+				"min": 1.1235816471637738,
+				"max": 1.1351872876290274
+			},
+			"predicted_balanced": 1.125,
+			"predicted_facts": 1.1286667456275414,
+			"predicted_char": 1.125020143080328,
+			"verdict": "slower"
+		},
+		{
+			"arm": "swapped/c8+m40/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 3.1069415122299695,
+				"min": 3.1031698899670572,
+				"max": 3.115599073786916
+			},
+			"predicted_balanced": 3.125,
+			"predicted_facts": 3.1370478784904936,
+			"predicted_char": 3.120316532392893,
+			"verdict": "slower"
+		},
+		{
+			"arm": "swapped/c16+m32/4",
+			"of": "temporal/4",
+			"microbatches": 4,
+			"n": 12,
+			"ratio": {
+				"median": 1.620427929119221,
+				"min": 1.6150153755642433,
+				"max": 1.6256638476408398
+			},
+			"predicted_balanced": 1.625,
+			"predicted_facts": 1.6307620288432796,
+			"predicted_char": 1.6236942248177253,
+			"verdict": "slower"
+		}
+	],
+	"valid": true,
+	"conclusion": "faster than temporal by the preregistered rule (median ratio): spatial/m8+c40/2 (0.854), spatial/m8+c40/4 (0.726), spatial/m16+c32/4 (0.878)",
+	"calibration": "run 1 (char arms, 4 processes, FMAS 8192, LOADS 8) at 716d01ea6: record sha256 da3810780eb0d970ffe7f71008f058dfc511e667f2d407a0323158a95d4882a2, raw sha256 ea0c0e995fe1506de2a52c8c79ddd20f88256dff2ce792c6aef84acade2e5e32; C1 0.992, C2 [0.994, 0.998]; Tm48 2.4826 ms, Tc48 1.6663 ms per microbatch; FMAS = 256*round(8192*Tm48/Tc48/256) = 256*round(47.677) = 12288; LOADS stays 8. An earlier attempt at run 1 failed at transport before any sample.",
+	"rows": [
+		{
+			"arm": "char/mem/8",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.820904,
+				"min": 9.7016,
+				"max": 10.09608
+			},
+			"host_ms": {
+				"median": 10.0418845,
+				"min": 9.955169,
+				"max": 10.392304
+			},
+			"host_over_device": {
+				"median": 1.027040446723766,
+				"min": 1.0157211211575878,
+				"max": 1.0293404965095363
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				]
+			]
+		},
+		{
+			"arm": "char/mem/16",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.782032,
+				"min": 9.694288,
+				"max": 9.967824
+			},
+			"host_ms": {
+				"median": 9.994145249999999,
+				"min": 9.874759999999998,
+				"max": 10.2076485
+			},
+			"host_over_device": {
+				"median": 1.0226834638270184,
+				"min": 1.0167163092970122,
+				"max": 1.0240598650216937
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				]
+			]
+		},
+		{
+			"arm": "char/mem/24",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.826696,
+				"min": 9.742944,
+				"max": 10.016368
+			},
+			"host_ms": {
+				"median": 10.03846025,
+				"min": 9.959833,
+				"max": 10.190072
+			},
+			"host_over_device": {
+				"median": 1.0221940126326543,
+				"min": 1.0173420145905183,
+				"max": 1.0244030083055444
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23
+				]
+			]
+		},
+		{
+			"arm": "char/mem/32",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.83936,
+				"min": 9.792144,
+				"max": 10.16944
+			},
+			"host_ms": {
+				"median": 10.03833725,
+				"min": 9.972161,
+				"max": 10.401425
+			},
+			"host_over_device": {
+				"median": 1.019616525863595,
+				"min": 1.0123842605629836,
+				"max": 1.0266028405765144
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31
+				]
+			]
+		},
+		{
+			"arm": "char/mem/40",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.853432000000002,
+				"min": 9.791951999999998,
+				"max": 10.163872000000001
+			},
+			"host_ms": {
+				"median": 10.0371165,
+				"min": 9.985785,
+				"max": 10.538432499999999
+			},
+			"host_over_device": {
+				"median": 1.0209659408587393,
+				"min": 1.0148750694070123,
+				"max": 1.0368521465047964
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39
+				]
+			]
+		},
+		{
+			"arm": "char/mem/48",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.887360000000001,
+				"min": 9.797072,
+				"max": 10.036304
+			},
+			"host_ms": {
+				"median": 10.10218875,
+				"min": 9.991064999999999,
+				"max": 10.242080999999999
+			},
+			"host_over_device": {
+				"median": 1.021405428460663,
+				"min": 1.0197544888910661,
+				"max": 1.0236548275566593
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "char/mem/last8",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.788584,
+				"min": 9.700384,
+				"max": 9.990768
+			},
+			"host_ms": {
+				"median": 10.118613,
+				"min": 9.96188,
+				"max": 10.258809
+			},
+			"host_over_device": {
+				"median": 1.0280885916795113,
+				"min": 1.0264331294705553,
+				"max": 1.0408845726588714
+			},
+			"stage_sms": [
+				[
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "char/mem/last24",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.805743999999999,
+				"min": 9.782656,
+				"max": 9.913744000000001
+			},
+			"host_ms": {
+				"median": 10.03757675,
+				"min": 9.903272,
+				"max": 10.107152
+			},
+			"host_over_device": {
+				"median": 1.0223902059077314,
+				"min": 1.0115354570057655,
+				"max": 1.028418812811258
+			},
+			"stage_sms": [
+				[
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "char/comp/8",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 59.499688000000006,
+				"min": 59.48816,
+				"max": 59.511584
+			},
+			"host_ms": {
+				"median": 59.693678,
+				"min": 59.625288,
+				"max": 59.910765999999995
+			},
+			"host_over_device": {
+				"median": 1.0032262087219708,
+				"min": 1.0022263137140703,
+				"max": 1.006850834040299
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				]
+			]
+		},
+		{
+			"arm": "char/comp/16",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 29.783376,
+				"min": 29.768079999999998,
+				"max": 29.887888
+			},
+			"host_ms": {
+				"median": 29.97760325,
+				"min": 29.9586985,
+				"max": 30.2239935
+			},
+			"host_over_device": {
+				"median": 1.0066391196499547,
+				"min": 1.0048296471432352,
+				"max": 1.011245542006849
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				]
+			]
+		},
+		{
+			"arm": "char/comp/24",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 19.883903999999998,
+				"min": 19.866064,
+				"max": 19.923664
+			},
+			"host_ms": {
+				"median": 20.081638,
+				"min": 20.03629,
+				"max": 20.1616005
+			},
+			"host_over_device": {
+				"median": 1.0098299720398893,
+				"min": 1.0074197836763754,
+				"max": 1.0145830968173604
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23
+				]
+			]
+		},
+		{
+			"arm": "char/comp/32",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 14.930104,
+				"min": 14.914064,
+				"max": 14.985552
+			},
+			"host_ms": {
+				"median": 15.09548075,
+				"min": 15.06267,
+				"max": 15.188748
+			},
+			"host_over_device": {
+				"median": 1.0114322815983943,
+				"min": 1.0084449947973984,
+				"max": 1.013559460472327
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31
+				]
+			]
+		},
+		{
+			"arm": "char/comp/40",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 11.954176,
+				"min": 11.939248,
+				"max": 11.975472
+			},
+			"host_ms": {
+				"median": 12.13037525,
+				"min": 12.0771105,
+				"max": 12.2093025
+			},
+			"host_over_device": {
+				"median": 1.0147602956466737,
+				"min": 1.011208713149826,
+				"max": 1.0207586601396805
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39
+				]
+			]
+		},
+		{
+			"arm": "char/comp/48",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.970576000000001,
+				"min": 9.963456,
+				"max": 9.998192
+			},
+			"host_ms": {
+				"median": 10.15141675,
+				"min": 10.094913,
+				"max": 10.165329
+			},
+			"host_over_device": {
+				"median": 1.0179954008238874,
+				"min": 1.0124543517467959,
+				"max": 1.0195044879500186
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "char/comp/last8",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 59.54272,
+				"min": 59.51496,
+				"max": 59.594736
+			},
+			"host_ms": {
+				"median": 59.750638,
+				"min": 59.67348,
+				"max": 59.852309500000004
+			},
+			"host_over_device": {
+				"median": 1.0032005003895499,
+				"min": 1.0014503821098326,
+				"max": 1.0053942401011209
+			},
+			"stage_sms": [
+				[
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "char/comp/last24",
+			"kind": "char",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 19.887176,
+				"min": 19.865008,
+				"max": 19.91704
+			},
+			"host_ms": {
+				"median": 20.06146475,
+				"min": 19.969971,
+				"max": 20.187729
+			},
+			"host_over_device": {
+				"median": 1.0091319859279877,
+				"min": 1.0039455570141358,
+				"max": 1.0153297844261169
+			},
+			"stage_sms": [
+				[
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "temporal/2",
+			"kind": "temporal",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.93336,
+				"min": 9.89344,
+				"max": 9.988368
+			},
+			"host_ms": {
+				"median": 10.095852749999999,
+				"min": 9.984721,
+				"max": 10.170936000000001
+			},
+			"host_over_device": {
+				"median": 1.0171803855058936,
+				"min": 1.0070456841364641,
+				"max": 1.0205544685122008
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "temporal/4",
+			"kind": "temporal",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 19.968568,
+				"min": 19.901615999999997,
+				"max": 20.016176
+			},
+			"host_ms": {
+				"median": 20.16445775,
+				"min": 20.105235,
+				"max": 20.386138000000003
+			},
+			"host_over_device": {
+				"median": 1.010136479287648,
+				"min": 1.0068259385665528,
+				"max": 1.0236981556082974
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "aa/2",
+			"kind": "aa",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.917288000000001,
+				"min": 9.90112,
+				"max": 9.955024
+			},
+			"host_ms": {
+				"median": 10.104744,
+				"min": 10.038473,
+				"max": 10.177529
+			},
+			"host_over_device": {
+				"median": 1.0178611716151962,
+				"min": 1.0115985729050276,
+				"max": 1.0276384264038945
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m8+c40/2",
+			"kind": "spatial",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 8.479072,
+				"min": 8.446912,
+				"max": 8.606
+			},
+			"host_ms": {
+				"median": 8.66357325,
+				"min": 8.606801,
+				"max": 8.78125
+			},
+			"host_over_device": {
+				"median": 1.0204322198817546,
+				"min": 1.0153092641946042,
+				"max": 1.0383986912630923
+			},
+			"overlap_ms": {
+				"median": 2.458,
+				"min": 2.428448,
+				"max": 2.5711199999999996
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				],
+				[
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m16+c32/2",
+			"kind": "spatial",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 9.964168,
+				"min": 9.947696,
+				"max": 10.004784
+			},
+			"host_ms": {
+				"median": 10.136977,
+				"min": 10.076128,
+				"max": 10.181329
+			},
+			"host_over_device": {
+				"median": 1.0175260109224773,
+				"min": 1.0071309885350848,
+				"max": 1.0200647488609444
+			},
+			"overlap_ms": {
+				"median": 2.446816,
+				"min": 2.4272799999999997,
+				"max": 2.495904
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				[
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m24+c24/2",
+			"kind": "spatial",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 12.456936,
+				"min": 12.4144,
+				"max": 12.492832
+			},
+			"host_ms": {
+				"median": 12.6442745,
+				"min": 12.573815499999998,
+				"max": 12.669135
+			},
+			"host_over_device": {
+				"median": 1.013915440009613,
+				"min": 1.0102335206283457,
+				"max": 1.0188188775017852
+			},
+			"overlap_ms": {
+				"median": 2.449712,
+				"min": 2.428576,
+				"max": 2.498608
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23
+				],
+				[
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "swapped/c8+m40/2",
+			"kind": "swapped",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 32.270064,
+				"min": 32.219775999999996,
+				"max": 32.399824
+			},
+			"host_ms": {
+				"median": 32.432266999999996,
+				"min": 32.324752000000004,
+				"max": 32.530673500000006
+			},
+			"host_over_device": {
+				"median": 1.0057249291425276,
+				"min": 1.00224976956605,
+				"max": 1.006946359240273
+			},
+			"overlap_ms": {
+				"median": 2.419048,
+				"min": 2.399744,
+				"max": 2.4694719999999997
+			},
+			"stage_sms": [
+				[
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				],
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				]
+			]
+		},
+		{
+			"arm": "swapped/c16+m32/2",
+			"kind": "swapped",
+			"microbatches": 2,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 17.399728,
+				"min": 17.35776,
+				"max": 17.466368
+			},
+			"host_ms": {
+				"median": 17.5534435,
+				"min": 17.513164500000002,
+				"max": 17.6756035
+			},
+			"host_over_device": {
+				"median": 1.0095125666172766,
+				"min": 1.00652221764998,
+				"max": 1.01355400857102
+			},
+			"overlap_ms": {
+				"median": 2.4467280000000002,
+				"min": 2.416816,
+				"max": 2.54296
+			},
+			"stage_sms": [
+				[
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				],
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				]
+			]
+		},
+		{
+			"arm": "aa/4",
+			"kind": "aa",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 19.926392,
+				"min": 19.870672,
+				"max": 20.1116
+			},
+			"host_ms": {
+				"median": 20.12343,
+				"min": 20.0416485,
+				"max": 20.2800325
+			},
+			"host_over_device": {
+				"median": 1.0098725837831237,
+				"min": 1.0039686941606605,
+				"max": 1.0198769320300387
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m8+c40/4",
+			"kind": "spatial",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 14.498608,
+				"min": 14.468160000000001,
+				"max": 14.589136
+			},
+			"host_ms": {
+				"median": 14.6809655,
+				"min": 14.635126,
+				"max": 14.822948
+			},
+			"host_over_device": {
+				"median": 1.0128225063836127,
+				"min": 1.0066584820375928,
+				"max": 1.0222000873869321
+			},
+			"overlap_ms": {
+				"median": 7.626008000000001,
+				"min": 7.589376,
+				"max": 7.991104
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				],
+				[
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m16+c32/4",
+			"kind": "spatial",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 17.533336,
+				"min": 17.476495999999997,
+				"max": 17.642736
+			},
+			"host_ms": {
+				"median": 17.738652000000002,
+				"min": 17.650458999999998,
+				"max": 17.91129
+			},
+			"host_over_device": {
+				"median": 1.0109864444878234,
+				"min": 1.0068890527251584,
+				"max": 1.0248787857703285
+			},
+			"overlap_ms": {
+				"median": 7.606192,
+				"min": 7.489216,
+				"max": 7.726255999999999
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				],
+				[
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "spatial/m24+c24/4",
+			"kind": "spatial",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 22.513616,
+				"min": 22.477712,
+				"max": 22.63736
+			},
+			"host_ms": {
+				"median": 22.70884825,
+				"min": 22.581527,
+				"max": 22.852807
+			},
+			"host_over_device": {
+				"median": 1.0084681318453212,
+				"min": 1.0039382572596989,
+				"max": 1.0148922134776053
+			},
+			"overlap_ms": {
+				"median": 7.54948,
+				"min": 7.484608,
+				"max": 7.721952
+			},
+			"stage_sms": [
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23
+				],
+				[
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				]
+			]
+		},
+		{
+			"arm": "swapped/c8+m40/4",
+			"kind": "swapped",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 62.045896,
+				"min": 61.98792,
+				"max": 62.12544
+			},
+			"host_ms": {
+				"median": 62.24597824999999,
+				"min": 62.160293,
+				"max": 62.336006
+			},
+			"host_over_device": {
+				"median": 1.0031895641418587,
+				"min": 1.0022126771695998,
+				"max": 1.0035139749809316
+			},
+			"overlap_ms": {
+				"median": 7.490304,
+				"min": 7.417728,
+				"max": 7.678240000000001
+			},
+			"stage_sms": [
+				[
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15,
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				],
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7
+				]
+			]
+		},
+		{
+			"arm": "swapped/c16+m32/4",
+			"kind": "swapped",
+			"microbatches": 4,
+			"n": 12,
+			"discards": 0,
+			"device_ms": {
+				"median": 32.338672,
+				"min": 32.310032,
+				"max": 32.423088
+			},
+			"host_ms": {
+				"median": 32.54353075,
+				"min": 32.462474,
+				"max": 32.641152000000005
+			},
+			"host_over_device": {
+				"median": 1.006235142612336,
+				"min": 1.004208382787188,
+				"max": 1.0078907668356738
+			},
+			"overlap_ms": {
+				"median": 7.499824,
+				"min": 7.442,
+				"max": 7.678304
+			},
+			"stage_sms": [
+				[
+					16,
+					17,
+					18,
+					19,
+					20,
+					21,
+					22,
+					23,
+					24,
+					25,
+					26,
+					27,
+					28,
+					29,
+					30,
+					31,
+					32,
+					33,
+					34,
+					35,
+					36,
+					37,
+					38,
+					39,
+					40,
+					41,
+					42,
+					43,
+					44,
+					45,
+					46,
+					47
+				],
+				[
+					0,
+					1,
+					2,
+					3,
+					4,
+					5,
+					6,
+					7,
+					8,
+					9,
+					10,
+					11,
+					12,
+					13,
+					14,
+					15
+				]
+			]
+		}
+	],
+	"not_measured": [
+		"graph replay of the stages (stream launches only)",
+		"splits other than whole 8-SM units, and microbatch counts other than 2 and 4",
+		"memory steps that write as much as they read (the memory steps read their side input and write 8 MiB)",
+		"L2-resident traffic beside the memory stage, and memory traffic in the compute stage",
+		"any other device, driver, or workload; model steps of any kind",
+		"DRAM bytes by a device counter: this device exposes none"
+	],
+	"provenance": {
+		"commit": "716d01ea6",
+		"date": "2026-11-13T23:44:18Z",
+		"raw": "samples.jsonl",
+		"raw_sha256": "397720407ceb753b7ec8c2d388142ecc7758e3ed0ab4d4d16cb81bd4a4f9dd2f"
+	},
+	"deviations": [
+		"None from the preregistered design, arms, procedure or verdict rule. Run 1 used LOADS 8 and FMAS 8192 with 4 processes; it met C1 (0.992) and C2 ([0.994, 0.998]), so LOADS stayed 8, and its balance 0.671 set FMAS for run 2 to 12288 by the preregistered formula, as the calibration field records.",
+		"The first attempt at run 1 failed in transport before the test started on the device (the remote connection closed; no samples, no output). Run 1 was repeated once with the same settings; that repeat is the run 1 named in the calibration field.",
+		"This deviations list was added by hand after the run. Every other field is as the run at 716d01ea6 wrote it.",
+		"Not a deviation, stated for readers: compute_scaling holds the ratio of medians, so its min and max equal its median."
+	]
+}
