@@ -29,6 +29,10 @@
 // The legacy scalar window APIs return scalar summaries only; mixed histogram
 // boundaries reduce scalar coverage and carry a reason. Replay is unchanged.
 //
+// CheckFitness judges from health snapshots, and optionally process facts and
+// memory use, whether each GPU is fit to run work. It returns why a GPU is
+// unfit and, separately, which readings could not be judged.
+//
 // A Monitor samples one GPU's clocks, temperature, power, utilization, memory
 // and clocks event reasons on its own goroutine into a bounded ring. Its
 // Window summarizes the samples within a trace span, Attrs turns the summary
