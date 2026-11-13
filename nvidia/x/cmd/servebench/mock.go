@@ -206,7 +206,13 @@ func (s *mockServer) generate(w http.ResponseWriter, r *http.Request) {
 		if end == q.MaxTokens {
 			finish = "length"
 		}
-		send(map[string]any{"id": idStr, "choices": []any{choice(b.String(), finish)}})
+		// A running usage count on each chunk, as vLLM sends with
+		// continuous_usage_stats, says how many tokens the chunk holds.
+		send(map[string]any{"id": idStr, "choices": []any{choice(b.String(), finish)}, "usage": map[string]int{
+			"prompt_tokens":     promptTokens,
+			"completion_tokens": end,
+			"total_tokens":      promptTokens + end,
+		}})
 		s.mu.Lock()
 		s.output += end - i
 		s.mu.Unlock()

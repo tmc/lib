@@ -110,7 +110,7 @@ func compareCmd(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintf(stdout, "note: prefix cache hit rate above %g%%:%s\n", maxPrefixHitRate*100, hits)
 		}
 		if sa.UsageMismatch+sb.UsageMismatch > 0 {
-			fmt.Fprintf(stdout, "note: %d/%d requests report usage != stream chunks\n", sa.UsageMismatch, sb.UsageMismatch)
+			fmt.Fprintf(stdout, "note: %d/%d requests report usage != stream tokens\n", sa.UsageMismatch, sb.UsageMismatch)
 		}
 	}
 	return nil

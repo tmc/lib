@@ -8,9 +8,11 @@ within r.json points.0.summary.itl.p50 0.018 0.06
 within r.json points.0.summary.output_tokens 28 28
 within r.json points.0.requests.0.chunks 4 4
 within r.json points.0.requests.0.usage_completion_tokens 7 7
+within r.json points.0.requests.0.stream_tokens 7 7
 
-# Two tokens per chunk: usage, not the chunk count, gives the tokens.
-within r.json points.0.summary.usage_mismatch 4 4
+# Two tokens per chunk: the running usage count on each chunk gives the
+# tokens, so the stream and the final usage agree.
+within r.json points.0.summary.usage_mismatch 0 0
 within r.json points.0.prefix_cache.queries 40 40
 grep '"required_by": "metric family sglang:"' r.json
 
@@ -23,6 +25,14 @@ stdout '^c=2 INVALID: prefix cache hit rate 100.0% above 1% \(sglang:cached_toke
 # With -cache=false it caches nothing.
 exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -dataset prompts.jsonl -engine mock -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 0 -concurrency 1,2 -o n.json
 stdout '^c=2 ok=2/2 .* prefix_hit=0.0%$'
+
+# A record from before stream_tokens counted one token per chunk.
+exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -engine a -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 4 -o a.json
+exec sed 's/"stream_tokens": [0-9]*,//' a.json
+cp stdout old2.json
+! grep stream_tokens old2.json
+exec servebench compare old2.json a.json
+! stdout 'usage != stream tokens'
 
 ! exec servebench mock -chunk 0
 stderr '-chunk must be at least 1'

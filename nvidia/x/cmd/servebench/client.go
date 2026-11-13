@@ -47,6 +47,10 @@ func (c *chunk) text() string {
 // do sends one streaming request and measures it. Times are measured from
 // just before the request is written. r.Error is set on any failure; the
 // timings of a failed request are not used.
+//
+// A text chunk counts as len(token_step_ids) tokens when it carries them,
+// as the growth of usage.completion_tokens when it carries a running usage
+// count (vLLM's continuous_usage_stats), and as one token otherwise.
 func do(ctx context.Context, client *http.Client, url string, body []byte, r *Request) {
 	r.UsageOutput, r.UsagePrompt = -1, -1
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
@@ -71,9 +75,10 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 	}
 
 	var (
-		ttft   time.Duration
-		last   time.Time
-		doneAt time.Time // zero until [DONE]
+		ttft      time.Duration
+		last      time.Time
+		doneAt    time.Time // zero until [DONE]
+		usageSeen int       // completion_tokens at the last text chunk
 	)
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 16<<20)
@@ -127,6 +132,12 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 			r.ITL = append(r.ITL, now.Sub(last).Seconds())
 		}
 		nTok := 1
+		if c.Usage != nil && len(c.TokenStepIDs) == 0 && c.Usage.CompletionTokens > usageSeen {
+			nTok = c.Usage.CompletionTokens - usageSeen
+		}
+		if c.Usage != nil {
+			usageSeen = c.Usage.CompletionTokens
+		}
 		if len(c.TokenStepIDs) > 0 || c.StepID != 0 {
 			for len(r.TokenStepIDs) < len(r.TokenArrivalUnixNs) {
 				r.TokenStepIDs = append(r.TokenStepIDs, 0)
@@ -146,6 +157,7 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		}
 		last = now
 		r.Chunks++
+		r.StreamTokens += nTok
 	}
 	if err := sc.Err(); err != nil {
 		r.Error = "read stream: " + err.Error()
@@ -161,7 +173,7 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 	}
 	r.TTFT = ttft.Seconds()
 	r.E2E = doneAt.Sub(start).Seconds()
-	r.OutputTokens = r.Chunks
+	r.OutputTokens = r.StreamTokens
 	if r.UsageOutput >= 0 {
 		r.OutputTokens = r.UsageOutput
 	}

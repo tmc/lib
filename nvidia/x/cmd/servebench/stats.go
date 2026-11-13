@@ -17,7 +17,7 @@ type Summary struct {
 
 	OutputTokens     int     `json:"output_tokens"`
 	PromptTokens     int     `json:"prompt_tokens"`  // -1 if the server reported no usage
-	UsageMismatch    int     `json:"usage_mismatch"` // requests whose usage count != stream chunks
+	UsageMismatch    int     `json:"usage_mismatch"` // requests whose usage count != stream tokens
 	RequestRate      float64 `json:"request_throughput"`
 	OutputRate       float64 `json:"output_throughput"`
 	TotalTokenRate   float64 `json:"total_token_throughput,omitempty"`
@@ -88,7 +88,7 @@ func summarize(reqs []Request, duration float64, w *Workload) (*Summary, string)
 		if w.IgnoreEOS && r.OutputTokens < r.MaxTokens {
 			s.Short++
 		}
-		if r.UsageOutput >= 0 && r.UsageOutput != r.Chunks {
+		if r.UsageOutput >= 0 && r.UsageOutput != r.StreamTokens {
 			s.UsageMismatch++
 		}
 		if r.UsagePrompt < 0 || s.PromptTokens < 0 {

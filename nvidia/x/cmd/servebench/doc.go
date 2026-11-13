@@ -51,8 +51,10 @@
 // text-bearing chunks (inter-token latency), the time per output token
 // after the first, the end-to-end latency, and the output token count from
 // the stream, cross-checked against the usage block when the server
-// returns one. Per load point it reports request and token throughput and
-// goodput: requests per second that met the -slo-ttft and -slo-tpot limits.
+// returns one. A chunk holds one token unless it carries token_step_ids
+// or a running usage count that says otherwise. Per load point it reports
+// request and token throughput and goodput: requests per second that met
+// the -slo-ttft and -slo-tpot limits.
 // Percentiles are linearly interpolated (p50, p90, p99).
 //
 // The record stamps the engine (-engine, -engine-version, -engine-commit,

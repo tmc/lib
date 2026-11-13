@@ -222,6 +222,7 @@ type Request struct {
 	E2E                float64   `json:"e2e_s"`
 	ITL                []float64 `json:"itl_s"`                   // gaps between text-bearing chunks
 	Chunks             int       `json:"chunks"`                  // text-bearing chunks
+	StreamTokens       int       `json:"stream_tokens"`           // tokens counted from the stream (see do)
 	UsageOutput        int       `json:"usage_completion_tokens"` // -1 if not reported
 	UsagePrompt        int       `json:"usage_prompt_tokens"`     // -1 if not reported
 	OutputTokens       int       `json:"output_tokens"`
@@ -248,6 +249,14 @@ func readRecord(name string) (*Record, error) {
 	}
 	if r.Schema != schema {
 		return nil, fmt.Errorf("%s: schema %q, want %q", name, r.Schema, schema)
+	}
+	// Records written before stream_tokens counted one token per chunk.
+	for i := range r.Points {
+		for j := range r.Points[i].Requests {
+			if q := &r.Points[i].Requests[j]; q.StreamTokens == 0 {
+				q.StreamTokens = q.Chunks
+			}
+		}
 	}
 	return &r, nil
 }
