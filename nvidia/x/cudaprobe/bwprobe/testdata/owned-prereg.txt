@@ -1,0 +1,47 @@
+Preregistration: DRAM traffic check of the bwprobe GB10 values (gb10.json, gb10-check.json)
+
+Why option (b) and not a device counter. The lead asked first for a per-launch device counter of
+DRAM read and write bytes. Nsight Compute 2026.4's metric database lists no dram__ and no fbpa__
+metric for chip gb20b (the name CUPTI reports for GB10) or gb10b: 0 of 5374 and 0 of 5231 metrics.
+GB10 is unified LPDDR5X with no DRAM counters, so no profiler is attached here, and the profiler's
+cost on the rate is not measured because no profiler runs. The lead's fallback applies: a copy whose
+counted bytes cannot repeat within reach of L2.
+
+The kernel, bw_owned (owned.cu, a source apart from kernel.cu so the first records keep their
+digests). Each block owns a slice of src and of dst that no other block touches; its 32 warps copy
+it round by round behind a barrier, so the block returns to a chunk only after copying its whole
+slice. A slice is 4 L2 sizes (96 MiB) of src and again of dst, so a block's own traffic between
+two visits of a chunk is 8 L2 sizes. Buffers hold pseudo-random words written on the device.
+
+Arms, 12 fresh processes, each twice in mirrored order, after one untimed run of each:
+ alone/20ms and alone/400ms   first 1, 2, 3, 6 units (8, 16, 24, 48 SMs), until the deadline
+ once                         same pools; each block copies its slice once and stops, so every
+                              counted chunk is an address not touched in that launch. Positive
+                              control: counted bytes are DRAM bytes except what L2 held from earlier
+                              runs, at most 24 MiB against 1.5 to 9 GiB counted per launch
+                              (under 2%). It is tail-diluted (blocks finish at different times),
+                              so it is a lower bound on the DRAM rate.
+ cached/20ms                  8 and 16 SMs, slices of 32 chunks (128 KiB): 2 and 4 MiB in all,
+                              far under the 24 MiB L2. Negative control: counted bytes are mostly
+                              L2 hits.
+ pair/20ms                    8+40, 16+32, 24+24 on disjoint units and disjoint slices, one deadline
+ aa/20ms/16                   alone/20ms/16 again under another name
+
+Stop rule, decided first:
+ P0 instrument: the method separates L2-served from DRAM-served bytes only if cached/20ms/8 and
+    cached/20ms/16 each read at least 1.5 times once at the same SMs. If either fails, no value of
+    this run is a fact; the record is still written and says so.
+
+Predictions for the design, at each of 8, 16, 24 and 48 SMs:
+ P1 no reuse: alone/400ms within 5% of alone/20ms (the window effect of bw_copy, 2.3 to 2.9 times,
+    is absent), and alone/20ms at most 1.10 times once. A count that fails P1 yields no fact.
+ P2 the 16-SM peak: if alone/20ms/16 is within 5% of the mean of alone/20ms/8 and /24, the peak in
+    gb10.json was L2 reuse by bw_copy; if it is 10% or more above that mean, the peak is DRAM
+    throughput; between, it is unresolved.
+
+Supersession: where P0 holds and P1 holds at a count, owned alone/20ms/<k> supersedes gb10.json
+alone/green/dram/<k> for k in 8, 16, 24, 48. An owned pair's sum supersedes gb10.json
+pair/dram+dram/<a>+<b> for 8+40, 16+32 and 24+24 if P0 holds and P1 holds at all four counts
+measured alone (32 and 40 SMs are not measured alone). Every other value of gb10.json stays withdrawn, neither superseded nor confirmed: grid arms,
+alone at 32 and 40 SMs, pairs with the L2 copy or FMA, and streams. Facts are written only from
+superseding values.
