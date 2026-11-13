@@ -32,6 +32,17 @@
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 //
+// # Locality domains
+//
+// A GPU with more than one CUDA locality domain, a B200-, GB200- or
+// GB300-class part, places each allocation in one domain's memory.
+// [AllocLocalized] allocates in a chosen domain through cuMemCreate, and
+// [NewLocalizedPool] makes a stream-ordered pool that does, for
+// [AllocFromPool]. [LocalityDomain] and [Slice.LocalityDomain] read the
+// domain back from the driver, and [Pool.LocalityDomain] a pool's. On a
+// device with one domain the driver makes domain 0 ordinary device memory
+// and reports it as [NotLocalized].
+//
 // # Layout-aware copies
 //
 // [PlanCopy] checks layout compatibility, destination aliases and a contiguous

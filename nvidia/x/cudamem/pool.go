@@ -171,6 +171,7 @@ func (a *allocation) freeAsync(run func(func(driver.Stream) error) error, free f
 type Pool struct {
 	raw    driver.MemoryPool
 	device *cuda.Device
+	owned  bool // created by this package, and destroyed by Close
 }
 
 // DefaultPool returns the default memory pool for dev.
