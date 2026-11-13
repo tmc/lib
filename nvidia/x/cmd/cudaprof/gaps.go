@@ -33,6 +33,8 @@ type gapOptions struct {
 	// includeSampled keeps what a capture's hardware counter sampling set
 	// aside; see SetAside.
 	includeSampled bool
+	// partition is the key --by splits each device's activity by, or empty.
+	partition cudaprof.PartitionKey
 }
 
 // runGapsCommand implements "cudaprof gaps".
@@ -120,6 +122,11 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 			i++
 			return args[i], nil
 		}
+		// --by takes its value in the next argument too: "--by partition".
+		if (arg == "--by" || arg == "-by") && i+1 < len(args) {
+			i++
+			arg = "--by=" + args[i]
+		}
 		switch {
 		case arg == "-h" || arg == "-help" || arg == "--help":
 			return gapOptions{}, errGapsHelp
@@ -173,6 +180,15 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 			if opts.diffBase == "" {
 				return gapOptions{}, fmt.Errorf("invalid diff base: %s", arg)
 			}
+		case strings.HasPrefix(arg, "--by=") || strings.HasPrefix(arg, "-by="):
+			switch v := arg[strings.IndexByte(arg, '=')+1:]; v {
+			case "partition", "stream":
+				opts.partition = cudaprof.PartitionStream
+			case "context":
+				opts.partition = cudaprof.PartitionContext
+			default:
+				return gapOptions{}, fmt.Errorf("invalid partition key: %s (want partition, stream or context)", arg)
+			}
 		case strings.HasPrefix(arg, "--api-domain=") || strings.HasPrefix(arg, "-api-domain="):
 			opts.apiDomain = arg[strings.IndexByte(arg, '=')+1:]
 			if opts.apiDomain != "driver" && opts.apiDomain != "runtime" && opts.apiDomain != "auto" {
@@ -202,7 +218,10 @@ func parseGapsArgs(rawArgs []string) (gapOptions, error) {
 		return gapOptions{}, err
 	}
 	if opts.capturePath == "" {
-		return gapOptions{}, errors.New("usage: cudaprof gaps [--process=PID | --rank=NAME [--rank-pattern=RE]] [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--include-sampled] [--json] capture.pprof")
+		return gapOptions{}, errors.New("usage: cudaprof gaps [--process=PID | --rank=NAME [--rank-pattern=RE]] [--warmup-ms=N | --warmup-until=REGEX] [--max-records=N] [--journal-bytes=N] [--diff_base=base.pprof] [--include-sampled] [--by=partition|context] [--json] capture.pprof")
+	}
+	if opts.partition != "" && opts.diffBase != "" {
+		return gapOptions{}, errors.New("--by is not supported with --diff_base")
 	}
 	return opts, nil
 }
@@ -250,6 +269,16 @@ elsewhere on the device. Ranked together by delta all three are
 indistinguishable, and the untouched kernel is the one that sorts first
 whenever the change cost more than it saved.
 
+With --by=partition each device's activity is also split by partition, and
+each partition reports its busy time (the union of its kernel, memcpy and
+memset intervals), its idle time over the device's window, and the part of its
+busy time during which another partition was busy too. The device reports the
+time two or more partitions were busy. The union of partition busy time is the
+device active time. A partition is what the journal records: the CUPTI stream
+within its context and process generation, or with --by=context the context.
+Green-context identity and SM counts are not recorded, so a split run's green
+contexts appear only as the streams or contexts they ran on.
+
 Options:
   --process=PID     select only this process generation from a multi-process capture
   --rank=NAME       select only the process generation matching rank NAME (e.g. TP2, or PID)
@@ -264,6 +293,8 @@ Options:
   --include-sampled count the launches a capture sampled for hardware counters,
                     the profiler's own kernels and the time around them as
                     workload; by default they are set aside
+  --by=KEY          also report busy, idle and overlapped time per partition:
+                    partition or stream (CUPTI stream), or context
   --json            write the report as JSON
 `)
 }
@@ -398,6 +429,7 @@ func (o gapOptions) analysis() cudaprof.GapOptions {
 		WarmupUntil:  o.warmupUntil,
 		MaxRecords:   o.maxRecords,
 		JournalBytes: o.journalBytes,
+		Partition:    o.partition,
 	}
 }
 
@@ -458,6 +490,9 @@ func (r *GapReport) text() string {
 			}
 			b.WriteString("\n")
 			writeGapStats(&b, s)
+			if s.Partitions != nil {
+				writePartitions(&b, s.Partitions)
+			}
 		}
 	}
 	return b.String()
@@ -495,6 +530,21 @@ func writeGapStats(b *strings.Builder, s *cudaprof.GapStats) {
 	fmt.Fprintf(b, "    cupti overhead    %12s  (%.2f%% of idle, %d gap(s))\n", millis(s.Overlay.CuptiOverheadNanos), pct(s.Overlay.CuptiOverheadNanos, s.IdleNanos), s.Overlay.CuptiOverheadGaps)
 	fmt.Fprintf(b, "    synchronization   %12s  (%.2f%% of idle, %d gap(s))\n", millis(s.Overlay.SyncNanos), pct(s.Overlay.SyncNanos, s.IdleNanos), s.Overlay.SyncGaps)
 	fmt.Fprintf(b, "    graph replay      %12s  (%.2f%% of idle, %d gap(s))\n", millis(s.Overlay.GraphReplayNanos), pct(s.Overlay.GraphReplayNanos, s.IdleNanos), s.Overlay.GraphReplayGaps)
+}
+
+func writePartitions(b *strings.Builder, p *cudaprof.Partitioning) {
+	fmt.Fprintf(b, "  partitions by %s: %s\n", p.Key, p.Meaning)
+	fmt.Fprintf(b, "    %-16s %8s %-12s %10s %12s %8s %12s %12s\n", "journal", "context", "streams", "activities", "busy", "of span", "idle", "overlapped")
+	for _, q := range p.Partitions {
+		streams := make([]string, len(q.Streams))
+		for i, s := range q.Streams {
+			streams[i] = strconv.FormatUint(uint64(s), 10)
+		}
+		fmt.Fprintf(b, "    %-16s %8d %-12s %10d %12s %7.2f%% %12s %12s\n",
+			q.Journal, q.Context, strings.Join(streams, ","), q.Activities, millis(q.BusyNanos), pct(q.BusyNanos, p.SpanNanos), millis(q.IdleNanos), millis(q.OverlapNanos))
+	}
+	fmt.Fprintf(b, "    union of partition busy %12s  (the device active time)\n", millis(p.UnionNanos))
+	fmt.Fprintf(b, "    2 or more busy          %12s  (%.2f%% of span, at most %d at once)\n", millis(p.ConcurrentNanos), pct(p.ConcurrentNanos, p.SpanNanos), p.MaxConcurrent)
 }
 
 func millis(ns int64) string { return fmt.Sprintf("%.3f ms", float64(ns)/1e6) }

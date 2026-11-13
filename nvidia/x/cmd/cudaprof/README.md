@@ -546,6 +546,27 @@ is cut at the first kernel matching `--warmup-until`, or after
 followed by a per-kernel census: launch count moved, same count but moved
 in the run, or untouched. Use `--json` for machine output.
 
+```sh
+cudaprof gaps --by partition run.pprof
+```
+
+`--by partition` (or `--by stream`) also splits each device's activity
+by CUPTI stream, and `--by context` by context. Each partition reports
+its busy time (the union of its kernel, memcpy and memset intervals),
+its idle time over the device's window, and the part of its busy time
+another partition was busy too; the device reports the time two or more
+partitions were busy. The union of partition busy time is the device
+active time, and set-aside intervals are left out as for the device.
+A partition is only what the journal records: a stream within its
+context and process generation. Green-context identity and SM counts
+are not recorded, so a green-context split shows as the streams or
+contexts its work ran on. Telling green contexts apart would need the
+agent to record, at cuGreenCtxCreate, cuCtxFromGreenCtx and
+cuGreenCtxStreamCreate, the green context, its SM count
+(cuGreenCtxGetDevResource), and the context and stream ids CUPTI reports
+for it (cuCtxGetId, cuStreamGetId). `--by` is not supported with
+`--diff_base`.
+
 ## Compare
 
 ```sh

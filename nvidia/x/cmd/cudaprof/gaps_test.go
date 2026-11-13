@@ -311,6 +311,12 @@ func TestGapsParseArgs(t *testing.T) {
 		{name: "bad warmup until", args: []string{"--warmup-until=(", "c.pprof"}, wantErr: "invalid warmup kernel pattern"},
 		{name: "two captures", args: []string{"a.pprof", "b.pprof"}, wantErr: "multiple capture files"},
 		{name: "no capture", args: []string{"--json"}, wantErr: "usage: cudaprof gaps"},
+		{name: "by partition", args: []string{"--by=partition", "c.pprof"}, want: gapOptions{capturePath: "c.pprof", warmupMS: 200, partition: cudaprof.PartitionStream}},
+		{name: "by partition, separate value", args: []string{"--by", "partition", "c.pprof"}, want: gapOptions{capturePath: "c.pprof", warmupMS: 200, partition: cudaprof.PartitionStream}},
+		{name: "by stream", args: []string{"--by=stream", "c.pprof"}, want: gapOptions{capturePath: "c.pprof", warmupMS: 200, partition: cudaprof.PartitionStream}},
+		{name: "by context", args: []string{"-by", "context", "c.pprof"}, want: gapOptions{capturePath: "c.pprof", warmupMS: 200, partition: cudaprof.PartitionContext}},
+		{name: "bad partition key", args: []string{"--by=green-context", "c.pprof"}, wantErr: "invalid partition key"},
+		{name: "by with diff", args: []string{"--by=partition", "--diff_base=a.pprof", "c.pprof"}, wantErr: "not supported with --diff_base"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -325,7 +331,7 @@ func TestGapsParseArgs(t *testing.T) {
 				t.Fatal(err)
 			}
 			if got.capturePath != tt.want.capturePath || got.warmupMS != tt.want.warmupMS || got.warmupUntil != tt.want.warmupUntil ||
-				got.maxRecords != tt.want.maxRecords || got.json != tt.want.json ||
+				got.maxRecords != tt.want.maxRecords || got.json != tt.want.json || got.partition != tt.want.partition ||
 				(tt.want.journalBytes != 0 && got.journalBytes != tt.want.journalBytes) {
 				t.Errorf("options = %+v, want %+v", got, tt.want)
 			}
