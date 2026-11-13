@@ -68,9 +68,13 @@ type Conditions struct {
 }
 
 // Green is how the probe split the device's SMs for its green contexts.
+// The driver splits them into Groups groups of Granule SMs; the probe
+// builds every pool from whole units of Unit SMs, each a run of whole
+// groups, so that it has few pool sizes to sweep.
 type Green struct {
-	Granule            int  `json:"granule"` // SMs per group
-	Groups             int  `json:"groups"`  // groups the driver makes
+	Granule            int  `json:"granule"`  // SMs per group the driver makes
+	Groups             int  `json:"groups"`   // groups the driver makes
+	Unit               int  `json:"unit_sms"` // SMs per pool unit: a multiple of Granule
 	IgnoreCoscheduling bool `json:"ignore_coscheduling"`
 
 	// Pools says how the green contexts' SMs were chosen, so that a
@@ -185,9 +189,11 @@ func (r Record) Validate() error {
 		return fail("conditions %+v incomplete", c)
 	}
 	g := r.Green
-	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs || g.Pools == "" {
-		return fail("green split of %d groups of %d on %d SMs", g.Groups, g.Granule, d.SMs)
+	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs || g.Pools == "" ||
+		g.Unit < g.Granule || g.Unit%g.Granule != 0 || g.units() < 2 {
+		return fail("green split of %d groups of %d on %d SMs in units of %d", g.Groups, g.Granule, d.SMs, g.Unit)
 	}
+	pooled := g.Unit * g.units() // SMs the pools can hold
 	if r.Method == "" {
 		return fail("no method")
 	}
@@ -211,8 +217,8 @@ func (r Record) Validate() error {
 		if !works[a.Work] || (a.Restrict != ByGrid && a.Restrict != ByGreen) || a.SMs < 1 || a.SMs > d.SMs || seen[name] {
 			return fail("alone %s: unknown, repeated or off the device", name)
 		}
-		if a.Restrict == ByGreen && a.SMs%g.Granule != 0 {
-			return fail("alone %s: not whole groups of %d", name, g.Granule)
+		if a.Restrict == ByGreen && (a.SMs%g.Unit != 0 || a.SMs > pooled) {
+			return fail("alone %s: not whole units of %d", name, g.Unit)
 		}
 		if a.N <= 0 || a.N > c.Processes || a.Discards < 0 || !a.Rate.valid() {
 			return fail("alone %s: n %d of %d, rate %+v", name, a.N, c.Processes, a.Rate)
@@ -229,7 +235,7 @@ func (r Record) Validate() error {
 		}
 		seen[name] = true
 		for _, s := range []Side{p.A, p.B} {
-			if !works[s.Work] || s.SMs < g.Granule || s.SMs%g.Granule != 0 || !s.Rate.valid() || !s.OfAlone.valid() {
+			if !works[s.Work] || s.SMs < g.Unit || s.SMs%g.Unit != 0 || !s.Rate.valid() || !s.OfAlone.valid() {
 				return fail("%s: side %+v", name, s)
 			}
 			if err := checkSMs(s.SMsSeen, s.SMs, d.SMs); err != nil {
@@ -241,8 +247,8 @@ func (r Record) Validate() error {
 				return fail("%s: SM %d ran blocks of both sides", name, sm)
 			}
 		}
-		if p.B.Work != WorkDRAM || p.A.SMs+p.B.SMs > g.Granule*g.Groups {
-			return fail("%s: the second side must be the DRAM copy and the two must fit %d groups", name, g.Groups)
+		if p.B.Work != WorkDRAM || p.A.SMs+p.B.SMs > pooled {
+			return fail("%s: the second side must be the DRAM copy and the two must fit %d SMs", name, pooled)
 		}
 		if p.N <= 0 || p.N > c.Processes || p.Discards < 0 || !p.Overlap.valid() || p.Overlap.Max > 1 {
 			return fail("%s: n %d, overlap %+v", name, p.N, p.Overlap)
@@ -272,7 +278,7 @@ func (r Record) Validate() error {
 		}
 		total, equal := 0, true
 		for i, sh := range x.Shares {
-			if sh.Work != WorkDRAM || sh.SMs < g.Granule || sh.SMs%g.Granule != 0 || !sh.Rate.valid() || !sh.OfAlone.valid() {
+			if sh.Work != WorkDRAM || sh.SMs < g.Unit || sh.SMs%g.Unit != 0 || !sh.Rate.valid() || !sh.OfAlone.valid() {
 				return fail("%s: share %+v", name, sh)
 			}
 			if err := checkSMs(sh.SMsSeen, sh.SMs, d.SMs); err != nil {
@@ -288,8 +294,8 @@ func (r Record) Validate() error {
 			total += sh.SMs
 			equal = equal && sh.SMs == x.Shares[0].SMs
 		}
-		if total != g.Granule*g.Groups || equal != x.Equal {
-			return fail("%s: shares hold %d SMs of %d in groups, equal %v", name, total, g.Granule*g.Groups, x.Equal)
+		if total != pooled || equal != x.Equal {
+			return fail("%s: shares hold %d SMs of %d in units, equal %v", name, total, pooled, x.Equal)
 		}
 		if x.N <= 0 || x.N > c.Processes || x.Discards < 0 || !x.Total.valid() || !x.Overlap.valid() || x.Overlap.Max > 1 {
 			return fail("%s: n %d, total %+v, overlap %+v", name, x.N, x.Total, x.Overlap)
@@ -315,6 +321,14 @@ func (r Record) Validate() error {
 		}
 	}
 	return nil
+}
+
+// units returns how many pool units the driver's groups make.
+func (g Green) units() int {
+	if g.Unit <= 0 {
+		return 0
+	}
+	return g.Granule * g.Groups / g.Unit
 }
 
 // checkSMs reports whether seen is an ascending list of distinct SMs of

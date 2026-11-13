@@ -7,8 +7,8 @@ import (
 
 func TestGridSMs(t *testing.T) {
 	tests := []struct {
-		sms, granule int
-		want         []int
+		sms, unit int
+		want      []int
 	}{
 		{48, 8, []int{1, 2, 4, 8, 16, 24, 32, 40, 48}},
 		{12, 4, []int{1, 2, 4, 8, 12}},
@@ -16,8 +16,8 @@ func TestGridSMs(t *testing.T) {
 		{2, 2, []int{1, 2}},
 	}
 	for _, tt := range tests {
-		if got := GridSMs(tt.sms, tt.granule); !slices.Equal(got, tt.want) {
-			t.Errorf("GridSMs(%d, %d) = %v, want %v", tt.sms, tt.granule, got, tt.want)
+		if got := GridSMs(tt.sms, tt.unit); !slices.Equal(got, tt.want) {
+			t.Errorf("GridSMs(%d, %d) = %v, want %v", tt.sms, tt.unit, got, tt.want)
 		}
 	}
 }
@@ -37,7 +37,7 @@ func TestPlan(t *testing.T) {
 		names[a.Name] = true
 		if a.Kind == KindPair {
 			p, q := a.Parts[0], a.Parts[1]
-			if p.Groups+q.Groups != 6 || p.SMs != 8*p.Groups || q.Work != WorkDRAM || p.Restrict != ByGreen || q.Restrict != ByGreen {
+			if p.Units+q.Units != 6 || p.SMs != 8*p.Units || q.Work != WorkDRAM || p.Restrict != ByGreen || q.Restrict != ByGreen {
 				t.Errorf("pair %s: %+v", a.Name, a.Parts)
 			}
 			// Every side of a pair has an alone arm to be compared with.
@@ -49,7 +49,7 @@ func TestPlan(t *testing.T) {
 		}
 	}
 	// 9 grid, 6 green DRAM, 5 L2, 5 FMA alone; one A/A; 3 times 5
-	// pairs; 11 ways to divide 6 groups.
+	// pairs; 11 ways to divide 6 units.
 	if count[KindAlone] != 25 || count[KindAA] != 1 || count[KindPair] != 15 || count[KindStreams] != 11 {
 		t.Errorf("arms by kind %v", count)
 	}

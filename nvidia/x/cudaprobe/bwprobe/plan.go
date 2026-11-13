@@ -16,7 +16,7 @@ const (
 // Ways a launch is kept to some of the device's SMs, for [Part.Restrict].
 const (
 	ByGrid  = "grid"  // one block per SM, as many blocks as SMs
-	ByGreen = "green" // a green context of whole SM groups, one block per SM it holds
+	ByGreen = "green" // a green context of whole pool units, one block per SM it holds
 )
 
 // Kinds of arm.
@@ -34,8 +34,8 @@ const (
 type Part struct {
 	Work     string `json:"work"`
 	Restrict string `json:"restrict"`
-	SMs      int    `json:"sms"`              // blocks, and SMs the launch may use
-	Groups   int    `json:"groups,omitempty"` // green: SM groups of the context
+	SMs      int    `json:"sms"`             // blocks, and SMs the launch may use
+	Units    int    `json:"units,omitempty"` // green: pool units of the context
 }
 
 // An Arm is one configuration the probe times.
@@ -64,10 +64,10 @@ func StreamsName(parts []Part) string {
 	return fmt.Sprintf("%s/%s/%s", KindStreams, WorkDRAM, strings.Join(sms, "+"))
 }
 
-// Splits returns every way to divide groups into shares of whole groups,
+// Splits returns every way to divide units into shares of whole units,
 // each as its shares' sizes in non-increasing order, in order of the
 // number of shares and then from the most even split down.
-func Splits(groups int) [][]int {
+func Splits(units int) [][]int {
 	var out [][]int
 	var rec func(left, most int, cur []int)
 	rec = func(left, most int, cur []int) {
@@ -79,7 +79,7 @@ func Splits(groups int) [][]int {
 			rec(left-k, k, append(cur, k))
 		}
 	}
-	rec(groups, groups, nil)
+	rec(units, units, nil)
 	slices.SortStableFunc(out, func(a, b []int) int {
 		if len(a) != len(b) {
 			return len(a) - len(b)
@@ -90,16 +90,16 @@ func Splits(groups int) [][]int {
 }
 
 // GridSMs returns the SM counts the grid arms use on a device of sms SMs
-// split into groups of granule: 1, 2 and 4, then every multiple of the
-// granule, then sms.
-func GridSMs(sms, granule int) []int {
+// pooled in units of unit SMs: 1, 2 and 4, then every multiple of the
+// unit, then sms.
+func GridSMs(sms, unit int) []int {
 	var out []int
 	for _, n := range []int{1, 2, 4} {
-		if n < granule && n <= sms {
+		if n < unit && n <= sms {
 			out = append(out, n)
 		}
 	}
-	for n := granule; n < sms; n += granule {
+	for n := unit; n < sms; n += unit {
 		out = append(out, n)
 	}
 	out = append(out, sms)
@@ -107,51 +107,50 @@ func GridSMs(sms, granule int) []int {
 	return slices.Compact(out)
 }
 
-// Plan returns the arms for a device of sms SMs whose driver splits them
-// into groups of granule SMs, of which a green context may combine up to
-// groups:
+// Plan returns the arms for a device of sms SMs whose green contexts are
+// built from units of unit SMs, of which there are units:
 //
 //   - DRAM-bound copy alone, by grid at each of [GridSMs], and by green
-//     context at every whole number of groups;
+//     context at every whole number of units;
 //   - L2-resident copy and register-only multiply-adds alone in green
-//     contexts of 1 to groups-1 groups;
+//     contexts of 1 to units-1 units;
 //   - an A/A arm: the DRAM copy by grid on every SM again;
-//   - for every split of the groups into k and groups-k, a pair of the
+//   - for every split of the units into k and units-k, a pair of the
 //     DRAM copy with each of the DRAM copy, the L2 copy and the
-//     multiply-adds, the other launch on the k groups;
-//   - for every way to divide all the groups into shares ([Splits]), the
+//     multiply-adds, the other launch on the k units;
+//   - for every way to divide all the units into shares ([Splits]), the
 //     DRAM copy on each share at once.
-func Plan(sms, granule, groups int) ([]Arm, error) {
-	if sms < 2 || granule < 1 || groups < 2 || granule*groups > sms {
-		return nil, fmt.Errorf("plan: %d SMs in %d groups of %d", sms, groups, granule)
+func Plan(sms, unit, units int) ([]Arm, error) {
+	if sms < 2 || unit < 1 || units < 2 || unit*units > sms {
+		return nil, fmt.Errorf("plan: %d SMs in %d units of %d", sms, units, unit)
 	}
 	var arms []Arm
 	alone := func(p Part) {
 		arms = append(arms, Arm{Name: AloneName(p), Kind: KindAlone, Parts: []Part{p}})
 	}
 	green := func(work string, k int) Part {
-		return Part{Work: work, Restrict: ByGreen, SMs: k * granule, Groups: k}
+		return Part{Work: work, Restrict: ByGreen, SMs: k * unit, Units: k}
 	}
-	for _, n := range GridSMs(sms, granule) {
+	for _, n := range GridSMs(sms, unit) {
 		alone(Part{Work: WorkDRAM, Restrict: ByGrid, SMs: n})
 	}
-	for k := 1; k <= groups; k++ {
+	for k := 1; k <= units; k++ {
 		alone(green(WorkDRAM, k))
 	}
 	for _, w := range []string{WorkL2, WorkFMA} {
-		for k := 1; k < groups; k++ {
+		for k := 1; k < units; k++ {
 			alone(green(w, k))
 		}
 	}
 	all := Part{Work: WorkDRAM, Restrict: ByGrid, SMs: sms}
 	arms = append(arms, Arm{Name: KindAA + strings.TrimPrefix(AloneName(all), KindAlone), Kind: KindAA, Parts: []Part{all}})
 	for _, w := range []string{WorkDRAM, WorkL2, WorkFMA} {
-		for k := 1; k < groups; k++ {
-			a, b := green(w, k), green(WorkDRAM, groups-k)
+		for k := 1; k < units; k++ {
+			a, b := green(w, k), green(WorkDRAM, units-k)
 			arms = append(arms, Arm{Name: PairName(a, b), Kind: KindPair, Parts: []Part{a, b}})
 		}
 	}
-	for _, split := range Splits(groups) {
+	for _, split := range Splits(units) {
 		var parts []Part
 		for _, k := range split {
 			parts = append(parts, green(WorkDRAM, k))

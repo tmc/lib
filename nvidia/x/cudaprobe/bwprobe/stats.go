@@ -291,7 +291,7 @@ func Reduce(samples []Sample) (alone []Alone, pairs []Pair, streams []Streams, a
 			if x.A.Work == x.B.Work {
 				union := a.Parts[0]
 				union.SMs += a.Parts[1].SMs
-				union.Groups += a.Parts[1].Groups
+				union.Units += a.Parts[1].Units
 				x.OfUnion = ratio(p, 0, true, pp[AloneName(union)])
 			}
 			pairs = append(pairs, x)

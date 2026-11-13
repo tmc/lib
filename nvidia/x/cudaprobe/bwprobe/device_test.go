@@ -35,6 +35,7 @@ const (
 	outEnv       = "BWPROBE_OUT"       // new directory for facts.json, samples.jsonl, record.json
 	processesEnv = "BWPROBE_PROCESSES" // fresh processes, default 12
 	windowEnv    = "BWPROBE_WINDOW_MS" // timed window per launch, default 20
+	unitsEnv     = "BWPROBE_UNITS"     // most pool units, default 6
 	commitEnv    = "BWPROBE_COMMIT"    // revision of this code in the repository, for the record
 	childEnv     = "BWPROBE_CHILD"
 )
@@ -130,9 +131,13 @@ func TestDevice(t *testing.T) {
 	if err := json.Unmarshal(data, &f); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%s, compute %s, %d SMs, L2 %d bytes, CUDA driver %d, kernel driver %s, NVRTC %s; green: %d groups of %d (ignore coscheduling %v)",
-		f.Device, f.Compute, f.SMs, f.L2Bytes, f.CUDADriver, f.KernelDriver, f.NVRTC, f.Groups, f.Granule, f.IgnoreCoscheduling)
-	arms, err := bwprobe.Plan(f.SMs, f.Granule, f.Groups)
+	// Pools are built from units of whole driver groups, as few groups
+	// per unit as keep the units at or under the most asked for.
+	unit := f.Granule * ((f.Groups + envInt(t, unitsEnv, 6) - 1) / envInt(t, unitsEnv, 6))
+	units := f.Granule * f.Groups / unit
+	t.Logf("%s, compute %s, %d SMs, L2 %d bytes, CUDA driver %d, kernel driver %s, NVRTC %s; driver split: %d groups of %d (ignore coscheduling %v); pools: %d units of %d SMs",
+		f.Device, f.Compute, f.SMs, f.L2Bytes, f.CUDADriver, f.KernelDriver, f.NVRTC, f.Groups, f.Granule, f.IgnoreCoscheduling, units, unit)
+	arms, err := bwprobe.Plan(f.SMs, unit, units)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,14 +187,15 @@ func TestDevice(t *testing.T) {
 		Conditions: bwprobe.Conditions{CUDADriver: f.CUDADriver, KernelDriver: f.KernelDriver, NVRTC: f.NVRTC,
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Processes: processes, Reps: 2,
 			LeadNS: leadNS, WindowNS: int64(window), OtherComputeProcesses: others},
-		Green: bwprobe.Green{Granule: f.Granule, Groups: f.Groups, IgnoreCoscheduling: f.IgnoreCoscheduling,
-			Pools: "each pool is a contiguous run of the groups cuDevSmResourceSplitByCount returns, combined by cudagreen.Open in the driver's order; " +
-				"they were not chosen along instruction-cache sharing groups or any other measured SM topology, and sms_seen records which SMs each launch ran on"},
+		Green: bwprobe.Green{Granule: f.Granule, Groups: f.Groups, Unit: unit, IgnoreCoscheduling: f.IgnoreCoscheduling,
+			Pools: fmt.Sprintf("each pool is a whole number of units of %d SMs and is a contiguous run of the groups of %d SMs that cuDevSmResourceSplitByCount returns (flag ignore SM coscheduling), combined by cudagreen.Open in the driver's order; ", unit, f.Granule) +
+				"pools were not chosen along instruction-cache sharing groups or any other measured SM topology, and sms_seen records which SMs each launch ran on"},
 		Method: fmt.Sprintf("every arm runs twice in each fresh process, in mirrored order (forward then backward, or the reverse in odd processes); "+
 			"a launch is one block of %d threads per SM it may use and works for a window of %d ns that opens %d ns after its first block starts; "+
 			"rates are counted chunks over the device span of the counted chunks; a value is the median over processes of each process's mean; "+
 			"a pair launches both kernels, on two streams of two green contexts, before waiting on either; "+
-			"a run is discarded and retried up to %d times if a block started after the window opened, moved, counted nothing, or ran on an SM the arm does not allow",
+			"a run is discarded and retried up to %d times if a block started after the window opened, moved, counted nothing, or ran on an SM the arm does not allow; "+
+			"the kernels are compiled once per run at run time by the NVRTC the conditions name, and every process loads that one CUBIN",
 			bwprobe.Threads, window, leadNS, maxTries),
 		Works: []bwprobe.WorkSpec{
 			{Work: bwprobe.WorkDRAM, Kernel: bwprobe.CopyKernel, RateUnit: bwprobe.BytesPerSecond, WorkingSetBytes: 2 * dramBytes(f),
@@ -417,7 +423,7 @@ type rig struct {
 	out      []cudamem.Slice[uint64]    // per part of an arm
 	ctl      cudamem.Slice[uint64]
 	zero     []uint64
-	green    map[string]*cudagreen.Partitions  // by groupsKey of the arm's parts
+	green    map[string]*cudagreen.Partitions  // by the SMs of each part of an arm
 	verified map[*cudagreen.Partitions][][]int // SMs each partition's probe saw
 	log      *bwprobe.Log
 }
@@ -539,19 +545,18 @@ func (r *rig) openGreen() {
 	f := r.job.Facts
 	g := cudagreen.Granularity{Min: f.GreenMin, Alignment: f.GreenAlign, Groups: f.Groups, IgnoreCoscheduling: f.IgnoreCoscheduling}
 	arch := "sm_" + strings.ReplaceAll(f.Compute, ".", "")
-	open := func(groups ...int) *cudagreen.Partitions {
+	open := func(sms ...int) *cudagreen.Partitions {
 		var specs []cudagreen.Spec
-		for i, k := range groups {
-			n := k * f.Granule
-			specs = append(specs, cudagreen.Spec{Role: cudagreen.Role(i), MinSMs: n, Fraction: float64(n) / float64(f.SMs)})
+		for i, n := range sms {
+			specs = append(specs, cudagreen.Spec{Role: cudagreen.Role(i % 4), MinSMs: n, Fraction: float64(n) / float64(f.SMs)})
 		}
 		plan, err := cudagreen.ComputePlan(arch, f.SMs, g, specs)
 		if err != nil {
-			r.t.Fatalf("plan of %v groups: %v", groups, err)
+			r.t.Fatalf("plan of %v SMs: %v", sms, err)
 		}
-		for i, k := range groups {
-			if plan.Partitions[i].SMs != k*f.Granule {
-				r.t.Fatalf("plan of %v groups gave partition %d %d SMs", groups, i, plan.Partitions[i].SMs)
+		for i, n := range sms {
+			if plan.Partitions[i].SMs != n {
+				r.t.Fatalf("plan of %v SMs gave partition %d %d SMs", sms, i, plan.Partitions[i].SMs)
 			}
 		}
 		var p *cudagreen.Partitions
@@ -560,7 +565,7 @@ func (r *rig) openGreen() {
 			if p, err = cudagreen.Open(r.dev.Raw(), plan); err != nil {
 				return err
 			}
-			for i := range groups {
+			for i := range sms {
 				s, err := p.Verify(i)
 				if err != nil {
 					return fmt.Errorf("partition %d: %w", i, err)
@@ -574,36 +579,30 @@ func (r *rig) openGreen() {
 			return nil
 		})
 		if err != nil {
-			r.t.Fatalf("open %v groups: %v", groups, err)
+			r.t.Fatalf("open %v SMs: %v", sms, err)
 		}
 		r.t.Cleanup(func() { r.dev.WithContext(p.Close) })
-		r.t.Logf("green %v groups: SMs %v", groups, r.verified[p])
+		r.t.Logf("green %v SMs: %v", sms, r.verified[p])
 		return p
 	}
 	for _, a := range r.job.Arms {
 		if a.Parts[0].Restrict != bwprobe.ByGreen {
 			continue
 		}
-		var groups []int
-		for _, p := range a.Parts {
-			groups = append(groups, p.Groups)
-		}
-		if key := groupsKey(a); r.green[key] == nil {
-			r.green[key] = open(groups...)
+		sms := poolSMs(a)
+		if key := fmt.Sprint(sms); r.green[key] == nil {
+			r.green[key] = open(sms...)
 		}
 	}
 }
 
-// groupsKey names the green contexts arm a runs in: the groups of each
-// part, in order.
-func groupsKey(a bwprobe.Arm) string {
-	return fmt.Sprint(a.Parts[0].Restrict, " ", func() []int {
-		var g []int
-		for _, p := range a.Parts {
-			g = append(g, p.Groups)
-		}
-		return g
-	}())
+// poolSMs returns the SMs of each part of arm a, in order.
+func poolSMs(a bwprobe.Arm) []int {
+	var sms []int
+	for _, p := range a.Parts {
+		sms = append(sms, p.SMs)
+	}
+	return sms
 }
 
 // run runs arm a once and returns its sample.
@@ -635,7 +634,7 @@ func (r *rig) run(a bwprobe.Arm) bwprobe.Sample {
 		if p.Restrict == bwprobe.ByGrid {
 			l.stream = r.stream.Raw()
 		} else {
-			g := r.green[groupsKey(a)]
+			g := r.green[fmt.Sprint(poolSMs(a))]
 			l.stream, l.allowed = g.Stream(i), r.verified[g][i]
 		}
 	}

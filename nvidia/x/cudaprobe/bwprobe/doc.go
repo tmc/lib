@@ -15,17 +15,19 @@
 // pair that counts was running together for the whole window: [Decode]
 // checks this, and [Overlap] measures it.
 //
-// [Plan] lists the arms. The DRAM-bound copy, over a working set several
-// times the L2 size the driver reports, runs alone on a growing number of
-// SMs, chosen two ways: by the grid (one block of [Threads] threads per
-// SM) and by a green context of whole SM groups of package cudagreen.
-// Then it runs beside a second launch in a green context of the other
-// groups: the same copy, a copy over a working set well under the L2
-// size, and multiply-adds that touch no memory, the control that should
-// not interfere through memory. Then, for every way to divide all the
-// groups into shares ([Splits]), the DRAM copy runs on each share at
+// [Plan] lists the arms. Pools of SMs are built from units: a unit is a
+// run of whole groups of the driver's split, as few groups as keep the
+// units at or under a handful. The DRAM-bound copy, over a working set
+// several times the L2 size the driver reports, runs alone on a growing
+// number of SMs, chosen two ways: by the grid (one block of [Threads]
+// threads per SM) and by a green context of whole units (package
+// cudagreen). Then it runs beside a second launch in a green context of
+// the other units: the same copy, a copy over a working set well under
+// the L2 size, and multiply-adds that touch no memory, the control that
+// should not interfere through memory. Then, for every way to divide all
+// the units into shares ([Splits]), the DRAM copy runs on each share at
 // once. That is n launches on n disjoint pools that together hold every
-// group, and the record keeps their total rate per split. An A/A arm runs
+// unit, and the record keeps their total rate per split. An A/A arm runs
 // one alone arm again under another name.
 //
 // The green contexts are contiguous runs of the groups the driver's split

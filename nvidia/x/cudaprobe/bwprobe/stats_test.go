@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// synth returns samples of every arm of a device of 16 SMs in 4 groups of
+// synth returns samples of every arm of a device of 16 SMs in 4 units of
 // 4, over the given processes, from a model in which DRAM bandwidth is
 // 10 units per SM up to 100 in all, divided between the DRAM users in
 // proportion to their SMs; the L2 copy and the multiply-adds take nothing
@@ -54,7 +54,7 @@ func TestReduce(t *testing.T) {
 	samples := synth(5)
 	// A discarded run counts toward its arm's discards and nothing else.
 	samples = append(samples, Sample{Arm: "pair/dram+dram/4+12", Kind: KindPair, Process: 0, Discard: DiscardLate,
-		Parts: []Measured{{Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 4, Groups: 1}, Rate: 1e9}, {Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 12, Groups: 3}, Rate: 1e9}}})
+		Parts: []Measured{{Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 4, Units: 1}, Rate: 1e9}, {Part: Part{Work: WorkDRAM, Restrict: ByGreen, SMs: 12, Units: 3}, Rate: 1e9}}})
 	alone, pairs, streams, aa := Reduce(samples)
 	if len(alone) != 6+4+3+3 || len(pairs) != 9 || len(streams) != 5 {
 		t.Fatalf("%d alone, %d pairs, %d streams", len(alone), len(pairs), len(streams))
