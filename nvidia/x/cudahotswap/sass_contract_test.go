@@ -118,3 +118,30 @@ func TestCheckTarget(t *testing.T) {
 		t.Error("CheckTarget with no target succeeded")
 	}
 }
+
+// A kernel that tests a pointer's alignment and falls back to a scalar
+// path accepts a misaligned sub-slice; its contract must too.
+func TestSASSContractCheckedAlignment(t *testing.T) {
+	c := &cudasass.Contract{
+		Kernel: "StoreKVCache", Target: "sm_121", Registers: 32,
+		Layout: cudasass.ParamLayout{Base: 0x380, Size: 16, Params: []cudasass.Param{{Ordinal: 0, Offset: 0, Size: 8}, {Ordinal: 1, Offset: 8, Size: 8}}},
+		Effects: &cudasass.Effects{Params: []cudasass.ParamAccess{
+			{Offset: 0, Read: true, Align: 16, MinAlign: 4, Checked: 16, Extent: -1},
+			{Offset: 8, Write: true, Align: 16, MinAlign: 4, Extent: -1},
+		}},
+	}
+	k, err := SASSContract(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []AlignmentClause{{Param: 0, Bytes: 4, Derived: true}, {Param: 1, Bytes: 16, Derived: true}}
+	if !reflect.DeepEqual(k.Alignment, want) {
+		t.Fatalf("Alignment = %+v, want %+v", k.Alignment, want)
+	}
+	if err := CheckContract(k, []any{contractSlice{allocation + 4, 64}, contractSlice{output, 64}}); err != nil {
+		t.Errorf("checked parameter refused a 4-byte aligned sub-slice: %v", err)
+	}
+	if err := CheckContract(k, []any{contractSlice{allocation, 64}, contractSlice{output + 4, 64}}); err == nil {
+		t.Error("unchecked parameter accepted a 4-byte aligned sub-slice")
+	}
+}

@@ -11,7 +11,9 @@ import (
 
 // SASSContract returns the contract that c, read from a kernel's SASS by
 // [cudasass.CubinImage.Contract], gives its launch arguments: an alignment
-// clause for each parameter whose accesses need more than one byte and an
+// clause for each parameter whose accesses need more than one byte (only
+// what the narrowest access needs, when the kernel checks the alignment
+// at run time; see [cudasass.ParamAccess.Required]) and an
 // access clause for each parameter read or written, all derived. Unlike
 // [DeriveContract] it reads the instructions that run, not the PTX they
 // were compiled from.
@@ -30,8 +32,8 @@ func SASSContract(c *cudasass.Contract) (Contract, error) {
 		if !ok {
 			return Contract{}, fmt.Errorf("sass contract %s: access through parameter block offset %d, which no parameter holds", c.Kernel, p.Offset)
 		}
-		if p.Align > 1 {
-			out.Alignment = append(out.Alignment, AlignmentClause{Param: param.Ordinal, Bytes: p.Align, Derived: true})
+		if need := p.Required(); need > 1 {
+			out.Alignment = append(out.Alignment, AlignmentClause{Param: param.Ordinal, Bytes: need, Derived: true})
 		}
 		if p.Read || p.Write {
 			extent := p.Extent
