@@ -350,6 +350,9 @@ func (b *ProfileBridge) note(vals obsprofcore.SampleValues) {
 		"inst_executed":      vals.InstExecuted,
 		"stall_scoreboard":   vals.StallScoreboard,
 		"stall_wait":         vals.StallWait,
+		"stall_barrier":      vals.StallBarrier,
+		"stall_sync":         vals.StallSync,
+		"stall_membar":       vals.StallMembar,
 		"stall_math":         vals.StallMath,
 		"stall_mem":          vals.StallMem,
 		"stall_branch":       vals.StallBranch,
@@ -424,6 +427,9 @@ func StallSampleTypes() []string {
 		// vanishing, so the set is not the arms of that switch: it is the
 		// arms plus the one that says the breakdown is incomplete.
 		"stall_other",
+		"stall_barrier",
+		"stall_sync",
+		"stall_membar",
 	}
 }
 
@@ -497,6 +503,12 @@ func reasonRouting(name string) string {
 		return "stall_scoreboard"
 	case vals.StallWait != 0:
 		return "stall_wait"
+	case vals.StallBarrier != 0:
+		return "stall_barrier"
+	case vals.StallSync != 0:
+		return "stall_sync"
+	case vals.StallMembar != 0:
+		return "stall_membar"
 	case vals.StallMath != 0:
 		return "stall_math"
 	case vals.StallMem != 0:
@@ -551,7 +563,7 @@ func classifyStall(reasonName string, count int64, vals *obsprofcore.SampleValue
 	// which the bare mem of membar would otherwise reach. That ordering is
 	// measured, not assumed: a __threadfence loop on a GB10 at driver
 	// 580.173.02 puts 86.80% of 263890 samples in membar, so reversing the two
-	// arms moves 229055 samples from stall_wait to stall_mem. The part and the
+	// arms moves 229055 samples from stall_membar to stall_mem. The part and the
 	// driver are named because that is what makes the number checkable by a
 	// reader who has not run the kernel.
 	//
@@ -561,8 +573,20 @@ func classifyStall(reasonName string, count int64, vals *obsprofcore.SampleValue
 	// the measurement says wait: a dependent FMA chain on the same GB10 reports
 	// wait 71.88% against short_scoreboard 0.06%, because a fixed-latency result is
 	// resolved with compiler-inserted stall cycles rather than a scoreboard slot.
-	case strings.Contains(name, "barrier") || strings.Contains(name, "membar") || strings.Contains(name, "sync") ||
-		strings.Contains(name, "wait") || strings.Contains(name, "exec_dependency"):
+	//
+	// The four kinds of wait are kept apart, because each has its own fix.
+	// membar is tested before barrier only for clarity: "membar" does not
+	// contain "barrier".
+	case strings.Contains(name, "membar"):
+		vals.StallMembar += count
+		return true
+	case strings.Contains(name, "barrier"):
+		vals.StallBarrier += count
+		return true
+	case strings.Contains(name, "sync"):
+		vals.StallSync += count
+		return true
+	case strings.Contains(name, "wait") || strings.Contains(name, "exec_dependency"):
 		vals.StallWait += count
 		return true
 

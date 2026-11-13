@@ -57,9 +57,12 @@ func TestStallSampleTypesAreSelectable(t *testing.T) {
 // reasonsFillingEveryType names one reason per sample type RecordBatch counts
 // into, so one batch over it exercises every arm at once.
 var reasonsFillingEveryType = []string{
-	"smsp__pcsamp_warps_issue_stalled_selected",           // inst_executed
-	"smsp__pcsamp_warps_issue_stalled_short_scoreboard",   // stall_scoreboard
-	"smsp__pcsamp_warps_issue_stalled_membar",             // stall_wait
+	"smsp__pcsamp_warps_issue_stalled_selected",         // inst_executed
+	"smsp__pcsamp_warps_issue_stalled_short_scoreboard", // stall_scoreboard
+	"smsp__pcsamp_warps_issue_stalled_wait",             // stall_wait
+	"smsp__pcsamp_warps_issue_stalled_barrier",          // stall_barrier
+	"sync", // stall_sync (legacy activity-API name)
+	"smsp__pcsamp_warps_issue_stalled_membar",             // stall_membar
 	"smsp__pcsamp_warps_issue_stalled_math_pipe_throttle", // stall_math
 	"smsp__pcsamp_warps_issue_stalled_lg_throttle",        // stall_mem
 	"smsp__pcsamp_warps_issue_stalled_branch_resolving",   // stall_branch

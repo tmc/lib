@@ -68,7 +68,8 @@ func TestSelectedSampleTypes(t *testing.T) {
 			{"stall_not_selected", "count"}, {"launch_delay", "nanoseconds"},
 			{"queue_delay", "nanoseconds"}, {"gpu_time", "nanoseconds"},
 			{"modeled_cost", "count"}, {"stall_other", "count"},
-		}, []uint64{1, 24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27, 28, 29, 21, 22, 23, 30, 31}, false},
+			{"stall_barrier", "count"}, {"stall_sync", "count"}, {"stall_membar", "count"},
+		}, []uint64{1, 24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27, 28, 29, 21, 22, 23, 30, 31, 32, 33, 34}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -85,7 +86,7 @@ func TestSelectedSampleTypes(t *testing.T) {
 				StallBranch: 25, StallFetch: 26, StallDrain: 27, StallDispatch: 28,
 				StallNotSelected: 29,
 				LaunchDelayNanos: 21, QueueDelayNanos: 22, GPUNanos: 23,
-				ModeledCost: 30, StallOther: 31,
+				ModeledCost: 30, StallOther: 31, StallBarrier: 32, StallSync: 33, StallMembar: 34,
 			})
 			if err := s.SetSampleTypes(tt.names...); (err != nil) != tt.wantErr {
 				t.Fatalf("SetSampleTypes = %v, want error %v", err, tt.wantErr)
@@ -133,7 +134,7 @@ func TestProfileSampleSchema(t *testing.T) {
 		StallBranch: 25, StallFetch: 26, StallDrain: 27, StallDispatch: 28,
 		StallNotSelected: 29,
 		LaunchDelayNanos: 21, QueueDelayNanos: 22, GPUNanos: 23,
-		ModeledCost: 30, StallOther: 31,
+		ModeledCost: 30, StallOther: 31, StallBarrier: 32, StallSync: 33, StallMembar: 34,
 	}, nil)
 	var buf bytes.Buffer
 	if err := b.WriteGzip(&buf); err != nil {
@@ -161,6 +162,7 @@ func TestProfileSampleSchema(t *testing.T) {
 		{"stall_not_selected", "count"}, {"launch_delay", "nanoseconds"},
 		{"queue_delay", "nanoseconds"}, {"gpu_time", "nanoseconds"},
 		{"modeled_cost", "count"}, {"stall_other", "count"},
+		{"stall_barrier", "count"}, {"stall_sync", "count"}, {"stall_membar", "count"},
 	}
 	var got [][2]string
 	for _, data := range fields[1] {
@@ -174,7 +176,7 @@ func TestProfileSampleSchema(t *testing.T) {
 		t.Fatalf("got %d samples, want 1", len(fields[2]))
 	}
 	v, _ := profileFields(t, fields[2][0])
-	if !reflect.DeepEqual(v[2], []uint64{1, 24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27, 28, 29, 21, 22, 23, 30, 31}) {
+	if !reflect.DeepEqual(v[2], []uint64{1, 24, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 26, 27, 28, 29, 21, 22, 23, 30, 31, 32, 33, 34}) {
 		t.Fatalf("sample values = %v", v[2])
 	}
 }

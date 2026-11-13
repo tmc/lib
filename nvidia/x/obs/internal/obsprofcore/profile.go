@@ -297,8 +297,14 @@ func (s *Session) RecordSASSMetric(ctx context.Context, kernelName, filename str
 			"mem", "mem_throttle", "lg_throttle", "mio_throttle",
 			"tex_throttle", "constant_mem", "imc_miss":
 			vals.StallMem = m.StallWarps
-		case "wait", "barrier", "sync", "membar":
+		case "wait":
 			vals.StallWait = m.StallWarps
+		case "barrier":
+			vals.StallBarrier = m.StallWarps
+		case "sync":
+			vals.StallSync = m.StallWarps
+		case "membar":
+			vals.StallMembar = m.StallWarps
 		case "math", "math_pipe_throttle":
 			vals.StallMath = m.StallWarps
 		case "branch", "branch_resolving":

@@ -129,8 +129,11 @@ func ClassifyPipelineStall(reasonName string) (canonical string, cat StallCatego
 	}
 
 	// 2. Synchronization and barriers
-	if strings.Contains(name, "barrier") || strings.Contains(name, "membar") {
-		return "stall_barrier", StallCategorySynchronization, "Waiting on warp barrier, cluster barrier, or memory fence", false
+	if strings.Contains(name, "membar") {
+		return "stall_membar", StallCategorySynchronization, "Waiting on a memory fence (MEMBAR) for prior memory operations to become visible", false
+	}
+	if strings.Contains(name, "barrier") {
+		return "stall_barrier", StallCategorySynchronization, "Waiting on warp barrier or cluster barrier", false
 	}
 	if strings.Contains(name, "sync") {
 		return "stall_sync", StallCategorySynchronization, "Waiting at thread barrier or synchronization primitive (__syncthreads)", false

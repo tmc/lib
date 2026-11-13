@@ -700,12 +700,12 @@ func reasonVocabularies() map[string]string {
 		"long_scoreboard":  "stall_mem",
 		"short_scoreboard": "stall_scoreboard",
 		"wait":             "stall_wait",
-		"barrier":          "stall_wait",
+		"barrier":          "stall_barrier",
 		// membar is the one name whose bucket depends on the order of two switch
 		// arms. A __threadfence loop on a GB10 at driver 580.173.02 measured
 		// 86.80% of 263890 samples here, so this row is a witnessed routing
 		// rather than a claim about a name no workload had produced.
-		"membar":             "stall_wait",
+		"membar":             "stall_membar",
 		"math_pipe_throttle": "stall_math",
 		"mio_throttle":       "stall_mem",
 		"lg_throttle":        "stall_mem",
@@ -739,7 +739,7 @@ func reasonVocabularies() map[string]string {
 		"texture":                    "stall_mem",
 		"inst_fetch":                 "stall_fetch",
 		"pipe_busy":                  "stall_math",
-		"sync":                       "stall_wait",
+		"sync":                       "stall_sync",
 	}
 	for reason, wantType := range absentFromGB10 {
 		want[reason] = wantType

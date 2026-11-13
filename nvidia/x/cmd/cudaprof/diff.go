@@ -459,10 +459,11 @@ func runDiffExplain(w io.Writer, basePath, targetPath, kernelFilter string, limi
 				// stall_memory_throttle, stall_short_scoreboard -- are none of
 				// the ten x/cudaprof emits, so none of them ever fired. Writing
 				// the narrative against the real names is a judgement call and
-				// not a rename: stall_wait merges barrier, wait and membar, so
-				// a barrier claim over-reaches, and stall_mem carries latency
-				// waits, so a throttle claim names the wrong mechanism. The
-				// table below reports every real reason and is what works.
+				// not a rename: stall_mem carries latency waits, so a
+				// throttle claim names the wrong mechanism, and a profile
+				// older than the stall_barrier, stall_sync and stall_membar
+				// types folds them into stall_wait. The table below reports
+				// every real reason and is what works.
 			} else if t > 0 {
 				shiftStr = "+inf"
 			}

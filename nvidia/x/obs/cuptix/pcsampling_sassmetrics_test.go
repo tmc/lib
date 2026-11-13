@@ -60,7 +60,7 @@ func TestClassifyPipelineStall(t *testing.T) {
 		},
 		{
 			input:         "membar",
-			wantCanonical: "stall_barrier",
+			wantCanonical: "stall_membar",
 			wantCategory:  cuptix.StallCategorySynchronization,
 			wantCompanion: false,
 		},

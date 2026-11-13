@@ -86,7 +86,7 @@ type SampleValues struct {
 	InterconnectTxBytes int64 // Multi-GPU interconnect / NVLink / PCIe transmit traffic (bytes)
 	InterconnectRxBytes int64 // Multi-GPU interconnect / NVLink / PCIe receive traffic (bytes)
 	StallScoreboard     int64 // Warps stalled on register/memory scoreboard
-	StallWait           int64 // Warps stalled on a fixed-latency dependency, barrier, sync or memory fence
+	StallWait           int64 // Warps stalled on a fixed-latency dependency (barriers, syncs and fences are their own types)
 	StallMath           int64 // Warps stalled on arithmetic pipe throttle
 	StallMem            int64 // Warps stalled on memory throttle or load latency
 	StallBranch         int64 // Warps stalled resolving a branch target
@@ -114,6 +114,16 @@ type SampleValues struct {
 	// it silently is worse than losing a named one: it is where a reason nobody
 	// has classified yet arrives.
 	StallOther int64 // Warps stalled for a reason no other type claims
+
+	// StallBarrier, StallSync and StallMembar split what stall_wait used
+	// to fold together: a warp waiting at a CTA barrier (BAR.SYNC), at a
+	// warp or other synchronization primitive, and at a memory fence
+	// (MEMBAR). Each is a different fix -- balance the warps before the
+	// barrier, drop the sync, or weaken the fence -- and a fixed-latency
+	// dependency, which stall_wait now holds alone, is none of them.
+	StallBarrier int64 // Warps stalled at a CTA barrier
+	StallSync    int64 // Warps stalled at a warp or other synchronization primitive
+	StallMembar  int64 // Warps stalled at a memory fence
 }
 
 // Builder constructs a pprof profile containing GPU kernel, PTX, and SASS samples.
@@ -180,6 +190,9 @@ var profileSampleTypes = []struct{ name, unit string }{
 	{"gpu_time", "nanoseconds"},
 	{"modeled_cost", "count"},
 	{"stall_other", "count"},
+	{"stall_barrier", "count"},
+	{"stall_sync", "count"},
+	{"stall_membar", "count"},
 }
 
 // SetSampleTypes selects the metrics to write, in order. The last metric is
@@ -621,6 +634,9 @@ func (b *Builder) AddStackSample(vals SampleValues, frames []Frame, labels map[s
 		vals.GPUNanos,
 		vals.ModeledCost,
 		vals.StallOther,
+		vals.StallBarrier,
+		vals.StallSync,
+		vals.StallMembar,
 	}
 
 	b.samples = append(b.samples, sample{
