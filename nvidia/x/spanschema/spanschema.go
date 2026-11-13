@@ -8,7 +8,7 @@ import (
 
 // Version identifies the core vocabulary: span kinds, kernel roles, and
 // every attribute key outside serve.*.
-const Version = "1.21.0"
+const Version = "1.22.0"
 
 // ServeVersion identifies the serve.* attribute vocabulary.
 const ServeVersion = "1.0.0"

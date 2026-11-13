@@ -15,6 +15,7 @@ import (
 var digests = map[string]map[string]string{
 	"core": {
 		"1.21.0": "1c327aec96dec6b4610095535430a0a6058faf0cd3e74c079c5ed68e4f502e44",
+		"1.22.0": "5fd2e1fa6422d08849ff34f785be32cb1fdf194b9e220c27b6fcb647c88d5e54",
 	},
 	"serve": {
 		"1.0.0": "d5f6b6016a49b58ffa55344c0296429c1cf994799eff7f12ce15009effdc1ef7",

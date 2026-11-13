@@ -775,6 +775,9 @@ tokens
 total_delta_ns
 total_median_a_ns
 total_median_b_ns
+trace.folded.count
+trace.folded.failed
+trace.folded.total_ms
 trace.level
 trace.mode
 trace.sample
@@ -938,6 +941,7 @@ step_idle_ms_mean
 step_wall_ms_mean
 tensor_pipe_pct
 throttled_pct
+trace.folded.total_ms
 ttft_ms
 uncaptured_ms_per_step
 unmatched_pct
