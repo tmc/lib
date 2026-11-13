@@ -55,6 +55,17 @@ func TestCaptureEffects(t *testing.T) {
 	if r.Ours != 3 || r.Covered != 2 || r.Library != 1 {
 		t.Fatalf("ours %d covered %d library %d, want 3, 2, 1", r.Ours, r.Covered, r.Library)
 	}
+	// cuBLASLt's generated GEMMs, seen in Llama-3.2-1B bf16 serving.
+	for name, want := range map[string]bool{
+		"nvjet_sm121_tss_mma_128x64x64_4_32x64x64_tmaAB_alignCD4_bx_TNNN": true,
+		"cublasLt_splitKreduce_kernel":                                    true,
+		"ServeArgmax":                                                     false,
+		"BatchLinearGEMV":                                                 false,
+	} {
+		if lib.MatchString(name) != want {
+			t.Errorf("library pattern matches %s: %v, want %v", name, !want, want)
+		}
+	}
 	rows := make(map[string]effectsRow)
 	for _, k := range r.Kernels {
 		rows[k.Kernel] = k

@@ -27,14 +27,14 @@ it, and whether every asynchronous copy is waited for before use.
 
 Each clause of each kernel is derived or not, with the reason. A kernel is
 covered when every clause is derived. Kernels whose names match -library
-(cuBLASLt, cuBLAS, CUTLASS, NCCL, cuDNN) are listed apart and never
+(cuBLASLt and its nvjet kernels, cuBLAS, CUTLASS, NCCL, cuDNN) are listed apart and never
 counted as covered; a launch with no module image is counted, as not
 covered. With -min, effects exits with status 1 when the covered share of
 the other launched kernels is below FRACTION.`
 
-// defaultLibrary matches the kernels of NCCL, cuBLAS, cuBLASLt, CUTLASS
-// and cuDNN, mangled or not.
-const defaultLibrary = `(?i)^(_Z\w*?)?(nccl|cublas|cutlass|cudnn|sm\d+_xmma|ampere_|turing_|volta_|hopper_)`
+// defaultLibrary matches the kernels of NCCL, cuBLAS, cuBLASLt (including
+// the nvjet kernels it generates), CUTLASS and cuDNN, mangled or not.
+const defaultLibrary = `(?i)^(_Z\w*?)?(nccl|cublas|nvjet_|cutlass|cudnn|sm\d+_xmma|ampere_|turing_|volta_|hopper_)`
 
 // An effectsRow is the contract coverage of one launched kernel.
 type effectsRow struct {
