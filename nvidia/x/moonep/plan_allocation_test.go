@@ -17,7 +17,9 @@ import (
 )
 
 func TestPlanAllocationFailureOwnership(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	l := &Layout{Config: Config{R: 1, E: 4, B: 4, K: 2}, N: 4, NvS: 8}
 	wantRequests := []uint{16, 32, 16, 64, 16, 96, 32, 16}
 	for failAt := range 8 {
@@ -114,7 +116,9 @@ func TestPlanAllocationFailureOwnership(t *testing.T) {
 }
 
 func TestPlanAllocationSuccessOwnership(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	l := &Layout{Config: Config{R: 1, E: 4, B: 4, K: 2}, N: 4, NvS: 8}
 	var requests []uint
 	var allocated []driver.DevicePtr
@@ -165,7 +169,9 @@ func planAllocationText(t *testing.T, n ast.Node) string {
 }
 
 func TestPlanAllocationPublicDelegation(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	f := planAllocationFunction(t, "plan.go", "AllocatePlan")
 	if got := planAllocationText(t, f.Body); got != "{\n\treturn allocatePlan(l, driver.MemAllocBytes, driver.DevicePtr.Free)\n}" {
 		t.Fatalf("public constructor no longer uses the host-controlled production transition: %s", got)
@@ -177,7 +183,9 @@ func TestPlanAllocationPublicDelegation(t *testing.T) {
 }
 
 func TestPlanAllocationCallerCustody(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	for _, tt := range []struct {
 		path, name, callee, errorName string
 		cleanup                       string

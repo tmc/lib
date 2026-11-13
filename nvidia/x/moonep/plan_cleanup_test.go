@@ -5,23 +5,41 @@ package moonep
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
 )
 
-func planCleanupNoDriver(t *testing.T) {
+// planCleanupNoDriver checks that the test does not load the CUDA driver.
+// Loading is process-wide, so when an earlier test in this process has
+// already loaded it, planCleanupNoDriver runs the test alone in a fresh
+// process instead and reports true; the caller then returns.
+func planCleanupNoDriver(t *testing.T) (ranInChild bool) {
 	t.Helper()
 	if driver.Loaded() {
-		t.Fatal("plan cleanup host control loaded the CUDA driver")
+		if os.Getenv("MOONEP_PLAN_CLEANUP_CHILD") != "" {
+			t.Fatal("plan cleanup host control loaded the CUDA driver")
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "MOONEP_PLAN_CLEANUP_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: "+t.Name()+" ") {
+			t.Fatalf("%s in a fresh process: %v\n%s", t.Name(), err, out)
+		}
+		return true
 	}
 	t.Cleanup(func() {
 		if driver.Loaded() {
 			t.Error("plan cleanup host control loaded the CUDA driver")
 		}
 	})
+	return false
 }
 
 func planCleanupPointers(p *CommPlan) []driver.DevicePtr {
@@ -46,7 +64,9 @@ func planCleanupRefusesWork(t *testing.T, p *CommPlan) {
 }
 
 func TestPlanCleanupRetainsFailedPointers(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	for _, tt := range []struct {
 		name string
 		fail []int
@@ -126,7 +146,9 @@ func TestPlanCleanupRetainsFailedPointers(t *testing.T) {
 }
 
 func TestPlanCleanupRepeatedFailure(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	p := planCleanupFixture()
 	original := planCleanupPointers(p)
 	first, second := errors.New("first free failure"), errors.New("retry free failure")
@@ -156,7 +178,9 @@ func TestPlanCleanupRepeatedFailure(t *testing.T) {
 }
 
 func TestPlanCleanupActiveRefusal(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	p := planCleanupFixture()
 	original := planCleanupPointers(p)
 	release, err := dedupAcquire(p, dedupSnapshot(p))
@@ -185,7 +209,9 @@ func TestPlanCleanupActiveRefusal(t *testing.T) {
 }
 
 func TestPlanCleanupZero(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	var p CommPlan
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
@@ -197,7 +223,9 @@ func TestPlanCleanupZero(t *testing.T) {
 }
 
 func TestPlanCleanupConcurrentClose(t *testing.T) {
-	planCleanupNoDriver(t)
+	if planCleanupNoDriver(t) {
+		return
+	}
 	p := planCleanupFixture()
 	original := planCleanupPointers(p)
 	var calls []driver.DevicePtr
