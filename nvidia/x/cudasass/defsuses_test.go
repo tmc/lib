@@ -1,0 +1,112 @@
+package cudasass_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudasass"
+)
+
+// TestDefsUsesWaitOpcodes checks DefsUses on lines of real listings for
+// the opcodes the wait classifier most often met outside the covered
+// subset. Each line is from the Llama-3.2-1B serving capture (sm_121), a
+// witness in testdata/liverange or testdata/waits; the definitions and
+// uses are those nvdisasm's wide life ranges mark on it.
+func TestDefsUsesWaitOpcodes(t *testing.T) {
+	tests := []struct {
+		pred, opcode, operands string
+		defs, uses             string
+	}{
+		// The carry-out of LEA is a definition, and the carry-in of the
+		// .X forms, after the shift, is a use.
+		{"", "LEA", "R14, P0, R12, UR10, 0x2", "P0 R14", "R12 UR10"},
+		{"", "LEA.HI.X", "R15, R12, UR11, R13, 0x2, P0", "R15", "P0 R12 R13 UR11"},
+		{"", "LEA.HI.X.SX32", "R11, R12, R21, 0x1, P0", "R11", "P0 R12 R21"},
+		{"", "LEA.HI", "R11, R0, R0, RZ, 0x1", "R11", "R0"},
+		{"", "LEA", "R2, R13, UR6, 0x10", "R2", "R13 UR6"},
+		{"", "LEA", "R0, R4, -R4, 0x3", "R0", "R4"},
+		{"", "ULEA", "UR14, UP0, UR4, UR12, 0x2", "UP0 UR14", "UR12 UR4"},
+		{"", "ULEA", "URZ, UP0, UR8, UR20, 0x2", "UP0", "UR20 UR8"},
+		{"", "ULEA.HI.X", "UR15, UR4, UR13, UR15, 0x2, UP0", "UR15", "UP0 UR13 UR15 UR4"},
+		// FSETP writes its first two operands; a negated predicate and
+		// an absolute value are still uses.
+		{"", "FSETP.GEU.AND", "P0, PT, R0, -126, PT", "P0", "R0"},
+		{"", "FSETP.EQ.OR", "P0, PT, R2, RZ, !P0", "P0", "P0 R2"},
+		{"", "FSETP.NEU.FTZ.AND", "P2, PT, |R0|.reuse, +INF , PT", "P2", "R0"},
+		{"@P0", "FSETP.GT.AND", "P1, PT, R2, RZ, PT", "P1", "P0 R2"},
+		{"", "FSEL", "R5, R5, |R0|, !P0", "R5", "P0 R0 R5"},
+		{"", "FSEL", "R11, R14, R11, P0", "R11", "P0 R11 R14"},
+		{"", "FMNMX", "R0, R0, UR6, !PT", "R0", "R0 UR6"},
+		{"", "FMNMX.NAN", "R18, R25, R18, !PT", "R18", "R18 R25"},
+		// MUFU.RCP64H reads the high word of a double: one register.
+		{"", "MUFU.EX2", "R4, R0", "R4", "R0"},
+		{"", "MUFU.RSQ", "R0, -QNAN ", "R0", ""},
+		{"", "MUFU.RCP", "R5, UR8", "R5", "UR8"},
+		{"", "MUFU.RCP64H", "R13, R9", "R13", "R9"},
+		{"", "FCHK", "P0, R0, R15", "P0", "R0 R15"},
+		{"", "FCHK", "P0, RZ, R3", "P0", "R3"},
+		{"", "HADD2.F32", "R0, -RZ, R0.H0_H0", "R0", "R0"},
+		{"", "HADD2", "R12, R12.H0_H0, R12.H1_H1", "R12", "R12"},
+		{"", "HADD2.SAT", "R12, R12, R5", "R12", "R12 R5"},
+		{"", "VIMNMX.S32", "R0, R0, UR6, PT", "R0", "R0 UR6"},
+		{"", "VIMNMX.U32", "R12, R5, R12, PT", "R12", "R12 R5"},
+		{"", "UVIMNMX.S32", "UR7, UR10, UR6, UPT", "UR7", "UR10 UR6"},
+		// The 64-bit IMNMX names pairs and leads with two predicate
+		// destinations, PT in every listing seen.
+		{"", "IMNMX.S64", "PT, PT, R2, R6, R2, PT, !PT", "R2 R3", "R2 R3 R6 R7"},
+		{"", "IMNMX.U64", "PT, PT, R12, R6, UR14, !PT, !PT", "R12 R13", "R6 R7 UR14 UR15"},
+		// USHF.L.U64.HI shifts a 64-bit value but writes and reads 32-bit
+		// halves.
+		{"", "USHF.L.U64.HI", "UR12, UR4, UR6, URZ", "UR12", "UR4 UR6"},
+		{"", "USHF.R.S32.HI", "UR4, URZ, 0x1, UR4", "UR4", "UR4"},
+		{"@!P0", "R2UR", "UR21, R4", "UR21", "P0 R4"},
+		{"", "WARPSYNC.ALL", "", "", ""},
+		{"@P0", "BREAK.RELIABLE", "B1", "", "P0"},
+		{"@P0", "BREAK.RELIABLE", "P1, B1", "", "P0 P1"},
+		// A 64-bit ISETP compares register pairs.
+		{"", "ISETP.GE.S64.AND", "P0, PT, R6, UR10, PT", "P0", "R6 R7 UR10 UR11"},
+		{"", "ISETP.GE.U64.AND", "P2, PT, R20, R2, PT", "P2", "R2 R20 R21 R3"},
+	}
+	for _, tt := range tests {
+		t.Run(strings.TrimSpace(tt.pred+" "+tt.opcode+" "+tt.operands), func(t *testing.T) {
+			defs, uses, ok := cudasass.DefsUses(cudasass.Instruction{Predicate: tt.pred, Opcode: tt.opcode, Operands: tt.operands})
+			if !ok {
+				t.Fatalf("%s unclassified", tt.opcode)
+			}
+			if got := regSet(defs); got != tt.defs {
+				t.Errorf("defs = %q, want %q", got, tt.defs)
+			}
+			if got := regSet(uses); got != tt.uses {
+				t.Errorf("uses = %q, want %q", got, tt.uses)
+			}
+		})
+	}
+}
+
+// TestClassifyRefusesUnseenModifiers checks that an opcode covered only
+// with listed modifiers is refused with any other: WARPSYNC.COLLECTIVE
+// names a branch target, and the others are forms no witness holds.
+func TestClassifyRefusesUnseenModifiers(t *testing.T) {
+	for _, op := range []string{"WARPSYNC.COLLECTIVE", "USHF.R.S64", "HADD2.BF16_V2", "MUFU.EX2.F16", "IMNMX.S32", "FSEL.FTZ", "R2UR.64"} {
+		if _, ok := cudasass.Classify(op); ok {
+			t.Errorf("Classify(%q) = true, want false", op)
+		}
+	}
+	for _, op := range []string{"WARPSYNC.ALL", "LEA.HI.X.SX32", "FSETP.GTU.FTZ.AND", "MUFU.RSQ64H", "BREAK.RELIABLE", "BREAK"} {
+		if _, ok := cudasass.Classify(op); !ok {
+			t.Errorf("Classify(%q) = false, want true", op)
+		}
+	}
+}
+
+// regSet returns the sorted, distinct register names of rs, joined by
+// spaces.
+func regSet(rs []cudasass.Register) string {
+	var s []string
+	for _, r := range rs {
+		s = append(s, r.String())
+	}
+	slices.Sort(s)
+	return strings.Join(slices.Compact(s), " ")
+}

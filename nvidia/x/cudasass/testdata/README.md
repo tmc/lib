@@ -179,6 +179,41 @@ nvdisasm 13.5 in the same pinned image and records their versions in
 lowering.sm121a.rr24.life.tool-version.txt. Its columns are GPR, PRED and
 UGPR, with no UPRED.
 
+liverange/defsuses.sm_90.wide.sass and defsuses.sm_121a.wide.sass are
+defsuses.cu disassembled by nvdisasm 13.5 with --life-range-mode wide,
+which marks each register an instruction reads (v), writes (^) or both
+(x). TestDefsUsesAgreesWithWideLifeRanges holds DefsUses to those marks
+instruction by instruction. The kernels exercise the opcodes the wait
+classifier most often met outside the covered subset: LEA, ULEA, FSETP,
+FSEL, FMNMX, MUFU, FCHK, HADD2, VIMNMX, IMNMX and USHF. gen.sh records
+them, and liverange/tcgen05.cta1.sm_100a.wide.sass, the same listing of
+../../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
+13.5 for sm_100a, the only witness for R2UR. These were recorded with the
+commands in gen.sh on a linux/arm64 host with CUDA 13.5 (V13.5.37)
+installed, not in the image; rerunning gen.sh in the image reproduces them
+byte for byte.
+
+liverange/batchargmax.sm_121a.wide.sass is BatchArgmax, from
+examples/llama-infer/forward.cu, as NVRTC built it for a Llama-3.2-1B f32
+serving capture on GB10 (sm_121, CUDA 13.5): module 0000 of the capture,
+SHA-256 63b4a21a086eae5e84e2f1e2f94ab7662546c0c651230af7bc5d84134ff636a7.
+It is the listing's header and BatchArgmax's whole text section from
+
+	nvdisasm -c --print-life-ranges --life-range-mode wide module.cubin
+
+with nothing changed. It holds WARPSYNC.ALL and BREAK.RELIABLE, with and
+without a predicate operand.
+
+# Wait fixtures
+
+waits/causalflashattentiondecode.sm_121.sass is `nvdisasm -c` of module
+0001 of the same capture (SHA-256
+c8e82bb2bb9e47b90334fb1b0968656af82e1cc2a9cf34d25dd282279377293f), which
+holds CausalFlashAttentionDecode alone. waits/spin.sm_121a.sass is spin.cu
+built for sm_121a and disassembled by nvdisasm 13.5; waits/gen.sh records
+it, and it was recorded as the life-range witnesses were.
+TestWaitsOfRealKernels classifies the loops of both and of BatchArgmax.
+
 # Effect fixtures
 
 effects-sm90.cu, effects-sm90.cubin.hex and effects-sm90.sass are copies of

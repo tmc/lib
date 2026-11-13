@@ -5,6 +5,7 @@ package cudasass
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -348,6 +349,9 @@ const (
 // and sleep hints of the spin loops [CFG.Waits] reads, and the branches a
 // control flow graph must recognize wherever they appear. The base mnemonic is the
 // part before the first dot.
+//
+// An opcode that also has an entry in [opcodeModifiers] is covered only
+// with the modifiers listed there.
 var opcodeClasses = map[string]OpcodeClass{
 	"MOV":       {Defs: 1, width: pairs64},
 	"S2R":       {Defs: 1},
@@ -360,8 +364,8 @@ var opcodeClasses = map[string]OpcodeClass{
 	"LOP3":      {Defs: 1, leadPreds: true}, // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
 	"SHF":       {Defs: 1},
 	"POPC":      {Defs: 1},
-	"ISETP":     {Defs: 2}, // ISETP.GE.AND P0, PT, R0, R1, PT
-	"UISETP":    {Defs: 2},
+	"ISETP":     {Defs: 2, width: pairs64}, // ISETP.GE.AND P0, PT, R0, R1, PT; ISETP.GE.S64.AND P0, PT, R2, UR14, PT reads R2:R3 and UR14:UR15
+	"UISETP":    {Defs: 2, width: pairs64},
 	"ULOP3":     {Defs: 1, leadPreds: true},
 	"UIADD3":    {Defs: 1, carryOuts: true, width: pairs64},
 	"UIMAD":     {Defs: 1, width: wide},
@@ -411,13 +415,69 @@ var opcodeClasses = map[string]OpcodeClass{
 	"NOP":       {},
 	"NANOSLEEP": {},
 	"YIELD":     {},
+
+	// The opcodes below are covered on the witness of nvdisasm's wide
+	// life ranges, which mark each register an instruction reads or
+	// writes; see TestDefsUsesAgreesWithWideLifeRanges and
+	// testdata/README.md. Each is covered only with the modifiers
+	// [opcodeModifiers] lists.
+	"LEA":      {Defs: 1, carryOuts: true},                 // LEA Rd, P0, Ra, Rb, 0x2: P0 is the carry-out; LEA.HI.X Rd, Ra, Rb, Rc, 0x2, P0 reads it
+	"ULEA":     {Defs: 1, carryOuts: true},                 // ULEA URd, UP0, URa, URb, 0x3; ULEA.HI.X URd, URa, URb, URc, 0x3, UP0
+	"FSETP":    {Defs: 2},                                  // FSETP.GEU.AND P0, PT, Ra, Rb, P1
+	"FSEL":     {Defs: 1},                                  // FSEL Rd, Ra, Rb, !P0
+	"FMNMX":    {Defs: 1},                                  // FMNMX Rd, Ra, Rb, !PT: the predicate picks max or min
+	"MUFU":     {Defs: 1},                                  // MUFU.EX2 Rd, Ra
+	"FCHK":     {Defs: 1},                                  // FCHK P0, Ra, Rb: P0 is set when a/b needs the slow path
+	"HADD2":    {Defs: 1, FloatAccum: true},                // HADD2.F32 Rd, -RZ, Ra.H0_H0; HADD2 Rd, Ra.H0_H0, Rb.H1_H1
+	"VIMNMX":   {Defs: 1},                                  // VIMNMX.S32 Rd, Ra, Rb, PT
+	"UVIMNMX":  {Defs: 1},                                  // UVIMNMX.S32 URd, URa, URb, UPT
+	"IMNMX":    {Defs: 1, leadPreds: true, width: pairs64}, // IMNMX.S64 PT, PT, Rd, Ra, Rb, PT, !PT; the leading predicates are PT in every listing seen
+	"USHF":     {Defs: 1},                                  // USHF.L.U64.HI URd, URa, 0x2, URb: 32-bit despite .U64
+	"R2UR":     {Defs: 1},                                  // R2UR URd, Ra
+	"WARPSYNC": {},                                         // WARPSYNC.ALL
+	"BREAK":    {},                                         // @P0 BREAK.RELIABLE P1, B1 reads P0 and P1; B1 is a convergence barrier, not a register
+}
+
+// opcodeModifiers lists, for some opcodes of [opcodeClasses], every
+// modifier their entry covers. An instruction with any other modifier is
+// outside the covered subset: a modifier can change an operand's width or
+// make the instruction a branch, as WARPSYNC.COLLECTIVE Rm, `(target) is,
+// and an entry must not cover a form nobody has looked at.
+var opcodeModifiers = map[string]string{
+	"LEA":      "HI X SX32",
+	"ULEA":     "HI X SX32",
+	"FSETP":    "F LT EQ LE GT NE GE NUM NAN LTU EQU LEU GTU NEU GEU T AND OR XOR FTZ",
+	"FSEL":     "",
+	"FMNMX":    "FTZ NAN",
+	"MUFU":     "COS SIN EX2 LG2 RCP RSQ SQRT TANH RCP64H RSQ64H",
+	"FCHK":     "",
+	"HADD2":    "F32 SAT",
+	"VIMNMX":   "S32 U32",
+	"UVIMNMX":  "S32 U32",
+	"IMNMX":    "S64 U64",
+	"USHF":     "L R U32 S32 U64 HI",
+	"R2UR":     "",
+	"WARPSYNC": "ALL",
+	"BREAK":    "RELIABLE",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
 // covered subset. Callers must not substitute a default for false.
 func Classify(opcode string) (OpcodeClass, bool) {
-	c, ok := opcodeClasses[BaseOpcode(opcode)]
-	return c, ok
+	base := BaseOpcode(opcode)
+	c, ok := opcodeClasses[base]
+	if !ok {
+		return OpcodeClass{}, false
+	}
+	if mods, checked := opcodeModifiers[base]; checked {
+		allowed := strings.Fields(mods)
+		for _, m := range strings.Split(strings.ToUpper(strings.TrimSpace(opcode)), ".")[1:] {
+			if !slices.Contains(allowed, m) {
+				return OpcodeClass{}, false
+			}
+		}
+	}
+	return c, true
 }
 
 // splitOperands splits an operand list on commas outside brackets, so that a

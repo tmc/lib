@@ -14,7 +14,7 @@ import (
 )
 
 // sassSeeds are the nvdisasm listings Parse is fuzzed from.
-var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass", "testdata/mnemonics/*.sass", "testdata/liverange/*.sass"}
+var sassSeeds = []string{"testdata/*.sass", "testdata/roundtrip/*.sass", "testdata/mnemonics/*.sass", "testdata/liverange/*.sass", "testdata/waits/*.sass"}
 
 // cubinSeeds are the hex-encoded CUDA ELF images ReadToolchains is fuzzed from.
 var cubinSeeds = []string{"testdata/*.cubin.hex", "testdata/roundtrip/*.cubin.hex"}
@@ -243,7 +243,10 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/mnemonics/probe.cu":                   "CUDA source of the mnemonic controls, not a disassembly",
 		"testdata/mnemonics/gen.sh":                     "records the mnemonic controls",
 		"testdata/liverange/cs2r.cu":                    "CUDA source of the CS2R life-range witness, not a disassembly",
+		"testdata/liverange/defsuses.cu":                "CUDA source of the wide life-range witness, not a disassembly",
 		"testdata/liverange/gen.sh":                     "records the life-range witnesses",
+		"testdata/waits/spin.cu":                        "CUDA source of the spin-wait fixture, not a disassembly",
+		"testdata/waits/gen.sh":                         "records the spin-wait fixture",
 		"testdata/liverange/tool-versions.txt":          "toolkit and image that recorded the life-range witnesses",
 		"testdata/mnemonics/tool-versions.txt":          "toolkit and image that recorded the mnemonic controls",
 		"testdata/mnemonics/sm_90.ptx":                  "PTX the sm_90 mnemonic control was assembled from",

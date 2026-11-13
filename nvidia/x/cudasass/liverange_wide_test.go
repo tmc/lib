@@ -1,0 +1,183 @@
+package cudasass_test
+
+import (
+	"bufio"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/tmc/lib/nvidia/x/cudasass"
+)
+
+// wideFixtures are nvdisasm --print-life-ranges --life-range-mode wide
+// listings, each with the number of instructions whose DefsUses
+// TestDefsUsesAgreesWithWideLifeRanges compares, so that a parse that lost
+// some cannot pass by comparing fewer.
+var wideFixtures = []struct {
+	path     string
+	compared int
+}{
+	// testdata/liverange/defsuses.cu, recorded by gen.sh with nvdisasm 13.5.
+	{"testdata/liverange/defsuses.sm_90.wide.sass", 591},
+	{"testdata/liverange/defsuses.sm_121a.wide.sass", 586},
+	// BatchArgmax from a Llama-3.2-1B serving capture; see testdata/README.md.
+	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
+	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
+	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
+	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 96},
+}
+
+// TestDefsUsesAgreesWithWideLifeRanges checks DefsUses instruction by
+// instruction against nvdisasm's wide life ranges, which mark, for each
+// register an instruction touches, whether it reads it (v), writes it (^)
+// or both (x). Every instruction DefsUses covers must define and use
+// exactly the registers nvdisasm marks, except CALL and RET, whose
+// effects follow the calling convention, which DefsUses does not model.
+//
+// Each opcode added to the covered subset with this witness must be
+// compared at least once, so that a fixture that stops exercising it
+// fails instead of passing vacuously.
+func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
+	seen := map[string]int{}
+	for _, fx := range wideFixtures {
+		t.Run(fx.path[strings.LastIndexByte(fx.path, '/')+1:], func(t *testing.T) {
+			data, err := os.ReadFile(fx.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := cudasass.ParseString(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			marks, err := parseWideLifeRanges(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			compared := 0
+			for _, fn := range d.Functions {
+				for _, inst := range fn.Instructions {
+					base := cudasass.BaseOpcode(inst.Opcode)
+					defs, uses, ok := cudasass.DefsUses(inst)
+					if !ok || base == "CALL" || base == "RET" {
+						continue
+					}
+					m, ok := marks[wideKey{fn.Name, inst.Address}]
+					if !ok {
+						t.Errorf("%s %#x %s: no life-range row", fn.Name, inst.Address, inst.Opcode)
+						continue
+					}
+					compared++
+					seen[base]++
+					if got, want := registerNames(defs), m.defs; !slices.Equal(got, want) {
+						t.Errorf("%s %#x %s %s %s: defs %v, nvdisasm %v", fn.Name, inst.Address, inst.Predicate, inst.Opcode, inst.Operands, got, want)
+					}
+					if got, want := registerNames(uses), m.uses; !slices.Equal(got, want) {
+						t.Errorf("%s %#x %s %s %s: uses %v, nvdisasm %v", fn.Name, inst.Address, inst.Predicate, inst.Opcode, inst.Operands, got, want)
+					}
+				}
+			}
+			if compared != fx.compared {
+				t.Errorf("compared %d instructions, want %d", compared, fx.compared)
+			}
+		})
+	}
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK"} {
+		if seen[op] == 0 {
+			t.Errorf("no fixture compares %s", op)
+		}
+	}
+}
+
+type wideKey struct {
+	fn   string
+	addr uint64
+}
+
+type wideMarks struct{ defs, uses []string }
+
+var (
+	wideSection = regexp.MustCompile(`^\s*\.section\s+\.text\.([^,]+),`)
+	wideInst    = regexp.MustCompile(`^\s+/\*([0-9a-f]+)\*/`)
+	wideNumber  = regexp.MustCompile(`\d+`)
+)
+
+// parseWideLifeRanges returns the registers nvdisasm marks as defined and
+// used at each instruction of a wide life-range listing. Each function's
+// table opens with a header naming one column per register, in four
+// cells: GPR, PRED, UGPR and UPRED; a register's column is that of the
+// last digit of its number.
+func parseWideLifeRanges(listing string) (map[wideKey]wideMarks, error) {
+	out := make(map[wideKey]wideMarks)
+	var fn string
+	var cols map[int]string
+	sc := bufio.NewScanner(strings.NewReader(listing))
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		if m := wideSection.FindStringSubmatch(line); m != nil {
+			fn, cols = m[1], nil
+			continue
+		}
+		at := strings.Index(line, "//")
+		if at < 0 {
+			continue
+		}
+		table := line[at:]
+		if strings.Contains(table, "#") && wideNumber.MatchString(table) && !strings.Contains(table, "GPR") && cols == nil {
+			cols = make(map[int]string)
+			classes := []string{"R", "P", "UR", "UP"}
+			pos := at
+			for _, cell := range strings.Split(table, "|") {
+				if strings.Contains(cell, "#") && len(classes) > 0 {
+					for _, loc := range wideNumber.FindAllStringIndex(cell, -1) {
+						cols[pos+loc[1]-1] = classes[0] + cell[loc[0]:loc[1]]
+					}
+					classes = classes[1:]
+				}
+				pos += len(cell) + 1
+			}
+			continue
+		}
+		m := wideInst.FindStringSubmatch(line[:at])
+		if m == nil || cols == nil {
+			continue
+		}
+		addr, err := strconv.ParseUint(m[1], 16, 64)
+		if err != nil {
+			return nil, err
+		}
+		var w wideMarks
+		for c, reg := range cols {
+			if c >= len(line) {
+				continue
+			}
+			switch line[c] {
+			case '^':
+				w.defs = append(w.defs, reg)
+			case 'v':
+				w.uses = append(w.uses, reg)
+			case 'x':
+				w.defs = append(w.defs, reg)
+				w.uses = append(w.uses, reg)
+			}
+		}
+		slices.Sort(w.defs)
+		slices.Sort(w.uses)
+		out[wideKey{fn, addr}] = w
+	}
+	return out, sc.Err()
+}
+
+// registerNames returns the sorted, distinct names of regs, as nvdisasm's
+// table heads its columns.
+func registerNames(regs []cudasass.Register) []string {
+	var out []string
+	for _, r := range regs {
+		out = append(out, r.String())
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}

@@ -1,0 +1,325 @@
+	.target	sm_121a
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.walk                --------------------------
+	.section	.text.walk,"ax",@progbits
+	.align	128
+        .global         walk
+        .type           walk,@function
+        .size           walk,(.L_x_24 - walk)
+        .other          walk,@"STO_CUDA_ENTRY STV_DEFAULT"
+walk:
+.text.walk:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   S2R R2, SR_TID.X ;
+        /*0020*/                   LDCU.64 UR6, c[0x0][0x388] ;
+        /*0030*/                   HFMA2 R3, -RZ, RZ, 0, 0 ;
+        /*0040*/                   BSSY B0, `(.L_x_0) ;
+        /*0050*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0060*/                   LDCU.64 UR10, c[0x0][0x388] ;
+        /*0070*/                   LDCU.64 UR8, c[0x0][0x380] ;
+        /*0080*/                   ISETP.GE.S64.AND P0, PT, R2, UR6, PT ;
+        /*0090*/                   MOV R6, R2 ;
+        /*00a0*/               @P0 BRA `(.L_x_1) ;
+        /*00b0*/                   LDCU UR7, c[0x0][0x390] ;
+        /*00c0*/                   MOV.64 R6, R2 ;
+        /*00d0*/                   BSSY B1, `(.L_x_1) ;
+        /*00e0*/                   USHF.R.S32.HI UR6, URZ, 0x1f, UR7 ;
+        /*00f0*/                   MOV R4, UR7 ;
+        /*0100*/                   MOV R5, UR6 ;
+.L_x_3:
+        /*0110*/                   LEA R8, P0, R6, UR8, 0x2 ;
+        /*0120*/                   LEA.HI.X R9, R6, UR9, R7, 0x2, P0 ;
+        /*0130*/                   LDG.E.STRONG.SYS R8, desc[UR4][R8.64] ;
+        /*0140*/                   YIELD ;
+        /*0150*/                   ISETP.NE.U32.AND P0, PT, R8, RZ, PT ;
+        /*0160*/               @P0 BRA `(.L_x_2) ;
+        /*0170*/                   IADD.64 R6, R4, R6 ;
+        /*0180*/                   ISETP.GE.S64.AND P0, PT, R6, UR10, PT ;
+        /*0190*/              @!P0 BRA `(.L_x_3) ;
+.L_x_2:
+        /*01a0*/                   BSYNC B1 ;
+.L_x_1:
+        /*01b0*/                   BSYNC B0 ;
+.L_x_0:
+        /*01c0*/                   LDCU.64 UR6, c[0x0][0x398] ;
+        /*01d0*/                   LEA R4, P0, R2, UR6, 0x2 ;
+        /*01e0*/                   LEA.HI.X R5, R2, UR7, RZ, 0x2, P0 ;
+        /*01f0*/                   STG.E desc[UR4][R4.64], R6 ;
+.L_x_17:
+        /*0200*/                   EXIT ;
+.L_x_4:
+        /*0210*/                   BRA `(.L_x_4);
+        /*0220*/                   NOP;
+        /*0230*/                   NOP;
+        /*0240*/                   NOP;
+        /*0250*/                   NOP;
+        /*0260*/                   NOP;
+        /*0270*/                   NOP;
+        /*0280*/                   NOP;
+        /*0290*/                   NOP;
+        /*02a0*/                   NOP;
+        /*02b0*/                   NOP;
+        /*02c0*/                   NOP;
+        /*02d0*/                   NOP;
+        /*02e0*/                   NOP;
+        /*02f0*/                   NOP;
+.L_x_24:
+
+
+//--------------------- .text.spin_vimnmx         --------------------------
+	.section	.text.spin_vimnmx,"ax",@progbits
+	.align	128
+        .global         spin_vimnmx
+        .type           spin_vimnmx,@function
+        .size           spin_vimnmx,(.L_x_25 - spin_vimnmx)
+        .other          spin_vimnmx,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_vimnmx:
+.text.spin_vimnmx:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   LDCU UR6, c[0x0][0x388] ;
+.L_x_5:
+        /*0040*/                   LDG.E.STRONG.SYS R0, desc[UR4][R2.64] ;
+        /*0050*/                   VIMNMX.S32 R0, R0, UR6, PT ;
+        /*0060*/                   ISETP.NE.U32.AND P0, PT, R0, RZ, PT ;
+        /*0070*/              @!P0 BRA `(.L_x_5) ;
+        /*0080*/                   S2R R5, SR_TID.X ;
+        /*0090*/                   LDC.64 R2, c[0x0][0x390] ;
+        /*00a0*/                   HFMA2 R7, -RZ, RZ, 0, 5.9604644775390625e-08 ;
+        /*00b0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*00c0*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_18:
+        /*00d0*/                   EXIT ;
+.L_x_6:
+        /*00e0*/                   BRA `(.L_x_6);
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_25:
+
+
+//--------------------- .text.spin_select         --------------------------
+	.section	.text.spin_select,"ax",@progbits
+	.align	128
+        .global         spin_select
+        .type           spin_select,@function
+        .size           spin_select,(.L_x_26 - spin_select)
+        .other          spin_select,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_select:
+.text.spin_select:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   HFMA2 R0, -RZ, RZ, 0, 0 ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   NOP ;
+.L_x_7:
+        /*0040*/                   LOP3.LUT P0, RZ, R0, 0x1, RZ, 0xc0, !PT ;
+        /*0050*/               @P0 LDC.64 R2, c[0x0][0x380] ;
+        /*0060*/              @!P0 LDC.64 R4, c[0x0][0x388] ;
+        /*0070*/               @P0 LDG.E.STRONG.SYS R2, desc[UR4][R2.64] ;
+        /*0080*/              @!P0 LDG.E.STRONG.SYS R4, desc[UR4][R4.64] ;
+        /*0090*/                   IADD R0, R0, 0x1 ;
+        /*00a0*/               @P0 FSETP.GT.AND P1, PT, R2, RZ, PT ;
+        /*00b0*/              @!P0 FSETP.GT.AND P1, PT, R4, RZ, PT ;
+        /*00c0*/              @!P1 BRA `(.L_x_7) ;
+        /*00d0*/                   S2R R5, SR_TID.X ;
+        /*00e0*/                   LDC.64 R2, c[0x0][0x390] ;
+        /*00f0*/                   MOV R7, 0x3f800000 ;
+        /*0100*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*0110*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_19:
+        /*0120*/                   EXIT ;
+.L_x_8:
+        /*0130*/                   BRA `(.L_x_8);
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+        /*0180*/                   NOP;
+        /*0190*/                   NOP;
+        /*01a0*/                   NOP;
+        /*01b0*/                   NOP;
+        /*01c0*/                   NOP;
+        /*01d0*/                   NOP;
+        /*01e0*/                   NOP;
+        /*01f0*/                   NOP;
+.L_x_26:
+
+
+//--------------------- .text.spin_mufu           --------------------------
+	.section	.text.spin_mufu,"ax",@progbits
+	.align	128
+        .global         spin_mufu
+        .type           spin_mufu,@function
+        .size           spin_mufu,(.L_x_27 - spin_mufu)
+        .other          spin_mufu,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_mufu:
+.text.spin_mufu:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   NOP ;
+.L_x_9:
+        /*0040*/                   LDG.E.STRONG.SYS R0, desc[UR4][R2.64] ;
+        /*0050*/                   FSETP.GEU.AND P0, PT, R0, -126, PT ;
+        /*0060*/              @!P0 FMUL R0, R0, 0.5 ;
+        /*0070*/                   MUFU.EX2 R4, R0 ;
+        /*0080*/              @!P0 FMUL R4, R4, R4 ;
+        /*0090*/                   FSETP.GEU.AND P0, PT, R4, 2, PT ;
+        /*00a0*/              @!P0 BRA `(.L_x_9) ;
+        /*00b0*/                   S2R R5, SR_TID.X ;
+        /*00c0*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*00d0*/                   HFMA2 R7, -RZ, RZ, 1.875, 0 ;
+        /*00e0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*00f0*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_20:
+        /*0100*/                   EXIT ;
+.L_x_10:
+        /*0110*/                   BRA `(.L_x_10);
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+        /*0180*/                   NOP;
+        /*0190*/                   NOP;
+        /*01a0*/                   NOP;
+        /*01b0*/                   NOP;
+        /*01c0*/                   NOP;
+        /*01d0*/                   NOP;
+        /*01e0*/                   NOP;
+        /*01f0*/                   NOP;
+.L_x_27:
+
+
+//--------------------- .text.spin_fmnmx          --------------------------
+	.section	.text.spin_fmnmx,"ax",@progbits
+	.align	128
+        .global         spin_fmnmx
+        .type           spin_fmnmx,@function
+        .size           spin_fmnmx,(.L_x_28 - spin_fmnmx)
+        .other          spin_fmnmx,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_fmnmx:
+.text.spin_fmnmx:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   LDCU UR6, c[0x0][0x388] ;
+.L_x_11:
+        /*0040*/                   LDG.E.STRONG.SYS R0, desc[UR4][R2.64] ;
+        /*0050*/                   FMNMX R0, R0, UR6, !PT ;
+        /*0060*/                   FSETP.GEU.AND P0, PT, R0, 1, PT ;
+        /*0070*/              @!P0 BRA `(.L_x_11) ;
+        /*0080*/                   S2R R5, SR_TID.X ;
+        /*0090*/                   LDC.64 R2, c[0x0][0x390] ;
+        /*00a0*/                   HFMA2 R7, -RZ, RZ, 1.875, 0 ;
+        /*00b0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*00c0*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_21:
+        /*00d0*/                   EXIT ;
+.L_x_12:
+        /*00e0*/                   BRA `(.L_x_12);
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_28:
+
+
+//--------------------- .text.spin_half           --------------------------
+	.section	.text.spin_half,"ax",@progbits
+	.align	128
+        .global         spin_half
+        .type           spin_half,@function
+        .size           spin_half,(.L_x_29 - spin_half)
+        .other          spin_half,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_half:
+.text.spin_half:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   NOP ;
+.L_x_13:
+        /*0040*/                   LDG.E.U16.STRONG.SYS R0, desc[UR4][R2.64] ;
+        /*0050*/                   HADD2.F32 R0, -RZ, R0.H0_H0 ;
+        /*0060*/                   FSETP.NEU.AND P0, PT, R0, RZ, PT ;
+        /*0070*/              @!P0 BRA `(.L_x_13) ;
+        /*0080*/                   S2R R5, SR_TID.X ;
+        /*0090*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*00a0*/                   HFMA2 R7, -RZ, RZ, 1.875, 0 ;
+        /*00b0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*00c0*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_22:
+        /*00d0*/                   EXIT ;
+.L_x_14:
+        /*00e0*/                   BRA `(.L_x_14);
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_29:
+
+
+//--------------------- .text.spin_fsetp          --------------------------
+	.section	.text.spin_fsetp,"ax",@progbits
+	.align	128
+        .global         spin_fsetp
+        .type           spin_fsetp,@function
+        .size           spin_fsetp,(.L_x_30 - spin_fsetp)
+        .other          spin_fsetp,@"STO_CUDA_ENTRY STV_DEFAULT"
+spin_fsetp:
+.text.spin_fsetp:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x380] ;
+        /*0020*/                   LDCU.64 UR4, c[0x0][0x358] ;
+        /*0030*/                   NOP ;
+.L_x_15:
+        /*0040*/                   LDG.E.STRONG.SYS R0, desc[UR4][R2.64] ;
+        /*0050*/                   FSETP.GTU.AND P0, PT, R0, 0.5, PT ;
+        /*0060*/              @!P0 BRA `(.L_x_15) ;
+        /*0070*/                   S2R R5, SR_TID.X ;
+        /*0080*/                   LDC.64 R2, c[0x0][0x388] ;
+        /*0090*/                   HFMA2 R7, -RZ, RZ, 1.875, 0 ;
+        /*00a0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*00b0*/                   STG.E desc[UR4][R2.64], R7 ;
+.L_x_23:
+        /*00c0*/                   EXIT ;
+.L_x_16:
+        /*00d0*/                   BRA `(.L_x_16);
+        /*00e0*/                   NOP;
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_30:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4

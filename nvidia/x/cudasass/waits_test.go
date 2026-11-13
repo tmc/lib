@@ -2,6 +2,7 @@ package cudasass_test
 
 import (
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -161,9 +162,9 @@ func TestWaits(t *testing.T) {
 			Reason: "no exit condition depends on a %globaltimer read inside the loop",
 			Loads:  []uint64{0x30},
 		}}},
-		{"flag through an unclassified opcode", strings.Replace(unboundedSpin, "ISETP.NE.AND P0, PT, R0, RZ, PT", "IMNMX P0, PT, R0, RZ, PT", 1), []cudasass.Wait{{
+		{"flag through an unclassified opcode", strings.Replace(unboundedSpin, "ISETP.NE.AND P0, PT, R0, RZ, PT", "HSETP2.NE.AND P0, PT, R0.H0_H0, RZ.H0_H0, PT", 1), []cudasass.Wait{{
 			Function: "k", Address: 0x30,
-			Reason: "an exit condition depends on IMNMX, outside the covered subset",
+			Reason: "an exit condition depends on HSETP2.NE.AND, outside the covered subset",
 		}}},
 		// A deadline on the high word of %globaltimer alone reads the
 		// second register of CS2R's pair.
@@ -192,6 +193,11 @@ func TestWaits(t *testing.T) {
 		// exit compares the index with R12, set before the loop, and the
 		// 128-bit load into R8 writes R8 to R11, not R12. It is not a wait.
 		{"grid-stride copy beside a vector load", gridStrideCopy, nil},
+		// A dot product, from BatchLinearGEMV in the same capture: the
+		// weight address is a LEA and LEA.HI.X with a carry, and the exit
+		// compares the index with R13, set before the loop. It is not a
+		// wait.
+		{"dot product through LEA.HI.X", dotProduct, nil},
 		{"spin count", countedSpin, []cudasass.Wait{{
 			Function: "k", Address: 0x40, Class: cudasass.WaitCounted,
 			Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
@@ -288,4 +294,128 @@ k:
         /*00c0*/                   EXIT ;
 .L_x_1:
         /*00d0*/                   BRA ` + "`" + `(.L_x_1);
+`
+
+// TestWaitsOfRealKernels classifies the loops of whole kernels whose exit
+// conditions reach LEA, FSETP, FSEL, FMNMX, MUFU, FCHK, HADD2, VIMNMX,
+// WARPSYNC or BREAK. Barriers (WaitLocal) are left out.
+//
+// BatchArgmax and CausalFlashAttentionDecode are two of the kernels a
+// Llama-3.2-1B serving capture launched (see testdata/README.md). Their
+// loops step through rows, keys and reduction strides; no exit depends on
+// a load, so none is a wait, except the CausalFlashAttentionDecode loop
+// that calls the division slow path. The softmax loops, through FMNMX and
+// MUFU.EX2, compare a key index, not a score.
+//
+// spin.cu's waits reach their flag only through those opcodes, and must
+// stay unbounded: covering an opcode must not hide the load an exit
+// depends on.
+func TestWaitsOfRealKernels(t *testing.T) {
+	unbounded := func(fn string, addr uint64, loads ...uint64) cudasass.Wait {
+		return cudasass.Wait{
+			Function: fn, Address: addr, Class: cudasass.WaitUnbounded,
+			Reason: "no exit condition depends on a %globaltimer read inside the loop",
+			Loads:  loads,
+		}
+	}
+	tests := []struct {
+		path string
+		want []cudasass.Wait
+	}{
+		{"testdata/liverange/batchargmax.sm_121a.wide.sass", nil},
+		{"testdata/waits/causalflashattentiondecode.sm_121.sass", []cudasass.Wait{{
+			Function: "CausalFlashAttentionDecode", Address: 0x15c0,
+			Reason: "the loop calls a subroutine",
+		}}},
+		{"testdata/waits/spin.sm_121a.sass", []cudasass.Wait{
+			{
+				Function: "walk", Address: 0x110, Class: cudasass.WaitCounted,
+				Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
+				Loads:  []uint64{0x130},
+			},
+			unbounded("spin_vimnmx", 0x40, 0x40),
+			unbounded("spin_select", 0x40, 0x70, 0x80),
+			unbounded("spin_mufu", 0x40, 0x40),
+			unbounded("spin_fmnmx", 0x40, 0x40),
+			unbounded("spin_half", 0x40, 0x40),
+			unbounded("spin_fsetp", 0x40, 0x40),
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.path[strings.LastIndexByte(tt.path, '/')+1:], func(t *testing.T) {
+			data, err := os.ReadFile(tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := cudasass.ParseString(string(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []cudasass.Wait
+			for _, fn := range d.Functions {
+				g, err := cudasass.NewCFG(fn)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, w := range g.Waits() {
+					if w.Class != cudasass.WaitLocal {
+						got = append(got, w)
+					}
+				}
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Waits =\n%+v\nwant\n%+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// dotProduct is BatchLinearGEMV from a GB10 capture up to the end of its
+// strided dot product, with an EXIT in place of the warp reduction that
+// follows.
+const dotProduct = `
+	.section	.text.k,"ax",@progbits
+k:
+.text.k:
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   S2R R0, SR_CTAID.X ;
+        /*0020*/                   S2UR UR5, SR_CTAID.Y ;
+        /*0030*/                   LDC R2, c[0x0][0x3a8] ;
+        /*0040*/                   LDC R3, c[0x0][0x3a4] ;
+        /*0050*/                   ISETP.LE.AND P0, PT, R2, UR5, PT ;
+        /*0060*/                   ISETP.GE.OR P0, PT, R0, R3, P0 ;
+        /*0070*/               @P0 EXIT ;
+        /*0080*/                   S2R R2, SR_TID.X ;
+        /*0090*/                   LDC R13, c[0x0][0x3a0] ;
+        /*00a0*/                   LDCU.64 UR6, c[0x0][0x358] ;
+        /*00b0*/                   BSSY.RECONVERGENT B0, ` + "`" + `(.L_x_293) ;
+        /*00c0*/                   HFMA2 R10, -RZ, RZ, 0, 0 ;
+        /*00d0*/                   LDCU.64 UR8, c[0x0][0x380] ;
+        /*00e0*/                   ISETP.GE.AND P0, PT, R2, R13, PT ;
+        /*00f0*/               @P0 BRA ` + "`" + `(.L_x_294) ;
+        /*0100*/                   LDC R12, c[0x0][0x360] ;
+        /*0110*/                   MOV R10, RZ ;
+        /*0120*/                   MOV R11, R2 ;
+        /*0130*/                   LDC.64 R8, c[0x0][0x388] ;
+.L_x_295:
+        /*0140*/                   SHF.R.S32.HI R5, RZ, 0x1f, R11 ;
+        /*0150*/                   MOV R4, R11 ;
+        /*0160*/                   IMAD.WIDE R14, R13, UR5, R4 ;
+        /*0170*/                   IMAD R5, R0, R13, R11 ;
+        /*0180*/                   LEA R6, P0, R14, UR8, 0x2 ;
+        /*0190*/                   IMAD.WIDE R4, R5, 0x4, R8 ;
+        /*01a0*/                   LEA.HI.X R7, R14, UR9, R15, 0x2, P0 ;
+        /*01b0*/                   LDG.E R4, desc[UR6][R4.64] ;
+        /*01c0*/                   LDG.E R7, desc[UR6][R6.64] ;
+        /*01d0*/                   IADD R11, R12, R11 ;
+        /*01e0*/                   ISETP.GE.AND P0, PT, R11, R13, PT ;
+        /*01f0*/                   FFMA R10, R7, R4, R10 ;
+        /*0200*/              @!P0 BRA ` + "`" + `(.L_x_295) ;
+.L_x_294:
+        /*0210*/                   NOP ;
+        /*0220*/                   BSYNC.RECONVERGENT B0 ;
+.L_x_293:
+        /*0230*/                   EXIT ;
+.L_x_296:
+        /*0240*/                   BRA ` + "`" + `(.L_x_296);
 `
