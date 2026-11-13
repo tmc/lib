@@ -56,7 +56,7 @@
       "location": {
         "kernel": "k11",
         "pc": 240,
-        "file": "/home/tmc/k11.cu",
+        "file": "/home/user/k11.cu",
         "line": 9
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k11\": 15 instructions, at 0x00f0, 0x0120, 0x0160, +12 more",

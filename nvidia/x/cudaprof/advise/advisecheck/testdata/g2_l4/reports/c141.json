@@ -56,7 +56,7 @@
       "location": {
         "kernel": "n03",
         "pc": 192,
-        "file": "/home/tmc/n03.cu",
+        "file": "/home/user/n03.cu",
         "line": 28
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"n03\": 3 instructions, at 0x00c0, 0x0590, 0x05e0",

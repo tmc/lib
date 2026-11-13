@@ -118,7 +118,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -151,7 +151,7 @@
       "location": {
         "kernel": "k03",
         "pc": 288,
-        "file": "/home/tmc/k03.cu",
+        "file": "/home/user/k03.cu",
         "line": 10
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k03\": 3 instructions, at 0x0120, 0x0250, 0x0b30",

@@ -55,7 +55,7 @@
       "evidence_level": "suspected",
       "location": {
         "kernel": "k05",
-        "file": "/home/tmc/k05.cu",
+        "file": "/home/user/k05.cu",
         "line": 1
       },
       "finding": "Register scoreboard latency stall: stall_scoreboard is 74.5% of stalls on MOV at PC 0x0000 in kernel \"k05\" (81223 stall cycles)",
@@ -89,7 +89,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -122,7 +122,7 @@
       "location": {
         "kernel": "k05",
         "pc": 1200,
-        "file": "/home/tmc/k05.cu",
+        "file": "/home/user/k05.cu",
         "line": 31
       },
       "finding": "Wide address arithmetic (IMAD.WIDE.U32) in kernel \"k05\": 1 instructions, at 0x04b0",

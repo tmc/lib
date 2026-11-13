@@ -55,7 +55,7 @@
       "evidence_level": "suspected",
       "location": {
         "kernel": "k02",
-        "file": "/home/tmc/k02.cu",
+        "file": "/home/user/k02.cu",
         "line": 5
       },
       "finding": "Barrier synchronization latency: stall_wait is 54.1% of stalls on MOV at PC 0x0000 in kernel \"k02\" (1968762 stall cycles)",
@@ -89,7 +89,7 @@
       "location": {
         "kernel": "k02",
         "pc": 576,
-        "file": "/home/tmc/k02.cu",
+        "file": "/home/user/k02.cu",
         "line": 38
       },
       "finding": "Tensor path of kernel \"k02\": HMMA \u00d71024",
@@ -122,7 +122,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -155,7 +155,7 @@
       "location": {
         "kernel": "k02",
         "pc": 432,
-        "file": "/home/tmc/k02.cu",
+        "file": "/home/user/k02.cu",
         "line": 14
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k02\": 2 instructions, at 0x01b0, 0x82a0",

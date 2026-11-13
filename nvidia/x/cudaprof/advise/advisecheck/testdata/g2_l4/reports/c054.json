@@ -56,7 +56,7 @@
       "location": {
         "kernel": "k08",
         "pc": 8448,
-        "file": "/home/tmc/k08.cu",
+        "file": "/home/user/k08.cu",
         "line": 28
       },
       "finding": "Peak register pressure of 134 GPRs in kernel \"k08\" crosses occupancy cliff on sm_89 (>128 GPRs, capping SM occupancy at 12/48 warps, 25.0% across 3 blocks/SM limited by registers)",
@@ -90,7 +90,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -123,7 +123,7 @@
       "location": {
         "kernel": "k08",
         "pc": 176,
-        "file": "/home/tmc/k08.cu",
+        "file": "/home/user/k08.cu",
         "line": 17
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k08\": 126 instructions, at 0x00b0, 0x00e0, 0x0110, +123 more",

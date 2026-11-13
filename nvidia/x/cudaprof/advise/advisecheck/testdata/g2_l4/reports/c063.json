@@ -263,7 +263,7 @@
       "location": {
         "kernel": "k04a",
         "pc": 592,
-        "file": "/home/tmc/k04.cu",
+        "file": "/home/user/k04.cu",
         "line": 6
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04a\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
@@ -296,7 +296,7 @@
       "location": {
         "kernel": "k04b",
         "pc": 560,
-        "file": "/home/tmc/k04.cu",
+        "file": "/home/user/k04.cu",
         "line": 15
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04b\": 12 instructions, at 0x0230, 0x0240, 0x0380, +9 more",
@@ -329,7 +329,7 @@
       "location": {
         "kernel": "k04c",
         "pc": 592,
-        "file": "/home/tmc/k04.cu",
+        "file": "/home/user/k04.cu",
         "line": 24
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04c\": 12 instructions, at 0x0250, 0x0260, 0x02c0, +9 more",
@@ -362,7 +362,7 @@
       "location": {
         "kernel": "k04d",
         "pc": 592,
-        "file": "/home/tmc/k04.cu",
+        "file": "/home/user/k04.cu",
         "line": 33
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k04d\": 12 instructions, at 0x0250, 0x0260, 0x02b0, +9 more",

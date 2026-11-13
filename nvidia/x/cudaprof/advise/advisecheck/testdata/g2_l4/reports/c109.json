@@ -55,7 +55,7 @@
       "evidence_level": "suspected",
       "location": {
         "kernel": "k09",
-        "file": "/home/tmc/k09.cu",
+        "file": "/home/user/k09.cu",
         "line": 7
       },
       "finding": "Barrier synchronization latency: stall_wait is 96.3% of stalls on IMAD.MOV.U32 at PC 0x0000 in kernel \"k09\" (195292 stall cycles)",
@@ -121,7 +121,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -154,7 +154,7 @@
       "location": {
         "kernel": "k09",
         "pc": 2752,
-        "file": "/home/tmc/k09.cu",
+        "file": "/home/user/k09.cu",
         "line": 17
       },
       "finding": "Wide address arithmetic (IMAD.WIDE.U32) in kernel \"k09\": 12 instructions, at 0x0ac0, 0x1b10, 0x2120, +9 more",

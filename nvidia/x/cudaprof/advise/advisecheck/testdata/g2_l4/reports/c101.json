@@ -56,7 +56,7 @@
       "location": {
         "kernel": "k07",
         "pc": 160,
-        "file": "/home/tmc/k07.cu",
+        "file": "/home/user/k07.cu",
         "line": 17
       },
       "finding": "Register spill point detected in kernel \"k07\": 388 local-memory instructions, first STL [R1+0x138], R17;, at 0x00a0, 0x0570, 0x0590, +385 more",
@@ -90,7 +90,7 @@
       "location": {
         "kernel": "k00",
         "pc": 848,
-        "file": "/home/tmc/k00.cu",
+        "file": "/home/user/k00.cu",
         "line": 8
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k00\": 2 instructions, at 0x0350, 0x1040",
@@ -123,7 +123,7 @@
       "location": {
         "kernel": "k07",
         "pc": 240,
-        "file": "/home/tmc/k07.cu",
+        "file": "/home/user/k07.cu",
         "line": 17
       },
       "finding": "Wide address arithmetic (IMAD.WIDE) in kernel \"k07\": 114 instructions, at 0x00f0, 0x0160, 0x01a0, +111 more",
