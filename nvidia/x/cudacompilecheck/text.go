@@ -5,6 +5,8 @@ import (
 	"debug/elf"
 	"fmt"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // TextBytes returns the text bytes of each function in a cubin, keyed by
@@ -13,7 +15,7 @@ import (
 // its caller's section, where it is counted with the caller, or in a
 // section of its own. Constant banks and other sections are not counted.
 func TextBytes(cubin []byte) (map[string]int, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("cudacompilecheck: read cubin: %w", err)
 	}

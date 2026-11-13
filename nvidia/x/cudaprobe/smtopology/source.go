@@ -2,11 +2,12 @@ package smtopology
 
 import (
 	"bytes"
-	"debug/elf"
 	_ "embed"
 	"fmt"
 	"math/rand/v2"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 //go:embed kernel.cu
@@ -56,7 +57,7 @@ func block(w *strings.Builder, name string, seed uint64, n int) {
 // CodeBytes returns the size of a kernel's machine code in a CUBIN: the
 // size of its .text.<kernel> section.
 func CodeBytes(cubin []byte, kernel string) (int, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return 0, fmt.Errorf("parse cubin: %w", err)
 	}

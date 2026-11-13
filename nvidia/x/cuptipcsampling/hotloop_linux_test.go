@@ -31,6 +31,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cupticallback"
 	"github.com/tmc/lib/nvidia/x/cuptipcsampling"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -838,7 +839,7 @@ func sampleHotLoop(ctx driver.Context, inv cuptipcsampling.ReasonInventory, arm 
 
 // cubinFunctionSize returns the size in bytes of a function symbol in a cubin.
 func cubinFunctionSize(cubin []byte, name string) (uint64, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return 0, fmt.Errorf("parse cubin: %w", err)
 	}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -25,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -348,7 +348,7 @@ func (r *rig) compile(unroll int) error {
 // codeBytes returns the size of each kernel's text in a cubin: sh_size of
 // its section .text.<kernel>. Constant sections are not counted.
 func codeBytes(cubin []byte) (map[string]int, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return nil, fmt.Errorf("parse cubin: %w", err)
 	}

@@ -2,10 +2,11 @@ package icacheprobe
 
 import (
 	"bytes"
-	"debug/elf"
 	"fmt"
 	"math/rand/v2"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 // A Block is a straight-line sequence of statements over four 32-bit
@@ -187,7 +188,7 @@ func State(a, b Block, seed uint32, block, mode, n int) uint64 {
 // CodeBytes returns the size of the kernel's machine code in a CUBIN: the
 // size of its .text.<kernel> section.
 func CodeBytes(cubin []byte, kernel string) (int, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return 0, fmt.Errorf("parse cubin: %w", err)
 	}

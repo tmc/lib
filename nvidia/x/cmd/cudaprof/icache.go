@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"debug/elf"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -15,6 +14,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/tmc/lib/nvidia/x/cudacapture"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 const icacheUsage = "usage: cudaprof icache [-grep RE] [-json] [--capture-file-bytes=N] [--capture-total-bytes=N] capture.pprof"
@@ -281,7 +281,7 @@ func medianRatios(sets []IcacheRatios) *IcacheRatios {
 // bytes are the section's size and nothing else: a callee the compiler did
 // not inline lies inside its caller's section and is counted there.
 func kernelSectionBytes(image []byte) map[string][2]uint64 {
-	f, err := elf.NewFile(bytes.NewReader(image))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(image))
 	if err != nil {
 		return nil
 	}

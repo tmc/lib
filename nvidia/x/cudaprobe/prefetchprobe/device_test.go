@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"debug/elf"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -25,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudaoccupancy"
 	"github.com/tmc/lib/nvidia/x/cudaprobe/prefetchprobe"
 	"github.com/tmc/lib/nvidia/x/cudatest"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -471,7 +471,7 @@ func trySpelling(t *testing.T, dev *cuda.Device, i int) any {
 			res.Registers = k.Registers
 		}
 	}
-	if f, err := elf.NewFile(bytes.NewReader(cubin)); err == nil {
+	if f, err := elfinspect.OpenCubin(bytes.NewReader(cubin)); err == nil {
 		if sec := f.Section(".text." + prefetchprobe.SpellKernel); sec != nil {
 			res.CodeBytes = int(sec.Size)
 		}
@@ -537,7 +537,7 @@ func trySpelling(t *testing.T, dev *cuda.Device, i int) any {
 
 // codeBytes returns the total size of the cubin's .text sections.
 func codeBytes(cubin []byte) (int, error) {
-	f, err := elf.NewFile(bytes.NewReader(cubin))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(cubin))
 	if err != nil {
 		return 0, fmt.Errorf("read cubin: %w", err)
 	}
@@ -589,7 +589,7 @@ func (r *rig) load(src, fn string) (*cuda.Kernel, int) {
 		t.Fatalf("compile %s: %v", fn, err)
 	}
 	size := 0
-	if f, err := elf.NewFile(bytes.NewReader(compiled.CUBIN())); err == nil {
+	if f, err := elfinspect.OpenCubin(bytes.NewReader(compiled.CUBIN())); err == nil {
 		if sec := f.Section(".text." + fn); sec != nil {
 			size = int(sec.Size)
 		}

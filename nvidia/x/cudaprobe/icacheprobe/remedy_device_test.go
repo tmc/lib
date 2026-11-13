@@ -2,7 +2,6 @@ package icacheprobe_test
 
 import (
 	"bytes"
-	"debug/elf"
 	"flag"
 	"fmt"
 	"slices"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaprobe/icacheprobe"
+	"github.com/tmc/lib/nvidia/x/elfinspect"
 )
 
 var (
@@ -307,7 +307,7 @@ func TestCodeAddress(t *testing.T) {
 		}
 	}
 	// What the CUBIN itself says about where code goes.
-	f, err := elf.NewFile(bytes.NewReader(c.CUBIN()))
+	f, err := elfinspect.OpenCubin(bytes.NewReader(c.CUBIN()))
 	if err != nil {
 		t.Fatal(err)
 	}
