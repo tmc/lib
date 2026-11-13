@@ -86,6 +86,8 @@ func runAdviseCommand(rawArgs []string) error {
 			return fmt.Errorf("advise: %w", err)
 		}
 	}
+	// After the iteration and base findings, which hold idle rules too.
+	report.AddCotenants(captureIsolation(cap).Cotenants)
 	if opts.target != "" {
 		if err := report.ProjectTo(cap, opts.target); err != nil {
 			return fmt.Errorf("advise: %w", err)

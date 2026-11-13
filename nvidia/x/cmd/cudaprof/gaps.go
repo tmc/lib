@@ -353,6 +353,10 @@ type GapReport struct {
 	Process uint64 `json:"process,omitempty"`
 	Rank    string `json:"rank,omitempty"`
 
+	// Cotenants is the foreign compute processes resident on the
+	// capture's GPUs during its window. Their time slices are idle here.
+	Cotenants cudaprof.Cotenants `json:"cotenants"`
+
 	// Cudaprof is the build that computed the report.
 	Cudaprof buildStamp `json:"cudaprof"`
 }
@@ -383,7 +387,7 @@ func analyzeGaps(cap *cudaprof.Capture, opts gapOptions) (*GapReport, error) {
 			r.GraphTraceMode = string(m)
 		}
 	}
-	return &GapReport{GapReport: *r, Process: chosen.Process, Rank: chosen.Label, Cudaprof: currentBuild()}, nil
+	return &GapReport{GapReport: *r, Process: chosen.Process, Rank: chosen.Label, Cotenants: captureIsolation(cap).Cotenants, Cudaprof: currentBuild()}, nil
 }
 
 // analysis returns the options of the analysis itself.
@@ -431,6 +435,11 @@ func (r *GapReport) text() string {
 		fmt.Fprintf(&b, "  graph trace mode %s\n", r.GraphTraceMode)
 	} else {
 		fmt.Fprintf(&b, "  graph trace mode UNREAD: the agent capability does not state one\n")
+	}
+	var co strings.Builder
+	printCotenants(&co, r.Cotenants, true)
+	for line := range strings.Lines(co.String()) {
+		b.WriteString("  " + line)
 	}
 	if r.OpaqueGraphReplays {
 		fmt.Fprintf(&b, "  graph replays are opaque: the capture holds replay envelopes and no device record naming a graph id, so each replay is counted as activity from its envelope alone. The idle between nodes of a graph is not observable here and is reported as busy. Capturing with --graph-trace=node records each graph node as a kernel instead.\n")

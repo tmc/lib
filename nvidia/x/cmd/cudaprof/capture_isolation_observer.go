@@ -109,7 +109,7 @@ func (w *isolationWatch) finish(result *captureResult) {
 	raw, err := json.Marshal(&w.receipt)
 	if err != nil || len(raw) > cudaprof.MaxBytes {
 		out := cudaprof.Evaluate(nil, "", b)
-		out.Reasons = []string{"observer receipt exceeded bounded retention"}
+		withholdIsolation(&out, "observer receipt exceeded bounded retention")
 		result.Isolation = &out
 		return
 	}

@@ -51,20 +51,20 @@ func attachCaptureIsolation(result *captureResult, path string) {
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		out.Reasons = []string{"observer receipt unavailable: " + err.Error()}
+		withholdIsolation(&out, "observer receipt unavailable: "+err.Error())
 		return
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, cudaprof.MaxBytes+1))
 	if err != nil || len(raw) > cudaprof.MaxBytes {
-		out.Reasons = []string{"observer receipt unreadable or exceeds size limit"}
+		withholdIsolation(&out, "observer receipt unreadable or exceeds size limit")
 		return
 	}
 	result.isolationRaw = raw
 	receipt, digest, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
 	if err != nil {
 		out.SHA256 = digest
-		out.Reasons = []string{err.Error()}
+		withholdIsolation(&out, err.Error())
 		return
 	}
 	// A profiler stop is not proven final GPU completion; device identity and
@@ -90,22 +90,21 @@ func captureIsolation(cap *cudaprof.Capture) cudaprof.Result {
 		m, digest, err := cudaprof.ReadManifest(bytes.NewReader(raw))
 		result := cudaprof.Evaluate(nil, "", status.Status.Binding)
 		if err != nil {
-			result.Reasons = []string{err.Error()}
+			withholdIsolation(&result, err.Error())
 			return result
 		}
 		if status.Status.ManifestSHA256 != digest {
-			result.Reasons = []string{"isolation binding manifest hash mismatch"}
+			withholdIsolation(&result, "isolation binding manifest hash mismatch")
 			return result
 		}
 		result, err = evaluateIsolationManifest(cap, m)
 		if err != nil {
 			result = cudaprof.Evaluate(nil, "", status.Status.Binding)
-			result.Reasons = []string{err.Error()}
+			withholdIsolation(&result, err.Error())
 			return result
 		}
 		if status.Status.Isolation != nil && status.Status.Isolation.SHA256 != "" && status.Status.Isolation.SHA256 != result.SHA256 {
-			result.State = "unchecked"
-			result.Reasons = []string{"retained observer receipt hash mismatch"}
+			withholdIsolation(&result, "retained observer receipt hash mismatch")
 		}
 		return result
 	}
@@ -116,14 +115,22 @@ func captureIsolation(cap *cudaprof.Capture) cudaprof.Result {
 	r, digest, err := cudaprof.ReadIsolation(bytes.NewReader(raw))
 	out := cudaprof.Evaluate(r, digest, status.Status.Binding)
 	if status.Status.Isolation != nil && status.Status.Isolation.SHA256 != "" && status.Status.Isolation.SHA256 != digest {
-		out.State = "unchecked"
-		out.Reasons = []string{"retained observer receipt hash mismatch"}
+		withholdIsolation(&out, "retained observer receipt hash mismatch")
 		return out
 	}
 	if err != nil {
-		out.Reasons = []string{err.Error()}
+		withholdIsolation(&out, err.Error())
 	}
 	return out
+}
+
+// withholdIsolation replaces the evaluation in out with reasons the evidence
+// could not be read. What it could not read cannot say who else was
+// resident either.
+func withholdIsolation(out *cudaprof.Result, reasons ...string) {
+	out.State = "unchecked"
+	out.Reasons = reasons
+	out.Cotenants = cudaprof.Cotenants{State: cudaprof.CotenantsUnknown, Window: out.Cotenants.Window, Reasons: reasons}
 }
 
 func printIsolation(w io.Writer, result cudaprof.Result) {
@@ -140,5 +147,36 @@ func printIsolation(w io.Writer, result cudaprof.Result) {
 	}
 	if result.State == "clear" {
 		fmt.Fprintln(w, "  brief activity between samples cannot be ruled out")
+	}
+	printCotenants(w, result.Cotenants, false)
+}
+
+// printCotenants states which foreign compute processes were resident on the
+// capture's GPUs, at offsets from the start of the capture window. It prints
+// the reasons the observer was blind only if reasons is set; printIsolation
+// has already printed them.
+func printCotenants(w io.Writer, c cudaprof.Cotenants, reasons bool) {
+	switch c.State {
+	case cudaprof.CotenantsPresent:
+		fmt.Fprintf(w, "Co-tenants: present, %d foreign compute process(es); without MPS they time-slice with the target, whose idle includes their slices\n", len(c.Processes))
+		for _, p := range c.Processes {
+			fmt.Fprintf(w, "  pid %d on %s, sampled resident from %s to %s of the capture window (%d samples, up to %d MiB)", p.Process.PID, p.GPU, millis(p.First-c.Window.Start), millis(p.Last-c.Window.Start), p.Samples, p.ResidentBytes>>20)
+			if p.Executable != "" {
+				fmt.Fprintf(w, " %s", p.Executable)
+			}
+			fmt.Fprintln(w)
+		}
+		if len(c.Reasons) > 0 {
+			fmt.Fprintln(w, "  the list may be incomplete: the observer could not see everything")
+		}
+	case cudaprof.CotenantsNone:
+		fmt.Fprintln(w, "Co-tenants: none sampled; residency shorter than the sampling interval cannot be ruled out")
+	default:
+		fmt.Fprintln(w, "Co-tenants: unknown; the observer could not tell whether another process was resident")
+	}
+	if reasons {
+		for _, r := range c.Reasons {
+			fmt.Fprintf(w, "  %s\n", r)
+		}
 	}
 }

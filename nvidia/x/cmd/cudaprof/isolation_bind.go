@@ -337,7 +337,7 @@ func evaluateIsolationManifest(cap *cudaprof.Capture, m *cudaprof.IsolationManif
 		receipt, _, readErr := cudaprof.ReadIsolation(bytes.NewReader(raw))
 		result := cudaprof.Evaluate(receipt, digest, binding)
 		if readErr != nil {
-			result.Reasons = []string{readErr.Error()}
+			withholdIsolation(&result, readErr.Error())
 		}
 		if i == 0 {
 			combined = result

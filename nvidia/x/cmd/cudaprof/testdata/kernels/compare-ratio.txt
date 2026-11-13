@@ -1,9 +1,11 @@
 base isolation:
 GPU isolation: unchecked
   no bound observation receipt
+Co-tenants: unknown; the observer could not tell whether another process was resident
 target isolation:
 GPU isolation: unchecked
   no bound observation receipt
+Co-tenants: unknown; the observer could not tell whether another process was resident
 base    DIR/base.pprof
         window: phase 0 [999000,2715000)  graph trace UNREAD
 target  DIR/target.pprof

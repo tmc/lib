@@ -477,5 +477,6 @@ func runInspectAdvise(args []string, limits cudaprof.Limits) error {
 	if err != nil {
 		return fmt.Errorf("analyze capture: %w", err)
 	}
+	adv.AddCotenants(captureIsolation(cap).Cotenants)
 	return json.NewEncoder(os.Stdout).Encode(adv)
 }
