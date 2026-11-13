@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -260,10 +261,24 @@ func (f treeNativeFixture) verifyOutput(got []float32, tol float32) error {
 // TestTreeNativeFixtureContract verifies the tree-attention native fixture,
 // dense-vs-bitmask equivalence, gate admission, cleanup owner retention, and
 // negative controls (including NaN/Inf poison rejection) on CPU.
+//
+// Loading a library is process-wide, so when an earlier test in this
+// process has already loaded one, the test runs alone in a fresh process
+// of the test binary instead.
 func TestTreeNativeFixtureContract(t *testing.T) {
+	loaded := func() bool { return driver.Loaded() || nvrtc.Loaded() }
+	if loaded() && os.Getenv("CUDAATTN_TREE_FIXTURE_CHILD") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestTreeNativeFixtureContract$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), "CUDAATTN_TREE_FIXTURE_CHILD=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestTreeNativeFixtureContract ") {
+			t.Fatalf("TestTreeNativeFixtureContract in a fresh process: %v\n%s", err, out)
+		}
+		return
+	}
 	checkUnloaded := func() {
 		t.Helper()
-		if driver.Loaded() || nvrtc.Loaded() {
+		if loaded() {
 			t.Fatal("CPU fixture contract test loaded an NVIDIA library")
 		}
 	}
