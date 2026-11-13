@@ -51,8 +51,10 @@ type effectsRow struct {
 
 type paramEffect struct {
 	Ordinal int    `json:"ordinal"`
-	Access  string `json:"access"` // "r", "w", "rw"
-	Align   int    `json:"align"`
+	Access  string `json:"access"`            // "r", "w", "rw"
+	Align   int    `json:"align"`             // what a launch must give
+	Widest  int    `json:"widest"`            // what the widest access needs
+	Checked int    `json:"checked,omitempty"` // tested at run time to this
 	Extent  int64  `json:"extent"`
 }
 
@@ -220,7 +222,7 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 			row.Covered = c.Complete() && !row.Library
 			if c.Effects != nil {
 				for _, p := range c.Effects.Params {
-					row.Params = append(row.Params, paramEffect{Ordinal: ordinal(c.Layout, p.Offset), Access: rw(p.Read, p.Write), Align: p.Align, Extent: p.Extent})
+					row.Params = append(row.Params, paramEffect{Ordinal: ordinal(c.Layout, p.Offset), Access: rw(p.Read, p.Write), Align: p.Required(), Widest: p.Align, Checked: p.Checked, Extent: p.Extent})
 				}
 			}
 		}
