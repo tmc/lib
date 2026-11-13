@@ -1,0 +1,50 @@
+ServeCert.Ctx.acquire_outcome	1261991397	∀ (c : ServeCert.Ctx.Ctx) (body : List ServeCert.Ctx.Prog) (k : List ServeCert.Ctx.Instr),   Option.map (fun x => x.fst) (ServeCert.Ctx.stepThread c (ServeCert.Ctx.Instr.run body :: k)) =     some (if c.released = true then ServeCert.Ctx.Label.acqFail else ServeCert.Ctx.Label.acqOk)
+ServeCert.Ctx.destroy_needs_zero_users	403334273	∀ {s s' : ServeCert.Ctx.Sys}, ServeCert.Ctx.Step s ServeCert.Ctx.Label.destroy s' → s.ctx.users = 0
+ServeCert.Ctx.destroy_no_active_run	3373205768	∀ {ps : List (List ServeCert.Ctx.Prog)} {s s' : ServeCert.Ctx.Sys},   ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ps) s →     ServeCert.Ctx.Step s ServeCert.Ctx.Label.destroy s' →       ∀ (t : List ServeCert.Ctx.Instr), t ∈ s.th → ServeCert.Ctx.relCount t = 0
+ServeCert.Ctx.destroys_le_one	862026213	∀ {ps : List (List ServeCert.Ctx.Prog)} {s : ServeCert.Ctx.Sys},   ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ps) s → s.ctx.destroys ≤ 1
+ServeCert.Ctx.new_same_point_progresses	3664181411	∃ s,   ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ServeCert.Ctx.scenario) s ∧     s.ctx.users = 1 ∧       s.th = [[ServeCert.Ctx.Instr.run [], ServeCert.Ctx.Instr.rel], [ServeCert.Ctx.Instr.Release]] ∧         ServeCert.Ctx.stepThread s.ctx [ServeCert.Ctx.Instr.Release] = none ∧           ∃ s', ServeCert.Ctx.Step s ServeCert.Ctx.Label.acqOk s'
+ServeCert.Ctx.new_scenario_completes	567815646	∃ s, ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ServeCert.Ctx.scenario) s ∧ s.done ∧ s.ctx.destroys = 1
+ServeCert.Ctx.no_deadlock	2673875000	∀ {ps : List (List ServeCert.Ctx.Prog)},   (∀ (p : List ServeCert.Ctx.Prog), p ∈ ps → ServeCert.Ctx.TopOk p) →     ∀ {s : ServeCert.Ctx.Sys},       ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ps) s → s.done ∨ ∃ l s', ServeCert.Ctx.Step s l s'
+ServeCert.Ctx.old_deadlocks	3272434033	∃ s,   ServeCert.Ctx.OReach (ServeCert.Ctx.OSys.init ServeCert.Ctx.scenario) s ∧     (∃ t, t ∈ s.th ∧ t ≠ []) ∧ ∀ (s' : ServeCert.Ctx.OSys), ¬ServeCert.Ctx.OStep s s'
+ServeCert.Ctx.released_no_acquire	2120202193	∀ {s s' : ServeCert.Ctx.Sys}, s.ctx.released = true → ¬ServeCert.Ctx.Step s ServeCert.Ctx.Label.acqOk s'
+ServeCert.Ctx.released_stable	1362778704	∀ {s s' : ServeCert.Ctx.Sys} {l : ServeCert.Ctx.Label},   ServeCert.Ctx.Step s l s' → s.ctx.released = true → s'.ctx.released = true
+ServeCert.Ctx.scenario_no_deadlock	3019842373	∀ {s : ServeCert.Ctx.Sys},   ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ServeCert.Ctx.scenario) s → s.done ∨ ∃ l s', ServeCert.Ctx.Step s l s'
+ServeCert.Ctx.users_eq_pending	2791974657	∀ {ps : List (List ServeCert.Ctx.Prog)} {s : ServeCert.Ctx.Sys},   ServeCert.Ctx.Reach (ServeCert.Ctx.Sys.init ps) s → s.ctx.users = (List.map ServeCert.Ctx.relCount s.th).sum
+ServeCert.Kv.Inv.bsPos	610140750	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → 0 < s.bs
+ServeCert.Kv.Inv.cap	1990167321	∀ {s : ServeCert.Kv.St},   ServeCert.Kv.Inv s → ∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → q.table.length = ServeCert.Kv.ceilDiv q.len s.bs
+ServeCert.Kv.Inv.cons	3226788808	∀ {s : ServeCert.Kv.St},   ServeCert.Kv.Inv s → ∀ (b : Nat), b < s.total → s.holders b = ↑(ServeCert.Kv.occ s.seqs b) + ↑(s.retained b)
+ServeCert.Kv.Inv.freeIff	3301801494	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → ∀ (b : Nat), b < s.total → (b ∈ s.freeRev ↔ s.holders b = 0)
+ServeCert.Kv.Inv.freeLt	1238712305	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → ∀ (b : Nat), b ∈ s.freeRev → b < s.total
+ServeCert.Kv.Inv.ids	1778912211	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → (List.map (fun x => x.id) s.seqs).Nodup
+ServeCert.Kv.Inv.nodup	2592872106	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → s.freeRev.Nodup
+ServeCert.Kv.Inv.of_J	1786340286	∀ {s : ServeCert.Kv.St},   (ServeCert.Kv.J s fun b => ↑(ServeCert.Kv.occ s.seqs b) + ↑(s.retained b)) →     (∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → ∀ (b : Nat), b ∈ q.table → b < s.total) →       (List.map (fun x => x.id) s.seqs).Nodup →         0 < s.bs →           (∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → q.table.length = ServeCert.Kv.ceilDiv q.len s.bs) → ServeCert.Kv.Inv s
+ServeCert.Kv.Inv.tblLt	2714689351	∀ {s : ServeCert.Kv.St},   ServeCert.Kv.Inv s → ∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → ∀ (b : Nat), b ∈ q.table → b < s.total
+ServeCert.Kv.Inv.toJ	2861773032	∀ {s : ServeCert.Kv.St}, ServeCert.Kv.Inv s → ServeCert.Kv.J s fun b => ↑(ServeCert.Kv.occ s.seqs b) + ↑(s.retained b)
+ServeCert.Kv.alloc_accept	1634916845	∀ (s : ServeCert.Kv.St) (id : Int) (sh : List Int) (t : Int),   (ServeCert.Kv.alloc s id sh t).fst = true →     ServeCert.Kv.lookup s id = none ∧       0 ≤ t ∧         sh.length ≤ t.toNat / s.bs ∧           sh.Nodup ∧             (∀ (b : Int), b ∈ sh → 0 ≤ b ∧ b < ↑s.total ∧ 0 < s.holders b.toNat) ∧               ServeCert.Kv.ceilDiv t.toNat s.bs - sh.length ≤ s.freeRev.length
+ServeCert.Kv.alloc_err	1861997950	∀ (s : ServeCert.Kv.St) (id : Int) (sh : List Int) (t : Int),   (ServeCert.Kv.alloc s id sh t).fst = false → (ServeCert.Kv.alloc s id sh t).snd = s
+ServeCert.Kv.alloc_ok_iff	1651419791	∀ (s : ServeCert.Kv.St) (id : Int) (sh : List Int) (t : Int),   (ServeCert.Kv.alloc s id sh t).fst = true ↔     ServeCert.Kv.lookup s id = none ∧       0 ≤ t ∧         sh.length ≤ t.toNat / s.bs ∧           sh.Nodup ∧             (∀ (b : Int), b ∈ sh → 0 ≤ b ∧ b < ↑s.total ∧ 0 < s.holders b.toNat) ∧               ServeCert.Kv.ceilDiv t.toNat s.bs - sh.length ≤ s.freeRev.length
+ServeCert.Kv.append_err	806430961	∀ (s : ServeCert.Kv.St) (id : Int), (ServeCert.Kv.append s id).fst = false → (ServeCert.Kv.append s id).snd = s
+ServeCert.Kv.inv_alloc	1442082414	∀ (s : ServeCert.Kv.St) (id : Int) (sh : List Int) (t : Int),   ServeCert.Kv.Inv s → ServeCert.Kv.Inv (ServeCert.Kv.alloc s id sh t).snd
+ServeCert.Kv.inv_append	2866909885	∀ (s : ServeCert.Kv.St) (id : Int), ServeCert.Kv.Inv s → ServeCert.Kv.Inv (ServeCert.Kv.append s id).snd
+ServeCert.Kv.inv_free	2730858897	∀ (s : ServeCert.Kv.St) (id : Int), ServeCert.Kv.Inv s → ServeCert.Kv.Inv (ServeCert.Kv.free s id)
+ServeCert.Kv.inv_init	599004491	∀ (bs total : Nat), 0 < bs → ServeCert.Kv.Inv (ServeCert.Kv.init bs total)
+ServeCert.Kv.inv_release	700661573	∀ (s : ServeCert.Kv.St) (bs : List Int), ServeCert.Kv.Inv s → ServeCert.Kv.Inv (ServeCert.Kv.release s bs).snd
+ServeCert.Kv.inv_retain	2427661080	∀ (s : ServeCert.Kv.St) (bs : List Int), ServeCert.Kv.Inv s → ServeCert.Kv.Inv (ServeCert.Kv.retain s bs).snd
+ServeCert.Kv.release_accept	1589178425	∀ (s : ServeCert.Kv.St) (bs : List Int),   (ServeCert.Kv.release s bs).fst = true →     ∀ (b : Int), b ∈ bs → 0 ≤ b ∧ b < ↑s.total ∧ List.count b bs ≤ s.retained b.toNat
+ServeCert.Kv.release_err	3320137104	∀ (s : ServeCert.Kv.St) (bs : List Int), (ServeCert.Kv.release s bs).fst = false → (ServeCert.Kv.release s bs).snd = s
+ServeCert.Kv.release_ok_iff	2088508586	∀ (s : ServeCert.Kv.St) (bs : List Int),   (ServeCert.Kv.release s bs).fst = true ↔     ∀ (b : Int), b ∈ bs → 0 ≤ b ∧ b < ↑s.total ∧ 0 < s.holders b.toNat ∧ List.count b bs ≤ s.retained b.toNat
+ServeCert.Kv.retain_accept	2921415768	∀ (s : ServeCert.Kv.St) (bs : List Int),   (ServeCert.Kv.retain s bs).fst = true → ∀ (b : Int), b ∈ bs → 0 ≤ b ∧ b < ↑s.total ∧ 0 < s.holders b.toNat
+ServeCert.Kv.retain_err	2719680326	∀ (s : ServeCert.Kv.St) (bs : List Int), (ServeCert.Kv.retain s bs).fst = false → (ServeCert.Kv.retain s bs).snd = s
+ServeCert.Kv.retain_ok_iff	1623042952	∀ (s : ServeCert.Kv.St) (bs : List Int),   (ServeCert.Kv.retain s bs).fst = true ↔ ∀ (b : Int), b ∈ bs → 0 ≤ b ∧ b < ↑s.total ∧ 0 < s.holders b.toNat
+ServeCert.Kv.table_capacity	1990167321	∀ (s : ServeCert.Kv.St),   ServeCert.Kv.Inv s → ∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → q.table.length = ServeCert.Kv.ceilDiv q.len s.bs
+ServeCert.Kv.table_not_free	4144515302	∀ (s : ServeCert.Kv.St),   ServeCert.Kv.Inv s →     ∀ (q : ServeCert.Kv.Seq), q ∈ s.seqs → ∀ (b : Nat), b ∈ q.table → 0 < s.holders b ∧ ¬b ∈ s.freeRev
+ServeCert.Kv.take_fresh	4170964707	∀ (s s' : ServeCert.Kv.St) (b : Nat),   ServeCert.Kv.Inv s →     ServeCert.Kv.take s = some (b, s') →       b < s.total ∧ s.holders b = 0 ∧ ServeCert.Kv.occ s.seqs b = 0 ∧ s.retained b = 0
+ServeCert.KvOld.Inv.cons	3293024660	∀ {s : ServeCert.KvOld.St},   ServeCert.KvOld.Inv s → ∀ (b : Nat), b < s.total → s.holders b = ↑(ServeCert.KvOld.occ s.seqs b) + ↑(s.ret b)
+ServeCert.KvOld.Inv.freeIff	459458962	∀ {s : ServeCert.KvOld.St}, ServeCert.KvOld.Inv s → ∀ (b : Nat), b < s.total → (b ∈ s.freeRev ↔ s.holders b = 0)
+ServeCert.KvOld.Inv.freeLt	848782614	∀ {s : ServeCert.KvOld.St}, ServeCert.KvOld.Inv s → ∀ (b : Nat), b ∈ s.freeRev → b < s.total
+ServeCert.KvOld.Inv.ids	2649213529	∀ {s : ServeCert.KvOld.St}, ServeCert.KvOld.Inv s → (List.map (fun x => x.id) s.seqs).Nodup
+ServeCert.KvOld.Inv.nodup	1490863258	∀ {s : ServeCert.KvOld.St}, ServeCert.KvOld.Inv s → s.freeRev.Nodup
+ServeCert.KvOld.Inv.tblLt	2702485464	∀ {s : ServeCert.KvOld.St},   ServeCert.KvOld.Inv s → ∀ (q : ServeCert.KvOld.Seq), q ∈ s.seqs → ∀ (b : Nat), b ∈ q.table → b < s.total
+ServeCert.KvOld.inv_not_preserved_by_release	1255201111	¬∀ (s : ServeCert.KvOld.St) (bs : List Int),     ServeCert.KvOld.Inv s → ServeCert.KvOld.Inv (ServeCert.KvOld.release s bs).snd
+ServeCert.KvOld.release_breaks_inv	1591265829	ServeCert.KvOld.Inv (ServeCert.KvOld.alloc (ServeCert.KvOld.init 1 1) 1 [] 1).snd ∧   (ServeCert.KvOld.release (ServeCert.KvOld.alloc (ServeCert.KvOld.init 1 1) 1 [] 1).snd [0]).fst = true ∧     ¬ServeCert.KvOld.Inv (ServeCert.KvOld.release (ServeCert.KvOld.alloc (ServeCert.KvOld.init 1 1) 1 [] 1).snd [0]).snd
+ServeCert.KvOld.two_owners	2691180468	List.map (fun q => (q.id, q.table))     (ServeCert.KvOld.run (ServeCert.KvOld.init 1 1)         [ServeCert.KvOld.Op.alloc 1 1 [], ServeCert.KvOld.Op.release [0], ServeCert.KvOld.Op.alloc 2 1 []]).seqs =   [(1, [0]), (2, [0])]

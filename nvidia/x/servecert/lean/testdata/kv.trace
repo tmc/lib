@@ -1,0 +1,2004 @@
+# trace 0
+pool 4 5
+alloc 1 5
+free 1
+alloc 2 24
+alloc 3 0
+retain 5 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+free 3
+alloc 4 2
+alloc 5 20
+release 2
+append 4
+append 4
+append 4
+append 4
+append 4
+free 106
+retain 2
+free 4
+release 2 2
+alloc 6 6
+alloc 7 16
+alloc 8 14 2 4
+retain 4 2
+alloc 9 10 2 2
+release 4 5 3
+retain 4 2 4
+# trace 1
+pool 4 5
+alloc 1 13
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+release 3 3 3 3
+free 1
+alloc 2 11
+release 4 3 0
+retain 2
+alloc 3 13 0 1 2
+retain 1
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+alloc 4 19 0 1 2
+release 0 1 2
+retain 0 1
+free 2
+release 0 1
+release 0 4
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+release 4 4 2
+release 1
+alloc 5 14
+alloc 6 7
+free 3
+alloc 7 24
+retain 1
+free 6
+release 1
+alloc 8 9
+append 8
+append 8
+append 8
+append 8
+# trace 2
+pool 4 7
+alloc 1 6
+release 6 5 0
+alloc 2 17 6 5 6
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+release 1 5 3
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+release 3 1 2
+release 5 5 1 4
+append 1
+alloc 3 6 2
+alloc 4 17 6 5 4
+append 1
+append 1
+append 1
+release 3 3
+free 1
+alloc 5 5
+retain 6 5 4 2 1
+free 4
+release 6 5 4 2 1
+retain 1 2
+free 5
+release 1 2
+alloc 6 5
+alloc 7 18 1 2 1
+append 6
+append 6
+append 6
+retain 1 2
+free 6
+release 1 2 1
+alloc 8 6 2
+append 8
+append 8
+append 8
+append 8
+retain 2 4 5
+free 8
+release 2 4 5 2
+# trace 3
+pool 1 4
+alloc 1 5
+alloc 2 3
+append 2
+append 2
+append 2
+alloc 3 3 3 2 1
+retain 3 2 1
+free 3
+release 3 2 1
+release 3 1 0
+append 2
+release 0 0
+release 2 2 1 0
+append 2
+append 2
+append 2
+append 2
+retain 3 2
+free 2
+release 3 2
+alloc 4 3
+alloc 5 4 2 0 1
+retain 2 0
+free 5
+release 2 0 2
+retain 4 2 1
+free 106
+retain 2
+free 4
+release 2 2
+# trace 4
+pool 4 10
+alloc 1 8 5
+alloc 2 2
+retain 9
+free 2
+release 9
+alloc 3 7
+retain 8 9
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+free 3
+alloc 4 9
+alloc 5 7 5
+alloc 6 20
+alloc 7 4
+retain 1 5 1
+release 8 3
+retain 3
+free 7
+release 3
+release 9 9
+retain 4 5 4
+retain 5 4 4
+alloc 8 9 9
+alloc 9 16
+free 8
+release 5
+append 5
+append 5
+append 5
+append 5
+release 8 5
+alloc 10 11 5
+release 5 5 4 7 5 5 4 7
+retain 5 4 8
+free 5
+release 5 4 8
+# trace 5
+pool 4 7
+alloc 1 5
+free 1
+alloc 2 32
+alloc 3 0
+retain 6
+append 3
+append 3
+append 3
+alloc 4 28
+alloc 5 4 5
+alloc 6 11 5 5
+retain 5 4
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+retain 5
+retain 5 4 5
+alloc 7 2
+append 3
+append 3
+alloc 8 4
+retain 1 6
+free 5
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+release 6 1
+release 0 1 5 5
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+alloc 9 14 7
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+# trace 6
+pool 2 10
+alloc 1 6
+retain 7
+alloc 2 5 9
+append 1
+append 1
+append 1
+alloc 3 4 9
+release 8 5 6 8 8 5 6 8
+alloc 4 7 9 8 9
+alloc 5 2 0
+retain 9 2
+free 3
+release 9 2
+retain 9 6 5
+free 2
+release 9 6 5
+append 1
+append 1
+append 1
+append 1
+release 8 0 6 3
+retain 9 8
+free 1
+release 9 8 9
+alloc 6 4
+alloc 7 1
+release 3 0 8
+alloc 8 3 3
+release 8
+alloc 9 10 1
+release 7
+# trace 7
+pool 4 9
+alloc 1 3
+alloc 2 11
+alloc 3 15 7 7
+retain 7 6
+free 2
+release 7 6
+retain 8
+free 1
+release 8 8
+alloc 4 36
+alloc 5 2
+retain 8 8
+retain 6
+free 5
+release 6
+alloc 6 5
+alloc 7 5 6
+append 6
+append 6
+append 6
+release 8
+retain 6 5
+free 7
+release 6 5
+append 6
+release 5 8 5
+alloc 8 0
+release 7
+free 8
+retain 6 7
+free 6
+release 6 7
+alloc 9 36
+alloc 10 7
+retain 1 6
+append 10
+append 10
+append 10
+# trace 8
+pool 1 6
+alloc 1 0
+release 1 1
+release 1 5 6
+free 1
+alloc 2 5
+alloc 3 2
+release 1 4
+release 5 2 2 2
+append 2
+append 2
+append 2
+alloc 4 6 5 4 3 2 1
+retain 5 4 3 2 1
+free 2
+release 5 4 3 2 1
+alloc 5 3
+free 5
+alloc 6 3
+retain 5 3
+free 6
+release 5 3
+alloc 7 4
+alloc 8 1
+free 8
+alloc 9 5
+alloc 10 3
+retain 5 2 4
+alloc 11 4 3 5 2
+release 5 5
+release 2
+free 7
+alloc 12 3
+alloc 13 6 1
+release 6
+release 1 4 4 3
+free 114
+retain 3
+free 11
+release 3
+alloc 14 2
+append 14
+append 14
+append 14
+append 14
+append 14
+retain 3 1 2
+free 14
+release 3 1 2 3
+alloc 15 3
+alloc 16 3
+alloc 17 2
+release 2 5 5 4
+retain 0 5
+free 17
+release 0 5
+alloc 18 2
+release 1
+retain 5 0
+free 18
+release 5 0 5
+# trace 9
+pool 1 4
+alloc 1 2
+append 1
+release 1 1 2
+alloc 2 3 4
+append 1
+retain 3 2
+alloc 3 3 3 2 1
+retain 3 2 1 0
+free 1
+release 3 2 1 0
+append 3
+alloc 4 1 3
+append 3
+append 3
+append 3
+release 3 1 3 1
+append 4
+append 4
+append 4
+alloc 5 2
+retain 0 2
+retain 3
+free 4
+release 3 3
+release 1 2 2 2
+append 3
+retain 3 2 1 0
+free 3
+release 3 2 1 0 3
+alloc 6 1
+retain 3
+free 6
+release 3
+alloc 7 4
+alloc 8 4
+alloc 9 3
+append 9
+append 9
+append 9
+append 9
+retain 3 2 0
+alloc 10 1 0
+release 3 0 3 4 3 0 3 4
+alloc 11 5
+alloc 12 1
+alloc 13 1
+alloc 14 1 3
+retain 3 2 1
+free 9
+release 3 2 1
+append 14
+append 14
+append 14
+free 14
+append 10
+release 1 3 1 3
+alloc 15 2 0 1
+# trace 10
+pool 1 5
+alloc 1 6
+alloc 2 6
+alloc 3 3
+alloc 4 5 1
+release 3 4 3 4
+alloc 5 3 4 3 2
+retain 4 4 4
+alloc 6 2 4
+alloc 7 2
+alloc 8 3 6
+alloc 9 2 4 4
+free 3
+alloc 10 1
+retain 4 0 0
+append 10
+append 10
+release 4 4
+alloc 11 0
+release 5 3 0 0
+release 1 4
+release 2 0
+free 10
+release 1 2 1 2
+append 5
+append 5
+append 5
+free 5
+append 11
+append 11
+retain 2
+append 11
+release 1 2 3 2
+release 2
+retain 3 2
+free 11
+release 3 2
+retain 5 3
+append 6
+append 6
+release 4 1 4 2 4 1 4 2
+free 6
+alloc 12 2
+alloc 13 3 2 3 2
+append 12
+append 12
+release 2 1 1
+release 3 1 3
+release 2 3 2 2
+retain 2
+retain 2 2 3
+# trace 11
+pool 2 4
+alloc 1 4
+alloc 2 5 3
+release 1 3 1
+retain 0 0
+alloc 3 7 3 2
+free 2
+retain 3 2
+free 1
+release 3 2
+alloc 4 8
+alloc 5 8
+alloc 6 2
+release 0 0 0
+retain 2
+free 6
+release 2 2
+alloc 7 3 4
+alloc 8 6
+alloc 9 1
+retain 3
+free 9
+release 3 3
+alloc 10 9 3
+alloc 11 8
+alloc 12 6 4
+alloc 13 10 4
+alloc 14 4
+alloc 15 4
+alloc 16 7
+alloc 17 8
+alloc 18 6
+alloc 19 10 4
+alloc 20 4
+alloc 21 7
+alloc 22 7
+alloc 23 4
+alloc 24 2
+append 24
+append 24
+append 24
+append 24
+append 24
+alloc 25 4
+release 0 3 3 0 3 3
+alloc 26 4 5
+release 0 0 0 1
+retain 1
+free 24
+release 1
+alloc 27 0
+# trace 12
+pool 2 2
+alloc 1 10 2
+alloc 2 7
+alloc 3 4
+alloc 4 7 1 0
+alloc 5 8 1 0 1
+append 3
+append 3
+append 3
+append 3
+retain 1 0
+retain 1
+free 3
+release 1
+alloc 6 2
+alloc 7 2
+alloc 8 0
+alloc 9 2
+retain
+free 8
+release
+alloc 10 6
+alloc 11 2
+alloc 12 2
+alloc 13 2 1
+alloc 14 4 1
+release 0
+append 13
+append 13
+alloc 15 5 1
+release 1 0 1
+release 0
+retain 1 0
+free 13
+release 1 0 1
+alloc 16 6
+alloc 17 4
+release 0 0 0 1
+alloc 18 0
+alloc 19 2
+append 17
+append 17
+append 17
+# trace 13
+pool 2 2
+alloc 1 3 3
+alloc 2 1
+alloc 3 1
+retain 0
+free 3
+release 0
+alloc 4 4
+append 2
+append 2
+append 2
+release 0 0
+free 2
+alloc 5 9 3
+alloc 6 6
+alloc 7 3
+append 7
+retain 0
+free 7
+release 0
+alloc 8 4 2
+alloc 9 10 1
+alloc 10 6
+alloc 11 2
+alloc 12 5 1
+alloc 13 4
+release 0 0 1 0 0 1
+append 11
+append 11
+append 11
+append 11
+append 11
+append 11
+append 11
+append 11
+free 114
+release 0 1 2
+append 11
+append 11
+retain 0
+free 11
+release 0 0
+alloc 14 4
+alloc 15 6 0
+alloc 16 0
+# trace 14
+pool 2 8
+alloc 1 1
+release 1 7
+release 7 7 7 7 7 7
+alloc 2 1
+retain 7 6 6
+alloc 3 0
+alloc 4 10 9
+append 2
+append 2
+append 2
+free 1
+append 3
+append 3
+append 3
+append 3
+retain 6 5
+free 2
+release 6 5 6
+alloc 5 10
+retain 4 3
+free 3
+release 4 3 4
+alloc 6 7
+free 6
+alloc 7 6
+append 7
+append 7
+append 7
+alloc 8 9 0 1 2
+append 7
+append 7
+append 7
+append 7
+alloc 9 5 0 1
+retain 2 5
+retain 7 0 1
+release 0 2 7 0 2 7
+append 7
+append 7
+append 7
+append 7
+append 7
+alloc 10 8
+release 0 5
+release 1
+release 1 3 5 1 3 5
+release 2 6 3 5
+append 7
+append 7
+append 7
+append 7
+append 7
+release 6 4 0 5
+release 3 5
+# trace 15
+pool 4 3
+alloc 1 0
+retain
+free 1
+release
+alloc 2 10
+release 1 1 2
+append 2
+append 2
+append 2
+append 2
+append 2
+append 2
+alloc 3 5 2
+free 2
+alloc 4 5
+release 0 1 0 0 1 0
+append 4
+append 4
+append 4
+append 4
+append 4
+retain 2 2
+free 105
+alloc 5 12 0 1
+retain 1
+release 2 3
+append 4
+append 4
+append 4
+append 4
+append 4
+append 4
+alloc 6 6 1
+release 2 2 1
+release 2 0 2
+release 2 0
+alloc 7 12
+alloc 8 13 0 1
+retain 2 1
+release 2 0
+release 1 0 2 2
+append 4
+append 4
+append 4
+append 4
+append 4
+append 4
+alloc 9 0
+append 9
+append 9
+append 9
+alloc 10 3
+alloc 11 4
+release 1 3 1 1 3 1
+free 10
+free 9
+alloc 12 18 4
+# trace 16
+pool 2 6
+alloc 1 5
+alloc 2 4 4
+free 1
+release 4 4
+alloc 3 10
+release 2 1 2
+alloc 4 10
+release 3 4 2
+release 4 2
+alloc 5 8
+retain 2 5 5
+append 2
+append 2
+append 2
+append 2
+append 2
+append 2
+append 2
+release 5
+retain 2
+free 5
+release 2 2
+retain 4 2 1 0
+free 2
+release 4 2 1 0 4
+alloc 6 6
+release 2 5
+free 6
+alloc 7 8
+alloc 8 5 2
+append 8
+append 8
+append 8
+alloc 9 4
+alloc 10 5 1 1
+release 3 2 5 4
+retain 1 0 5 2
+free 7
+release 1 0 5 2
+free 8
+alloc 11 0
+retain 0 1 2
+retain 5 0 0
+append 11
+append 11
+append 11
+release 0 0 2 2 0 0 2 2
+release 0 0 0 1 0 0 0 1
+# trace 17
+pool 2 2
+alloc 1 4 0
+alloc 2 6
+alloc 3 6
+alloc 4 0
+free 4
+alloc 5 4 2
+alloc 6 3
+retain 1
+retain 1 0
+free 6
+release 1 0
+alloc 7 6
+alloc 8 2
+append 8
+append 8
+retain 0 0
+retain 0
+free 8
+release 0
+alloc 9 7
+alloc 10 4
+alloc 11 8
+alloc 12 8
+alloc 13 2
+alloc 14 2
+alloc 15 5
+alloc 16 4
+alloc 17 7
+alloc 18 2
+alloc 19 0
+alloc 20 3
+append 19
+append 19
+release 2 2 1
+append 19
+append 19
+append 19
+append 19
+append 19
+append 19
+append 19
+release 1 1 1 0
+append 19
+append 19
+append 19
+append 19
+append 19
+release 0 1 1 0
+release 1 0 2 1
+alloc 21 2
+alloc 22 2
+retain
+free 19
+release
+alloc 23 2
+alloc 24 4 3
+# trace 18
+pool 4 2
+alloc 1 2
+release 1 2
+alloc 2 6
+release 1 1 1 1 1 1 1 1
+free 1
+alloc 3 5 0
+alloc 4 12
+alloc 5 14
+alloc 6 12
+alloc 7 7
+retain 0 1 0
+release 0 0 0 1
+alloc 8 10 1
+retain 0
+retain 1 0
+free 7
+release 1 0 1
+alloc 9 5
+retain 0 0
+retain 1 1
+append 9
+append 9
+append 9
+append 9
+append 9
+append 9
+append 9
+alloc 10 4
+alloc 11 4
+retain 1 0
+free 9
+release 1 0 1
+alloc 12 9
+alloc 13 10
+alloc 14 4
+alloc 15 4
+alloc 16 13
+alloc 17 4 1
+free 118
+retain 1 2
+# trace 19
+pool 2 10
+alloc 1 3
+release 4
+retain 9 8 9
+release 9 9 9 9 9 9 9 9
+alloc 2 3
+alloc 3 0
+alloc 4 3
+alloc 5 10
+alloc 6 3
+alloc 7 3
+release 8 8
+retain
+free 3
+release
+append 4
+append 1
+release 10 9 8 10 9 8
+alloc 8 1
+alloc 9 6
+retain 8
+free 8
+release 8 8
+alloc 10 5 9
+append 4
+append 4
+append 4
+append 4
+append 6
+append 6
+append 6
+append 6
+# trace 20
+pool 2 8
+alloc 1 18
+alloc 2 8
+alloc 3 10
+retain 7 6 5 4
+free 2
+release 7 6 5 4
+alloc 4 1
+append 4
+append 4
+append 4
+release 5
+alloc 5 16
+free 4
+alloc 6 10 6
+alloc 7 18
+alloc 8 2
+alloc 9 0
+alloc 10 3
+alloc 11 4 5
+release 5 3 7
+alloc 12 6 5 5
+release 6
+append 9
+append 9
+append 9
+append 9
+retain 4 6
+append 9
+append 9
+append 9
+append 9
+append 10
+release 6 6
+retain 5
+free 11
+release 5 5
+# trace 21
+pool 4 2
+alloc 1 8
+retain 1 1
+retain 1 0
+free 1
+release 1 0
+alloc 2 4
+release 0 0
+retain 0
+retain 0
+free 2
+release 0
+alloc 3 0
+alloc 4 5
+retain 0 0 0
+retain 0 0
+free 3
+alloc 5 7
+alloc 6 4
+alloc 7 7
+alloc 8 5
+alloc 9 12
+alloc 10 4
+alloc 11 1
+alloc 12 14 0
+alloc 13 14
+alloc 14 2
+alloc 15 12
+alloc 16 1
+alloc 17 3
+alloc 18 4
+alloc 19 5 0
+alloc 20 4
+alloc 21 10
+alloc 22 12
+alloc 23 1
+alloc 24 12
+alloc 25 4
+alloc 26 0
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+append 26
+# trace 22
+pool 2 2
+alloc 1 1
+retain 1
+free 1
+release 1 1
+alloc 2 2
+append 2
+append 2
+append 2
+append 2
+append 2
+free 2
+alloc 3 4
+alloc 4 6 0
+alloc 5 0
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+alloc 6 0
+retain 0
+free 5
+release 0
+free 107
+retain
+free 6
+release
+alloc 7 8
+alloc 8 10 1
+alloc 9 4
+alloc 10 5 3
+alloc 11 1
+alloc 12 3 3
+alloc 13 1
+alloc 14 6
+append 11
+append 11
+append 11
+alloc 15 0
+release 1 1 1
+alloc 16 2 0
+alloc 17 6 0 0
+append 15
+append 15
+# trace 23
+pool 4 7
+alloc 1 7
+release 1 5
+retain 6 5
+free 1
+release 6 5
+alloc 2 8
+retain 5
+free 2
+release 5 5
+alloc 3 28
+alloc 4 1
+alloc 5 13 6 6
+retain 6 5
+alloc 6 9 6 6
+alloc 7 0
+release 6 6 6
+retain 6
+free 4
+release 6
+retain
+free 7
+release
+alloc 8 13
+release 5 5 4
+release 5 1 4
+append 8
+append 8
+append 8
+append 8
+alloc 9 13
+retain 4 3 2 1
+free 8
+release 4 3 2 1
+alloc 10 28
+alloc 11 13
+retain 1 2
+free 11
+release 1 2
+alloc 12 7
+release 3 3
+append 12
+append 12
+append 12
+append 12
+retain 2 1 4
+free 12
+release 2 1 4
+alloc 13 12
+append 13
+append 13
+append 13
+append 13
+append 13
+append 13
+append 13
+append 13
+# trace 24
+pool 2 5
+alloc 1 2
+alloc 2 10
+retain 4 4
+release 0
+alloc 3 10
+release 5 1 4 1
+free 1
+alloc 4 8
+retain 3 2 1
+free 4
+release 3 2 1
+alloc 5 8
+append 5
+append 5
+append 5
+append 5
+append 5
+retain 5
+retain 1
+free 5
+release 1
+alloc 6 8
+retain 1 0 3 2
+free 6
+release 1 0 3 2
+alloc 7 4
+append 7
+append 7
+append 7
+alloc 8 5 2
+release 3 2 0 3 2 0
+append 7
+alloc 9 5 2 3
+alloc 10 5 2 2
+free 7
+alloc 11 2
+release 4 1 4
+alloc 12 12
+release 1 4 1
+alloc 13 2 5
+retain 1
+retain 1
+free 11
+release 1 1
+# trace 25
+pool 2 2
+alloc 1 4 3
+alloc 2 5
+alloc 3 6
+alloc 4 8 3
+alloc 5 1
+alloc 6 2
+alloc 7 3 1
+release 0 1 1
+append 5
+append 5
+append 5
+release 2 1 1 0 2 1 1 0
+free 5
+alloc 8 3
+retain 0
+free 6
+release 0
+alloc 9 1
+retain 0
+free 9
+release 0
+alloc 10 3 2
+alloc 11 0
+release 2 1 2 2 1 2
+alloc 12 6
+alloc 13 0
+append 11
+append 11
+append 11
+append 11
+append 11
+alloc 14 2
+retain
+free 13
+release
+alloc 15 3
+append 11
+append 11
+append 11
+alloc 16 3 0
+alloc 17 2
+release 0 0 0 0 0 0
+retain 0 1
+free 11
+release 0 1
+alloc 18 9 2
+alloc 19 4
+free 19
+alloc 20 6
+# trace 26
+pool 4 7
+alloc 1 32
+alloc 2 1
+alloc 3 5 2
+alloc 4 5
+release 5 5 4 4
+free 2
+release 7 5
+release 4 5 4
+alloc 5 1
+alloc 6 6
+release 3 6
+retain 2 5
+retain 6 5
+alloc 7 14 0
+append 5
+append 5
+release 6 6
+retain 6
+free 5
+release 6 6
+release 2 4
+retain 5 4
+free 4
+release 5 4
+free 6
+alloc 8 28
+alloc 9 9 7
+alloc 10 13
+alloc 11 15 2 2
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+retain 7
+alloc 12 7
+release 4 0 6 5 4 0 6 5
+retain 4
+append 10
+append 10
+append 10
+append 10
+append 10
+alloc 13 4
+release 3 2
+append 10
+alloc 14 12
+append 10
+append 10
+alloc 15 12 2 4 6
+alloc 16 33 2 4 6 3 1 0 2
+retain 2 4 6 3 1 0
+free 10
+release 2 4 6 3 1 0 2
+# trace 27
+pool 4 2
+alloc 1 0
+free 102
+free 1
+alloc 2 13
+alloc 3 14 3
+alloc 4 0
+retain
+free 4
+release
+alloc 5 6
+release 0
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+append 5
+release 1 1 0
+free 5
+alloc 6 9
+alloc 7 13
+alloc 8 14
+alloc 9 10 3
+alloc 10 8
+append 10
+alloc 11 4
+release 0 1
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+append 10
+retain 1 0
+free 10
+release 1 0 1
+alloc 12 2
+append 12
+release 2
+append 12
+append 12
+append 12
+append 12
+append 12
+append 12
+append 12
+append 12
+# trace 28
+pool 4 9
+alloc 1 5 7
+alloc 2 14 7
+alloc 3 10 2
+alloc 4 13
+release 5 5
+alloc 5 8
+alloc 6 16
+alloc 7 6
+retain 8
+release 8 8
+free 4
+alloc 8 17 9
+alloc 9 24
+append 5
+free 5
+free 7
+alloc 10 3
+release 1 1 1 1
+free 10
+alloc 11 40
+alloc 12 13
+retain 1 2 5 3
+free 12
+release 1 2 5 3
+alloc 13 6
+release 5 5
+append 13
+append 13
+append 13
+append 13
+append 13
+append 13
+release 5 2 5
+append 13
+append 13
+alloc 14 13 3 5
+alloc 15 15 3 3
+release 6 3 6 3
+release 2 5 5
+free 14
+# trace 29
+pool 2 10
+alloc 1 6
+free 1
+alloc 2 2 6
+alloc 3 22
+alloc 4 22
+alloc 5 1
+alloc 6 20
+retain 10 7 7
+alloc 7 4 7
+retain 7
+free 5
+release 7 7
+alloc 8 7 2
+retain 7 8 7
+release 7 7 7 7
+alloc 9 2 7
+retain 8 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+append 7
+alloc 10 8
+release 5 0 8
+retain 8
+retain 7
+append 10
+append 10
+append 10
+append 10
+release 7 1
+retain 7
+free 7
+release 7
+release 5 4
+append 10
+release 7
+# trace 30
+pool 2 10
+alloc 1 9 5
+alloc 2 2
+alloc 3 20
+release 9 2 9 2
+retain 9
+free 2
+release 9 9
+alloc 4 5 3
+alloc 5 3
+release 8
+release 1 9 8 0
+retain 4 1
+retain 8
+free 5
+release 8
+alloc 6 2
+retain 7
+free 6
+release 7
+alloc 7 2
+retain 7
+free 7
+release 7 7
+alloc 8 8
+retain 8 6 5 4
+free 8
+release 8 6 5 4
+alloc 9 1
+free 9
+alloc 10 0
+release 7 7
+append 10
+append 10
+append 10
+append 10
+append 10
+alloc 11 9 4 5 6 4
+alloc 12 4 4
+retain 4 5
+free 10
+release 4 5
+alloc 13 2
+alloc 14 3 4
+release 9 5
+retain 3 4
+alloc 15 7 4 8
+append 15
+append 15
+# trace 31
+pool 1 9
+alloc 1 3
+append 1
+append 1
+append 1
+retain 7
+release 5 6 5 6
+free 102
+append 1
+release 8 4 8 4
+append 1
+append 1
+append 1
+alloc 2 6 10
+append 1
+append 1
+retain 7 0 8
+alloc 3 5 8 7 6 5 8
+retain 8 7 6 5 4 3 2 1 0
+free 1
+release 8 7 6 5 4 3 2 1 0
+alloc 4 2
+release 1 3 4 1 3 4
+append 4
+append 4
+retain 1 3 1
+retain 1 2
+free 4
+release 1 2
+alloc 5 5
+alloc 6 3
+alloc 7 4
+alloc 8 3 2 4
+release 4 4
+append 8
+append 8
+release 5 2
+free 6
+append 8
+append 8
+alloc 9 4
+append 8
+retain 2
+free 8
+release 2
+alloc 10 0
+retain 3 3
+# trace 32
+pool 1 7
+alloc 1 4
+retain 6 5 4 3
+free 1
+release 6 5 4 3
+alloc 2 0
+free 2
+alloc 3 5
+alloc 4 4 3 4 5 6
+retain 5 6 2
+free 4
+retain 3 4
+free 3
+release 3 4
+alloc 5 5
+alloc 6 6 2
+alloc 7 2 3
+alloc 8 1
+append 8
+retain 4
+free 8
+release 4
+alloc 9 6 8
+alloc 10 5
+alloc 11 5 4
+alloc 12 5
+alloc 13 6 7
+alloc 14 5
+alloc 15 3
+retain 4
+free 15
+release 4
+alloc 16 4
+alloc 17 1 8
+retain 4
+free 16
+release 4
+alloc 18 3 5
+release 5 5 0 5 5 0
+alloc 19 3
+free 120
+free 18
+alloc 20 5
+alloc 21 2 8
+alloc 22 3
+retain 0 4 3
+free 22
+release 0 4 3 0
+# trace 33
+pool 2 4
+alloc 1 2
+append 1
+append 1
+append 1
+append 1
+retain 2
+append 1
+append 1
+append 1
+append 1
+append 1
+retain 4 1
+retain 3
+free 1
+release 3
+alloc 2 8
+alloc 3 4
+release 3 3
+alloc 4 3
+retain 3
+free 3
+release 3
+alloc 5 1
+free 5
+alloc 6 8
+alloc 7 8
+alloc 8 8
+alloc 9 0
+release 3 3 3 3
+release 1 2 1 2
+append 9
+append 9
+append 9
+retain 3
+free 9
+release 3
+alloc 10 2 3
+alloc 11 6
+alloc 12 4 3 3
+release 0 0 3 2
+append 11
+append 11
+alloc 13 7 3 0
+release 1 1 0
+append 11
+append 11
+append 11
+retain 3
+free 11
+release 3 3
+alloc 14 7
+alloc 15 0
+# trace 34
+pool 2 9
+alloc 1 8
+retain 8 7 6 5
+free 1
+release 8 7 6 5 8
+alloc 2 6
+release 3 3 6 3 3 6
+retain 7 1 6
+append 2
+append 2
+append 2
+append 2
+append 2
+release 4
+append 2
+retain 4 3 2 1
+free 2
+release 4 3 2 1
+alloc 3 5
+release 8 6 9
+alloc 4 7 0 1 2
+retain 0 1 2 3
+free 4
+release 0 1 2 3 0
+release 8 1 8 1
+append 3
+append 3
+append 3
+append 3
+release 2 9
+release 7
+retain 0
+free 3
+release 0
+alloc 5 1
+alloc 6 12
+append 5
+free 5
+alloc 7 9 4
+free 108
+retain 1 8
+release 1 6 2 1 6 2
+append 7
+append 7
+append 7
+append 7
+alloc 8 6
+alloc 9 8
+retain 2
+# trace 35
+pool 1 9
+alloc 1 2
+retain 7
+retain 8
+free 1
+release 8
+alloc 2 9
+alloc 3 0
+free 3
+alloc 4 5
+retain 8 6 5 4 3
+free 4
+release 8 6 5 4 3
+alloc 5 0
+retain 5 7 7
+release 7
+release 7 9 2
+free 5
+alloc 6 2
+release 3 3
+append 6
+append 6
+append 6
+alloc 7 2
+append 7
+append 7
+retain 7 5
+release 9 8 5
+append 6
+append 6
+append 6
+alloc 8 1 7
+free 7
+retain 7
+free 8
+release 7 7
+free 6
+alloc 9 5
+alloc 10 4 5
+append 10
+append 10
+append 10
+append 10
+append 10
+retain 6
+retain 5 1 2 8
+free 10
+release 5 1 2 8 5
+retain 4
+retain 6 4
+free 9
+release 6 4
+# trace 36
+pool 4 10
+alloc 1 0
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+append 1
+alloc 2 17 9 8 7 9
+retain 9 8 7
+free 1
+release 9 8 7 9
+alloc 3 32
+alloc 4 32
+alloc 5 32
+alloc 6 12
+free 6
+alloc 7 8
+alloc 8 8 4 4
+retain 9 8 4
+alloc 9 11
+release 1 9 5 5
+release 4 6 9 7
+retain 4
+free 7
+release 4
+free 9
+alloc 10 36
+alloc 11 36
+alloc 12 36
+alloc 13 5
+release 4 3 8
+retain 4 8
+retain 2 3
+free 13
+release 2 3
+alloc 14 2
+release 8 3 8
+alloc 15 4
+retain 8
+free 15
+release 8
+alloc 16 9 3
+free 14
+alloc 17 11
+append 17
+append 17
+append 17
+release 2 8 8 4 2 8 8 4
+append 17
+append 17
+append 17
+append 17
+append 17
+append 17
+append 17
+append 17
+append 17
+append 17
+# trace 37
+pool 4 7
+alloc 1 11
+alloc 2 20
+retain 6 5 4
+free 1
+release 6 5 4
+alloc 3 2
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+append 3
+retain 4 5
+free 3
+release 4 5 4
+alloc 4 6
+alloc 5 5
+alloc 6 6 2
+release 3 1 4
+alloc 7 15 2 1
+release 1 2
+append 4
+append 4
+append 4
+append 4
+append 4
+append 4
+append 4
+release 2 6 2
+free 5
+append 6
+append 6
+append 6
+append 6
+append 6
+append 6
+append 6
+release 6 6
+alloc 8 24
+alloc 9 12
+release 2 1
+append 9
+append 9
+append 9
+append 9
+# trace 38
+pool 2 8
+alloc 1 3
+release 7 7 6 4
+alloc 2 14
+free 1
+alloc 3 1
+retain 6
+free 3
+release 6
+alloc 4 8
+retain 6 7 5 4
+free 4
+release 6 7 5 4
+alloc 5 6
+free 5
+alloc 6 0
+free 6
+alloc 7 4
+retain 7
+free 7
+release 7
+alloc 8 10 0
+alloc 9 5
+retain 7
+free 9
+release 7
+alloc 10 0
+free 10
+alloc 11 8 2
+alloc 12 1
+release 7 7 7
+release 7 7 7 7
+release 7 7
+release 7 7 7 7 7 7
+retain 7
+free 12
+release 7 7
+alloc 13 8 4
+alloc 14 9 4
+alloc 15 2
+alloc 16 3 4
+append 16
+append 16
+append 16
+append 16
+alloc 17 10 3
+# trace 39
+pool 4 2
+alloc 1 12
+alloc 2 12
+alloc 3 9
+alloc 4 14
+alloc 5 0
+alloc 6 12
+alloc 7 3
+free 108
+release 1 1
+release 1 1 1
+alloc 8 11 1
+free 7
+retain
+free 5
+release
+alloc 9 9
+alloc 10 4
+retain 1
+free 10
+release 1
+alloc 11 12
+alloc 12 13
+alloc 13 7 0
+alloc 14 11
+alloc 15 0
+retain
+free 15
+release
+alloc 16 10
+alloc 17 12
+alloc 18 9
+alloc 19 15 3
+alloc 20 10
+alloc 21 6
+free 21
+alloc 22 6 0
+alloc 23 12
+alloc 24 6 2
+alloc 25 0
+retain 2
+alloc 26 7
+release 1 1 1 0
+release 0
+alloc 27 7
+release 1 0 1 1 0 1
+append 26
+alloc 28 12 0 1
+free 25
+retain 1 0
+alloc 29 11 0
+append 26

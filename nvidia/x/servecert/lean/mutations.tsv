@@ -1,0 +1,25 @@
+# name	file	old	new   (lean-mutate.sh -suite mutations.tsv -build ServeCert.KvProofs -build ServeCert.CtxProofs)
+rel-perm-no-count	ServeCert/Kv.lean	held s b && decide (cnt b + 1 ≤ s.retained b.toNat) &&	held s b &&
+rel-perm-no-held	ServeCert/Kv.lean	    held s b && decide (cnt b + 1	    decide (cnt b + 1
+rel-perm-old-holders	ServeCert/Kv.lean	decide (cnt b + 1 ≤ s.retained b.toNat)	decide (((cnt b + 1 : Nat) : Int) ≤ s.holders b.toNat)
+rel-perm-accept-all	ServeCert/Kv.lean	if relCheck s bs (fun _ => 0) then	if true then
+rel-restr-count	ServeCert/Kv.lean	decide (cnt b + 1 ≤ s.retained b.toNat)	decide (cnt b + 2 ≤ s.retained b.toNat)
+rel-no-retained-dec	ServeCert/Kv.lean	{ drop s b with retained := upd s.retained b (s.retained b - 1) }	{ drop s b with retained := s.retained }
+held-perm-old-zero	ServeCert/Kv.lean	decide (0 < s.holders b.toNat)	decide (s.holders b.toNat ≠ 0)
+ret-perm-accept-all	ServeCert/Kv.lean	if bs.all (held s) then	if true then
+ret-perm-free-ok	ServeCert/Kv.lean	if bs.all (held s) then	if bs.all (fun b => decide (0 ≤ b) && decide (b < s.total)) then
+ret-restr-short	ServeCert/Kv.lean	if bs.all (held s) then	if bs.all (held s) && bs.length < 2 then
+ret-no-retained-inc	ServeCert/Kv.lean	{ incr s b with retained := upd s.retained b (s.retained b + 1) }	{ incr s b with retained := s.retained }
+alloc-perm-dup	ServeCert/Kv.lean	held s b && !seen.contains b && sharedOk s bs (b :: seen)	held s b && sharedOk s bs (b :: seen)
+alloc-perm-no-held	ServeCert/Kv.lean	held s b && !seen.contains b && sharedOk s bs (b :: seen)	!seen.contains b && sharedOk s bs (b :: seen)
+alloc-perm-no-cover	ServeCert/Kv.lean	else if shared.length > tokens.toNat / s.bs then (false, s)	else if false then (false, s)
+alloc-restr-no-share	ServeCert/Kv.lean	else if !sharedOk s shared [] then (false, s)	else if !sharedOk s shared [] || !shared.isEmpty then (false, s)
+acq-perm-ignore-released	ServeCert/Ctx.lean	if c.released then (.fail, c) else (.ok, { c with users := c.users + 1 })	if false then (.fail, c) else (.ok, { c with users := c.users + 1 })
+acq-restr-block-on-users	ServeCert/Ctx.lean	if c.released then (.fail, c) else (.ok, { c with users := c.users + 1 })	if c.released || 0 < c.users then (.fail, c) else (.ok, { c with users := c.users + 1 })
+acq-no-count	ServeCert/Ctx.lean	if c.released then (.fail, c) else (.ok, { c with users := c.users + 1 })	if c.released then (.fail, c) else (.ok, c)
+Release-perm-one-user	ServeCert/Ctx.lean	if 0 < c.users then (.wait, c)	if 1 < c.users then (.wait, c)
+Release-destroy-twice	ServeCert/Ctx.lean	  else if c.released then (.ok, c)	  else if false then (.ok, c)
+old-rlock-ignores-writer	ServeCert/Ctx.lean	if c.pending then none -- RLock blocks while a writer is pending	if false then none
+take-holders-2	ServeCert/Kv.lean	holders := upd s.holders b 1 })	holders := upd s.holders b 2 })
+drop-le-zero	ServeCert/Kv.lean	freeRev := if s.holders b - 1 = 0 then	freeRev := if s.holders b - 1 ≤ 0 then
+append-boundary	ServeCert/Kv.lean	else if q.len % s.bs = 0 then	else if q.len % s.bs = 1 then

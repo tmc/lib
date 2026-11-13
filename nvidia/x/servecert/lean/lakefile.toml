@@ -1,0 +1,22 @@
+name = "servecert"
+version = "0.1.0"
+defaultTargets = ["ServeCert", "kvtrace", "kvgen", "ctxtrace", "ctxgen"]
+
+[[lean_lib]]
+name = "ServeCert"
+
+[[lean_exe]]
+name = "kvtrace"
+root = "KvTrace"
+
+[[lean_exe]]
+name = "kvgen"
+root = "KvGen"
+
+[[lean_exe]]
+name = "ctxtrace"
+root = "CtxTrace"
+
+[[lean_exe]]
+name = "ctxgen"
+root = "CtxGen"
