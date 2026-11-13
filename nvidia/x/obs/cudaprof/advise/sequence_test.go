@@ -439,7 +439,7 @@ deepseek_decode:
 				// producer emits, and the finding string said so too.
 				{
 					Location: []*profile.Location{{ID: 1, Address: 0x0010}},
-					Value:    []int64{0, 55, 45}, // 45 / 100 = 45% > 35%
+					Value:    []int64{0, 550, 450}, // 450 / 1000 = 45% > 35%
 					Label: map[string][]string{
 						"kernel": {"deepseek_decode"},
 					},

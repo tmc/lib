@@ -52,7 +52,7 @@ uncoalesced_load:
 							Location: []*profile.Location{
 								{ID: 1, Address: 0x0010, Line: []profile.Line{{Function: &profile.Function{ID: 1, Name: "uncoalesced_load", Filename: "uncoalesced.cu"}, Line: 42}}},
 							},
-							Value: []int64{55, 45}, // 45 / 100 = 45% > 35%
+							Value: []int64{550, 450}, // 450 / 1000 = 45% > 35%
 							Label: map[string][]string{
 								"kernel": {"uncoalesced_load"},
 							},
@@ -89,7 +89,7 @@ uncoalesced_load:
 							Location: []*profile.Location{
 								{ID: 1, Address: 0x0010, Line: []profile.Line{{Function: &profile.Function{ID: 1, Name: "uncoalesced_load", Filename: "uncoalesced.cu"}, Line: 42}}},
 							},
-							Value: []int64{40, 60}, // 60 / 100 = 60% >= 50% -> Critical
+							Value: []int64{400, 600}, // 600 / 1000 = 60% >= 50% -> Critical
 							Label: map[string][]string{
 								"kernel": {"uncoalesced_load"},
 							},
@@ -373,7 +373,7 @@ Function : k06
 					},
 					Sample: []*profile.Sample{{
 						Location: []*profile.Location{{Address: tt.pc, Line: []profile.Line{{Function: &profile.Function{Name: "k06"}}}}},
-						Value:    []int64{90, 10},
+						Value:    []int64{900, 100},
 					}},
 				},
 			}
@@ -439,7 +439,7 @@ Function : k09
 					},
 					Sample: []*profile.Sample{{
 						Location: []*profile.Location{{Address: tt.pc, Line: []profile.Line{{Function: &profile.Function{Name: "k09"}}}}},
-						Value:    []int64{90, 10},
+						Value:    []int64{900, 100},
 						Label:    map[string][]string{"kernel": {"k09"}},
 					}},
 				},

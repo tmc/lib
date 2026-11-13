@@ -591,7 +591,7 @@ uncoalesced_load:
 				Sample: []*profile.Sample{
 					{
 						Location: []*profile.Location{{ID: 1, Address: 0x0010}},
-						Value:    []int64{30, 70}, // 70% memory stalls
+						Value:    []int64{300, 700}, // 70% memory stalls
 						Label: map[string][]string{
 							"kernel": {"uncoalesced_load"},
 						},
@@ -605,10 +605,13 @@ uncoalesced_load:
 			t.Fatalf("Analyze failed: %v", err)
 		}
 
+		// The scoreboard share also fires, so the kernel's findings are
+		// grouped; look inside the group.
 		var memItem *Item
-		for i := range rep.Items {
-			if strings.Contains(rep.Items[i].Finding, "Memory stalls dominate this load") {
-				memItem = &rep.Items[i]
+		all := findings(rep)
+		for i := range all {
+			if strings.Contains(all[i].Finding, "Memory stalls dominate this load") {
+				memItem = &all[i]
 				break
 			}
 		}

@@ -44,6 +44,11 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 		var scoreboardIndices []int
 		var branchIndices []int
 		var waitIndices []int
+		// barrierIndices and membarIndices are the split stall types. A
+		// profile with neither folds barriers and fences into stall_wait,
+		// and a barrier is then inferred from the disassembly.
+		var barrierIndices []int
+		var membarIndices []int
 		for i, st := range cap.Profile.SampleType {
 			if strings.HasPrefix(st.Type, "stall_") {
 				stallIndices = append(stallIndices, i)
@@ -58,8 +63,13 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 				branchIndices = append(branchIndices, i)
 			} else if tLower == "stall_wait" {
 				waitIndices = append(waitIndices, i)
+			} else if tLower == "stall_barrier" || tLower == "stall_sync" {
+				barrierIndices = append(barrierIndices, i)
+			} else if tLower == "stall_membar" {
+				membarIndices = append(membarIndices, i)
 			}
 		}
+		split := len(barrierIndices) > 0 || len(membarIndices) > 0
 		memSource := strings.Join(memThrottleNames, "+")
 		if memSource == "" {
 			memSource = "sass.stall labels"
@@ -71,6 +81,8 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 			scoreboardStalls int64
 			branchStalls     int64
 			waitStalls       int64
+			barrierStalls    int64
+			membarStalls     int64
 			opcode           string
 			file             string
 			line             int
@@ -78,7 +90,7 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 		byKernelPC := make(map[string]map[uint64]*pcStats)
 
 		for _, s := range cap.Profile.Sample {
-			var totalStall, memStall, scoreboardStall, branchStall, waitStall int64
+			var totalStall, memStall, scoreboardStall, branchStall, waitStall, barrierStall, membarStall int64
 			for _, idx := range stallIndices {
 				totalStall += s.Value[idx]
 			}
@@ -94,8 +106,14 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 			for _, idx := range waitIndices {
 				waitStall += s.Value[idx]
 			}
+			for _, idx := range barrierIndices {
+				barrierStall += s.Value[idx]
+			}
+			for _, idx := range membarIndices {
+				membarStall += s.Value[idx]
+			}
 
-			if memStall == 0 && scoreboardStall == 0 && branchStall == 0 && waitStall == 0 && s.Label != nil {
+			if memStall == 0 && scoreboardStall == 0 && branchStall == 0 && waitStall == 0 && barrierStall == 0 && membarStall == 0 && s.Label != nil {
 				stallReason := ""
 				if len(s.Label["sass.stall"]) > 0 {
 					stallReason = s.Label["sass.stall"][0]
@@ -115,17 +133,27 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 					if len(s.Value) > 0 {
 						branchStall = s.Value[0]
 					}
-				} else if strings.Contains(rLower, "wait") || strings.Contains(rLower, "barrier") {
+				} else if strings.Contains(rLower, "membar") {
+					if len(s.Value) > 0 {
+						membarStall = s.Value[0]
+						split = true
+					}
+				} else if strings.Contains(rLower, "barrier") || strings.Contains(rLower, "sync") {
+					if len(s.Value) > 0 {
+						barrierStall = s.Value[0]
+						split = true
+					}
+				} else if strings.Contains(rLower, "wait") {
 					if len(s.Value) > 0 {
 						waitStall = s.Value[0]
 					}
 				}
-				if totalStall == 0 && (memStall > 0 || scoreboardStall > 0 || branchStall > 0 || waitStall > 0) && len(s.Value) > 0 {
+				if totalStall == 0 && (memStall > 0 || scoreboardStall > 0 || branchStall > 0 || waitStall > 0 || barrierStall > 0 || membarStall > 0) && len(s.Value) > 0 {
 					totalStall = s.Value[0]
 				}
 			}
 
-			if totalStall == 0 && memStall == 0 && scoreboardStall == 0 && branchStall == 0 && waitStall == 0 {
+			if totalStall == 0 && memStall == 0 && scoreboardStall == 0 && branchStall == 0 && waitStall == 0 && barrierStall == 0 && membarStall == 0 {
 				continue
 			}
 
@@ -172,6 +200,8 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 			stat.scoreboardStalls += scoreboardStall
 			stat.branchStalls += branchStall
 			stat.waitStalls += waitStall
+			stat.barrierStalls += barrierStall
+			stat.membarStalls += membarStall
 			if stat.opcode == "" && opcode != "" {
 				stat.opcode = opcode
 			}
@@ -207,6 +237,19 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 			var sbCands []stallCand
 			var brCands []stallCand
 			var wtCands []stallCand
+			var barCands []stallCand
+			var fenceCands []stallCand
+
+			// Volume gate. A kernel with too few stall samples is not
+			// read at all, and a PC must hold minPCStallSamples of the
+			// stall it is cited for: a 35% share of 20 samples is noise.
+			var kernelStalls int64
+			for _, stat := range pcMap {
+				kernelStalls += stat.totalStalls
+			}
+			if kernelStalls < minKernelStallSamples {
+				continue
+			}
 
 			for pc, stat := range pcMap {
 				if stat.totalStalls <= 0 {
@@ -230,7 +273,7 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 				}
 
 				// Memory stalls
-				if stat.memStalls > 0 {
+				if stat.memStalls >= minPCStallSamples {
 					ratio := float64(stat.memStalls) / float64(stat.totalStalls)
 					if ratio > 0.35 {
 						load, ok := producerLoad(fn, pc)
@@ -291,13 +334,36 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 					}
 				}
 
-				// Wait stalls: fixed-latency dependencies and barriers
-				if stat.waitStalls > 0 {
+				// Wait stalls: fixed-latency dependencies, and in a profile
+				// without the split types barriers and fences too. The PC
+				// must also hold minWaitKernelShare of the kernel's stalls:
+				// a pipe-latency wait on an instruction the kernel barely
+				// samples (an EXIT, a prologue IADD3) costs it nothing.
+				if stat.waitStalls >= minPCStallSamples && !isExit(opcode) &&
+					float64(stat.waitStalls) >= minWaitKernelShare*float64(kernelStalls) {
 					wtRatio := float64(stat.waitStalls) / float64(stat.totalStalls)
-					if wtRatio >= 0.35 && stat.waitStalls >= 50 {
+					if wtRatio >= 0.35 {
 						wtCands = append(wtCands, stallCand{
 							pc: pc, opcode: opcode, file: file, line: line,
 							ratio: wtRatio, stalls: stat.waitStalls, sev: SeverityCost,
+						})
+					}
+				}
+
+				// Barrier and fence stalls, from the split stall types.
+				if stat.barrierStalls >= minPCStallSamples {
+					if r := float64(stat.barrierStalls) / float64(stat.totalStalls); r >= 0.35 {
+						barCands = append(barCands, stallCand{
+							pc: pc, opcode: opcode, file: file, line: line,
+							ratio: r, stalls: stat.barrierStalls, sev: SeverityCost,
+						})
+					}
+				}
+				if stat.membarStalls >= minPCStallSamples {
+					if r := float64(stat.membarStalls) / float64(stat.totalStalls); r >= 0.35 {
+						fenceCands = append(fenceCands, stallCand{
+							pc: pc, opcode: opcode, file: file, line: line,
+							ratio: r, stalls: stat.membarStalls, sev: SeverityCost,
 						})
 					}
 				}
@@ -540,8 +606,9 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 				wtLimit = 3
 			}
 			for _, c := range wtCands[:wtLimit] {
-				// stall_wait folds the PC-sampling reasons wait, barrier,
-				// sync and membar into one count, and its dominant member is
+				// In a profile without the split types, stall_wait folds the
+				// PC-sampling reasons wait, barrier, sync and membar into one
+				// count, and its dominant member is
 				// wait: a fixed-latency dependency the compiler resolves with
 				// stall cycles. A barrier is claimed only where the sampled
 				// instruction is one, or is the one issued after it. On a
@@ -552,6 +619,10 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 				rec := "The warps are waiting on the result of a fixed-latency instruction (an FFMA, HMMA or other math-pipe dependency), not at a barrier. Shorten the serial dependency: interleave independent accumulation chains, unroll so independent instructions fill the latency, or reorder. In a tuned math-bound kernel this can be the pipe latency itself and not recoverable."
 				next := "A/B stall_wait share and wall-clock timing with more independent chains in flight"
 				switch {
+				case split:
+					// stall_wait holds no barrier or fence here; they are
+					// reported from their own types below.
+					finding = fmt.Sprintf("Fixed-latency dependency stall: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles); barriers and fences are counted apart", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls)
 				case afterBarrier(fn, c.pc, c.opcode):
 					rule = "stall-wait"
 					finding = fmt.Sprintf("Barrier synchronization latency: stall_wait is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles)", c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls)
@@ -577,6 +648,48 @@ func auditUncoalescedMemory(cap *obsprofcore.Capture, report *Report, disasm *sa
 					ActionableRecommendation: rec,
 					NextMeasurement:          next,
 				})
+			}
+
+			// Barrier and fence stalls, counted by the split stall types,
+			// need no disassembly to name: the counter says what the warps
+			// waited on.
+			for _, g := range []struct {
+				cands     []stallCand
+				fence     bool
+				counter   string
+				finding   string
+				rec, next string
+			}{
+				{barCands, false, "stall_barrier+stall_sync", "Barrier synchronization latency",
+					"Threads are stalled waiting at a barrier or synchronization primitive (__syncthreads / BAR.SYNC, __syncwarp). Check for workload imbalance across warps before the barrier, or reduce barrier synchronization frequency.",
+					"A/B wall-clock timing with reduced barrier synchronization"},
+				{fenceCands, true, "stall_membar", "Memory fence latency",
+					"Threads are stalled at a memory fence (MEMBAR, __threadfence) waiting for their prior memory operations to become visible. Narrow the fence scope (block or cluster instead of GPU or system), fence once per batch of writes instead of per write, or use release/acquire operations on the flag instead of a full fence.",
+					"A/B stall_membar share and wall-clock timing with a narrower or less frequent fence"},
+			} {
+				sort.Slice(g.cands, func(i, j int) bool {
+					a, b := g.cands[i], g.cands[j]
+					if a.stalls != b.stalls {
+						return a.stalls > b.stalls
+					}
+					return a.pc < b.pc
+				})
+				syncRule := "stall-wait"
+				if g.fence {
+					syncRule = "stall-membar"
+				}
+				for _, c := range g.cands[:min(len(g.cands), 3)] {
+					report.Items = append(report.Items, Item{
+						Rule:                     syncRule,
+						Severity:                 c.sev,
+						Category:                 CategoryArchitectureDispatch,
+						EvidenceLevel:            EvidenceObserved,
+						Location:                 Location{Kernel: kName, PC: c.pc, File: c.file, Line: c.line},
+						Finding:                  fmt.Sprintf("%s: %s is %.1f%% of stalls on %s at PC 0x%04x in kernel %q (%d stall cycles)", g.finding, g.counter, c.ratio*100, instructionName(c.opcode), c.pc, kName, c.stalls),
+						ActionableRecommendation: g.rec,
+						NextMeasurement:          g.next,
+					})
+				}
 			}
 		}
 	}
@@ -689,6 +802,29 @@ func precedingControlFlowBranch(fn *sass.Function, pc uint64) (uint64, string) {
 // sampled instruction is a BAR, or is the instruction issued right after one,
 // since a warp held at a barrier may be sampled on either. Without disassembly
 // only an opcode label can say so.
+// Volume gates for the per-PC stall rules. A share of a handful of samples
+// is noise: on the G2 corpus stall-fixed-latency fired on 179 of 183
+// captures, null controls included, citing low-sample pipe-latency
+// instructions such as IADD3 and EXIT.
+const (
+	// minKernelStallSamples is the fewest stall samples a kernel must
+	// hold for any per-PC stall rule to read it.
+	minKernelStallSamples = 200
+	// minPCStallSamples is the fewest samples of the stall a rule cites
+	// that the PC must hold.
+	minPCStallSamples = 50
+	// minWaitKernelShare is the least share of the kernel's stalls a PC's
+	// stall_wait must be for stall-fixed-latency to cite it.
+	minWaitKernelShare = 0.05
+)
+
+// isExit reports whether opcode is EXIT, whose stall_wait is the warp's own
+// retirement and no dependency a change could shorten.
+func isExit(opcode string) bool {
+	op, _, _ := strings.Cut(strings.ToUpper(strings.TrimSpace(opcode)), ".")
+	return op == "EXIT"
+}
+
 func afterBarrier(fn *sass.Function, pc uint64, opcode string) bool {
 	isBAR := func(op string) bool { return strings.ToUpper(sass.BaseOpcode(op)) == "BAR" }
 	if fn == nil {
