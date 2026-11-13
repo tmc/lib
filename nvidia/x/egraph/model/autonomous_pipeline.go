@@ -560,7 +560,7 @@ func RunAutonomousFlightPipeline(
 	if cfg.PTXASCompiler != nil {
 		arch := strings.TrimSpace(cfg.Arch)
 		if arch == "" {
-			arch = "sm_90a"
+			return res, errors.New("autonomous flight pipeline: ptxas loop needs the device's arch")
 		}
 		loopCfg := qualify.PTXASLoopConfig{
 			Arch:          arch,
@@ -712,7 +712,7 @@ func RunAutonomousFlightPipeline(
 		if len(candPlans) > 0 {
 			surrogateArch := strings.TrimSpace(cfg.Arch)
 			if surrogateArch == "" {
-				surrogateArch = "sm_90a"
+				return res, errors.New("autonomous flight pipeline: fleet surrogate needs the device's arch")
 			}
 			order, scores, sErr := cfg.FleetSurrogate.RankCandidatesZeroShot(surrogateArch, candPlans)
 			if sErr != nil {
