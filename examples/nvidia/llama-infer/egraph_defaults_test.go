@@ -9,7 +9,7 @@ import (
 // TestAutonomousDecodeEngineDefaults checks that the engine refuses a
 // config without a target, and one with a PGO cache but without the
 // device's driver and CUDA versions, rather than assuming another
-// device's.
+// device's, and that it does not name a product the config does not.
 func TestAutonomousDecodeEngineDefaults(t *testing.T) {
 	cfg := smsTestModel
 	dir := t.TempDir()
@@ -33,6 +33,8 @@ func TestAutonomousDecodeEngineDefaults(t *testing.T) {
 				t.Errorf("%s: %v", tt.name, err)
 			} else if e.Config.Target != "sm_121a" {
 				t.Errorf("%s: target %q", tt.name, e.Config.Target)
+			} else if e.Config.Device != "" {
+				t.Errorf("%s: device %q, want none: the config names no product", tt.name, e.Config.Device)
 			}
 			continue
 		}

@@ -28,6 +28,9 @@ type AutonomousDecodeConfig struct {
 	BatchM    int
 	Buckets   []int
 	Target    string // the device's compile target; required
+	// Device is the device's product name, as nvidia-smi reports it.
+	// Without one, plans are priced by the values the products of
+	// Target's architecture agree on.
 	Device    string
 	DeviceSMs int // the device's multiprocessor count; required
 	// DriverVersion and CUDAVersion are the device's NVIDIA driver and
@@ -89,9 +92,7 @@ func NewAutonomousDecodeEngine(cfg AutonomousDecodeConfig) (*AutonomousDecodeEng
 		return nil, errors.New("autonomous decode engine: no target")
 	}
 	cfg.Target = target
-	if strings.TrimSpace(cfg.Device) == "" {
-		cfg.Device = target
-	}
+	cfg.Device = strings.TrimSpace(cfg.Device)
 	if strings.TrimSpace(cfg.WeightDigest) == "" {
 		cfg.WeightDigest = fmt.Sprintf("llama_h%d_i%d_l%d",
 			cfg.Model.HiddenSize, cfg.Model.IntermediateSize, cfg.Model.NumHiddenLayers)
