@@ -103,7 +103,16 @@
 // matter on B200-, GB200- and GB300-class parts, which have more than one;
 // on a device with one, domain 0 is the whole device. The GB10's system
 // driver (13000) has no cuDevSmResourceSplit, so [SupportedDomains]
-// refuses it.
+// refuses it. Locality domains are the driver's division of the device;
+// they are not the instruction-cache classes [ClassGroups] takes, which
+// the caller measures.
+//
+// Supplemental SMs, those a domain has beyond
+// DevAttrLocalityDomainMultiprocessorCount, are best-effort capacity. A
+// partition opened with [DomainSpec].Supplemental holds them, and a kernel
+// built on cudamega.LocalityQueueSource tells them apart at run time by
+// %locality_domain_supplemental_sm: stable SMs take the domain's
+// guaranteed work, supplemental SMs a separate best-effort queue.
 //
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch
