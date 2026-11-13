@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -267,7 +268,7 @@ func TestFillTwin(t *testing.T) {
 }
 
 // nativeGate skips unless CUDATEST_NATIVE=1, and otherwise returns nvcc
-// and the target, holding cudalock until tb ends.
+// and the target.
 func nativeGate(tb testing.TB) (nvcc, arch string) {
 	tb.Helper()
 	if os.Getenv("CUDATEST_NATIVE") != "1" {
@@ -281,6 +282,12 @@ func nativeGate(tb testing.TB) (nvcc, arch string) {
 	if arch != "sm_100a" && arch != "sm_103a" {
 		tb.Fatalf("MXFP8GEMM_ARCH=%s, want sm_100a or sm_103a", arch)
 	}
+	return nvcc, arch
+}
+
+// holdGPU holds cudalock until tb ends.
+func holdGPU(tb testing.TB) {
+	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	lease, err := cudalock.Acquire(ctx, cudalock.WithLabel(tb.Name()))
@@ -292,7 +299,6 @@ func nativeGate(tb testing.TB) (nvcc, arch string) {
 			tb.Error(err)
 		}
 	})
-	return nvcc, arch
 }
 
 // A harness is a native harness binary for one configuration.
@@ -310,32 +316,57 @@ type harnesses struct {
 
 func (hs *harnesses) get(tb testing.TB, g GroupedGEMM) harness {
 	tb.Helper()
-	g, err := g.norm()
+	h, err := hs.build(tb.Context(), g)
 	if err != nil {
 		tb.Fatal(err)
 	}
+	return h
+}
+
+func (hs *harnesses) build(ctx context.Context, g GroupedGEMM) (harness, error) {
+	g, err := g.norm()
+	if err != nil {
+		return harness{}, err
+	}
 	hs.mu.Lock()
-	defer hs.mu.Unlock()
-	if h, ok := hs.built[g]; ok {
-		return h
+	h, ok := hs.built[g]
+	hs.mu.Unlock()
+	if ok {
+		return h, nil
 	}
 	src, _ := g.Source()
 	smem, _ := g.SharedBytes()
 	src += harnessFill + fmt.Sprintf(harnessMain, g.N, g.K, g.Tile, smem, g.Out.ctype(), g.Name)
 	cu, bin := filepath.Join(hs.dir, g.Name+".cu"), filepath.Join(hs.dir, g.Name)
 	if err := os.WriteFile(cu, []byte(src), 0o644); err != nil {
-		tb.Fatal(err)
+		return harness{}, err
 	}
 	gencode := "arch=compute_" + hs.arch[len("sm_"):] + ",code=" + hs.arch
-	if out, err := exec.CommandContext(tb.Context(), hs.nvcc, "-std=c++17", "-O3", "-gencode", gencode, "-o", bin, cu).CombinedOutput(); err != nil {
-		tb.Fatalf("nvcc %s: %v\n%s", g.Name, err, out)
+	if out, err := exec.CommandContext(ctx, hs.nvcc, "-std=c++17", "-O3", "-gencode", gencode, "-o", bin, cu).CombinedOutput(); err != nil {
+		return harness{}, fmt.Errorf("nvcc %s: %v\n%s", g.Name, err, out)
 	}
-	h := harness{g, bin}
+	h = harness{g, bin}
+	hs.mu.Lock()
+	defer hs.mu.Unlock()
 	if hs.built == nil {
 		hs.built = make(map[GroupedGEMM]harness)
 	}
 	hs.built[g] = h
-	return h
+	return h, nil
+}
+
+// buildAll builds the harnesses of gs at once, before the GPU is held.
+func (hs *harnesses) buildAll(tb testing.TB, gs []GroupedGEMM) {
+	tb.Helper()
+	errs := make([]error, len(gs))
+	var wg sync.WaitGroup
+	for i, g := range gs {
+		wg.Go(func() { _, errs[i] = hs.build(tb.Context(), g) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		tb.Fatal(err)
+	}
 }
 
 var timeRE = regexp.MustCompile(`MXFP8GEMM_TIME iters=\d+ ns=([0-9.]+)`)
@@ -476,17 +507,30 @@ func (s shape) run(tb testing.TB, h harness, iters int) (ns, worst float64, err 
 	return ns, worst, nil
 }
 
+// invariance are the configurations TestGroupedGEMMNative checks batch
+// invariance with: the smallest and largest tiles.
+var invariance = []GroupedGEMM{
+	{Name: "mxg_inv16", N: 128, K: 256, Tile: 16, Out: BF16},
+	{Name: "mxg_inv256", N: 256, K: 1920, Tile: 256},
+}
+
 func TestGroupedGEMMNative(t *testing.T) {
 	nvcc, arch := nativeGate(t)
 	hs := &harnesses{nvcc: nvcc, arch: arch, dir: t.TempDir()}
+	gs := slices.Clone(invariance)
+	for i := range cases {
+		gs = append(gs, caseConfig(i))
+	}
+	for _, s := range shapes {
+		gs = append(gs, s.g)
+	}
+	hs.buildAll(t, gs)
+	holdGPU(t)
 	run := hs.native()
 	t.Run("cases", func(t *testing.T) { runCases(t, run, "NATIVE "+arch, false) })
-	t.Run("invariance tile16", func(t *testing.T) {
-		checkInvariance(t, run, GroupedGEMM{Name: "mxg_inv16", N: 128, K: 256, Tile: 16, Out: BF16})
-	})
-	t.Run("invariance tile256", func(t *testing.T) {
-		checkInvariance(t, run, GroupedGEMM{Name: "mxg_inv256", N: 256, K: 1920, Tile: 256})
-	})
+	for _, g := range invariance {
+		t.Run(fmt.Sprintf("invariance tile%d", g.Tile), func(t *testing.T) { checkInvariance(t, run, g) })
+	}
 	for _, s := range shapes {
 		t.Run(s.name, func(t *testing.T) {
 			_, worst, err := s.run(t, hs.get(t, s.g), 0)
@@ -510,6 +554,12 @@ func BenchmarkGroupedGEMMNative(b *testing.B) {
 		b.Fatalf("MXFP8GEMM_ITERS: %v", err)
 	}
 	hs := &harnesses{nvcc: nvcc, arch: arch, dir: b.TempDir()}
+	var gs []GroupedGEMM
+	for _, s := range shapes {
+		gs = append(gs, s.g)
+	}
+	hs.buildAll(b, gs)
+	holdGPU(b)
 	for _, s := range shapes {
 		b.Run(s.name, func(b *testing.B) {
 			ns, worst, err := s.run(b, hs.get(b, s.g), iters)

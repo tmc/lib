@@ -135,6 +135,13 @@ var cases = []struct {
 	{"tile256 two chunks of b scales", GroupedGEMM{N: 128, K: 256, Tile: 256}, 300, []int32{0, 260, 300}, 115, 135},
 }
 
+// caseConfig is case i's configuration, named.
+func caseConfig(i int) GroupedGEMM {
+	g := cases[i].g
+	g.Name = fmt.Sprintf("mxg_case_%d", i)
+	return g
+}
+
 // runCases runs every case with run, in parallel if parallel is set, and
 // checks it against the reference.
 func runCases(t *testing.T, run runner, label string, parallel bool) {
@@ -143,9 +150,7 @@ func runCases(t *testing.T, run runner, label string, parallel bool) {
 			if parallel {
 				t.Parallel()
 			}
-			g := tt.g
-			g.Name = fmt.Sprintf("mxg_case_%d", i)
-			p := newProblem(uint64(i), g, tt.xRows, tt.offsets, tt.lo, tt.hi)
+			p := newProblem(uint64(i), caseConfig(i), tt.xRows, tt.offsets, tt.lo, tt.hi)
 			out, err := run(t, p)
 			if err != nil {
 				t.Fatal(err)
