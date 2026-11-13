@@ -8,6 +8,7 @@
 //	servebench ladder -url URL -model ID -lo R -hi R -slo-ttft-p99 D -slo-itl-p99 D [flags]
 //	servebench compare [-allow-contended] A.json[,A2.json...] B.json[,B2.json...]
 //	servebench summary R.json
+//	servebench mock [-addr A] [-ttft D] [-itl D] [-chunk N] [-diverge-at N] [-cache=false]
 //
 // Run sends streaming requests to URL/v1/chat/completions (or
 // URL/v1/completions with -api completions) at each concurrency level in
@@ -94,4 +95,13 @@
 // multiplicity, as when both sides hold one record of each -repeat.
 // Compare refuses records without prompt-set hashes, which predate
 // per-point prompt sets.
+//
+// Mock serves a deterministic stand-in for an inference server at -addr,
+// so that a run, ladder or compare can be tried without a GPU. It answers
+// streaming completions and chat requests with max_tokens tokens that are
+// a hash of the prompt, sending -chunk tokens per chunk, the first chunk
+// after -ttft and the rest -itl apart. With -diverge-at N, tokens from
+// index N on differ, as a server whose outputs break parity at that token
+// would. Its /metrics serves SGLang's token counters; its prefix cache
+// counts a repeated prompt as cached, unless -cache=false.
 package main

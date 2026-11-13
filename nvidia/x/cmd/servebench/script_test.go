@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,10 +40,13 @@ func buildServebench(t *testing.T, dir string) string {
 }
 
 // scriptEngine returns a script engine with the within command and an
-// environment holding PATH and FAKE, the URL of a fake server.
+// environment holding PATH, FAKE, the URL of a fake server, and MOCK, the
+// URL of servebench mock servers.
 func scriptEngine(t *testing.T, bin string) (*script.Engine, []string) {
 	srv := httptest.NewServer(fakeServer())
 	t.Cleanup(srv.Close)
+	mock := httptest.NewServer(mockServers())
+	t.Cleanup(mock.Close)
 	cmds := scripttest.DefaultCmds()
 	cmds["within"] = withinCmd()
 	cmds["samples"] = samplesCmd()
@@ -50,6 +54,7 @@ func scriptEngine(t *testing.T, bin string) (*script.Engine, []string) {
 	env := []string{
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FAKE=" + srv.URL,
+		"MOCK=" + mock.URL,
 	}
 	return engine, env
 }
@@ -329,4 +334,40 @@ func fakeServer() http.Handler {
 		fmt.Fprintf(w, `{"object":"list","data":[{"id":"m","object":"model","owned_by":%q}]}`+"\n", owner)
 	})
 	return mux
+}
+
+// mockServers serves /m/{flags}/... from a servebench mock server started
+// with the comma-separated flags, one server per distinct flags.
+func mockServers() http.Handler {
+	var (
+		mu      sync.Mutex
+		servers = map[string]http.Handler{}
+	)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		flags, rest, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
+		if !ok || !strings.HasPrefix(r.URL.Path, "/m/") {
+			http.NotFound(w, r)
+			return
+		}
+		mu.Lock()
+		h := servers[flags]
+		if h == nil {
+			var args []string
+			if flags != "-" {
+				args = strings.Split(flags, ",")
+			}
+			c, err := parseMockFlags(args, io.Discard)
+			if err != nil {
+				mu.Unlock()
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			h = newMockServer(c)
+			servers[flags] = h
+		}
+		mu.Unlock()
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/" + rest
+		h.ServeHTTP(w, r2)
+	})
 }

@@ -1,0 +1,40 @@
+# servebench mock is a deterministic stand-in server. $MOCK/m/FLAGS is a
+# mock started with the comma-separated FLAGS ("-" for none).
+exec chmod +x smi
+exec servebench run -url $MOCK/m/-ttft=100ms,-itl=20ms,-chunk=2 -api chat -engine mock -model m -dtype bf16 -nvidia-smi $WORK/smi -n 4 -warmup 1 -concurrency 2 -prompt-len 10 -output-len 7 -o r.json
+stdout '^c=2 ok=4/4 .* prefix_hit=0.0%$'
+within r.json points.0.summary.ttft.p50 0.095 0.25
+within r.json points.0.summary.itl.p50 0.018 0.06
+within r.json points.0.summary.output_tokens 28 28
+within r.json points.0.requests.0.chunks 4 4
+within r.json points.0.requests.0.usage_completion_tokens 7 7
+
+# Two tokens per chunk: usage, not the chunk count, gives the tokens.
+within r.json points.0.summary.usage_mismatch 4 4
+within r.json points.0.prefix_cache.queries 40 40
+grep '"required_by": "metric family sglang:"' r.json
+
+# A dataset repeats its prompts at every point, and the mock's prefix
+# cache serves the second point's prompts: that point is invalid.
+! exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms -dataset prompts.jsonl -engine mock -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 0 -concurrency 1,2 -o d.json
+stdout '^c=1 ok=2/2 .* prefix_hit=0.0%$'
+stdout '^c=2 INVALID: prefix cache hit rate 100.0% above 1% \(sglang:cached_tokens/sglang:prompt_tokens\)$'
+
+# With -cache=false it caches nothing.
+exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -dataset prompts.jsonl -engine mock -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 0 -concurrency 1,2 -o n.json
+stdout '^c=2 ok=2/2 .* prefix_hit=0.0%$'
+
+! exec servebench mock -chunk 0
+stderr '-chunk must be at least 1'
+! exec servebench mock -addr 127.0.0.1:0 extra
+stderr 'unexpected arguments'
+
+-- prompts.jsonl --
+{"prompt": "hello there", "max_tokens": 2}
+{"prompt": "a b c", "max_tokens": 3}
+-- smi --
+#!/bin/sh
+case "$*" in
+*query-gpu*) echo 'GPU-aaaa, NVIDIA L4, 580.1, 23034, 2040, 2040, 6250, 72.00, P0' ;;
+*compute-apps*) ;;
+esac
