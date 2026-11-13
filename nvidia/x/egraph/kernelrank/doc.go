@@ -59,9 +59,12 @@
 // sustains for the two at once ([FactDRAMPair]), whichever is longer.
 // That bandwidth is a device record for the pair's split of SMs, never
 // the single-launch rate divided: without a usable record for the split
-// the candidate is declined, and so is a group of more than two. Every
-// launch of a group still pays the launch floor, as if the launches did
-// not overlap at their ends.
+// the candidate is declined, and so is a group of more than two. The
+// record is of two DRAM-bound launches, so a group is priced only when
+// each of its launches moves DRAM bytes, none meant to hit in L2, and is
+// bound by them on its own share; FLOPs or L2 traffic beside DRAM traffic
+// have no record and are declined. Every launch of a group still pays the
+// launch floor, as if the launches did not overlap at their ends.
 //
 // The GB10 has no DRAM bandwidth facts: the bwprobe record of 2026-11-13
 // was withdrawn because its counted bytes include L2 repeats.
@@ -95,8 +98,8 @@
 //   - Launches that reach different shares of the device, or that
 //     overlap, unless each records its own work ([Launch.Work]); work
 //     stated for the whole candidate cannot be divided among them.
-//   - L2 traffic shared by overlapping launches. Each is priced at the
-//     L2 rate as if alone.
+//   - Overlapping launches that are not both bound by DRAM: one with L2
+//     traffic or bound by its FLOPs beside another's DRAM traffic.
 //   - Cache policy. [Launch.CachePolicy] records how a load treats the
 //     caches and no rate prices it. Candidates that differ in it are a
 //     class of their own.

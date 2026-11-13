@@ -331,6 +331,17 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			f.Parts = append(f.Parts, p)
 		}
 	}
+	for _, g := range groups {
+		// The record is of two DRAM-bound launches. Traffic meant to
+		// hit in L2, and launches with no DRAM traffic, beside them
+		// are other arms, of which there is no record.
+		name := pairName(c.Launches[g.launches[0]].SMs, c.Launches[g.launches[1]].SMs)
+		for _, i := range g.launches {
+			if err := pairPart(f.Parts[i], g.name, name); err != nil {
+				return f, err
+			}
+		}
+	}
 	if mixed {
 		f.Coverage = 0
 	}
@@ -350,6 +361,20 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.Precision = ""
 	}
 	return f, nil
+}
+
+// pairPart checks that p, a part of one launch in overlap group g, is
+// what the device's pair record (named by name) measured: a launch that
+// moves DRAM bytes and none meant to hit in L2. Whether it is bound by
+// them is for the model to say, which holds the compute rates.
+func pairPart(p Part, g, name string) error {
+	switch {
+	case p.L2Bytes > 0:
+		return fmt.Errorf("%w: %s moves %.0f bytes served by L2 in overlap %q; %s records two DRAM-bound launches, and no record holds L2 traffic beside DRAM traffic", ErrUnknown, p.Kernel, p.L2Bytes, g, name)
+	case p.DRAMBytes == 0:
+		return fmt.Errorf("%w: %s moves no DRAM bytes in overlap %q; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic", ErrUnknown, p.Kernel, g, name)
+	}
+	return nil
 }
 
 // confined reports whether any of c's launches is confined to some SMs.

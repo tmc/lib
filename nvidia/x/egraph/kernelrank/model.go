@@ -189,6 +189,11 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			work += t
 			continue
 		}
+		if c := (part[2] + part[3]) / p.Coverage; c > p.DRAMBytes/p.AloneDRAM {
+			// The pair record is of two launches bound by DRAM.
+			return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in overlap %q; %s records two DRAM-bound launches, and no record holds compute beside DRAM traffic",
+				ErrUnknown, p.Kernel, c, p.DRAMBytes/p.AloneDRAM, p.Overlap, FactDRAMPair)
+		}
 		if _, ok := slowest[p.Overlap]; !ok {
 			groups = append(groups, p.Overlap)
 		}
