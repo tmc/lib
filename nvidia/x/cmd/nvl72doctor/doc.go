@@ -5,6 +5,8 @@
 //
 //	nvl72doctor [-profile gb300-nvl72] [-imex-nodes n] [-json] [-save-facts file] [-nccl=false] [-compile=false]
 //	nvl72doctor [-imex-nodes n] -facts file
+//	nvl72doctor -build-cubins dir [-profile p] [-arch list] [-nvcc path]
+//	nvl72doctor -load-cubins dir [-facts file] [-cubins-json file] [-expect-refused]
 //
 // It reads, through NVML, the driver and CUDA versions, each GPU's compute
 // capability, NVLink port state, version and remote device type, and the
@@ -43,4 +45,32 @@
 // or secret remains, nothing is written. -no-redact writes the facts as
 // observed. The NCCL sweep uses the GPUs: run it under the
 // site's GPU lock.
+//
+// # Rack cubins
+//
+// -build-cubins runs on a build host with a CUDA toolkit and no GPU. It
+// compiles the rack kernel list (lane 56's fabric put, get, red and
+// pullred kernels at four message sizes, and the compile suite above)
+// for each -arch, by default the profile's sm_XYa target, the other
+// datacenter Blackwell target and sm_121a, into dir/<target>. Each set
+// holds the cubins, each kernel's ptxas -v log with the build directory
+// scrubbed, and cubins.json: per kernel its source, sha256, registers,
+// spills, shared memory, and checks (spills, shared memory per block,
+// the target read back from the cubin, one toolchain stamp, a SASS
+// decode by package cudasass, and the wait census of package stepwait;
+// a PTX kernel's waits are declared). A kernel of the list with no device
+// build is listed with the reason. The sets carry no PTX, so nothing is
+// JIT-compiled on site. dir/plan.json is a plan for runbook pack: a
+// preflight step that loads the first set and writes
+// results/preflight/cubins.json, and one control step per other set,
+// which every GPU of a rack node must refuse.
+//
+// -load-cubins checks a set against this node: each cubin's target,
+// read from the cubin, against each GPU's compute capability by the rule
+// cudasass.Target.RunsOn cites; the driver's CUDA major version against
+// the toolkit's; then cuModuleLoadData on every GPU, recording the
+// driver's error. It exits 1 if anything fails. With -expect-refused the
+// set is a control, and it passes only if the target check refuses every
+// cubin on every GPU. With -facts the GPUs come from a facts file and no
+// cubin is loaded, so the result is at best NOT_RUN.
 package main

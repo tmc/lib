@@ -328,12 +328,22 @@ func TestKernelsEmit(t *testing.T) {
 	for _, arch := range []string{"sm_100a", "sm_103a", "sm_121a"} {
 		n := 0
 		for _, k := range kernels() {
+			if k.emit == nil {
+				if k.device == "" {
+					t.Errorf("%s: no device build and no reason", k.name)
+				}
+				continue
+			}
 			src, shared, ok, err := k.emit(arch)
 			if !ok {
 				continue
 			}
 			n++
-			if err != nil || !strings.Contains(src, "__global__") {
+			entry := "__global__"
+			if k.ptx {
+				entry = ".visible .entry"
+			}
+			if err != nil || !strings.Contains(src, entry) {
 				t.Errorf("%s %s: err %v, %d bytes", k.name, arch, err, len(src))
 			}
 			if limit := sharedPerBlock[strings.TrimSuffix(arch, "a")]; shared > limit {
