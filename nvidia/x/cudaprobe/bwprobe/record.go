@@ -177,22 +177,10 @@ func (r Record) Validate() error {
 	if r.Version != RecordVersion {
 		return fail("version %d, want %d", r.Version, RecordVersion)
 	}
-	if r.Scope != Scope {
-		return fail("scope %q, want %q", r.Scope, Scope)
+	if err := r.validateEnvelope(); err != nil {
+		return fail("%v", err)
 	}
-	d := r.Device
-	if strings.TrimSpace(d.Name) == "" || d.ComputeCapability == "" || d.SMs < 2 || d.L2Bytes <= 0 {
-		return fail("device %+v lacks a name, compute capability, SMs or L2 size", d)
-	}
-	c := r.Conditions
-	if c.CUDADriver <= 0 || c.NVRTC == "" || c.Platform == "" || c.Processes <= 0 || c.Reps <= 0 || c.LeadNS <= 0 || c.WindowNS <= 0 || c.OtherComputeProcesses < -1 {
-		return fail("conditions %+v incomplete", c)
-	}
-	g := r.Green
-	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs || g.Pools == "" ||
-		g.Unit < g.Granule || g.Unit%g.Granule != 0 || g.units() < 2 {
-		return fail("green split of %d groups of %d on %d SMs in units of %d", g.Groups, g.Granule, d.SMs, g.Unit)
-	}
+	d, c, g := r.Device, r.Conditions, r.Green
 	pooled := g.Unit * g.units() // SMs the pools can hold
 	if r.Method == "" {
 		return fail("no method")
@@ -308,17 +296,8 @@ func (r Record) Validate() error {
 	if r.AA.Arm == "" || !seen[r.AA.Of] || r.AA.N <= 0 || r.AA.N > c.Processes || !r.AA.Ratio.valid() {
 		return fail("A/A control %+v", r.AA)
 	}
-	pv := r.Provenance
-	if !hexCommit.MatchString(pv.Commit) || pv.Date.IsZero() {
-		return fail("provenance needs the probe's commit in the repository and a date, have %q", pv.Commit)
-	}
-	if pv.Raw == "" || strings.ContainsAny(pv.Raw, `/\`) {
-		return fail("raw file %q: want a base name", pv.Raw)
-	}
-	for _, h := range []string{pv.RawSHA256, pv.SourceSHA256, pv.CubinSHA256} {
-		if !hexSHA256.MatchString(h) {
-			return fail("digest %q is not a hex SHA-256", h)
-		}
+	if err := r.Provenance.validate(); err != nil {
+		return fail("%v", err)
 	}
 	return nil
 }
@@ -329,6 +308,43 @@ func (g Green) units() int {
 		return 0
 	}
 	return g.Granule * g.Groups / g.Unit
+}
+
+// validateEnvelope checks the scope, device, conditions and split, which
+// a [Check] shares.
+func (r Record) validateEnvelope() error {
+	if r.Scope != Scope {
+		return fmt.Errorf("scope %q, want %q", r.Scope, Scope)
+	}
+	d := r.Device
+	if strings.TrimSpace(d.Name) == "" || d.ComputeCapability == "" || d.SMs < 2 || d.L2Bytes <= 0 {
+		return fmt.Errorf("device %+v lacks a name, compute capability, SMs or L2 size", d)
+	}
+	c := r.Conditions
+	if c.CUDADriver <= 0 || c.NVRTC == "" || c.Platform == "" || c.Processes <= 0 || c.Reps <= 0 || c.LeadNS <= 0 || c.WindowNS <= 0 || c.OtherComputeProcesses < -1 {
+		return fmt.Errorf("conditions %+v incomplete", c)
+	}
+	g := r.Green
+	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs || g.Pools == "" ||
+		g.Unit < g.Granule || g.Unit%g.Granule != 0 || g.units() < 2 {
+		return fmt.Errorf("green split of %d groups of %d on %d SMs in units of %d", g.Groups, g.Granule, d.SMs, g.Unit)
+	}
+	return nil
+}
+
+func (pv Provenance) validate() error {
+	if !hexCommit.MatchString(pv.Commit) || pv.Date.IsZero() {
+		return fmt.Errorf("provenance needs the probe's commit in the repository and a date, have %q", pv.Commit)
+	}
+	if pv.Raw == "" || strings.ContainsAny(pv.Raw, `/\`) {
+		return fmt.Errorf("raw file %q: want a base name", pv.Raw)
+	}
+	for _, h := range []string{pv.RawSHA256, pv.SourceSHA256, pv.CubinSHA256} {
+		if !hexSHA256.MatchString(h) {
+			return fmt.Errorf("digest %q is not a hex SHA-256", h)
+		}
+	}
+	return nil
 }
 
 // checkSMs reports whether seen is an ascending list of distinct SMs of
