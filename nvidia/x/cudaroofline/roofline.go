@@ -449,24 +449,32 @@ func LookupDeviceCeiling(device string, residency Residency) (Ceiling, error) {
 		return c, nil
 	}
 	var residencies []string
-	devices := map[string]bool{}
-	for k, c := range knownDeviceCeilings {
+	for k := range knownDeviceCeilings {
 		if k.name == key.name {
 			residencies = append(residencies, string(k.residency))
 		}
-		devices[c.Device] = true
 	}
 	if len(residencies) > 0 {
 		sort.Strings(residencies)
 		return Ceiling{}, fmt.Errorf("cudaroofline: no ceiling for %q at %q residency (have: %s)",
 			device, residency, strings.Join(residencies, ", "))
 	}
-	names := make([]string, 0, len(devices))
-	for d := range devices {
+	return Ceiling{}, fmt.Errorf("cudaroofline: no measured ceiling for device %q (have: %s)", device, strings.Join(Devices(), ", "))
+}
+
+// Devices returns the sorted product names [LookupDeviceCeiling] has a
+// measured ceiling for.
+func Devices() []string {
+	seen := map[string]bool{}
+	for _, c := range knownDeviceCeilings {
+		seen[c.Device] = true
+	}
+	names := make([]string, 0, len(seen))
+	for d := range seen {
 		names = append(names, d)
 	}
 	sort.Strings(names)
-	return Ceiling{}, fmt.Errorf("cudaroofline: no measured ceiling for device %q (have: %s)", device, strings.Join(names, ", "))
+	return names
 }
 
 // Model evaluates kernel operational points against one ceiling.

@@ -215,6 +215,7 @@ func BandwidthRecordDir() (string, error)
 func ColdRingPlan(elemBytes, minWorkingSetBytes int64) (slots int, totalBytes int64, err error)
 func DecodeBandwidthRecord(data []byte) (BandwidthRecord, error)
 func DecodeRecord(rd io.Reader) (Record, error)
+func Devices() []string
 func FactsBandwidthRecords(f cudadevicetable.Facts) ([]BandwidthRecord, error)
 func KernelPoints(pts []IKETRegionPoint) []KernelPoint
 func LookupCeiling(arch string, residency Residency) (Ceiling, error)

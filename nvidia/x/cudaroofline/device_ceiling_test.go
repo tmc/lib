@@ -1,6 +1,7 @@
 package cudaroofline
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,26 @@ func TestH200TensorPeakCitation(t *testing.T) {
 	}
 	if !strings.HasPrefix(pk.Citation, "one unstamped torch.mm timing") {
 		t.Errorf("citation = %q, want it to start %q", pk.Citation, "one unstamped torch.mm timing")
+	}
+}
+
+func TestDevices(t *testing.T) {
+	names := Devices()
+	if len(names) == 0 {
+		t.Fatal("Devices() is empty")
+	}
+	if !slices.IsSorted(names) {
+		t.Errorf("Devices() = %q, not sorted", names)
+	}
+	for _, name := range names {
+		_, errDev := LookupDeviceCeiling(name, DeviceResident)
+		_, errHost := LookupDeviceCeiling(name, HostPageTableResident)
+		if errDev != nil && errHost != nil {
+			t.Errorf("Devices() lists %q, which LookupDeviceCeiling refuses: %v", name, errDev)
+		}
+	}
+	_, err := LookupDeviceCeiling("no such gpu", DeviceResident)
+	if err == nil || !strings.Contains(err.Error(), strings.Join(names, ", ")) {
+		t.Errorf("unknown device error %v does not list %q", err, names)
 	}
 }
