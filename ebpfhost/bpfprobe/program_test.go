@@ -11,13 +11,14 @@ import (
 // model checked memory and bounded map operations; they do not load kernel BPF.
 // This validates wire layout and ABI selection, not verifier admission.
 type probeVM struct {
-	t           *testing.T
-	mem         map[uint64]byte
-	maps        map[uint64]map[string][]byte
-	next        uint64
-	record      []byte
-	failUpdate  bool
-	mapPointers map[uint64]struct {
+	t             *testing.T
+	mem           map[uint64]byte
+	maps          map[uint64]map[string][]byte
+	next          uint64
+	record        []byte
+	failUpdate    bool
+	maxStackDepth int
+	mapPointers   map[uint64]struct {
 		fd  uint64
 		key string
 	}
@@ -68,6 +69,16 @@ func (v *probeVM) must(addr uint64, n int) []byte {
 	}
 	return b
 }
+func (v *probeVM) checkStack(addr uint64, n int) {
+	if addr < 0x1000 || addr > 0x1200 || uint64(n) > 0x1200-addr {
+		v.t.Fatalf("BPF stack access outside512 bytes: %#x size%d", addr, n)
+	}
+	depth := int(0x1200 - addr)
+	if depth > v.maxStackDepth {
+		v.maxStackDepth = depth
+	}
+}
+
 func (v *probeVM) run(code []byte) Event {
 	var r [11]uint64
 	r[1] = 0x2000
@@ -106,16 +117,31 @@ func (v *probeVM) run(code []byte) Event {
 		case 0x77:
 			r[d] >>= uint32(imm)
 		case 0x79:
+			if s == 10 {
+				v.checkStack(r[s]+uint64(int64(off)), 8)
+			}
 			r[d] = binary.LittleEndian.Uint64(v.must(r[s]+uint64(int64(off)), 8))
 		case 0x7b:
+			if d == 10 {
+				v.checkStack(r[d]+uint64(int64(off)), 8)
+			}
 			v.put64(r[d]+uint64(int64(off)), r[s])
 		case 0x7a:
+			if d == 10 {
+				v.checkStack(r[d]+uint64(int64(off)), 8)
+			}
 			v.put64(r[d]+uint64(int64(off)), signed)
 		case 0x62:
+			if d == 10 {
+				v.checkStack(r[d]+uint64(int64(off)), 4)
+			}
 			tmp := make([]byte, 4)
 			binary.LittleEndian.PutUint32(tmp, uint32(imm))
 			v.put(r[d]+uint64(int64(off)), tmp)
 		case 0x63:
+			if d == 10 {
+				v.checkStack(r[d]+uint64(int64(off)), 4)
+			}
 			tmp := make([]byte, 4)
 			binary.LittleEndian.PutUint32(tmp, uint32(r[s]))
 			v.put(r[d]+uint64(int64(off)), tmp)
@@ -156,6 +182,7 @@ func (v *probeVM) run(code []byte) Event {
 			case 14:
 				result = 1<<32 | 2
 			case 112, 113:
+				v.checkStack(r[1], int(r[2]))
 				b, ok := v.read(r[3], int(r[2]))
 				if !ok {
 					result = ^uint64(0)
@@ -163,6 +190,7 @@ func (v *probeVM) run(code []byte) Event {
 				}
 				v.put(r[1], b)
 			case 130:
+				v.checkStack(r[2], int(r[3]))
 				v.record = append([]byte(nil), v.must(r[2], int(r[3]))...)
 			case 1, 2, 3:
 				fd := r[1]
@@ -494,6 +522,63 @@ func TestProgramProcessGeneration(t *testing.T) {
 						t.Fatal("identity failure count", count, want)
 					}
 				})
+			}
+		}
+	}
+}
+
+func TestProgramLargeMemory(t *testing.T) {
+	for name, abi := range testABIs() {
+		for _, size := range []uint16{65, 72, 128} {
+			for _, leader := range []bool{false, true} {
+				for _, paired := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/size%d/leader%v/paired%v", name, size, leader, paired), func(t *testing.T) {
+						v := newProbeVM(t)
+						var args [11]uint64
+						args[10] = 0x5000
+						v.registers(abi, args, 0)
+						v.put64(0x4010, 0x6000)
+						v.put64(0x6000, 900)
+						want := make([]byte, int(size))
+						for i := range want {
+							want[i] = byte(i + 1)
+						}
+						v.put(0x5008, want)
+						c := Config{ProcessGeneration: leader, MemoryRead: &MemoryRead{Argument: 10, Offset: 8, Size: size, AtReturn: paired, SuccessOnly: paired}}
+						if paired {
+							c.CorrelationTag = 88
+						}
+						e := v.run(testProgram(c, abi))
+						if paired {
+							if e.MemoryRequested || e.MemoryKnown {
+								t.Fatalf("entry %+v", e)
+							}
+							v.registers(abi, [11]uint64{}, 0)
+							v.put64(0x2000+uint64(abi.ret), 0)
+							c.Return = true
+							e = v.run(testProgram(c, abi))
+						}
+						if !e.MemoryRequested || !e.MemoryKnown || e.MemoryError != 0 || !bytes.Equal(e.Memory, want) {
+							t.Fatalf("read %+v", e)
+						}
+						expectedSize := 304
+						if leader {
+							expectedSize = 320
+							if !e.ProcessGenerationKnown || e.ProcessGeneration != 900 {
+								t.Fatalf("leader %+v", e)
+							}
+						}
+						if len(v.record) != expectedSize {
+							t.Fatal("wrong record size", len(v.record), expectedSize)
+						}
+						if v.maxStackDepth > 376 {
+							t.Fatal("unexpected stack growth", v.maxStackDepth)
+						}
+						if paired && len(v.maps[3]) != 0 {
+							t.Fatal("return pointer binding leak")
+						}
+					})
+				}
 			}
 		}
 	}

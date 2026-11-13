@@ -34,8 +34,8 @@ func TestNativeSystemGroup(t *testing.T) {
 #include <stdio.h>
 #include <pthread.h>
 __attribute__((noinline)) int inspect(uint8_t *p) { return p[0]==0x55 ? 0 : 1; }
-__attribute__((noinline)) int fill(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,uint64_t f,uint64_t g,uint64_t h,uint64_t i,uint64_t j,uint8_t *p) { for(int n=0;n<64;n++)p[n]=(uint8_t)n;return 0; }
-static void *worker(void *unused) { uint8_t p[64];for(int n=0;n<64;n++)p[n]=0x55; if(inspect(p)||fill(0,0,0,0,0,0,0,0,0,0,p))return (void*)1;return 0; }
+__attribute__((noinline)) int fill(uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,uint64_t f,uint64_t g,uint64_t h,uint64_t i,uint64_t j,uint8_t *p) { for(int n=0;n<128;n++)p[n]=(uint8_t)n;return 0; }
+static void *worker(void *unused) { uint8_t p[128];for(int n=0;n<128;n++)p[n]=0x55; if(inspect(p)||fill(0,0,0,0,0,0,0,0,0,0,p))return (void*)1;return 0; }
 int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_create(&t,0,worker,0))return 3;if(pthread_join(t,&result))return 4;return result!=0; }
 `
 	if err := os.WriteFile(src, []byte(code), 0600); err != nil {
@@ -98,9 +98,9 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 	}
 	defer g.Close()
 	c := []Config{
-		{Path: bin, Offset: offsets["inspect"], Tag: 1, MemoryRead: &MemoryRead{Size: 64}},
-		{Path: bin, Offset: offsets["fill"], Tag: 2, CorrelationTag: 99, MemoryRead: &MemoryRead{Argument: 10, Size: 64, AtReturn: true, SuccessOnly: true}},
-		{Path: bin, Offset: offsets["fill"], Tag: 3, Return: true, CorrelationTag: 99, MemoryRead: &MemoryRead{Argument: 10, Size: 64, AtReturn: true, SuccessOnly: true}},
+		{Path: bin, Offset: offsets["inspect"], Tag: 1, MemoryRead: &MemoryRead{Size: 128}},
+		{Path: bin, Offset: offsets["fill"], Tag: 2, CorrelationTag: 99, MemoryRead: &MemoryRead{Argument: 10, Size: 128, AtReturn: true, SuccessOnly: true}},
+		{Path: bin, Offset: offsets["fill"], Tag: 3, Return: true, CorrelationTag: 99, MemoryRead: &MemoryRead{Argument: 10, Size: 128, AtReturn: true, SuccessOnly: true}},
 	}
 	if err := g.Add("fixture", c); err != nil {
 		var load *bpfload.LoadError
@@ -149,7 +149,7 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		}
 		switch e.Tag {
 		case 1:
-			if !e.MemoryKnown || !bytes.Equal(e.Memory, bytes.Repeat([]byte{0x55}, 64)) {
+			if !e.MemoryKnown || !bytes.Equal(e.Memory, bytes.Repeat([]byte{0x55}, 128)) {
 				t.Fatalf("entry %+v", e)
 			}
 		case 2:
@@ -157,7 +157,7 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 				t.Fatalf("pair entry %+v", e)
 			}
 		case 3:
-			want := make([]byte, 64)
+			want := make([]byte, 128)
 			for i := range want {
 				want[i] = byte(i)
 			}

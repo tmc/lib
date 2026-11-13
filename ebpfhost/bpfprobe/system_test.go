@@ -129,7 +129,7 @@ func TestSystemValidation(t *testing.T) {
 		}
 	}
 	g, _, path := fakeSystem(t, 4)
-	for _, c := range []Config{{Path: path, PID: 1}, {Path: path, TGID: 1}, {Path: path, InheritThreads: true}, {Path: path, UserStack: true}, {Path: path, OutputPointer: true, CorrelationTag: 1}, {Path: path, MemoryRead: &MemoryRead{Size: 65}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Offset: 4097}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Argument: 11}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, SuccessOnly: true}}} {
+	for _, c := range []Config{{Path: path, PID: 1}, {Path: path, TGID: 1}, {Path: path, InheritThreads: true}, {Path: path, UserStack: true}, {Path: path, OutputPointer: true, CorrelationTag: 1}, {Path: path, MemoryRead: &MemoryRead{Size: 129}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Offset: 4097}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Argument: 11}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, SuccessOnly: true}}} {
 		if err := g.Add("invalid", []Config{c}); err == nil {
 			t.Fatalf("accepted %+v", c)
 		}

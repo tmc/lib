@@ -24,9 +24,14 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	// original frame references move together below the optional memory footer.
 	shift := int16(0)
 	recordSize := int32(168)
+	memoryFooter := int16(0)
 	if memory != nil {
-		shift = 72
-		recordSize = 240
+		memoryFooter = 72
+		if memory.Size > 64 {
+			memoryFooter = 136
+		}
+		shift = memoryFooter
+		recordSize += int32(memoryFooter)
 	}
 	identityShift := int16(0)
 	if c.ProcessGeneration {
@@ -78,7 +83,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		emit(code, dst, src, 0, imm)
 	}
 	if memory != nil {
-		for offset := int16(-72); offset < 0; offset += 8 {
+		for offset := -memoryFooter; offset < 0; offset += 8 {
 			memoryEmit(0x7a, 10, 0, offset, 0)
 		}
 		if memory.AtReturn == returning {
@@ -255,7 +260,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 				emit(0x07, 1, 0, 0, -144)
 				emit(0xb7, 2, 0, 0, 8)
 			} else {
-				memoryEmit(0x07, 1, 0, 0, -72)
+				memoryEmit(0x07, 1, 0, 0, -int32(memoryFooter))
 				emit(0xb7, 2, 0, 0, int32(memory.Size))
 			}
 			emit(0xbf, 3, 7, 0, 0)
@@ -317,7 +322,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		emit(0x07, 3, 0, 0, int32(memory.Offset))
 		jump(0xad, 3, 0, 0, "memoryunreadable")
 		emit(0xbf, 1, 10, 0, 0)
-		memoryEmit(0x07, 1, 0, 0, -72)
+		memoryEmit(0x07, 1, 0, 0, -int32(memoryFooter))
 		emit(0xb7, 2, 0, 0, int32(memory.Size))
 		emit(0x85, 0, 0, 0, 112)
 		jump(0x55, 0, 0, 0, "memoryunreadable")

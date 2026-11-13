@@ -50,7 +50,7 @@ type Config struct {
 }
 
 // MemoryRead selects user memory relative to a scalar argument. Size must be
-// 1..64 and Offset at most 4096. AtReturn saves the pointer at entry and reads
+// 1..128 and Offset at most 4096. AtReturn saves the pointer at entry and reads
 // it on the paired return, requiring a nonzero CorrelationTag on both probes.
 // SuccessOnly gates return reads on a zero low 32-bit status. Argument is an
 // observed ABI slot, not a source-language parameter index.
@@ -136,10 +136,11 @@ type Event struct {
 }
 
 // DecodeEvent decodes a little-endian normalized uprobe record. Legacy
-// records contain 168 bytes; configured memory reads append 72 bytes.
-// ProcessGeneration appends another 16 bytes after either record layout.
+// records contain 168 bytes. Memory reads of up to 64 bytes append 72 bytes;
+// reads of 65..128 bytes append 136 bytes. ProcessGeneration appends another
+// 16 bytes after any of these layouts.
 func DecodeEvent(data []byte) (Event, error) {
-	if len(data) != 168 && len(data) != 240 && len(data) != 184 && len(data) != 256 {
+	if len(data) != 168 && len(data) != 240 && len(data) != 184 && len(data) != 256 && len(data) != 304 && len(data) != 320 {
 		return Event{}, errors.New("bpf probe: invalid event size")
 	}
 	var words [21]uint64
@@ -173,20 +174,24 @@ func DecodeEvent(data []byte) (Event, error) {
 	if !e.ReturnKnown {
 		copy(e.Arguments[:], words[3:14])
 	}
-	if len(data) == 240 || len(data) == 256 {
-		meta := binary.LittleEndian.Uint64(data[232:])
+	if len(data) == 240 || len(data) == 256 || len(data) == 304 || len(data) == 320 {
+		capacity := 64
+		if len(data) == 304 || len(data) == 320 {
+			capacity = 128
+		}
+		meta := binary.LittleEndian.Uint64(data[168+capacity:])
 		size := int(meta & 0xffff)
 		e.MemoryRequested = meta&(1<<16) != 0
 		e.MemoryKnown = meta&(1<<17) != 0
 		e.MemoryError = uint32(meta>>18) & 15
-		if meta & ^uint64(0x3fffff) != 0 || size > 64 || (e.MemoryRequested && size == 0) || (!e.MemoryRequested && meta != 0) || (e.MemoryKnown && (!e.MemoryRequested || e.MemoryError != 0)) {
+		if meta & ^uint64(0x3fffff) != 0 || size > capacity || (capacity == 128 && e.MemoryRequested && size <= 64) || (e.MemoryRequested && size == 0) || (!e.MemoryRequested && meta != 0) || (e.MemoryKnown && (!e.MemoryRequested || e.MemoryError != 0)) {
 			return Event{}, errors.New("bpf probe: invalid memory flags")
 		}
 		if e.MemoryKnown {
 			e.Memory = append([]byte(nil), data[168:168+size]...)
 		}
 	}
-	if len(data) == 184 || len(data) == 256 {
+	if len(data) == 184 || len(data) == 256 || len(data) == 320 {
 		offset := len(data) - 16
 		value := binary.LittleEndian.Uint64(data[offset:])
 		flags := binary.LittleEndian.Uint64(data[offset+8:])
@@ -329,7 +334,7 @@ func validateConfig(c Config) (Config, error) {
 		if c.OutputPointer {
 			return c, errors.New("bpf probe: conflicting memory reads")
 		}
-		if m.Argument > 10 || m.Size == 0 || m.Size > 64 || m.Offset > 4096 {
+		if m.Argument > 10 || m.Size == 0 || m.Size > 128 || m.Offset > 4096 {
 			return c, errors.New("bpf probe: invalid memory read bounds")
 		}
 		if m.AtReturn && c.CorrelationTag == 0 {
