@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 )
 
 // Config defines hyperparameters for a LLaMA model.
@@ -352,6 +353,8 @@ func main() {
 	traceDir := flag.String("trace-requests-dir", "llama-traces", "with -trace-requests, directory for <trace-id>.jsonl traces")
 	traceMax := flag.Int("trace-requests-max", 1, "with -trace-requests, most requests traced at once")
 	traceStepRate := flag.Int("trace-requests-steps-per-sec", 20, "with -trace-requests, most traced steps per second")
+	serveCert := flag.String("serve-cert", "", "load only modules this serving certificate (cudaprof certify) covers, and refuse a model or precision it does not")
+	serveCertID := flag.String("serve-cert-id", "", "with -serve-cert, the certificate's pinned ID")
 	mmapPack := flag.String("mmap-pack", "", "rewrite the -path checkpoint into this directory with its tensors aligned for -mmap-weights, then exit")
 	registerServingSettingsFlags(flag.CommandLine)
 	flag.Parse()
@@ -428,6 +431,17 @@ func main() {
 	}
 	if *precision != "" {
 		cfg.Precision = *precision
+	}
+	if *serveCert != "" {
+		m, err := loadServingCert(*serveCert, *serveCertID, cfg.ModelPath, cfg.Precision)
+		if err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+		if err := cudaadmit.Register(m.Clause()); err != nil {
+			log.Fatalf("llama-infer: %v", err)
+		}
+	} else if *serveCertID != "" {
+		log.Fatalf("llama-infer: -serve-cert-id requires -serve-cert")
 	}
 	if *mmapPack != "" {
 		if cfg.ModelPath == "" {

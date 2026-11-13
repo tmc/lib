@@ -293,6 +293,10 @@ type Server struct {
 	HomeDir        string `json:"home_dir"`
 	// MMapPack is llama-infer's -mmap-pack output directory.
 	MMapPack string `json:"mmap_pack"`
+	// ServeCert and ServeCertID are llama-infer's -serve-cert serving
+	// certificate and its pinned ID; see package servecert.
+	ServeCert   string `json:"serve_cert"`
+	ServeCertID string `json:"serve_cert_id"`
 	// ReplayDescriptors and the ServeDescriptor fields are the step
 	// descriptor flags of llama-infer; see its serve_stepdesc.go.
 	ReplayDescriptors          string `json:"replay_descriptors"`

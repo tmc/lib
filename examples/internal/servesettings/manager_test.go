@@ -582,6 +582,8 @@ func TestRegistryDefaultsMatchBaseline(t *testing.T) {
 		{"cli.replay_runs", 20},
 		{"cli.replay_test_delay_ns", int64(0)},
 		{"cli.mmap_pack", ""},
+		{"server.serve_cert", ""},
+		{"server.serve_cert_id", ""},
 		{"serve.descriptors", false},
 		{"serve.descriptor_log_path", ""},
 		{"serve.descriptor_log_max_bytes", 256 << 20},

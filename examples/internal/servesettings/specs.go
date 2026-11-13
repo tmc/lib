@@ -131,6 +131,8 @@ var settingSpecs = []Spec{
 	restart("cli.replay_runs", "server", "ReplayRuns", "replay-runs", "int", 20, "1..100000", "sets timed runs in each replay block"),
 	restart("cli.replay_test_delay_ns", "server", "ReplayTestDelayNS", "replay-test-delay", "int64", int64(0), "0..1000000000 ns; duration flag", "adds a spin-kernel delay to each replayed step"),
 	restart("cli.mmap_pack", "server", "MMapPack", "mmap-pack", "string", "", "path", "selects one-shot checkpoint repack for model.mmap_weights"),
+	restart("server.serve_cert", "server", "ServeCert", "serve-cert", "string", "", "path", "admits the modules loaded at startup"),
+	restart("server.serve_cert_id", "server", "ServeCertID", "serve-cert-id", "string", "", "hex SHA-256", "pins the certificate checked at startup"),
 	restart("serve.descriptors", "server", "ServeDescriptors", "serve-descriptors", "bool", false, "false|true", "selects the descriptor-driven step path for the process lifetime"),
 	restart("serve.descriptor_log_path", "server", "ServeDescriptorLog", "serve-descriptor-log", "string", "", "path", "opens the rotating descriptor log at startup"),
 	restart("serve.descriptor_log_max_bytes", "server", "ServeDescriptorLogMaxBytes", "serve-descriptor-log-max-bytes", "int", 256<<20, ">=1", "sizes descriptor log rotation at startup"),

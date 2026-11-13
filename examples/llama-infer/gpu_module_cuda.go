@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/tmc/lib/nvidia/x/cuda"
+	"github.com/tmc/lib/nvidia/x/cudaadmit"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
 
@@ -15,6 +16,9 @@ func loadCUDAProgram(dev *cuda.Device, program *nvrtcx.CompiledModule) (*cuda.Mo
 	kind := nvrtcx.OutputPTX
 	if len(program.CUBIN()) != 0 {
 		kind = nvrtcx.OutputCUBIN
+	}
+	if err := admitModule(&cudaadmit.Default, program.CUBIN()); err != nil {
+		return nil, err
 	}
 	mod, log, err := program.LoadOwnedOutput(dev, kind)
 	if err != nil {

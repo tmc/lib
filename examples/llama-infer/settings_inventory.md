@@ -102,6 +102,8 @@ Opt-in `-mmap-weights` (`model.mmap_weights`, default off) is a measured decode 
 | `cli.replay_runs` | `server.ReplayRuns` | `-replay-runs` | — | `int` | `20` | `1..100000` | `restart_only` | `startup` | Timed runs in each of the two replay blocks |
 | `cli.replay_test_delay_ns` | `server.ReplayTestDelayNS` | `-replay-test-delay` | — | `int64` | `0` | `0..1000000000 ns` | `restart_only` | `startup` | Stores nanoseconds; CLI accepts Go duration syntax; adds the flight delay kernel to every replayed step |
 | `cli.mmap_pack` | `server.MMapPack` | `-mmap-pack` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rewrites `-path` with tensors aligned for `-mmap-weights` and exits |
+| `server.serve_cert` | `server.ServeCert` | `-serve-cert` | — | `string` | `""` | `path` | `restart_only` | `startup` | Serving certificate; modules it does not cover are refused at load |
+| `server.serve_cert_id` | `server.ServeCertID` | `-serve-cert-id` | — | `string` | `""` | `hex SHA-256` | `restart_only` | `startup` | Pinned ID of `-serve-cert` |
 | `serve.descriptors` | `server.ServeDescriptors` | `-serve-descriptors` | — | `bool` | `false` | `false\|true` | `restart_only` | `startup` | Drives each serve step through a step descriptor |
 | `serve.descriptor_log_path` | `server.ServeDescriptorLog` | `-serve-descriptor-log` | — | `string` | `""` | `path` | `restart_only` | `startup` | Rotating step descriptor log, with `-serve-descriptors` |
 | `serve.descriptor_log_max_bytes` | `server.ServeDescriptorLogMaxBytes` | `-serve-descriptor-log-max-bytes` | — | `int` | `268435456` | `>=1` | `restart_only` | `startup` | Descriptor log file size before rotation |
