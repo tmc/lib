@@ -196,10 +196,10 @@ __global__ void rack_fanout(
             // once every rank of the tray has acknowledged the step that
             // used it.
             if (s >= FANOUT_RING) {
-                const auto give_up = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
+                const auto backstop = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
                 for (int q = tray * gpus_per_tray; q < (tray + 1) * gpus_per_tray && q < eg_emu_num_ranks(); ++q)
                     while (vack[(size_t)q * FANOUT_SEQ_STRIDE] < (unsigned long long)(s - FANOUT_RING + 1) &&
-                           std::chrono::steady_clock::now() < give_up)
+                           std::chrono::steady_clock::now() < backstop)
                         __nanosleep(100);
             }
 #endif
@@ -220,8 +220,8 @@ __global__ void rack_fanout(
 #ifdef FANOUT_VIRTUAL
         // Polling takes no virtual time; the read below catches up to the
         // leader's write.
-        const auto give_up = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
-        while (*tseq <= (unsigned long long)s && std::chrono::steady_clock::now() < give_up) __nanosleep(100);
+        const auto backstop = std::chrono::steady_clock::now() + FANOUT_VIRTUAL_BACKSTOP;
+        while (*tseq <= (unsigned long long)s && std::chrono::steady_clock::now() < backstop) __nanosleep(100);
         if (*tseq > (unsigned long long)s) {
             __threadfence();
             FANOUT_IDLE_UNTIL(stamp[(size_t)tray * FANOUT_RING + s % FANOUT_RING]);
