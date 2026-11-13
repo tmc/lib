@@ -19,6 +19,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	returnRegisterOffset, stackPointerOffset, instructionPointerOffset := abi.ret, abi.sp, abi.ip
 	stackArgumentOffset, argumentRegisterOffsets := abi.stack, abi.args
 	memory := c.MemoryRead
+	arguments := argumentMask(c)
 	stateRead := outputPointer || memory != nil && memory.AtReturn
 	// Keep the legacy record at the beginning of the extended record. All
 	// original frame references move together below the optional memory footer.
@@ -325,23 +326,44 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	}
 	if c.lifecycle {
 		emit(0xb7, 1, 0, 0, 0)
-	} else if !returning {
+	} else if returning {
+		emit(0xb7, 1, 0, 0, 1<<16)
+	} else {
 		offsets := argumentRegisterOffsets
+		known := arguments & uint16((1<<len(offsets))-1)
 		for i, offset := range offsets {
+			if arguments&(1<<i) == 0 {
+				continue
+			}
 			emit(0x79, 1, 6, offset, 0)
 			emit(0x7b, 10, 1, int16(-144+8*i), 0)
 		}
-		emit(0xbf, 1, 10, 0, 0)
-		emit(0x07, 1, 0, 0, int32(-144+8*len(offsets)))
-		emit(0xb7, 2, 0, 0, int32(8*(11-len(offsets))))
-		emit(0x79, 3, 6, stackPointerOffset, 0)
-		emit(0x07, 3, 0, 0, stackArgumentOffset)
-		emit(0x85, 0, 0, 0, 112)
-		emit(0xb7, 1, 0, 0, int32((1<<len(offsets))-1))
-		emit(0x55, 0, 0, 1, 0)
-		emit(0xb7, 1, 0, 0, 0x7ff)
-	} else {
-		emit(0xb7, 1, 0, 0, 1<<16)
+		emit(0xb7, 7, 0, 0, int32(known))
+		stackMask := arguments & ^uint16((1<<len(offsets))-1)
+		if stackMask != 0 {
+			emit(0x79, 8, 6, stackPointerOffset, 0)
+			for i := len(offsets); i < 11; {
+				if arguments&(1<<i) == 0 {
+					i++
+					continue
+				}
+				first := i
+				bits := uint16(0)
+				for i < 11 && arguments&(1<<i) != 0 {
+					bits |= 1 << i
+					i++
+				}
+				emit(0xbf, 1, 10, 0, 0)
+				emit(0x07, 1, 0, 0, int32(-144+8*first))
+				emit(0xb7, 2, 0, 0, int32(8*(i-first)))
+				emit(0xbf, 3, 8, 0, 0)
+				emit(0x07, 3, 0, 0, stackArgumentOffset+int32(8*(first-len(offsets))))
+				emit(0x85, 0, 0, 0, 112)
+				emit(0x55, 0, 0, 1, 0)
+				emit(0x47, 7, 0, 0, int32(bits))
+			}
+		}
+		emit(0xbf, 1, 7, 0, 0)
 	}
 	emit(0x4f, 1, 9, 0, 0)
 	emit(0x7b, 10, 1, -32, 0) // argument and output presence flags
@@ -375,7 +397,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	emit(0x4f, 1, 9, 0, 0)
 	emit(0x7b, 10, 1, -32, 0)
 	for i, offset := range []int16{returnRegisterOffset, stackPointerOffset, instructionPointerOffset} {
-		if c.lifecycle {
+		if c.lifecycle || !returning && (arguments == 0 || i == 0 && arguments != 0x7ff) {
 			emit(0xb7, 1, 0, 0, 0)
 		} else {
 			emit(0x79, 1, 6, offset, 0)

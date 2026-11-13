@@ -29,7 +29,8 @@ func TestArchitectureProgram(t *testing.T) {
 			if op == 0x79 && dstsrc>>4 == 6 {
 				loads[off] = true
 			}
-			if op == 0xb7 && dstsrc == 1 && imm == int32((1<<len(regs))-1) {
+			// The register availability mask is built in r7 before stack reads.
+			if op == 0xb7 && dstsrc == 7 && imm == int32((1<<len(regs))-1) {
 				foundMask = true
 			}
 			if op == 0xb7 && dstsrc == 2 && imm == int32((11-len(regs))*8) {

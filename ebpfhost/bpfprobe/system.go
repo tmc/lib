@@ -236,7 +236,7 @@ func (g *SystemGroup) Add(id string, configs []Config) error {
 	return nil
 }
 func sameRead(a, b Config) bool {
-	if a.Path != b.Path || a.Offset != b.Offset || a.OutputPointer != b.OutputPointer || a.OutputArgument != b.OutputArgument {
+	if argumentMask(a) != argumentMask(b) || a.Path != b.Path || a.Offset != b.Offset || a.OutputPointer != b.OutputPointer || a.OutputArgument != b.OutputArgument {
 		return false
 	}
 	if a.MemoryRead == nil || b.MemoryRead == nil {

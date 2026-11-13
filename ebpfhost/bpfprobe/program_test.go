@@ -19,6 +19,7 @@ type probeVM struct {
 	failUpdate               bool
 	maxStackDepth            int
 	allowNoRecord            bool
+	userReadRanges           [][2]uint64
 	userReads, registerReads int
 	selectedCookies          map[uint64]uint64
 	selectedPointers         map[uint64]uint64
@@ -90,6 +91,7 @@ func (v *probeVM) run(code []byte) Event {
 	v.helpers = nil
 	v.userReads = 0
 	v.registerReads = 0
+	v.userReadRanges = nil
 	if v.selectedPointers == nil {
 		v.selectedPointers = make(map[uint64]uint64)
 	}
@@ -235,6 +237,7 @@ func (v *probeVM) run(code []byte) Event {
 				}
 			case 112, 113:
 				if imm == 112 {
+					v.userReadRanges = append(v.userReadRanges, [2]uint64{r[3], r[2]})
 					v.userReads++
 				}
 				v.checkStack(r[1], int(r[2]))

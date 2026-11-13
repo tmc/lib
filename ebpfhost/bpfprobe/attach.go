@@ -17,6 +17,12 @@ import (
 // explicit system-wide attachment. Offset is an ELF file offset, not a
 // runtime virtual address. Return requests a uretprobe.
 type Config struct {
+	// ArgumentsMask selects entry ABI slots. Zero preserves legacy capture of
+	// all eleven slots. Unrequested slots are zero and absent from Event's mask.
+	ArgumentsMask uint16
+	// NoArguments explicitly requests no entry arguments or entry pt_regs
+	// metadata. It conflicts with ArgumentsMask. Return metadata is unchanged.
+	NoArguments bool
 	// ProcessGeneration captures the TGID leader start_boottime directly from
 	// the kernel. It appends an identity footer; ordinary attachment is opt-in.
 	ProcessGeneration              bool
@@ -329,6 +335,16 @@ func (p *Probe) Close() error {
 }
 
 func validateConfig(c Config) (Config, error) {
+	if c.ArgumentsMask & ^uint16(0x7ff) != 0 || c.NoArguments && c.ArgumentsMask != 0 {
+		return c, errors.New("bpf probe: invalid argument capture mask")
+	}
+	if c.OutputPointer && argumentMask(c)&(1<<c.OutputArgument) == 0 {
+		return c, errors.New("bpf probe: output pointer argument must be captured")
+	}
+	if c.MemoryRead != nil && argumentMask(c)&(1<<c.MemoryRead.Argument) == 0 {
+		return c, errors.New("bpf probe: memory pointer argument must be captured")
+	}
+
 	if c.InheritThreads {
 		return c, errors.New("bpf probe: perf uprobe inheritance unsupported: child initialization can fail")
 	}
@@ -392,4 +408,14 @@ func (p *Probe) ProcessGenerationFailures() (uint64, error) {
 		return 0, err
 	}
 	return binary.LittleEndian.Uint64(value), nil
+}
+
+func argumentMask(c Config) uint16 {
+	if c.NoArguments || c.lifecycle {
+		return 0
+	}
+	if c.ArgumentsMask == 0 {
+		return 0x7ff
+	}
+	return c.ArgumentsMask
 }
