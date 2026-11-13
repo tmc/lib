@@ -31,7 +31,7 @@ package nvidia
 //	nvgen -diff -output .
 //
 // A clean -diff means every file nvgen owns matches its inputs. This is the
-// check to run in CI; it is not run by go generate. nvgen -list prints all 35
+// check to run in CI; it is not run by go generate. nvgen -list prints all 36
 // recipes, marking one whose gate is unset as skipped rather than omitting it.
 //
 // What nvgen does not cover. One package is generated entirely elsewhere:
@@ -119,3 +119,6 @@ package nvidia
 //go:generate nvgen nvdec
 //go:generate nvgen nvenc
 //go:generate nvgen nvjpeg2k
+
+// Experimental packages under x that wrap an NVIDIA library.
+//go:generate nvgen x/nscq
