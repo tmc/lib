@@ -2,6 +2,7 @@ package cudaprof
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -91,5 +92,100 @@ func TestRequire(t *testing.T) {
 				t.Fatal(state, required, err)
 			}
 		}
+	}
+}
+
+func TestEvaluateCotenants(t *testing.T) {
+	neighbour := Process{Host: "host", PID: 99, Start: "boot:456"}
+	for _, tt := range []struct {
+		name   string
+		change func(*IsolationReceipt, *Binding)
+		want   string
+		procs  []Cotenant
+	}{
+		{"none", func(*IsolationReceipt, *Binding) {}, CotenantsNone, nil},
+		{"none with completion unknown", func(r *IsolationReceipt, b *Binding) { b.CompletionKnown = false }, CotenantsNone, nil},
+		{"present", func(r *IsolationReceipt, b *Binding) {
+			r.Outside = []IsolationObservation{
+				{Process: neighbour, GPU: "GPU-a", First: 150, Last: 150, ResidentBytes: 1 << 20},
+				{Process: neighbour, GPU: "GPU-a", First: 120, Last: 120, ResidentBytes: 2 << 20, Executable: "/bin/x"},
+				{Process: neighbour, GPU: "GPU-a", First: 180, Last: 180, ActiveKernel: true},
+			}
+		}, CotenantsPresent, []Cotenant{{Process: neighbour, GPU: "GPU-a", First: 120, Last: 180, Samples: 3, ResidentBytes: 2 << 20, Executable: "/bin/x", ActiveKernel: true}}},
+		{"present despite unresolved ownership", func(r *IsolationReceipt, b *Binding) {
+			r.OwnershipResolved = false
+			r.Outside = []IsolationObservation{{Process: neighbour, GPU: "GPU-a", First: 150, Last: 150}}
+		}, CotenantsPresent, []Cotenant{{Process: neighbour, GPU: "GPU-a", First: 150, Last: 150, Samples: 1}}},
+		{"other GPU only", func(r *IsolationReceipt, b *Binding) {
+			r.Outside = []IsolationObservation{{Process: neighbour, GPU: "GPU-other", First: 150, Last: 150}}
+		}, CotenantsNone, nil},
+		{"after the window only", func(r *IsolationReceipt, b *Binding) {
+			r.Outside = []IsolationObservation{{Process: neighbour, GPU: "GPU-a", First: 300, Last: 300}}
+		}, CotenantsNone, nil},
+		{"unresolved ownership", func(r *IsolationReceipt, b *Binding) { r.OwnershipResolved = false }, CotenantsUnknown, nil},
+		{"one sample", func(r *IsolationReceipt, b *Binding) { r.Samples = 1 }, CotenantsUnknown, nil},
+		{"no device samples", func(r *IsolationReceipt, b *Binding) { r.Devices = nil }, CotenantsUnknown, nil},
+		{"observer error", func(r *IsolationReceipt, b *Binding) { r.Errors = []string{"process query: exit status 9"} }, CotenantsUnknown, nil},
+		{"unbound process", func(r *IsolationReceipt, b *Binding) {
+			b.Process.Start = "boot:999"
+			r.Outside = []IsolationObservation{{Process: neighbour, GPU: "GPU-a", First: 150, Last: 150}}
+		}, CotenantsUnknown, nil},
+		{"query straddles admission", func(r *IsolationReceipt, b *Binding) {
+			r.Outside = []IsolationObservation{{Process: neighbour, GPU: "GPU-a", First: 110, Last: 110, QueryWindow: &IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: 90, End: 110}}}
+		}, CotenantsUnknown, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, b := isolationFixture()
+			tt.change(r, &b)
+			got := Evaluate(r, "hash", b).Cotenants
+			if got.State != tt.want {
+				t.Fatalf("state = %s, want %s; reasons %v", got.State, tt.want, got.Reasons)
+			}
+			if got.State == CotenantsUnknown && len(got.Reasons) == 0 {
+				t.Fatal("unknown co-tenancy states no reason")
+			}
+			if got.State == CotenantsNone && len(got.Reasons) != 0 {
+				t.Fatalf("none with reasons %v", got.Reasons)
+			}
+			if !reflect.DeepEqual(got.Processes, tt.procs) {
+				t.Fatalf("processes = %+v, want %+v", got.Processes, tt.procs)
+			}
+			if got.Window != b.Window {
+				t.Fatalf("window = %+v, want %+v", got.Window, b.Window)
+			}
+		})
+	}
+	if got := Evaluate(nil, "", Binding{}).Cotenants; got.State != CotenantsUnknown || len(got.Reasons) == 0 {
+		t.Fatalf("no receipt: %+v", got)
+	}
+}
+
+func TestCotenantsOverlapping(t *testing.T) {
+	c := Cotenants{State: CotenantsPresent, Processes: []Cotenant{
+		{Process: Process{PID: 1}, First: 100, Last: 200},
+		{Process: Process{PID: 2}, First: 300, Last: 300},
+	}}
+	for _, tt := range []struct {
+		name       string
+		start, end int64
+		want       []int
+	}{
+		{"before", 0, 99, nil},
+		{"touches first", 0, 100, []int{1}},
+		{"inside first", 150, 160, []int{1}},
+		{"between", 201, 299, nil},
+		{"single sample", 250, 350, []int{2}},
+		{"both", 0, 1000, []int{1, 2}},
+		{"after", 301, 400, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []int
+			for _, p := range c.Overlapping(tt.start, tt.end) {
+				got = append(got, p.Process.PID)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("Overlapping(%d, %d) = %v, want %v", tt.start, tt.end, got, tt.want)
+			}
+		})
 	}
 }

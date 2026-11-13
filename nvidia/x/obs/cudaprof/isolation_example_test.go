@@ -41,3 +41,21 @@ func ExampleReadManifest() {
 	fmt.Println(manifest.Version, len(manifest.Sources), err)
 	// Output: 1 1 <nil>
 }
+
+func ExampleCotenants_Overlapping() {
+	c := cudaprof.Cotenants{
+		State:  cudaprof.CotenantsPresent,
+		Window: cudaprof.IsolationWindow{Domain: "CLOCK_MONOTONIC", Start: 0, End: 1000},
+		Processes: []cudaprof.Cotenant{
+			{Process: cudaprof.Process{PID: 4242}, GPU: "GPU-a", First: 100, Last: 400, Samples: 2},
+		},
+	}
+	fmt.Println(len(c.Overlapping(0, 50)), len(c.Overlapping(300, 600)))
+	// Output: 0 1
+}
+
+func ExampleEvaluate_cotenants() {
+	result := cudaprof.Evaluate(nil, "", cudaprof.Binding{})
+	fmt.Println(result.Cotenants.State, result.Cotenants.Reasons[0])
+	// Output: unknown no bound observation receipt
+}

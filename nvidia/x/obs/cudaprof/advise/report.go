@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ianlancetaylor/demangle"
+	"github.com/tmc/lib/nvidia/x/obs/cudaprof"
 	"github.com/tmc/lib/nvidia/x/obs/diag/obsevidence"
 	// occupancyCaveat qualifies every recommendation derived from an occupancy or
 	// register-residency figure. Occupancy states what a kernel CAN keep resident,
@@ -287,6 +288,10 @@ type Report struct {
 	// kv_io), HiCache transfer lane metrics, and plan-stream overlap tagging
 	// when KV-cache activity is present in the capture.
 	KVCache *KVCacheSummary `json:"kv_cache,omitempty"`
+
+	// Cotenants is the foreign compute processes resident on the
+	// capture's GPUs, when [Report.AddCotenants] was given them.
+	Cotenants *cudaprof.Cotenants `json:"cotenants,omitempty"`
 }
 
 // sampleOnlyCaveat names what PC sampling cannot see. Activity tracing is the

@@ -100,6 +100,100 @@ type Result struct {
 	SHA256  string            `json:"source_sha256,omitempty"`
 	Receipt *IsolationReceipt `json:"receipt,omitempty"`
 	Limits  string            `json:"limits"`
+
+	// Cotenants is what the receipt shows of other compute processes on
+	// the capture's GPUs. It is derived from the same observations as
+	// State, but a "clear" State also needs the completion boundary, which
+	// co-tenancy within the window does not.
+	Cotenants Cotenants `json:"cotenants"`
+}
+
+// Co-tenancy states. Unknown is never read as none.
+const (
+	CotenantsPresent = "present" // at least one foreign process was observed
+	CotenantsNone    = "none"    // the observer could see and saw none
+	CotenantsUnknown = "unknown" // the observer could not tell
+)
+
+// Cotenants lists the foreign compute processes resident on a capture's GPUs
+// during its window. Without MPS such a process time-slices with the
+// capture's target, which records the slices as idle.
+//
+// State is [CotenantsPresent], [CotenantsNone] or [CotenantsUnknown].
+// Reasons says what the observer could not see: why the state is unknown,
+// or why a present list may be incomplete. None means none was sampled;
+// residency shorter than the sampling interval can still be missed.
+type Cotenants struct {
+	State string `json:"state"`
+	// Window is the capture window searched.
+	Window    IsolationWindow `json:"window"`
+	Processes []Cotenant      `json:"processes,omitempty"`
+	Reasons   []string        `json:"reasons,omitempty"`
+}
+
+// Cotenant is one foreign process generation resident on one GPU.
+// First and Last are its first and last sampled residency on the window's
+// clock. Residency between samples is inferred; residency before First or
+// after Last was not observed.
+type Cotenant struct {
+	Process       Process `json:"process"`
+	GPU           string  `json:"gpu_uuid"`
+	First         int64   `json:"first"`
+	Last          int64   `json:"last"`
+	Samples       int     `json:"samples"`
+	ResidentBytes uint64  `json:"max_resident_bytes"`
+	Executable    string  `json:"executable,omitempty"`
+	ActiveKernel  bool    `json:"active_kernel,omitempty"`
+}
+
+// Overlapping returns the co-tenants whose sampled residency overlaps the
+// interval [start, end] on c.Window's clock.
+func (c Cotenants) Overlapping(start, end int64) []Cotenant {
+	var out []Cotenant
+	for _, p := range c.Processes {
+		if p.First <= end && p.Last >= start {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (c *Cotenant) add(o IsolationObservation) {
+	c.First = min(c.First, o.First)
+	c.Last = max(c.Last, o.Last)
+	c.Samples++
+	c.ResidentBytes = max(c.ResidentBytes, o.ResidentBytes)
+	c.ActiveKernel = c.ActiveKernel || o.ActiveKernel
+	if c.Executable == "" {
+		c.Executable = o.Executable
+	}
+}
+
+func newCotenants(window IsolationWindow, seen map[string]*Cotenant, blind []string) Cotenants {
+	out := Cotenants{State: CotenantsNone, Window: window, Reasons: blind}
+	for _, c := range seen {
+		out.Processes = append(out.Processes, *c)
+	}
+	sort.Slice(out.Processes, func(i, j int) bool {
+		a, b := out.Processes[i], out.Processes[j]
+		if a.First != b.First {
+			return a.First < b.First
+		}
+		if a.Process.PID != b.Process.PID {
+			return a.Process.PID < b.Process.PID
+		}
+		if a.GPU != b.GPU {
+			return a.GPU < b.GPU
+		}
+		return a.Process.Start < b.Process.Start
+	})
+	switch {
+	case len(out.Processes) > 0:
+		out.State = CotenantsPresent
+	case len(blind) > 0:
+		out.State = CotenantsUnknown
+	}
+	return out
 }
 
 // Read reads exactly one bounded v1 receipt and hashes the bytes parsed.
@@ -134,9 +228,20 @@ func ReadIsolation(r io.Reader) (*IsolationReceipt, string, error) {
 
 // Evaluate binds a receipt to independently obtained capture identity. Missing
 // evidence stays unchecked. Supported outside observations outrank errors.
-func Evaluate(r *IsolationReceipt, digest string, want Binding) Result {
-	out := Result{Version: 1, State: "unchecked", SHA256: digest, Receipt: r, Reasons: []string{}, Limits: "sampled observations may miss brief activity; residency does not quantify timing impact; local observer evidence is not cryptographic attestation"}
-	reason := func(s string) { out.Reasons = append(out.Reasons, s) }
+// The result's Cotenants lists those observations by process.
+func Evaluate(r *IsolationReceipt, digest string, want Binding) (out Result) {
+	out = Result{Version: 1, State: "unchecked", SHA256: digest, Receipt: r, Reasons: []string{}, Limits: "sampled observations may miss brief activity; residency does not quantify timing impact; local observer evidence is not cryptographic attestation"}
+	// note records a reason that leaves the observer able to see other
+	// processes; reason records one that does not, and so also withholds
+	// any claim that none were resident.
+	var blind []string
+	note := func(s string) { out.Reasons = append(out.Reasons, s) }
+	reason := func(s string) {
+		note(s)
+		blind = append(blind, s)
+	}
+	cotenants := map[string]*Cotenant{}
+	defer func() { out.Cotenants = newCotenants(want.Window, cotenants, blind) }()
 	if r == nil {
 		reason("no bound observation receipt")
 		return out
@@ -181,11 +286,16 @@ func Evaluate(r *IsolationReceipt, digest string, want Binding) Result {
 			if isolationContains(want.GPUs, o.GPU) && o.First <= o.Last && o.Last >= want.Window.Start && o.First <= want.Window.End {
 				out.State = "contaminated"
 				key := fmt.Sprintf("%s:%d:%s:%s", o.Process.Host, o.Process.PID, o.Process.Start, o.GPU)
+				if c := cotenants[key]; c != nil {
+					c.add(o)
+				} else {
+					cotenants[key] = &Cotenant{Process: o.Process, GPU: o.GPU, First: o.First, Last: o.Last, Samples: 1, ResidentBytes: o.ResidentBytes, Executable: o.Executable, ActiveKernel: o.ActiveKernel}
+				}
 				if observed[key] {
 					continue
 				}
 				observed[key] = true
-				reason(fmt.Sprintf("outside process %d observed on %s; timing impact unknown", o.Process.PID, o.GPU))
+				note(fmt.Sprintf("outside process %d observed on %s; timing impact unknown", o.Process.PID, o.GPU))
 			}
 		}
 	}
@@ -199,7 +309,8 @@ func Evaluate(r *IsolationReceipt, digest string, want Binding) Result {
 		reason("ownership ancestry unresolved or unsupported")
 	}
 	if !want.CompletionKnown || !r.Binding.CompletionKnown {
-		reason("final relevant GPU completion boundary unknown")
+		// Residency after the window is not co-tenancy within it.
+		note("final relevant GPU completion boundary unknown")
 	}
 	for _, gpu := range want.GPUs {
 		var found *DeviceCoverage
@@ -230,7 +341,7 @@ func Evaluate(r *IsolationReceipt, digest string, want Binding) Result {
 	}
 	if len(out.Reasons) == 0 {
 		out.State = "clear"
-		reason("sampled clear")
+		note("sampled clear")
 	}
 	return out
 }
