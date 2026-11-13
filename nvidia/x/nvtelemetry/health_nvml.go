@@ -13,6 +13,7 @@ type healthNVMLDevice interface {
 	UUID() (string, error)
 	TotalEccErrors(nvml.MemoryErrorType, nvml.EccCounterType) (uint64, error)
 	RetiredPagesV1(nvml.PageRetirementCause, *uint32, *uint64) error
+	RetiredPagesPendingStatus(*nvml.EnableState) error
 	RemappedRows() (uint32, uint32, uint32, uint32, error)
 	Temperature(nvml.TemperatureSensors) (uint32, error)
 	PowerUsage() (uint32, error)
@@ -78,6 +79,7 @@ func newNVMLHealthReader(device healthNVMLDevice, clock Clock, nodeID, topologyE
 
 // Read returns a bounded read-only health bundle with one query interval per
 // field. ECC counters are volatile (driver-lifetime), not lifetime totals.
+// retired_pages_pending is 1 if a retired page awaits a GPU reset or reboot.
 // Link state is a boolean, not traffic or a peer-identity observation. Sensor
 // timestamps and integration intervals remain unknown. Field failures retain
 // typed unavailable reasons and native error text; sanitize diagnostic text
@@ -147,6 +149,7 @@ func (r *NVMLHealthReader) Read(ctx context.Context) (*HealthSnapshot, error) {
 		{"retired_pages_double_bit_ecc", "count", func() (uint64, error) {
 			return retiredPageCount(r.device, nvml.PageRetirementCauseDoubleBitEccError)
 		}},
+		{"retired_pages_pending", "boolean", func() (uint64, error) { return retiredPagesPending(r.device) }},
 		{MetricTemperatureC, UnitCelsius, func() (uint64, error) { v, e := r.device.Temperature(nvml.TemperatureGpu); return uint64(v), e }},
 		{MetricPowerUsageMW, UnitMilliwatts, func() (uint64, error) { v, e := r.device.PowerUsage(); return uint64(v), e }},
 		{MetricClocksEventReasons, UnitBitmask, r.device.CurrentClocksEventReasons},
@@ -261,6 +264,22 @@ func retiredPageCount(device healthNVMLDevice, cause nvml.PageRetirementCause) (
 		return 0, err
 	}
 	return uint64(count), nil
+}
+
+// retiredPagesPending reports 1 if a page retirement waits for a GPU reset
+// or reboot to take effect, and 0 if none does.
+func retiredPagesPending(device healthNVMLDevice) (uint64, error) {
+	var pending nvml.EnableState
+	if err := device.RetiredPagesPendingStatus(&pending); err != nil {
+		return 0, err
+	}
+	switch pending {
+	case nvml.FeatureDisabled:
+		return 0, nil
+	case nvml.FeatureEnabled:
+		return 1, nil
+	}
+	return 0, fmt.Errorf("invalid retired pages pending state %d", pending)
 }
 
 func clockMetadata(clock Clock) (string, string) {

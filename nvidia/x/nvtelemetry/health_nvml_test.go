@@ -16,6 +16,7 @@ type operationNVMLDevice struct {
 	linkCalls         []uint32
 	scopes            []nvml.EccCounterType
 	changeDuringQuery bool
+	pending           nvml.EnableState
 }
 
 func (d *operationNVMLDevice) UUID() (string, error) { return d.uuid, nil }
@@ -28,6 +29,10 @@ func (d *operationNVMLDevice) RemappedRows() (uint32, uint32, uint32, uint32, er
 }
 func (d *operationNVMLDevice) RetiredPagesV1(_ nvml.PageRetirementCause, count *uint32, _ *uint64) error {
 	*count = 0
+	return d.err
+}
+func (d *operationNVMLDevice) RetiredPagesPendingStatus(p *nvml.EnableState) error {
+	*p = d.pending
 	return d.err
 }
 func (d *operationNVMLDevice) Temperature(nvml.TemperatureSensors) (uint32, error) { return 31, d.err }
@@ -56,7 +61,7 @@ func TestNVMLHealthPublicReadAndBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(s.Observations) != 15 || len(d.linkCalls) != 2 || len(d.scopes) != 2 || d.scopes[0] != nvml.VolatileEcc {
+	if len(s.Observations) != 16 || len(d.linkCalls) != 2 || len(d.scopes) != 2 || d.scopes[0] != nvml.VolatileEcc {
 		t.Fatal("scope or selected link contract failed")
 	}
 	if s.Observations[0].Reading.IntValue != d.ecc || s.Observations[0].Reading.HasSourceTimestamp || s.Observations[0].Scope != MIGScopeUnknown {

@@ -283,7 +283,7 @@ func healthUnit(name string) (string, bool) {
 	}
 	unit, ok := map[string]string{
 		MetricXIDEvent: "code", MetricThrottleReasons: UnitBitmask,
-		"ecc_corrected_errors": "count", "ecc_uncorrected_errors": "count", "remapped_rows": "count", "repair_pending": "boolean",
+		"ecc_corrected_errors": "count", "ecc_uncorrected_errors": "count", "remapped_rows": "count", "repair_pending": "boolean", "retired_pages_pending": "boolean",
 		"corrected_remapped_rows": "count", "uncorrected_remapped_rows": "count", "remap_failure": "boolean",
 		"pcie_link_width": "lanes", "pcie_link_generation": "generation", "nvlink_state": "boolean", "fabric_health": "code",
 		"fabric_state": "code", "fabric_status": "code", "fabric_clique_id": "code", "fabric_health_mask": UnitBitmask, "fabric_health_summary": "code",
