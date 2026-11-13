@@ -801,6 +801,32 @@ func TestDaemonNamesUnsampledTrials(t *testing.T) {
 			t.Errorf("s3: StallErr %q does not carry the sampler's counts", tr.StallErr)
 		}
 	}
+	// The online model holds the sampled candidates only: an empty
+	// histogram would enter it as a candidate that never stalls.
+	js, err := json.Marshal(d.Model())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var model struct {
+		Shapes map[string]struct {
+			Candidates map[string]struct {
+				Observations int `json:"observations"`
+			} `json:"candidates"`
+		} `json:"shapes"`
+	}
+	if err := json.Unmarshal(js, &model); err != nil {
+		t.Fatal(err)
+	}
+	recorded := model.Shapes["block"].Candidates
+	if len(recorded) != len(cands)-len(want) {
+		t.Errorf("online model holds %d candidates, want %d", len(recorded), len(cands)-len(want))
+	}
+	for _, c := range cands {
+		if _, ok := recorded[c.Name]; ok == slices.Contains(want, c.Name) {
+			t.Errorf("%s: in the online model = %v, unsampled = %v", c.Name, ok, !ok)
+		}
+	}
+
 	// The capture keeps the sampler's counts beside the histogram.
 	if _, capture, err := d.Decision(syntheticSpec(twin)); err != nil {
 		t.Error(err)

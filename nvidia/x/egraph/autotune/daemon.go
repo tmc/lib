@@ -176,8 +176,9 @@ type Trial struct {
 const DefaultTieMargin = 0.03
 
 // ErrNoStallSamples reports a trial whose stall histogram is empty. The
-// candidate's time stands, but [ScheduleWeights.Refine] was not given the
-// histogram: an empty one would pass for a candidate that never stalls.
+// candidate's time stands, but neither [ScheduleWeights.Refine] nor the
+// daemon's [OnlineCostModel] was given the histogram: an empty one would
+// pass for a candidate that never stalls.
 var ErrNoStallSamples = errors.New("autotune: no stall samples")
 
 // Unsampled returns the names of the step's trials that were timed and
@@ -629,14 +630,14 @@ func (d *Daemon) trialWith(ctx context.Context, col LiveCollector, c ScheduleCan
 	if validTiming {
 		metrics.DurationNS = uint64(ns)
 	}
-	if err := d.model.RecordObservation(d.cfg.ShapeKey, c, h.StallProfile(), metrics); err != nil {
-		t.FeedbackErr = fmt.Errorf("record feedback %s: %w", c.Name, err)
-	}
 	if h.TotalSamples == 0 {
 		n := obs.Sampling
 		t.StallErr = fmt.Errorf("%s: %w: sampler counted %d samples, %d of them non-user, in %d PC records",
 			c.Name, ErrNoStallSamples, n.Total, n.NonUser, n.Records)
 		return t
+	}
+	if err := d.model.RecordObservation(d.cfg.ShapeKey, c, h.StallProfile(), metrics); err != nil {
+		t.FeedbackErr = fmt.Errorf("record feedback %s: %w", c.Name, err)
 	}
 	d.weights = d.weights.Refine(d.cfg.Twin, c, h)
 	return t
