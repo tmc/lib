@@ -397,20 +397,15 @@ func TestConnectedHostEngine(t *testing.T) {
 
 // TestProfilingFieldsArrive checks a field that needs the DCGM profiling
 // module, which is the part of DCGM most likely to be unavailable for reasons
-// unrelated to these bindings. It fails with the module status printed rather
-// than skipping, so an unloadable module is visible rather than absent from
-// the report.
+// unrelated to these bindings. It skips only when DCGM itself reports that
+// the module failed to load, as DCGM 4.7 does on Blackwell GPUs under arm64,
+// whose profiling library stops at Hopper. Any other failure, including a
+// module that is not loaded for another reason, fails with the module
+// statuses printed.
 func TestProfilingFieldsArrive(t *testing.T) {
 	s := embeddedSession(t)
 	gpus := supportedGPUs(t, s)
-
-	statuses := ModuleGetStatusesStruct{Version: ModuleGetStatusesStructVersion}
-	if err := ModuleGetStatuses(s.Handle, &statuses); err != nil {
-		t.Fatalf("dcgmModuleGetStatuses: %v", err)
-	}
-	for i := 0; i < int(statuses.NumStatuses) && i < len(statuses.Statuses); i++ {
-		t.Logf("module %v status %v", statuses.Statuses[i].Id, statuses.Statuses[i].Status)
-	}
+	moduleStatuses(t, s.Handle)
 
 	fields := []FieldID{FieldProfGrEngineActive}
 	group, err := s.NewGroup("gotest-prof", GroupDefault)
@@ -423,6 +418,11 @@ func TestProfilingFieldsArrive(t *testing.T) {
 	}
 	if err := s.Watch(group, fieldGroup, 100*time.Millisecond, time.Minute, 100); err != nil {
 		var res Result
+		if errors.As(err, &res) && res == ErrModuleNotLoaded &&
+			moduleStatuses(t, s.Handle)[DcgmModuleIdProfiling] == DcgmModuleStatusFailed {
+			t.Skipf("the DCGM profiling module failed to load on this GPU (%v); DCGM's log "+
+				"(__DCGM_DBG_FILE) names the cause", res)
+		}
 		if errors.As(err, &res) {
 			t.Fatalf("watching a profiling field failed with %v. The profiling module has to "+
 				"be loadable and no other profiler may hold the GPU; the module statuses "+
@@ -452,4 +452,20 @@ func TestProfilingFieldsArrive(t *testing.T) {
 		t.Errorf("%v = %v, which is outside the 0..1 the vendor documents for this ratio", v.ID(), f)
 	}
 	t.Logf("%v = %v", v.ID(), f)
+}
+
+// moduleStatuses logs and returns the status DCGM reports for each module.
+func moduleStatuses(t *testing.T, h Handle) map[ModuleId]ModuleStatus {
+	t.Helper()
+	statuses := ModuleGetStatusesStruct{Version: ModuleGetStatusesStructVersion}
+	if err := ModuleGetStatuses(h, &statuses); err != nil {
+		t.Fatalf("dcgmModuleGetStatuses: %v", err)
+	}
+	m := make(map[ModuleId]ModuleStatus)
+	for i := 0; i < int(statuses.NumStatuses) && i < len(statuses.Statuses); i++ {
+		st := statuses.Statuses[i]
+		t.Logf("module %v status %v", st.Id, st.Status)
+		m[st.Id] = st.Status
+	}
+	return m
 }
