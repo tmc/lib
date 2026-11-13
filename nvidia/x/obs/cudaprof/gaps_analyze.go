@@ -34,6 +34,11 @@ type GapOptions struct {
 	// time of an interval is neither active nor idle. A Span's Device is
 	// not consulted: an interval is set aside on every device.
 	SetAside []timeline.Span
+
+	// Partition, when set, splits each device's activity by this key and
+	// reports each partition's busy, idle and overlapped time in
+	// [Stats.Partitions]. See [PartitionKey] for what a key can identify.
+	Partition PartitionKey
 }
 
 // Analyze reconstructs the device timeline of cap from its journals and
@@ -100,13 +105,10 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		}
 		records.Activities = kept
 	}
-	sort.SliceStable(records.Activities, func(i, j int) bool {
-		a, b := records.Activities[i], records.Activities[j]
-		if a.Start != b.Start {
-			return a.Start < b.Start
-		}
-		return a.End < b.End
-	})
+	sortActivities(records.Activities)
+	if _, ok := partitionMeaning[opts.Partition]; opts.Partition != "" && !ok {
+		return nil, fmt.Errorf("unknown partition key %q", opts.Partition)
+	}
 	domain, apis, coverage, err := selectGapAPIs(records, opts.APIDomain)
 	if err != nil {
 		return nil, err
@@ -175,6 +177,12 @@ func AnalyzeGaps(cap *obsprofcore.Capture, opts GapOptions) (*GapReport, error) 
 		entry := Device{Device: d, Overall: computeStats(acts, apis, "overall", spans), SteadyActivities: len(steady)}
 		if len(steady) != 0 && len(steady) != len(acts) {
 			entry.SteadyState = computeStats(steady, apis, "steady-state", spans)
+		}
+		if opts.Partition != "" {
+			entry.Overall.Partitions = partition(acts, opts.Partition, entry.Overall.SpanNanos)
+			if entry.SteadyState != nil {
+				entry.SteadyState.Partitions = partition(steady, opts.Partition, entry.SteadyState.SpanNanos)
+			}
 		}
 		report.Devices = append(report.Devices, entry)
 	}

@@ -53,3 +53,20 @@ comparing host timing in a fixed domain. With `--api-domain=auto`, coverage
 below 5% in the driver domain triggers a runtime comparison. The report uses
 runtime timing if more activities match and includes the selection counts.
 Neither percentage establishes a cause for a gap.
+
+## Partitions
+
+`cudaprof gaps --by partition capture.pprof` splits each device's
+activity by CUPTI stream (`--by context`: by context) and reports, per
+partition, busy time, idle time over the device window, and the busy
+time during which another partition was busy; the device reports the
+time two or more partitions were busy (`concurrent_ns`). Busy is the
+same interval merge the device uses, so the union of partition busy
+time (`union_busy_ns`) equals `active_ns`, and set-aside intervals are
+excluded from both. Stream and context ids are scoped to a process
+generation (journal), so equal ids in two processes are two partitions.
+
+The partition is what CUPTI records on each kernel, memcpy and memset:
+its context id and stream id. The agent does not record whether a
+context is a green context or how many SMs it holds, so a green-context
+split is reported only as the streams or contexts its work ran on.

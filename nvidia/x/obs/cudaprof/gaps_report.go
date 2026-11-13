@@ -112,6 +112,10 @@ type GapStats struct {
 	Concurrency   []Class         `json:"host_concurrency"`
 	Attribution   Attribution     `json:"idle_attribution_ns"`
 	Overlay       Overlay         `json:"idle_overlay_ns"`
+
+	// Partitions is the activity split by GapOptions.Partition, or nil
+	// when no key was given.
+	Partitions *Partitioning `json:"partitions,omitempty"`
 }
 
 // Overlay measures gap time overlapping journal spans. The overlap is
