@@ -47,7 +47,9 @@
 //
 // A Record is one device's measurement. It holds what one device, under
 // one driver and one revision of this probe, did; nothing in it carries
-// over to another device or to several devices.
+// over to another device or to several devices. testdata/gb10.json is
+// the record of one NVIDIA GB10 under CUDA driver 13050, measured by this
+// package at commit bca232196.
 //
 // The device test runs only when BWPROBE_OUT names a directory to create,
 // and skips without a CUDA device.
