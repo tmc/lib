@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"slices"
+	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudaroofline/streamread"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
@@ -18,6 +19,8 @@ import (
 var (
 	cudadoctorPackage = &goPackage{dir: "nvidia/x/cmd/cudadoctor", goos: "linux"}
 	cudaprofPackage   = &goPackage{dir: "nvidia/x/cmd/cudaprof", goos: "linux"}
+
+	kernelrankdevicePackage = &goPackage{dir: "nvidia/x/egraph/kernelrank/cmd/kernelrankdevice", goos: "linux"}
 )
 
 // jitProgram is the program name nvrtcx.Compile gives when the caller
@@ -57,9 +60,87 @@ func cudadoctorSmokeOptions(string) ([]nvrtcx.Option, error) {
 	return []nvrtcx.Option{nvrtcx.WithFlag("--gpu-architecture=" + arch), nvrtcx.WithOutput(nvrtcx.OutputPTX), nvrtcx.WithNoCache()}, nil
 }
 
+// kernelrankdeviceSource returns the text kernelrankdevice compiles at one
+// unroll factor: unitSource (collect.go) replaces the loop pragma's
+// UNROLL in the embedded kernels.cu with the factor. It checks that
+// unitSource makes exactly that replacement and that the file has the
+// pragma to replace.
+func kernelrankdeviceSource(unroll int) func() (string, error) {
+	const file, old, format = "collect.go", "#pragma unroll UNROLL", "#pragma unroll %d"
+	p := kernelrankdevicePackage
+	return func() (string, error) {
+		body, err := p.funcBody(file, "unitSource")
+		if err != nil {
+			return "", err
+		}
+		var lits []string
+		ast.Inspect(body, func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok {
+				if s, ok := p.evalString(lit); ok {
+					lits = append(lits, s)
+				}
+			}
+			return true
+		})
+		if want := []string{old, format}; !slices.Equal(lits, want) {
+			return "", fmt.Errorf("%s/%s unitSource rewrites with %q, the census models %q", p.dir, file, lits, want)
+		}
+		files, err := p.embedFiles(file, "kernelSource")
+		if err != nil {
+			return "", err
+		}
+		if len(files) != 1 {
+			return "", fmt.Errorf("%s/%s kernelSource embeds %q, want one file", p.dir, file, files)
+		}
+		src, err := readFile(p.dir + "/" + files[0])()
+		if err != nil {
+			return "", err
+		}
+		if !strings.Contains(src, old) {
+			return "", fmt.Errorf("%s/%s has no %q", p.dir, files[0], old)
+		}
+		return strings.ReplaceAll(src, old, fmt.Sprintf(format, unroll)), nil
+	}
+}
+
+// kernelrankdeviceUnits returns the modules rig.compile (collect.go)
+// builds, one for each unroll factor an arm of the suite (suite.go)
+// names; an arm that names none uses factor 1. Every module holds all
+// four kernels, though only gemv is launched from the modules of
+// factors 2, 4 and 8. No launch requests dynamic shared memory. The
+// blocks are the largest an arm gives each kernel: 1024 threads for
+// stream in the block-size experiment, 128 for spread, 256 for gather
+// and gemv.
+func kernelrankdeviceUnits(noHeaders func() (map[string]string, error)) []unit {
+	const launcher = "nvidia/x/egraph/kernelrank/cmd/kernelrankdevice/collect.go rig.run"
+	var us []unit
+	for _, unroll := range []int{1, 2, 4, 8} {
+		us = append(us, unit{
+			name:   fmt.Sprintf("kernelrankdevice/unroll%d", unroll),
+			archs:  allArchs, // WithDeviceArch
+			source: kernelrankdeviceSource(unroll),
+			nvrtc:  &nvrtcProgram{name: jitProgram, headers: noHeaders, options: shippedOptions(kernelrankdevicePackage, "collect.go", "rig.compile", jitProgram)},
+			kernels: []kernel{
+				{entry: "stream", block: 1024, launcher: launcher},
+				{entry: "spread", block: 128, launcher: launcher},
+				{entry: "gather", block: 256, launcher: launcher},
+				{entry: "gemv", block: 256, launcher: launcher},
+			},
+		})
+	}
+	return us
+}
+
+// cmdSites are the kernel files of commands under nvidia/x/egraph. The
+// sites of the commands in nvidia/x/cmd are in miscSites.
+var cmdSites = map[string]site{
+	"nvidia/x/egraph/kernelrank/cmd/kernelrankdevice/kernels.cu": {n: 4, units: []string{
+		"kernelrankdevice/unroll1", "kernelrankdevice/unroll2", "kernelrankdevice/unroll4", "kernelrankdevice/unroll8"}},
+}
+
 func cmdUnits() []unit {
 	noHeaders := func() (map[string]string, error) { return nil, nil }
-	return []unit{
+	return append(kernelrankdeviceUnits(noHeaders), []unit{
 		{
 			name:   "cudadoctor/smoke",
 			archs:  allArchs,
@@ -81,7 +162,7 @@ func cmdUnits() []unit {
 			},
 		},
 		cudadevicetableUnit(),
-	}
+	}...)
 }
 
 // cudadevicetableUnit is the module cudadevicetable's cudaMeter.compile
