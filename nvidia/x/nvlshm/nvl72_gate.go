@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/tmc/lib/nvidia/x/imex"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 const (
@@ -145,20 +146,21 @@ func IMEXLinkIssues(snap *imex.Snapshot) []NVL72LinkIssue {
 
 // VerifyNVL72IMEXDomain inspects a parsed nvidia-imex-ctl snapshot and verifies
 // whether the multi-node IMEX domain is ready to admit CU_MEM_HANDLE_TYPE_FABRIC
-// allocations across expectedNodes compute trays:
+// allocations across the compute trays of rack, one IMEX node per tray:
 //  1. Domain status is [imex.DomainUp];
-//  2. Number of participating compute trays/nodes matches expectedNodes;
+//  2. Number of participating compute trays/nodes matches rack.Trays;
 //  3. Every participating compute tray has status [imex.NodeReady];
 //  4. [IMEXLinkIssues] reports nothing: every directional node-to-node
 //     connection is present and [imex.ConnectionConnected], and none
 //     targets an unlisted node.
-func VerifyNVL72IMEXDomain(snap *imex.Snapshot, expectedNodes int) (*NVL72DomainReport, error) {
+func VerifyNVL72IMEXDomain(snap *imex.Snapshot, rack racktopology.Topology) (*NVL72DomainReport, error) {
 	if snap == nil {
 		return nil, errors.New("nvlshm: nil imex snapshot")
 	}
-	if expectedNodes <= 0 {
-		return nil, fmt.Errorf("nvlshm: invalid expected node count %d", expectedNodes)
+	if err := rack.Validate(); err != nil {
+		return nil, fmt.Errorf("nvlshm: %w", err)
 	}
+	expectedNodes := rack.Trays
 
 	nodeIDs := make([]string, 0, len(snap.Nodes))
 	for id := range snap.Nodes {
@@ -170,7 +172,7 @@ func VerifyNVL72IMEXDomain(snap *imex.Snapshot, expectedNodes int) (*NVL72Domain
 		DomainStatus:  snap.Status,
 		ExpectedNodes: expectedNodes,
 		ObservedNodes: len(snap.Nodes),
-		TotalGPUs:     expectedNodes * NVL72GPUsPerTray,
+		TotalGPUs:     rack.GPUs(),
 	}
 
 	for _, id := range nodeIDs {

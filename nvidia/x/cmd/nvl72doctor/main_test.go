@@ -220,7 +220,7 @@ func TestParseIMEX(t *testing.T) {
 // passes, and the same mesh with one directed connection left out, which
 // fails naming it.
 func TestParseIMEXMesh(t *testing.T) {
-	n := profiles["gb300-nvl72"].IMEXNodes
+	n := profiles["gb300-nvl72"].Rack.Trays
 	mesh := func(skip [2]int) []byte {
 		var nodes []string
 		for i := range n {

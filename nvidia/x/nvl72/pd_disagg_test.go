@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 func TestNVL72KVPageTransfer(t *testing.T) {
@@ -286,6 +287,9 @@ func TestPlanPDDisaggregation(t *testing.T) {
 	}
 	if singleRackPlan.PrefillGPUs+singleRackPlan.DecodeGPUs != 72 {
 		t.Fatalf("1-rack GPUs = %d + %d, want 72", singleRackPlan.PrefillGPUs, singleRackPlan.DecodeGPUs)
+	}
+	if p := singleRackPlan.PrefillGPUs; p <= 0 || p >= 72 || p%racktopology.GB300NVL72.GPUsPerTray != 0 {
+		t.Fatalf("1-rack prefill GPUs = %d, want whole trays of 4 leaving decode GPUs", p)
 	}
 
 	// 4. Verify impossible SLA returns Pareto-closest plan with MeetsSLA == false.

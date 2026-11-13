@@ -47,8 +47,8 @@ func TestLookupPodSpec(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LookupPodSpec(%q): %v", tc.gen, err)
 			}
-			if spec.GPUsPerRack != 72 || spec.TraysPerRack != 18 {
-				t.Fatalf("rack topology = (%d GPUs, %d trays), want (72, 18)", spec.GPUsPerRack, spec.TraysPerRack)
+			if spec.Rack.GPUs() != 72 || spec.Rack.Trays != 18 || spec.Rack.SpareTrays != 0 {
+				t.Fatalf("rack = %+v, want 18 trays of 4 and no spares", spec.Rack)
 			}
 			if spec.HBM3eCapacityGB != tc.wantCapGB {
 				t.Fatalf("HBM3eCapacityGB = %d, want %d", spec.HBM3eCapacityGB, tc.wantCapGB)

@@ -730,8 +730,8 @@ func (e *DisaggregatedPDEngine) RebalanceToSLA(observedTTFTMs, observedTPOTMs fl
 	if rebalanced.PrefillGPUs == cur.PrefillGPUs && rebalanced.DecodeGPUs == cur.DecodeGPUs {
 		spec, sErr := nvl72.LookupPodSpec(e.cfg.Generation)
 		if sErr == nil {
-			trayGPUs := nvl72.NVL72GPUsPerTray
-			rackGPUs := spec.GPUsPerRack
+			trayGPUs := spec.Rack.GPUsPerTray
+			rackGPUs := spec.Rack.GPUs()
 			if ttftExceeded && (!tpotExceeded || observedTTFTMs/sla.MaxTTFTMs >= observedTPOTMs/sla.MaxTPOTMs) {
 				if cur.DecodeGPUs > rackGPUs && cur.DecodeRacks > 1 {
 					rebalanced.PrefillGPUs = cur.PrefillGPUs + rackGPUs

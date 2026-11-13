@@ -547,10 +547,10 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 	}
 	var candidates []splitCandidate
 	if totalRacks == 1 {
-		// Evaluate compute-tray splits (4 GPUs/tray) within the 72-GPU rack.
-		for prefillTrays := 1; prefillTrays < spec.TraysPerRack; prefillTrays++ {
-			pGPUs := prefillTrays * NVL72GPUsPerTray
-			dGPUs := spec.GPUsPerRack - pGPUs
+		// Evaluate splits on compute-tray boundaries within the rack.
+		for prefillTrays := 1; prefillTrays < spec.Rack.Trays; prefillTrays++ {
+			pGPUs := prefillTrays * spec.Rack.GPUsPerTray
+			dGPUs := spec.Rack.GPUs() - pGPUs
 			candidates = append(candidates, splitCandidate{
 				prefillRacks: 1,
 				decodeRacks:  1,
@@ -564,8 +564,8 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 			candidates = append(candidates, splitCandidate{
 				prefillRacks: pRacks,
 				decodeRacks:  dRacks,
-				prefillGPUs:  pRacks * spec.GPUsPerRack,
-				decodeGPUs:   dRacks * spec.GPUsPerRack,
+				prefillGPUs:  pRacks * spec.Rack.GPUs(),
+				decodeGPUs:   dRacks * spec.Rack.GPUs(),
 			})
 		}
 	}
@@ -579,7 +579,7 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 	for _, c := range candidates {
 		// 1. Prefill compute latency on an intra-rack prefill group (up to 72 GPUs)
 		// with multi-rack queueing/pipeline load factor (1 + 0.15/prefillRacks).
-		instanceGPUs := float64(min(c.prefillGPUs, spec.GPUsPerRack))
+		instanceGPUs := float64(min(c.prefillGPUs, spec.Rack.GPUs()))
 		loadFactor := 1.0 + 0.15/float64(c.prefillRacks)
 
 		linearFLOPs := 2.0 * float64(sla.PromptTokens) * activeParams
@@ -616,12 +616,12 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 		if err != nil {
 			return PDDisaggPlan{}, err
 		}
-		rackScale := float64(c.decodeRacks*spec.GPUsPerRack) / float64(c.decodeGPUs)
+		rackScale := float64(c.decodeRacks*spec.Rack.GPUs()) / float64(c.decodeGPUs)
 		epStepMs := float64(model.NumLayers) * (decodeEP.TBOTwoBatchNs / 2.0) / 1e6 * rackScale
 
 		// Per-step HBM3e weight streaming + KV/MLA cache scan across DecodeBatchPerGPU sequences.
 		weightBytesPerGPU := (totalParams * 0.5) / float64(c.decodeGPUs) // FP4 0.5 B/param sharded across decodeGPUs
-		kvScanBytesPerGPU := float64(sla.DecodeBatchPerGPU) * float64(totalKVTransferBytes) / math.Min(float64(c.decodeGPUs), float64(spec.GPUsPerRack))
+		kvScanBytesPerGPU := float64(sla.DecodeBatchPerGPU) * float64(totalKVTransferBytes) / math.Min(float64(c.decodeGPUs), float64(spec.Rack.GPUs()))
 		hbmScanMs := (weightBytesPerGPU + kvScanBytesPerGPU) / (spec.Tier1HBM3eGBps * 1e6)
 
 		// Decode attention softmax SFU term and HBM3e capacity pressure (192 GiB GB200 vs 288 GiB GB300).
@@ -637,7 +637,7 @@ func PlanPDDisaggregation(gen string, totalRacks int, sla PDSLA, model PDModelSp
 		estimatedTPOTMs := (epStepMs + hbmScanMs + decodeSFUMs) * capPressure
 
 		// 3. Coupled cluster token throughput across prefill and decode pools.
-		prefillPoolTokPerSec := (float64(c.prefillGPUs) / float64(spec.GPUsPerRack)) * float64(sla.PromptTokens) * (1000.0 / estimatedTTFTMs)
+		prefillPoolTokPerSec := (float64(c.prefillGPUs) / float64(spec.Rack.GPUs())) * float64(sla.PromptTokens) * (1000.0 / estimatedTTFTMs)
 		decodePoolTokPerSec := float64(c.decodeGPUs*sla.DecodeBatchPerGPU) * (1000.0 / estimatedTPOTMs)
 		tokensPerSecCluster := (2.0 * prefillPoolTokPerSec * decodePoolTokPerSec) / (prefillPoolTokPerSec + decodePoolTokPerSec)
 

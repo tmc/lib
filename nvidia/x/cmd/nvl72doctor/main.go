@@ -66,7 +66,7 @@ func run(args []string, out, errout io.Writer) int {
 		return 2
 	}
 	if *imexNodes > 0 {
-		p.IMEXNodes = *imexNodes
+		p.Rack.Trays = *imexNodes
 	}
 
 	var f Facts

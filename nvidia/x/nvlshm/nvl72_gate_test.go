@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/imex"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 func TestNVL72PlacementAll72Ranks(t *testing.T) {
@@ -168,7 +169,7 @@ func buildIMEXSnapshotJSON(
 
 func TestNVL72VerifyIMEXDomainHealthy18Trays(t *testing.T) {
 	snap := buildIMEXSnapshotJSON(t, "UP", NVL72Trays, nil, nil, nil)
-	report, err := VerifyNVL72IMEXDomain(&snap, NVL72Trays)
+	report, err := VerifyNVL72IMEXDomain(&snap, racktopology.GB200NVL72)
 	if err != nil {
 		t.Fatalf("VerifyNVL72IMEXDomain(18 trays) unexpected error: %v", err)
 	}
@@ -193,9 +194,15 @@ func TestNVL72VerifyIMEXDomainHealthy18Trays(t *testing.T) {
 
 	// A 4-tray (16-GPU) domain passes when expectedNodes is 4.
 	snap4 := buildIMEXSnapshotJSON(t, "UP", 4, nil, nil, nil)
-	rep4, err := VerifyNVL72IMEXDomain(&snap4, 4)
+	rep4, err := VerifyNVL72IMEXDomain(&snap4, racktopology.Topology{Trays: 4, GPUsPerTray: 4})
 	if err != nil || !rep4.FabricAdmitted || rep4.TotalGPUs != 16 {
 		t.Fatalf("4-tray check failed: report=%+v, err=%v", rep4, err)
+	}
+
+	// TotalGPUs counts the rack's trays at its own GPUs per tray.
+	rep2, err := VerifyNVL72IMEXDomain(&snap4, racktopology.Topology{Trays: 4, GPUsPerTray: 2})
+	if err != nil || rep2.TotalGPUs != 8 {
+		t.Fatalf("4 trays of 2: report=%+v, err=%v; want 8 GPUs", rep2, err)
 	}
 }
 
@@ -217,7 +224,7 @@ func TestNVL72VerifyIMEXDomainVocabulary(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			snap := buildIMEXSnapshotJSON(t, tt.domain, 4, tt.nodes, tt.links, nil)
-			if rep, err := VerifyNVL72IMEXDomain(&snap, 4); err == nil || rep.FabricAdmitted {
+			if rep, err := VerifyNVL72IMEXDomain(&snap, racktopology.Topology{Trays: 4, GPUsPerTray: 4}); err == nil || rep.FabricAdmitted {
 				t.Fatalf("VerifyNVL72IMEXDomain admitted %s", tt.name)
 			}
 		})
@@ -225,19 +232,24 @@ func TestNVL72VerifyIMEXDomainVocabulary(t *testing.T) {
 }
 
 func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
-	t.Run("nil snapshot and invalid expectedNodes", func(t *testing.T) {
-		if _, err := VerifyNVL72IMEXDomain(nil, NVL72Trays); err == nil {
+	t.Run("nil snapshot and invalid rack", func(t *testing.T) {
+		if _, err := VerifyNVL72IMEXDomain(nil, racktopology.GB200NVL72); err == nil {
 			t.Fatal("nil snapshot: want error")
 		}
 		snap := buildIMEXSnapshotJSON(t, "UP", 2, nil, nil, nil)
-		if _, err := VerifyNVL72IMEXDomain(&snap, 0); err == nil {
-			t.Fatal("zero expectedNodes: want error")
+		if _, err := VerifyNVL72IMEXDomain(&snap, racktopology.Topology{GPUsPerTray: 4}); err == nil {
+			t.Fatal("zero trays: want error")
+		}
+		// The snapshot's two nodes match the tray count, so only the
+		// rack's own validation can refuse a tray of no GPUs.
+		if rep, err := VerifyNVL72IMEXDomain(&snap, racktopology.Topology{Trays: 2}); err == nil || rep != nil {
+			t.Fatalf("trays of no GPUs: report %+v, err %v; want error", rep, err)
 		}
 	})
 
 	t.Run("degraded domain status", func(t *testing.T) {
 		snap := buildIMEXSnapshotJSON(t, "DEGRADED", NVL72Trays, nil, nil, nil)
-		report, err := VerifyNVL72IMEXDomain(&snap, NVL72Trays)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.GB200NVL72)
 		if err == nil {
 			t.Fatal("DEGRADED domain status: want error")
 		}
@@ -248,7 +260,7 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 
 	t.Run("node count mismatch", func(t *testing.T) {
 		snap := buildIMEXSnapshotJSON(t, "UP", 17, nil, nil, nil)
-		report, err := VerifyNVL72IMEXDomain(&snap, NVL72Trays)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.GB200NVL72)
 		if err == nil {
 			t.Fatal("17 of 18 trays present: want error")
 		}
@@ -259,7 +271,7 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 
 	t.Run("unhealthy compute tray", func(t *testing.T) {
 		snap := buildIMEXSnapshotJSON(t, "UP", NVL72Trays, map[int]string{5: "DOWN"}, nil, nil)
-		report, err := VerifyNVL72IMEXDomain(&snap, NVL72Trays)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.GB200NVL72)
 		if err == nil {
 			t.Fatal("tray 5 DOWN: want error")
 		}
@@ -270,7 +282,7 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 
 	t.Run("disconnected directional link", func(t *testing.T) {
 		snap := buildIMEXSnapshotJSON(t, "UP", NVL72Trays, nil, map[[2]int]string{{2, 14}: "DISCONNECTED"}, nil)
-		report, err := VerifyNVL72IMEXDomain(&snap, NVL72Trays)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.GB200NVL72)
 		if err == nil {
 			t.Fatal("disconnected link 2->14: want error")
 		}
@@ -285,7 +297,7 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 
 	t.Run("missing directional peer link", func(t *testing.T) {
 		snap := buildIMEXSnapshotJSON(t, "UP", 4, nil, nil, map[[2]int]bool{{1, 3}: true})
-		report, err := VerifyNVL72IMEXDomain(&snap, 4)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.Topology{Trays: 4, GPUsPerTray: 4})
 		if err == nil {
 			t.Fatal("missing link 1->3: want error")
 		}
@@ -317,7 +329,7 @@ func TestNVL72VerifyIMEXDomainDegradedAndDisconnected(t *testing.T) {
 		if err != nil {
 			t.Fatalf("imex.Read: %v", err)
 		}
-		report, err := VerifyNVL72IMEXDomain(&snap, 2)
+		report, err := VerifyNVL72IMEXDomain(&snap, racktopology.Topology{Trays: 2, GPUsPerTray: 4})
 		if err == nil {
 			t.Fatal("DCGM degraded fixture: want error")
 		}

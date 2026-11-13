@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // GB200 vs. GB300 NVL72 4-tier pod generation names and hardware constants.
@@ -44,8 +46,7 @@ const (
 //   - Tier 4: Inter-Rack Scale-Out RDMA (50 GB/s ConnectX-7 400G on GB200 vs. 100 GB/s ConnectX-8 800G PCIe Gen6 on GB300)
 type PodSpec struct {
 	Generation           string
-	GPUsPerRack          int
-	TraysPerRack         int
+	Rack                 racktopology.Topology // trays and GPUs of one rack
 	HBM3eCapacityGB      int
 	RackHBM3eCapacityTB  float64
 	Tier1HBM3eGBps       float64
@@ -65,8 +66,7 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 	case GenGB200:
 		return PodSpec{
 			Generation:           GenGB200,
-			GPUsPerRack:          NVL72MaxRanks,
-			TraysPerRack:         NVL72NumTrays,
+			Rack:                 racktopology.GB200NVL72,
 			HBM3eCapacityGB:      GB200HBM3eCapGB,
 			RackHBM3eCapacityTB:  float64(NVL72MaxRanks*GB200HBM3eCapGB) / 1000.0,
 			Tier1HBM3eGBps:       NVL72HBM3eGBps,
@@ -81,8 +81,7 @@ func LookupPodSpec(gen string) (PodSpec, error) {
 	case GenGB300:
 		return PodSpec{
 			Generation:           GenGB300,
-			GPUsPerRack:          NVL72MaxRanks,
-			TraysPerRack:         NVL72NumTrays,
+			Rack:                 racktopology.GB300NVL72,
 			HBM3eCapacityGB:      GB300HBM3eCapGB,
 			RackHBM3eCapacityTB:  float64(NVL72MaxRanks*GB300HBM3eCapGB) / 1000.0,
 			Tier1HBM3eGBps:       NVL72HBM3eGBps,
@@ -191,7 +190,7 @@ func EstimateMultiRackPodEP(gen string, numRacks, tokensPerGPU, hiddenSize, topK
 		return PodEPEstimate{}, fmt.Errorf("nvl72: topK %d must be in 1..%d", topK, totalExperts)
 	}
 
-	totalGPUs := numRacks * spec.GPUsPerRack
+	totalGPUs := numRacks * spec.Rack.GPUs()
 	expertsPerGPU := max((totalExperts+totalGPUs-1)/totalGPUs, 1)
 
 	// BF16 token payload (2B/elem) + 16B routing/provenance metadata for dispatch,

@@ -7,7 +7,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/imex"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
-	"github.com/tmc/lib/nvidia/x/nvlshm"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // A Profile is what one rack product requires of each compute node.
@@ -15,18 +15,19 @@ type Profile struct {
 	Name        string
 	Major       int // compute capability of every GPU
 	Minor       int
-	GPUsPerNode int
 	Links       int // active NVLink ports per GPU, each to an NVSwitch
 	LinkVersion int // nvmlNvlinkVersion_t; 7 is NVLink 5.0
 	MinCUDA     int // minimum driver CUDA version, 12090 is 12.9
 	MinToolkit  cudatool.Version
-	IMEXNodes   int // nodes in the IMEX domain: one per compute tray
+	// Rack is the IMEX domain: one node per compute tray, each with
+	// Rack.GPUsPerTray GPUs.
+	Rack racktopology.Topology
 }
 
 var profiles = map[string]Profile{
 	// sm_103 first appears in CUDA 12.9; sm_100 in 12.8.
-	"gb300-nvl72": {Name: "gb300-nvl72", Major: 10, Minor: 3, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12090, MinToolkit: cudatool.V(12, 9), IMEXNodes: nvlshm.NVL72Trays},
-	"gb200-nvl72": {Name: "gb200-nvl72", Major: 10, Minor: 0, GPUsPerNode: 4, Links: 18, LinkVersion: 7, MinCUDA: 12080, MinToolkit: cudatool.V(12, 8), IMEXNodes: nvlshm.NVL72Trays},
+	"gb300-nvl72": {Name: "gb300-nvl72", Major: 10, Minor: 3, Links: 18, LinkVersion: 7, MinCUDA: 12090, MinToolkit: cudatool.V(12, 9), Rack: racktopology.GB300NVL72},
+	"gb200-nvl72": {Name: "gb200-nvl72", Major: 10, Minor: 0, Links: 18, LinkVersion: 7, MinCUDA: 12080, MinToolkit: cudatool.V(12, 8), Rack: racktopology.GB200NVL72},
 }
 
 // Arch returns the profile's architecture-specific target, such as sm_103a.
@@ -92,8 +93,8 @@ func Evaluate(f Facts, p Profile) []Check {
 				bad = append(bad, fmt.Sprintf("gpu%d: %s", g.Index, g.Error))
 			}
 		}
-		if len(f.GPUs) != p.GPUsPerNode {
-			bad = append(bad, fmt.Sprintf("%d GPUs, want %d per compute tray", len(f.GPUs), p.GPUsPerNode))
+		if len(f.GPUs) != p.Rack.GPUsPerTray {
+			bad = append(bad, fmt.Sprintf("%d GPUs, want %d per compute tray", len(f.GPUs), p.Rack.GPUsPerTray))
 		}
 		if bad != nil {
 			add("gpus", "fail", "observed", "%s", strings.Join(bad, "; "))
@@ -178,8 +179,8 @@ func Evaluate(f Facts, p Profile) []Check {
 		add("imex domain", "fail", "observed", "domain %s lists no nodes; this node is not in an IMEX domain", d.Status)
 	default:
 		var notReady []string
-		if len(d.Nodes) != p.IMEXNodes {
-			notReady = append(notReady, fmt.Sprintf("profile %s expects %d nodes", p.Name, p.IMEXNodes))
+		if len(d.Nodes) != p.Rack.Trays {
+			notReady = append(notReady, fmt.Sprintf("profile %s expects %d nodes", p.Name, p.Rack.Trays))
 		}
 		for _, id := range keys(d.Nodes) {
 			if d.Nodes[id] != imex.NodeReady {
@@ -318,8 +319,8 @@ func ncclChecks(f Facts, p Profile, skip string) []Check {
 		switch {
 		case bad != nil:
 			add(name, "fail", "executed", "%s", strings.Join(bad, "; "))
-		case skip == "" && last.Ranks < p.GPUsPerNode:
-			add(name, "fail", "executed", "%d ranks, want all %d local GPUs", last.Ranks, p.GPUsPerNode)
+		case skip == "" && last.Ranks < p.Rack.GPUsPerTray:
+			add(name, "fail", "executed", "%d ranks, want all %d local GPUs", last.Ranks, p.Rack.GPUsPerTray)
 		default:
 			note := ""
 			if last.Ranks == 1 {
