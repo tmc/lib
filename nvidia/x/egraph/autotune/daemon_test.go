@@ -210,21 +210,46 @@ func TestDaemonImproveFloor(t *testing.T) {
 		{Name: "a", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 1},
 		{Name: "b", Stages: 3, CTAGroup: 1, AnalyticalCostUS: 2},
 	}
-	dev := &synthetic{us: map[string]float64{"a": 100, "b": 99}, stalls: map[string]autotune.StallHistogram{}, metrics: map[string]autotune.RangeMetrics{}}
-	swap := &recordSwapper{}
 	twin, _ := autotune.TwinForTarget("sm_100a")
-	// ImproveFloor defaults to 1.5%; no tie margin, so that b is the winner.
-	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 2, TieMargin: -1,
-		Builder: knobBuilder{twin}, Swapper: swap}, dev)
-	if err != nil {
-		t.Fatal(err)
+	// No tie margin, so that b is the winner and only the floor decides
+	// the swap. The floor defaults to 3%.
+	tests := []struct {
+		name    string
+		floor   float64
+		us      float64 // of b; a takes 100
+		swapped bool
+	}{
+		{"default, 1% faster", 0, 99, false},
+		{"default, 2% faster", 0, 98, false},
+		{"default, 2.9% faster", 0, 97.1, false},
+		{"default, 4% faster", 0, 96, true},
+		{"1% floor, 2% faster", 0.01, 98, true},
+		{"10% floor, 4% faster", 0.10, 96, false},
 	}
-	res, err := d.Step(t.Context(), cands)
-	if err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dev := &synthetic{us: map[string]float64{"a": 100, "b": tt.us}}
+			swap := &recordSwapper{}
+			d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 2, TieMargin: -1,
+				ImproveFloor: tt.floor, Builder: knobBuilder{twin}, Swapper: swap}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := d.Step(t.Context(), cands)
+			if err != nil {
+				t.Fatal(err)
+			}
+			serving := "a"
+			if tt.swapped {
+				serving = "b"
+			}
+			if res.Winner.Name != "b" || res.Swapped != tt.swapped || res.Serving.Name != serving {
+				t.Errorf("winner %s swapped %v serving %s; want winner b, swapped %v, serving %s", res.Winner.Name, res.Swapped, res.Serving.Name, tt.swapped, serving)
+			}
+		})
 	}
-	if res.Winner.Name != "b" || res.Swapped || res.Serving.Name != "a" {
-		t.Fatalf("1%% faster candidate: winner %s swapped %v serving %s; want winner b, no swap", res.Winner.Name, res.Swapped, res.Serving.Name)
+	if autotune.DefaultImproveFloor < autotune.DefaultTieMargin {
+		t.Errorf("DefaultImproveFloor %v is below DefaultTieMargin %v: a swap inside the noise", autotune.DefaultImproveFloor, autotune.DefaultTieMargin)
 	}
 }
 
@@ -893,7 +918,7 @@ func TestDaemonTieMargin(t *testing.T) {
 		{"default margin, 2.9% faster", 0, [3]float64{100, 97.1, 200}, "", "a", false},
 		{"default margin, 4% faster", 0, [3]float64{100, 96, 200}, "", "b", true},
 		{"no margin, 0.1% faster", -1, [3]float64{100, 99.9, 200}, "", "b", false},
-		{"lowest cost of the tied, not of all", 0, [3]float64{100, 97.5, 96.9}, "", "b", true},
+		{"lowest cost of the tied, not of all", 0, [3]float64{100, 96.5, 95.9}, "", "b", true},
 		{"at the limit is tied", 0.25, [3]float64{100, 300, 80}, "", "a", false},
 		{"past the limit is not", 0.25, [3]float64{100.1, 300, 80}, "", "c", true},
 		{"wide margin", 0.5, [3]float64{100, 90, 70}, "", "a", false},

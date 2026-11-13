@@ -139,7 +139,7 @@ type DaemonConfig struct {
 	ShapeKey          string        // the workload the candidates implement, e.g. a graph hash
 	MaxTrials         int           // candidates sampled per Step; default 2
 	Iters             int           // launches per sample; default 20
-	ImproveFloor      float64       // fractional speedup required to swap; default 0.015
+	ImproveFloor      float64       // fractional speedup required to swap; default 0.03
 	TieMargin         float64       // candidates this close to the fastest are tied; default 0.03, negative for none; see Step
 	SampleInterval    time.Duration // time between steps in Run; default 1s
 	Builder           Builder
@@ -174,6 +174,11 @@ type Trial struct {
 // processes in 71 of 72 trials, and three candidates whose medians agree
 // to 0.2% took turns as the fastest. It is one device and one kernel.
 const DefaultTieMargin = 0.03
+
+// DefaultImproveFloor is the default [DaemonConfig.ImproveFloor]. It is
+// [DefaultTieMargin], so that a swap needs more than the difference the
+// daemon already treats as a tie.
+const DefaultImproveFloor = DefaultTieMargin
 
 // ErrNoStallSamples reports a trial whose stall histogram is empty. The
 // candidate's time stands, but neither [ScheduleWeights.Refine] nor the
@@ -260,7 +265,7 @@ func NewDaemon(cfg DaemonConfig, collector LiveCollector) (*Daemon, error) {
 		cfg.Iters = 20
 	}
 	if cfg.ImproveFloor <= 0 {
-		cfg.ImproveFloor = 0.015
+		cfg.ImproveFloor = DefaultImproveFloor
 	}
 	if cfg.TieMargin == 0 {
 		cfg.TieMargin = DefaultTieMargin
