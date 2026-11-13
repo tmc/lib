@@ -78,10 +78,18 @@
 // Under 13050, and under 13000 with IgnoreCoscheduling, a granule of 2
 // gives group i the SMs 2i and 2i+1, and a granule of 2n interleaves the
 // pairs: group i holds pairs i, i+24/n, i+48/n and so on (granule 8:
-// group 0 holds SMs 0 1 12 13 24 25 36 37). A CUDA graph replayed from a
-// partition of non-adjacent groups stays on the partition's SMs, whether
-// captured on its stream or built from kernel nodes launched from the
-// primary context.
+// group 0 holds SMs 0 1 12 13 24 25 36 37).
+//
+// A CUDA graph captured on a partition's stream stays on the partition's
+// SMs when replayed, also for a partition of non-adjacent groups, and so
+// does a graph whose kernel nodes each name the partition's context. A
+// kernel node that gives only a function follows the context current when
+// it is added to the graph, not where it is launched from: added with the
+// primary context current, it ran on every SM, whether its function was
+// loaded in the partition's context or the primary context, as a launch
+// descriptor built outside the partition does. To keep a graph on a
+// partition, capture it on the partition's stream or name the partition's
+// context in each kernel node.
 //
 // [Open] gives each partition a contiguous run of groups. [OpenGroups]
 // opens partitions from any disjoint sets of groups, which the driver

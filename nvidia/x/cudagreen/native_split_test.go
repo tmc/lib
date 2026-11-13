@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -163,15 +164,26 @@ func TestNativeSplitLayout(t *testing.T) {
 	}
 }
 
-// TestNativeOpenGroupsGraph checks that a CUDA graph replayed in a
-// partition opened from non-adjacent groups stays on the partition's
-// SMs. It opens class 0's partition as TestNativeOpenGroups does and runs
-// the probe as a graph three ways, each replayed three times: captured on
-// the partition's stream, as a kernel node whose function was loaded in
-// the partition's context, and as a kernel node given the partition's
-// context, the last two launched from the primary context. Every replay's
-// SMs must be within class 0. It runs only with CUDA_GREEN_NATIVE=1 and an
-// inherited GPU lock.
+// TestNativeOpenGroupsGraph checks which CUDA graphs replayed in a
+// partition opened from non-adjacent groups stay on the partition's SMs.
+// It opens class 0's partition as TestNativeOpenGroups does and runs the
+// probe as a graph, each replayed three times:
+//
+//   - captured on the partition's stream, which must stay within class 0
+//     on every replay;
+//   - node-ctx, a kernel node given the partition's context, which must
+//     stay within class 0 on every replay;
+//   - node-primary, a kernel node whose function was loaded in the primary
+//     context, as a launch descriptor built outside the partition has,
+//     which must leave class 0 on some replay;
+//   - node-func-green and node-func-primary, kernel nodes whose function
+//     was loaded in the partition's context, added to the graph with the
+//     partition's or the primary context current, which are logged and not
+//     checked.
+//
+// Each subtest keeps one thread, so the context current while a graph is
+// built is the one it names. Every node graph is launched from the primary
+// context. It runs only with CUDA_GREEN_NATIVE=1 and an inherited GPU lock.
 func TestNativeOpenGroupsGraph(t *testing.T) {
 	dev, _, total, _ := nativeDevice(t)
 	name, err := dev.Name()
@@ -209,8 +221,25 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { dev.PrimaryCtxRelease() })
-	replay := func(t *testing.T, probe *SMProbe, graph driver.Graph, launchCtx driver.Context, s driver.Stream) {
+	// lock keeps a subtest on one thread, so that the context current
+	// while it builds a graph is the one it chose.
+	lock := func(t *testing.T) {
+		runtime.LockOSThread()
+		t.Cleanup(runtime.UnlockOSThread)
+	}
+	// nodeGraph builds a one-node graph of the probe with built current.
+	nodeGraph := func(t *testing.T, probe *SMProbe, params driver.KernelNodeParams, built driver.Context) driver.Graph {
 		t.Helper()
+		if err := built.SetCurrent(); err != nil {
+			t.Fatal(err)
+		}
+		return kernelNodeGraph(t, probe, params)
+	}
+	// replay runs graph three times from launchCtx and reports whether
+	// some replay ran a block outside class 0.
+	replay := func(t *testing.T, probe *SMProbe, graph driver.Graph, launchCtx driver.Context, s driver.Stream) bool {
+		t.Helper()
+		escaped := false
 		defer graph.Destroy()
 		if err := launchCtx.SetCurrent(); err != nil {
 			t.Fatal(err)
@@ -241,15 +270,27 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 			t.Logf("replay %d: %d blocks on SMs %v", r, spread.Blocks, spread.SMs)
 			for _, sm := range spread.SMs {
 				if _, ok := slices.BinarySearch(want, sm); !ok {
-					t.Errorf("replay %d ran a block on SM %d, outside class 0 %v", r, sm, want)
+					t.Logf("replay %d ran a block on SM %d, outside class 0 %v", r, sm, want)
+					escaped = true
 					break
 				}
 			}
 		}
+		return escaped
+	}
+	inside := func(t *testing.T, escaped bool) {
+		t.Helper()
+		if escaped {
+			t.Errorf("a replay left class 0 %v", want)
+		}
 	}
 	t.Run("captured", func(t *testing.T) {
+		lock(t)
 		probe := newProbe(t, ctx, probeGridPerSM*total)
 		s := p.Stream(0)
+		if err := ctx.SetCurrent(); err != nil {
+			t.Fatal(err)
+		}
 		if err := probe.Reset(); err != nil {
 			t.Fatal(err)
 		}
@@ -264,13 +305,10 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		replay(t, probe, graph, ctx, s)
-	})
-	t.Run("node-func", func(t *testing.T) {
-		probe := newProbe(t, ctx, probeGridPerSM*total)
-		replay(t, probe, kernelNodeGraph(t, probe, driver.KernelNodeParams{Func: probe.Function()}), primary, 0)
+		inside(t, replay(t, probe, graph, ctx, s))
 	})
 	t.Run("node-ctx", func(t *testing.T) {
+		lock(t)
 		probe := newProbe(t, ctx, probeGridPerSM*total)
 		lib, err := driver.LibraryLoadData([]byte(SMProbePTX), nil, nil, 0, nil, nil, 0)
 		if err != nil {
@@ -281,6 +319,37 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		replay(t, probe, kernelNodeGraph(t, probe, driver.KernelNodeParams{Kern: kern, Ctx: ctx}), primary, 0)
+		inside(t, replay(t, probe, nodeGraph(t, probe, driver.KernelNodeParams{Kern: kern, Ctx: ctx}, primary), primary, 0))
 	})
+	t.Run("node-primary", func(t *testing.T) {
+		lock(t)
+		probe := newProbe(t, ctx, probeGridPerSM*total)
+		var fn driver.Function
+		err := withCurrent(primary, func() error {
+			mod, err := driver.ModuleLoadData([]byte(SMProbePTX))
+			if err != nil {
+				return err
+			}
+			t.Cleanup(func() { withCurrent(primary, mod.Close) })
+			fn, err = mod.Function("smid_probe")
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !replay(t, probe, nodeGraph(t, probe, driver.KernelNodeParams{Func: fn}, primary), primary, 0) {
+			t.Errorf("every replay stayed in class 0 %v; this graph was expected to escape the partition", want)
+		}
+	})
+	for _, built := range []struct {
+		name string
+		ctx  driver.Context
+	}{{"green", ctx}, {"primary", primary}} {
+		t.Run("node-func-"+built.name, func(t *testing.T) {
+			lock(t)
+			probe := newProbe(t, ctx, probeGridPerSM*total)
+			escaped := replay(t, probe, nodeGraph(t, probe, driver.KernelNodeParams{Func: probe.Function()}, built.ctx), primary, 0)
+			t.Logf("finding, not checked: left class 0: %v", escaped)
+		})
+	}
 }
