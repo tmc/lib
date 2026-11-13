@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,6 +81,7 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		last      time.Time
 		doneAt    time.Time // zero until [DONE]
 		usageSeen int       // completion_tokens at the last text chunk
+		out       = sha256.New()
 	)
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 16<<20)
@@ -113,7 +116,8 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		if r.AdmissionStepID == 0 && c.AdmissionStepID != 0 {
 			r.AdmissionStepID = c.AdmissionStepID
 		}
-		hasText := c.text() != ""
+		text := c.text()
+		hasText := text != ""
 		if ttft == 0 && hasText {
 			ttft = now.Sub(start)
 			if len(c.TokenStepIDs) > 0 {
@@ -131,6 +135,7 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 		if r.Chunks > 0 {
 			r.ITL = append(r.ITL, now.Sub(last).Seconds())
 		}
+		out.Write([]byte(text))
 		nTok := 1
 		if c.Usage != nil && len(c.TokenStepIDs) == 0 && c.Usage.CompletionTokens > usageSeen {
 			nTok = c.Usage.CompletionTokens - usageSeen
@@ -173,6 +178,7 @@ func do(ctx context.Context, client *http.Client, url string, body []byte, r *Re
 	}
 	r.TTFT = ttft.Seconds()
 	r.E2E = doneAt.Sub(start).Seconds()
+	r.OutputSHA256 = hex.EncodeToString(out.Sum(nil))
 	r.OutputTokens = r.StreamTokens
 	if r.UsageOutput >= 0 {
 		r.OutputTokens = r.UsageOutput

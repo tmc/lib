@@ -112,6 +112,7 @@ func compareCmd(args []string, stdout, stderr io.Writer) error {
 		if sa.UsageMismatch+sb.UsageMismatch > 0 {
 			fmt.Fprintf(stdout, "note: %d/%d requests report usage != stream tokens\n", sa.UsageMismatch, sb.UsageMismatch)
 		}
+		fmt.Fprintln(stdout, outputDivergence(a, b, k))
 	}
 	return nil
 }
@@ -184,6 +185,56 @@ func (s *side) prefixHits(k int) string {
 		}
 	}
 	return b.String()
+}
+
+// outputDivergence compares the generated text of A's and B's requests at
+// point k. Each record of a is paired with a record of b that sent the same
+// prompt set, and requests within a pair by index. A request whose output
+// was not hashed, because it failed or its record predates output hashes,
+// is not compared.
+func outputDivergence(a, b *side, k int) string {
+	used := make([]bool, len(b.recs))
+	var paired, differ int
+	var where []string
+	for i, ra := range a.recs {
+		j := -1
+		for jj, rb := range b.recs {
+			if !used[jj] && rb.Points[k].PromptSet == ra.Points[k].PromptSet {
+				j = jj
+				break
+			}
+		}
+		if j < 0 {
+			continue // pairSets has already refused this
+		}
+		used[j] = true
+		hb := map[int]string{}
+		for _, q := range b.recs[j].Points[k].Requests {
+			hb[q.Index] = q.OutputSHA256
+		}
+		var idx []string
+		for _, q := range ra.Points[k].Requests {
+			h := hb[q.Index]
+			if q.OutputSHA256 == "" || h == "" {
+				continue
+			}
+			paired++
+			if q.OutputSHA256 != h {
+				differ++
+				idx = append(idx, fmt.Sprint(q.Index))
+			}
+		}
+		if len(idx) > 0 {
+			where = append(where, fmt.Sprintf("%s vs %s requests %s", a.names[i], b.names[j], strings.Join(idx, ",")))
+		}
+	}
+	if paired == 0 {
+		return "outputs: not compared: no request has output hashes on both sides"
+	}
+	if differ == 0 {
+		return fmt.Sprintf("outputs: all %d paired requests match", paired)
+	}
+	return fmt.Sprintf("outputs: %d of %d paired requests differ: %s", differ, paired, strings.Join(where, "; "))
 }
 
 // pairSets reports an error unless a and b sent the same prompts: at each

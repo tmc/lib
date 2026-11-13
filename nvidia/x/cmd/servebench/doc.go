@@ -52,9 +52,10 @@
 // after the first, the end-to-end latency, and the output token count from
 // the stream, cross-checked against the usage block when the server
 // returns one. A chunk holds one token unless it carries token_step_ids
-// or a running usage count that says otherwise. Per load point it reports
-// request and token throughput and goodput: requests per second that met
-// the -slo-ttft and -slo-tpot limits.
+// or a running usage count that says otherwise. It also records the
+// SHA-256 of the generated text. Per load point it reports request and
+// token throughput and goodput: requests per second that met the
+// -slo-ttft and -slo-tpot limits.
 // Percentiles are linearly interpolated (p50, p90, p99).
 //
 // The record stamps the engine (-engine, -engine-version, -engine-commit,
@@ -96,7 +97,9 @@
 // hashes of one side's records must be those of the other's, counted with
 // multiplicity, as when both sides hold one record of each -repeat.
 // Compare refuses records without prompt-set hashes, which predate
-// per-point prompt sets.
+// per-point prompt sets. For each point it also compares the generated
+// text, recorded per request as a SHA-256, and lists the requests whose
+// outputs differ between the sides; it reports but does not refuse them.
 //
 // Mock serves a deterministic stand-in for an inference server at -addr,
 // so that a run, ladder or compare can be tried without a GPU. It answers

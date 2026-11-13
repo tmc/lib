@@ -223,6 +223,7 @@ type Request struct {
 	ITL                []float64 `json:"itl_s"`                   // gaps between text-bearing chunks
 	Chunks             int       `json:"chunks"`                  // text-bearing chunks
 	StreamTokens       int       `json:"stream_tokens"`           // tokens counted from the stream (see do)
+	OutputSHA256       string    `json:"output_sha256,omitempty"` // SHA-256 of the generated text
 	UsageOutput        int       `json:"usage_completion_tokens"` // -1 if not reported
 	UsagePrompt        int       `json:"usage_prompt_tokens"`     // -1 if not reported
 	OutputTokens       int       `json:"output_tokens"`

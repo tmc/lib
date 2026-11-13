@@ -26,12 +26,30 @@ stdout '^c=2 INVALID: prefix cache hit rate 100.0% above 1% \(sglang:cached_toke
 exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -dataset prompts.jsonl -engine mock -model m -dtype bf16 -nvidia-smi $WORK/smi -warmup 0 -concurrency 1,2 -o n.json
 stdout '^c=2 ok=2/2 .* prefix_hit=0.0%$'
 
-# A record from before stream_tokens counted one token per chunk.
+# Compare lists the requests whose outputs differ. Here the B server's
+# tokens change from index 2 on, so every 4-token output differs.
 exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -engine a -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 4 -o a.json
+exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false -engine a -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 4 -o a2.json
+exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false,-diverge-at=2 -engine b -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 4 -o b.json
+exec servebench run -url $MOCK/m/-ttft=1ms,-itl=1ms,-cache=false,-diverge-at=4 -engine c -model m -dtype bf16 -nvidia-smi $WORK/smi -n 3 -warmup 0 -output-len 4 -o c.json
+exec servebench compare a.json b.json
+stdout '^outputs: 3 of 3 paired requests differ: a.json vs b.json requests 0,1,2$'
+exec servebench compare a.json a2.json
+stdout '^outputs: all 3 paired requests match$'
+exec servebench compare a.json c.json
+stdout '^outputs: all 3 paired requests match$'
+
+# Records without output hashes are not compared.
+exec sed 's/"output_sha256": "[0-9a-f]*",//' b.json
+cp stdout old.json
+exec servebench compare a.json old.json
+stdout '^outputs: not compared: no request has output hashes on both sides$'
+
+# A record from before stream_tokens counted one token per chunk.
 exec sed 's/"stream_tokens": [0-9]*,//' a.json
 cp stdout old2.json
 ! grep stream_tokens old2.json
-exec servebench compare old2.json a.json
+exec servebench compare old2.json a2.json
 ! stdout 'usage != stream tokens'
 
 ! exec servebench mock -chunk 0

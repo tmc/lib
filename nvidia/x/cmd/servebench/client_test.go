@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -60,6 +63,17 @@ func TestDoStreamTokens(t *testing.T) {
 			}
 			if len(r.TokenArrivalUnixNs) != tt.wantTokens {
 				t.Errorf("%d token arrivals, want %d", len(r.TokenArrivalUnixNs), tt.wantTokens)
+			}
+			var text strings.Builder
+			for _, e := range tt.events {
+				if i := strings.Index(e, `"text":"`); i >= 0 {
+					rest := e[i+len(`"text":"`):]
+					text.WriteString(rest[:strings.IndexByte(rest, '"')])
+				}
+			}
+			sum := sha256.Sum256([]byte(text.String()))
+			if want := hex.EncodeToString(sum[:]); r.OutputSHA256 != want {
+				t.Errorf("output hash %s, want sha256(%q)", r.OutputSHA256, text.String())
 			}
 		})
 	}
