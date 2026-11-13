@@ -46,3 +46,23 @@ func TestServePDStatsSpans(t *testing.T) {
 		t.Error("a zero-length hand-off made a span; transfer spans need increasing timestamps")
 	}
 }
+
+// TestServePDSpansRegistered checks that the hand-off and role-change
+// spans use only the registered cudaotlp vocabulary.
+func TestServePDSpansRegistered(t *testing.T) {
+	var s servePDStats
+	base := time.Unix(100, 0)
+	s.addTransfer(servePDTransfer{RequestID: "a", Src: 0, Dst: 1, Bytes: 1 << 15, Start: base, End: base.Add(time.Millisecond)})
+	s.addChange(servePDRoleChange{From: servePDPrefill, To: servePDMixed, Start: base, End: base.Add(time.Second), Drained: 1})
+	spans, err := s.spans(cudaotlp.DeterministicTraceID("test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := cudaotlp.InspectExport(spans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.ByKind["transfer"] != 1 || stats.ByKind["pd_role"] != 1 {
+		t.Fatalf("kinds %v, want one transfer and one pd_role", stats.ByKind)
+	}
+}

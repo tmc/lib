@@ -8,7 +8,7 @@ import (
 
 // Version identifies the core vocabulary: span kinds, kernel roles, and
 // every attribute key outside serve.*.
-const Version = "1.22.0"
+const Version = "1.23.0"
 
 // ServeVersion identifies the serve.* attribute vocabulary.
 const ServeVersion = "1.0.0"
@@ -31,7 +31,7 @@ func merge(a, b []string) []string {
 
 // Kinds returns the registered span_kind values in sorted order.
 func Kinds() []string {
-	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host host.cuda_api host.cuda_capture host.cuda_step iket_diff iket_overhead_abba iket_stage kernel layer nvtx prefill rank_operation rank_step request step transfer")
+	return strings.Fields("abba_jitter_comparison abba_region_jitter candidate capture collective delta_arm delta_comparison delta_gemm_shape delta_op gpu host host.cuda_api host.cuda_capture host.cuda_step iket_diff iket_overhead_abba iket_stage kernel layer nvtx pd_role prefill rank_operation rank_step request step transfer")
 }
 
 // KernelRoles returns the registered kernel.role values in sorted order.

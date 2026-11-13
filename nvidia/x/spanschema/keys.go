@@ -612,6 +612,9 @@ pcsamp.total_samples
 pcsamp.unstaged_samples
 pct_compute_ceiling
 pct_mem_ceiling
+pd.drained
+pd.from
+pd.to
 phase
 power_w
 power_w_mean
