@@ -51,6 +51,15 @@
 // the record of one NVIDIA GB10 under CUDA driver 13050, measured by this
 // package at commit bca232196.
 //
+// bw_copy's warps sweep the whole buffer, so a block that falls a pass
+// behind the others copies chunks they have just brought into L2, and
+// its counted bytes are not all DRAM traffic (testdata/gb10-check.json).
+// bw_owned (OwnedSource) gives each block a slice of the buffers no other
+// block touches and keeps its warps in step, so a counted chunk is never
+// one another warp has just copied; [OwnedPlan] lists its arms, with a
+// single-pass control whose counted bytes are all new addresses and a
+// control over slices that fit in L2, and [Owned] is their record.
+//
 // The device test runs only when BWPROBE_OUT names a directory to create,
 // and skips without a CUDA device.
 //
