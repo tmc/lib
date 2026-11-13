@@ -144,9 +144,19 @@ func TestServeManagedSettingsParity(t *testing.T) {
 		run := generate(arm.name)
 		for i := range run.tokens {
 			got, want := tokenIDs(run.tokens[i]), tokenIDs(baseline.tokens[i])
-			if !slices.Equal(got, want) {
+			if slices.Equal(got, want) {
+				continue
+			}
+			// An arm changes how many rows each GEMM runs, and with it the
+			// bfloat16 rounding, so it may leave the baseline where the
+			// float32 reference itself is near-tied, as TestServeGreedyParity
+			// allows; both runs must still be on the reference there.
+			p := ref.Prompts[indexes[i]]
+			d := commonPrefix(got, want)
+			if d >= len(p.Float32Margin) || commonPrefix(want, p.Float32) < d || p.Float32Margin[d] >= serveTieMargin {
 				t.Fatalf("%s prompt%d: greedy tokens %v, baseline %v", arm.name, i, got, want)
 			}
+			t.Logf("%s prompt%d: leaves the baseline at token %d, where the float32 reference margin is %.4f", arm.name, i, d, p.Float32Margin[d])
 		}
 		runs = append(runs, run)
 	}
