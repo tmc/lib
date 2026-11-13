@@ -91,10 +91,11 @@ Two consequences follow:
    behind both; fixing their emitter closes this item.
 3. `codegen/docs/*.json` carries `"version": ""`; the scraped docs are
    unpinned and undated.
-4. Nothing compares the API against the last tag. `nvidia/Makefile`, with
-   its `apidiff` and `version-check` targets, is planned, not implemented:
-   it was never landed on main, so every API-diff verdict in this file was
-   taken by hand.
+4. `make -C nvidia version-check` compares the API against retained
+   export data from a baseline revision (see "Deciding the bump,
+   mechanically"). There is no standalone `apidiff` target, and every
+   API-diff verdict recorded in this file was taken by hand before the
+   target existed.
 
 ## Pinned inputs
 
@@ -568,8 +569,8 @@ because a newer version exists.
 
 ### Deciding the bump, mechanically
 
-`make -C nvidia version-check` is planned, not implemented. It would
-compute the next version from three inputs and print the tag commands.
+`make -C nvidia version-check` runs `internal/cmd/versioncheck`. It
+computes the next version from three inputs and prints the tag commands.
 The name is deliberately not `release-check`: that target exists at
 the repository root, means something else, and is owned by `../RELEASE.md` -- it gates license,
 module paths, replacements, placeholder versions, declared platforms and
@@ -597,9 +598,11 @@ nvidia-local gate; where a repo-wide CI job is meant, the root
 - It is advisory on `x/`: those entries print under their own heading and
   are excluded from the bump decision, per the exemption above.
 
-None of this exists yet: there is no `nvidia/Makefile` on main, so every
-clause is done by hand, and each verdict in this document should be read
-with the revision it was taken at.
+`versioncheck` implements each clause above. It needs the baseline ref,
+its retained export bundle and a GOOS-GOARCH profile passed explicitly
+(`VERSION_REF`, `VERSION_EXPORTS`, `VERSION_ARTIFACTS`, `VERSION_PROFILE`);
+it refuses to guess them. Verdicts in this document taken before it
+existed should be read with the revision they were taken at.
 
 The proposed bump rules (subject to the public policy above):
 
@@ -824,10 +827,11 @@ optional piece; everything above stands without it.
 
 ## The maintainer's loop
 
-Planned, not implemented: `cuda-headers` has no `update` target and
-`nvidia/Makefile` does not exist, so none of the `make` steps below run
-today. This is the loop the tooling is meant to give, in order, with one
-command per step:
+Partly implemented: `nvidia/Makefile` has `provenance-check`,
+`cuda-api-check` and `version-check`, but `cuda-headers` has no `update`
+target and `regen` and `test-gpu` do not exist, so those steps below
+are still done by hand. This is the loop the tooling is meant to give, in
+order, with one command per step:
 
 ```sh
 # 1. cuda-headers: pin the new release beside the old ones and commit.
@@ -874,9 +878,9 @@ candidate commit, and only when all of these hold for that exact commit:
 5. The physical tests pass on L4 at the r535 floor and on an r610+
    ceiling host, and x/ is green on all three hosts as defined above.
 6. Every importable x/ package states the exemption in its doc comment.
-7. Planned, not implemented: no package commits `api.gen.txt` and no
-   tool on main generates `CUDA-API.md`, so this gate cannot be met yet.
-   Each package commits `api.gen.txt`, and `CUDA-API.md`, the per-release
+7. `internal/cmd/cudachangelog` renders `CUDA-API.md` from the
+   packages' `api.gen.txt` files, and `make -C nvidia cuda-api-check`
+   fails while any package lacks one. Each package commits `api.gen.txt`, and `CUDA-API.md`, the per-release
    API changelog, is generated from them with its checks passing, with
    toolkit history from the 12.2 floor (decided 2026-10-04). The
    backfill for separately versioned libraries, complete `since=`
@@ -926,8 +930,8 @@ rest is planned for `v0.2.0`:
    status, in the generators.
 2. Meet gates 1, 3 and 6: transitive header capture, `Note:` on
    announced deprecations, and the x/ exemption in every importable x/
-   package. Gate 7 (`api.gen.txt` with `CUDA-API.md`) first needs its
-   tooling, which is planned, not implemented.
+   package. Gate 7 (`api.gen.txt` with `CUDA-API.md`) has its checking
+   tooling; it still needs the generator to write `api.gen.txt`.
 3. Regenerate every package with its recorded recipe, restamp, and run
    the reproduce gate and the hardware gates on the signed candidate.
 4. Tag `nvidia/v0.1.0` and publish in the order under "Publishing"
