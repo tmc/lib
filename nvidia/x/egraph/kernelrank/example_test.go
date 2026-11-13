@@ -26,8 +26,9 @@ func Example() {
 }
 
 // Two launches of 24 blocks, each confined to its own 24 of the GB10's
-// 48 SMs, run at once. The bandwidth fact is SYNTHETIC: the device has no
-// record of it, and without one the pair is declined.
+// 48 SMs, run at once. The device here holds no facts, and without a
+// bandwidth record for the split the pair is declined. The facts added
+// are SYNTHETIC.
 func ExampleModel_Price_overlap() {
 	zero := 0
 	var c kernelrank.Candidate

@@ -34,9 +34,13 @@ var linearAlone = map[string]kernelrank.Fact{
 func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Decision, *kernelrank.Model, func(sms int, overlap string) kernelrank.Candidate) {
 	t.Helper()
 	dev := gb10Device(t)
+	// The device's own bandwidth records are left out: these cases
+	// price against synthetic ones.
 	all := make(map[string]kernelrank.Fact)
 	for k, f := range dev.Facts {
-		all[k] = f
+		if !strings.HasPrefix(k, kernelrank.FactDRAMPair) && !strings.HasPrefix(k, kernelrank.FactDRAMAlone) {
+			all[k] = f
+		}
 	}
 	for _, m := range []map[string]kernelrank.Fact{linearAlone, facts} {
 		for k, f := range m {
@@ -129,7 +133,6 @@ func TestOverlapDeclines(t *testing.T) {
 		err    error
 		reason string
 	}{
-		// The GB10's record holds no bandwidth against concurrency.
 		{name: "no record", err: kernelrank.ErrUnknown, reason: "dram_bytes_per_ns_pair:24+24 of NVIDIA GB10 is not recorded"},
 		{name: "another split only", facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "12+36": synthetic2(200)},
 			err: kernelrank.ErrUnknown, reason: "dram_bytes_per_ns_pair:24+24"},

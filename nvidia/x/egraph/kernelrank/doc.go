@@ -37,8 +37,8 @@
 // ([FactCodeCleanBlockBytes]). A fact marked measured names what produced
 // its rows, as a probe package and commit, and gives their digest; the
 // rows themselves are not in the repository. testdata/gb10-device.json
-// holds the launch and code facts of one NVIDIA GB10. They are records of
-// that device and say nothing about another.
+// holds the launch, code and DRAM bandwidth facts of one NVIDIA GB10.
+// They are records of that device and say nothing about another.
 //
 // # Confined launches and launches at once
 //
@@ -66,8 +66,14 @@
 // have no record and are declined. Every launch of a group still pays the
 // launch floor, as if the launches did not overlap at their ends.
 //
-// The GB10 has no DRAM bandwidth facts: the bwprobe record of 2026-11-13
-// was withdrawn because its counted bytes include L2 repeats.
+// The GB10's bandwidth facts come from the bwprobe owned-slice record,
+// whose copies touch each counted byte once within reach of L2: one copy
+// alone on 8, 16, 24 and 48 SMs (230.4 to 220.6 bytes per ns) and two at
+// once on 8+40, 16+32 and 24+24 (217.8 to 218.6). Two DRAM-bound copies
+// at once move 0.99 of what one moves alone on all 48 SMs, so splitting
+// them never ranks faster. Every other count and split is declined,
+// among them alone on 32 and 40 SMs, which the earlier record measured
+// and this one did not.
 //
 // # What is not modelled
 //
