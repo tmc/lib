@@ -249,6 +249,84 @@ func TestBindEmulated(t *testing.T) {
 	}
 }
 
+func TestImplVariantsBind(t *testing.T) {
+	m := bindStages(6, 6, 6, 6)
+	if v, r := m.ImplVariants(ImplAxes{BindRuns: 1}); len(v) != 1 || len(r) != 0 {
+		t.Errorf("one run: %d variants, refusals %v; want the megakernel alone", len(v), r)
+	}
+	variants, refused := m.ImplVariants(ImplAxes{BindRuns: 2})
+	var got []string
+	for _, v := range variants[1:] {
+		if r := v.ImplRefusals(); len(r) != 0 {
+			t.Errorf("variant %v refused: %v", bindingOf(v), r)
+		}
+		got = append(got, bindingOf(v))
+	}
+	// Three cuts, and the four equal groups shared 3+1, 2+2 or 1+3.
+	// Three stages of 6 blocks do not fit one group of 12.
+	want := []string{
+		"[0 1] [2 3] [2 3] [2 3]",
+		"[0] [1 2 3] [1 2 3] [1 2 3]",
+		"[0 1 2] [0 1 2] [3] [3]",
+		"[0 1] [0 1] [2 3] [2 3]",
+		"[0] [0] [1 2 3] [1 2 3]",
+		"[0 1 2] [0 1 2] [0 1 2] [3]",
+		"[0 1] [0 1] [0 1] [2 3]",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("bindings\n\t%q\nwant\n\t%q", got, want)
+	}
+	var gotRefused []string
+	for _, r := range refused {
+		gotRefused = append(gotRefused, r.String())
+	}
+	wantRefused := []string{
+		"Bind 0-0 [0 1 2]; 1-3 [3]: stage 3: no run of 6 free blocks lands in groups [3] among the 48 of the record",
+		"Bind 0-2 [0]; 3-3 [1 2 3]: stage 2: no run of 6 free blocks lands in groups [0] among the 48 of the record",
+	}
+	if !slices.Equal(gotRefused, wantRefused) {
+		t.Errorf("refused\n\t%q\nwant\n\t%q", gotRefused, wantRefused)
+	}
+
+	// A run whose stages do not fit its groups is refused, not proposed.
+	m = bindStages(20, 6)
+	variants, refused = m.ImplVariants(ImplAxes{BindRuns: 2})
+	if len(variants) != 3 || len(refused) != 1 || !strings.Contains(refused[0].String(), "Bind 0-0 [0]; 1-1 [1 2 3]: stage 0: 20 blocks do not fit the 12 places") {
+		t.Errorf("20+6 blocks: %d variants, refusals %v", len(variants), refused)
+	}
+
+	// Groups of unequal size are not interchangeable.
+	m = bindStages(1, 1)
+	m.Placement = BlockPlacement{SMOrder: []int{0, 1, 2}, SMGroup: []int{0, 1, 1}}
+	variants, _ = m.ImplVariants(ImplAxes{BindRuns: 2})
+	got = nil
+	for _, v := range variants[1:] {
+		got = append(got, bindingOf(v))
+	}
+	if want := []string{"[1] [0]", "[0] [1]"}; !slices.Equal(got, want) {
+		t.Errorf("unequal groups: bindings %q, want %q", got, want)
+	}
+
+	// The count is bounded, and facts are needed.
+	if _, r := bindStages(slices.Repeat([]int{1}, 40)...).ImplVariants(ImplAxes{BindRuns: 4}); len(r) != 1 || !strings.Contains(r[0].String(), "more than 4096 bindings") {
+		t.Errorf("40 stages in 4 runs: refusals %v", r)
+	}
+	m = bindStages(1, 1)
+	m.Placement = BlockPlacement{}
+	if _, r := m.ImplVariants(ImplAxes{BindRuns: 2}); len(r) != 1 || r[0].String() != "Bind: no measured block placement" {
+		t.Errorf("no placement: refusals %v", r)
+	}
+}
+
+// bindingOf returns the groups of each stage of m.
+func bindingOf(m Megakernel) string {
+	var s []string
+	for _, st := range m.Stages {
+		s = append(s, fmt.Sprint(st.Impl.Groups))
+	}
+	return strings.Join(s, " ")
+}
+
 func TestBindNotEmitted(t *testing.T) {
 	m := implRowGEMM(t)
 	m.Placement = onePlacement()

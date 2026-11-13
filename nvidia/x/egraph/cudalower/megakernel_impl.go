@@ -408,6 +408,11 @@ type ImplAxes struct {
 	Hints          []LoadHint  // add each hint, whose Tensor is ignored, for each tensor each stage reads
 	WarmCodeBlocks []int       // set each block count
 	ExpertPrefetch []int       // set each expert count
+
+	// BindRuns, when at least 2, proposes bindings of runs of
+	// consecutive stages, at most BindRuns of them, to disjoint sets of
+	// groups ([StageImpl.Groups]), each realised by [Megakernel.Bind].
+	BindRuns int
 }
 
 // ImplVariants returns m followed by every legal copy of m that differs
@@ -416,6 +421,11 @@ type ImplAxes struct {
 // of the two results, except a value m already has, which is no change.
 // A stage that records no tensors it reads is refused its preloads and
 // hints as a whole. The variants share m's name, tensors and kernels.
+//
+// A binding (axes.BindRuns) sets the groups of every stage and renumbers
+// the blocks, so it differs from m in each stage, not in one choice.
+// Bindings are proposed for the groups of [Megakernel.Placement]; see
+// that axis for which are tried and how many.
 //
 // A variant with a load hint is legal only as far as the megakernel
 // records: it needs the resource check of [Megakernel.NeedsResourceCheck]
@@ -490,6 +500,21 @@ func (m Megakernel) ImplVariants(axes ImplAxes) ([]Megakernel, []ImplRefusal) {
 	for _, n := range axes.ExpertPrefetch {
 		if n != m.Impl.ExpertPrefetch {
 			try(-1, fmt.Sprintf("ExpertPrefetch %d", n), m.expertPrefetchRefusal(n), func(v *Megakernel) { v.Impl.ExpertPrefetch = n })
+		}
+	}
+	if axes.BindRuns >= 2 {
+		bindings, reason := m.bindings(axes.BindRuns)
+		if reason != "" {
+			refused = append(refused, ImplRefusal{-1, "Bind", reason})
+		}
+		for _, b := range bindings {
+			v, reason := b.set(m)
+			switch {
+			case reason != "":
+				refused = append(refused, ImplRefusal{-1, b.String(), reason})
+			case !slices.EqualFunc(v.Stages, m.Stages, sameBinding):
+				variants = append(variants, v)
+			}
 		}
 	}
 	return variants, refused

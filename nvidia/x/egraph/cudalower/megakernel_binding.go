@@ -3,6 +3,7 @@ package cudalower
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // A megakernel is bound when its stages name the sharing groups of
@@ -235,4 +236,207 @@ func (m Megakernel) bind() (Megakernel, string) {
 		v.Stages[i].BlockBase = base
 	}
 	return v, ""
+}
+
+// sameBinding reports whether x and y are bound to the same groups and
+// numbered alike.
+func sameBinding(x, y MegaStage) bool {
+	return x.BlockBase == y.BlockBase && slices.Equal(x.Impl.Groups, y.Impl.Groups)
+}
+
+// A binding is a binding of runs of consecutive stages to sets of groups,
+// as [Megakernel.ImplVariants] proposes them.
+type binding []bindRun
+
+// A bindRun binds stages first through last to groups.
+type bindRun struct {
+	first, last int
+	groups      []int
+}
+
+func (b binding) String() string {
+	var s strings.Builder
+	s.WriteString("Bind")
+	for r, run := range b {
+		if r > 0 {
+			s.WriteString(";")
+		}
+		fmt.Fprintf(&s, " %d-%d %v", run.first, run.last, run.groups)
+	}
+	return s.String()
+}
+
+// set returns a copy of m with each stage bound as b says, renumbered by
+// [Megakernel.Bind], or why it cannot be.
+func (b binding) set(m Megakernel) (Megakernel, string) {
+	v := m
+	v.Stages = slices.Clone(m.Stages)
+	for _, run := range b {
+		for i := run.first; i <= run.last; i++ {
+			v.Stages[i].Impl.Groups = slices.Clone(run.groups)
+		}
+	}
+	return v.bind()
+}
+
+// maxBindings bounds the bindings [Megakernel.ImplVariants] proposes.
+const maxBindings = 4096
+
+// bindings returns the bindings of m's stages in at most runs runs that
+// [Megakernel.ImplVariants] proposes, or why it proposes none.
+//
+// A proposal cuts the stages into k runs of consecutive stages, 2 <= k <=
+// runs, and gives each run a set of groups, the sets disjoint, each
+// non-empty, and covering every group a launch lands in: the pools of SMs
+// of the stages of a pipeline. Groups that take as many blocks of a turn
+// of the placement are taken to be interchangeable, so only the number of
+// groups of each such size a run gets is varied, and the groups are given
+// to runs in order of their first block. Exhaustive up to that symmetry,
+// the count is the sum over k of C(stages-1, k-1) cuts times, for each
+// size of group, C(groups of that size+k-1, k-1) ways to share them out,
+// less the ways that leave a run without a group. If that count, before
+// the ways that leave a run without a group are taken out, is more than
+// maxBindings, the axis is refused as a whole.
+func (m Megakernel) bindings(runs int) ([]binding, string) {
+	if r := m.bindFactRefusal(); r != "" {
+		return nil, r
+	}
+	turn := m.Placement.turnPlaces()
+	var order []int // groups a launch lands in, by first block
+	for b := range m.Placement.SMOrder {
+		if g, _ := m.Placement.Group(b); !slices.Contains(order, g) {
+			order = append(order, g)
+		}
+	}
+	var sizes []int // distinct places per turn, in order of first group
+	for _, g := range order {
+		if !slices.Contains(sizes, turn[g]) {
+			sizes = append(sizes, turn[g])
+		}
+	}
+	bySize := make([][]int, len(sizes)) // groups of each size, in order
+	for _, g := range order {
+		s := slices.Index(sizes, turn[g])
+		bySize[s] = append(bySize[s], g)
+	}
+
+	total := 0
+	for k := 2; k <= min(runs, len(order), len(m.Stages)); k++ {
+		n := cappedBinomial(len(m.Stages)-1, k-1)
+		for _, gs := range bySize {
+			n = min(n*cappedBinomial(len(gs)+k-1, k-1), maxBindings+1)
+		}
+		if total += n; total > maxBindings {
+			return nil, fmt.Sprintf("more than %d bindings in up to %d runs", maxBindings, runs)
+		}
+	}
+	var out []binding
+	for k := 2; k <= min(runs, len(order), len(m.Stages)); k++ {
+		shares := groupShares(bySize, k)
+		for _, cut := range choose(len(m.Stages)-1, k-1) {
+			for _, share := range shares {
+				var b binding
+				first := 0
+				for r := range k {
+					last := len(m.Stages) - 1
+					if r < k-1 {
+						last = cut[r]
+					}
+					b = append(b, bindRun{first, last, share[r]})
+					first = last + 1
+				}
+				out = append(out, b)
+			}
+		}
+	}
+	return out, ""
+}
+
+// groupShares returns each way to share the groups of each size among k
+// runs, every run getting at least one group: for each run, its groups,
+// sorted. A run gets the groups of a size in order, after the runs before
+// it.
+func groupShares(bySize [][]int, k int) [][][]int {
+	// counts[s] is each way to split len(bySize[s]) among k runs.
+	counts := make([][][]int, len(bySize))
+	for s, gs := range bySize {
+		counts[s] = compositions(len(gs), k)
+	}
+	var out [][][]int
+	pick := make([]int, len(bySize))
+	for {
+		share := make([][]int, k)
+		for s, gs := range bySize {
+			next := 0
+			for r, n := range counts[s][pick[s]] {
+				share[r] = append(share[r], gs[next:next+n]...)
+				next += n
+			}
+		}
+		if !slices.ContainsFunc(share, func(g []int) bool { return len(g) == 0 }) {
+			for _, g := range share {
+				slices.Sort(g)
+			}
+			out = append(out, share)
+		}
+		s := 0
+		for ; s < len(pick); s++ {
+			if pick[s]++; pick[s] < len(counts[s]) {
+				break
+			}
+			pick[s] = 0
+		}
+		if s == len(pick) {
+			return out
+		}
+	}
+}
+
+// compositions returns each way to write n as an ordered sum of k
+// numbers at least zero.
+func compositions(n, k int) [][]int {
+	if k == 1 {
+		return [][]int{{n}}
+	}
+	var out [][]int
+	for first := n; first >= 0; first-- {
+		for _, rest := range compositions(n-first, k-1) {
+			out = append(out, append([]int{first}, rest...))
+		}
+	}
+	return out
+}
+
+// choose returns each set of k numbers from 0 to n-1, in increasing order.
+func choose(n, k int) [][]int {
+	if k == 0 {
+		return [][]int{nil}
+	}
+	var out [][]int
+	for first := 0; first <= n-k; first++ {
+		for _, rest := range choose(n-first-1, k-1) {
+			c := []int{first}
+			for _, r := range rest {
+				c = append(c, first+1+r)
+			}
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// cappedBinomial returns n choose k, or maxBindings+1 if it is more than
+// maxBindings.
+func cappedBinomial(n, k int) int {
+	if k < 0 || k > n {
+		return 0
+	}
+	c := 1
+	for i := range min(k, n-k) {
+		c = c * (n - i) / (i + 1)
+		if c > maxBindings {
+			return maxBindings + 1
+		}
+	}
+	return c
 }
