@@ -1467,7 +1467,7 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			s.lastHostEndNs = s.lastHostEnd.MonoNs
 			err = errors.Join(err, syncErr)
 			if err == nil {
-				err = s.mega.takeAbort()
+				err = s.mega.takeAbort(sh.rows)
 			}
 			if measureHost && !s.pageable {
 				ht.syncWait = time.Since(t0)

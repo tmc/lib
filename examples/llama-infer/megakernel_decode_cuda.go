@@ -62,7 +62,6 @@ type serveMegakernel struct {
 	// host reads it after a step without a copy and can store a cause
 	// while the grid runs.
 	abort        cudamem.MappedAllocation[uint32]
-	lastCTAs     uint32 // the grid of the last launch
 	syncBudgetNs uint64
 	// head runs greedy steps' LM head and argmax inside the kernel,
 	// folding each row's best (logit, index) key into headBest.
@@ -188,7 +187,6 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		profPtr = m.profBuf.Ptr()
 	}
 	ctas := m.gridCTAs(rows)
-	m.lastCTAs = ctas
 	// The in-kernel head serves greedy steps only; a sampled step needs
 	// the logits, so it keeps the GEMM and the sampling launches.
 	head := m.head && mo > 0 && !sh.sampled
@@ -295,12 +293,16 @@ func (m *serveMegakernel) abortWhenDone(ctx context.Context) (stop func()) {
 	}
 }
 
-// takeAbort returns an error naming the cause if the last launch stopped
-// on a nonzero abort word, and then clears the word and the ready counter
-// the stopped grid left mid-epoch. It zeroes the per-CTA barrier counts
-// after every step, so the next launch's record starts empty. It must run
-// after the stream has synchronized.
-func (m *serveMegakernel) takeAbort() error {
+// takeAbort returns an error naming the cause if the last launch, a step
+// of the given rows, stopped on a nonzero abort word, and then clears the
+// word and the ready counter the stopped grid left mid-epoch. It zeroes
+// the per-CTA barrier counts after every step, so the next launch's record
+// starts empty. It must run after the stream has synchronized.
+//
+// The grid is derived from rows rather than recorded by ops, which runs
+// only when a step is captured or launched eagerly: a replayed graph
+// launches the grid it was captured with, which gridCTAs(rows) gives.
+func (m *serveMegakernel) takeAbort(rows int) error {
 	if m == nil || m.abort.Len() == 0 {
 		return nil
 	}
@@ -309,7 +311,7 @@ func (m *serveMegakernel) takeAbort() error {
 		clear(w[serveMegaAbortCTA0:])
 		return nil
 	}
-	err := serveMegaAbort(slices.Clone(w), int(m.lastCTAs))
+	err := serveMegaAbort(slices.Clone(w), int(m.gridCTAs(rows)))
 	if rerr := m.readyEpoch.CopyFromHost([]uint64{0}); rerr != nil {
 		return errors.Join(err, fmt.Errorf("reset megakernel ready epoch: %w", rerr))
 	}
