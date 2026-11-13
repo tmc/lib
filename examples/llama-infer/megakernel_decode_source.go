@@ -903,6 +903,20 @@ extern "C" __global__ void __launch_bounds__(256, 1) ServePersistentDecodeMegake
     // One instantiation per row count, so a step of m rows never runs as a
     // larger padded M or as several smaller ones. An m outside them is a
     // launch the host should not have made.
+    //
+    // Instruction cache, measured on GB10 on 2026-11-12: one case's code
+    // is 106 KB at m=1, 142 KB at m=4 and 211 KB at m=8 (line info, an
+    // upper bound), against the ~128 KB cached per group of 12 SMs. About
+    // 30% of it is the scalar fallback of the linear, gate/up and head
+    // loops, which no Llama shape runs, and at m=4 19% is the 12 inlined
+    // grid barriers. Moving the fallbacks out of line (m=4 101 KB, m=8
+    // 140 KB) timed within the A/A floor at m=1, 2, 4 and 8. Moving the
+    // barrier out of line too (m=4 74 KB, m=8 103 KB) was within the
+    // floor at m=1, 2 and 4 and 1.3% to 2.3% slower at m=8, with 207
+    // registers in place of 178. Both runs, of 30 and 32 ABBA reps, kept
+    // tokens and final norms bit-equal. The A/A floor, between two copies
+    // of this source in one process, was 0.4% to 1.1%. One kernel per m
+    // was not tried: the switch already runs only one case's code.
 #define SERVE_MEGA_CASE(N) \
     case N: \
         serve_mega_run_layers<N>(embed, tokens, slots, pos, out_idx, layer_descs, final_norm, inv_freq, \
