@@ -149,6 +149,5 @@ func serveStepShapes(s continuousbatch.StepShape, tiled bool, tile int) []serveS
 
 // serveShapeOfGraphKey returns the shape serveGraphKey packed into k.
 func serveShapeOfGraphKey(k uint64) serveShape {
-	g := stepdesc.GeometryOf(k)
-	return serveShape{rows: g.Rows, outputs: g.Outputs, singles: g.Singles, tiles: g.Tiles}
+	return serveShapeOfGeometry(stepdesc.GeometryOf(k))
 }

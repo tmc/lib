@@ -1137,24 +1137,26 @@ func (s *serveStep) layout(rows []serveRow, outputs []int) (serveShape, error) {
 		}
 	}
 	// Runs of rows of one sequence at consecutive positions are attended a
-	// tile at a time; the rest, one row at a time.
+	// tile at a time; the rest, one row at a time. The grouping is
+	// stepdesc's, so the step's shape is stepdesc.Layout's.
 	nt, ns := 0, 0
 	var sequenceTokens uint64
-	for i := 0; i < n; {
-		j := i + 1
-		for j < n && j-i < servePrefillTile && s.tiled && !s.verifying && rows[j].slot == rows[i].slot && rows[j].pos == rows[j-1].pos+1 {
-			j++
-		}
-		if j-i > 1 {
-			tiles[nt] = int32(i | (j-i)<<16)
+	tile := 0
+	if s.tiled && !s.verifying {
+		tile = servePrefillTile
+	}
+	stepdesc.Runs(n, tile, func(i int) bool {
+		return rows[i].slot == rows[i-1].slot && rows[i].pos == rows[i-1].pos+1
+	}, func(i, k int) {
+		if k > 1 {
+			tiles[nt] = int32(i | k<<16)
 			nt++
 		} else {
 			sequenceTokens += uint64(rows[i].pos + 1)
 			single[ns] = int32(i)
 			ns++
 		}
-		i = j
-	}
+	})
 	s.hostIO[ioTiles*R+R-1] = int32(nt)
 	sh := serveShapeForCounts(n, len(outputs), ns, nt > 0)
 	sh.sequenceTokens = sequenceTokens

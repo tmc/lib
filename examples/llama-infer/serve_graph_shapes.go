@@ -73,15 +73,16 @@ func (sh serveShape) graphKey() serveShape {
 	return sh
 }
 
+// serveShapeOfGeometry returns the shape of a step laid out as g. A
+// geometry carries no sampling and no sequence lengths.
+func serveShapeOfGeometry(g stepdesc.Geometry) serveShape {
+	return serveShape{rows: g.Rows, outputs: g.Outputs, singles: g.Singles, tiles: g.Tiles}
+}
+
+// serveShapeForCounts returns the shape of a step with the given unpadded
+// counts, padded as stepdesc.Pad pads them.
 func serveShapeForCounts(rows, outputs, singles int, tiles bool) serveShape {
-	sh := serveShape{rows: stepdesc.PadRows(rows), tiles: tiles}
-	if outputs > 0 {
-		sh.outputs = stepdesc.PadRows(outputs)
-	}
-	if singles > 0 {
-		sh.singles = stepdesc.PadRows(singles)
-	}
-	return sh
+	return serveShapeOfGeometry(stepdesc.Pad(rows, outputs, singles, tiles))
 }
 
 // specVerifyShapes is the small startup graph set needed by n-gram
