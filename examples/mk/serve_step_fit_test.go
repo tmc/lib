@@ -16,6 +16,7 @@ import (
 	"github.com/tmc/lib/nvidia/nvrtc"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
+	"github.com/tmc/lib/nvidia/x/safetensors"
 )
 
 // Opt-in shared memory per block, in bytes, from the CUDA programming
@@ -335,22 +336,24 @@ func writeAttentionCheckpoint(t *testing.T, dir string, qHeads, kvHeads, hd, max
 		t.Fatal(err)
 	}
 	rng := rand.New(rand.NewPCG(3, 4))
-	tensor := func(name string, fill func() float32, shape ...int64) pendingTensor {
+	tensor := func(name string, fill func() float32, shape ...int64) safetensors.Tensor {
 		n := int64(1)
-		for _, d := range shape {
+		dims := make([]int, len(shape))
+		for i, d := range shape {
 			n *= d
+			dims[i] = int(d)
 		}
 		data := make([]byte, 2*n)
 		for i := range n {
 			binary.LittleEndian.PutUint16(data[2*i:], bf16Bits(fill()))
 		}
-		return pendingTensor{name: name, dtype: "BF16", shape: shape, data: data}
+		return safetensors.Tensor{Name: name, Dtype: safetensors.BF16, Shape: dims, Data: data}
 	}
 	small := func() float32 { return 0.02 * (2*rng.Float32() - 1) }
 	one := func() float32 { return 1 }
 	H, I, Q, KV := int64(h), int64(inter), int64(qHeads*hd), int64(kvHeads*hd)
 	l := "model.layers.0."
-	tensors := []pendingTensor{
+	tensors := []safetensors.Tensor{
 		tensor("model.embed_tokens.weight", small, vocab, H),
 		tensor("model.norm.weight", one, H),
 		tensor(l+"input_layernorm.weight", one, H),
@@ -363,7 +366,7 @@ func writeAttentionCheckpoint(t *testing.T, dir string, qHeads, kvHeads, hd, max
 		tensor(l+"mlp.up_proj.weight", small, I, H),
 		tensor(l+"mlp.down_proj.weight", small, H, I),
 	}
-	if _, err := writeSafetensorsFile(filepath.Join(dir, "model.safetensors"), tensors); err != nil {
+	if err := safetensors.WriteFile(filepath.Join(dir, "model.safetensors"), tensors, map[string]string{"format": "pt"}); err != nil {
 		t.Fatal(err)
 	}
 }
