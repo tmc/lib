@@ -58,6 +58,14 @@
 // FP8 epilogues [egraph.EpilogueFP8Rules] fuses, each writing E4M3 rows and
 // one F32 scale per row; [LowerFP8Epilogue] lowers the extracted terms.
 //
+// A [Staging] runs a contiguous region of a [Plan] as a pipeline: the region
+// cut into segments, each on its own pool of SM groups, and its rows split
+// into equal microbatches that flow through the segments.
+// [Plan.CheckStaging] says when every interleaving that allows computes what
+// the unstaged plan computes, [Plan.Stagings] enumerates the legal stagings
+// of a region within a stated bound, and [Plan.MicrobatchOffsets] gives the
+// rows and argument offsets of one microbatch's launch.
+//
 // Higher-level model compilation, qualification, TileIR lowering, and
 // speculative decoding live in sibling packages built on cudalower:
 //
