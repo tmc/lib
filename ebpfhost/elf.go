@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 )
@@ -39,57 +41,207 @@ func ResolveImageVersion(path, symbol, version string) (Image, error) {
 	if err != nil {
 		return Image{}, fmt.Errorf("resolve symbol %q: %w", symbol, err)
 	}
-	f, err := elf.NewFile(bytes.NewReader(data))
+	return resolveImageData(path, symbol, version, data)
+}
+
+const maxResolvedImageBytes int64 = 256 << 20
+
+// ResolveImageFile is like ResolveImageVersion but reads a held regular file.
+// maxBytes must be in 1..256 MiB. Reads use ReaderAt, preserving the
+// descriptor offset and ownership; the file is never reopened or closed. Path
+// is file.Name(), which may describe a pathname that has since been replaced.
+// Identity and offsets refer only to the bounded byte snapshot read from this
+// descriptor. Changes in file size or modification time during capture are
+// refused; this is not a lock against concurrent in-place modification after
+// resolution.
+func ResolveImageFile(file *os.File, symbol, version string, maxBytes int64) (Image, error) {
+	images, err := resolveImagesFile(file, []string{symbol}, version, maxBytes)
 	if err != nil {
-		return Image{}, fmt.Errorf("resolve symbol %q: %w", symbol, err)
+		return Image{}, err
 	}
-	defer f.Close()
-	hits, err := imageSymbols(f, symbol, version)
-	if err != nil {
-		return Image{}, fmt.Errorf("resolve symbol %q: %w", symbol, err)
-	}
-	var offset uint64
-	var selectedVersion string
-	found := false
-	for _, s := range hits {
-		if elf.ST_TYPE(s.Info) != elf.STT_FUNC {
-			return Image{}, fmt.Errorf("symbol %q is not a regular function", symbol)
-		}
-		if int(s.Section) >= len(f.Sections) {
-			return Image{}, fmt.Errorf("symbol %q has no ordinary section", symbol)
-		}
-		section := f.Sections[s.Section]
-		if section.Type == elf.SHT_NOBITS || section.Flags&elf.SHF_EXECINSTR == 0 || strings.HasPrefix(section.Name, ".plt") || section.Name == ".iplt" {
-			return Image{}, fmt.Errorf("symbol %q is not ordinary executable code", symbol)
-		}
-		if s.Value < section.Addr || s.Value-section.Addr >= section.Size {
-			return Image{}, fmt.Errorf("symbol %q lies outside its section", symbol)
-		}
-		for _, p := range f.Progs {
-			if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && s.Value >= p.Vaddr && s.Value-p.Vaddr < p.Filesz {
-				rel := s.Value - p.Vaddr
-				if p.Off >= uint64(len(data)) || rel >= uint64(len(data))-p.Off {
-					return Image{}, fmt.Errorf("symbol %q lies outside the file", symbol)
-				}
-				v := p.Off + rel
-				if found && (v != offset || s.Version != selectedVersion) {
-					return Image{}, fmt.Errorf("ambiguous ELF symbol %q", symbol)
-				}
-				offset = v
-				selectedVersion = s.Version
-				found = true
-			}
-		}
-	}
-	if !found {
+	image, ok := images[symbol]
+	if !ok {
 		return Image{}, fmt.Errorf("no executable symbol %q with version %q", symbol, version)
 	}
+	return image, nil
+}
+
+// ResolveImagesFile resolves up to 256 distinct, nonempty symbol names, each
+// at its default version as ResolveImage does, from one bounded descriptor
+// snapshot. ELF parsing, SHA256 and build-ID extraction run once. Missing or
+// undefined symbols are absent from the returned map; malformed or ambiguous
+// requested definitions return an error. File limits, descriptor ownership
+// and concurrent-change restrictions match ResolveImageFile.
+func ResolveImagesFile(file *os.File, symbols []string, maxBytes int64) (map[string]Image, error) {
+	return resolveImagesFile(file, symbols, "", maxBytes)
+}
+
+func resolveImagesFile(file *os.File, symbols []string, version string, maxBytes int64) (map[string]Image, error) {
+	if _, err := imageSymbolSet(symbols); err != nil {
+		return nil, err
+	}
+	if file == nil {
+		return nil, errors.New("resolve image: nil file")
+	}
+	if maxBytes < 1 || maxBytes > maxResolvedImageBytes {
+		return nil, errors.New("resolve image: byte limit outside 1..256 MiB")
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("resolve image: stat file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("resolve image: regular file required")
+	}
+	images, err := resolveImagesReader(file.Name(), file, info.Size(), maxBytes, symbols, version)
+	if err != nil {
+		return nil, err
+	}
+	after, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("resolve image: final stat: %w", err)
+	}
+	if after.Size() != info.Size() || !after.ModTime().Equal(info.ModTime()) {
+		return nil, errors.New("resolve image: file changed during read")
+	}
+	return images, nil
+}
+
+func resolveImagesReader(path string, file io.ReaderAt, size, maxBytes int64, symbols []string, version string) (map[string]Image, error) {
+	data, err := readImageSnapshot(file, size, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	return resolveImagesData(path, symbols, version, data)
+}
+
+func imageSymbolSet(symbols []string) (map[string]bool, error) {
+	if len(symbols) < 1 || len(symbols) > 256 {
+		return nil, errors.New("resolve image: symbol count outside 1..256")
+	}
+	requested := make(map[string]bool, len(symbols))
+	for _, symbol := range symbols {
+		if symbol == "" || requested[symbol] {
+			return nil, errors.New("resolve image: empty or duplicate symbol")
+		}
+		requested[symbol] = true
+	}
+	return requested, nil
+}
+
+func readImageSnapshot(file io.ReaderAt, size, maxBytes int64) ([]byte, error) {
+	if size < 0 || size > maxBytes {
+		return nil, errors.New("resolve image: file exceeds byte limit")
+	}
+	data := make([]byte, int(size))
+	if _, err := io.ReadFull(io.NewSectionReader(file, 0, size), data); err != nil {
+		return nil, fmt.Errorf("resolve image: read snapshot: %w", err)
+	}
+	var extra [1]byte
+	n, err := file.ReadAt(extra[:], size)
+	if n != 0 {
+		return nil, errors.New("resolve image: file grew during read")
+	}
+	if err != io.EOF {
+		if err == nil {
+			err = io.ErrNoProgress
+		}
+		return nil, fmt.Errorf("resolve image: check end: %w", err)
+	}
+	return data, nil
+}
+
+func resolveImageData(path, symbol, version string, data []byte) (Image, error) {
+	images, err := resolveImagesData(path, []string{symbol}, version, data)
+	if err != nil {
+		return Image{}, err
+	}
+	image, ok := images[symbol]
+	if !ok {
+		return Image{}, fmt.Errorf("no executable symbol %q with version %q", symbol, version)
+	}
+	return image, nil
+}
+
+// resolveImagesData resolves each requested symbol at version from one parse
+// of data. Requested names without a selected definition are omitted.
+func resolveImagesData(path string, symbols []string, version string, data []byte) (map[string]Image, error) {
+	if _, err := imageSymbolSet(symbols); err != nil {
+		return nil, err
+	}
+	// Image-level errors name a single requested symbol, as ResolveImage did.
+	prefix := "resolve image"
+	if len(symbols) == 1 {
+		prefix = fmt.Sprintf("resolve symbol %q", symbols[0])
+	}
+	if err := checkELFNameTable(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", prefix, err)
+	}
+	f, err := elf.NewFile(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", prefix, err)
+	}
+	defer f.Close()
+	if err := checkImageSections(f, len(data)); err != nil {
+		return nil, fmt.Errorf("%s: %w", prefix, err)
+	}
+	tables, err := loadImageSymbols(f)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", prefix, err)
+	}
+	type selected struct {
+		offset  uint64
+		version string
+	}
+	found := make(map[string]selected, len(symbols))
+	for _, symbol := range symbols {
+		hits, err := tables.lookup(symbol, version)
+		if err != nil {
+			return nil, fmt.Errorf("resolve symbol %q: %w", symbol, err)
+		}
+		var sel selected
+		ok := false
+		for _, s := range hits {
+			if elf.ST_TYPE(s.Info) != elf.STT_FUNC {
+				return nil, fmt.Errorf("symbol %q is not a regular function", symbol)
+			}
+			if int(s.Section) >= len(f.Sections) {
+				return nil, fmt.Errorf("symbol %q has no ordinary section", symbol)
+			}
+			section := f.Sections[s.Section]
+			if section.Type == elf.SHT_NOBITS || section.Flags&elf.SHF_EXECINSTR == 0 || strings.HasPrefix(section.Name, ".plt") || section.Name == ".iplt" {
+				return nil, fmt.Errorf("symbol %q is not ordinary executable code", symbol)
+			}
+			if s.Value < section.Addr || s.Value-section.Addr >= section.Size {
+				return nil, fmt.Errorf("symbol %q lies outside its section", symbol)
+			}
+			for _, p := range f.Progs {
+				if p.Type == elf.PT_LOAD && p.Flags&elf.PF_X != 0 && s.Value >= p.Vaddr && s.Value-p.Vaddr < p.Filesz {
+					rel := s.Value - p.Vaddr
+					if p.Off >= uint64(len(data)) || rel >= uint64(len(data))-p.Off {
+						return nil, fmt.Errorf("symbol %q lies outside the file", symbol)
+					}
+					v := selected{p.Off + rel, s.Version}
+					if ok && v != sel {
+						return nil, fmt.Errorf("ambiguous ELF symbol %q", symbol)
+					}
+					sel, ok = v, true
+				}
+			}
+		}
+		if len(hits) > 0 && !ok {
+			return nil, fmt.Errorf("symbol %q lies outside executable segments", symbol)
+		}
+		if ok {
+			found[symbol] = sel
+		}
+	}
 	sum := sha256.Sum256(data)
-	result := Image{Path: path, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Offset: offset, Symbol: symbol, SymbolVersion: selectedVersion}
+	result := Image{Path: path, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}
 	if sec := f.Section(".note.gnu.build-id"); sec != nil {
 		note, e := sec.Data()
 		if e != nil {
-			return Image{}, fmt.Errorf("resolve symbol %q build ID: %w", symbol, e)
+			return nil, fmt.Errorf("%s: build ID: %w", prefix, e)
 		}
 		for len(note) >= 12 {
 			ns := uint64(f.ByteOrder.Uint32(note))
@@ -98,7 +250,7 @@ func ResolveImageVersion(path, symbol, version string) (Image, error) {
 			na := (ns + 3) &^ 3
 			da := (ds + 3) &^ 3
 			if 12+na+da > uint64(len(note)) {
-				return Image{}, fmt.Errorf("resolve symbol %q: truncated build ID note", symbol)
+				return nil, fmt.Errorf("%s: truncated build ID note", prefix)
 			}
 			if kind == 3 && ns == 4 && string(note[12:16]) == "GNU\x00" {
 				result.BuildID = hex.EncodeToString(note[12+na : 12+na+ds])
@@ -107,10 +259,62 @@ func ResolveImageVersion(path, symbol, version string) (Image, error) {
 			note = note[12+na+da:]
 		}
 	}
-	return result, nil
+	images := make(map[string]Image, len(found))
+	for symbol, sel := range found {
+		image := result
+		image.Symbol, image.SymbolVersion, image.Offset = symbol, sel.version, sel.offset
+		images[symbol] = image
+	}
+	return images, nil
 }
 
-func imageSymbols(f *elf.File, name, version string) ([]elf.Symbol, error) {
+// checkImageSections refuses compressed or out-of-file sections that symbol,
+// version and build-ID reads would otherwise decompress or allocate.
+func checkImageSections(f *elf.File, size int) error {
+	checked := make(map[*elf.Section]bool)
+	check := func(sec *elf.Section) error {
+		if checked[sec] {
+			return nil
+		}
+		checked[sec] = true
+		if sec.Flags&elf.SHF_COMPRESSED != 0 || sec.Offset > uint64(size) || sec.Size > uint64(size)-sec.Offset {
+			return errors.New("unbounded ELF section")
+		}
+		return nil
+	}
+	for _, sec := range f.Sections {
+		switch sec.Type {
+		case elf.SHT_SYMTAB, elf.SHT_DYNSYM, elf.SHT_GNU_VERSYM, elf.SHT_GNU_VERDEF, elf.SHT_GNU_VERNEED:
+			if err := check(sec); err != nil {
+				return err
+			}
+			if uint64(sec.Link) >= uint64(len(f.Sections)) {
+				return errors.New("invalid ELF section link")
+			}
+			if err := check(f.Sections[sec.Link]); err != nil {
+				return err
+			}
+		}
+	}
+	if sec := f.Section(".note.gnu.build-id"); sec != nil {
+		if err := check(sec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// imageSymbols holds an image's symbol tables, read once for many lookups.
+type imageSymbols struct {
+	f            *elf.File
+	dynamic      []elf.Symbol
+	versioned    bool
+	static       []elf.Symbol
+	staticLoaded bool
+	staticErr    error
+}
+
+func loadImageSymbols(f *elf.File) (*imageSymbols, error) {
 	if err := checkVersionMetadata(f); err != nil {
 		return nil, err
 	}
@@ -130,14 +334,19 @@ func imageSymbols(f *elf.File, name, version string) ([]elf.Symbol, error) {
 	} else if f.SectionByType(elf.SHT_GNU_VERDEF) != nil || f.SectionByType(elf.SHT_GNU_VERNEED) != nil {
 		return nil, errors.New("ELF version definitions lack a symbol version table")
 	}
+	return &imageSymbols{f: f, dynamic: symbols, versioned: versions != nil}, nil
+}
+
+// lookup returns the definitions of name selected by version.
+func (t *imageSymbols) lookup(name, version string) ([]elf.Symbol, error) {
 	var hits []elf.Symbol
 	dynamicName := false
-	for _, s := range symbols {
+	for _, s := range t.dynamic {
 		if s.Name != name || s.Section == elf.SHN_UNDEF {
 			continue
 		}
 		dynamicName = true
-		if versions != nil && (!s.HasVersion || s.VersionIndex.Index() > 1 && s.Version == "") {
+		if t.versioned && (!s.HasVersion || s.VersionIndex.Index() > 1 && s.Version == "") {
 			return nil, errors.New("ELF symbol version is unresolved")
 		}
 		if version != "" {
@@ -153,16 +362,99 @@ func imageSymbols(f *elf.File, name, version string) ([]elf.Symbol, error) {
 	if dynamicName || version != "" {
 		return hits, nil
 	}
-	symbols, err = f.Symbols()
-	if err != nil && !errors.Is(err, elf.ErrNoSymbols) {
-		return nil, err
+	if !t.staticLoaded {
+		t.staticLoaded = true
+		t.static, t.staticErr = t.f.Symbols()
+		if errors.Is(t.staticErr, elf.ErrNoSymbols) {
+			t.staticErr = nil
+		}
 	}
-	for _, s := range symbols {
+	if t.staticErr != nil {
+		return nil, t.staticErr
+	}
+	for _, s := range t.static {
 		if s.Name == name && s.Section != elf.SHN_UNDEF {
 			hits = append(hits, s)
 		}
 	}
 	return hits, nil
+}
+
+// elf.NewFile reads the section-name table before returning. Bound that one
+// eager read before asking debug/elf to interpret potentially compressed data.
+func checkELFNameTable(data []byte) error {
+	invalid := errors.New("invalid ELF section names")
+	if len(data) < 16 || string(data[:4]) != "\x7fELF" {
+		return invalid
+	}
+	var order binary.ByteOrder
+	switch elf.Data(data[5]) {
+	case elf.ELFDATA2LSB:
+		order = binary.LittleEndian
+	case elf.ELFDATA2MSB:
+		order = binary.BigEndian
+	default:
+		return invalid
+	}
+	var offset, count, names, stride uint64
+	var section func(uint64) (flags, off, size, link uint64)
+	switch elf.Class(data[4]) {
+	case elf.ELFCLASS64:
+		if len(data) < 64 {
+			return invalid
+		}
+		offset = order.Uint64(data[40:])
+		stride = uint64(order.Uint16(data[58:]))
+		count = uint64(order.Uint16(data[60:]))
+		names = uint64(order.Uint16(data[62:]))
+		if stride != 64 {
+			return invalid
+		}
+		section = func(at uint64) (uint64, uint64, uint64, uint64) {
+			b := data[at:]
+			return order.Uint64(b[8:]), order.Uint64(b[24:]), order.Uint64(b[32:]), uint64(order.Uint32(b[40:]))
+		}
+	case elf.ELFCLASS32:
+		if len(data) < 52 {
+			return invalid
+		}
+		offset = uint64(order.Uint32(data[32:]))
+		stride = uint64(order.Uint16(data[46:]))
+		count = uint64(order.Uint16(data[48:]))
+		names = uint64(order.Uint16(data[50:]))
+		if stride != 40 {
+			return invalid
+		}
+		section = func(at uint64) (uint64, uint64, uint64, uint64) {
+			b := data[at:]
+			return uint64(order.Uint32(b[8:])), uint64(order.Uint32(b[16:])), uint64(order.Uint32(b[20:])), uint64(order.Uint32(b[24:]))
+		}
+	default:
+		return invalid
+	}
+	if offset > uint64(len(data)) || stride > uint64(len(data))-offset {
+		return invalid
+	}
+	if count == 0 || names == uint64(elf.SHN_XINDEX) {
+		_, _, extendedCount, extendedNames := section(offset)
+		if count == 0 {
+			count = extendedCount
+		}
+		if names == uint64(elf.SHN_XINDEX) {
+			names = extendedNames
+		}
+	}
+	if count == 0 || count > (uint64(len(data))-offset)/stride || names >= count {
+		return invalid
+	}
+	if names == 0 {
+		return nil
+	}
+	flags, off, size, _ := section(offset + names*stride)
+	if flags&uint64(elf.SHF_COMPRESSED) != 0 || off > uint64(len(data)) || size > uint64(len(data))-off {
+		return invalid
+	}
+	return nil
 }
 
 // checkVersionMetadata validates the links and record counts that debug/elf
