@@ -223,7 +223,7 @@ func checkRegionArity(op *Operation) error {
 	case "cuda_tile.for":
 		carried = len(op.Operands) - 3
 		args, want = 1+carried, "cuda_tile.continue"
-	case "cuda_tile.reduce":
+	case "cuda_tile.reduce", "cuda_tile.scan":
 		carried = len(op.Operands)
 		args, want = 2*carried, "cuda_tile.yield"
 	case "cuda_tile.loop":

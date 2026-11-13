@@ -13,23 +13,41 @@ func matmulSteps() []stepOp {
 	}
 }
 
+// mmaf multiplies the matrices a and b and adds c, for tiles of rank two
+// or, batched, of rank three. Tile IR does not say how the sum of an
+// element is evaluated, and warns that devices differ (Ops.td:1556-1560).
+// This is one evaluation among those it allows: each product rounded to
+// the accumulator's type and added to the accumulator, which starts as
+// the element of c, in the order of k, with every sum rounded.
 func mmaf(a, b, c *tileValue, t *tileir.TileType) (*tileValue, error) {
-	if len(a.typ.Shape) != 2 || len(b.typ.Shape) != 2 || len(t.Shape) != 2 {
-		return nil, errors.New("mmaf needs rank-two tiles")
+	rank := len(t.Shape)
+	if rank != 2 && rank != 3 || len(a.typ.Shape) != rank || len(b.typ.Shape) != rank {
+		return nil, errors.New("mmaf needs tiles of rank two or three")
 	}
-	m, k, n := a.typ.Shape[0], a.typ.Shape[1], b.typ.Shape[1]
-	if b.typ.Shape[0] != k || t.Shape[0] != m || t.Shape[1] != n {
+	as, bs, ts := a.typ.Shape, b.typ.Shape, t.Shape
+	batch := int64(1)
+	if rank == 3 {
+		if as[0] != ts[0] || bs[0] != ts[0] {
+			return nil, errors.New("mmaf batch mismatch")
+		}
+		batch, as, bs, ts = ts[0], as[1:], bs[1:], ts[1:]
+	}
+	m, k, n := as[0], as[1], bs[1]
+	if bs[0] != k || ts[0] != m || ts[1] != n {
 		return nil, errors.New("mmaf shape mismatch")
 	}
 	v := newValue(t)
 	rk := t.ElementType.Kind()
-	for i := range m {
-		for j := range n {
-			acc := c.f[i*n+j]
-			for l := range k {
-				acc = round(rk, acc+round(rk, a.f[i*k+l]*b.f[l*n+j]))
+	for p := range batch {
+		ao, bo, co := p*m*k, p*k*n, p*m*n
+		for i := range m {
+			for j := range n {
+				acc := c.f[co+i*n+j]
+				for l := range k {
+					acc = round(rk, acc+round(rk, a.f[ao+i*k+l]*b.f[bo+l*n+j]))
+				}
+				v.f[co+i*n+j] = acc
 			}
-			v.f[i*n+j] = acc
 		}
 	}
 	return v, nil

@@ -7,10 +7,11 @@ import (
 	"strings"
 )
 
-// reduceRegionOps returns the reductions.
+// reduceRegionOps returns the reductions and the scans.
 func reduceRegionOps() []astRegionOp {
 	return []astRegionOp{
 		{name: "cuda_tile.reduce", term: "cuda_tile.yield", pure: true, encode: encodeReduce, decode: decodeReduce},
+		{name: "cuda_tile.scan", term: "cuda_tile.yield", pure: true, encode: encodeScan, decode: decodeScan},
 	}
 }
 
@@ -28,8 +29,25 @@ const (
 // and the block takes a pair of rank-0 tiles per operand
 // (verifyAggregateOpRegions, CudaTile.cpp:5921-6025).
 func reduceTypes(operands, results []Type, dim uint64) (args, carried, elems []Type, err error) {
+	return aggregateTypes("cuda_tile.reduce", operands, results, dim)
+}
+
+// scanTypes is reduceTypes for cuda_tile.scan, whose one result has the
+// type of its one operand (ScanOp::inferReturnTypes; Ops.td:4653 restricts
+// a scan to a single tile).
+func scanTypes(operands, results []Type, dim uint64) (args, carried, elems []Type, err error) {
+	if len(operands) != 1 {
+		return nil, nil, nil, astUnsupported("cuda_tile.scan has %d operands, want 1", len(operands))
+	}
+	return aggregateTypes("cuda_tile.scan", operands, results, dim)
+}
+
+// aggregateTypes is the check that cuda_tile.reduce and cuda_tile.scan,
+// the operation named name, share: a reduce drops dim from each result
+// and a scan keeps it.
+func aggregateTypes(name string, operands, results []Type, dim uint64) (args, carried, elems []Type, err error) {
 	if len(operands) == 0 || len(results) != len(operands) {
-		return nil, nil, nil, astUnsupported("cuda_tile.reduce has %d operands and %d results", len(operands), len(results))
+		return nil, nil, nil, astUnsupported("%s has %d operands and %d results", name, len(operands), len(results))
 	}
 	var shape []int64
 	for i, t := range operands {
@@ -40,19 +58,19 @@ func reduceTypes(operands, results []Type, dim uint64) (args, carried, elems []T
 		if i == 0 {
 			shape = tile.Shape
 			if dim >= uint64(len(shape)) {
-				return nil, nil, nil, astUnsupported("cuda_tile.reduce dim %d out of range for rank %d", dim, len(shape))
+				return nil, nil, nil, astUnsupported("%s dim %d out of range for rank %d", name, dim, len(shape))
 			}
 		} else if !sameASTShape(tile, operands[0].(*TileType)) {
-			return nil, nil, nil, astUnsupported("cuda_tile.reduce operands differ in shape")
+			return nil, nil, nil, astUnsupported("%s operands differ in shape", name)
 		}
 		var reduced []int64
 		for d, n := range shape {
-			if uint64(d) != dim {
+			if uint64(d) != dim || name == "cuda_tile.scan" {
 				reduced = append(reduced, n)
 			}
 		}
 		if !typeEqual(results[i], NewTile(reduced, tile.ElementType)) {
-			return nil, nil, nil, astUnsupported("cuda_tile.reduce result %d has type %s", i, results[i])
+			return nil, nil, nil, astUnsupported("%s result %d has type %s", name, i, results[i])
 		}
 		scalar := NewTile(nil, tile.ElementType)
 		args = append(args, scalar, scalar)
@@ -66,8 +84,19 @@ func reduceTypes(operands, results []Type, dim uint64) (args, carried, elems []T
 // identities, an ArrayAttr written as a count and one self-contained
 // attribute per element (BytecodeWriter.cpp:1234-1296, 1403-1418).
 func encodeReduce(e *astEncoder, body []byte, spec opSpec, attrs map[string]string, operands, results []Type) ([]byte, []Type, []Type, error) {
+	return e.aggregate(body, attrs, operands, results, false)
+}
+
+// encodeScan appends scan's dim, its reverse, a BoolAttr written as one
+// byte, and its identities, as encodeReduce does.
+func encodeScan(e *astEncoder, body []byte, spec opSpec, attrs map[string]string, operands, results []Type) ([]byte, []Type, []Type, error) {
+	return e.aggregate(body, attrs, operands, results, true)
+}
+
+// aggregate appends the attributes of a reduce, or of a scan if scan.
+func (e *astEncoder) aggregate(body []byte, attrs map[string]string, operands, results []Type, scan bool) ([]byte, []Type, []Type, error) {
 	for name := range attrs {
-		if name != "dim" && name != "identities" {
+		if name != "dim" && name != "identities" && !(scan && name == "reverse") {
 			return nil, nil, nil, astUnsupported("unknown attribute %q", name)
 		}
 	}
@@ -79,7 +108,11 @@ func encodeReduce(e *astEncoder, body []byte, spec opSpec, attrs map[string]stri
 	if err != nil {
 		return nil, nil, nil, astUnsupported("invalid dim %q", dimText)
 	}
-	args, carried, elems, err := reduceTypes(operands, results, dim)
+	types := reduceTypes
+	if scan {
+		types = scanTypes
+	}
+	args, carried, elems, err := types(operands, results, dim)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -95,6 +128,16 @@ func encodeReduce(e *astEncoder, body []byte, spec opSpec, attrs map[string]stri
 		return nil, nil, nil, astUnsupported("identities has %d values, want %d", len(parts), len(elems))
 	}
 	body = appendVarInt(body, dim)
+	if scan {
+		switch attrs["reverse"] {
+		case "false":
+			body = append(body, 0)
+		case "true":
+			body = append(body, 1)
+		default:
+			return nil, nil, nil, astUnsupported("missing or invalid attribute reverse")
+		}
+	}
 	body = appendVarInt(body, uint64(len(parts)))
 	for i, part := range parts {
 		body, err = e.identity(body, strings.TrimSpace(part), elems[i])
@@ -103,6 +146,30 @@ func encodeReduce(e *astEncoder, body []byte, spec opSpec, attrs map[string]stri
 		}
 	}
 	return body, args, carried, nil
+}
+
+// identityWidth returns the width in bits of an identity of the element
+// kind k and whether it is a FloatAttr, or 0 if the encoder writes no
+// identity of that kind: the element types are the integers i8 to i64
+// and the floating-point types f16, bf16, f32 and f64.
+func identityWidth(k TypeKind) (width int, float bool) {
+	switch k {
+	case KindInt8:
+		return 8, false
+	case KindInt16:
+		return 16, false
+	case KindInt32:
+		return 32, false
+	case KindInt64:
+		return 64, false
+	case KindFloat16, KindBFloat16:
+		return 16, true
+	case KindFloat32:
+		return 32, true
+	case KindFloat64:
+		return 64, true
+	}
+	return 0, false
 }
 
 // identity appends one identity "value : type" as a self-contained
@@ -121,88 +188,107 @@ func (e *astEncoder) identity(body []byte, text string, elem Type) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	switch k := elem.Kind(); {
-	case k == KindFloat32 || k == KindFloat64:
+	if _, float := identityWidth(elem.Kind()); float {
 		body = appendVarInt(body, attrTagFloat)
 		body = appendVarInt(body, uint64(registerType(&e.bm.Types, elem)))
 		return appendVarInt(body, bits<<1^uint64(int64(bits)>>63)), nil
-	default:
-		body = appendVarInt(body, attrTagInteger)
-		body = appendVarInt(body, uint64(registerType(&e.bm.Types, elem)))
-		return appendVarInt(body, bits), nil
 	}
+	body = appendVarInt(body, attrTagInteger)
+	body = appendVarInt(body, uint64(registerType(&e.bm.Types, elem)))
+	return appendVarInt(body, bits), nil
 }
 
-// identityBits returns the bits of an identity value of kind k: a decimal
-// or hexadecimal number, or for floats "0x" followed by the bits.
+// identityBits returns the bits of an identity value of kind k: for an
+// integer a decimal or hexadecimal number, and for a floating-point type
+// "0x" followed by the bits or, for f32 and f64, a decimal number. An
+// identity of f16 or bf16 is written as its bits only.
 func identityBits(value string, k TypeKind) (uint64, error) {
-	switch k {
-	case KindFloat32, KindFloat64:
-		width := 32
-		if k == KindFloat64 {
-			width = 64
+	width, float := identityWidth(k)
+	switch {
+	case width == 0:
+		return 0, astUnsupported("identity element type %v", k)
+	case float && strings.HasPrefix(value, "0x"):
+		bits, err := strconv.ParseUint(value[2:], 16, width)
+		if err != nil {
+			return 0, astUnsupported("identity %q: %v", value, err)
 		}
-		if strings.HasPrefix(value, "0x") {
-			bits, err := strconv.ParseUint(value[2:], 16, width)
-			if err != nil {
-				return 0, astUnsupported("identity %q: %v", value, err)
-			}
-			return bits, nil
-		}
+		return bits, nil
+	case float && width == 16:
+		return 0, astUnsupported("identity %q of a 16-bit floating-point type must be written as its bits", value)
+	case float:
 		f, err := strconv.ParseFloat(value, width)
 		if err != nil {
 			return 0, astUnsupported("identity %q: %v", value, err)
 		}
-		if k == KindFloat32 {
+		if width == 32 {
 			return uint64(math.Float32bits(float32(f))), nil
 		}
 		return math.Float64bits(f), nil
-	case KindInt32, KindInt64:
-		width := 32
-		if k == KindInt64 {
-			width = 64
-		}
-		v, err := strconv.ParseInt(value, 0, width)
-		if err != nil {
-			return 0, astUnsupported("identity %q: %v", value, err)
-		}
-		if width == 32 {
-			return uint64(uint32(v)), nil
-		}
-		return uint64(v), nil
 	}
-	return 0, astUnsupported("identity element type %v", k)
+	v, err := strconv.ParseInt(value, 0, width)
+	if err != nil {
+		return 0, astUnsupported("identity %q: %v", value, err)
+	}
+	return uint64(v) & (1<<width - 1), nil
 }
 
-// formatIdentity prints identity bits of type elem as identityBits reads
-// them back.
-func formatIdentity(bits uint64, elem Type) string {
-	switch elem.Kind() {
-	case KindFloat32:
+// FormatIdentity returns the identity with the encoding bits of an
+// operand of cuda_tile.reduce or cuda_tile.scan with elements of type
+// elem, as the identities attribute holds it: "0e+00 : f32". The bits
+// are two's complement for an integer and the bit pattern for a
+// floating-point type.
+func FormatIdentity(bits uint64, elem Type) string {
+	width, float := identityWidth(elem.Kind())
+	switch {
+	case float && width == 16:
+		return fmt.Sprintf("0x%04X : %s", bits, elem)
+	case float && width == 32:
 		f := math.Float32frombits(uint32(bits))
 		if f != f {
 			return fmt.Sprintf("0x%08X : %s", bits, elem)
 		}
 		return strconv.FormatFloat(float64(f), 'e', -1, 32) + " : " + elem.String()
-	case KindFloat64:
+	case float:
 		f := math.Float64frombits(bits)
 		if math.IsNaN(f) {
 			return fmt.Sprintf("0x%016X : %s", bits, elem)
 		}
 		return strconv.FormatFloat(f, 'e', -1, 64) + " : " + elem.String()
-	case KindInt32:
-		return strconv.FormatInt(int64(int32(bits)), 10) + " : " + elem.String()
+	case width == 0:
+		return strconv.FormatInt(int64(bits), 10) + " : " + elem.String()
 	}
-	return strconv.FormatInt(int64(bits), 10) + " : " + elem.String()
+	// Sign-extend from the width of the type.
+	return strconv.FormatInt(int64(bits<<(64-width))>>(64-width), 10) + " : " + elem.String()
 }
 
 // decodeReduce reads the attributes and operands of cuda_tile.reduce into
 // op.
 func decodeReduce(d *astDecoder, op *Operation, spec opSpec, results []Type) (args, carried []Type, err error) {
+	return d.aggregate(op, results, false)
+}
+
+// decodeScan reads the attributes and operands of cuda_tile.scan into op.
+func decodeScan(d *astDecoder, op *Operation, spec opSpec, results []Type) (args, carried []Type, err error) {
+	return d.aggregate(op, results, true)
+}
+
+// aggregate reads the attributes and operands of a reduce, or of a scan
+// if scan, into op.
+func (d *astDecoder) aggregate(op *Operation, results []Type, scan bool) (args, carried []Type, err error) {
 	c := &d.c
+	name := "reduce"
+	if scan {
+		name = "scan"
+	}
 	dim, err := c.uint()
 	if err != nil || dim > math.MaxInt32 {
-		return nil, nil, fmt.Errorf("tileir: invalid reduce dim")
+		return nil, nil, fmt.Errorf("tileir: invalid %s dim", name)
+	}
+	reverse := uint64(0)
+	if scan {
+		if reverse, err = c.uint(); err != nil || reverse > 1 {
+			return nil, nil, fmt.Errorf("tileir: invalid scan reverse")
+		}
 	}
 	type identity struct {
 		tag, typ, bits uint64
@@ -229,40 +315,43 @@ func decodeReduce(d *astDecoder, op *Operation, spec opSpec, results []Type) (ar
 	if op.Operands, operands, err = d.operands(count); err != nil {
 		return nil, nil, err
 	}
-	if args, carried, elems, err = reduceTypes(operands, results, dim); err != nil {
+	types := reduceTypes
+	if scan {
+		types = scanTypes
+	}
+	if args, carried, elems, err = types(operands, results, dim); err != nil {
 		return nil, nil, err
 	}
 	if len(ids) != len(elems) {
-		return nil, nil, fmt.Errorf("tileir: reduce has %d identities, want %d", len(ids), len(elems))
+		return nil, nil, fmt.Errorf("tileir: %s has %d identities, want %d", name, len(ids), len(elems))
 	}
 	var texts []string
 	for i, id := range ids {
 		elem := elems[i]
-		isFloat := elem.Kind() == KindFloat32 || elem.Kind() == KindFloat64
+		width, isFloat := identityWidth(elem.Kind())
+		if width == 0 {
+			return nil, nil, astUnsupported("identity element type %s", elem)
+		}
 		want := uint64(attrTagInteger)
 		if isFloat {
 			want = attrTagFloat
 		}
 		if id.tag != want || id.typ >= uint64(len(d.types)) || !typeEqual(d.types[id.typ], elem) {
-			return nil, nil, fmt.Errorf("tileir: reduce identity %d does not have type %s", i, elem)
+			return nil, nil, fmt.Errorf("tileir: %s identity %d does not have type %s", name, i, elem)
 		}
 		bits := id.bits
 		if isFloat {
 			bits = bits>>1 ^ -(bits & 1)
 		}
-		width := 64
-		switch elem.Kind() {
-		case KindFloat32, KindInt32:
-			width = 32
-		case KindFloat64, KindInt64:
-		default:
-			return nil, nil, astUnsupported("identity element type %s", elem)
-		}
 		if width < 64 && bits>>width != 0 {
-			return nil, nil, fmt.Errorf("tileir: reduce identity %d does not fit %s", i, elem)
+			return nil, nil, fmt.Errorf("tileir: %s identity %d does not fit %s", name, i, elem)
 		}
-		texts = append(texts, formatIdentity(bits, elem))
+		texts = append(texts, FormatIdentity(bits, elem))
 	}
-	op.Attributes = fmt.Sprintf("{dim = %d, identities = [%s]}", dim, strings.Join(texts, ", "))
+	if scan {
+		op.Attributes = fmt.Sprintf("{dim = %d, reverse = %t, identities = [%s]}", dim, reverse == 1, strings.Join(texts, ", "))
+	} else {
+		op.Attributes = fmt.Sprintf("{dim = %d, identities = [%s]}", dim, strings.Join(texts, ", "))
+	}
 	return args, carried, nil
 }

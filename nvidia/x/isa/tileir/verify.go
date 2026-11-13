@@ -425,10 +425,13 @@ func (f *Function) VerifyShapes() []ShapeError {
 						Reason:   "MMA operands must be 2D tiles",
 					})
 				} else {
-					kA := tileA.Shape[1]
-					kB := tileB.Shape[0]
-					mA := tileA.Shape[0]
-					nB := tileB.Shape[1]
+					// The matrices are the last two dimensions: a tile of
+					// rank three is a batch of them.
+					a, b := tileA.Shape[tileA.Rank()-2:], tileB.Shape[tileB.Rank()-2:]
+					kA := a[1]
+					kB := b[0]
+					mA := a[0]
+					nB := b[1]
 
 					if kA != kB {
 						errors = append(errors, ShapeError{
@@ -450,9 +453,9 @@ func (f *Function) VerifyShapes() []ShapeError {
 					}
 
 					// Verify accumulator shape if available
-					if tileC, okC := typeC.(*TileType); okC && tileC.Rank() == 2 {
-						mC := tileC.Shape[0]
-						nC := tileC.Shape[1]
+					if tileC, okC := typeC.(*TileType); okC && tileC.Rank() >= 2 {
+						mC := tileC.Shape[tileC.Rank()-2]
+						nC := tileC.Shape[tileC.Rank()-1]
 						if mC != mA || nC != nB {
 							errors = append(errors, ShapeError{
 								Op:       op,

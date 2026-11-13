@@ -7,19 +7,31 @@ func matmulOps() []astOp {
 	}
 }
 
+// checkMmaf checks the shapes of mmaf: M x K, K x N and M x N, or for a
+// batched multiplication B x M x K, B x K x N and B x M x N
+// (Ops.td:1522-1560).
 func checkMmaf(name string, result Type, operands, returns []Type) error {
 	tile, err := numericResult(result)
 	if err != nil {
 		return err
 	}
-	if len(operands) != 3 || !typeEqual(result, operands[2]) || len(tile.Shape) != 2 {
+	rank := len(tile.Shape)
+	if len(operands) != 3 || !typeEqual(result, operands[2]) || rank != 2 && rank != 3 {
 		return astUnsupported("mmaf accumulator type or arity")
 	}
 	a, aok := operands[0].(*TileType)
 	b, bok := operands[1].(*TileType)
-	if !aok || !bok || len(a.Shape) != 2 || len(b.Shape) != 2 ||
-		a.Shape[1] != b.Shape[0] || a.Shape[0] != tile.Shape[0] || b.Shape[1] != tile.Shape[1] ||
-		!typeEqual(a.ElementType, b.ElementType) {
+	if !aok || !bok || len(a.Shape) != rank || len(b.Shape) != rank || !typeEqual(a.ElementType, b.ElementType) {
+		return astUnsupported("mmaf tile shape or element type")
+	}
+	as, bs, cs := a.Shape, b.Shape, tile.Shape
+	if rank == 3 {
+		if as[0] != cs[0] || bs[0] != cs[0] {
+			return astUnsupported("mmaf batch extents differ")
+		}
+		as, bs, cs = as[1:], bs[1:], cs[1:]
+	}
+	if as[1] != bs[0] || as[0] != cs[0] || bs[1] != cs[1] {
 		return astUnsupported("mmaf tile shape or element type")
 	}
 	// NVIDIA Ops.td:1489-1534 requires equal input element types and

@@ -1192,11 +1192,11 @@ func registerString(pool *[]string, s string) int {
 var ErrUnsupportedASTEncoding = errors.New("tileir: AST bytecode encoding is unsupported")
 
 // ErrRegions reports an operation with regions that the AST encoder does
-// not write. It writes cuda_tile.for and cuda_tile.reduce with their
-// regions; it refuses every other region operation, such as cuda_tile.loop,
-// cuda_tile.if, cuda_tile.scan, and cuda_tile.entry or cuda_tile.module
-// written as an operation, rather than encode it without its body, and it
-// refuses a cuda_tile.for or cuda_tile.reduce whose regions are missing.
+// not write. It writes cuda_tile.for, cuda_tile.loop, cuda_tile.if,
+// cuda_tile.reduce and cuda_tile.scan with their regions; it refuses
+// every other region operation, such as cuda_tile.entry or
+// cuda_tile.module written as an operation, rather than encode it without
+// its body, and it refuses one of those five whose regions are missing.
 // Errors matching ErrRegions also match ErrUnsupportedASTEncoding.
 var ErrRegions = errors.New("tileir: operations with regions are not encoded from the AST")
 
@@ -1206,8 +1206,8 @@ var ErrRegions = errors.New("tileir: operations with regions are not encoded fro
 var DefaultBytecodeVersion = BytecodeVersion{Major: 13, Minor: 4}
 
 // ToBytecode serializes the supported straight-line numeric, token, vector and
-// pointer-memory subset, plus cuda_tile.for and cuda_tile.reduce over
-// numeric tiles, at DefaultBytecodeVersion. It preserves typed SSA operands,
+// pointer-memory subset, plus cuda_tile.for, cuda_tile.loop, cuda_tile.if,
+// cuda_tile.reduce and cuda_tile.scan, at DefaultBytecodeVersion. It preserves typed SSA operands,
 // constant bits, supported attributes and function return types. It refuses
 // constructs outside this subset, including other region operations,
 // attention, globals, location references and unknown attributes. It writes
