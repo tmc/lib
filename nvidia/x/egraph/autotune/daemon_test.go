@@ -2,11 +2,14 @@ package autotune_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"math"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -947,34 +950,59 @@ func TestDaemonTieMargin(t *testing.T) {
 	}
 }
 
-// TestDaemonTieMarginOnGB10Medians replays the medians of the three
-// fastest candidates of the native qualification's SGEMM from nine
-// processes on a GB10 on 2026-11-12 (the fourth row is the capture in
-// testdata). Without a margin the winner changes from process to process;
-// with the default it is the analytical choice every time.
-func TestDaemonTieMarginOnGB10Medians(t *testing.T) {
+// TestDaemonTieMarginOnGB10Captures replays the three captures in
+// testdata, three processes of one native qualification on a GB10 built
+// from 516e0564f, through the daemon. Without a margin the winner changes
+// between processes; with the default it is the analytical choice in each.
+// It also checks what [autotune.DefaultTieMargin]'s comment says of them.
+func TestDaemonTieMarginOnGB10Captures(t *testing.T) {
 	twin, _ := autotune.TwinForTarget("sm_121a")
-	cands := []autotune.ScheduleCandidate{
-		{Name: "t32_k8_s2", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 10},
-		{Name: "t32_k16_s2", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 11},
-		{Name: "t32_k16_s3", Stages: 3, CTAGroup: 1, AnalyticalCostUS: 11.5},
+	cands := gemmCandidates()
+	files := []struct{ name, sha256 string }{
+		{"testdata/gb10-sgemm-capture.json", "5dd2923507247fcca9b3eedbfbfd0dd63bb1e8b3378a68511561be1d5eb28a77"},
+		{"testdata/gb10-sgemm-capture-2.json", "4e4707a4e24bc0e8cf90057940812f8b7b01ec07a4774ac50b948e8e3c1625e7"},
+		{"testdata/gb10-sgemm-capture-3.json", "b99952db69fdb3170e20322b9c7219eae812979c163a5630ba634bbc02a18f0b"},
 	}
-	medians := [][3]float64{
-		{27.92, 28.51, 27.89}, {28.00, 27.90, 28.69}, {27.81, 27.94, 27.95},
-		{27.90, 27.90, 31.26}, {27.98, 27.90, 27.95}, {27.89, 28.58, 27.94},
-		{28.50, 27.87, 28.48}, {27.87, 27.82, 27.94}, {27.94, 28.02, 27.87},
+	var devs []*synthetic
+	medians := make(map[string][]float64)
+	for _, f := range files {
+		b, err := os.ReadFile(f.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != f.sha256 {
+			t.Fatalf("%s: sha256 %s, want %s", f.name, got, f.sha256)
+		}
+		var records []autotune.CaptureRecord
+		if err := json.Unmarshal(b, &records); err != nil {
+			t.Fatal(err)
+		}
+		dev := &synthetic{us: make(map[string]float64)}
+		for _, r := range records {
+			if len(r.SamplesUS) == 0 {
+				continue
+			}
+			// The collector's median: the upper middle launch.
+			us := slices.Sorted(slices.Values(r.SamplesUS))[len(r.SamplesUS)/2]
+			dev.us[r.Candidate.Name] = us
+			medians[r.Candidate.Name] = append(medians[r.Candidate.Name], us)
+		}
+		if len(dev.us) != 8 {
+			t.Fatalf("%s: %d timed candidates, want 8", f.name, len(dev.us))
+		}
+		devs = append(devs, dev)
 	}
 	for _, tt := range []struct {
 		margin float64
 		want   map[string]int
 	}{
-		{-1, map[string]int{"t32_k8_s2": 3, "t32_k16_s2": 4, "t32_k16_s3": 2}},
-		{0, map[string]int{"t32_k8_s2": 9}},
+		{-1, map[string]int{"t32_k8_s2": 2, "t32_k16_s2": 1}},
+		{0, map[string]int{"t32_k8_s2": 3}},
 	} {
 		got := make(map[string]int)
-		for _, us := range medians {
-			dev := &synthetic{us: map[string]float64{cands[0].Name: us[0], cands[1].Name: us[1], cands[2].Name: us[2]}}
-			d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "sgemm", MaxTrials: 3, TieMargin: tt.margin, Builder: knobBuilder{twin}}, dev)
+		for _, dev := range devs {
+			d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "sgemm", MaxTrials: len(cands), TieMargin: tt.margin,
+				Builder: spillBuilder{knobBuilder{twin}, spillCandidate}}, dev)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -987,5 +1015,25 @@ func TestDaemonTieMarginOnGB10Medians(t *testing.T) {
 		if !maps.Equal(got, tt.want) {
 			t.Errorf("margin %v: winners %v, want %v", tt.margin, got, tt.want)
 		}
+	}
+
+	// A candidate's median stays within 2.5% of its median over the
+	// three processes in 23 of 24 trials; the other is 11.8% high.
+	within, worst := 0, 0.0
+	for _, us := range medians {
+		mid := slices.Sorted(slices.Values(us))[1]
+		for _, x := range us {
+			dev := math.Abs(x/mid - 1)
+			if dev <= 0.025 {
+				within++
+			}
+			worst = max(worst, dev)
+		}
+	}
+	if within != 23 || worst < 0.117 || worst > 0.119 {
+		t.Errorf("%d of 24 trials within 2.5%%, worst %.3f; the comment says 23 and 0.118", within, worst)
+	}
+	if autotune.DefaultTieMargin < 0.025 {
+		t.Errorf("DefaultTieMargin %v is inside the measured spread", autotune.DefaultTieMargin)
 	}
 }

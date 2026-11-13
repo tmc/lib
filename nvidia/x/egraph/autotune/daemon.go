@@ -168,11 +168,12 @@ type Trial struct {
 	FeedbackErr error // model feedback failed; does not disqualify a valid measured winner
 }
 
-// DefaultTieMargin is the default [DaemonConfig.TieMargin]. On a GB10 on
-// 2026-11-12, over nine processes of this package's native qualification,
-// a candidate's 20-launch median was within 3.2% of its median over the
-// processes in 71 of 72 trials, and three candidates whose medians agree
-// to 0.2% took turns as the fastest. It is one device and one kernel.
+// DefaultTieMargin is the default [DaemonConfig.TieMargin]. In the three
+// captures in testdata, three processes of this package's native
+// qualification on a GB10 on 2026-11-12, a candidate's 20-launch median
+// was within 2.5% of its median over the processes in 23 of 24 trials (the
+// other was disturbed and 11.8% high), and the two fastest candidates,
+// whose medians agree to 0.4%, each won. It is one device and one kernel.
 const DefaultTieMargin = 0.03
 
 // DefaultImproveFloor is the default [DaemonConfig.ImproveFloor]. It is
