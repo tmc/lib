@@ -394,36 +394,61 @@ func TestServeCausalStitchAndClockCalibration(t *testing.T) {
 		t.Fatalf("unexpected live calibration: %+v", liveCal)
 	}
 
+	// VerifySleepBracket bounds each stamp's launch turnaround by 40 us of
+	// host time, which a loaded host can exceed. An attempt in which the
+	// host itself saw a stamp's launch and synchronize take longer cannot
+	// be judged by that bound, so it is retried; the first attempt within
+	// it must verify.
+	const maxTurnaroundNs = 40_000
 	var devBefore, devAfter, hostBeforeSleep, hostAfterSleep uint64
-	err = dev.WithContext(func() error {
-		if err := tsBracket.stamp(stream, 0); err != nil {
-			return err
+	var turnarounds []uint64
+	for attempt := 0; ; attempt++ {
+		if attempt == 10 {
+			t.Fatalf("live sleep bracket: no attempt of 10 launched and synchronized both stamps within %d ns; turnarounds %v ns", maxTurnaroundNs, turnarounds)
 		}
-		if err := stream.Synchronize(context.Background()); err != nil {
+		var launch0, done1 uint64
+		err = dev.WithContext(func() error {
+			var err error
+			if launch0, err = iket.MonotonicNanos(); err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(stream, 0); err != nil {
+				return err
+			}
+			if err := stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			hostBeforeSleep, err = iket.MonotonicNanos()
+			if err != nil {
+				return err
+			}
+			time.Sleep(500 * time.Microsecond)
+			hostAfterSleep, err = iket.MonotonicNanos()
+			if err != nil {
+				return err
+			}
+			if err := tsBracket.stamp(stream, 1); err != nil {
+				return err
+			}
+			if err := stream.Synchronize(context.Background()); err != nil {
+				return err
+			}
+			if done1, err = iket.MonotonicNanos(); err != nil {
+				return err
+			}
+			devBefore, devAfter, err = tsBracket.readSpan(dev)
 			return err
-		}
-		var err error
-		hostBeforeSleep, err = iket.MonotonicNanos()
+		})
 		if err != nil {
-			return err
+			t.Fatalf("live sleep bracket execution: %v", err)
 		}
-		time.Sleep(500 * time.Microsecond)
-		hostAfterSleep, err = iket.MonotonicNanos()
-		if err != nil {
-			return err
+		turn := max(hostBeforeSleep-launch0, done1-hostAfterSleep)
+		turnarounds = append(turnarounds, turn)
+		if turn <= maxTurnaroundNs {
+			break
 		}
-		if err := tsBracket.stamp(stream, 1); err != nil {
-			return err
-		}
-		if err := stream.Synchronize(context.Background()); err != nil {
-			return err
-		}
-		devBefore, devAfter, err = tsBracket.readSpan(dev)
-		return err
-	})
-	if err != nil {
-		t.Fatalf("live sleep bracket execution: %v", err)
 	}
+	t.Logf("live sleep bracket: %d attempts, launch turnarounds %v ns", len(turnarounds), turnarounds)
 	liveRes, err := liveCal.VerifySleepBracket(hostBeforeSleep, hostAfterSleep, devBefore, devAfter)
 	if err != nil {
 		t.Fatalf("live VerifySleepBracket failed: %v", err)
