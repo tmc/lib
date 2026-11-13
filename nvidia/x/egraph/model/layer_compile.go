@@ -184,6 +184,16 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan
 	if p == nil || p.G == nil {
 		return nil, nil, fmt.Errorf("compile term program: nil program")
 	}
+	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: p.SeqLen}).Norm()
+	if err != nil {
+		return nil, nil, err
+	}
+	return p.compileCost(name, costCfg)
+}
+
+// compileCost lowers the optimal expression of p and selects and prices
+// its schedules under costCfg, a normalized cost config.
+func (p *TermProgram) compileCost(name string, costCfg cudalower.CostConfig) (*cudalower.Plan, []CostEstimate, error) {
 	expr, err := p.Optimize()
 	if err != nil {
 		return nil, nil, err
@@ -191,10 +201,6 @@ func (p *TermProgram) compileNamedWithCost(name, device string) (*cudalower.Plan
 	outType := cudalower.DType(p.OutType)
 	if outType == 0 {
 		outType = cudalower.BF16
-	}
-	costCfg, err := (cudalower.CostConfig{Device: device, MaxKeys: p.SeqLen}).Norm()
-	if err != nil {
-		return nil, nil, err
 	}
 	plan, err := compileArchExpr(expr, name, outType, p.BatchM, costCfg.SMs)
 	if err != nil {
@@ -534,6 +540,29 @@ func compileLayerNamed(cfg ArchConfig, batchM, seqLen int, device, planName stri
 	if err != nil {
 		return nil, err
 	}
+	return assembleLayer(cfg, batchM, seqLen, device, plan, estimates)
+}
+
+// compileLayerCost is compileLayerNamed for a device priced by costCfg,
+// a normalized cost config, rather than by its name.
+func compileLayerCost(cfg ArchConfig, batchM, seqLen int, planName string, costCfg cudalower.CostConfig) (*CompiledLayer, error) {
+	cfg, err := ValidateArchConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	prog, err := BuildLayerProgram(cfg, batchM, seqLen)
+	if err != nil {
+		return nil, err
+	}
+	plan, estimates, err := prog.compileCost(planName, costCfg)
+	if err != nil {
+		return nil, err
+	}
+	return assembleLayer(cfg, batchM, seqLen, costCfg.Device, plan, estimates)
+}
+
+// assembleLayer emits the sources of a compiled layer plan.
+func assembleLayer(cfg ArchConfig, batchM, seqLen int, device string, plan *cudalower.Plan, estimates []CostEstimate) (*CompiledLayer, error) {
 	var totalNs float64
 	for _, est := range estimates {
 		totalNs += est.EstimatedNs

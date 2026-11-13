@@ -47,23 +47,26 @@ func CompileExtendedLayer(cfg ArchConfig, opts ExtendedArchOptions) (*ExtendedLa
 	}
 	base, err := CompileLayer(baseCfg, opts.BatchM, seqLen, dev)
 	if err != nil && sm100a {
-		base, err = CompileLayer(baseCfg, opts.BatchM, seqLen, "NVIDIA GB10")
+		// The roofline tables lack this sm_100a part: price it, from the
+		// first lowering on, by the sm_100a profile and ceiling.
+		prof, perr := cudadevicetable.LookupProfile("sm_100a")
+		if perr != nil {
+			return nil, perr
+		}
+		ceil := SM100ACostCeiling(dev)
+		sm100Cost, cerr := (cudalower.CostConfig{
+			Device:       dev,
+			Residency:    ceil.Residency,
+			Ceiling:      ceil,
+			TensorTFLOPS: 2250.0,
+			SMs:          int(prof.SMs.Value),
+			MaxKeys:      seqLen,
+		}).Norm()
+		if cerr != nil {
+			return nil, cerr
+		}
+		base, err = compileLayerCost(baseCfg, opts.BatchM, seqLen, "layer", sm100Cost)
 		if err == nil {
-			base.Device = dev
-			prof, err := cudadevicetable.LookupProfile("sm_100a")
-			if err != nil {
-				return nil, err
-			}
-			ceil := SM100ACostCeiling(dev)
-			sm100Cost := cudalower.CostConfig{
-				Device:       dev,
-				Residency:    ceil.Residency,
-				Ceiling:      ceil,
-				TensorTFLOPS: 2250.0,
-				SMs:          int(prof.SMs.Value),
-				LaunchNs:     2000.0,
-				MaxKeys:      seqLen,
-			}
 			if err := selectArchSchedules(base.Plan, cfg, opts.BatchM, sm100Cost); err != nil {
 				return nil, err
 			}
