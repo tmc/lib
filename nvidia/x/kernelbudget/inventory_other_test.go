@@ -855,6 +855,27 @@ func miscUnits() []unit {
 const genDocSkip = "not a kernel: in doc comments of the cudabind-generated bindings, not compiled"
 
 var miscSites = map[string]site{
+	// The cudaprobe measurement probes export their kernel sources, and
+	// only the probes' own device tests (and cudagreen's pair test, for
+	// icacheprobe) compile and launch them; no non-test package imports
+	// the probes (grep of all .go files, repo-wide).
+	"nvidia/x/cudaprobe/icacheprobe/gen.go": {n: 3, skip: "not built by any non-test code path: PairSource, DrySource and LoopSource " +
+		"are compiled only by icacheprobe's *_device_test.go files and cudagreen/native_groups_pair_test.go"},
+	"nvidia/x/cudaprobe/launchprobe/source.go": {n: 2, skip: "not built by any non-test code path: Source is compiled only by " +
+		"launchprobe/device_test.go"},
+	"nvidia/x/cudaprobe/prefetchprobe/kernel.cu": {n: 3, skip: "not built by any non-test code path: prefetchprobe.Source (plan.go) " +
+		"is compiled only by prefetchprobe/device_test.go"},
+	"nvidia/x/cudaprobe/prefetchprobe/smrank.cu": {n: 3, skip: "not built by any non-test code path: SMRankSource (smrank.go) is " +
+		"compiled only by prefetchprobe/smrank_device_test.go"},
+	"nvidia/x/cudaprobe/prefetchprobe/spell.go": {n: 2, skip: "not built by any non-test code path: SpellSource and CodeSource are " +
+		"compiled only by prefetchprobe/device_test.go"},
+	"nvidia/x/cudaprobe/smtopology/kernel.cu": {n: 2, skip: "not built by any non-test code path: Source (source.go) is compiled " +
+		"only by smtopology/device_test.go"},
+	"nvidia/x/cudaprobe/syncprobe/neighbour.go": {n: 2, skip: "not built by any non-test code path: NeighbourSource and CensusSource " +
+		"are compiled only by syncprobe/device_test.go"},
+	"nvidia/x/cudaprobe/syncprobe/source.go": {n: 2, skip: "not built by any non-test code path: P4Source and P5Source are compiled " +
+		"only by syncprobe/device_test.go"},
+
 	"nvidia/x/cudahostemu/cudahostemu.h":     {n: 1, skip: "not a kernel: the header #defines __global__ away for host emulation"},
 	"nvidia/examples/kernelharness/tasks.go": {n: 4, units: []string{"kernelharness/axpby", "kernelharness/relu_axpby", "kernelharness/rsqrt_scale"}}, // the fourth, KernelABI, is a signature printed for users, never compiled
 
