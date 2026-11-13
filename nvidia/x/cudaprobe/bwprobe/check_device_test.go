@@ -2,6 +2,7 @@ package bwprobe_test
 
 import (
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -28,11 +29,16 @@ const (
 	longEnv  = "BWPROBE_LONG_MS"   // window of the timer arms, default 400
 )
 
+// prereg is the preregistration, embedded so that the test binary carries
+// it to the device host.
+//
+//go:embed testdata/check-prereg.txt
+var prereg []byte
+
 const (
-	preregPath = "testdata/check-prereg.txt"
-	preregAt   = "nvidia/x/cudaprobe/bwprobe/" + preregPath
-	aaArm      = "place/constant/0,1"
-	aaOf       = "fill/constant/0,1"
+	preregAt = "nvidia/x/cudaprobe/bwprobe/testdata/check-prereg.txt"
+	aaArm    = "place/constant/0,1"
+	aaOf     = "fill/constant/0,1"
 )
 
 // TestCheck runs the check arms of [bwprobe.CheckPlan] on a CUDA device,
@@ -42,10 +48,6 @@ func TestCheck(t *testing.T) {
 	dir := os.Getenv(checkEnv)
 	if dir == "" || os.Getenv(childEnv) != "" {
 		t.Skipf("set %s to a new directory to run the check arms on a CUDA device", checkEnv)
-	}
-	prereg, err := os.ReadFile(preregPath)
-	if err != nil {
-		t.Fatal(err)
 	}
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
