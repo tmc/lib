@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/tmc/lib/nvidia/x/filemap"
 )
 
 // A Range is one run of file bytes and the place in device memory it goes.
@@ -69,6 +71,12 @@ const (
 	// CuFile reads with cuFile straight into device memory. The device
 	// must be a [FileDevice].
 	CuFile Backend = "cufile"
+	// Mmap maps each file with [filemap.Open] and copies from the mapping
+	// into a ring of Options.Buffers staging buffers from Options.Readers
+	// goroutines, so the page faults of different chunks are taken in
+	// parallel. Where filemap reads the file into memory instead, the
+	// result's Mode says so.
+	Mmap Backend = "mmap"
 )
 
 // A Verify says how much of a load is checked against the device.
@@ -120,6 +128,15 @@ type Options struct {
 	// ranges, when every byte of the range and of all ranges before it is
 	// in device memory. It is called from one goroutine at a time.
 	Progress func(i int, r Range)
+	// Inspect, if not nil, is called with each chunk of file bytes after
+	// it is read and before it is copied: b holds the bytes of range r
+	// starting off bytes into the range. A chunk starts at the range's
+	// start or at a multiple of Align in the file. An error stops the
+	// load, which returns it wrapped with the range and offset. Inspect
+	// may be called from several goroutines at once, and b is valid only
+	// during the call. The CuFile backend reads into device memory and
+	// cannot inspect.
+	Inspect func(r Range, off int64, b []byte) error
 
 	open func(name string, direct bool) (file, error) // for tests
 }
@@ -179,9 +196,12 @@ func (o *Options) defaults() error {
 		o.open = openOS
 	}
 	switch o.Backend {
-	case Buffered, Direct, CuFile:
+	case Buffered, Direct, CuFile, Mmap:
 	default:
 		return fmt.Errorf("unknown backend %q", o.Backend)
+	}
+	if o.Backend == CuFile && o.Inspect != nil {
+		return errors.New("the cufile backend cannot inspect bytes: they never reach host memory")
 	}
 	switch o.Verify {
 	case VerifyAll, VerifySample, VerifyNone:
@@ -237,6 +257,11 @@ func Load(ctx context.Context, dev Device, ranges []Range, opt Options) (*Result
 		err = stage(ctx, dev, ranges, src, opt, opt.Readers, opt.Buffers, true)
 	case CuFile:
 		res.Mode, res.ModeEvidence, err = loadCuFile(ctx, dev, ranges, opt)
+	case Mmap:
+		res.Mode, res.ModeEvidence, err = src.mmap(ranges)
+		if err == nil {
+			err = stage(ctx, dev, ranges, src, opt, opt.Readers, opt.Buffers, false)
+		}
 	}
 	res.Seconds = time.Since(start).Seconds()
 	if err != nil {
@@ -322,6 +347,9 @@ type source struct {
 	buffered  file
 	direct    file  // nil if not opened or unavailable
 	directErr error // why direct is nil after an attempt
+
+	mapped *filemap.File // the Mmap backend's view, or nil
+	data   []byte        // mapped.Bytes(), read without its lock
 }
 
 func (s *sources) get(name string) (*source, error) {
@@ -376,13 +404,63 @@ func (s *sources) direct(ranges []Range) (mode, evidence string) {
 	return "mixed o_direct and buffered", evidence
 }
 
+// mmap maps each file of ranges that has bytes to load and reports the
+// mode the Mmap backend will run in.
+func (s *sources) mmap(ranges []Range) (mode, evidence string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var mapped, copied int
+	for _, r := range ranges {
+		src := s.files[r.File]
+		if src.mapped != nil || src.size == 0 {
+			continue
+		}
+		f, err := filemap.Open(r.File)
+		if err != nil {
+			return "", "", err
+		}
+		src.mapped, src.data = f, f.Bytes()
+		if int64(len(src.data)) != src.size {
+			return "", "", fmt.Errorf("%s changed size from %d to %d bytes", r.File, src.size, len(src.data))
+		}
+		if f.Mapped() {
+			mapped++
+		} else {
+			copied++
+		}
+	}
+	switch {
+	case copied == 0:
+		return "mmap", "", nil
+	case mapped == 0:
+		return "read into memory", "filemap cannot map files on this system", nil
+	}
+	return "mixed mmap and read into memory", "", nil
+}
+
 func (s *sources) close() {
 	for _, f := range s.files {
 		f.buffered.Close()
 		if f.direct != nil {
 			f.direct.Close()
 		}
+		if f.mapped != nil {
+			f.mapped.Close()
+		}
 	}
+}
+
+// load fills p from offset off for the copy to the device: from the
+// mapping when there is one, and otherwise as read does.
+func (s *source) load(p []byte, off int64, direct bool) error {
+	if s.mapped == nil {
+		return s.read(p, off, direct)
+	}
+	if off+int64(len(p)) > int64(len(s.data)) {
+		return fmt.Errorf("read %s at offset %d: %d bytes are past the mapping's %d: %w", s.name, off, len(p), len(s.data), io.ErrUnexpectedEOF)
+	}
+	copy(p, s.data[off:])
+	return nil
 }
 
 // read fills p from offset off. An aligned read goes to the O_DIRECT
@@ -512,8 +590,13 @@ func stage(ctx context.Context, dev Device, ranges []Range, src *sources, opt Op
 				case <-ctx.Done():
 					return
 				}
-				s := src.files[ranges[p.ri].File]
-				err := s.read(buf.Bytes()[:p.n], p.off, direct)
+				r := ranges[p.ri]
+				err := src.files[r.File].load(buf.Bytes()[:p.n], p.off, direct)
+				if err == nil && opt.Inspect != nil {
+					if err = opt.Inspect(r, p.off-r.Offset, buf.Bytes()[:p.n]); err != nil {
+						err = fmt.Errorf("inspect %s at offset %d: %w", label(p.ri, r), p.off-r.Offset, err)
+					}
+				}
 				var pend Pending
 				if err == nil {
 					pend, err = dev.Write(buf, p.n, p.dst)

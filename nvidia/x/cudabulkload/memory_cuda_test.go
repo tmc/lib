@@ -130,7 +130,7 @@ func TestMemoryCUDA(t *testing.T) {
 		}
 	}
 	opt := Options{Chunk: 1 << 20, Readers: 3, Buffers: 4}
-	for _, backend := range []Backend{Buffered, Direct, CuFile} {
+	for _, backend := range []Backend{Buffered, Direct, CuFile, Mmap} {
 		t.Run(string(backend), func(t *testing.T) {
 			zero(t)
 			opt := opt

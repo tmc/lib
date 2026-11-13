@@ -16,6 +16,16 @@
 //   - [CuFile] reads with cuFile into device memory. The result's Mode
 //     says whether the reads ran as GPUDirect Storage or in cuFile's
 //     compatibility mode, from cuFile's own read counters; see [Transport].
+//   - [Mmap] maps each file with package filemap and copies from the
+//     mapping into the same ring of staging buffers from several
+//     goroutines.
+//
+// [Options].Inspect sees each chunk of file bytes between the read and the
+// copy, under every backend but CuFile, and can stop the load: a caller
+// loading float8_e4m3fn weights can refuse NaN codes with
+// [github.com/tmc/lib/nvidia/x/cudadtype.IndexE4M3NaN], naming the range
+// and offset. The bytes are
+// copied unchanged; Inspect only looks.
 //
 // The [Result] gives bytes and seconds for every load. It gives a rate
 // only for a load that was verified. Verification is independent of the

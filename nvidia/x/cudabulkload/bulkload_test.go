@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/tmc/lib/nvidia/x/cudadtype"
 )
 
 // fakeDevice is device memory in a byte slice. A Write copies at Wait, as
@@ -200,6 +202,8 @@ func TestLoad(t *testing.T) {
 		{"direct", Options{Backend: Direct, Chunk: 8192, Readers: 3, Buffers: 5}, "o_direct"},
 		{"direct one buffer", Options{Backend: Direct, Chunk: 4096, Readers: 1, Buffers: 1}, "o_direct"},
 		{"direct sample", Options{Backend: Direct, Verify: VerifySample, Chunk: 64 << 10}, "o_direct"},
+		{"mmap", Options{Backend: Mmap, Chunk: 8192, Readers: 3, Buffers: 5}, "mmap"},
+		{"mmap one buffer", Options{Backend: Mmap, Chunk: 4096, Readers: 1, Buffers: 1}, "mmap"},
 		{"default", Options{}, "buffered"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -243,6 +247,12 @@ func TestLoad(t *testing.T) {
 				if dev.peak != tt.opt.withDefaults().Buffers {
 					t.Errorf("ring held %d buffers, want %d", dev.peak, tt.opt.withDefaults().Buffers)
 				}
+			} else if tt.opt.Backend == Mmap {
+				// The load copies from the mapping; only verification reads
+				// the files through the page cache.
+				if direct.Load() != 0 || buffered.Load() != res.Bytes || dev.peak != tt.opt.withDefaults().Buffers {
+					t.Errorf("mmap backend read %d bytes with O_DIRECT and %d buffered and used %d buffers", direct.Load(), buffered.Load(), dev.peak)
+				}
 			} else if direct.Load() != 0 || dev.peak != 1 {
 				t.Errorf("buffered backend read %d bytes with O_DIRECT and used %d buffers", direct.Load(), dev.peak)
 			}
@@ -275,6 +285,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"chunk", []Range{{File: f, Len: 1}}, Options{Chunk: 5000}, "not a positive multiple of 4096"},
 		{"buffers", []Range{{File: f, Len: 1}}, Options{Readers: 4, Buffers: 2}, "as many buffers as readers"},
 		{"cufile without a file device", []Range{{File: f, Len: 1}}, Options{Backend: CuFile}, "cannot read files into its memory"},
+		{"cufile inspect", []Range{{File: f, Len: 1}}, Options{Backend: CuFile, Inspect: func(Range, int64, []byte) error { return nil }}, "cufile backend cannot inspect"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dev := newFake(20_000)
@@ -464,7 +475,7 @@ func TestShortRead(t *testing.T) {
 func TestCancel(t *testing.T) {
 	data := pattern(6, 4<<20)
 	f := writeTemp(t, "f", data)
-	for _, backend := range []Backend{Buffered, Direct} {
+	for _, backend := range []Backend{Buffered, Direct, Mmap} {
 		t.Run(string(backend), func(t *testing.T) {
 			before := runtime.NumGoroutine()
 			dev := newFake(len(data))
@@ -760,3 +771,174 @@ func TestOpenDirect(t *testing.T) {
 		t.Errorf("mode = %q", res.Mode)
 	}
 }
+
+// TestMmapChangedSize checks that the Mmap backend refuses a file whose
+// size changed between the range check and the mapping.
+func TestMmapChangedSize(t *testing.T) {
+	f := writeTemp(t, "f", pattern(9, 10_000))
+	opt := Options{Backend: Mmap}
+	opt.open = func(name string, direct bool) (file, error) {
+		f, err := openOS(name, false)
+		return shortFile{file: f, size: 20_000}, err
+	}
+	_, err := Load(context.Background(), newFake(20_000), []Range{{File: f, Len: 10_000}}, opt)
+	if want := "changed size from 20000 to 10000 bytes"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Load error = %v, want one containing %q", err, want)
+	}
+}
+
+// e4m3Inspect refuses a chunk holding a float8_e4m3fn NaN, naming its
+// offset in the range.
+func e4m3Inspect(r Range, off int64, b []byte) error {
+	if i := cudadtype.IndexE4M3NaN(b); i >= 0 {
+		return fmt.Errorf("e4m3 NaN %#02x at offset %d of %s", b[i], off+int64(i), r.Name)
+	}
+	return nil
+}
+
+// TestInspect checks that every byte of every range passes through Inspect
+// once, at its offset, with each backend that stages; and that an Inspect
+// error stops the load before the bad chunk is copied, naming the range
+// and the offset.
+func TestInspect(t *testing.T) {
+	data := pattern(7, 200_000)
+	for i, c := range data {
+		if c&0x7f == 0x7f {
+			data[i] = 0x7e
+		}
+	}
+	f := writeTemp(t, "f", data)
+	ranges := []Range{
+		{Name: "head", File: f, Offset: 3, Len: 5000, Dst: 0},
+		{Name: "body", File: f, Offset: 9000, Len: 150_001, Dst: 8192},
+	}
+	for _, backend := range []Backend{Buffered, Direct, Mmap} {
+		t.Run(string(backend), func(t *testing.T) {
+			var mu sync.Mutex
+			seen := make([][]byte, len(ranges))
+			for i, r := range ranges {
+				seen[i] = make([]byte, r.Len)
+			}
+			calls := 0
+			opt := Options{Backend: backend, Chunk: 8192, Inspect: func(r Range, off int64, b []byte) error {
+				mu.Lock()
+				defer mu.Unlock()
+				calls++
+				i := slices.IndexFunc(ranges, func(x Range) bool { return x == r })
+				if i < 0 || off < 0 || off+int64(len(b)) > r.Len {
+					return fmt.Errorf("chunk of %d bytes at %d of %+v", len(b), off, r)
+				}
+				if (r.Offset+off)%Align != 0 && off != 0 {
+					return fmt.Errorf("chunk at %d of %s starts neither at the range nor at a multiple of Align", off, r.Name)
+				}
+				for k, c := range b {
+					if seen[i][off+int64(k)] != 0 {
+						return fmt.Errorf("byte %d of %s inspected twice", off+int64(k), r.Name)
+					}
+					seen[i][off+int64(k)] = c | 0x80 // never 0, so a repeat shows
+				}
+				return e4m3Inspect(r, off, b)
+			}}
+			dev := newFake(200_000)
+			if _, err := Load(context.Background(), dev, ranges, opt); err != nil {
+				t.Fatal(err)
+			}
+			for i, r := range ranges {
+				for k, c := range seen[i] {
+					if c != data[r.Offset+int64(k)]|0x80 {
+						t.Fatalf("byte %d of %s: inspected %#02x, file has %#02x", k, r.Name, c&0x7f, data[r.Offset+int64(k)])
+					}
+				}
+			}
+			if calls < 20 {
+				t.Errorf("%d calls; the ranges are about 20 chunks", calls)
+			}
+		})
+	}
+
+	// A NaN in the middle of a chunk of the second range.
+	const at = 9000 + 3*8192 + 1234 // file offset
+	for _, nan := range []byte{0x7f, 0xff} {
+		bad := slices.Clone(data)
+		bad[at] = nan
+		g := writeTemp(t, "nan", bad)
+		rs := slices.Clone(ranges)
+		for i := range rs {
+			rs[i].File = g
+		}
+		for _, backend := range []Backend{Buffered, Direct, Mmap} {
+			t.Run(fmt.Sprintf("refuse %#02x %s", nan, backend), func(t *testing.T) {
+				dev := newFake(200_000)
+				res, err := Load(context.Background(), dev, rs, Options{Backend: backend, Chunk: 8192, Readers: 1, Buffers: 1, Inspect: e4m3Inspect})
+				// The range's first chunk ends at the next multiple of Align;
+				// whole chunks follow.
+				first := int64(9000/Align+1) * Align
+				chunk := first + (at-first)/8192*8192
+				want := fmt.Sprintf("inspect range 1 (body) at offset %d: e4m3 NaN %#02x at offset %d of body", chunk-9000, nan, at-9000)
+				if err == nil || res != nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("Load = %v, %v; want an error containing %q", res, err, want)
+				}
+				if dst := rs[1].Dst + at - rs[1].Offset; dev.mem[dst] == nan {
+					t.Errorf("the NaN byte reached the device")
+				}
+				if dev.live != 0 || dev.flying != 0 {
+					t.Errorf("%d buffers live and %d copies in flight after a refused load", dev.live, dev.flying)
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkInspectNaN(b *testing.B) {
+	data := make([]byte, 64<<20)
+	for i := range data {
+		data[i] = byte(i % 0x7f)
+	}
+	f := filepath.Join(b.TempDir(), "f")
+	if err := os.WriteFile(f, data, 0o644); err != nil {
+		b.Fatal(err)
+	}
+	ranges := []Range{{File: f, Len: int64(len(data))}}
+	for _, inspect := range []bool{false, true} {
+		b.Run(fmt.Sprintf("inspect=%v", inspect), func(b *testing.B) {
+			opt := Options{Backend: Mmap, Verify: VerifyNone}
+			if inspect {
+				opt.Inspect = e4m3Inspect
+			}
+			dev := hostDevice(make([]byte, len(data)))
+			b.SetBytes(int64(len(data)))
+			for b.Loop() {
+				if _, err := Load(context.Background(), dev, ranges, opt); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// hostDevice is a Device in host memory whose copies finish at once.
+type hostDevice []byte
+
+type hostBuffer []byte
+
+func (b hostBuffer) Bytes() []byte { return b }
+func (b hostBuffer) Free() error   { return nil }
+
+type hostDone struct{}
+
+func (hostDone) Wait() error { return nil }
+
+func (d hostDevice) Size() int64 { return int64(len(d)) }
+
+func (d hostDevice) AllocBuffer(n int) (Buffer, error) {
+	raw := make([]byte, n+Align)
+	skip := (Align - int(uintptr(unsafe.Pointer(&raw[0]))%Align)) % Align
+	return hostBuffer(raw[skip : skip+n]), nil
+}
+
+func (d hostDevice) Write(b Buffer, n int, off int64) (Pending, error) {
+	copy(d[off:], b.Bytes()[:n])
+	return hostDone{}, nil
+}
+
+func (d hostDevice) ReadAt(p []byte, off int64) (int, error) { return copy(p, d[off:]), nil }
