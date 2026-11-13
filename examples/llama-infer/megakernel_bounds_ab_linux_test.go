@@ -280,12 +280,24 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	}
 	defer evE.Close()
 
-	var order []int // each arm forward, then in reverse
-	for i := range arms {
-		order = append(order, i)
-	}
-	for i := len(arms) - 1; i >= 0; i-- {
-		order = append(order, i)
+	// Each rep runs every arm forward, then in reverse. With
+	// LLAMA_MEGAKERNEL_AB_ROTATE=1 rep r starts the forward pass at arm
+	// r mod len(arms), so over the reps every arm takes every position
+	// and a cost that depends on position falls on all arms alike.
+	rotate := os.Getenv("LLAMA_MEGAKERNEL_AB_ROTATE") == "1"
+	orderFor := func(rep int) []int {
+		var order []int
+		for i := range arms {
+			k := i
+			if rotate {
+				k = (i + rep) % len(arms)
+			}
+			order = append(order, k)
+		}
+		for i := len(arms) - 1; i >= 0; i-- {
+			order = append(order, order[i])
+		}
+		return order
 	}
 	// LLAMA_MEGAKERNEL_AB_ROWS lists the decode row counts,
 	// comma-separated. Prefill chunks run as attention tiles, which the
@@ -347,6 +359,7 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 				}
 				t.Fatalf("cuptiactivity.Start: %v", err)
 			}
+			order := orderFor(rep)
 			spans := make([]float64, len(order))
 			for i, ai := range order {
 				_, _, _, spans[i] = leg(arms[ai].step, m, evS, evE)
