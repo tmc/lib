@@ -30,4 +30,42 @@
 //
 // An FP32 accumulator can overflow on the way to a finite sum when block
 // scales are large; the reference, which is exact, does not.
+//
+// # Kernel
+//
+// [GroupedGEMM] configures a kernel for the datacenter Blackwell tensor
+// cores, sm_100a and sm_103a (GB300), and returns its source, its launch
+// geometry and the two tensor maps it takes. The source compiles with nvcc,
+// with NVRTC, and on the host under cudahostemu, whose umma.h emulates each
+// tcgen05 instruction at the level of its descriptors.
+//
+// A CTA of four warps computes 128 weight rows by Tile token rows of one
+// group, Tile being 16 to 256: the MMA's M is the weight rows and its N the
+// tokens, so a group of a few rows wastes little. K advances 128 elements
+// a stage through a ring of up to 8 stages. Warp 0 loads both operands by
+// TMA with the 128-byte swizzle; warp 2 loads their E8M0 scales and lays
+// them out as CUTLASS's 512-byte chunks; warp 1 copies the scales into
+// tensor memory (tcgen05.cp.32x128b.warpx4) and issues four
+// tcgen05.mma.cta_group::1.kind::mxf8f6f4.block_scale.scale_vec::1X per
+// stage, the k-th selecting scale byte k through the instruction
+// descriptor's scale-factor ids; all four warps then read the FP32
+// accumulator from tensor memory and store float32 or BF16. Each CTA finds
+// its group by a warp scan of offsets, so the grid needs only the number
+// of rows and groups, and the routing can stay on the device.
+//
+// The K order of every output is fixed and there is no split K, so a row's
+// output does not depend on the rows that share its launch, provided the
+// tensor core computes each element independently of its neighbours.
+//
+// # What the emulator shows
+//
+// Under cudahostemu the kernel's own source runs: tile search, TMA boxes
+// and swizzle, mbarrier phases (adversarially: a box reads NaN until its
+// phase is waited on), shared-memory and instruction descriptors, scale
+// copies, accumulate flags and the epilogue. Mutations of each are caught.
+// What it cannot show is how the hardware reads what the kernel gives it:
+// the operand and scale layouts, the descriptor bit positions and the
+// rounding are CUTLASS's conventions, modeled, not measured. The census in
+// testdata shows that nvcc 13.0.88, as on a GB300 host, assembles the kernel for
+// sm_100a and sm_103a into UTCQMMA, UTCCP and UTMALDG without spills.
 package mxfp8gemm
