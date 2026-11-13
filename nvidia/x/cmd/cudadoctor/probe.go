@@ -32,14 +32,18 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 			c.Path, c.Version = lib.Path(), lib.Version()
 			res := lib.ResourceDir()
 			if _, err = os.Stat(filepath.Join(res, "include", "__clang_cuda_runtime_wrapper.h")); err == nil {
-				args := []string{"-x", "cuda", "--cuda-device-only", "-nocudalib", "-Wno-unknown-cuda-version", "-resource-dir", res, "--cuda-gpu-arch=" + strings.Replace(arch, "compute_", "sm_", 1)}
+				gpuArch := "--cuda-gpu-arch=" + strings.Replace(arch, "compute_", "sm_", 1)
+				args := []string{"-x", "cuda", "--cuda-device-only", "-nocudalib", "-Wno-unknown-cuda-version", "-resource-dir", res, gpuArch}
 				if p := os.Getenv("CUDA_PATH"); p != "" {
 					args = append(args, "--cuda-path="+p)
 				}
 				args = append(args, lib.DeviceParseArgs()...)
 				var tu *libclang.TranslationUnit
 				tu, err = lib.Parse("cudadoctor.cu", args, libclang.UnsavedFile{Name: "cudadoctor.cu", Contents: `extern "C" __global__ void doctor(float *out, int n) {}`})
-				if err == nil {
+				if err != nil {
+					// Clang 18, for one, has no sm_121: the parse fails with no diagnostic.
+					err = fmt.Errorf("%w (an older libclang may not know %s)", err, gpuArch)
+				} else {
 					defer tu.Close()
 					for _, d := range tu.Diagnostics() {
 						if d.Severity >= libclang.Error {
