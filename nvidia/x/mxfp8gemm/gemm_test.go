@@ -116,30 +116,37 @@ func (p problem) check(out []byte) (float64, error) {
 	return worst, nil
 }
 
-func TestGroupedGEMMEmulated(t *testing.T) {
-	tests := []struct {
-		name    string
-		g       GroupedGEMM
-		xRows   int
-		offsets []int32
-		lo, hi  byte
-	}{
-		{"tile16 empty group and tail", GroupedGEMM{N: 128, K: 256, Tile: 16, Stages: 2}, 45, []int32{0, 13, 13, 40}, 110, 140},
-		{"tile32 bf16 ring wraps", GroupedGEMM{N: 256, K: 384, Tile: 32, Stages: 2, Out: BF16}, 80, []int32{0, 70, 75}, 110, 140},
-		// Scales up to 170 keep each block's scaled sum, up to 2^109, and
-		// the running sum inside float32; wider ones overflow it as any
-		// float32 accumulator would.
-		{"tile64 wide scales", GroupedGEMM{N: 128, K: 512, Tile: 64, Stages: 3}, 64, []int32{0, 1, 2, 64}, 60, 170},
-		{"tile128 one group", GroupedGEMM{N: 128, K: 128, Tile: 128}, 130, []int32{0, 130}, 115, 135},
-		{"tile256 two chunks of b scales", GroupedGEMM{N: 128, K: 256, Tile: 256}, 300, []int32{0, 260, 300}, 115, 135},
-	}
-	for i, tt := range tests {
+// cases are the configurations the emulated and native tests check
+// against the reference.
+var cases = []struct {
+	name    string
+	g       GroupedGEMM
+	xRows   int
+	offsets []int32
+	lo, hi  byte // scale range
+}{
+	{"tile16 empty group and tail", GroupedGEMM{N: 128, K: 256, Tile: 16, Stages: 2}, 45, []int32{0, 13, 13, 40}, 110, 140},
+	{"tile32 bf16 ring wraps", GroupedGEMM{N: 256, K: 384, Tile: 32, Stages: 2, Out: BF16}, 80, []int32{0, 70, 75}, 110, 140},
+	// Scales up to 170 keep each block's scaled sum, up to 2^109, and the
+	// running sum inside float32; wider ones overflow it as any float32
+	// accumulator would.
+	{"tile64 wide scales", GroupedGEMM{N: 128, K: 512, Tile: 64, Stages: 3}, 64, []int32{0, 1, 2, 64}, 60, 170},
+	{"tile128 one group", GroupedGEMM{N: 128, K: 128, Tile: 128}, 130, []int32{0, 130}, 115, 135},
+	{"tile256 two chunks of b scales", GroupedGEMM{N: 128, K: 256, Tile: 256}, 300, []int32{0, 260, 300}, 115, 135},
+}
+
+// runCases runs every case with run, in parallel if parallel is set, and
+// checks it against the reference.
+func runCases(t *testing.T, run runner, label string, parallel bool) {
+	for i, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			if parallel {
+				t.Parallel()
+			}
 			g := tt.g
-			g.Name = fmt.Sprintf("mxg_emu_%d", i)
+			g.Name = fmt.Sprintf("mxg_case_%d", i)
 			p := newProblem(uint64(i), g, tt.xRows, tt.offsets, tt.lo, tt.hi)
-			out, err := p.emulate(t, "")
+			out, err := run(t, p)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,9 +154,14 @@ func TestGroupedGEMMEmulated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Logf("EMULATED: %d rows, %d groups, worst %.3g of the bound", tt.offsets[len(tt.offsets)-1], len(tt.offsets)-1, worst)
+			t.Logf("%s: %d rows, %d groups, worst %.3g of the bound", label, tt.offsets[len(tt.offsets)-1], len(tt.offsets)-1, worst)
 		})
 	}
+}
+
+func TestGroupedGEMMEmulated(t *testing.T) {
+	t.Parallel()
+	runCases(t, emulated, "EMULATED", true)
 }
 
 // A runner runs p's kernel and returns out's bytes.

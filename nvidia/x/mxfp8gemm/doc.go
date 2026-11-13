@@ -68,4 +68,12 @@
 // rounding are CUTLASS's conventions, modeled, not measured. The census in
 // testdata shows that nvcc 13.0.88, as on a GB300 host, assembles the kernel for
 // sm_100a and sm_103a into UTCQMMA, UTCCP and UTMALDG without spills.
+//
+// # Status
+//
+// CPU-verified, GPU-unverified: the kernel has never run on a device.
+// With CUDATEST_NATIVE=1 on an sm_103a (or, with MXFP8GEMM_ARCH, sm_100a)
+// host with nvcc, TestGroupedGEMMNative checks the emulated cases, batch
+// invariance and 512-expert MoE shapes against the reference, and
+// BenchmarkGroupedGEMMNative reports their throughput.
 package mxfp8gemm
