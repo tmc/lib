@@ -67,6 +67,21 @@ func TestDefsUsesWaitOpcodes(t *testing.T) {
 		// A 64-bit ISETP compares register pairs.
 		{"", "ISETP.GE.S64.AND", "P0, PT, R6, UR10, PT", "P0", "R6 R7 UR10 UR11"},
 		{"", "ISETP.GE.U64.AND", "P2, PT, R20, R2, PT", "P2", "R2 R20 R21 R3"},
+		// The 64-bit division subroutines and mulhi_probe of
+		// testdata/liverange/defsuses.cu.
+		// A predicate just after the destination of IADD or IMAD is a
+		// carry-out, and IMAD.HI.U32 adds a pair to the product, with a
+		// carry-out or without: mulhi_probe loads c into R7 and zeroes R6.
+		{"", "IADD", "R17, P3, R21, R18", "P3 R17", "R18 R21"},
+		{"", "IADD.X", "R13, R18, R13, P1", "R13", "P1 R13 R18"},
+		{"", "IMAD.WIDE.U32", "R22, P1, R18, R21, R22", "P1 R22 R23", "R18 R21 R22 R23"},
+		{"", "IMAD.HI.U32", "R21, P3, R15, R18, R20", "P3 R21", "R15 R18 R20 R21"},
+		{"", "IMAD.HI.U32", "R11, R3, R4, R6", "R11", "R3 R4 R6 R7"},
+		{"", "SEL.64", "R14, R14, -0x1, P1", "R14 R15", "P1 R14 R15"},
+		{"", "USEL", "UR4, UR4, UR8, !UP0", "UR4", "UP0 UR4 UR8"},
+		{"", "USEL.64", "UR4, UR4, UR12, !UP0", "UR4 UR5", "UP0 UR12 UR13 UR4 UR5"},
+		// RET returns to the address in a register pair.
+		{"", "RET.REL.NODEC", "R14 `(div64_probe)", "", "R14 R15"},
 	}
 	for _, tt := range tests {
 		t.Run(strings.TrimSpace(tt.pred+" "+tt.opcode+" "+tt.operands), func(t *testing.T) {

@@ -341,7 +341,7 @@ const (
 	pairs                // 64-bit arithmetic: every register operand is a pair
 	pairs64              // as pairs, but only with a .64 modifier: IADD.64, MOV.64
 	counter              // CS2R, CS2UR: the destination is a pair unless .32
-	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs
+	wide                 // IMAD.WIDE: with .WIDE, the destination and the addend are pairs; with .HI, the addend alone
 )
 
 // opcodeClasses covers the instruction subset observed in the sm_121a
@@ -358,10 +358,10 @@ var opcodeClasses = map[string]OpcodeClass{
 	"S2UR":      {Defs: 1},
 	"CS2R":      {Defs: 1, width: counter}, // CS2R R2, SR_GLOBALTIMERLO writes R2 and R3
 	"CS2UR":     {Defs: 1, width: counter},
-	"IADD":      {Defs: 1, width: pairs64},
-	"IADD3":     {Defs: 1, carryOuts: true}, // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
-	"IMAD":      {Defs: 1, width: wide},
-	"LOP3":      {Defs: 1, leadPreds: true}, // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
+	"IADD":      {Defs: 1, carryOuts: true, width: pairs64}, // IADD Rd, P1, Ra, Rb: P1 is the carry-out
+	"IADD3":     {Defs: 1, carryOuts: true},                 // IADD3 Rd, P0, P1, Ra, Rb, Rc: P0 and P1 are carry-outs
+	"IMAD":      {Defs: 1, carryOuts: true, width: wide},    // IMAD.WIDE.U32 Rd, P1, Ra, Rb, Rc: P1 is the carry-out
+	"LOP3":      {Defs: 1, leadPreds: true},                 // LOP3.LUT P0, Rd, Ra, ... or LOP3.LUT Rd, Ra, ...
 	"SHF":       {Defs: 1},
 	"POPC":      {Defs: 1},
 	"ISETP":     {Defs: 2, width: pairs64}, // ISETP.GE.AND P0, PT, R0, R1, PT; ISETP.GE.S64.AND P0, PT, R2, UR14, PT reads R2:R3 and UR14:UR15
@@ -371,8 +371,8 @@ var opcodeClasses = map[string]OpcodeClass{
 	"UIMAD":     {Defs: 1, width: wide},
 	"UMOV":      {Defs: 1, width: pairs64},
 	"VIADD":     {Defs: 1},
-	"PLOP3":     {Defs: 2}, // PLOP3.LUT P0, PT, P1, PT, PT, 0x80, 0x0
-	"SEL":       {Defs: 1},
+	"PLOP3":     {Defs: 2},                 // PLOP3.LUT P0, PT, P1, PT, PT, 0x80, 0x0
+	"SEL":       {Defs: 1, width: pairs64}, // SEL.64 Rd, Ra, Rb, !P1 selects pairs
 	"PRMT":      {Defs: 1},
 	"SHFL":      {Defs: 1, leadPreds: true}, // SHFL.BFLY PT, Rd, Ra, 0x1, 0x1f
 	"FADD":      {Defs: 1, FloatAccum: true},
@@ -410,7 +410,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"JMXU":      {Branch: true, Indirect: true},
 	"KILL":      {Branch: true},
 	"CALL":      {Branch: true},
-	"RET":       {Branch: true},
+	"RET":       {Branch: true, width: pairs}, // RET.REL.NODEC R14 returns to the address in R14:R15
 	"EXIT":      {Branch: true},
 	"NOP":       {},
 	"NANOSLEEP": {},
@@ -436,6 +436,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"R2UR":     {Defs: 1},                                  // R2UR URd, Ra
 	"WARPSYNC": {},                                         // WARPSYNC.ALL
 	"BREAK":    {},                                         // @P0 BREAK.RELIABLE P1, B1 reads P0 and P1; B1 is a convergence barrier, not a register
+	"USEL":     {Defs: 1, width: pairs64},                  // USEL URd, URZ, 0x1, !UP0; USEL.64 URd, URa, URb, !UP0 selects pairs
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -459,6 +460,7 @@ var opcodeModifiers = map[string]string{
 	"R2UR":     "",
 	"WARPSYNC": "ALL",
 	"BREAK":    "RELIABLE",
+	"USEL":     "64",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
@@ -582,6 +584,12 @@ func regWidth(class OpcodeClass, opcode string, n, total int) int {
 		}
 	case wide:
 		if strings.Contains(opcode, ".WIDE") && (n == 0 || n == total-1) {
+			return 2
+		}
+		// IMAD.HI.U32 R11, R3, R4, R6 adds R6:R7 to the 64-bit product
+		// of R3 and R4 and writes the high half: ptxas computes
+		// __umulhi(a, b) + c by loading c into R7 and zeroing R6.
+		if strings.Contains(opcode, ".HI") && n == total-1 {
 			return 2
 		}
 	case counter:

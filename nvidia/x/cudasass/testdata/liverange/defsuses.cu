@@ -1,5 +1,6 @@
 // The witness for DefsUses of LEA, ULEA, FSETP, FSEL, FMNMX, MUFU, FCHK,
-// HADD2, VIMNMX, IMNMX, USHF and WARPSYNC. Each kernel computes
+// HADD2, VIMNMX, IMNMX, USHF, USEL and WARPSYNC, and of the carry-out and
+// 64-bit forms of IADD, IMAD and SEL. Each kernel computes
 // 64-bit addresses from 32-bit indices, compares and selects floats,
 // divides, converts halves, and keeps the results live across loops, so
 // that nvdisasm's life ranges show which registers each of those opcodes
@@ -148,4 +149,22 @@ extern "C" __global__ void approx_probe(float *out, double *dout, const float *i
 	}
 	out[threadIdx.x] = acc + m;
 	dout[threadIdx.x] = dacc;
+}
+
+extern "C" __global__ void div64_probe(long long *out, const long long *in, long long d, int n)
+{
+	// 64-bit integer division and remainder, which ptxas lowers to a
+	// called subroutine: IADD and IMAD.WIDE.U32 with carry-outs,
+	// IMAD.HI.U32 with a carry-out, SEL.64, and RET.
+	long long q = 0;
+	for (int i = threadIdx.x; i < n; i += blockDim.x)
+		q += in[i] / d + in[i] % (d + 1);
+	out[threadIdx.x] = q;
+}
+
+extern "C" __global__ void mulhi_probe(unsigned *out, const unsigned *a, const unsigned *b, const unsigned *c)
+{
+	// IMAD.HI.U32 without a carry-out adds a single register.
+	int i = threadIdx.x;
+	out[i] = __umulhi(a[i], b[i]) + c[i];
 }

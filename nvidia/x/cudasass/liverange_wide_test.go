@@ -21,25 +21,27 @@ var wideFixtures = []struct {
 	compared int
 }{
 	// testdata/liverange/defsuses.cu, recorded by gen.sh with nvdisasm 13.5.
-	{"testdata/liverange/defsuses.sm_90.wide.sass", 591},
-	{"testdata/liverange/defsuses.sm_121a.wide.sass", 586},
+	{"testdata/liverange/defsuses.sm_90.wide.sass", 853},
+	{"testdata/liverange/defsuses.sm_121a.wide.sass", 807},
 	// BatchArgmax from a Llama-3.2-1B serving capture; see testdata/README.md.
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
-	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 96},
+	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 98},
 }
 
 // TestDefsUsesAgreesWithWideLifeRanges checks DefsUses instruction by
 // instruction against nvdisasm's wide life ranges, which mark, for each
 // register an instruction touches, whether it reads it (v), writes it (^)
 // or both (x). Every instruction DefsUses covers must define and use
-// exactly the registers nvdisasm marks, except CALL and RET, whose
-// effects follow the calling convention, which DefsUses does not model.
+// exactly the registers nvdisasm marks, except CALL, whose marks follow
+// the calling convention rather than the callee: nvdisasm marks every
+// caller-saved register as written.
 //
-// Each opcode added to the covered subset with this witness must be
-// compared at least once, so that a fixture that stops exercising it
-// fails instead of passing vacuously.
+// Each opcode added to the covered subset with this witness, and each
+// form of an older opcode corrected by it, must be compared at least
+// once, so that a fixture that stops exercising it fails instead of
+// passing vacuously.
 func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 	seen := map[string]int{}
 	for _, fx := range wideFixtures {
@@ -61,7 +63,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 				for _, inst := range fn.Instructions {
 					base := cudasass.BaseOpcode(inst.Opcode)
 					defs, uses, ok := cudasass.DefsUses(inst)
-					if !ok || base == "CALL" || base == "RET" {
+					if !ok || base == "CALL" {
 						continue
 					}
 					m, ok := marks[wideKey{fn.Name, inst.Address}]
@@ -71,6 +73,11 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 					}
 					compared++
 					seen[base]++
+					for _, f := range wideForms {
+						if f.re.MatchString(inst.Opcode + " " + inst.Operands) {
+							seen[f.name]++
+						}
+					}
 					if got, want := registerNames(defs), m.defs; !slices.Equal(got, want) {
 						t.Errorf("%s %#x %s %s %s: defs %v, nvdisasm %v", fn.Name, inst.Address, inst.Predicate, inst.Opcode, inst.Operands, got, want)
 					}
@@ -84,11 +91,30 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}
 	}
+	for _, f := range wideForms {
+		if seen[f.name] == 0 {
+			t.Errorf("no fixture compares %s", f.name)
+		}
+	}
+}
+
+// wideForms are instruction forms whose operand widths or carry-outs
+// DefsUses once got wrong, each matched against "opcode operands".
+var wideForms = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"IADD with a carry-out", regexp.MustCompile(`^IADD R\d+, P\d,`)},
+	{"IMAD.WIDE.U32 with a carry-out", regexp.MustCompile(`^IMAD\.WIDE\.U32 R\d+, P\d,`)},
+	{"IMAD.HI.U32 with a carry-out", regexp.MustCompile(`^IMAD\.HI\.U32 R\d+, P\d,`)},
+	{"IMAD.HI.U32 without a carry-out", regexp.MustCompile(`^IMAD\.HI\.U32 R\d+, R\d+, R\d+, R\d+$`)},
+	{"SEL.64", regexp.MustCompile(`^SEL\.64 `)},
+	{"USEL.64", regexp.MustCompile(`^USEL\.64 `)},
 }
 
 type wideKey struct {

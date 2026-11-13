@@ -3,7 +3,8 @@
 # each architecture and disassembled by nvdisasm with its live register
 # counts, inside the CUDA image the mnemonic controls use (see
 # ../mnemonics/gen.sh). defsuses.cu is recorded in wide mode instead, which
-# marks each register an instruction reads or writes, and so is
+# marks each register an instruction reads or writes, with nvdisasm's
+# basic-block control flow graph of its sm_121a build, and so is
 # tcgen05.cta1.sm_100a.ptx from ../../../cudalowering/testdata, assembled
 # for sm_100a. Nothing is launched. The .sass files are byte-exact nvdisasm
 # output; do not edit them.
@@ -20,7 +21,10 @@ for cu in *.cu; do
 		nvcc -cubin -arch="$arch" -o "/tmp/k.cubin" "$cu"
 		case $cu in
 		defsuses.cu)
-			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass" ;;
+			nvdisasm -c --print-life-ranges --life-range-mode wide /tmp/k.cubin > "${cu%.cu}.$arch.wide.sass"
+			if [ "$arch" = sm_121a ]; then
+				nvdisasm -bbcfg -poff /tmp/k.cubin > "${cu%.cu}.$arch.bbcfg.dot"
+			fi ;;
 		*)
 			nvdisasm -c --print-life-ranges --life-range-mode count /tmp/k.cubin > "${cu%.cu}.$arch.life.sass" ;;
 		esac
