@@ -1400,10 +1400,15 @@ func TestMegakernelIKETDisableByteIdentical(t *testing.T) {
 	}
 	ctx := testdeadline.Context(t)
 
+	// Both arms compile their source from the same path, one after the
+	// other. The path reaches the output: gcc and ELF clang write it in a
+	// .file directive, and nvcc hashes it into the names of internal-linkage
+	// symbols, so arms with distinct paths differ however identical their
+	// code.
 	compilePreprocessedAndAsm := func(label, cudaCode string, extraFlags ...string) (preproc, asm []byte) {
 		t.Helper()
 		tu := "#include \"" + cudahostemu.Header + "\"\n" + Prelude + "\n" + cudaCode + "\n"
-		ccPath := filepath.Join(dir, label+".cc")
+		ccPath := filepath.Join(dir, "tu.cc")
 		if err := os.WriteFile(ccPath, []byte(tu), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1439,7 +1444,7 @@ func TestMegakernelIKETDisableByteIdentical(t *testing.T) {
 	if nvcc, err := exec.LookPath("nvcc"); err == nil {
 		compilePTX := func(label, cudaCode string, extraFlags ...string) []byte {
 			t.Helper()
-			cuPath := filepath.Join(dir, label+".cu")
+			cuPath := filepath.Join(dir, "tu.cu")
 			ptxPath := filepath.Join(dir, label+".ptx")
 			if err := os.WriteFile(cuPath, []byte(Prelude+"\n"+cudaCode+"\n"), 0o644); err != nil {
 				t.Fatal(err)
