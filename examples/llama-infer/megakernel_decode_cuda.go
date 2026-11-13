@@ -196,6 +196,19 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		lmHead, headBest, headOut, headVocab = s.lmHead, m.headBest.Ptr(), outTokens.Ptr(), int32(cfg.VocabSize)
 	}
 
+	// The first time a shape runs, serveStep.graphFor captures this launch
+	// into the shape's CUDA graph, and every later step of that shape
+	// replays it with the arguments captured. Four of them are knobs:
+	// syncBudgetNs, profPtr (from enableProf), omitSync and omitResidual.
+	// All four are constant in production. Only tests change them, by
+	// three assignments: m.syncBudgetNs in TestServeMegakernelAbortNative,
+	// and enableProf and omitResidual in TestServeMegakernelL4Qualification,
+	// which set eager mode beside them. Nothing sets omitSync.
+	//
+	// A setter that can run while serving must either reset the captured
+	// graphs (serveStep.resetCapturedGraphs) or pass its value through
+	// memory the kernel reads, as the host does with the abort word, never
+	// as a frozen launch argument, which a replay would ignore.
 	ops := []serveOp{
 		{
 			name: "megakernel-decode",
