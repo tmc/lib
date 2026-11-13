@@ -123,6 +123,21 @@ func acquireFence(s cudataskgraph.Scope) (string, error) {
 	case cudataskgraph.ScopeCTA:
 		return ctaBarrierWait, nil
 	case cudataskgraph.ScopeDevice:
+		// fence.sc, not fence.acquire, by the PTX memory model. Every
+		// producer thread runs releaseFence before the barrier, and tid0's
+		// atomicAdd follows it, so no thread other than tid0 has a fence
+		// followed by its own strong write: those threads' stores reach
+		// this worker only because both fences are fence.sc, and Fence-SC
+		// order makes the producer's synchronize with this one. With
+		// fence.acquire.gpu the GB10 runs still read 0 wrong words
+		// (TestNativePersistentReference; 2.4e10 words in a litmus of this
+		// edge), and it was faster: 2384 to 2185 ns/epoch in the litmus
+		// (30 of 30 ABBA reps) and 8.38 to 7.30 µs for skew-4cta at n=512
+		// (p=0.005), at the A/A floor at n=1048576. The valid form moves
+		// the release after the barrier (__syncthreads, then tid0
+		// fence.sc.gpu and atomicAdd, as schedule_worker does); with it
+		// fence.acquire.gpu suffices and measured the same (2167 ns/epoch;
+		// 7.38 µs, 27 of 30). That is a change to the release side.
 		return `asm volatile("fence.sc.gpu;" ::: "memory");`, nil
 	case cudataskgraph.ScopeSystem:
 		return `asm volatile("fence.sc.sys;" ::: "memory");`, nil

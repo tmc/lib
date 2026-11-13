@@ -117,14 +117,17 @@ func (p *Program) ScheduleSource() (string, error) {
 // with at scope s.
 //
 // On the acquire side (an edge, at the top of run_tile) the fence is
-// redundant for ordering: thread 0 has already read the producer's
-// completed counter with ld.acquire at the producer's release scope, and
-// the __syncthreads after that wait carries the order to every thread
-// that then reads scratch. A fence in threads that made no read of their
-// own pairs with nothing. On sm_121a fence.sc.gpu lowers to MEMBAR.SC.GPU
-// and CCTL.IVALL; fence.acquire.gpu (sm_90 and later only; ptxas rejects
-// it for sm_80 and sm_89) lowers to CCTL.IVALL alone. The fence stays
-// because nothing times this worker: it is compiled, never launched.
+// redundant for ordering at ScopeDevice: the producer's tid0 runs
+// __threadfence then atomicAdd after the barrier, a release pattern that
+// covers every thread's stores, and the consumer's tid0 reads the
+// completed counter with ld.acquire at the producer's release scope
+// before the __syncthreads that carries the order to every thread that
+// then reads scratch. fence.acquire.gpu, or no fence, would be valid
+// there. On sm_121a fence.sc.gpu lowers to MEMBAR.SC.GPU and CCTL.IVALL;
+// fence.acquire.gpu (sm_90 and later only; ptxas rejects it for sm_80 and
+// sm_89) lowers to CCTL.IVALL alone. The fence stays because nothing
+// times this worker: it is compiled, never launched. See acquireFence for
+// what the same edge costs in Program.Source's worker.
 func scheduleFence(s cudataskgraph.Scope) (string, error) {
 	switch s {
 	case cudataskgraph.ScopeCTA:
