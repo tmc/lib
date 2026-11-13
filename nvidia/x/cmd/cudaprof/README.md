@@ -416,10 +416,22 @@ sampled three of them: 0.12 s before the target starts, configuring the
 counters for every chip the loaded CUPTI lists (the controller starts no
 CUDA to ask which chip it has; the agent reads that at its first sample),
 0.46 s holding the target at the first sample while the profiler is set
-up, and about 0.05 s after it. Kernel medians, device busy time and the
-target's output did not move. The capture prints what it paid, and
-`metrics` in the status carries the parts as `prepare_ns`, `first_ns` and
-`spent_ns`. Use `--metrics=off` for a capture taken for its wall time.
+up, and about 0.05 s after it. Kernel medians and the target's output did
+not move. Device busy time rose by about 0.1%, with the same sign in three
+runs but at the size of the run-to-run difference between captures without
+counters, so it is not resolved from zero. The capture prints what it
+paid, and `metrics` in the status carries the parts as `prepare_ns`,
+`first_ns` and `spent_ns`.
+
+In a decode loop the fixed cost lands on one step. On the same GB10 and
+day, 1,500 steps of the x/cudalayer Llama-3.2-1B decode megakernel (commit
+0473f68cc, one launch of about 12 ms per step, 24 paired captures) ran
+with one step of about 0.48 s under the default and none over 19 ms under
+`--metrics=off`; the median step did not move, and the device span grew by
+0.50 s. That happens once per capture. A run with under about a second of
+launches gets no counters and pays only the 0.12 s of configuring. Use
+`--metrics=off` for a capture taken for its wall time or for the latency
+of every step.
 
 `cudaprof icache` prints one row per kernel:
 
