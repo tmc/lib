@@ -1,12 +1,13 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // ringSrc is a warp-specialized ring: thread 0 copies STEPS stages of 128
@@ -75,7 +76,7 @@ func ringInput() []byte {
 // correct, or the run's error.
 func runRing(t *testing.T, mut int, flags ...string) (bool, error) {
 	t.Helper()
-	res, err := Run(context.Background(), t.TempDir(), Program{
+	res, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 		Source:  ringSrc,
 		Flags:   append([]string{fmt.Sprintf("-DMUT=%d", mut)}, flags...),
 		Launch:  "eg_emu_launch(dim3(1), dim3(96), 2 * 128 * 4, ring, in, out)",
@@ -261,7 +262,7 @@ func TestMBarrierErrors(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			src := fmt.Sprintf("__global__ void k(const uint32_t* x) { __shared__ uint64_t b; if (threadIdx.x == 0) { %s } }", tt.body)
-			_, err := Run(context.Background(), t.TempDir(), Program{
+			_, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 				Source:  src,
 				Launch:  "eg_emu_launch(dim3(1), dim3(32), 2048, k, x)",
 				Buffers: []Buffer{{"x", "uint32_t", make([]byte, 1024)}},
@@ -326,7 +327,7 @@ __global__ void k(const float* in, float* early, float* late) {
 			if tt.env != "" {
 				t.Setenv("EG_EMU_SYNC_MBAR", tt.env)
 			}
-			res, err := Run(context.Background(), t.TempDir(), Program{Source: src, Flags: tt.flags,
+			res, err := Run(testdeadline.Context(t), t.TempDir(), Program{Source: src, Flags: tt.flags,
 				Launch:  "eg_emu_launch(dim3(1), dim3(1), 32 * 4, k, in, early, late)",
 				Buffers: []Buffer{{"in", "float", in}, {"early", "float", zeros(32 * 4)}, {"late", "float", zeros(32 * 4)}}})
 			if err != nil {

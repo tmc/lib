@@ -1,7 +1,6 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 
 func run(t *testing.T, p Program) map[string][]byte {
 	t.Helper()
-	out, err := Run(context.Background(), t.TempDir(), p)
+	out, err := Run(testdeadline.Context(t), t.TempDir(), p)
 	if errors.Is(err, ErrNoCompiler) {
 		t.Skip(err)
 	}
@@ -431,14 +430,14 @@ void host(uint32_t* res) {
 }
 
 func TestRunErrors(t *testing.T) {
-	_, err := Run(context.Background(), t.TempDir(), Program{Source: "int f() { return nope; }", Launch: "f()"})
+	_, err := Run(testdeadline.Context(t), t.TempDir(), Program{Source: "int f() { return nope; }", Launch: "f()"})
 	if errors.Is(err, ErrNoCompiler) {
 		t.Skip(err)
 	}
 	if err == nil || !strings.Contains(err.Error(), "source:1") {
 		t.Errorf("compile error = %v, want it located in source:1", err)
 	}
-	_, err = Run(context.Background(), t.TempDir(), Program{Source: `void f() { run_grid(dim3(1), dim3(4096), [] {}); }`, Launch: "f()"})
+	_, err = Run(testdeadline.Context(t), t.TempDir(), Program{Source: `void f() { run_grid(dim3(1), dim3(4096), [] {}); }`, Launch: "f()"})
 	if err == nil || !strings.Contains(err.Error(), "run_grid: invalid launch configuration") {
 		t.Errorf("run error = %v", err)
 	}
@@ -524,7 +523,7 @@ func runWGMMA(t *testing.T, mode int, flags ...string) ([]float32, error) {
 		}
 		return out
 	}
-	out, err := Run(context.Background(), t.TempDir(), Program{Source: wgmmaSrc, Flags: flags,
+	out, err := Run(testdeadline.Context(t), t.TempDir(), Program{Source: wgmmaSrc, Flags: flags,
 		Launch:  fmt.Sprintf("eg_emu_launch(dim3(1), dim3(128), 8192, k, A, B, D, %d)", mode),
 		Buffers: []Buffer{{"A", "uint16_t", enc(a)}, {"B", "uint16_t", enc(b)}, {"D", "float", Poison(2 * 512 * 4)}}})
 	if errors.Is(err, ErrNoCompiler) {
@@ -691,7 +690,7 @@ __global__ void prod_cons(uint32_t* out) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			errSrc := fmt.Sprintf("__global__ void k() { %s }", tt.body)
-			_, err := Run(context.Background(), t.TempDir(), Program{
+			_, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 				Source: errSrc,
 				Launch: "eg_emu_launch(dim3(1), dim3(64), 0, k)",
 			})
@@ -1098,7 +1097,7 @@ __global__ void wgmma_f16_mn_k(const uint16_t* A, const uint16_t* B, float* D, i
 	}
 
 	// Missing wait_group on E4M3 WGMMA must fail at thread exit.
-	_, err := Run(context.Background(), t.TempDir(), Program{
+	_, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 		Source:  src,
 		Launch:  "eg_emu_launch(dim3(1), dim3(128), 16384, wgmma_e4m3_k, A, B, D, 3)",
 		Buffers: []Buffer{{"A", "uint8_t", aFP8}, {"B", "uint8_t", bFP8}, {"D", "float", Poison(2 * 4096 * 4)}},

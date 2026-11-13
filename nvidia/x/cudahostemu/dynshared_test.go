@@ -1,7 +1,6 @@
 package cudahostemu_test
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,13 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
+
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
 
 // emu runs p and returns its buffers. It skips the test without a compiler.
 func emu(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
 	t.Helper()
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), p)
+	out, err := cudahostemu.Run(testdeadline.Context(t), t.TempDir(), p)
 	if errors.Is(err, cudahostemu.ErrNoCompiler) {
 		t.Skip(err)
 	}

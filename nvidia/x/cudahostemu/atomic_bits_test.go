@@ -1,9 +1,10 @@
 package cudahostemu_test
 
 import (
-	"context"
 	"encoding/binary"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 
 	"github.com/tmc/lib/nvidia/x/cudahostemu"
 )
@@ -22,7 +23,7 @@ __global__ void bits(unsigned long long* set, unsigned long long* cleared, unsig
     atomicAnd(cleared, ~bit);
     old[threadIdx.x] = atomicOr(&old[64], 1u << (threadIdx.x & 31u));
 }`
-	out, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
+	out, err := cudahostemu.Run(testdeadline.Context(t), t.TempDir(), cudahostemu.Program{
 		Source: src,
 		Launch: "eg_emu_launch(dim3(1), dim3(64), 0, bits, set, cleared, old)",
 		Buffers: []cudahostemu.Buffer{

@@ -1,12 +1,13 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func pdlF32Bytes(v []float32) []byte {
@@ -142,7 +143,7 @@ __global__ void consumer(const float* buf, float* out) {
 			midBuf := make([]byte, 4*n)
 			outBuf := Poison(4 * n)
 
-			err := RunPDLChain(context.Background(), tt.src, stages,
+			err := RunPDLChain(testdeadline.Context(t), tt.src, stages,
 				BufferArg("in", "float", inBuf),
 				BufferArg("buf", "float", midBuf),
 				BufferArg("out", "float", outBuf),
@@ -218,7 +219,7 @@ __global__ void cons_k(const float* buf, float* out, int* violations) {
 		"eg_emu_launch(dim3(1), dim3(32), 0, cons_k, buf, out, violations)",
 	}, ";\n    ")
 
-	res, err := Run(context.Background(), t.TempDir(), Program{
+	res, err := Run(testdeadline.Context(t), t.TempDir(), Program{
 		Source: src,
 		Launch: launch,
 		Buffers: []Buffer{

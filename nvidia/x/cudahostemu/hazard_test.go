@@ -1,15 +1,16 @@
 package cudahostemu
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func checkHazards(t *testing.T, src string, launch Launch, args ...Arg) *HazardReport {
 	t.Helper()
-	rep, err := CheckHazards(context.Background(), src, launch, args...)
+	rep, err := CheckHazards(testdeadline.Context(t), src, launch, args...)
 	if errors.Is(err, ErrNoCompiler) {
 		t.Skip(err)
 	}

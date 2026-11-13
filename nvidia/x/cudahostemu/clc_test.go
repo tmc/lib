@@ -1,11 +1,12 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestCLCHeader(t *testing.T) {
@@ -106,7 +107,7 @@ __global__ void clc_steal_mbar(uint32_t* visited, uint32_t* values, int total_ti
 			values := Poison(4 * totalTiles)
 
 			err := RunWithCLC(
-				context.Background(),
+				testdeadline.Context(t),
 				tt.src,
 				activeCTAs,
 				totalTiles,
@@ -182,7 +183,7 @@ __global__ void clc_bad_first_ctaid(uint32_t* out) {
 		t.Run(tt.name, func(t *testing.T) {
 			out := make([]byte, 16)
 			err := RunWithCLC(
-				context.Background(),
+				testdeadline.Context(t),
 				tt.src,
 				4,
 				19,
@@ -232,7 +233,7 @@ __global__ void clc_slow(uint32_t* out) {
     }
 }`
 			out := make([]byte, 4)
-			err := RunWithCLC(context.Background(), src, 1, 2, Dim3{X: 32}, 0, BufferArg("out", "uint32_t", out))
+			err := RunWithCLC(testdeadline.Context(t), src, 1, 2, Dim3{X: 32}, 0, BufferArg("out", "uint32_t", out))
 			if errors.Is(err, ErrNoCompiler) {
 				t.Skip(err)
 			}

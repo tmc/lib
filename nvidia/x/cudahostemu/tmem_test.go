@@ -1,12 +1,13 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func f32ToBF16Bits(f float32) uint16 {
@@ -115,7 +116,7 @@ func TestTMEMHeaderNonEmpty(t *testing.T) {
 }
 
 func TestTMEMPositiveMMATypes(t *testing.T) {
-	ctx := context.Background()
+	ctx := testdeadline.Context(t)
 	const M, N, K = 128, 64, 32
 
 	t.Run("bf16", func(t *testing.T) {
@@ -387,7 +388,7 @@ __global__ void k_tmem_nvfp4(
 }
 
 func TestTMEMAdversarialHazardsAndLeaks(t *testing.T) {
-	ctx := context.Background()
+	ctx := testdeadline.Context(t)
 
 	t.Run("missing_wait_poisons_nan_and_errors", func(t *testing.T) {
 		const src = `

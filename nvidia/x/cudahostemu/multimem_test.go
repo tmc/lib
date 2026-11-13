@@ -1,11 +1,12 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"math"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func TestMultiMemLdReduceAndPeerPtr(t *testing.T) {
@@ -57,7 +58,7 @@ __global__ void multimem_collectives(
 			outBF16 := Poison(totalElems * 2)
 			outPeer := Poison(totalElems * 4)
 
-			err := RunMultiRank(context.Background(), src, numRanks, Launch{
+			err := RunMultiRank(testdeadline.Context(t), src, numRanks, Launch{
 				Kernel: "multimem_collectives",
 				Grid:   Dim3{X: 2},
 				Block:  Dim3{X: 32},
@@ -134,7 +135,7 @@ __global__ void multicast_broadcast(float* sym_buf, uint32_t* bar_flag, float* o
 	barFlag := make([]byte, 4)
 	out := Poison(numRanks * elemsPerRank * 4)
 
-	err := RunMultiRank(context.Background(), src, numRanks, Launch{
+	err := RunMultiRank(testdeadline.Context(t), src, numRanks, Launch{
 		Kernel: "multicast_broadcast",
 		Grid:   Dim3{X: 1},
 		Block:  Dim3{X: 32},
@@ -199,7 +200,7 @@ __global__ void bad_peer(float* sym, float* out) {
 			const numRanks = 4
 			sym := make([]byte, numRanks*32*4)
 			out := make([]byte, numRanks*32*4)
-			err := RunMultiRank(context.Background(), tt.src, numRanks, Launch{
+			err := RunMultiRank(testdeadline.Context(t), tt.src, numRanks, Launch{
 				Grid:  Dim3{X: 1},
 				Block: Dim3{X: 32},
 			},
@@ -230,7 +231,7 @@ __global__ void read_only_reduce(const float* sym, float* out) {
 		binary.LittleEndian.PutUint32(sym[4*i:], math.Float32bits(float32(i+1)))
 	}
 	out := Poison(numRanks * 32 * 4)
-	err := RunMultiRank(context.Background(), src, numRanks, Launch{
+	err := RunMultiRank(testdeadline.Context(t), src, numRanks, Launch{
 		Grid:  Dim3{X: 1},
 		Block: Dim3{X: 32},
 	},
@@ -279,7 +280,7 @@ __global__ void slow_writer(float* sym, uint32_t* bar_flag, float* out, int elem
 	)
 	sym := make([]byte, numRanks*elemsPerRank*4)
 	out := Poison(numRanks * elemsPerRank * 4)
-	err := RunMultiRank(context.Background(), src, numRanks, Launch{
+	err := RunMultiRank(testdeadline.Context(t), src, numRanks, Launch{
 		Kernel: "slow_writer",
 		Grid:   Dim3{X: 1},
 		Block:  Dim3{X: elemsPerRank},

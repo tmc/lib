@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 // runErr is run for programs that may fail or hang: it returns Run's
@@ -15,7 +17,7 @@ import (
 // schedule should have completed or bounded fails instead of hanging.
 func runErr(t *testing.T, p Program) (map[string][]byte, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(testdeadline.Context(t), time.Minute)
 	defer cancel()
 	out, err := Run(ctx, t.TempDir(), p)
 	if errors.Is(err, ErrNoCompiler) {
@@ -46,7 +48,7 @@ func TestScheduleFlags(t *testing.T) {
 		{Concurrent: true, Stall: true, StallBlock: -1},
 		{ClockStep: -1},
 	} {
-		if _, err := Run(context.Background(), t.TempDir(), Program{Schedule: s}); err == nil || errors.Is(err, ErrNoCompiler) {
+		if _, err := Run(testdeadline.Context(t), t.TempDir(), Program{Schedule: s}); err == nil || errors.Is(err, ErrNoCompiler) {
 			t.Errorf("Run accepted schedule %#v: %v", s, err)
 		}
 	}

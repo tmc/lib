@@ -1,12 +1,13 @@
 package cudahostemu
 
 import (
-	"context"
 	"encoding/binary"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/tmc/lib/nvidia/internal/testdeadline"
 )
 
 func condI32Bytes(v []int32) []byte {
@@ -85,7 +86,7 @@ __global__ void step_controller(
 		histBuf := condI32Bytes(make([]int32, 8))
 
 		res, err := RunConditionalWhile(
-			context.Background(),
+			testdeadline.Context(t),
 			loopSrc,
 			CondWhileConfig{
 				Handle:                1,
@@ -132,7 +133,7 @@ __global__ void step_controller(
 		histBuf := condI32Bytes(make([]int32, 4))
 
 		res, err := RunConditionalWhile(
-			context.Background(),
+			testdeadline.Context(t),
 			loopSrc,
 			CondWhileConfig{
 				Handle:                1,
@@ -168,7 +169,7 @@ __global__ void step_controller(
 		histBuf := condI32Bytes(make([]int32, 16))
 
 		res, err := RunConditionalWhile(
-			context.Background(),
+			testdeadline.Context(t),
 			loopSrc,
 			CondWhileConfig{
 				Handle:                1,
@@ -201,7 +202,7 @@ __global__ void bad_body(int32_t* count, cudaGraphConditionalHandle cond_handle)
 `
 		countBuf := condI32Bytes([]int32{0})
 		res, err := RunConditionalWhile(
-			context.Background(),
+			testdeadline.Context(t),
 			noUpdateSrc,
 			CondWhileConfig{
 				Handle:                1,
@@ -230,7 +231,7 @@ __global__ void racy_controller(int32_t* out, cudaGraphConditionalHandle cond_ha
 `
 		outBuf := condI32Bytes(make([]int32, 32))
 		_, err := RunConditionalWhile(
-			context.Background(),
+			testdeadline.Context(t),
 			raceSrc,
 			CondWhileConfig{
 				Handle:           1,
