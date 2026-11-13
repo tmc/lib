@@ -59,9 +59,6 @@ type serveKernels struct {
 }
 
 const (
-	// serveOutputRows is the most rows of one step that produce a token:
-	// every decoding sequence and the prompts whose prefill ends there.
-	serveOutputRows = 2 * serveDecodeRows
 	// serveAttentionThreads is the attention block width.
 	serveAttentionThreads = 128
 	serveWorkspaceBytes   = 32 << 20
@@ -269,32 +266,6 @@ type serveStep struct {
 	stepDelay *serveFlightDelay
 	// faults are the planted faults of a faultbench build; nil otherwise.
 	faults *serveFaults
-}
-
-type serveStepExecStats struct {
-	wallStart    time.Time
-	wallEnd      time.Time
-	gpuMs        float64
-	shape        serveShape
-	graphOrEager string
-	launchCount  int
-	ht           serveHostTiming
-}
-
-// A serveHostTiming records the host-side phases of one serving step when
-// host timing or step logging is enabled.
-type serveHostTiming struct {
-	rows       int
-	decode     int
-	outputs    int
-	pack       time.Duration
-	capture    time.Duration
-	h2d        time.Duration
-	launch     time.Duration
-	syncWait   time.Duration
-	d2h        time.Duration
-	detokenize time.Duration
-	scheduler  time.Duration
 }
 
 type serveLayer struct {
@@ -1094,19 +1065,6 @@ func (s *serveStep) close() error {
 		s.stream = nil
 	}
 	return err
-}
-
-// A serveRow is one token of a step: token at position pos of the sequence
-// in slot.
-type serveRow struct {
-	token int32
-	slot  int
-	pos   int
-	// seq is the generation of the sequence on slot when the row was
-	// packed; descriptor-driven steps log it to attribute the row.
-	seq uint64
-	// prompt marks a prefill row; reproducers record it as the row kind.
-	prompt bool
 }
 
 // layout writes a step's rows and outputs to hostIO and returns its shape.

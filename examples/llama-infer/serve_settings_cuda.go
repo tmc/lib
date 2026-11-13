@@ -15,15 +15,6 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 )
 
-// serveGraphWarmStats reports actual preparation work. DeviceBytesDelta is the
-// staging-time change in context free memory before retiring old graphs, not
-// an allocator attribution to graph nodes.
-type serveGraphWarmStats struct {
-	GraphCount       int     `json:"graph_count"`
-	DurationMS       float64 `json:"duration_ms"`
-	DeviceBytesDelta *int64  `json:"device_bytes_delta,omitempty"`
-}
-
 func (b *serveBackend) setSettings(m *servesettings.Manager) error {
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
@@ -333,12 +324,6 @@ func (s *serveStep) commitStepLog(p *serveStepLogPreparation) {
 	}
 }
 
-type serveSettingsStepKey struct{}
-type serveSettingsStep struct {
-	backend  *serveBackend
-	snapshot *servesettings.Snapshot
-}
-
 func (b *serveBackend) WithSettingsStep(ctx context.Context, run func(context.Context, *servesettings.Snapshot)) {
 	b.stepMu.Lock()
 	defer b.stepMu.Unlock()
@@ -356,10 +341,10 @@ func (b *serveBackend) WithSettingsStep(ctx context.Context, run func(context.Co
 		ctx, cancel = context.WithCancel(ctx)
 		cancel()
 	}
-	run(context.WithValue(ctx, serveSettingsStepKey{}, serveSettingsStep{b, snap}), snap)
+	run(context.WithValue(ctx, serveSettingsStepKey{}, serveSettingsStep{&b.serveLoop, snap}), snap)
 }
 func (b *serveBackend) stepSnapshot(ctx context.Context) *servesettings.Snapshot {
-	if step, ok := ctx.Value(serveSettingsStepKey{}).(serveSettingsStep); ok && step.backend == b {
+	if step, ok := ctx.Value(serveSettingsStepKey{}).(serveSettingsStep); ok && step.loop == &b.serveLoop {
 		return step.snapshot
 	}
 	if b.settings != nil {

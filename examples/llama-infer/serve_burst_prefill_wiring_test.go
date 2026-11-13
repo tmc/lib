@@ -1,37 +1,37 @@
+//go:build !tpu
+
 package main
 
 import (
+	"context"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"testing"
+
+	"github.com/tmc/lib/examples/internal/continuousbatch"
 )
 
-// These source checks cover wiring excluded by Darwin build constraints. They
-// complement admission tests and Linux layout tests; they do not execute CUDA.
+// TestBurstPrefillBackendWiring runs a prefill-only step of a long prompt
+// on the serving loop over a fake device: its prompt room is the burst
+// prefill budget when one is set, and the chunk budget otherwise.
 func TestBurstPrefillBackendWiring(t *testing.T) {
-	f, err := parser.ParseFile(token.NewFileSet(), "serve_backend_cuda.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	ast.Inspect(f, func(n ast.Node) bool {
-		fn, ok := n.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "runRowsLocked" {
-			return true
+	for _, tt := range []struct{ burst, want int }{{0, 512}, {1024, 1024}} {
+		dev := newFakeStepDevice()
+		snap := *defaultServeSettingsSnapshot()
+		snap.Prefill.ChunkRows, snap.Prefill.BurstPrefillTokens = 512, tt.burst
+		dev.snapshot = &snap
+		l := newFakeServeLoop(t, 1, dev)
+		l.maxSeqLen = 4096
+		done := make(chan continuousbatch.Result, 1)
+		l.StartPrefill([]continuousbatch.PrefillRequest{{Context: context.Background(), State: &continuousbatch.State{PromptTokenIDs: promptOf(1, 1500)}}},
+			func(_ int, r continuousbatch.Result) { done <- r })
+		if r := waitResult(t, done, "prompt"); r.Err != nil {
+			t.Fatal(r.Err)
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if call, ok := n.(*ast.CallExpr); ok {
-				if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "servePromptRowLimit" {
-					found = true
-				}
-			}
-			return true
-		})
-		return false
-	})
-	if !found {
-		t.Fatal("runRowsLocked does not use the burst prefill budget for prompt room")
+		if steps := dev.stepRows(); len(steps[0]) != tt.want {
+			t.Errorf("burst %d: first prefill step took %d rows, want %d", tt.burst, len(steps[0]), tt.want)
+		}
 	}
 }
 

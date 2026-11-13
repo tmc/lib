@@ -48,7 +48,9 @@ func TestServeSpecSamplerRouting(t *testing.T) {
 					if tp {
 						step.tp = &serveTPStep{ranks: [2]*serveStep{step, {}}}
 					}
-					backend := &serveBackend{step: step, live: 1}
+					backend := &serveBackend{step: step}
+					backend.initServeLoop(1, false)
+					backend.live = 1
 					state := &continuousbatch.State{ID: "request", KV: serveSequence{slot: 0, gen: 1, spec: history}, Sampler: tc.sampler, Current: 3, Position: 7, Generated: 1, Limit: 20}
 					if len(history.draft(3, state.Position, 64, 19)) != 3 {
 						t.Fatal("fixture has no complete draft")

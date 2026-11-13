@@ -45,15 +45,8 @@ func newHostSlotKVTestBackend(t *testing.T, slots int, extra map[string]any) (*s
 		return make([]int32, len(outputs)), nil
 	}
 
-	b := &serveBackend{
-		engine: &ModelEngine{},
-		step:   s,
-		gen:    make([]uint64, slots),
-		slotKV: newServeSlotKV(slots),
-	}
-	for i := slots - 1; i >= 0; i-- {
-		b.free = append(b.free, i)
-	}
+	b := &serveBackend{engine: &ModelEngine{}, step: s}
+	b.initServeLoop(slots, false)
 	if err := b.setSettings(mgr); err != nil {
 		t.Fatalf("b.setSettings: %v", err)
 	}
