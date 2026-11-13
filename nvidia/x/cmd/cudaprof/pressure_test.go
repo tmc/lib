@@ -399,8 +399,15 @@ func TestDisassembleWithPressureRefusesMissingCounts(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX subprocess fixture")
 	}
+	// The fake nvdisasm answers pass 1 and fails pass 2. On Linux the tool
+	// lookup prefers a toolkit root to PATH, so the fake sits where both
+	// CUDA_HOME and PATH lead, and it logs each call so the test can tell
+	// that pass 2 reached it rather than an installed nvdisasm.
 	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	calls := filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+echo "$*" >> '` + calls + `'
 for arg do
     if [ "$arg" = "--print-life-ranges" ]; then
         printf 'nvdisasm fatal : Std Elf' >&2
@@ -409,10 +416,16 @@ for arg do
 done
 printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ EXIT ;\n'
 `
-	if err := os.WriteFile(filepath.Join(dir, "nvdisasm"), []byte(script), 0700); err != nil {
+	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", dir)
+	if err := os.WriteFile(filepath.Join(bin, "nvdisasm"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("CUDA_PATH", "")
+	t.Setenv("CUDA_ROOT", "")
 	cubin := make([]byte, 64)
 	copy(cubin, "\x7fELF\x02\x01\x01")
 	binary.LittleEndian.PutUint16(cubin[16:], 2)   // ET_EXEC
@@ -426,5 +439,19 @@ printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ EXIT ;\n'
 	}
 	if !strings.Contains(err.Error(), "pass 2") {
 		t.Errorf("error = %v, want the pass 2 failure", err)
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("fake nvdisasm was not run: %v", err)
+	}
+	// Calls without the image are capability probes (--version, --help).
+	var passes []string
+	for line := range strings.Lines(string(log)) {
+		if strings.Contains(line, "input.cubin") {
+			passes = append(passes, line)
+		}
+	}
+	if len(passes) != 2 || strings.Contains(passes[0], "--print-life-ranges") || !strings.Contains(passes[1], "--print-life-ranges") {
+		t.Errorf("fake nvdisasm calls:\n%s\nwant pass 1, then pass 2 with --print-life-ranges", log)
 	}
 }
