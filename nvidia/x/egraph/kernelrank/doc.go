@@ -40,19 +40,28 @@
 // holds the launch and code facts of one NVIDIA GB10. They are records of
 // that device and say nothing about another.
 //
-// # Launches at once
+// # Confined launches and launches at once
+//
+// A launch confined to some SMs ([Launch.SMs]), as a green context
+// confines it, moves its DRAM bytes at the bandwidth the device recorded
+// for one launch alone on that many SMs ([FactDRAMAlone]). Bandwidth does
+// not grow in proportion to SMs, so the whole-device rate scaled by the
+// share is never used for it: without a usable record for the count, a
+// confined launch that moves DRAM bytes is declined. The record is of a
+// launch that reaches every SM of its share, and one that reaches fewer
+// is declined too. Its other work scales with the SMs it reaches, as
+// before. A launch that is not confined is priced as it always was.
 //
 // Launches that share a [Launch.Overlap] name run at the same time, each
-// confined to its own SMs ([Launch.SMs]), as stages on separate green
-// contexts do. Each is priced on its own share, as a launch alone is, and
-// the group takes as long as the slowest of them or as long as their DRAM
-// bytes take at the bandwidth the device sustains for that many launches
-// at once ([FactDRAMPair]), whichever is longer. That bandwidth is a
-// device record for the pair's split of SMs, never the single-launch
-// rate divided: without a usable record for the split the candidate is
-// declined, and so is a group of more than two. The GB10 record
-// holds none yet. Every launch of a group still pays the launch floor, as
-// if the launches did not overlap at their ends.
+// confined to its own SMs, as stages on separate green contexts do. Each
+// is priced on its own share, and the group takes as long as the slowest
+// of them or as long as their DRAM bytes take at the bandwidth the device
+// sustains for the two at once ([FactDRAMPair]), whichever is longer.
+// That bandwidth is a device record for the pair's split of SMs, never
+// the single-launch rate divided: without a usable record for the split
+// the candidate is declined, and so is a group of more than two. The GB10
+// record holds neither fact yet. Every launch of a group still pays the
+// launch floor, as if the launches did not overlap at their ends.
 //
 // # What is not modelled
 //

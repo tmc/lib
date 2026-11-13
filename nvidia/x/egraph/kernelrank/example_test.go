@@ -44,7 +44,10 @@ func ExampleModel_Price_overlap() {
 	_, err := m.Price(d, c)
 	fmt.Println(err)
 
-	d.Device.Facts = map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": {Value: 80, Basis: kernelrank.Unverified, Note: "SYNTHETIC"}}
+	d.Device.Facts = map[string]kernelrank.Fact{
+		kernelrank.FactDRAMPair + "24+24": {Value: 80, Basis: kernelrank.Unverified, Note: "SYNTHETIC"},
+		kernelrank.FactDRAMAlone + "24":   {Value: 50, Basis: kernelrank.Unverified, Note: "SYNTHETIC"},
+	}
 	p, err := m.Price(d, c)
 	fmt.Println(p.Ns, p.Class, err)
 	// Output:

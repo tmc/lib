@@ -18,10 +18,19 @@ func synthetic2(bytesPerNs float64) kernelrank.Fact {
 		Note: "SYNTHETIC: invented for this test; no device was measured"}
 }
 
-// overlapCase returns a decision on dev with the given facts added, a
-// model whose DRAM rate is 100 bytes per ns, and a function building a
-// candidate of two launches of 24 blocks that each read 1e6 bytes once.
-// sms and overlap set each launch's confinement and group.
+// linearAlone is DRAM bandwidth alone on 12 and 24 of the GB10's 48 SMs
+// in proportion to the SMs, at the 100 bytes per ns the models here use
+// for the whole device. It is SYNTHETIC, like synthetic2.
+var linearAlone = map[string]kernelrank.Fact{
+	kernelrank.FactDRAMAlone + "12": synthetic2(25),
+	kernelrank.FactDRAMAlone + "24": synthetic2(50),
+}
+
+// overlapCase returns a decision on dev with linearAlone and the given
+// facts added, a model whose DRAM rate is 100 bytes per ns, and a
+// function building a candidate of two launches of 24 blocks that each
+// read 1e6 bytes once. sms and overlap set each launch's confinement
+// and group.
 func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Decision, *kernelrank.Model, func(sms int, overlap string) kernelrank.Candidate) {
 	t.Helper()
 	dev := gb10Device(t)
@@ -29,8 +38,10 @@ func overlapCase(t *testing.T, facts map[string]kernelrank.Fact) (kernelrank.Dec
 	for k, f := range dev.Facts {
 		all[k] = f
 	}
-	for k, f := range facts {
-		all[k] = f
+	for _, m := range []map[string]kernelrank.Fact{linearAlone, facts} {
+		for k, f := range m {
+			all[k] = f
+		}
 	}
 	dev.Facts = all
 	d := kernelrank.Decision{Device: dev, Boundary: kernelrank.Boundary{Kind: kernelrank.DeviceSpan}}
@@ -196,7 +207,7 @@ func TestOverlapValidate(t *testing.T) {
 		}
 		d := kernelrank.Decision{Schema: kernelrank.Schema, ID: "overlap", Experiment: "overlap", Workload: kernelrank.Workload{Label: "invented"},
 			Device: kernelrank.Device{Product: "NVIDIA GB10", Arch: "sm_121", Marking: kernelrank.Synthetic,
-				Facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200)}},
+				Facts: map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(200), kernelrank.FactDRAMAlone + "24": synthetic2(50)}},
 			Toolchain:  kernelrank.Toolchain{Compiler: "none", Marking: kernelrank.Synthetic},
 			Boundary:   kernelrank.Boundary{Kind: kernelrank.DeviceSpan, Method: "invented", Marking: kernelrank.Synthetic},
 			Provenance: kernelrank.Provenance{Custody: kernelrank.SyntheticStand, Source: "invented in this test", Date: "2026-11-13", Contention: "none: no device"},
@@ -218,6 +229,10 @@ func TestOverlapValidate(t *testing.T) {
 		{"count with a leading zero", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMPair+"12+024"] = synthetic2(1) }, "two positive SM counts"},
 		{"larger first", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMPair+"36+12"] = synthetic2(1) }, "smaller first"},
 		{"no bandwidth", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMPair+"24+24"] = synthetic2(0) }, "must be positive"},
+		{"alone count zero", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMAlone+"0"] = synthetic2(1) }, "a positive SM count"},
+		{"alone count with a leading zero", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMAlone+"024"] = synthetic2(1) }, "a positive SM count"},
+		{"alone count not a number", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMAlone+"all"] = synthetic2(1) }, "a positive SM count"},
+		{"alone without bandwidth", func(d *kernelrank.Decision) { d.Device.Facts[kernelrank.FactDRAMAlone+"24"] = synthetic2(0) }, "must be positive"},
 		{"one launch in a group", func(d *kernelrank.Decision) { d.Candidates[1].Launches[1].Overlap = "" }, "has one launch"},
 		{"no SMs stated", func(d *kernelrank.Decision) { d.Candidates[1].Launches[0].SMs = 0 }, "which SMs"},
 		{"negative SMs", func(d *kernelrank.Decision) { d.Candidates[0].Launches[0].SMs = -1 }, "-1 SMs"},
@@ -229,6 +244,134 @@ func TestOverlapValidate(t *testing.T) {
 			tt.edit(&d)
 			if err := d.Validate(); err == nil || !strings.Contains(err.Error(), tt.reason) {
 				t.Errorf("Validate: %v, want an error naming %q", err, tt.reason)
+			}
+		})
+	}
+}
+
+// TestConfinedAlone checks that a launch confined to some SMs moves its
+// DRAM bytes at the device's record for one launch alone on that many,
+// and never at the whole-device rate scaled by the SMs.
+//
+// Two launches each fill the GB10's 48 SMs when unconfined: one does
+// 1e7 scalar FLOPs (10000 ns), the other reads 1e6 bytes (10000 ns at
+// 100 bytes per ns), so in sequence they take 20000 ns. Split, the
+// FLOPs run on 36 SMs (13333 ns) beside the copy on 12. How long the
+// copy takes there is the record's to say. Every bandwidth here is
+// SYNTHETIC: no device was measured.
+func TestConfinedAlone(t *testing.T) {
+	dev := gb10Device(t)
+	zero := 0
+	launch := func(kernel string, sms int, w kernelrank.Work) kernelrank.Launch {
+		w.Derivation = "invented"
+		l := kernelrank.Launch{Kernel: kernel, Count: 1, Grid: [3]uint32{48, 1, 1}, Block: [3]uint32{128, 1, 1},
+			Registers: &zero, StaticShared: &zero, FrameBytes: &zero, Work: &w, SMs: sms}
+		if sms > 0 {
+			l.Overlap = "split"
+		}
+		return l
+	}
+	cand := func(name string, fmaSMs, copySMs int) kernelrank.Candidate {
+		c := kernelrank.Candidate{Name: name, Launches: []kernelrank.Launch{
+			launch("fma", fmaSMs, kernelrank.Work{ScalarFLOPs: 1e7}),
+			launch("copy", copySMs, kernelrank.Work{ReadBytes: 1e6, WorkingSetBytes: 1e6}),
+		}}
+		c.Work = kernelrank.Work{ScalarFLOPs: 1e7, ReadBytes: 1e6, WorkingSetBytes: 1e6, Derivation: "invented"}
+		return c
+	}
+	sequence, split := cand("sequence", 0, 0), cand("split", 36, 12)
+	m := &kernelrank.Model{Product: dev.Product, AllowUnverified: true,
+		DRAM:        kernelrank.Rate{NsPerUnit: 0.01, Basis: kernelrank.CorpusFit, Note: "invented"},
+		Scalar:      kernelrank.Rate{NsPerUnit: 0.001, Basis: kernelrank.CorpusFit, Note: "invented"},
+		LaunchFloor: kernelrank.Rate{NsPerUnit: 0, Basis: kernelrank.CorpusFit, Note: "invented"}}
+	pair := synthetic2(90)
+	tests := []struct {
+		name  string
+		alone float64 // bytes per ns alone on 12 SMs
+		want  float64 // ns for the split
+		call  kernelrank.Call
+	}{
+		// 12 of 48 SMs reach 80% of the device's bandwidth: the copy
+		// takes 12500 ns, under the FLOPs' 13333, and the pair's 1e6
+		// bytes at 90 bytes per ns take 11111.
+		{"saturating", 80, 1e7 * 0.001 * 48 / 36, kernelrank.PickSecond},
+		// 12 of 48 SMs reach a quarter: the copy takes 40000 ns.
+		{"linear", 25, 40000, kernelrank.PickFirst},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := kernelrank.Decision{Device: dev, Boundary: kernelrank.Boundary{Kind: kernelrank.DeviceSpan}}
+			d.Device.Facts = map[string]kernelrank.Fact{
+				kernelrank.FactDRAMPair + "12+36": pair,
+				kernelrank.FactDRAMAlone + "12":   synthetic2(tt.alone),
+			}
+			for k, f := range dev.Facts {
+				d.Device.Facts[k] = f
+			}
+			if p, err := m.Price(d, sequence); err != nil || p.Ns != 20000 {
+				t.Errorf("sequence: %v, %v; want 20000 ns", p, err)
+			}
+			p, err := m.Price(d, split)
+			if err != nil || p.Ns != tt.want {
+				t.Fatalf("split: %v, %v; want %g ns", p, err, tt.want)
+			}
+			if v := kernelrank.Predictor(m.Predict).Ranker(0.05)(d, sequence, split); v.Call != tt.call {
+				t.Errorf("sequence against split: %v ratio %g, want %v", v.Call, v.Ratio, tt.call)
+			}
+
+			// No record for the copy's share: declined by name, with
+			// the whole-device rate at hand. The FLOPs' share of 36
+			// moves no DRAM bytes and needs no record.
+			bare := d
+			bare.Device.Facts = map[string]kernelrank.Fact{}
+			for k, f := range d.Device.Facts {
+				if k != kernelrank.FactDRAMAlone+"12" {
+					bare.Device.Facts[k] = f
+				}
+			}
+			if _, err := m.Predict(bare, split); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "copy is confined to 12 SMs, and dram_bytes_per_ns_alone:12") {
+				t.Errorf("split without a record for 12 SMs: %v, want ErrUnknown naming dram_bytes_per_ns_alone:12", err)
+			}
+			// A launch confined alone, not beside another, is priced
+			// by the record too.
+			solo := split
+			solo.Launches = []kernelrank.Launch{split.Launches[1]}
+			solo.Launches[0].Overlap = ""
+			solo.Work = *solo.Launches[0].Work
+			if p, err := m.Price(d, solo); err != nil || p.Ns != 1e6/tt.alone {
+				t.Errorf("copy alone on 12 SMs: %v, %v; want %g ns", p, err, 1e6/tt.alone)
+			}
+			// The record alone prices it: the whole-device rate is not
+			// needed, and not added.
+			norate := *m
+			norate.DRAM = kernelrank.Rate{}
+			if p, err := norate.Price(d, solo); err != nil || p.Ns != 1e6/tt.alone || p.Class != "dram" {
+				t.Errorf("copy alone on 12 SMs, model without a DRAM rate: %v, %v; want %g ns, dram", p, err, 1e6/tt.alone)
+			}
+			if _, err := m.Predict(bare, solo); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "dram_bytes_per_ns_alone:12") {
+				t.Errorf("copy alone on 12 SMs without a record: %v, want ErrUnknown naming dram_bytes_per_ns_alone:12", err)
+			}
+			// The record is of a launch on every SM of its share.
+			thin := solo
+			thin.Launches = []kernelrank.Launch{solo.Launches[0]}
+			thin.Launches[0].Grid = [3]uint32{6, 1, 1}
+			if _, err := m.Predict(d, thin); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "6 blocks on 12 SMs") {
+				t.Errorf("6 blocks on 12 SMs: %v, want ErrUnknown", err)
+			}
+			// Work stated only for the whole candidate cannot be
+			// priced at a share's record.
+			whole := solo
+			whole.Launches = []kernelrank.Launch{solo.Launches[0]}
+			whole.Launches[0].Work = nil
+			if _, err := m.Predict(d, whole); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "confined to some SMs") {
+				t.Errorf("confined launch without its own work: %v, want ErrUnknown", err)
+			}
+			// A model that admits only device records declines the
+			// synthetic one.
+			strict := *m
+			strict.AllowUnverified = false
+			if _, err := strict.Predict(d, solo); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), "dram_bytes_per_ns_alone:12 of NVIDIA GB10 is unverified") {
+				t.Errorf("synthetic record under a strict model: %v, want ErrUnknown", err)
 			}
 		})
 	}

@@ -156,12 +156,17 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	dram := make(map[string]float64)
 	for _, p := range f.Parts {
 		var part [5]float64
+		dramBytes := p.DRAMBytes
+		if p.AloneDRAM > 0 {
+			// Priced below from the device's record for the share.
+			dramBytes = 0
+		}
 		for i, t := range []struct {
 			name string
 			x    float64
 			r    Rate
 		}{
-			{"DRAM", p.DRAMBytes, m.DRAM}, {"L2", p.L2Bytes, m.L2},
+			{"DRAM", dramBytes, m.DRAM}, {"L2", p.L2Bytes, m.L2},
 			{string(p.Precision), p.Tensor, m.Tensor[p.Precision]}, {"scalar", p.Scalar, m.Scalar},
 			{"local frame", p.LocalBytes, m.Local},
 		} {
@@ -171,6 +176,15 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			terms[i] += part[i]
 		}
 		t := (max(part[0]+part[1], part[2]+part[3]) + part[4]) / p.Coverage
+		if p.AloneDRAM > 0 {
+			// A confined launch moves its DRAM bytes at the rate the
+			// device recorded for its share, which already is the
+			// time on that share: it is not divided by coverage.
+			// Other work scales with the SMs it reaches.
+			dram := p.DRAMBytes / p.AloneDRAM
+			t = max(dram+part[1]/p.Coverage, (part[2]+part[3])/p.Coverage) + part[4]/p.Coverage
+			terms[0] += dram * p.Coverage
+		}
 		if p.Overlap == "" {
 			work += t
 			continue

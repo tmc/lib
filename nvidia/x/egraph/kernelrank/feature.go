@@ -49,6 +49,13 @@ type Part struct {
 	// Overlap is the launch's [Launch.Overlap] group, for a part of one
 	// launch that runs beside others.
 	Overlap string
+
+	// AloneDRAM is, for a part of one launch confined to some SMs, the
+	// DRAM bandwidth the device recorded for one launch alone on that
+	// many ([FactDRAMAlone]), in bytes per nanosecond. Its DRAM bytes
+	// are priced at it, not at the device rate scaled by coverage. It
+	// is 0 for a part that is not confined or moves no DRAM bytes.
+	AloneDRAM float64
 }
 
 // Features are the structural features of a candidate: what the model
@@ -270,9 +277,11 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.OverlapDRAM[g.name] = fact.Value
 	}
 	switch {
-	case len(groups) > 0 && own != len(c.Launches):
-		// An overlap group is priced launch by launch.
-		return f, fmt.Errorf("%w: launches overlap in %q and %d of %d launches record their own work", ErrUnknown, groups[0].name, own, len(c.Launches))
+	case confined(c) && own != len(c.Launches):
+		// A confined launch's DRAM bytes are priced at the device's
+		// record for its share, which takes its own bytes. Launches
+		// that overlap are all confined.
+		return f, fmt.Errorf("%w: launches are confined to some SMs and %d of %d launches record their own work", ErrUnknown, own, len(c.Launches))
 	case own != 0 && own != len(c.Launches):
 		return f, fmt.Errorf("%w: %d of %d launches record their own work", ErrUnknown, own, len(c.Launches))
 	case own == 0 && mixed:
@@ -306,6 +315,19 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 				rests(FactL2Bytes, dev.L2Bytes)
 			}
 			p.Kernel, p.Coverage, p.LocalBytes, p.Overlap = l.Kernel, f.Launches[i].Coverage, local[i], l.Overlap
+			if l.SMs > 0 && p.DRAMBytes > 0 {
+				// The record is of a launch on every SM of its
+				// share; one that reaches fewer is not that launch.
+				if l.blocks() < l.SMs {
+					return f, fmt.Errorf("%w: %s: %d blocks on %d SMs; %s is for a launch that reaches all of them", ErrUnknown, l.Kernel, l.blocks(), l.SMs, aloneName(l.SMs))
+				}
+				fact := dev.DRAMAlone[l.SMs]
+				if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
+					return f, fmt.Errorf("%w: %s is confined to %d SMs, and %s of %s is %s", ErrUnknown, l.Kernel, l.SMs, aloneName(l.SMs), dev.Product, orNone(fact.Basis))
+				}
+				rests(aloneName(l.SMs), fact)
+				p.AloneDRAM = fact.Value
+			}
 			f.Parts = append(f.Parts, p)
 		}
 	}
@@ -329,6 +351,14 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	}
 	return f, nil
 }
+
+// confined reports whether any of c's launches is confined to some SMs.
+func confined(c Candidate) bool {
+	return slices.ContainsFunc(c.Launches, func(l Launch) bool { return l.SMs > 0 })
+}
+
+// aloneName returns the [FactDRAMAlone] name for k SMs.
+func aloneName(k int) string { return fmt.Sprintf("%s%d", FactDRAMAlone, k) }
 
 // part splits w's bytes by the memory level that serves them, and reports
 // whether the split read the device's L2 capacity.

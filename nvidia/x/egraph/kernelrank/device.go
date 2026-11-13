@@ -82,6 +82,15 @@ const (
 	// no entry is unknown; one split's bandwidth is not another's. See
 	// [Launch.Overlap].
 	FactDRAMPair = "dram_bytes_per_ns_pair:"
+
+	// FactDRAMAlone, followed by an SM count k, names the DRAM bandwidth
+	// one DRAM-bound launch sustained alone while confined to k SMs:
+	// bytes per nanosecond. It is the rate package cudaprobe/bwprobe
+	// records for its alone arm of work "dram" restricted by "green" on
+	// k SMs, there per second. A launch confined by [Launch.SMs] is
+	// priced by it and by nothing else: bandwidth does not grow in
+	// proportion to SMs, and a count with no entry is unknown.
+	FactDRAMAlone = "dram_bytes_per_ns_alone:"
 )
 
 // DeviceFacts are the device numbers a model divides by, each with its
@@ -113,6 +122,10 @@ type DeviceFacts struct {
 	// DRAMPairs holds the device's record of [FactDRAMPair], keyed by
 	// the two SM counts, smaller first.
 	DRAMPairs map[[2]int]Fact
+
+	// DRAMAlone holds the device's record of [FactDRAMAlone], keyed by
+	// SM count.
+	DRAMAlone map[int]Fact
 }
 
 // LookupDeviceFacts collects what the tree and the record say about dev.
@@ -137,6 +150,12 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 				f.DRAMPairs = make(map[[2]int]Fact)
 			}
 			f.DRAMPairs[split] = fact
+		}
+		if k, ok := aloneSMs(name); ok && k > 0 {
+			if f.DRAMAlone == nil {
+				f.DRAMAlone = make(map[int]Fact)
+			}
+			f.DRAMAlone[k] = fact
 		}
 	}
 	// The record's own SM count stands unless the table holds one on a
@@ -172,16 +191,35 @@ func pairSplit(name string) (split [2]int, ok bool) {
 		return split, true
 	}
 	for i, x := range []string{a, b} {
-		n, err := strconv.Atoi(x)
-		if err != nil || n < 1 || strconv.Itoa(n) != x {
+		if split[i] = count(x); split[i] == 0 {
 			return [2]int{}, true
 		}
-		split[i] = n
 	}
 	if split[0] > split[1] {
 		return [2]int{}, true
 	}
 	return split, true
+}
+
+// aloneSMs returns the SM count a [FactDRAMAlone] name carries. ok is
+// false for a name of another fact; a name of this fact whose count is
+// not a positive decimal number returns 0 and true.
+func aloneSMs(name string) (k int, ok bool) {
+	s, ok := strings.CutPrefix(name, FactDRAMAlone)
+	if !ok {
+		return 0, false
+	}
+	return count(s), true
+}
+
+// count returns the positive decimal number s spells without a sign or
+// leading zero, or 0.
+func count(s string) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || strconv.Itoa(n) != s {
+		return 0
+	}
+	return n
 }
 
 // pairName returns the [FactDRAMPair] name of two launches on a and b
