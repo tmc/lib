@@ -148,6 +148,7 @@ func TestCheck(t *testing.T) {
 			"pools that combine groups in an order other than the driver's",
 			"any other device",
 		},
+		Deviations: []string{},
 		Provenance: bwprobe.Provenance{Commit: os.Getenv(commitEnv), Date: date, Raw: "samples.jsonl",
 			RawSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), SourceSHA256: bwprobe.SourceSHA256()},
 	}

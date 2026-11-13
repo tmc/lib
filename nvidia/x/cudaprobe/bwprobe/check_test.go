@@ -76,7 +76,7 @@ func validCheck() Check {
 	r.Green = Green{Granule: 2, Groups: 12, Unit: 4, Pools: "units"}
 	c := Check{Version: CheckVersion, Scope: Scope, Device: r.Device, Conditions: r.Conditions, Green: r.Green,
 		Preregistered: strings.Repeat("c", 64), PreregisteredAt: "nvidia/x/cudaprobe/bwprobe/testdata/check-prereg.txt",
-		Method: "synthetic", Supersedes: []string{}, NotMeasured: []string{"other devices"}, Provenance: r.Provenance}
+		Method: "synthetic", Supersedes: []string{}, NotMeasured: []string{"other devices"}, Deviations: []string{}, Provenance: r.Provenance}
 	c.Device.SMs = 24
 	c.Rows, c.AA = ReduceCheck(synthCheck(5), "place/constant/0,1", "fill/constant/0,1")
 	return c
@@ -159,6 +159,8 @@ func TestDecodeCheckMutated(t *testing.T) {
 		{"A/A against itself", func(c *Check) { c.AA.Of = c.AA.Arm }},
 		{"supersedes not a list", func(c *Check) { c.Supersedes = nil }},
 		{"supersedes not an alone arm", func(c *Check) { c.Supersedes = []string{"pair/dram+dram/8+40"} }},
+		{"deviations not a list", func(c *Check) { c.Deviations = nil }},
+		{"empty deviation", func(c *Check) { c.Deviations = []string{""} }},
 		{"dirty commit", func(c *Check) { c.Provenance.Commit = "abc+dirty" }},
 	}
 	for _, tt := range tests {

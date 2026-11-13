@@ -103,9 +103,13 @@ type Check struct {
 
 	// Supersedes lists the alone arms of the first record whose values
 	// this record replaces; empty if it replaces none.
-	Supersedes  []string   `json:"supersedes"`
-	NotMeasured []string   `json:"not_measured"`
-	Provenance  Provenance `json:"provenance"`
+	Supersedes  []string `json:"supersedes"`
+	NotMeasured []string `json:"not_measured"`
+
+	// Deviations lists departures from the preregistration and findings
+	// it did not anticipate; empty if there are none.
+	Deviations []string   `json:"deviations"`
+	Provenance Provenance `json:"provenance"`
 }
 
 // A CheckRow is one check arm: the DRAM copy alone in one green context.
@@ -258,6 +262,9 @@ func (c Check) Validate() error {
 		if !strings.HasPrefix(s, KindAlone+"/") {
 			return fail("supersedes %q: not an alone arm", s)
 		}
+	}
+	if c.Deviations == nil || slices.Contains(c.Deviations, "") {
+		return fail("deviations must be a list of statements, empty if there are none")
 	}
 	if err := c.Provenance.validate(); err != nil {
 		return fail("%v", err)
