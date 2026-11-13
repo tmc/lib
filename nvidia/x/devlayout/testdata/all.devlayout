@@ -1,0 +1,32 @@
+// Every kind of field.
+
+// Inner is nested in Outer.
+struct Inner inner_t {
+	A a uint8
+	B b float64
+}
+
+struct Outer outer_t {
+	// Flag is one byte.
+	Flag  flag  int8
+	Short shrt  int16
+	In    in    Inner
+	Ptrs  ptrs  [3]*const float32
+	Grid  grid  [2][3]uint16
+
+	_     pad   uint32
+	Next  next  *Outer
+	Last  last  uint64
+}
+
+// Tail ends in padding.
+struct Tail tail_t {
+	X x int64
+	Y y int32
+}
+
+// Arr holds an array of structs, aligned to the struct, not to its size.
+struct Arr arr_t {
+	A a int32
+	R r [2]Tail
+}

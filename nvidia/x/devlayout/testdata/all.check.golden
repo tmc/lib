@@ -1,0 +1,53 @@
+#include "devlayout_check.h"
+
+extern "C" __global__ void devlayout_check(long long* out)
+{
+    {
+        inner_t x;
+        out[0] = (long long)(sizeof(inner_t));
+        out[1] = (long long)(alignof(inner_t));
+        out[2] = (long long)((const char*)&x.a - (const char*)&x);
+        out[3] = (long long)(sizeof(x.a));
+        out[4] = (long long)((const char*)&x.b - (const char*)&x);
+        out[5] = (long long)(sizeof(x.b));
+    }
+    {
+        outer_t x;
+        out[6] = (long long)(sizeof(outer_t));
+        out[7] = (long long)(alignof(outer_t));
+        out[8] = (long long)((const char*)&x.flag - (const char*)&x);
+        out[9] = (long long)(sizeof(x.flag));
+        out[10] = (long long)((const char*)&x.shrt - (const char*)&x);
+        out[11] = (long long)(sizeof(x.shrt));
+        out[12] = (long long)((const char*)&x.in - (const char*)&x);
+        out[13] = (long long)(sizeof(x.in));
+        out[14] = (long long)((const char*)&x.ptrs - (const char*)&x);
+        out[15] = (long long)(sizeof(x.ptrs));
+        out[16] = (long long)((const char*)&x.grid - (const char*)&x);
+        out[17] = (long long)(sizeof(x.grid));
+        out[18] = (long long)((const char*)&x.pad - (const char*)&x);
+        out[19] = (long long)(sizeof(x.pad));
+        out[20] = (long long)((const char*)&x.next - (const char*)&x);
+        out[21] = (long long)(sizeof(x.next));
+        out[22] = (long long)((const char*)&x.last - (const char*)&x);
+        out[23] = (long long)(sizeof(x.last));
+    }
+    {
+        tail_t x;
+        out[24] = (long long)(sizeof(tail_t));
+        out[25] = (long long)(alignof(tail_t));
+        out[26] = (long long)((const char*)&x.x - (const char*)&x);
+        out[27] = (long long)(sizeof(x.x));
+        out[28] = (long long)((const char*)&x.y - (const char*)&x);
+        out[29] = (long long)(sizeof(x.y));
+    }
+    {
+        arr_t x;
+        out[30] = (long long)(sizeof(arr_t));
+        out[31] = (long long)(alignof(arr_t));
+        out[32] = (long long)((const char*)&x.a - (const char*)&x);
+        out[33] = (long long)(sizeof(x.a));
+        out[34] = (long long)((const char*)&x.r - (const char*)&x);
+        out[35] = (long long)(sizeof(x.r));
+    }
+}
