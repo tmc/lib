@@ -425,25 +425,10 @@ func (g *CFG) reachingDefs(in map[int]bool, at site, r Register) ([]site, string
 }
 
 // defines reports whether inst writes r, and false for known if inst's
-// opcode is outside the covered subset. A 64-bit destination, such as that
-// of CS2R or LDG.E.64, also writes the register after it, and a 128-bit one
-// the three after it.
+// opcode is outside the covered subset. [DefsUses] names every register a
+// wide destination writes, such as the pair of CS2R or the four of
+// LDG.E.128.
 func defines(inst Instruction, r Register) (d, known bool) {
-	if globalTimerRead(inst) {
-		ops := splitOperands(inst.Operands)
-		if len(ops) == 0 {
-			return false, false
-		}
-		dst, ok := parseRegister(ops[0])
-		if !ok {
-			return false, false
-		}
-		n := 1
-		if BaseOpcode(inst.Opcode) == "CS2R" && !strings.Contains(inst.Opcode, ".32") {
-			n = 2
-		}
-		return dst.Class == r.Class && r.Num >= dst.Num && r.Num < dst.Num+n, true
-	}
 	if BaseOpcode(inst.Opcode) == "SYNCS" {
 		ops := splitOperands(inst.Operands)
 		if len(ops) > 0 {
@@ -457,23 +442,7 @@ func defines(inst Instruction, r Register) (d, known bool) {
 	if !ok {
 		return false, false
 	}
-	n := 1
-	switch {
-	case strings.Contains(inst.Opcode, ".128"):
-		n = 4
-	case strings.Contains(inst.Opcode, ".64"):
-		n = 2
-	}
-	for _, def := range defs {
-		w := 1
-		if def.Class == GPR || def.Class == UGPR {
-			w = n
-		}
-		if def.Class == r.Class && r.Num >= def.Num && r.Num < def.Num+w {
-			return true, true
-		}
-	}
-	return false, true
+	return slices.Contains(defs, r), true
 }
 
 // globalTimerRead reports whether inst reads %globaltimer.

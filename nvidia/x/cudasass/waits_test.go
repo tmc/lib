@@ -188,6 +188,10 @@ func TestWaits(t *testing.T) {
 			Reason: "no exit condition depends on a %globaltimer read inside the loop",
 			Loads:  []uint64{0x30},
 		}}},
+		// A grid-stride copy, from StoreKVCache in a GB10 capture: the
+		// exit compares the index with R12, set before the loop, and the
+		// 128-bit load into R8 writes R8 to R11, not R12. It is not a wait.
+		{"grid-stride copy beside a vector load", gridStrideCopy, nil},
 		{"spin count", countedSpin, []cudasass.Wait{{
 			Function: "k", Address: 0x40, Class: cudasass.WaitCounted,
 			Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
@@ -263,3 +267,25 @@ func TestCheckWaits(t *testing.T) {
 		})
 	}
 }
+
+const gridStrideCopy = `
+	.section	.text.k,"ax",@progbits
+k:
+.text.k:
+        /*0000*/                   LDC.64 R16, c[0x0][0x380] ;
+        /*0010*/                   LDC.64 R2, c[0x0][0x390] ;
+        /*0020*/                   LDC R12, c[0x0][0x3a0] ;
+        /*0030*/                   S2R R25, SR_TID.X ;
+        /*0040*/                   MOV R24, 0x100 ;
+.L_x_0:
+        /*0050*/                   IMAD.WIDE R8, R25, 0x10, R16 ;
+        /*0060*/                   LDG.E.128.CONSTANT R8, desc[UR6][R8.64] ;
+        /*0070*/                   IMAD.WIDE R20, R25, 0x10, R2 ;
+        /*0080*/                   IADD R25, R24, R25 ;
+        /*0090*/                   ISETP.GE.AND P1, PT, R25, R12, PT ;
+        /*00a0*/                   STG.E.128 desc[UR6][R20.64], R8 ;
+        /*00b0*/              @!P1 BRA ` + "`" + `(.L_x_0) ;
+        /*00c0*/                   EXIT ;
+.L_x_1:
+        /*00d0*/                   BRA ` + "`" + `(.L_x_1);
+`
