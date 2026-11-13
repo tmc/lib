@@ -128,11 +128,11 @@ func (b *linuxSystemBackend) allowProcess(pidfd int, cookie uint64) error {
 	}
 	return b.selector.allow(pidfd, cookie)
 }
-func (b *linuxSystemBackend) removeProcess(pidfd int) error {
+func (b *linuxSystemBackend) removeProcess(pidfd int, cookie uint64) error {
 	if b.selector == nil {
 		return errors.New("bpf probe: task selector unavailable")
 	}
-	return b.selector.remove(pidfd)
+	return b.selector.remove(pidfd, cookie)
 }
 
 func (b *linuxSystemBackend) processCookie(pidfd int) (uint64, error) {

@@ -51,7 +51,7 @@ type systemBackend interface {
 	close() error
 	forgetTask(uint64, uint64, uint64) (int, error)
 	allowProcess(int, uint64) error
-	removeProcess(int) error
+	removeProcess(int, uint64) error
 	processCookie(int) (uint64, error)
 }
 
@@ -367,7 +367,10 @@ func (g *SystemGroup) AllowProcess(pidfd int, cookie uint64) error {
 
 // RemoveProcess revokes only the admission owned under the original caller
 // pidfd handle. It uses the group's duplicate, so a reused caller fd number
-// cannot select a different task. Existing queued records remain readable;
+// cannot select a different task. If task storage has a different cookie,
+// only this admission and its duplicate are released; replacement storage is
+// preserved. Lookup failure retains ownership and returns an error.
+// Existing queued records remain readable;
 // callers must retain this coverage boundary in their accounting.
 func (g *SystemGroup) RemoveProcess(pidfd int) error {
 	if g == nil {
@@ -378,11 +381,12 @@ func (g *SystemGroup) RemoveProcess(pidfd int) error {
 	if g.closed || g.backend == nil || !g.config.SelectedProcesses {
 		return errors.New("bpf probe: selected group required")
 	}
-	if _, ok := g.processes[pidfd]; !ok {
+	expected, ok := g.processes[pidfd]
+	if !ok {
 		return errors.New("bpf probe: unknown pidfd handle")
 	}
 	g.epoch++
-	if err := g.backend.removeProcess(pidfd); err != nil {
+	if err := g.backend.removeProcess(pidfd, expected); err != nil {
 		return err
 	}
 	delete(g.processes, pidfd)

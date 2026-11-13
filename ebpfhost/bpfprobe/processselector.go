@@ -46,7 +46,7 @@ func (s *processSelector) allow(pidfd int, cookie uint64) error {
 	s.handles[pidfd] = handle
 	return nil
 }
-func (s *processSelector) remove(pidfd int) error {
+func (s *processSelector) remove(pidfd int, expected uint64) error {
 	if s.closed || s.storage == nil {
 		return errors.New("bpf probe: inactive process selector")
 	}
@@ -54,9 +54,20 @@ func (s *processSelector) remove(pidfd int) error {
 	if !ok {
 		return errors.New("bpf probe: unowned pidfd handle")
 	}
-	err := s.storage.DeleteTaskStorage(int(handle.Fd()))
+	if expected == 0 {
+		return errors.New("bpf probe: zero expected process cookie")
+	}
+	cookie, err := s.storage.LookupTaskStorage(int(handle.Fd()))
 	if err != nil && !errors.Is(err, syscall.ENOENT) {
 		return err
+	}
+	// A pidfd can follow a TGID replacement after nonleader exec. Never delete
+	// storage belonging to a separately admitted replacement leader.
+	if err == nil && cookie == expected {
+		err = s.storage.DeleteTaskStorage(int(handle.Fd()))
+		if err != nil && !errors.Is(err, syscall.ENOENT) {
+			return err
+		}
 	}
 	if err := handle.Close(); err != nil {
 		return err

@@ -16,13 +16,15 @@ func (a *fakeSystemAttachment) Close() error   { a.closed++; return nil }
 func (a *fakeSystemAttachment) Disable() error { a.disabled++; return nil }
 
 type fakeSystemBackend struct {
-	queryCookie uint64
-	queryErr    error
-	queryHandle int
-	attachments []*fakeSystemAttachment
-	cpus        []int
-	failAt      int
-	closed      int
+	removeCookie uint64
+	removeErr    error
+	queryCookie  uint64
+	queryErr     error
+	queryHandle  int
+	attachments  []*fakeSystemAttachment
+	cpus         []int
+	failAt       int
+	closed       int
 }
 
 func (b *fakeSystemBackend) attach(c Config, cpu int) (systemAttachment, error) {
@@ -42,7 +44,10 @@ func (b *fakeSystemBackend) allowProcess(_ int, cookie uint64) error {
 	b.queryCookie = cookie
 	return nil
 }
-func (b *fakeSystemBackend) removeProcess(int) error                        { return nil }
+func (b *fakeSystemBackend) removeProcess(_ int, cookie uint64) error {
+	b.removeCookie = cookie
+	return b.removeErr
+}
 func (b *fakeSystemBackend) forgetTask(uint64, uint64, uint64) (int, error) { return 2, nil }
 func (b *fakeSystemBackend) processCookie(pidfd int) (uint64, error) {
 	b.queryHandle = pidfd
@@ -326,5 +331,121 @@ func TestSystemProcessAllowed(t *testing.T) {
 	all, _, _ := fakeSystem(t, 4)
 	if _, err := all.ProcessAllowed(11); err == nil {
 		t.Fatal("queried unselected group")
+	}
+}
+
+func TestSystemRemovePreservesExpectedCookie(t *testing.T) {
+	g, b, _ := fakeSystem(t, 4)
+	g.config.SelectedProcesses = true
+	g.config.MaxProcesses = 1
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	b.queryCookie = 456 // The canonical pidfd now resolves a separately admitted leader.
+	b.removeErr = syscall.EPERM
+	if err := g.RemoveProcess(11); !errors.Is(err, syscall.EPERM) {
+		t.Fatal("lost revocation error", err)
+	}
+	if b.removeCookie != 123 || g.processes[11] != 123 {
+		t.Fatal("failed revocation lost original cookie/ownership", b.removeCookie, g.processes)
+	}
+	b.removeErr = nil
+	if err := g.RemoveProcess(11); err != nil {
+		t.Fatal(err)
+	}
+	if b.removeCookie != 123 || len(g.processes) != 0 {
+		t.Fatal("revocation used replacement cookie", b.removeCookie, g.processes)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type selectorSystemBackend struct {
+	*fakeSystemBackend
+	selector *processSelector
+}
+
+func (b *selectorSystemBackend) allowProcess(fd int, cookie uint64) error {
+	return b.selector.allow(fd, cookie)
+}
+func (b *selectorSystemBackend) removeProcess(fd int, cookie uint64) error {
+	return b.selector.remove(fd, cookie)
+}
+func (b *selectorSystemBackend) processCookie(fd int) (uint64, error) { return b.selector.cookie(fd) }
+func (b *selectorSystemBackend) close() error {
+	return errors.Join(b.selector.close(), b.fakeSystemBackend.close())
+}
+
+func TestSystemReplacementAdmissionSurvivesOldRemoval(t *testing.T) {
+	g, base, _ := fakeSystem(t, 4)
+	g.config.SelectedProcesses = true
+	g.config.MaxProcesses = 2
+	storage := &fakeTaskAuthorization{}
+	old := &fakeProcessHandle{fd: 71}
+	replacement := &fakeProcessHandle{fd: 72}
+	selector := &processSelector{storage: storage, duplicate: func(fd int) (processHandle, error) {
+		if fd == 11 {
+			return old, nil
+		}
+		return replacement, nil
+	}}
+	g.backend = &selectorSystemBackend{fakeSystemBackend: base, selector: selector}
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	storage.cookie = 0 // Nonleader exec replaces the task; its old storage is gone.
+	if err := g.AllowProcess(22, 456); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := g.ProcessAllowed(11); err != nil || allowed {
+		t.Fatal("old admission remained current", allowed, err)
+	}
+	if err := g.RemoveProcess(11); err != nil {
+		t.Fatal(err)
+	}
+	if old.closed != 1 || replacement.closed != 0 || storage.deleteCalls != 0 {
+		t.Fatal("old removal affected replacement")
+	}
+	if allowed, err := g.ProcessAllowed(22); err != nil || !allowed {
+		t.Fatal("replacement authorization lost", allowed, err)
+	}
+	if len(g.processes) != 1 || g.processes[22] != 456 {
+		t.Fatal("replacement ledger lost", g.processes)
+	}
+	if err := g.RemoveProcess(22); err != nil {
+		t.Fatal(err)
+	}
+	if replacement.closed != 1 || storage.deleteCalls != 1 || storage.cookie != 0 {
+		t.Fatal("replacement did not revoke its own entry")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSystemRemovalLookupFailureRetainsOwnership(t *testing.T) {
+	g, base, _ := fakeSystem(t, 4)
+	g.config.SelectedProcesses = true
+	g.config.MaxProcesses = 1
+	storage := &fakeTaskAuthorization{}
+	handle := &fakeProcessHandle{fd: 71}
+	selector := &processSelector{storage: storage, duplicate: func(int) (processHandle, error) { return handle, nil }}
+	g.backend = &selectorSystemBackend{fakeSystemBackend: base, selector: selector}
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	storage.lookupErr = syscall.EPERM
+	if err := g.RemoveProcess(11); !errors.Is(err, syscall.EPERM) {
+		t.Fatal("lookup refusal lost", err)
+	}
+	if g.processes[11] != 123 || len(selector.handles) != 1 || handle.closed != 0 || storage.deleteCalls != 0 {
+		t.Fatal("uncertain lookup discarded ownership")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if handle.closed != 1 {
+		t.Fatal("close did not retain duplicate cleanup")
 	}
 }
