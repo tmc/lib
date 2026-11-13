@@ -49,6 +49,13 @@ type Megakernel struct {
 	// builds a megakernel anew, as [Plan.Megakernel] does, starts
 	// without a bound and must set it.
 	MaxL2PreloadBytes int64
+
+	// Placement is the measured record of where the blocks of a launch
+	// land on the device the megakernel will run on. It is supplied by
+	// the caller and has no default. Like MaxL2PreloadBytes it is a
+	// fact, the one a binding ([StageImpl.Groups]) is checked against,
+	// and not a choice: a plan signature does not sign it.
+	Placement BlockPlacement
 }
 
 // A MegaStage describes one stage inside a [Megakernel].
@@ -489,8 +496,14 @@ func (p *Plan) Megakernel(name string) (Megakernel, error) {
 	}, nil
 }
 
-// Grid returns the persistent megakernel's 1D launch grid and 256-thread block.
+// Grid returns the persistent megakernel's 1D launch grid and 256-thread
+// block. The grid is the stages' blocks; a bound megakernel
+// ([Megakernel.Bind]) is launched on one block per position of its
+// placement record, its idle blocks included.
 func (m Megakernel) Grid() (grid, block [3]int) {
+	if m.bound() {
+		return [3]int{m.boundGrid(), 1, 1}, [3]int{256, 1, 1}
+	}
 	total := 0
 	for _, st := range m.Stages {
 		total += st.Blocks
@@ -730,7 +743,9 @@ func (m Megakernel) cudaSource(lineInfo bool) (string, []StageLineSpan, error) {
 	fmt.Fprintf(&b, "    epoch = eg_ready_resolve_epoch(&ready[%d], epoch, %d);\n", m.EpochSlot(), grid[0])
 	fmt.Fprintf(&b, "    unsigned* const eg_abort = eg_ready_abort(ready, %d);\n", m.AbortSlot())
 
-	for _, st := range m.Stages {
+	for j, i := range m.dispatchOrder() {
+		st := m.Stages[i]
+		b.WriteString(m.idleCUDA(j))
 		gx, gy, gz := st.Grid[0], st.Grid[1], st.Grid[2]
 		fmt.Fprintf(&b, "    if (eg_bid < %d) {\n", st.BlockBase+st.Blocks)
 		fmt.Fprintf(&b, "        const int eg_local = eg_bid - %d;\n", st.BlockBase)

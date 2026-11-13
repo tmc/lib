@@ -9,8 +9,8 @@ import (
 // the same bytes. The zero value is the stage as emitted without one.
 //
 // The plain source ([Megakernel.CUDA], [Megakernel.Source] and their line
-// info forms) implements Hints and a Preload to [LoadL2]. No emitter
-// implements another choice, and
+// info forms) implements Hints, a Preload to [LoadL2] and Groups. No
+// emitter implements another choice, and
 // the other emitters implement none: a megakernel that makes a choice its
 // emitter does not implement is refused, so that no caller takes the plain
 // source for a variant.
@@ -20,16 +20,23 @@ type StageImpl struct {
 	Preload []Preload  // loads issued before the stage's wait
 	Handoff Handoff    // how the stage publishes its outputs
 	Hints   []LoadHint // L2 eviction priorities on the stage's own loads
+
+	// Groups are the sharing groups of [Megakernel.Placement] the
+	// stage's blocks are to land in. A megakernel is bound when any
+	// stage names groups, and then every stage must; [Megakernel.Bind]
+	// numbers the blocks so that they land there.
+	Groups []int `json:",omitempty"`
 }
 
 // IsZero reports whether s selects the plain emission.
 func (s StageImpl) IsZero() bool {
-	return !s.Rolled && !s.DryPass && len(s.Preload) == 0 && s.Handoff == HandoffCounter && len(s.Hints) == 0
+	return !s.Rolled && !s.DryPass && len(s.Preload) == 0 && s.Handoff == HandoffCounter && len(s.Hints) == 0 &&
+		len(s.Groups) == 0
 }
 
 // choices returns the name of each choice s makes, leaving out those the
-// plain emitter implements, the load hints and the preloads to L2, if
-// plain is true.
+// plain emitter implements, the load hints, the preloads to L2 and the
+// groups, if plain is true.
 func (s StageImpl) choices(plain bool) []string {
 	var c []string
 	if !plain {
@@ -50,6 +57,9 @@ func (s StageImpl) choices(plain bool) []string {
 	}
 	if s.Handoff != HandoffCounter {
 		c = append(c, s.Handoff.String())
+	}
+	if !plain && len(s.Groups) > 0 {
+		c = append(c, groupsChoice(s.Groups))
 	}
 	return c
 }
@@ -142,8 +152,11 @@ func (i MegaImpl) choices() []string {
 
 // implErr returns an error naming the first implementation choice of m
 // that its emitter does not implement. The plain emitter implements load
-// hints and preloads to L2; the others implement nothing.
+// hints, preloads to L2 and groups; the others implement nothing.
 func (m Megakernel) implErr(plain bool) error {
+	if r := m.launchBindRefusal(); m.bound() && r != "" {
+		return fmt.Errorf("megakernel %s: %s", m.Name, r)
+	}
 	if c := m.Impl.choices(); len(c) > 0 {
 		return fmt.Errorf("megakernel %s: %s is not implemented", m.Name, c[0])
 	}
@@ -198,6 +211,15 @@ func (r ImplRefusal) String() string {
 //     [Megakernel.NeedsResourceCheck].
 //   - WarmCodeBlocks is at most the launch's blocks, and ExpertPrefetch
 //     needs a top-k routing stage to learn the experts from.
+//   - Groups need a measured [Megakernel.Placement]. Once one stage
+//     names groups every stage must, each group must be one a block of
+//     a launch lands in and be named once, and the stage's blocks must
+//     fit the places its groups offer at one block per SM, the shape
+//     the record measures. Its blocks, as numbered, must be positions
+//     of the record that land in those groups ([Megakernel.Bind]
+//     numbers them so), and the stages' block ranges must not overlap.
+//     Stages may share a group; which do is what
+//     [Megakernel.StageGroups] reports.
 func (m Megakernel) ImplRefusals() []ImplRefusal {
 	var refused []ImplRefusal
 	add := func(stage int, choice, reason string) {
@@ -229,6 +251,16 @@ func (m Megakernel) ImplRefusals() []ImplRefusal {
 			}
 			add(i, h.String(), reason)
 		}
+		if m.bound() {
+			reason := m.groupsRefusal(i)
+			if reason == "" {
+				reason = m.landsRefusal(i)
+			}
+			add(i, groupsChoice(st.Impl.Groups), reason)
+		}
+	}
+	if m.bound() {
+		add(-1, "Groups", m.launchBindRefusal())
 	}
 	if n := m.Impl.WarmCodeBlocks; n != 0 {
 		add(-1, fmt.Sprintf("WarmCodeBlocks %d", n), m.warmCodeRefusal(n))
