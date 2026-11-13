@@ -1,0 +1,45 @@
+// Package bwprobe measures how a device's memory bandwidth grows with the
+// streaming multiprocessors that use it, and how two launches on disjoint
+// sets of SMs divide it when they run at once.
+//
+// The probe's kernels (Source) run for a window of device time, not over
+// a fixed amount of work: the first block of a launch, or of either of two
+// launches that share a control word, sets a deadline, and every block
+// works until it. bw_copy copies 4 KiB chunks of one buffer to another,
+// reading and writing through L2 only; bw_fma runs multiply-adds on
+// registers. A chunk counts if it began inside the window and ended by the
+// deadline, and a launch's rate is its counted chunks over the span from
+// the first counted chunk's start to the last one's end, both read from
+// %globaltimer on the device. A launch counts only if every block started
+// before the window opened, stayed on one SM and counted work, so that a
+// pair that counts was running together for the whole window: [Decode]
+// checks this, and [Overlap] measures it.
+//
+// [Plan] lists the arms. The DRAM-bound copy, over a working set several
+// times the L2 size the driver reports, runs alone on a growing number of
+// SMs, chosen two ways: by the grid (one block of [Threads] threads per
+// SM) and by a green context of whole SM groups of package cudagreen.
+// Then it runs beside a second launch in a green context of the other
+// groups: the same copy, a copy over a working set well under the L2
+// size, and multiply-adds that touch no memory, the control that should
+// not interfere through memory. An A/A arm runs one alone arm again under
+// another name.
+//
+// The device test runs every arm in each of several fresh processes, in
+// mirrored order, and writes one [Sample] per run; [Reduce] turns them
+// into the [Record]: rates alone by SM count, and per pair each side's
+// rate, its ratio to the same work alone on as many SMs, the sum, and
+// the A/A ratio. [DecodeRecord] refuses a record that is incomplete or
+// inconsistent.
+//
+// A Record is one device's measurement. It holds what one device, under
+// one driver and one revision of this probe, did; nothing in it carries
+// over to another device or to several devices.
+//
+// The device test runs only when BWPROBE_OUT names a directory to create,
+// and skips without a CUDA device.
+//
+// This package is outside the compatibility promise of
+// github.com/tmc/lib/nvidia. Its API may change or be removed in patch
+// releases.
+package bwprobe

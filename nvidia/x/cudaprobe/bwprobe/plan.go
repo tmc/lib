@@ -1,0 +1,128 @@
+package bwprobe
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Work a launch does, for [Part.Work].
+const (
+	WorkDRAM = "dram" // bw_copy over a working set several times the L2 size
+	WorkL2   = "l2"   // bw_copy over a working set well under the L2 size
+	WorkFMA  = "fma"  // bw_fma: registers only
+)
+
+// Ways a launch is kept to some of the device's SMs, for [Part.Restrict].
+const (
+	ByGrid  = "grid"  // one block per SM, as many blocks as SMs
+	ByGreen = "green" // a green context of whole SM groups, one block per SM it holds
+)
+
+// Kinds of arm.
+const (
+	KindAlone = "alone" // one launch
+	KindPair  = "pair"  // two launches on disjoint green contexts, sharing a window
+	KindAA    = "aa"    // an alone arm again, under another name
+)
+
+// A Part is one launch of an arm.
+type Part struct {
+	Work     string `json:"work"`
+	Restrict string `json:"restrict"`
+	SMs      int    `json:"sms"`              // blocks, and SMs the launch may use
+	Groups   int    `json:"groups,omitempty"` // green: SM groups of the context
+}
+
+// An Arm is one configuration the probe times.
+type Arm struct {
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`
+	Parts []Part `json:"parts"` // one, or two for a pair
+}
+
+// AloneName returns the name of the alone arm of p.
+func AloneName(p Part) string {
+	return fmt.Sprintf("%s/%s/%s/%d", KindAlone, p.Restrict, p.Work, p.SMs)
+}
+
+// PairName returns the name of the pair arm of a and b.
+func PairName(a, b Part) string {
+	return fmt.Sprintf("%s/%s+%s/%d+%d", KindPair, a.Work, b.Work, a.SMs, b.SMs)
+}
+
+// GridSMs returns the SM counts the grid arms use on a device of sms SMs
+// split into groups of granule: 1, 2 and 4, then every multiple of the
+// granule, then sms.
+func GridSMs(sms, granule int) []int {
+	var out []int
+	for _, n := range []int{1, 2, 4} {
+		if n < granule && n <= sms {
+			out = append(out, n)
+		}
+	}
+	for n := granule; n < sms; n += granule {
+		out = append(out, n)
+	}
+	out = append(out, sms)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Plan returns the arms for a device of sms SMs whose driver splits them
+// into groups of granule SMs, of which a green context may combine up to
+// groups:
+//
+//   - DRAM-bound copy alone, by grid at each of [GridSMs], and by green
+//     context at every whole number of groups;
+//   - L2-resident copy and register-only multiply-adds alone in green
+//     contexts of 1 to groups-1 groups;
+//   - an A/A arm: the DRAM copy by grid on every SM again;
+//   - for every split of the groups into k and groups-k, a pair of the
+//     DRAM copy with each of the DRAM copy, the L2 copy and the
+//     multiply-adds, the other launch on the k groups.
+func Plan(sms, granule, groups int) ([]Arm, error) {
+	if sms < 2 || granule < 1 || groups < 2 || granule*groups > sms {
+		return nil, fmt.Errorf("plan: %d SMs in %d groups of %d", sms, groups, granule)
+	}
+	var arms []Arm
+	alone := func(p Part) {
+		arms = append(arms, Arm{Name: AloneName(p), Kind: KindAlone, Parts: []Part{p}})
+	}
+	green := func(work string, k int) Part {
+		return Part{Work: work, Restrict: ByGreen, SMs: k * granule, Groups: k}
+	}
+	for _, n := range GridSMs(sms, granule) {
+		alone(Part{Work: WorkDRAM, Restrict: ByGrid, SMs: n})
+	}
+	for k := 1; k <= groups; k++ {
+		alone(green(WorkDRAM, k))
+	}
+	for _, w := range []string{WorkL2, WorkFMA} {
+		for k := 1; k < groups; k++ {
+			alone(green(w, k))
+		}
+	}
+	all := Part{Work: WorkDRAM, Restrict: ByGrid, SMs: sms}
+	arms = append(arms, Arm{Name: KindAA + strings.TrimPrefix(AloneName(all), KindAlone), Kind: KindAA, Parts: []Part{all}})
+	for _, w := range []string{WorkDRAM, WorkL2, WorkFMA} {
+		for k := 1; k < groups; k++ {
+			a, b := green(w, k), green(WorkDRAM, groups-k)
+			arms = append(arms, Arm{Name: PairName(a, b), Kind: KindPair, Parts: []Part{a, b}})
+		}
+	}
+	return arms, nil
+}
+
+// Order returns the order in which process p runs the arms: forward and
+// then backward in even processes, backward and then forward in odd ones,
+// so that every arm runs once in each half and the halves mirror.
+func Order(arms []Arm, p int) []Arm {
+	fwd := slices.Clone(arms)
+	rev := slices.Clone(arms)
+	slices.Reverse(rev)
+	if p%2 == 1 {
+		fwd, rev = rev, fwd
+	}
+	return append(fwd, rev...)
+}
