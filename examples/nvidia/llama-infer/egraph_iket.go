@@ -114,6 +114,13 @@ type egraphIKET struct {
 	hasCost bool
 	sigs    map[*cudalower.Plan]string
 
+	// l2GBps is the measured L2 rate the step is priced as replayed at,
+	// or 0; level and levelReason are the memory level priceStep chose
+	// for the step's bytes, and why.
+	l2GBps      float64
+	level       string
+	levelReason string
+
 	// Set by alloc.
 	launches []egraphStepLaunch
 	bufs     []egraphIKETBuffer // by slot, then one per megakernel launch
@@ -402,6 +409,67 @@ func (ik *egraphIKET) bindLaunches(eg *egraphDecoder) error {
 			return fmt.Errorf("e-graph iket: kernel %s never launches in a decode step", k.name)
 		}
 	}
+	return ik.priceStep(eg)
+}
+
+// replay prices the decode step as one pass of many, at l2GBps, the
+// device's L2 read rate as measured, for the bytes of a step that fits in
+// its L2, whose size the driver reported. Each step reads what the one
+// before it read, so a step that fits finds its bytes still in L2.
+func (ik *egraphIKET) replay(l2GBps float64) error {
+	if l2GBps <= 0 {
+		return fmt.Errorf("e-graph iket: L2 rate %g GB/s is not positive", l2GBps)
+	}
+	// deviceProfile reads the size through the driver attribute; any
+	// other value, probed or not, was read elsewhere.
+	if l2 := ik.profile.L2Bytes; l2.Source != cudadevicetable.Probed || l2.Instrument != "DevAttrL2CacheSize" || l2.Value <= 0 {
+		return fmt.Errorf("e-graph iket: no L2 size read from the device (%s, %q)", l2.Source, l2.Instrument)
+	}
+	if !ik.hasCost {
+		return errors.New("e-graph iket: an L2 rate needs a device with a measured ceiling")
+	}
+	ik.cost.Replay = true
+	ik.cost.L2Bytes = uint64(ik.profile.L2Bytes.Value)
+	ik.cost.L2GBps = l2GBps
+	ik.l2GBps = l2GBps
+	return nil
+}
+
+// priceStep decides, for a step priced by [egraphIKET.replay], the memory
+// level the cost model prices every plan kernel of the step at: L2 if the
+// bytes of the step's plan kernels together fit in L2, and the memory
+// bandwidth otherwise. Attention kernels are not plan kernels and are not
+// counted.
+func (ik *egraphIKET) priceStep(eg *egraphDecoder) error {
+	if ik.l2GBps == 0 {
+		return nil
+	}
+	step := &cudalower.Plan{Name: "decode_step"}
+	for _, l := range ik.launches {
+		m, mega := eg.megas[l.plan]
+		switch {
+		case l.plan == nil:
+		case mega:
+			for _, st := range m.Stages {
+				step.Kernels = append(step.Kernels, st.Kernel)
+			}
+		case l.kern != nil:
+			step.Kernels = append(step.Kernels, *l.kern)
+		}
+	}
+	cfg := ik.cost
+	cfg.Replay = true
+	est, err := step.EstimateKernels(cfg)
+	if err != nil {
+		return fmt.Errorf("e-graph iket: %w", err)
+	}
+	if len(est) == 0 {
+		return errors.New("e-graph iket: the decode step has no plan kernel to price")
+	}
+	ik.level, ik.levelReason = est[0].Level, est[0].Reason
+	// Each kernel is priced alone below; it is priced at L2 only when
+	// the whole step fits there.
+	ik.cost.Replay = ik.level == cudalower.LevelL2
 	return nil
 }
 
@@ -911,6 +979,10 @@ func (ik *egraphIKET) spans(eg *egraphDecoder, step, pos int, ts []egraphTiming)
 			"SampleRate":           1,
 		},
 	}}
+	if ik.level != "" {
+		out[0].Attrs["egraph.memory_level"] = ik.level
+		out[0].Attrs["egraph.memory_level_reason"] = ik.levelReason
+	}
 	for _, g := range groups {
 		out = append(out, cudaotlp.Span{
 			TraceID: ik.traceID, SpanID: g.id, ParentID: stepID, Name: egraphSection(g.layer), Start: g.start, End: max(g.end, g.start+1),

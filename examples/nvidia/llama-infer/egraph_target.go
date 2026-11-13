@@ -13,8 +13,8 @@ import (
 )
 
 // deviceProfile returns the profile of dev: its product's datasheet
-// profile ([cudadevicetable.LookupDevice]), with the SM count and shared
-// memory limits read from dev. A device whose name names no listed
+// profile ([cudadevicetable.LookupDevice]), with the SM count, shared
+// memory limits and L2 size read from dev. A device whose name names no listed
 // product, of a target whose products differ in bandwidth, as an sm_89
 // device not named L4, L40S or RTX 4090, is an error.
 func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
@@ -38,6 +38,7 @@ func deviceProfile(dev *cuda.Device) (cudadevicetable.Profile, error) {
 		{&p.SMs, driver.DevAttrMultiprocessorCount, "DevAttrMultiprocessorCount"},
 		{&p.SharedPerBlock, driver.DevAttrMaxSharedMemoryPerBlock, "DevAttrMaxSharedMemoryPerBlock"},
 		{&p.SharedPerBlockOptin, driver.DevAttrMaxSharedMemoryPerBlockOptin, "DevAttrMaxSharedMemoryPerBlockOptin"},
+		{&p.L2Bytes, driver.DevAttrL2CacheSize, "DevAttrL2CacheSize"},
 		{&p.SharedPerSM, driver.DevAttrMaxSharedMemoryPerMultiprocessor, "DevAttrMaxSharedMemoryPerMultiprocessor"},
 	} {
 		n, err := dev.Attribute(a.attr)

@@ -80,6 +80,12 @@ type egraphOptions struct {
 	IKET      bool
 	IKETDelay egraphIKETDelay
 
+	// L2GBps, with IKET, is the device's L2 read rate in GB/s, as
+	// measured. With it, the cost model prices a decode step whose plan
+	// kernels' bytes fit in the device's L2 at this rate, as a step run
+	// after one that read the same bytes ([egraphIKET.replay]).
+	L2GBps float64
+
 	// PrefillRows, with Attn, prefills in chunks of this many rows: 0
 	// prefills token by token, < 0 picks the cache length.
 	PrefillRows int

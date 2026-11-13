@@ -353,6 +353,11 @@ func newEgraphDecoder(dev *cuda.Device, cfg *ModelConfig, gpuW *GPUModelWeights,
 	}
 	if opt.IKET {
 		eg.ik = newEgraphIKET(opt.Profile, opt.IKETDelay)
+		if opt.L2GBps != 0 {
+			if err := eg.ik.replay(opt.L2GBps); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if err := eg.compile(dev, opt.PDL); err != nil {
 		return nil, err

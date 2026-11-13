@@ -79,6 +79,7 @@ var (
 	egraphEmitFlag        = flag.String("egraph-emit", "", "write the e-graph kernels for -egraph-target, planned for -model's config.json, to this directory and exit; needs no GPU")
 	egraphTargetFlag      = flag.String("egraph-target", "sm_121a", "with -egraph-emit, the target or product to plan for, such as sm_103a, GB300 or H200; with -egraph, it must name this device's target (default: the device's)")
 	egraphIKETFlag        = flag.String("egraph-iket", "", "with -egraph and -egraph-attn, time every generated decode kernel per CTA with IKET and write the session, decode step, layer and kernel spans to this file as OTLP JSONL")
+	egraphL2GBpsFlag      = flag.Float64("egraph-l2-gbps", 0, "with -egraph-iket, the device's L2 read rate in GB/s, as measured: the cost model then prices a decode step whose bytes fit in the device's L2, whose size it reads from the driver, at this rate")
 	egraphIKETDelayFlag   = flag.String("egraph-iket-delay", "", "with -egraph-iket, kernel:ns plants a busy-wait of ns nanoseconds at the end of every CTA of decode kernel kernel (the index -egraph-iket prints), for a positive control")
 	egraphCrossLayerFlag  = flag.Bool("egraph-cross-layer", false, "with -egraph, fuse each layer's post plan with the next layer's attn_in plan across the inter-layer boundary")
 	egraphPTXASLoopFlag   = flag.Bool("egraph-ptxas-loop", false, "with -egraph, refine generated decode plans with closed-loop ptxas -v spill and register feedback")
@@ -497,6 +498,9 @@ func runGPUInference(
 	if *egraphIKETDelayFlag != "" && *egraphIKETFlag == "" {
 		return errors.New("-egraph-iket-delay needs -egraph-iket")
 	}
+	if *egraphL2GBpsFlag != 0 && *egraphIKETFlag == "" {
+		return errors.New("-egraph-l2-gbps needs -egraph-iket")
+	}
 	iketDelay, err := parseEgraphIKETDelay(*egraphIKETDelayFlag)
 	if err != nil {
 		return err
@@ -595,6 +599,7 @@ func runGPUInference(
 			Autonomous:   *egraphAutonomousFlag,
 			IKET:         *egraphIKETFlag != "",
 			IKETDelay:    iketDelay,
+			L2GBps:       *egraphL2GBpsFlag,
 		})
 		if eg != nil {
 			defer func() {

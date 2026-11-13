@@ -74,6 +74,11 @@ func newBoundIKETDecoder(t testing.TB, cfg *ModelConfig, opt egraphOptions) *egr
 		},
 		ik: newEgraphIKET(opt.Profile, opt.IKETDelay),
 	}
+	if opt.L2GBps != 0 {
+		if err := eg.ik.replay(opt.L2GBps); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if opt.Mega {
 		for _, p := range eg.decodePlans() {
 			if eg.megas[p], err = p.Megakernel(""); err != nil {
