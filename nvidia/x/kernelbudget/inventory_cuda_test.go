@@ -84,7 +84,7 @@ func archFindings(archs []string, fn, why string) map[string]string {
 // cudaSites are the kernel sites of the nvidia/x/cuda* packages.
 var cudaSites = func() map[string]site {
 	m := make(map[string]site)
-	for _, s := range []map[string]site{cudaSitesA, cudaSitesB, cudaSitesC, cudaSitesD, cudaSitesE, cudaSitesF} {
+	for _, s := range []map[string]site{cudaSitesA, cudaSitesB, cudaSitesC, cudaSitesD, cudaSitesE, cudaSitesF, cudaprobeSites} {
 		maps.Copy(m, s)
 	}
 	return m
