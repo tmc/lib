@@ -201,6 +201,9 @@ To summarize an IKET trace, check a region DAG, or export Chrome/Perfetto JSON:
 To compare two IKET span JSONL traces node by node and write a differential trace:
   cudaprof iket-diff [-a-name NAME] [-b-name NAME] [-otlp FILE] [-top N] [-json] a.jsonl b.jsonl
 
+To check that the kernels a capture launched carry out a step plan's launch ops:
+  cudaprof plan-check -plan ops.json [-skip N] [-steps N] [-json] capture.pprof
+
 To plan an adaptive one-sided NCCL GIN collective across network rails:
   cudaprof gin [-ranks N] [-op alltoall|allreduce|reducescatter|allgather] [-bytes N] [-contexts N] [-rails N] [-degraded N] [-stalled N] [-json]
 
@@ -279,6 +282,7 @@ func commands() []command {
 		{name: "correlate", run: func(args []string) error { return runCorrelateCommand(args[1:]) }},
 		{name: "compare", run: func(args []string) error { return runCompareCommand(args[1:], os.Stdout) }},
 		{name: "delta", usage: deltaUsage, run: func(args []string) error { return runDeltaCommand(args[1:], os.Stdout, os.Stderr) }},
+		{name: "plan-check", usage: planCheckUsage, run: func(args []string) error { return runPlanCheckCommand(args[1:], os.Stdout) }},
 		{name: "iterations", usage: iterationsUsage, run: func(args []string) error { return runIterationsCommand(args[1:], os.Stdout) }},
 		{name: "ab", run: func(args []string) error { return runABCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "kernels", run: func(args []string) error { return runKernelsCommand(args[1:], os.Stdout) }},
