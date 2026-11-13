@@ -97,3 +97,27 @@ func ExampleSystemGroup_ForgetTask() {
 	fmt.Println(err != nil)
 	// Output: true
 }
+
+func TestDecodeProcessGeneration(t *testing.T) {
+	for _, size := range []int{184, 256} {
+		for _, tt := range []struct {
+			value, flags uint64
+			valid        bool
+		}{{123, 3, true}, {0, 5, true}, {0, 0, false}, {0, 3, false}, {123, 5, false}, {123, 7, false}, {123, 11, false}, {0, 1, false}} {
+			b := make([]byte, size)
+			binary.LittleEndian.PutUint64(b[size-16:], tt.value)
+			binary.LittleEndian.PutUint64(b[size-8:], tt.flags)
+			_, err := DecodeEvent(b)
+			if (err == nil) != tt.valid {
+				t.Fatalf("size%d value%d flags%d err%v", size, tt.value, tt.flags, err)
+			}
+		}
+	}
+}
+
+func ExampleProbe_ProcessGenerationFailures() {
+	var probe Probe
+	_, err := probe.ProcessGenerationFailures()
+	fmt.Println(err != nil)
+	// Output: true
+}

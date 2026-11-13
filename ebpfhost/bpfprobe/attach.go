@@ -17,6 +17,10 @@ import (
 // explicit system-wide attachment. Offset is an ELF file offset, not a
 // runtime virtual address. Return requests a uretprobe.
 type Config struct {
+	// ProcessGeneration captures the TGID leader start_boottime directly from
+	// the kernel. It appends an identity footer; ordinary attachment is opt-in.
+	ProcessGeneration   bool
+	processLeaderOffset uint32
 	// UserStack captures up to eight user instruction addresses in a bounded
 	// 1024-entry stack map. Symbols and Go goroutine identities are not inferred.
 	UserStack bool
@@ -98,6 +102,13 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 // ArgumentsMask marks successfully acquired slots. Return probes have no
 // arguments; ReturnValue alone is the return register observation.
 type Event struct {
+	// ProcessGeneration is the group leader start_boottime in kernel boot
+	// nanoseconds. It is acquired at the probe, never inferred during draining.
+	ProcessGenerationRequested, ProcessGenerationKnown bool
+	ProcessGeneration                                  uint64
+	// ProcessGenerationError is one when a bounded kernel identity read failed
+	// or produced zero. An omitted identity has Requested=false and Error=0.
+	ProcessGenerationError uint32
 	// MemoryRequested distinguishes a configured read from omitted collection.
 	// MemoryKnown means the entire requested copy succeeded. MemoryError uses
 	// the same bits as OutputError. Memory is owned by this event.
@@ -125,9 +136,10 @@ type Event struct {
 }
 
 // DecodeEvent decodes a little-endian normalized uprobe record. Legacy
-// records contain 168 bytes; configured memory reads append a 72-byte footer.
+// records contain 168 bytes; configured memory reads append 72 bytes.
+// ProcessGeneration appends another 16 bytes after either record layout.
 func DecodeEvent(data []byte) (Event, error) {
-	if len(data) != 168 && len(data) != 240 {
+	if len(data) != 168 && len(data) != 240 && len(data) != 184 && len(data) != 256 {
 		return Event{}, errors.New("bpf probe: invalid event size")
 	}
 	var words [21]uint64
@@ -161,7 +173,7 @@ func DecodeEvent(data []byte) (Event, error) {
 	if !e.ReturnKnown {
 		copy(e.Arguments[:], words[3:14])
 	}
-	if len(data) == 240 {
+	if len(data) == 240 || len(data) == 256 {
 		meta := binary.LittleEndian.Uint64(data[232:])
 		size := int(meta & 0xffff)
 		e.MemoryRequested = meta&(1<<16) != 0
@@ -174,6 +186,18 @@ func DecodeEvent(data []byte) (Event, error) {
 			e.Memory = append([]byte(nil), data[168:168+size]...)
 		}
 	}
+	if len(data) == 184 || len(data) == 256 {
+		offset := len(data) - 16
+		value := binary.LittleEndian.Uint64(data[offset:])
+		flags := binary.LittleEndian.Uint64(data[offset+8:])
+		e.ProcessGenerationRequested = flags&1 != 0
+		e.ProcessGenerationKnown = flags&2 != 0
+		e.ProcessGenerationError = uint32(flags >> 2)
+		if flags & ^uint64(7) != 0 || !e.ProcessGenerationRequested || (e.ProcessGenerationKnown && (value == 0 || e.ProcessGenerationError != 0)) || (!e.ProcessGenerationKnown && (value != 0 || e.ProcessGenerationError != 1)) {
+			return Event{}, errors.New("bpf probe: invalid process generation flags")
+		}
+		e.ProcessGeneration = value
+	}
 	return e, nil
 }
 
@@ -185,6 +209,7 @@ type Probe struct {
 	TaskExecOffset, TaskExecSize uint32
 	KernelBTFHash                string
 	TaskStartOffset              uint32
+	TaskGroupLeaderOffset        uint32
 	mu                           sync.Mutex
 	ring                         *Ring
 	perf                         *os.File
@@ -336,4 +361,25 @@ func validateConfig(c Config) (Config, error) {
 		c.Capacity = 1 << 20
 	}
 	return c, nil
+}
+
+// ProcessGenerationFailures reports refused leader identity reads, including
+// events dropped by a full ring. Probes configured without ProcessGeneration
+// have no such counter; their map lookup returns an error, never a zero count.
+func (p *Probe) ProcessGenerationFailures() (uint64, error) {
+	if p == nil {
+		return 0, errors.New("bpf probe: nil probe")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return 0, errors.New("bpf probe: closed")
+	}
+	key := make([]byte, 4)
+	value := make([]byte, 8)
+	binary.LittleEndian.PutUint32(key, 9)
+	if err := p.counts.Lookup(key, value); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint64(value), nil
 }

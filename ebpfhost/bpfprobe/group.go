@@ -79,8 +79,9 @@ func (p *Probe) Disable() error {
 // Add installs additional task attachments into the same ordered event ring.
 // At most 256 attachments may be installed over a group's lifetime. Existing
 // attachments continue observing during setup; new attachments start sequentially.
-// Capacity must match the original group. Stack/output acquisition requires maps
-// provisioned by the original configurations; Add never creates replacement maps.
+// Capacity must match the original group. Stack/output acquisition and
+// ProcessGeneration require maps and task layout provisioned by the original
+// configurations; Add never creates replacement maps.
 //
 // verify must validate process/task birth identities before and after attachment.
 // It runs under the group mutation lock and must not call group methods. A nil
@@ -131,10 +132,13 @@ func (g *Group) Add(configs []Config, verify func() error) error {
 		if usesOutputMaps(c) && len(g.extras) != 2 {
 			return errors.New("bpf probe: group has no output maps")
 		}
-		if (c.generationOffset != 0 && c.generationOffset != g.TaskStartOffset) || (c.execOffset != 0 && c.execOffset != g.TaskExecOffset) || (c.execSize != 0 && c.execSize != g.TaskExecSize) {
+		if c.ProcessGeneration && g.TaskGroupLeaderOffset == 0 {
+			return errors.New("bpf probe: group has no process generation layout")
+		}
+		if (c.generationOffset != 0 && c.generationOffset != g.TaskStartOffset) || (c.processLeaderOffset != 0 && c.processLeaderOffset != g.TaskGroupLeaderOffset) || (c.execOffset != 0 && c.execOffset != g.TaskExecOffset) || (c.execSize != 0 && c.execSize != g.TaskExecSize) {
 			return errors.New("bpf probe: inconsistent group task layout")
 		}
-		c.generationOffset, c.execOffset, c.execSize = g.TaskStartOffset, g.TaskExecOffset, g.TaskExecSize
+		c.generationOffset, c.processLeaderOffset, c.execOffset, c.execSize = g.TaskStartOffset, g.TaskGroupLeaderOffset, g.TaskExecOffset, g.TaskExecSize
 		validated[i] = c
 	}
 	if err := verify(); err != nil {

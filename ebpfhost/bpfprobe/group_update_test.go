@@ -119,7 +119,9 @@ func TestGroupAddValidation(t *testing.T) {
 			c.MemoryRead = &MemoryRead{Size: 8, AtReturn: true}
 			c.CorrelationTag = 1
 		}},
+		{"process generation", func(g *Group, c *Config) { c.ProcessGeneration = true }},
 		{"layout", func(g *Group, c *Config) { c.execOffset = 9 }},
+		{"leader layout", func(g *Group, c *Config) { g.TaskGroupLeaderOffset = 8; c.processLeaderOffset = 16 }},
 		{"inherit", func(g *Group, c *Config) { c.InheritThreads = true }},
 		{"limit", func(g *Group, c *Config) { g.probes = make([]*Probe, 256) }},
 		{"disabled", func(g *Group, c *Config) { g.disabled = true }},
@@ -299,5 +301,20 @@ func TestGroupAddPreservesOptionalMaps(t *testing.T) {
 	}
 	if err := g.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGroupAddProcessGenerationLayout(t *testing.T) {
+	g := updateGroup()
+	g.TaskStartOffset, g.TaskGroupLeaderOffset = 24, 40
+	var got Config
+	g.attach = func(c Config, _ *Probe) error { got = c; return nil }
+	c := updateConfig(t)
+	c.ProcessGeneration = true
+	if err := g.Add([]Config{c}, updateVerify); err != nil {
+		t.Fatal(err)
+	}
+	if !got.ProcessGeneration || got.generationOffset != 24 || got.processLeaderOffset != 40 {
+		t.Fatalf("attached %+v, want group task layout", got)
 	}
 }

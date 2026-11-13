@@ -15,7 +15,9 @@ type SystemConfig struct {
 }
 
 // SystemGroup owns one ring and shared bounded correlation maps. Its zero
-// value is not usable. Each attachment change is a coverage boundary: target
+// value is not usable. All attachments acquire the kernel TGID leader
+// generation; kernel BTF must describe group_leader as a task_struct pointer.
+// Each attachment change is a coverage boundary: target
 // tasks are not stopped during Add or Remove. Read requires one consumer.
 type SystemGroup struct {
 	*Probe

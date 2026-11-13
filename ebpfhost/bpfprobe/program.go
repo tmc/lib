@@ -28,6 +28,12 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		shift = 72
 		recordSize = 240
 	}
+	identityShift := int16(0)
+	if c.ProcessGeneration {
+		identityShift = 16
+		shift += 16
+		recordSize += 16
+	}
 
 	var out []byte
 	labels := make(map[string]int)
@@ -53,6 +59,15 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		}
 		rawEmit(code, dst, src, offset, imm)
 	}
+	memoryEmit := func(code, dst, src byte, offset int16, imm int32) {
+		if (code == 0x79 && src == 10) || ((code == 0x7a || code == 0x7b) && dst == 10) {
+			offset -= identityShift
+		}
+		if code == 0x07 && imm < 0 {
+			imm -= int32(identityShift)
+		}
+		rawEmit(code, dst, src, offset, imm)
+	}
 	imm64 := func(dst byte, src byte, value uint64) {
 		emit(0x18, dst, src, 0, int32(value))
 		emit(0, 0, 0, 0, int32(value>>32))
@@ -64,10 +79,10 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	}
 	if memory != nil {
 		for offset := int16(-72); offset < 0; offset += 8 {
-			rawEmit(0x7a, 10, 0, offset, 0)
+			memoryEmit(0x7a, 10, 0, offset, 0)
 		}
 		if memory.AtReturn == returning {
-			rawEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16)
+			memoryEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16)
 		}
 	}
 	emit(0xb7, 9, 0, 0, 0) // output acquisition flags survive helper calls
@@ -102,6 +117,34 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	emit(0x47, 9, 0, 0, 1<<23)
 	label("execdone")
 
+	if c.ProcessGeneration {
+		rawEmit(0x7a, 10, 0, -16, 0)
+		rawEmit(0x7a, 10, 0, -8, 1)
+		emit(0x85, 0, 0, 0, 35)
+		emit(0xbf, 3, 0, 0, 0)
+		emit(0x07, 3, 0, 0, int32(c.processLeaderOffset))
+		emit(0xbf, 1, 10, 0, 0)
+		emit(0x07, 1, 0, 0, -224)
+		emit(0xb7, 2, 0, 0, 8)
+		emit(0x85, 0, 0, 0, 113)
+		jump(0x55, 0, 0, 0, "leaderunknown")
+		emit(0x79, 3, 10, -224, 0)
+		jump(0x15, 3, 0, 0, "leaderunknown")
+		emit(0x07, 3, 0, 0, int32(generationOffset))
+		emit(0xbf, 1, 10, 0, 0)
+		rawEmit(0x07, 1, 0, 0, -16)
+		emit(0xb7, 2, 0, 0, 8)
+		emit(0x85, 0, 0, 0, 113)
+		jump(0x55, 0, 0, 0, "leaderunknown")
+		rawEmit(0x79, 0, 10, -16, 0)
+		jump(0x15, 0, 0, 0, "leaderunknown")
+		rawEmit(0x7a, 10, 0, -8, 3)
+		jump(0x05, 0, 0, 0, "leaderdone")
+		label("leaderunknown")
+		rawEmit(0x7a, 10, 0, -16, 0)
+		rawEmit(0x7a, 10, 0, -8, 5)
+		label("leaderdone")
+	}
 	emit(0x85, 0, 0, 0, 14)
 	if tgid != 0 {
 		emit(0xbf, 1, 0, 0, 0)
@@ -212,7 +255,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 				emit(0x07, 1, 0, 0, -144)
 				emit(0xb7, 2, 0, 0, 8)
 			} else {
-				rawEmit(0x07, 1, 0, 0, -72)
+				memoryEmit(0x07, 1, 0, 0, -72)
 				emit(0xb7, 2, 0, 0, int32(memory.Size))
 			}
 			emit(0xbf, 3, 7, 0, 0)
@@ -226,7 +269,7 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 			if memory == nil {
 				emit(0xb7, 9, 0, 0, 1<<17)
 			} else {
-				rawEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16|1<<17)
+				memoryEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16|1<<17)
 			}
 			jump(0x05, 0, 0, 0, "outputdone")
 		}
@@ -274,11 +317,11 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		emit(0x07, 3, 0, 0, int32(memory.Offset))
 		jump(0xad, 3, 0, 0, "memoryunreadable")
 		emit(0xbf, 1, 10, 0, 0)
-		rawEmit(0x07, 1, 0, 0, -72)
+		memoryEmit(0x07, 1, 0, 0, -72)
 		emit(0xb7, 2, 0, 0, int32(memory.Size))
 		emit(0x85, 0, 0, 0, 112)
 		jump(0x55, 0, 0, 0, "memoryunreadable")
-		rawEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16|1<<17)
+		memoryEmit(0x7a, 10, 0, -8, int32(memory.Size)|1<<16|1<<17)
 		jump(0x05, 0, 0, 0, "memorydone")
 		label("memoryunreadable")
 		emit(0x47, 9, 0, 0, 1<<20)
@@ -287,9 +330,9 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	if memory != nil && memory.AtReturn == returning {
 		emit(0xbf, 0, 9, 0, 0)
 		emit(0x57, 0, 0, 0, 15<<18)
-		rawEmit(0x79, 1, 10, -8, 0)
+		memoryEmit(0x79, 1, 10, -8, 0)
 		emit(0x4f, 1, 0, 0, 0)
-		rawEmit(0x7b, 10, 1, -8, 0)
+		memoryEmit(0x7b, 10, 1, -8, 0)
 	}
 	emit(0x79, 1, 10, -32, 0)
 	emit(0x4f, 1, 9, 0, 0)
@@ -336,6 +379,20 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	emit(0xb7, 1, 0, 0, 1)
 	emit(0xdb, 0, 1, 0, 0)
 
+	if c.ProcessGeneration {
+		rawEmit(0x79, 1, 10, -8, 0)
+		emit(0x57, 1, 0, 0, 2)
+		jump(0x55, 1, 0, 0, "leadercounterdone")
+		emit(0x62, 10, 0, -168, 9)
+		imm64(1, 1, uint64(countFD))
+		emit(0xbf, 2, 10, 0, 0)
+		emit(0x07, 2, 0, 0, -168)
+		emit(0x85, 0, 0, 0, 1)
+		jump(0x15, 0, 0, 0, "leadercounterdone")
+		emit(0xb7, 1, 0, 0, 1)
+		emit(0xdb, 0, 1, 0, 0)
+		label("leadercounterdone")
+	}
 	if stateRead || memory != nil {
 		// Every state failure increments a separate bounded counter, even if the
 		// corresponding event could not be submitted to a full ring.

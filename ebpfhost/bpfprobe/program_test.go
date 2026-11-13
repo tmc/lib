@@ -11,20 +11,27 @@ import (
 // model checked memory and bounded map operations; they do not load kernel BPF.
 // This validates wire layout and ABI selection, not verifier admission.
 type probeVM struct {
-	t          *testing.T
-	mem        map[uint64]byte
-	maps       map[uint64]map[string][]byte
-	next       uint64
-	record     []byte
-	failUpdate bool
+	t           *testing.T
+	mem         map[uint64]byte
+	maps        map[uint64]map[string][]byte
+	next        uint64
+	record      []byte
+	failUpdate  bool
+	mapPointers map[uint64]struct {
+		fd  uint64
+		key string
+	}
 }
 
 func newProbeVM(t *testing.T) *probeVM {
-	v := &probeVM{t: t, mem: make(map[uint64]byte), maps: make(map[uint64]map[string][]byte), next: 0x10000}
+	v := &probeVM{t: t, mem: make(map[uint64]byte), maps: make(map[uint64]map[string][]byte), next: 0x10000, mapPointers: make(map[uint64]struct {
+		fd  uint64
+		key string
+	})}
 	for _, fd := range []uint64{2, 3, 4} {
 		v.maps[fd] = make(map[string][]byte)
 	}
-	for i := uint32(0); i < 9; i++ {
+	for i := uint32(0); i < 10; i++ {
 		key := make([]byte, 4)
 		binary.LittleEndian.PutUint32(key, i)
 		v.maps[2][string(key)] = make([]byte, 8)
@@ -114,6 +121,9 @@ func (v *probeVM) run(code []byte) Event {
 			v.put(r[d]+uint64(int64(off)), tmp)
 		case 0xdb:
 			v.put64(r[d], binary.LittleEndian.Uint64(v.must(r[d], 8))+r[s])
+			if p, ok := v.mapPointers[r[d]]; ok {
+				v.maps[p.fd][p.key] = append([]byte(nil), v.must(r[d], 8)...)
+			}
 		case 0x05:
 			pc += int(off)
 		case 0x15:
@@ -172,6 +182,10 @@ func (v *probeVM) run(code []byte) Event {
 						v.next += 64
 						v.put(v.next, value)
 						result = v.next
+						v.mapPointers[v.next] = struct {
+							fd  uint64
+							key string
+						}{fd, key}
 					}
 				}
 				if imm == 2 {
@@ -236,6 +250,7 @@ func testProgram(c Config, abi registerABI) []byte {
 	c.generationOffset = 0
 	c.execOffset = 8
 	c.execSize = 8
+	c.processLeaderOffset = 16
 	return buildProgram(c, 1, 2, 3, 4, -1, abi)
 }
 
@@ -347,7 +362,7 @@ func TestProgramReturnStateFailures(t *testing.T) {
 				switch mode {
 				case "missing":
 				case "overflow":
-					for i := 0; i < 9; i++ {
+					for i := 0; i < 10; i++ {
 						v.run(testProgram(c, abi))
 					}
 				case "map_failure":
@@ -413,5 +428,73 @@ func TestProgramNestedReturnOrder(t *testing.T) {
 				t.Fatal("nested binding leak")
 			}
 		})
+	}
+}
+
+func TestProgramProcessGeneration(t *testing.T) {
+	for name, abi := range testABIs() {
+		for _, typed := range []bool{false, true} {
+			for _, mode := range []string{"known", "pointer_unreadable", "leader_unreadable", "zero", "null"} {
+				t.Run(fmt.Sprintf("%s/typed%v/%s", name, typed, mode), func(t *testing.T) {
+					v := newProbeVM(t)
+					var args [11]uint64
+					args[0] = 0x5000
+					v.put(0x5000, bytes.Repeat([]byte{9}, 64))
+					v.registers(abi, args, 0)
+					v.put64(0x4010, 0x6000)
+					v.put64(0x6000, 900)
+					switch mode {
+					case "pointer_unreadable":
+						for i := uint64(0); i < 8; i++ {
+							delete(v.mem, 0x4010+i)
+						}
+					case "leader_unreadable":
+						for i := uint64(0); i < 8; i++ {
+							delete(v.mem, 0x6000+i)
+						}
+					case "zero":
+						v.put64(0x6000, 0)
+					case "null":
+						v.put64(0x4010, 0)
+					}
+					c := Config{ProcessGeneration: true}
+					if typed {
+						c.MemoryRead = &MemoryRead{Size: 64}
+					}
+					e := v.run(testProgram(c, abi))
+					known := mode == "known"
+					if !e.ProcessGenerationRequested || e.ProcessGenerationKnown != known || e.ThreadGeneration != 123 || !e.ThreadGenerationKnown {
+						t.Fatalf("identity %+v", e)
+					}
+					if known {
+						if e.ProcessGeneration != 900 || e.ProcessGenerationError != 0 {
+							t.Fatalf("leader %+v", e)
+						}
+					} else if e.ProcessGeneration != 0 || e.ProcessGenerationError != 1 {
+						t.Fatalf("unknown leader %+v", e)
+					}
+					size := 184
+					if typed {
+						size = 256
+						if !e.MemoryKnown || len(e.Memory) != 64 {
+							t.Fatalf("memory %+v", e)
+						}
+					}
+					if len(v.record) != size {
+						t.Fatal("wrong wire size", len(v.record))
+					}
+					key := make([]byte, 4)
+					binary.LittleEndian.PutUint32(key, 9)
+					count := binary.LittleEndian.Uint64(v.maps[2][string(key)])
+					want := uint64(0)
+					if !known {
+						want = 1
+					}
+					if count != want {
+						t.Fatal("identity failure count", count, want)
+					}
+				})
+			}
+		}
 	}
 }

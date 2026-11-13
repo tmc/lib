@@ -132,6 +132,10 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 	if err != nil || failures != (OutputFailures{}) {
 		t.Fatal(failures, err)
 	}
+	identityFailures, err := g.ProcessGenerationFailures()
+	if err != nil || identityFailures != 0 {
+		t.Fatal(identityFailures, err)
+	}
 	seen := make(map[uint64]int)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -140,7 +144,7 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !e.ThreadGenerationKnown || !e.ExecIDKnown || e.PIDTGID>>32 == uint64(os.Getpid()) {
+		if !e.ThreadGenerationKnown || !e.ExecIDKnown || !e.ProcessGenerationRequested || !e.ProcessGenerationKnown || e.ProcessGeneration == 0 || e.PIDTGID>>32 == uint64(os.Getpid()) {
 			t.Fatalf("identity %+v", e)
 		}
 		switch e.Tag {

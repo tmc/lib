@@ -14,11 +14,11 @@ type linuxSystemBackend struct {
 }
 
 func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
-	layout, err := taskGenerationLayout()
+	layout, err := taskGenerationLayoutWithProcess(true)
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
+	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskGroupLeaderOffset: layout.leader, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
 	b := &linuxSystemBackend{probe: p}
 	defer func() {
 		if err != nil {
@@ -29,7 +29,7 @@ func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 9, Name: "lib_probe_count"})
+	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 10, Name: "lib_probe_count"})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -54,6 +54,8 @@ func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
 }
 func (b *linuxSystemBackend) attach(c Config, cpu int) (systemAttachment, error) {
 	c.generationOffset = b.probe.TaskStartOffset
+	c.ProcessGeneration = true
+	c.processLeaderOffset = b.probe.TaskGroupLeaderOffset
 	c.execOffset = b.probe.TaskExecOffset
 	c.execSize = b.probe.TaskExecSize
 	p := &Probe{}

@@ -74,16 +74,21 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 			return nil, errors.New("bpf probe: inconsistent group ring capacity")
 		}
 	}
-	layout, err := taskGenerationLayout()
+	processGeneration := false
+	for _, c := range validated {
+		processGeneration = processGeneration || c.ProcessGeneration
+	}
+	layout, err := taskGenerationLayoutWithProcess(processGeneration)
 	if err != nil {
 		return nil, err
 	}
 	for i := range validated {
 		validated[i].generationOffset = layout.start
+		validated[i].processLeaderOffset = layout.leader
 		validated[i].execOffset = layout.exec
 		validated[i].execSize = layout.execSize
 	}
-	g := &Group{capacity: validated[0].Capacity, Probe: &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}}
+	g := &Group{capacity: validated[0].Capacity, Probe: &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskGroupLeaderOffset: layout.leader, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, g.Close())
@@ -93,7 +98,7 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 	if err != nil {
 		return nil, err
 	}
-	g.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 9, Name: "lib_probe_count"})
+	g.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: identityCounterSize(processGeneration), Name: "lib_probe_count"})
 	if err != nil {
 		return nil, err
 	}
@@ -205,14 +210,15 @@ func Attach(config Config) (_ *Probe, err error) {
 	if err != nil {
 		return nil, err
 	}
-	layout, err := taskGenerationLayout()
+	layout, err := taskGenerationLayoutWithProcess(c.ProcessGeneration)
 	if err != nil {
 		return nil, err
 	}
 	c.generationOffset = layout.start
+	c.processLeaderOffset = layout.leader
 	c.execOffset = layout.exec
 	c.execSize = layout.execSize
-	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
+	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskGroupLeaderOffset: layout.leader, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, p.Close())
@@ -222,7 +228,7 @@ func Attach(config Config) (_ *Probe, err error) {
 	if err != nil {
 		return nil, err
 	}
-	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: 9, Name: "lib_probe_count"})
+	p.counts, err = bpfload.CreateMap(bpfload.MapSpec{Type: 2, KeySize: 4, ValueSize: 8, MaxEntries: identityCounterSize(c.ProcessGeneration), Name: "lib_probe_count"})
 	if err != nil {
 		return nil, err
 	}
@@ -336,4 +342,11 @@ func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, out
 }
 func programConfig(c Config, ringFD, countFD, outputFD, depthFD, stackFD int) []byte {
 	return buildProgram(c, ringFD, countFD, outputFD, depthFD, stackFD, registerABI{returnRegisterOffset, stackPointerOffset, instructionPointerOffset, stackArgumentOffset, argumentRegisterOffsets})
+}
+
+func identityCounterSize(process bool) uint32 {
+	if process {
+		return 10
+	}
+	return 9
 }
