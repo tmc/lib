@@ -6,18 +6,19 @@
 # output, or to add a case with an empty sha256:, run
 #	go test -run TestOutputDigests -update
 # and review the digests that changed.
-llama-3.2-1b-instruct.facts.json | -format cuda | sha256:5ee5ead0915f3950514d343fa9a036268302569d21e845fded504d415ffeb3e8
-llama-3.2-1b-instruct.facts.json | -format tvmffi | sha256:9bb7514566dd42149e4db84a3a0dd286353caab50005956f1c440c097f49008f
-llama-3.2-1b-instruct.facts.json | -format json | sha256:1e9766a4b9f33dbf2bf86d930a5f633005ba2476e00aedc8d57605c2668c6743
-llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 | sha256:2e2ded92951c773e392d8ff403c4fc33fe86d570a6980adfd65e51aece1abc11
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 | sha256:154a0877ecf3c13c1353b4077a4004912c0b0de27d5f9da97c383005b84bce87
-llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer | sha256:69f92f41923f4743642ed2024d690699d67399301e1b388085e0c235ba6fc965
-llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 | sha256:589d5a42093d382956964ad32e4bf91744c5878ef45605966988f39f663fc9db
-llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer | sha256:28d986be708f01100d5cf8c5343ea12e7d1aaa939614aaf08da8b097bd4231e8
+llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA H200" | sha256:5ee5ead0915f3950514d343fa9a036268302569d21e845fded504d415ffeb3e8
+llama-3.2-1b-instruct.facts.json | -format tvmffi -device "NVIDIA H200" | sha256:9bb7514566dd42149e4db84a3a0dd286353caab50005956f1c440c097f49008f
+llama-3.2-1b-instruct.facts.json | -format json -device "NVIDIA H200" | sha256:1e9766a4b9f33dbf2bf86d930a5f633005ba2476e00aedc8d57605c2668c6743
+llama-3.2-1b-instruct.facts.json | -format cuda -m 1,64 -seq 4096 -device "NVIDIA H200" | sha256:2e2ded92951c773e392d8ff403c4fc33fe86d570a6980adfd65e51aece1abc11
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 2 -device "NVIDIA H200" | sha256:154a0877ecf3c13c1353b4077a4004912c0b0de27d5f9da97c383005b84bce87
+llama-3.2-1b-instruct.facts.json | -format cuda -cross-layer -device "NVIDIA H200" | sha256:69f92f41923f4743642ed2024d690699d67399301e1b388085e0c235ba6fc965
+llama-3.2-1b-instruct.facts.json | -format cuda -beam 1 -cross-layer -m 1,2,3,4,5,6,7,8,9 -seq 256 -device "NVIDIA H200" | sha256:589d5a42093d382956964ad32e4bf91744c5878ef45605966988f39f663fc9db
+llama-3.2-1b-instruct.facts.json | -format json -m 1,64 -beam 2 -cross-layer -device "NVIDIA H200" | sha256:28d986be708f01100d5cf8c5343ea12e7d1aaa939614aaf08da8b097bd4231e8
 llama-3.2-1b-instruct.facts.json | -format cuda -device "NVIDIA GB10" | sha256:bba2f0b4b73432fc846e8cd4373d8b49a0380ab8eae429957563c8dab82489ea
+llama-3.2-1b-instruct.facts.json | -format json | refused: no -device
 moe-sigmoid.facts.json | -format cuda -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:623a16ae9ab176e7afa2effaaa118176ddf2abb2f5f6edb359faf73a8ca8a456
 moe-sigmoid.facts.json | -format tvmffi -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:49a507219886c4f5f0f06da6b22a4eba0de303ecbba5033c25818b8081d602f9
 moe-sigmoid.facts.json | -format json -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:bf6475a0949ba76c155496765d7fa4c34342252b8b88abd62388bce376cbdc9b
-llama-3.2-1b-instruct.facts.json | -format instances | sha256:f887dd1f2414f52067feb791b53916720083a579cfea7c56af7ac9edb2e0603d
+llama-3.2-1b-instruct.facts.json | -format instances -device "NVIDIA H200" | sha256:f887dd1f2414f52067feb791b53916720083a579cfea7c56af7ac9edb2e0603d
 moe-sigmoid.facts.json | -format instances -device "NVIDIA GB10" -m 2,64 -seq 512 | sha256:2e8c2d7d1f87ab2385697c2d975ca2ab6427072da4ed1b39cf48672c7bf8dd9a
-mixtral-8x7b-instruct.facts.json | -format cuda | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: layers.head_dim 128 is not lowered; arch config: layer 0: layers.attention.scale 0.08838834764831843 is not lowered; arch config: layer 0: layers.mlp.experts.score softmax is not lowered
+mixtral-8x7b-instruct.facts.json | -format cuda -device "NVIDIA H200" | refused: testdata/mixtral-8x7b-instruct.facts.json: arch config: layer 0: layers.head_dim 128 is not lowered; arch config: layer 0: layers.attention.scale 0.08838834764831843 is not lowered; arch config: layer 0: layers.mlp.experts.score softmax is not lowered

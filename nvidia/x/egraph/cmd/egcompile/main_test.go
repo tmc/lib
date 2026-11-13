@@ -72,6 +72,20 @@ func TestEGCompileCLI(t *testing.T) {
 	moe.Weights, moe.KVCache = "nvfp4", "e4m3"
 	writeFacts(t, moeCfgPath, moe)
 
+	t.Run("no_device", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"-facts", denseCfgPath, "-m", "1", "-format", "json"}, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("exit %d, want 1: %s", code, errBuf.String())
+		}
+		if got := errBuf.String(); !strings.Contains(got, "no -device") || !strings.Contains(got, "NVIDIA H200") {
+			t.Errorf("stderr = %q, want the missing flag and the devices to choose from", got)
+		}
+		if out.Len() != 0 {
+			t.Errorf("wrote %d bytes of output without a device", out.Len())
+		}
+	})
+
 	t.Run("format_cuda", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		code := run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,16,128", "-seq", "1024", "-format", "cuda"}, &out, &errBuf)
@@ -94,7 +108,7 @@ func TestEGCompileCLI(t *testing.T) {
 
 	t.Run("format_tvmffi", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-facts", denseCfgPath, "-m", "1,64", "-format", "tvmffi"}, &out, &errBuf)
+		code := run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1,64", "-format", "tvmffi"}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("exit %d: %s", code, errBuf.String())
 		}
@@ -299,7 +313,7 @@ ptxas info    : Used 128 registers, 16384 bytes smem, 384 bytes cmem[0]
 
 		var outCUDA bytes.Buffer
 		errBuf.Reset()
-		code = run([]string{"-facts", denseCfgPath, "-m", "1", "-cross-layer", "-format", "cuda"}, &outCUDA, &errBuf)
+		code = run([]string{"-facts", denseCfgPath, "-device", "NVIDIA H200", "-m", "1", "-cross-layer", "-format", "cuda"}, &outCUDA, &errBuf)
 		if code != 0 {
 			t.Fatalf("cuda cross-layer exit %d: %s", code, errBuf.String())
 		}

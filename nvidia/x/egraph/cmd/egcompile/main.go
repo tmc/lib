@@ -10,11 +10,11 @@
 // modelir:
 //
 //	egraph-facts config.json > facts.json
-//	egcompile -facts facts.json
+//	egcompile -facts facts.json -device "NVIDIA GB10"
 //
 // Usage:
 //
-//	egcompile -facts facts.json [-device "NVIDIA H200"] [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
+//	egcompile -facts facts.json -device "NVIDIA H200" [-m 1,16,128] [-seq 1024] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]
 package main
 
 import (
@@ -29,6 +29,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/tmc/lib/nvidia/x/cudaroofline"
 	"github.com/tmc/lib/nvidia/x/egraph/autotune"
 	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/model"
@@ -103,7 +104,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("egcompile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	factsPath := fs.String("facts", "", "path to a model facts JSON record")
-	device := fs.String("device", "NVIDIA H200", "target GPU device name")
+	device := fs.String("device", "", "target GPU product name, as nvidia-smi reports it (required)")
 	mBuckets := fs.String("m", "1,16,128", "comma-separated M batch/token buckets")
 	seqLen := fs.Int("seq", 1024, "maximum sequence length")
 	format := fs.String("format", "cuda", "output format: cuda, tvmffi, json, or instances")
@@ -113,7 +114,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	crossLayer := fs.Bool("cross-layer", false, "build cross-layer persistent megakernel fusing post-attention with next-layer QKV")
 	pgoCacheDir := fs.String("pgo-cache-dir", "", "path to verified PGO cache directory to inspect/report")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json [-device name] [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
+		fmt.Fprintf(stderr, "usage: egcompile -facts facts.json -device name [-m buckets] [-seq len] [-format cuda|tvmffi|json|instances] [-beam N] [-ptxas-log file.log] [-cross-layer] [-pgo-cache-dir dir]\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -162,6 +163,9 @@ func compileWithOptions(opts compileOptions, stdout io.Writer) error {
 	}
 	if opts.ptxasLoop && opts.ptxasLog == "" {
 		return fmt.Errorf("-ptxas-loop requires -ptxas-log")
+	}
+	if strings.TrimSpace(opts.device) == "" {
+		return fmt.Errorf("no -device; name the target GPU product (%s) or architecture (sm_90a)", strings.Join(cudaroofline.Devices(), ", "))
 	}
 	buckets, err := parseBuckets(opts.mSpec)
 	if err != nil {
