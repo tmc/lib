@@ -21,6 +21,13 @@ type BatchEngineAdapter struct {
 	stepTicker  time.Duration
 	contTracker *cudabatch.ContinuationTracker
 
+	// batch is the context every forward step waits with and the source of
+	// its CancelWait. Only Close cancels it: it belongs to the batch, so a
+	// request's cancellation, which removes only that request's rows,
+	// never reaches it.
+	batch     context.Context
+	stopBatch context.CancelFunc
+
 	iterationMu sync.Mutex
 	pending     *pendingIteration
 
@@ -97,12 +104,21 @@ func NewBatchEngineAdapter(
 		doneChans:   make(map[string]chan error),
 		completions: make(map[string]*requestCompletion),
 	}
+	a.batch, a.stopBatch = context.WithCancel(context.Background())
 	for _, opt := range opts {
 		if opt != nil {
 			opt(a)
 		}
 	}
 	return a
+}
+
+// Close cancels the adapter's batch context, stopping a forward step that is
+// waiting on the device for every row in its batch. It is the batch owner's
+// abort, for engine shutdown; to stop one request, cancel the context passed
+// to Generate, which removes only that request's rows.
+func (a *BatchEngineAdapter) Close() {
+	a.stopBatch()
 }
 
 // ContinuationTracker returns the active multi-turn continuation tracker.
@@ -289,6 +305,10 @@ func (a *BatchEngineAdapter) generate(ctx context.Context, req ChatCompletionReq
 
 // StepIteration advances the continuous batch scheduler by one forward iteration.
 // Can be run in a loop or driven deterministically by tests.
+//
+// ctx bounds draining a retained execution. The forward step itself waits
+// with the adapter's batch context, which only Close cancels, so that no
+// request's context can stop a step its batch shares.
 func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 	a.iterationMu.Lock()
 	defer a.iterationMu.Unlock()
@@ -316,12 +336,13 @@ func (a *BatchEngineAdapter) StepIteration(ctx context.Context) error {
 	}
 
 	execStep := &cudabatch.ExecutionStep{
-		StepID:    iter.StepID,
-		Iteration: iter,
-		Metadata:  metadata,
+		StepID:     iter.StepID,
+		Iteration:  iter,
+		Metadata:   metadata,
+		CancelWait: a.batch.Done(),
 	}
 
-	genTokens, rowErrors, execErr := a.execEngine.ExecuteForward(ctx, execStep)
+	genTokens, rowErrors, execErr := a.execEngine.ExecuteForward(a.batch, execStep)
 	var pending pendingForward
 	if execErr != nil && errors.As(execErr, &pending) {
 		a.pending = &pendingIteration{iteration: iter, forward: pending, cause: execErr}

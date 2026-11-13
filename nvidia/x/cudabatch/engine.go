@@ -9,9 +9,13 @@ import (
 
 // ExecutionStep represents a scheduled batched forward step ready for execution.
 type ExecutionStep struct {
-	StepID      int64
-	Iteration   *ScheduledIteration
-	Metadata    *BatchMetadata
+	StepID    int64
+	Iteration *ScheduledIteration
+	Metadata  *BatchMetadata
+	// CancelWait, when closed, stops the wait for the step's completion.
+	// The step fails for every row, so it must be scoped to the batch,
+	// closed only by its owner, such as engine shutdown, and never derive
+	// from one request's cancellation or deadline.
 	CancelWait  <-chan struct{}
 	ReleaseHook func() // Releases temporary output/step buffers
 }
@@ -23,6 +27,10 @@ type ExecutionEngine interface {
 	// for each decode or IsLastPrefill row. Intermediate prefill rows
 	// must not produce tokens. An error retaining execution ownership must
 	// be settled before the caller completes the scheduler step.
+	//
+	// ctx bounds the whole step, so it must be scoped to the batch, never
+	// a request's context: a request leaves the batch by cancelling its
+	// rows in the scheduler, which keeps the other rows running.
 	ExecuteForward(ctx context.Context, step *ExecutionStep) (generatedTokens map[string]int32, rowErrors map[string]error, err error)
 }
 

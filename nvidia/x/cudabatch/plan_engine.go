@@ -116,6 +116,12 @@ func CompilePlanEngine(source *cudair.Snapshot, stream *cuda.Stream, bind PlanBi
 // Metadata must come from BindAllocatedRows or BatchScheduler.BindIteration;
 // shape-only metadata does not establish allocation ownership. The pool must
 // remain unchanged through execution and completion.
+//
+// ctx and step.CancelWait bound the wait for completion, and a cancelled wait
+// fails every row of the step. Both must be scoped to the batch and cancelled
+// only by its owner, such as engine shutdown, never by one request's
+// cancellation or deadline; a request leaves the batch through the
+// scheduler, which removes only its rows.
 func (e *PlanEngine) ExecuteForward(ctx context.Context, step *ExecutionStep) (map[string]int32, map[string]error, error) {
 	if ctx == nil {
 		return nil, nil, errors.New("cudabatch: nil context")
