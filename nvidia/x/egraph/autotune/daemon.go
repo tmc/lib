@@ -140,6 +140,7 @@ type DaemonConfig struct {
 	MaxTrials         int           // candidates sampled per Step; default 2
 	Iters             int           // launches per sample; default 20
 	ImproveFloor      float64       // fractional speedup required to swap; default 0.015
+	TieMargin         float64       // candidates this close to the fastest are tied; default 0.03, negative for none; see Step
 	SampleInterval    time.Duration // time between steps in Run; default 1s
 	Builder           Builder
 	Agreement         Agreement                                                   // nil skips the numerical agreement check
@@ -167,6 +168,13 @@ type Trial struct {
 	FeedbackErr error // model feedback failed; does not disqualify a valid measured winner
 }
 
+// DefaultTieMargin is the default [DaemonConfig.TieMargin]. On a GB10 on
+// 2026-11-12, over nine processes of this package's native qualification,
+// a candidate's 20-launch median was within 3.2% of its median over the
+// processes in 71 of 72 trials, and three candidates whose medians agree
+// to 0.2% took turns as the fastest. It is one device and one kernel.
+const DefaultTieMargin = 0.03
+
 // ErrNoStallSamples reports a trial whose stall histogram is empty. The
 // candidate's time stands, but [ScheduleWeights.Refine] was not given the
 // histogram: an empty one would pass for a candidate that never stalls.
@@ -187,7 +195,7 @@ func (r StepResult) Unsampled() []string {
 // A StepResult reports one [Daemon.Step].
 type StepResult struct {
 	Trials            []Trial
-	Winner            ScheduleCandidate // the fastest qualified measured candidate
+	Winner            ScheduleCandidate // of the qualified candidates within TieMargin of the fastest, the one with the lowest analytical cost
 	WinnerUS          float64
 	BaselineUS        float64 // measured latency of the analytical model's choice
 	Speedup           float64 // BaselineUS / WinnerUS
@@ -253,6 +261,9 @@ func NewDaemon(cfg DaemonConfig, collector LiveCollector) (*Daemon, error) {
 	if cfg.ImproveFloor <= 0 {
 		cfg.ImproveFloor = 0.015
 	}
+	if cfg.TieMargin == 0 {
+		cfg.TieMargin = DefaultTieMargin
+	}
 	if cfg.SampleInterval <= 0 {
 		cfg.SampleInterval = time.Second
 	}
@@ -303,6 +314,11 @@ func (d *Daemon) Model() *OnlineCostModel { return d.model }
 // Step that brings new candidates loads them after sampling has been
 // configured, so pass every candidate to the first Step and set MaxTrials
 // to cover them.
+//
+// The winner is the fastest qualified candidate measured so far, unless
+// others are within TieMargin of it: then it is the one of those with the
+// lowest analytical cost, so that a difference inside run-to-run noise
+// does not replace the analytical choice. See [DefaultTieMargin].
 func (d *Daemon) Step(ctx context.Context, candidates []ScheduleCandidate) (res StepResult, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -395,6 +411,20 @@ func (d *Daemon) Step(ctx context.Context, candidates []ScheduleCandidate) (res 
 		}
 		if winner == "" || m.obs.MedianUS < d.measured[winner].obs.MedianUS {
 			winner = c.Name
+		}
+	}
+	if winner != "" && d.cfg.TieMargin > 0 {
+		// Among the candidates tied with the fastest, keep the one the
+		// analytical model ranks first.
+		limit := d.measured[winner].obs.MedianUS * (1 + d.cfg.TieMargin)
+		for _, c := range valid {
+			m := d.measured[c.Name]
+			if m == nil || m.err != nil || m.obs.MedianUS > limit {
+				continue
+			}
+			if c.AnalyticalCostUS < d.measured[winner].variant.Candidate.AnalyticalCostUS {
+				winner = c.Name
+			}
 		}
 	}
 	if winner == "" {

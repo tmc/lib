@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -211,7 +212,13 @@ func TestDaemonImproveFloor(t *testing.T) {
 	}
 	dev := &synthetic{us: map[string]float64{"a": 100, "b": 99}, stalls: map[string]autotune.StallHistogram{}, metrics: map[string]autotune.RangeMetrics{}}
 	swap := &recordSwapper{}
-	d := newDaemon(t, dev, swap, nil) // ImproveFloor defaults to 1.5%
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	// ImproveFloor defaults to 1.5%; no tie margin, so that b is the winner.
+	d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 2, TieMargin: -1,
+		Builder: knobBuilder{twin}, Swapper: swap}, dev)
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := d.Step(t.Context(), cands)
 	if err != nil {
 		t.Fatal(err)
@@ -836,4 +843,98 @@ func (c countingCollector) SampleKernel(ctx context.Context, v autotune.Variant,
 	obs, h, err := c.synthetic.SampleKernel(ctx, v, iters)
 	obs.Sampling = c.counts[v.Candidate.Name]
 	return obs, h, err
+}
+
+// TestDaemonTieMargin checks that among the candidates within TieMargin
+// of the fastest the daemon keeps the one the analytical model ranks
+// first, and only among those.
+func TestDaemonTieMargin(t *testing.T) {
+	twin, _ := autotune.TwinForTarget("sm_100a")
+	cands := []autotune.ScheduleCandidate{
+		{Name: "a", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 1},
+		{Name: "b", Stages: 3, CTAGroup: 1, AnalyticalCostUS: 2},
+		{Name: "c", Stages: 4, CTAGroup: 1, AnalyticalCostUS: 3},
+	}
+	tests := []struct {
+		name    string
+		margin  float64
+		us      [3]float64
+		spill   string
+		winner  string
+		swapped bool
+	}{
+		{"default margin, 1% faster", 0, [3]float64{100, 99, 200}, "", "a", false},
+		{"default margin, 2.9% faster", 0, [3]float64{100, 97.1, 200}, "", "a", false},
+		{"default margin, 4% faster", 0, [3]float64{100, 96, 200}, "", "b", true},
+		{"no margin, 0.1% faster", -1, [3]float64{100, 99.9, 200}, "", "b", false},
+		{"lowest cost of the tied, not of all", 0, [3]float64{100, 97.5, 96.9}, "", "b", true},
+		{"at the limit is tied", 0.25, [3]float64{100, 300, 80}, "", "a", false},
+		{"past the limit is not", 0.25, [3]float64{100.1, 300, 80}, "", "c", true},
+		{"wide margin", 0.5, [3]float64{100, 90, 70}, "", "a", false},
+		{"a disqualified candidate is not kept", 0, [3]float64{100, 99, 98.5}, "a", "b", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dev := &synthetic{us: map[string]float64{"a": tt.us[0], "b": tt.us[1], "c": tt.us[2]}}
+			swap := &recordSwapper{}
+			d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "block", MaxTrials: 3, TieMargin: tt.margin,
+				Builder: spillBuilder{knobBuilder{twin}, tt.spill}, Swapper: swap}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := d.Step(t.Context(), cands)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Winner.Name != tt.winner || res.Swapped != tt.swapped {
+				t.Errorf("winner %s swapped %v, want %s and %v", res.Winner.Name, res.Swapped, tt.winner, tt.swapped)
+			}
+			if want := dev.us[tt.winner]; res.WinnerUS != want {
+				t.Errorf("WinnerUS = %v, want the winner's own %v", res.WinnerUS, want)
+			}
+		})
+	}
+}
+
+// TestDaemonTieMarginOnGB10Medians replays the medians of the three
+// fastest candidates of the native qualification's SGEMM from nine
+// processes on a GB10 on 2026-11-12 (the fourth row is the capture in
+// testdata). Without a margin the winner changes from process to process;
+// with the default it is the analytical choice every time.
+func TestDaemonTieMarginOnGB10Medians(t *testing.T) {
+	twin, _ := autotune.TwinForTarget("sm_121a")
+	cands := []autotune.ScheduleCandidate{
+		{Name: "t32_k8_s2", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 10},
+		{Name: "t32_k16_s2", Stages: 2, CTAGroup: 1, AnalyticalCostUS: 11},
+		{Name: "t32_k16_s3", Stages: 3, CTAGroup: 1, AnalyticalCostUS: 11.5},
+	}
+	medians := [][3]float64{
+		{27.92, 28.51, 27.89}, {28.00, 27.90, 28.69}, {27.81, 27.94, 27.95},
+		{27.90, 27.90, 31.26}, {27.98, 27.90, 27.95}, {27.89, 28.58, 27.94},
+		{28.50, 27.87, 28.48}, {27.87, 27.82, 27.94}, {27.94, 28.02, 27.87},
+	}
+	for _, tt := range []struct {
+		margin float64
+		want   map[string]int
+	}{
+		{-1, map[string]int{"t32_k8_s2": 3, "t32_k16_s2": 4, "t32_k16_s3": 2}},
+		{0, map[string]int{"t32_k8_s2": 9}},
+	} {
+		got := make(map[string]int)
+		for _, us := range medians {
+			dev := &synthetic{us: map[string]float64{cands[0].Name: us[0], cands[1].Name: us[1], cands[2].Name: us[2]}}
+			d, err := autotune.NewDaemon(autotune.DaemonConfig{Twin: twin, ShapeKey: "sgemm", MaxTrials: 3, TieMargin: tt.margin, Builder: knobBuilder{twin}}, dev)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := d.Step(t.Context(), cands)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[res.Winner.Name]++
+		}
+		if !maps.Equal(got, tt.want) {
+			t.Errorf("margin %v: winners %v, want %v", tt.margin, got, tt.want)
+		}
+	}
 }
