@@ -1231,6 +1231,7 @@ var cudaSitesF = map[string]site{
 	"nvidia/x/cudacmp/family.go":           {n: 1, skip: "not a kernel: __global__ appears only in a Go comment describing name stripping; not compiled"},
 	"nvidia/x/cudacompilecheck/check.go":   {n: 2, skip: "user-supplied: one __global__ is in a doc comment, the other is the Fprintf template that wraps caller-provided TU.Probes; tooling compiles whatever it is given (cmd/cudacompilecheck takes .cu files from argv)"},
 	"nvidia/x/cudadiagdemo/native.go":      {n: 1, units: []string{"cudadiagdemo/transform"}},
+	"nvidia/x/cudagraph/conditional.go":    {n: 1, skip: "not a kernel: __global__ appears only in the ConditionalHandle doc comment showing cudaGraphSetConditional; not compiled"},
 	"nvidia/x/cudagroup/fixture.go":        {n: 1, skip: "test-only: fixture: GenerateReductionFixture/GenerateReductionFixtureForTarget are called only by GenerateReductionFixtureWithCapability (capability.go), and none of the three has a non-test caller (cudareg/cudatmem import cudagroup only for Group/WarpGroup types); callers are cudagroup *_test.go"},
 	"nvidia/x/cudahostemu/clc.go":          {n: 2, skip: "host-only: emulator: __global__ appears in a regexp (reCLCGlobalKernel) and an error string; cudahostemu runs user source on the host CPU"},
 	"nvidia/x/cudahostemu/condgraph.go":    {n: 2, skip: "host-only: emulator: __global__ appears in a struct field comment and a regexp (reCondGraphKernel); not compiled"},

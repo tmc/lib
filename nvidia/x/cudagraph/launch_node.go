@@ -134,15 +134,19 @@ func (g *Graph) release(a *launchArgs) {
 	}
 }
 
-// launchStorage returns a snapshot of the argument storage the graph owns.
+// launchStorage returns a snapshot of the argument storage the graph owns,
+// with that of its conditional nodes' bodies.
 func (g *Graph) launchStorage() []*launchArgs {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if len(g.retained) == 0 {
+	out := append([]*launchArgs(nil), g.retained...)
+	bodies := append([]*Graph(nil), g.bodies...)
+	g.mu.Unlock()
+	for _, b := range bodies {
+		out = append(out, b.launchStorage()...)
+	}
+	if len(out) == 0 {
 		return nil
 	}
-	out := make([]*launchArgs, len(g.retained))
-	copy(out, g.retained)
 	return out
 }
 

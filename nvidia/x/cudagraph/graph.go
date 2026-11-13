@@ -22,6 +22,12 @@ type Graph struct {
 	mu          sync.Mutex
 	retained    []*launchArgs
 	kernelNodes map[driver.GraphNode]kernelNodeState
+
+	// body says the graph is a conditional node's body, which the node
+	// owns; bodies are the bodies of g's conditional nodes, whose
+	// argument storage g's executables keep. See AddConditional.
+	body   bool
+	bodies []*Graph
 }
 
 // New creates an empty CUDA graph.
@@ -167,6 +173,9 @@ func (g *Graph) InstantiateWithOptions(options InstantiateOptions) (*Exec, error
 	if g == nil || g.raw == 0 {
 		return nil, errors.New("cudagraph: graph is closed")
 	}
+	if g.body {
+		return nil, errors.New("cudagraph: a conditional node's body cannot be instantiated alone")
+	}
 	flags, err := options.flags()
 	if err != nil {
 		return nil, err
@@ -213,9 +222,10 @@ func (g *Graph) Raw() driver.Graph {
 	return g.raw
 }
 
-// Destroy destroys the uninstantiated graph.
+// Destroy destroys the uninstantiated graph. The body of a conditional
+// node belongs to the node: its Destroy does nothing.
 func (g *Graph) Destroy() error {
-	if g == nil || g.raw == 0 {
+	if g == nil || g.raw == 0 || g.body {
 		return nil
 	}
 	return g.destroy(g.withContext, g.raw.Destroy)
