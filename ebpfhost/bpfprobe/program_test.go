@@ -21,6 +21,8 @@ type probeVM struct {
 	allowNoRecord            bool
 	userReads, registerReads int
 	selectedCookies          map[uint64]uint64
+	selectedPointers         map[uint64]uint64
+	pidtgid                  uint64
 	helpers                  []int32
 	mapPointers              map[uint64]struct {
 		fd  uint64
@@ -84,6 +86,13 @@ func (v *probeVM) checkStack(addr uint64, n int) {
 }
 
 func (v *probeVM) run(code []byte) Event {
+	v.record = nil
+	v.helpers = nil
+	v.userReads = 0
+	v.registerReads = 0
+	if v.selectedPointers == nil {
+		v.selectedPointers = make(map[uint64]uint64)
+	}
 	var r [11]uint64
 	r[1] = 0x2000
 	r[10] = 0x1200
@@ -120,6 +129,8 @@ func (v *probeVM) run(code []byte) Event {
 			r[d] &= signed
 		case 0x77:
 			r[d] >>= uint32(imm)
+		case 0x61:
+			r[d] = uint64(binary.LittleEndian.Uint32(v.must(r[s]+uint64(int64(off)), 4)))
 		case 0x79:
 			if r[s] >= 0x2000 && r[s] < 0x2200 {
 				v.registerReads++
@@ -153,14 +164,32 @@ func (v *probeVM) run(code []byte) Event {
 			binary.LittleEndian.PutUint32(tmp, uint32(r[s]))
 			v.put(r[d]+uint64(int64(off)), tmp)
 		case 0xdb:
-			v.put64(r[d], binary.LittleEndian.Uint64(v.must(r[d], 8))+r[s])
-			if p, ok := v.mapPointers[r[d]]; ok {
-				v.maps[p.fd][p.key] = append([]byte(nil), v.must(r[d], 8)...)
+			address := r[d] + uint64(int64(off))
+			value := binary.LittleEndian.Uint64(v.must(address, 8))
+			if imm == 0xf1 {
+				if value == r[0] {
+					v.put64(address, r[s])
+					if leader, ok := v.selectedPointers[address]; ok {
+						v.selectedCookies[leader] = r[s]
+					}
+				}
+				r[0] = value
+			} else if imm == 0 {
+				v.put64(address, value+r[s])
+			} else {
+				v.t.Fatal("unknown atomic operation", imm)
+			}
+			if p, ok := v.mapPointers[address]; ok {
+				v.maps[p.fd][p.key] = append([]byte(nil), v.must(address, 8)...)
 			}
 		case 0x05:
 			pc += int(off)
 		case 0x15:
 			if r[d] == signed {
+				pc += int(off)
+			}
+		case 0x5d:
+			if r[d] != r[s] {
 				pc += int(off)
 			}
 		case 0x55:
@@ -192,6 +221,7 @@ func (v *probeVM) run(code []byte) Event {
 				if cookie, ok := v.selectedCookies[r[2]]; ok {
 					v.next += 64
 					v.put64(v.next, cookie)
+					v.selectedPointers[v.next] = r[2]
 					result = v.next
 				}
 			case 5:
@@ -200,6 +230,9 @@ func (v *probeVM) run(code []byte) Event {
 				result = 0x4000
 			case 14:
 				result = 1<<32 | 2
+				if v.pidtgid != 0 {
+					result = v.pidtgid
+				}
 			case 112, 113:
 				if imm == 112 {
 					v.userReads++

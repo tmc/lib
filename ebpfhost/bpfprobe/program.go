@@ -103,8 +103,23 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		emit(0xb7, 4, 0, 0, 0)
 		emit(0x85, 0, 0, 0, 156) // bpf_task_storage_get, no CREATE
 		jump(0x15, 0, 0, 0, "exit")
+		if c.lifecycleExit {
+			emit(0xbf, 8, 0, 0, 0) // shared cookie pointer for exit claim
+		}
 		emit(0x79, 0, 0, 0, 0)
 		jump(0x15, 0, 0, 0, "exit")
+		if c.lifecycleExit {
+			emit(0xbf, 7, 0, 0, 0) // expected nonzero cookie
+			emit(0x85, 0, 0, 0, 158)
+			emit(0x79, 2, 0, int16(c.signalOffset), 0)
+			jump(0x15, 2, 0, 0, "exit")
+			emit(0x61, 0, 2, int16(c.signalLiveOffset), 0)
+			jump(0x55, 0, 0, 0, "exit") // last thread group exit, not just leader exit
+			emit(0xbf, 0, 7, 0, 0)
+			emit(0xb7, 1, 0, 0, 0)
+			emit(0xdb, 8, 1, 0, 0xf1) // atomic cookie compare/exchange ->0, one exit claim
+			jump(0x5d, 0, 7, 0, "exit")
+		}
 	}
 
 	emit(0x85, 0, 0, 0, 5)
@@ -308,7 +323,9 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 		emit(0xb7, 9, 0, 0, 1<<21)
 		label("outputdone")
 	}
-	if !returning {
+	if c.lifecycle {
+		emit(0xb7, 1, 0, 0, 0)
+	} else if !returning {
 		offsets := argumentRegisterOffsets
 		for i, offset := range offsets {
 			emit(0x79, 1, 6, offset, 0)
@@ -358,7 +375,11 @@ func buildProgram(c Config, ringFD, countFD, outputFD, depthFD, stackFD int, abi
 	emit(0x4f, 1, 9, 0, 0)
 	emit(0x7b, 10, 1, -32, 0)
 	for i, offset := range []int16{returnRegisterOffset, stackPointerOffset, instructionPointerOffset} {
-		emit(0x79, 1, 6, offset, 0)
+		if c.lifecycle {
+			emit(0xb7, 1, 0, 0, 0)
+		} else {
+			emit(0x79, 1, 6, offset, 0)
+		}
 		emit(0x7b, 10, 1, int16(-56+8*i), 0)
 	}
 

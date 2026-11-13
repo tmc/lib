@@ -19,10 +19,12 @@ import (
 type Config struct {
 	// ProcessGeneration captures the TGID leader start_boottime directly from
 	// the kernel. It appends an identity footer; ordinary attachment is opt-in.
-	ProcessGeneration   bool
-	processLeaderOffset uint32
-	selectedProcesses   bool
-	selectionFD         int
+	ProcessGeneration              bool
+	processLeaderOffset            uint32
+	lifecycle, lifecycleExit       bool
+	signalOffset, signalLiveOffset uint32
+	selectedProcesses              bool
+	selectionFD                    int
 	// UserStack captures up to eight user instruction addresses in a bounded
 	// 1024-entry stack map. Symbols and Go goroutine identities are not inferred.
 	UserStack bool
@@ -211,18 +213,19 @@ func DecodeEvent(data []byte) (Event, error) {
 // Probe owns a perf-event attachment, loaded BPF program, and ring buffer.
 // Closing disables capture and unmaps buffers; Close is idempotent.
 type Probe struct {
-	closeErr                     error
-	stacks                       *bpfload.Object
-	TaskExecOffset, TaskExecSize uint32
-	KernelBTFHash                string
-	TaskStartOffset              uint32
-	TaskGroupLeaderOffset        uint32
-	mu                           sync.Mutex
-	ring                         *Ring
-	perf                         *os.File
-	program, events, counts      *bpfload.Object
-	extras                       []*bpfload.Object
-	closed                       bool
+	closeErr                           error
+	stacks                             *bpfload.Object
+	TaskExecOffset, TaskExecSize       uint32
+	KernelBTFHash                      string
+	TaskStartOffset                    uint32
+	TaskGroupLeaderOffset              uint32
+	TaskSignalOffset, SignalLiveOffset uint32
+	mu                                 sync.Mutex
+	ring                               *Ring
+	perf                               *os.File
+	program, events, counts            *bpfload.Object
+	extras                             []*bpfload.Object
+	closed                             bool
 }
 
 // Read waits for and decodes the next record. It may be canceled by ctx or

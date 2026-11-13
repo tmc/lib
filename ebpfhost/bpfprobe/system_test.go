@@ -39,6 +39,9 @@ func (b *fakeSystemBackend) attach(c Config, cpu int) (systemAttachment, error) 
 	b.cpus = append(b.cpus, cpu)
 	return a, nil
 }
+func (b *fakeSystemBackend) attachLifecycle(tag uint64, exit bool, cpu int) (systemAttachment, error) {
+	return b.attach(Config{Tag: tag}, cpu)
+}
 func (b *fakeSystemBackend) close() error { b.closed++; return nil }
 func (b *fakeSystemBackend) allowProcess(_ int, cookie uint64) error {
 	b.queryCookie = cookie
@@ -447,5 +450,123 @@ func TestSystemRemovalLookupFailureRetainsOwnership(t *testing.T) {
 	}
 	if handle.closed != 1 {
 		t.Fatal("close did not retain duplicate cleanup")
+	}
+}
+
+func TestSystemLifecycleOwnership(t *testing.T) {
+	g, b, path := fakeSystem(t, 6)
+	g.config.Lifecycle = true
+	g.config.LifecycleExecTag = 1001
+	g.config.LifecycleExitTag = 1002
+	g.config.MaxProcesses = 2
+	if err := g.installLifecycle(); err != nil {
+		t.Fatal(err)
+	}
+	if g.AttachmentCount() != 4 || len(b.attachments) != 4 {
+		t.Fatal("wrong lifecycle per-CPU ownership")
+	}
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal("node lifecycle tracking refused", err)
+	}
+	if allowed, err := g.ProcessAllowed(11); err != nil || !allowed {
+		t.Fatal(allowed, err)
+	}
+	if err := g.Add("image", []Config{{Path: path, Tag: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if g.AttachmentCount() != 6 {
+		t.Fatal("lifecycle descriptors escaped budget")
+	}
+	if err := g.Add("overflow", []Config{{Path: path, Tag: 2}}); err == nil {
+		t.Fatal("ignored shared attachment budget")
+	}
+	if err := g.Remove("image"); err != nil {
+		t.Fatal(err)
+	}
+	if g.AttachmentCount() != 4 {
+		t.Fatal("image removal removed lifecycle probes")
+	}
+	if err := g.Add("collision", []Config{{Path: path, Tag: 1001}}); err == nil {
+		t.Fatal("accepted reserved lifecycle tag")
+	}
+	if err := g.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range b.attachments[:4] {
+		if a.disabled != 1 {
+			t.Fatal("lifecycle attachment not disabled")
+		}
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range b.attachments {
+		if a.closed != 1 {
+			t.Fatal("lifecycle/image attachment not closed exactly once")
+		}
+	}
+}
+func TestSystemLifecycleRollback(t *testing.T) {
+	g, b, _ := fakeSystem(t, 6)
+	g.config.Lifecycle = true
+	g.config.LifecycleExecTag = 1001
+	g.config.LifecycleExitTag = 1002
+	b.failAt = 3
+	if err := g.installLifecycle(); err == nil {
+		t.Fatal("accepted failed tracepoint setup")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b.closed != 1 || g.AttachmentCount() != 0 || len(b.attachments) != 2 {
+		t.Fatal("partial lifecycle owner not closed")
+	}
+	for _, a := range b.attachments {
+		if a.closed != 1 {
+			t.Fatal("partial tracepoint leaked")
+		}
+	}
+}
+func TestSystemLifecycleConfig(t *testing.T) {
+	c := SystemConfig{CPUs: []int{0, 1}, MaxAttachments: 4, Lifecycle: true, LifecycleExecTag: 1001, LifecycleExitTag: 1002}
+	v, err := validateSystemConfig(c)
+	if err != nil || v.MaxProcesses != 4096 {
+		t.Fatal(v, err)
+	}
+	bad := c
+	bad.MaxAttachments = 3
+	if _, err := validateSystemConfig(bad); err == nil {
+		t.Fatal("startup lifecycle budget ignored")
+	}
+	bad = c
+	bad.LifecycleExitTag = 1001
+	if _, err := validateSystemConfig(bad); err == nil {
+		t.Fatal("duplicate lifecycle tags")
+	}
+	bad = c
+	bad.Lifecycle = false
+	if _, err := validateSystemConfig(bad); err == nil {
+		t.Fatal("unused lifecycle tags accepted")
+	}
+}
+
+func TestSystemLifecycleConstructorRollback(t *testing.T) {
+	backend := &fakeSystemBackend{failAt: 3}
+	called := 0
+	create := func(SystemConfig) (*Probe, systemBackend, error) { called++; return &Probe{}, backend, nil }
+	config := SystemConfig{CPUs: []int{1, 3}, MaxAttachments: 4, Lifecycle: true, LifecycleExecTag: 1001, LifecycleExitTag: 1002}
+	group, err := attachSystemGroup(config, create)
+	if err == nil || group != nil || backend.closed != 1 || called != 1 || len(backend.attachments) != 2 {
+		t.Fatal("constructor did not roll back partial tracepoint setup", group, err, called, backend.closed)
+	}
+	for _, attachment := range backend.attachments {
+		if attachment.closed != 1 {
+			t.Fatal("constructor leaked tracepoint")
+		}
+	}
+	called = 0
+	config.MaxAttachments = 3
+	if _, err := attachSystemGroup(config, create); err == nil || called != 0 {
+		t.Fatal("invalid lifecycle budget reached native factory")
 	}
 }

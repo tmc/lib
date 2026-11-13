@@ -13,6 +13,7 @@ import (
 
 type linuxSystemBackend struct {
 	probe                         *Probe
+	config                        SystemConfig
 	events, counts, output, depth *os.File
 	selection                     *bpfload.Object
 	selectionFile                 *os.File
@@ -20,12 +21,12 @@ type linuxSystemBackend struct {
 }
 
 func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
-	layout, err := taskGenerationLayoutWithProcess(true)
+	layout, err := taskGenerationLayoutOptions(true, c.Lifecycle)
 	if err != nil {
 		return nil, nil, err
 	}
-	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskGroupLeaderOffset: layout.leader, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize}
-	b := &linuxSystemBackend{probe: p}
+	p := &Probe{KernelBTFHash: layout.hash, TaskStartOffset: layout.start, TaskGroupLeaderOffset: layout.leader, TaskExecOffset: layout.exec, TaskExecSize: layout.execSize, TaskSignalOffset: layout.signal, SignalLiveOffset: layout.live}
+	b := &linuxSystemBackend{probe: p, config: c}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, b.close())
@@ -56,7 +57,7 @@ func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
 		return nil, nil, err
 	}
 	b.output, b.depth = files[0], files[1]
-	if c.SelectedProcesses {
+	if c.SelectedProcesses || c.Lifecycle {
 		if layout.leader > 32767 {
 			return nil, nil, errors.New("bpf probe: task leader offset exceeds typed-load bound")
 		}
@@ -75,15 +76,11 @@ func newSystemBackend(c SystemConfig) (_ *Probe, _ systemBackend, err error) {
 	return p, b, nil
 }
 func (b *linuxSystemBackend) attach(c Config, cpu int) (systemAttachment, error) {
-	c.generationOffset = b.probe.TaskStartOffset
-	c.ProcessGeneration = true
-	c.processLeaderOffset = b.probe.TaskGroupLeaderOffset
-	c.execOffset = b.probe.TaskExecOffset
-	c.execSize = b.probe.TaskExecSize
+	selectionFD := -1
 	if b.selectionFile != nil {
-		c.selectedProcesses = true
-		c.selectionFD = int(b.selectionFile.Fd())
+		selectionFD = int(b.selectionFile.Fd())
 	}
+	c = systemProbeConfig(c, b.probe, b.config, selectionFD)
 
 	p := &Probe{}
 	if err := attachAt(c, p, int(b.events.Fd()), int(b.counts.Fd()), int(b.output.Fd()), int(b.depth.Fd()), -1, -1, cpu); err != nil {

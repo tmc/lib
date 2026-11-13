@@ -10,12 +10,19 @@ import (
 // SystemConfig requests system-wide attachment on explicit CPUs. Hotplug is
 // not followed. MaxAttachments bounds perf descriptors, including additions.
 type SystemConfig struct {
+	// Lifecycle attaches owned sched_process_exec/exit tracepoints. Records
+	// contain only tracked task identities; CUDA remains global unless selected.
+	// Last-group exit atomically clears its admission cookie, making
+	// ProcessAllowed false even when the final record is dropped.
+	Lifecycle bool
+	// Lifecycle tags must be distinct, nonzero and disjoint from Add tags.
+	LifecycleExecTag, LifecycleExitTag uint64
 	// SelectedProcesses restricts capture in BPF to pidfd-authorized TGID
 	// leaders before any argument or user-memory observation. It requires task
 	// storage helpers for KPROBE programs (upstream Linux 5.13 or later).
 	// Kernel refusals remain errors even on newer versions.
 	SelectedProcesses bool
-	// MaxProcesses bounds admitted pidfd handles; selected zero uses 4096.
+	// MaxProcesses bounds admitted pidfd handles; tracking zero uses 4096.
 	MaxProcesses   int
 	CPUs           []int
 	Capacity       int
@@ -33,6 +40,7 @@ type SystemGroup struct {
 	config           SystemConfig
 	backend          systemBackend
 	images           map[string][]systemAttachment
+	lifecycle        []systemAttachment
 	pairs            map[string][]uint64
 	usedPairs        map[uint64]bool
 	processes        map[int]uint64
@@ -48,6 +56,7 @@ type systemAttachment interface {
 }
 type systemBackend interface {
 	attach(Config, int) (systemAttachment, error)
+	attachLifecycle(uint64, bool, int) (systemAttachment, error)
 	close() error
 	forgetTask(uint64, uint64, uint64) (int, error)
 	allowProcess(int, uint64) error
@@ -76,7 +85,7 @@ func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
 	if c.MaxAttachments < 1 || c.MaxAttachments > 65536 {
 		return c, errors.New("bpf probe: maximum attachments outside 1..65536")
 	}
-	if c.SelectedProcesses {
+	if c.SelectedProcesses || c.Lifecycle {
 		if c.MaxProcesses == 0 {
 			c.MaxProcesses = 4096
 		}
@@ -84,7 +93,17 @@ func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
 			return c, errors.New("bpf probe: maximum processes outside 1..4096")
 		}
 	} else if c.MaxProcesses != 0 {
-		return c, errors.New("bpf probe: process limit requires selected mode")
+		return c, errors.New("bpf probe: process limit requires tracking")
+	}
+	if c.Lifecycle {
+		if c.LifecycleExecTag == 0 || c.LifecycleExitTag == 0 || c.LifecycleExecTag == c.LifecycleExitTag {
+			return c, errors.New("bpf probe: distinct nonzero lifecycle tags required")
+		}
+		if len(c.CPUs) > c.MaxAttachments/2 {
+			return c, errors.New("bpf probe: lifecycle attachment budget exceeded")
+		}
+	} else if c.LifecycleExecTag != 0 || c.LifecycleExitTag != 0 {
+		return c, errors.New("bpf probe: lifecycle tags require lifecycle capture")
 	}
 	return c, nil
 }
@@ -93,15 +112,23 @@ func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
 // privileges and readable BTF are required. Unlike Attach, Add requires PID=0
 // and opens perf events with pid=-1 on each explicitly configured CPU.
 func AttachSystemGroup(config SystemConfig) (*SystemGroup, error) {
+	return attachSystemGroup(config, newSystemBackend)
+}
+
+func attachSystemGroup(config SystemConfig, create func(SystemConfig) (*Probe, systemBackend, error)) (*SystemGroup, error) {
 	c, err := validateSystemConfig(config)
 	if err != nil {
 		return nil, err
 	}
-	p, b, err := newSystemBackend(c)
+	p, b, err := create(c)
 	if err != nil {
 		return nil, err
 	}
-	return &SystemGroup{Probe: p, config: c, backend: b, images: make(map[string][]systemAttachment), pairs: make(map[string][]uint64), usedPairs: make(map[uint64]bool), processes: make(map[int]uint64)}, nil
+	g := &SystemGroup{Probe: p, config: c, backend: b, images: make(map[string][]systemAttachment), pairs: make(map[string][]uint64), usedPairs: make(map[uint64]bool), processes: make(map[int]uint64)}
+	if err := g.installLifecycle(); err != nil {
+		return nil, errors.Join(err, g.Close())
+	}
+	return g, nil
 }
 
 // Add attaches configs on all owner CPUs under a unique image id. Failure
@@ -136,6 +163,10 @@ func (g *SystemGroup) Add(id string, configs []Config) error {
 	pairs := make(map[uint64]*pair)
 	validated := make([]Config, len(configs))
 	for i, c := range configs {
+		if g.config.Lifecycle && (c.Tag == g.config.LifecycleExecTag || c.Tag == g.config.LifecycleExitTag) {
+			return errors.New("bpf probe: reserved lifecycle tag")
+		}
+
 		if c.PID != 0 || c.TGID != 0 || c.InheritThreads || c.UserStack {
 			return errors.New("bpf probe: system config must omit task filters, inheritance and stacks")
 		}
@@ -273,6 +304,9 @@ func (g *SystemGroup) Disable() error {
 	}
 	g.disabled = true
 	var errs []error
+	for _, p := range g.lifecycle {
+		errs = append(errs, p.Disable())
+	}
 	for _, a := range g.images {
 		for _, p := range a {
 			errs = append(errs, p.Disable())
@@ -293,6 +327,10 @@ func (g *SystemGroup) Close() error {
 	}
 	g.closed = true
 	var errs []error
+	for _, p := range g.lifecycle {
+		errs = append(errs, p.Close())
+	}
+	g.lifecycle = nil
 	for _, a := range g.images {
 		for _, p := range a {
 			errs = append(errs, p.Close())
@@ -342,8 +380,8 @@ func (g *SystemGroup) AllowProcess(pidfd int, cookie uint64) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed || g.disabled || g.backend == nil || !g.config.SelectedProcesses {
-		return errors.New("bpf probe: selected group required")
+	if g.closed || g.disabled || g.backend == nil || !(g.config.SelectedProcesses || g.config.Lifecycle) {
+		return errors.New("bpf probe: tracked group required")
 	}
 	if pidfd < 0 || uint64(pidfd) > 1<<31-1 || cookie == 0 {
 		return errors.New("bpf probe: invalid process authorization")
@@ -378,8 +416,8 @@ func (g *SystemGroup) RemoveProcess(pidfd int) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed || g.backend == nil || !g.config.SelectedProcesses {
-		return errors.New("bpf probe: selected group required")
+	if g.closed || g.backend == nil || !(g.config.SelectedProcesses || g.config.Lifecycle) {
+		return errors.New("bpf probe: tracked group required")
 	}
 	expected, ok := g.processes[pidfd]
 	if !ok {
@@ -406,8 +444,8 @@ func (g *SystemGroup) ProcessAllowed(pidfd int) (bool, error) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.closed || g.backend == nil || !g.config.SelectedProcesses {
-		return false, errors.New("bpf probe: selected group required")
+	if g.closed || g.backend == nil || !(g.config.SelectedProcesses || g.config.Lifecycle) {
+		return false, errors.New("bpf probe: tracked group required")
 	}
 	if g.config.MaxProcesses < 1 || g.config.MaxProcesses > 4096 || len(g.processes) > g.config.MaxProcesses {
 		return false, errors.New("bpf probe: process budget invalid")
@@ -424,4 +462,36 @@ func (g *SystemGroup) ProcessAllowed(pidfd int) (bool, error) {
 		return false, err
 	}
 	return cookie != 0 && cookie == expected, nil
+}
+
+func (g *SystemGroup) installLifecycle() error {
+	if !g.config.Lifecycle {
+		return nil
+	}
+	for _, event := range []struct {
+		tag  uint64
+		exit bool
+	}{{g.config.LifecycleExecTag, false}, {g.config.LifecycleExitTag, true}} {
+		for _, cpu := range g.config.CPUs {
+			p, err := g.backend.attachLifecycle(event.tag, event.exit, cpu)
+			if err != nil {
+				return fmt.Errorf("bpf probe: lifecycle CPU %d: %w", cpu, err)
+			}
+			g.lifecycle = append(g.lifecycle, p)
+			g.count++
+		}
+	}
+	g.epoch++
+	return nil
+}
+
+func systemProbeConfig(c Config, p *Probe, scope SystemConfig, selectionFD int) Config {
+	c.generationOffset = p.TaskStartOffset
+	c.ProcessGeneration = true
+	c.processLeaderOffset = p.TaskGroupLeaderOffset
+	c.execOffset = p.TaskExecOffset
+	c.execSize = p.TaskExecSize
+	c.selectedProcesses = scope.SelectedProcesses
+	c.selectionFD = selectionFD
+	return c
 }

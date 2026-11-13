@@ -4,16 +4,25 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+
 	"github.com/tmc/lib/ebpfhost/bpfload"
 )
 
 type taskLayout struct {
 	start, exec, execSize uint32
 	leader                uint32
+	signal, live          uint32
 	hash                  string
 }
 
 func decodeTaskLayout(data []byte, process bool) (taskLayout, error) {
+	return decodeTaskLayoutOptions(data, process, false)
+}
+
+func decodeTaskLayoutOptions(data []byte, process, lifecycle bool) (taskLayout, error) {
+	if lifecycle {
+		process = true
+	}
 	b, err := bpfload.ParseBTF(data)
 	if err != nil {
 		return taskLayout{}, err
@@ -92,5 +101,83 @@ func decodeTaskLayout(data []byte, process bool) (taskLayout, error) {
 			return taskLayout{}, errors.New("bpf probe: missing task group_leader")
 		}
 	}
-	return taskLayout{start: start, exec: exec, execSize: size, leader: leader, hash: fmt.Sprintf("%x", sha256.Sum256(data))}, nil
+	var signal, live uint32
+	if lifecycle {
+		var pointer bpfload.BTFType
+		signal, pointer, err = layoutMember(b, matches[0], "signal")
+		if err != nil {
+			return taskLayout{}, err
+		}
+		if pointer.Kind != 2 {
+			return taskLayout{}, errors.New("bpf probe: task signal is not a pointer")
+		}
+		target, err := layoutType(b, pointer.SizeOrType)
+		if err != nil || target.Kind != 4 || target.Name != "signal_struct" {
+			return taskLayout{}, errors.New("bpf probe: task signal target is not signal_struct")
+		}
+		var atomic bpfload.BTFType
+		live, atomic, err = layoutMember(b, target, "live")
+		if err != nil {
+			return taskLayout{}, err
+		}
+		if atomic.Kind != 4 {
+			return taskLayout{}, errors.New("bpf probe: signal live is not an atomic struct")
+		}
+		counterOffset, counter, err := layoutMember(b, atomic, "counter")
+		if err != nil {
+			return taskLayout{}, err
+		}
+		if counter.Kind != 1 || counter.SizeOrType != 4 {
+			return taskLayout{}, errors.New("bpf probe: live counter is not a 32-bit integer")
+		}
+		if uint64(live)+uint64(counterOffset) > 32767 || signal > 32767 {
+			return taskLayout{}, errors.New("bpf probe: lifecycle typed-load offset too large")
+		}
+		live += counterOffset
+	}
+	return taskLayout{start: start, exec: exec, execSize: size, leader: leader, signal: signal, live: live, hash: fmt.Sprintf("%x", sha256.Sum256(data))}, nil
+}
+
+func layoutType(b *bpfload.BTF, id uint32) (bpfload.BTFType, error) {
+	for n := 0; n < 64; n++ {
+		t, ok := b.Type(id)
+		if !ok {
+			break
+		}
+		switch t.Kind {
+		case 8, 9, 10, 11, 18:
+			id = t.SizeOrType
+		default:
+			return t, nil
+		}
+	}
+	return bpfload.BTFType{}, errors.New("bpf probe: unresolved lifecycle BTF type")
+}
+func layoutMember(b *bpfload.BTF, parent bpfload.BTFType, name string) (uint32, bpfload.BTFType, error) {
+	var found *bpfload.BTFMember
+	for _, m := range parent.Members {
+		if m.Name == name {
+			if found != nil {
+				return 0, bpfload.BTFType{}, fmt.Errorf("bpf probe: ambiguous lifecycle field %s", name)
+			}
+			copy := m
+			found = &copy
+		}
+	}
+	if parent.Kind != 4 || found == nil || found.BitfieldSize != 0 || found.BitOffset%8 != 0 {
+		return 0, bpfload.BTFType{}, fmt.Errorf("bpf probe: missing aligned lifecycle field %s", name)
+	}
+	t, err := layoutType(b, found.Type)
+	if err != nil {
+		return 0, t, err
+	}
+	size := t.SizeOrType
+	if t.Kind == 2 {
+		size = 8
+	}
+	offset := found.BitOffset / 8
+	if (t.Kind != 1 && t.Kind != 2 && t.Kind != 4) || size == 0 || uint64(offset)+uint64(size) > uint64(parent.SizeOrType) {
+		return 0, t, fmt.Errorf("bpf probe: lifecycle field %s exceeds struct", name)
+	}
+	return offset, t, nil
 }
