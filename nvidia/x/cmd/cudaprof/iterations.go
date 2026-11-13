@@ -491,45 +491,72 @@ func stackLine(stack []string) string {
 // missing work it cannot see. A zero bound means the one the capture
 // records, or the default; see decodeLimits.
 func decodeCompleteCapture(cap *cudaprof.Capture, maxRecords, journalBytes int64) (captureResult, timeline.Records, error) {
+	status, records, _, err := decodeCaptureRecords(cap, maxRecords, journalBytes, false)
+	return status, records, err
+}
+
+// decodeCaptureRecords is decodeCompleteCapture that, with allowPartial, reads a
+// capture whose records are incomplete instead of refusing it, and returns
+// why it is incomplete. A capture with no status, a failed target, or
+// journals that do not decode is refused either way.
+func decodeCaptureRecords(cap *cudaprof.Capture, maxRecords, journalBytes int64, allowPartial bool) (captureResult, timeline.Records, []string, error) {
 	var none timeline.Records
 	data, ok := cap.Files["capture-status.json"]
 	if !ok {
-		return captureResult{}, none, errors.New("capture has no capture-status.json, so its completeness is unknown")
+		return captureResult{}, none, nil, errors.New("capture has no capture-status.json, so its completeness is unknown")
 	}
 	var envelope struct {
 		Status captureResult `json:"status"`
 	}
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return captureResult{}, none, fmt.Errorf("read capture-status.json: %w", err)
+		return captureResult{}, none, nil, fmt.Errorf("read capture-status.json: %w", err)
 	}
 	status := envelope.Status
 	if err := targetFailure(&status); err != nil {
-		return status, none, err
+		return status, none, nil, err
+	}
+	var partial []string
+	lose := func(err error) error {
+		if !allowPartial {
+			return err
+		}
+		partial = append(partial, err.Error())
+		return nil
 	}
 	completeness := status.RunCompleteness
 	if completeness == "" {
 		completeness = runCompletenessOf(status.TransportReady, status.CollectorFinalized, status.UnqualifiedGenerations, status.DroppedRecords, status.ActivityRecords)
 	}
 	if completeness != runComplete {
-		return status, none, incompleteRun(status, completeness)
+		if err := lose(incompleteRun(status, completeness)); err != nil {
+			return status, none, nil, err
+		}
 	}
 	if status.DroppedRecords != 0 {
-		return status, none, fmt.Errorf("capture dropped %d record(s)", status.DroppedRecords)
+		if err := lose(fmt.Errorf("capture dropped %d record(s)", status.DroppedRecords)); err != nil {
+			return status, none, nil, err
+		}
 	}
 	if l := status.RecordLoss; l != nil && l.Offered != l.Retained {
-		return status, none, fmt.Errorf("capture lost records: %d offered, %d retained", l.Offered, l.Retained)
+		if err := lose(fmt.Errorf("capture lost records: %d offered, %d retained", l.Offered, l.Retained)); err != nil {
+			return status, none, nil, err
+		}
 	}
-	journals, err := requireJournals(cap)
+	read := requireJournals
+	if len(partial) > 0 {
+		read = timeline.PartialJournals
+	}
+	journals, err := read(cap)
 	if err != nil {
-		return status, none, err
+		return status, none, nil, err
 	}
 	maxRecords, journalBytes = decodeLimits(cap, maxRecords, journalBytes)
 	records, err := timeline.Decode(journals, maxRecords, journalBytes)
 	if err != nil {
-		return status, none, decodeRemedy(cap, err, maxRecords, journalBytes)
+		return status, none, nil, decodeRemedy(cap, err, maxRecords, journalBytes)
 	}
 	if err := records.CheckTimed(); err != nil {
-		return status, none, err
+		return status, none, nil, err
 	}
-	return status, records, nil
+	return status, records, partial, nil
 }

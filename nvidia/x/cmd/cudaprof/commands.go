@@ -133,7 +133,7 @@ To inspect retained device-to-submission links:
 To compare the device time of two captures by kernel (or, with -ops or -stages, by op or stage),
 each delta split into its launch-count and per-launch parts, in exact nanoseconds, with the
 target/base ratio of time per launch (and per step) and the kernels only one capture ran:
-  cudaprof compare [-phase i | -window NAME] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-max-records=N] [-json] base.pprof target.pprof
+  cudaprof compare [-phase i | -window NAME] [-warmup-until=RE | -warmup-ms=N] [-ops ops.txt [-ops-check]] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-json] base.pprof target.pprof
   cudaprof compare-nsys [-window NAME|START:END [-name-windows a,b] [-window-file FILE]] [-rank-pattern RE] [-json] capture.pprof report.sqlite
 
 To compare per-step decode and prefill op waterfalls across two or more engines or runs:

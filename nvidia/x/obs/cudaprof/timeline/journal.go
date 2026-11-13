@@ -116,6 +116,22 @@ func readStatus(cap *obsprofcore.Capture) (status, bool) {
 // A refusal over an omitted journal wraps [ErrJournalOmitted], and one over
 // dropped records wraps [ErrRecordsDropped].
 func Journals(cap *obsprofcore.Capture) (map[string][]byte, error) {
+	return journals(cap, true)
+}
+
+// PartialJournals is [Journals] for a caller that reports what survived of a
+// capture whose records are incomplete: it returns the journals of a capture
+// that dropped records or left generations unfinalized, where Journals
+// refuses. It still refuses a capture whose journals are omitted or absent.
+// Every figure computed from what it returns is a floor, and the caller must
+// say so.
+func PartialJournals(cap *obsprofcore.Capture) (map[string][]byte, error) {
+	return journals(cap, false)
+}
+
+// journals returns the journal members of cap; with whole it refuses a
+// capture that dropped records or lost generations.
+func journals(cap *obsprofcore.Capture, whole bool) (map[string][]byte, error) {
 	st, haveStatus := readStatus(cap)
 	var omitted []string
 	for _, f := range st.OmittedFiles {
@@ -141,6 +157,9 @@ func Journals(cap *obsprofcore.Capture) (map[string][]byte, error) {
 			detail = fmt.Sprintf("capture-status.json reports run_completeness=%q and detailed_records=%q", st.RunCompleteness, st.DetailedRecords)
 		}
 		return nil, fmt.Errorf("capture contains no capture.journal member, so the device timeline cannot be reconstructed: %s; pprof samples are aggregates and carry no timestamps", detail)
+	}
+	if !whole {
+		return journals, nil
 	}
 	if st.DroppedRecords > 0 {
 		return nil, &refusal{fmt.Sprintf("capture dropped %d record(s) and retained %d, so the journal is missing activities the gaps would span: a duty cycle computed from the remainder would be wrong, not approximate", st.DroppedRecords, st.ActivityRecords), ErrRecordsDropped}

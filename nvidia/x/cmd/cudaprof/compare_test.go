@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -1453,5 +1454,79 @@ func TestCompareRefusesUntimedKernels(t *testing.T) {
 	}, phaseStatus(1000, 2000))
 	if _, err := measureCompareSide(cap, nil, nil, compareOptions{phase: -1}); !errors.Is(err, timeline.ErrUntimedKernels) {
 		t.Fatalf("measureCompareSide = %v, want %v", err, timeline.ErrUntimedKernels)
+	}
+}
+
+// TestCompareAllowPartial checks that -allow-partial compares a capture
+// whose records are incomplete only as a labelled PARTIAL comparison with
+// its own exit status, that what it would refuse anyway it still refuses,
+// and that without the flag a partial capture is refused.
+func TestCompareAllowPartial(t *testing.T) {
+	good := []rec{{subtype: "kernel", name: "k", start: 1100, end: 1200}}
+	with := func(edit func(map[string]any)) *cudaprof.Capture {
+		s := phaseStatus(1000, 2000)
+		edit(s)
+		return compareCapture(good, s)
+	}
+	whole := compareCapture(good, phaseStatus(1000, 2000))
+	tests := []struct {
+		name     string
+		base     *cudaprof.Capture
+		args     []string
+		wantCode int    // 0 for success; -1 for an error with no exit code
+		wantText string // in the output, or the error when there is no output
+		wantJSON bool
+	}{
+		{"partial refused without the flag", with(func(s map[string]any) { s["run_completeness"] = "partial" }), nil, -1, `run_completeness is "partial"`, false},
+		{"partial run", with(func(s map[string]any) { s["run_completeness"] = "partial" }), []string{"-allow-partial"}, exitPartialCompare, `base: run_completeness is "partial"`, false},
+		{"dropped records", with(func(s map[string]any) { s["dropped_records"] = 3 }), []string{"-allow-partial"}, exitPartialCompare, "base: capture dropped 3 record(s)", false},
+		{"record loss, JSON", with(func(s map[string]any) {
+			s["record_loss"] = map[string]any{"offered_records": 10, "retained_records": 9}
+		}), []string{"-allow-partial", "-json"}, exitPartialCompare, "10 offered, 9 retained", true},
+		{"whole captures are not partial", whole, []string{"-allow-partial"}, 0, "", false},
+		{"a failed target is still refused", with(func(s map[string]any) { s["target_exit_code"] = 2 }), []string{"-allow-partial"}, -1, "target exited with status 2", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			base, target := filepath.Join(dir, "base.pprof"), filepath.Join(dir, "target.pprof")
+			writeTestCaptureFile(t, base, tt.base)
+			writeTestCaptureFile(t, target, whole)
+			var out strings.Builder
+			err := runCompareCommand(append(slices.Clone(tt.args), base, target), &out)
+			var coded *exitCodeError
+			switch {
+			case tt.wantCode == 0:
+				if err != nil {
+					t.Fatalf("err = %v, want success", err)
+				}
+				if strings.Contains(out.String(), "PARTIAL") {
+					t.Errorf("whole comparison labelled PARTIAL:\n%s", out.String())
+				}
+				return
+			case tt.wantCode < 0:
+				if err == nil || errors.As(err, &coded) || !strings.Contains(err.Error(), tt.wantText) {
+					t.Fatalf("err = %v, want a refusal containing %q", err, tt.wantText)
+				}
+				return
+			}
+			if !errors.As(err, &coded) || coded.Code != tt.wantCode || !strings.Contains(err.Error(), "PARTIAL") {
+				t.Fatalf("err = %v, want exit %d naming PARTIAL", err, tt.wantCode)
+			}
+			if !strings.Contains(out.String(), tt.wantText) {
+				t.Errorf("output lacks %q:\n%s", tt.wantText, out.String())
+			}
+			if tt.wantJSON {
+				var c Comparison
+				if err := json.Unmarshal([]byte(out.String()), &c); err != nil {
+					t.Fatal(err)
+				}
+				if !c.Partial || len(c.Base.Partial) != 1 || len(c.Target.Partial) != 0 {
+					t.Errorf("partial %v, base %q, target %q; want the base alone", c.Partial, c.Base.Partial, c.Target.Partial)
+				}
+			} else if !strings.HasPrefix(out.String(), "PARTIAL COMPARISON:") {
+				t.Errorf("output does not open with the PARTIAL banner:\n%s", out.String())
+			}
+		})
 	}
 }

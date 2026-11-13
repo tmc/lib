@@ -185,8 +185,9 @@ whichever process it was, the target included. When no generation with
 device work finalized there are no records to keep: the run is `partial`
 or `failed` with `activity_records` 0. `compare`, `gaps`, `iterations`, `qualify`,
 `correlate`, `dependency`, `memory`, `advise`, `campaign` and the export
-comparisons refuse the capture, naming the pid and its state. There is no
-flag that makes them read it: the lost records are the ones CUPTI held when
+comparisons refuse the capture, naming the pid and its state. Only
+`compare -allow-partial` reads it, and then only as a labelled partial
+comparison (see Compare): the lost records are the ones CUPTI held when
 the process died, and nothing says how many there were.
 
 `empty` is proved, not assumed, and there are two proofs. A generation
@@ -602,6 +603,15 @@ key a glob matches, ignoring case. No kernel may be taken twice. See
 against its PyTorch reference.
 
 	geglu = elementwise:gelu*
+
+`-allow-partial` compares a capture whose records are incomplete (a
+generation that never finalized, dropped records, or records offered and
+not retained) instead of refusing it. The text opens with `PARTIAL
+COMPARISON:` and each side's reasons, the JSON sets `partial` and each
+side's `partial` reasons, and the command exits 3, so a script cannot take
+the result for a whole comparison. Every figure is then a floor and every
+delta may be an artifact of the loss. A capture with no status, a failed
+target, or an omitted journal is refused with or without the flag.
 
 `-ops-check` lists, per rule, the kernels and launches it won on each
 side and the kernels it matched that an earlier rule won, plus the

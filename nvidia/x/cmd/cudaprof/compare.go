@@ -126,6 +126,8 @@ type compareOptions struct {
 	stagesPath      string
 	json            bool
 	allowUnresolved bool
+	// allowPartial reads a capture whose records are incomplete.
+	allowPartial bool
 	// includeSampled keeps what a capture's hardware counter sampling set
 	// aside; see SetAside.
 	includeSampled bool
@@ -214,6 +216,7 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	baseIsolation, targetIsolation := captureIsolation(caps[0]), captureIsolation(caps[1])
 	c.Base.Isolation = &baseIsolation
 	c.Target.Isolation = &targetIsolation
+	c.Partial = len(c.Base.Partial) > 0 || len(c.Target.Partial) > 0
 	if opts.htmlPath != "" {
 		if err := writeCompareHTMLFile(opts.htmlPath, caps[0], caps[1], c, opts); err != nil {
 			return fmt.Errorf("compare: write HTML: %w", err)
@@ -232,10 +235,19 @@ func runCompareCommand(args []string, stdout io.Writer) error {
 	if err := c.OpsCheck.err(); err != nil {
 		return fmt.Errorf("compare: -ops-check: %w", err)
 	}
+	if c.Partial {
+		return &exitCodeError{Code: exitPartialCompare, Err: errors.New("compare: PARTIAL: a capture's records are incomplete; every figure is a floor")}
+	}
 	return nil
 }
 
-const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
+// exitPartialCompare is the exit status of a comparison -allow-partial made
+// from a capture with incomplete records. It differs from success (0), any
+// refusal (1), and the -ops-check failure, so a script cannot take a partial
+// comparison for a whole one.
+const exitPartialCompare = 3
+
+const compareUsage = "usage: cudaprof compare [-base-process PID | -base-rank NAME] [-target-process PID | -target-rank NAME] [-rank-pattern RE] [-phase i | -window NAME [-name-windows a,b]] [-warmup-until=RE | -warmup-ms=N | -iteration-marker=RE [-skip-iterations=N] [-iteration-count=N]] [-ops ops.txt [-ops-check]] [-auto-ops] [-html out.html] [-stages stages.txt [-stage-entries]] [-by phase|range|module] [-per-step N|replays[:ID]|nvtx:NAME|kernel:RE] [-arch ARCH] [-templates] [-include-sampled] [-allow-unresolved] [-allow-partial] [-max-records=N] [-journal-bytes=N] [--capture-file-bytes=N] [--capture-total-bytes=N] [-json] base.pprof [target.pprof]"
 
 // parseCompareArgs returns nil paths and a nil error when help was requested
 // and printed.
@@ -260,6 +272,7 @@ func parseCompareArgs(rawArgs []string, stdout io.Writer) (compareOptions, []str
 	fs.StringVar(&opts.by, "by", "", "also group kernels by the NVTX ranges open at their launch: `phase` (forward, backward, optimizer) range (the innermost range) or module (the innermost range with layer indices folded to *)")
 	fs.BoolVar(&opts.includeSampled, "include-sampled", false, "count the launches a capture sampled for hardware counters, the profiler's own kernels and the time around them as workload")
 	fs.BoolVar(&opts.allowUnresolved, "allow-unresolved", false, "report window totals even when graph replay hides the per-op census")
+	fs.BoolVar(&opts.allowPartial, "allow-partial", false, fmt.Sprintf("compare a capture whose records are incomplete (an unfinalized generation, dropped or lost records), label the comparison PARTIAL and exit %d", exitPartialCompare))
 	fs.Int64Var(&opts.maxRecords, "max-records", 0, fmt.Sprintf("maximum journal records to decode per capture (default: the larger of %d and what the capture records)", controllerMaxJournalRecords))
 	fs.Int64Var(&opts.journalBytes, "journal-bytes", 0, fmt.Sprintf("maximum decompressed bytes per journal (default: the larger of %d and what the capture records)", cudaprof.MaxCaptureInputBytes))
 	var warmup gapOptions
@@ -568,6 +581,10 @@ func (b stageBoundaries) order() []string {
 // Comparison is the whole result of one compare run. Terms and Ops are in
 // integer nanoseconds; a delta is target minus base.
 type Comparison struct {
+	// Partial reports that -allow-partial read a capture whose records
+	// are incomplete. Its figures are floors, not totals, and the command
+	// exits with exitPartialCompare.
+	Partial  bool          `json:"partial,omitempty"`
 	Validity Validity      `json:"validity"`
 	Base     *CompareSide  `json:"base"`
 	Target   *CompareSide  `json:"target"`
@@ -632,10 +649,13 @@ type CompareSide struct {
 	// TargetEnd says why the capture is whole although its target did not
 	// exit 0: it died after every generation finalized, or it held none of
 	// the capture. Empty for a target that exited 0.
-	TargetEnd         string `json:"target_end,omitempty"`
-	PhaseIndex        int    `json:"phase_index"`
-	Device            string `json:"device,omitempty"`
-	ComputeCapability string `json:"compute_capability,omitempty"`
+	TargetEnd string `json:"target_end,omitempty"`
+	// Partial says why the capture's records are incomplete, when
+	// -allow-partial read it anyway; empty for a complete capture.
+	Partial           []string `json:"partial,omitempty"`
+	PhaseIndex        int      `json:"phase_index"`
+	Device            string   `json:"device,omitempty"`
+	ComputeCapability string   `json:"compute_capability,omitempty"`
 	// GraphTraceMode is how the agent traced graph replays, or empty when
 	// the capture predates the key and the mode is UNREAD.
 	GraphTraceMode graphTraceMode `json:"graph_trace_mode,omitempty"`
@@ -1562,11 +1582,11 @@ func openCompareSide(cap *cudaprof.Capture, opts compareOptions) (*CompareSide, 
 	if err != nil {
 		return nil, timeline.Records{}, err
 	}
-	status, records, err := decodeCompleteCapture(filtered, opts.maxRecords, opts.journalBytes)
+	status, records, partial, err := decodeCaptureRecords(filtered, opts.maxRecords, opts.journalBytes, opts.allowPartial)
 	if err != nil {
 		return nil, timeline.Records{}, err
 	}
-	side := &CompareSide{PhaseIndex: -1, Process: chosen.Process, Rank: chosen.Label, TargetEnd: targetEndNote(status)}
+	side := &CompareSide{PhaseIndex: -1, Process: chosen.Process, Rank: chosen.Label, TargetEnd: targetEndNote(status), Partial: partial}
 	if records.Activities, side.SetAside, err = dropSetAside(status.Metrics, records.Activities, opts.includeSampled); err != nil {
 		return nil, timeline.Records{}, err
 	}
@@ -1982,6 +2002,15 @@ func (c *Comparison) write(w io.Writer) error {
 
 func (c *Comparison) writeBody(w io.Writer) error {
 	b, t := c.Base, c.Target
+	if c.Partial {
+		fmt.Fprintln(w, "PARTIAL COMPARISON: records are missing from a capture, so every figure below is a floor and every delta may be an artifact of the loss")
+		for _, r := range b.Partial {
+			fmt.Fprintf(w, "  base: %s\n", r)
+		}
+		for _, r := range t.Partial {
+			fmt.Fprintf(w, "  target: %s\n", r)
+		}
+	}
 	if b.Isolation != nil && t.Isolation != nil {
 		fmt.Fprintln(w, "base isolation:")
 		printIsolation(w, *b.Isolation)

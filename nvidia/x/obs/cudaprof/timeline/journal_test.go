@@ -63,7 +63,17 @@ func TestJournalsRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Journals(obsjournaltest.Capture(tt.files, tt.status))
+			// PartialJournals reads what Journals refuses for lost
+			// records, and refuses the rest the same way.
+			lost := tt.kind != ErrJournalOmitted && tt.files["capture.journal"] != nil
+			got, err := PartialJournals(obsjournaltest.Capture(tt.files, tt.status))
+			if lost && (err != nil || len(got) != 1) {
+				t.Errorf("PartialJournals = %d journal(s), %v; want the one journal", len(got), err)
+			}
+			if !lost && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Errorf("PartialJournals error = %v, want %q", err, tt.want)
+			}
+			_, err = Journals(obsjournaltest.Capture(tt.files, tt.status))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Journals error = %v, want %q", err, tt.want)
 			}
