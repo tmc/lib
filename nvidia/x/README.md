@@ -138,6 +138,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cuptirange](cuptirange/) | Package cuptirange configures, collects and evaluates CUPTI Range Profiling metrics with explicit memory and replay limits. |
 | [cuptisass](cuptisass/) | Package cuptisass provides CUPTI SASS metrics data collection for NVIDIA GPUs. |
 | [dcgmjson](dcgmjson/) | Package dcgmjson reads bounded, single-iteration dcgmi diag -j output from the pinned DCGM 4.6.1 producer. |
+| [devlayout](devlayout/) | Package devlayout generates the Go and CUDA declarations of structs that host and device code share from one layout spec, and checks that the two agree. |
 | [egraph](egraph/) | Package egraph implements a lightweight, pure-Go E-Graph (equivalence graph) and equality saturation engine for term rewriting, program optimization, kernel fusion, declarative CUDA Tile C++ generation, and sub-byte quantized inference. |
 | [elfinspect](elfinspect/) | Package elfinspect reads ELF headers, sections, segments, and symbol tables. |
 | [filemap](filemap/) | Package filemap maps a whole file into memory read-only. |
@@ -185,6 +186,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
 | [samplestat](samplestat/) | Package samplestat computes quantiles of sorted samples under a named rule, so a report can say which rule produced each number. |
 | [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |
+| [sglangserver](sglangserver/) | Package sglangserver serves a token-ID [Engine] through a subset of SGLang's worker interfaces, so that an engine built on this module can stand where an SGLang worker does, for example behind a router or NVIDIA Dynamo's SGLang sidecar. |
 | [spanschema](spanschema/) | Package spanschema is the registered attribute vocabulary of the spans that cudaotlp and its producers export. |
 | [spantrace](spantrace/) | Package spantrace records the phases of a running program as OpenTelemetry spans and exports them as OTLP: to a writer of OTLP/JSON lines, to an OTLP/HTTP collector, or both. |
 | [stepdesc](stepdesc/) | Package stepdesc defines the step descriptor: the one record a planner hands an executor for each serving step, and the log that keeps those records so a run can be replayed. |
