@@ -77,6 +77,9 @@ To view register pressure:
 To list the effect contract each launched kernel's SASS gives, and its coverage:
   cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture.pprof
 
+To list device-side wait loops and gate on a deadline exit for each:
+  cudaprof waits [-json] [-library REGEXP] capture.pprof|module.cubin|listing.sass...
+
 To view automated kernel optimization advice:
   cudaprof advise [-e] [-limit N] capture.pprof
   cudaprof inspect --advise capture.pprof
@@ -295,6 +298,7 @@ func commands() []command {
 		{name: "lines", usage: linesUsage, run: runLinesCommand},
 		{name: "effects", usage: effectsUsage, run: func(args []string) error { return runEffectsCommand(args[1:], os.Stdout) }},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},
+		{name: "waits", usage: waitsUsage, run: func(args []string) error { return runWaitsCommand(args[1:], os.Stdout) }},
 		{name: "-extract", usage: extractUsage, run: runExtractCommand},
 		{name: "-pack", usage: packUsage, run: runPackCommand},
 		{name: "version", usage: versionUsage, run: runVersionCommand},
