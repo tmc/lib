@@ -1,6 +1,7 @@
 package cudamega
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -105,7 +106,9 @@ func TestLocalityDomainSourceGuardsAndFallback(t *testing.T) {
 		"cudamega_locality_domain_id()",
 		"cudamega_locality_domain_supplemental_sm()",
 		"cudamega_async_proxy_bulk_wait_zero()",
-		"__CUDA_ARCH__ >= 1000 && defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))",
+		"__CUDA_ARCH__ >= 1000 && __CUDA_ARCH__ < 1200 && defined(__CUDACC_VER_MAJOR__) && (__CUDACC_VER_MAJOR__ > 13 || (__CUDACC_VER_MAJOR__ == 13 && __CUDACC_VER_MINOR__ >= 5))",
+		"#define CUDAMEGA_LOCALITY_REGISTERS 0",
+		"#error \"cudamega: %locality_domain_id needs CUDA 13.5",
 		"%locality_domain_id",
 		"%locality_domain_supplemental_sm",
 		"cp.async.bulk.wait_group.sync_restrict::proxy::async 0;",
@@ -114,6 +117,41 @@ func TestLocalityDomainSourceGuardsAndFallback(t *testing.T) {
 	} {
 		if !strings.Contains(LocalityDomainSource, needle) {
 			t.Fatalf("LocalityDomainSource missing %q:\n%s", needle, LocalityDomainSource)
+		}
+	}
+}
+
+func TestCheckLocalityRegisters(t *testing.T) {
+	tests := []struct {
+		target       string
+		major, minor int
+		wantErr      string
+	}{
+		{"sm_100a", 13, 5, ""},
+		{"sm_100", 13, 5, ""},
+		{"sm_103f", 13, 5, ""},
+		{"sm_110a", 14, 0, ""},
+		{"sm_100a", 13, 4, "CUDA 13.4"},
+		{"sm_100a", 12, 9, "CUDA 12.9"},
+		{"sm_90a", 13, 5, "target sm_90a"},
+		{"sm_120a", 13, 5, "target sm_120a"},
+		{"sm_121a", 13, 5, "target sm_121a"},
+		{"compute_100", 13, 5, "target \"compute_100\""},
+		{"sm_", 13, 5, "target \"sm_\""},
+	}
+	for _, tt := range tests {
+		err := CheckLocalityRegisters(tt.target, tt.major, tt.minor)
+		if tt.wantErr == "" {
+			if err != nil {
+				t.Errorf("CheckLocalityRegisters(%s, %d.%d) = %v, want nil", tt.target, tt.major, tt.minor, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+			t.Errorf("CheckLocalityRegisters(%s, %d.%d) = %v, want an error containing %q", tt.target, tt.major, tt.minor, err, tt.wantErr)
+		}
+		if strings.HasPrefix(tt.target, "sm_1") && !errors.Is(err, ErrNoLocalityRegisters) {
+			t.Errorf("CheckLocalityRegisters(%s, %d.%d) = %v, want ErrNoLocalityRegisters", tt.target, tt.major, tt.minor, err)
 		}
 	}
 }
