@@ -198,3 +198,10 @@ func ExampleSystemGroup_RemoveProcess() {
 	fmt.Println(group.RemoveProcess(-1) != nil)
 	// Output: true
 }
+
+func ExampleSystemGroup_ProcessAllowed() {
+	var group SystemGroup
+	_, err := group.ProcessAllowed(-1)
+	fmt.Println(err != nil)
+	// Output: true
+}

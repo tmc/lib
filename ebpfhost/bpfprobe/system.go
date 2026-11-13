@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"syscall"
 )
 
 // SystemConfig requests system-wide attachment on explicit CPUs. Hotplug is
@@ -51,6 +52,7 @@ type systemBackend interface {
 	forgetTask(uint64, uint64, uint64) (int, error)
 	allowProcess(int, uint64) error
 	removeProcess(int) error
+	processCookie(int) (uint64, error)
 }
 
 func validateSystemConfig(c SystemConfig) (SystemConfig, error) {
@@ -385,4 +387,37 @@ func (g *SystemGroup) RemoveProcess(pidfd int) error {
 	}
 	delete(g.processes, pidfd)
 	return nil
+}
+
+// ProcessAllowed checks the original admitted handle against its private
+// duplicate and expected cookie. It does not read process memory, reopen a
+// PID or admit a replacement leader. Missing task storage, including a leader
+// replaced by nonleader exec, returns false. Unknown handles and lookup
+// failures return errors. Caller descriptor reuse cannot retarget the query.
+// The check remains valid after Disable until Close. It is a snapshot;
+// admission may change after this method returns.
+func (g *SystemGroup) ProcessAllowed(pidfd int) (bool, error) {
+	if g == nil {
+		return false, errors.New("bpf probe: nil system group")
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed || g.backend == nil || !g.config.SelectedProcesses {
+		return false, errors.New("bpf probe: selected group required")
+	}
+	if g.config.MaxProcesses < 1 || g.config.MaxProcesses > 4096 || len(g.processes) > g.config.MaxProcesses {
+		return false, errors.New("bpf probe: process budget invalid")
+	}
+	expected, ok := g.processes[pidfd]
+	if !ok || expected == 0 {
+		return false, errors.New("bpf probe: unknown pidfd handle")
+	}
+	cookie, err := g.backend.processCookie(pidfd)
+	if errors.Is(err, syscall.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return cookie != 0 && cookie == expected, nil
 }

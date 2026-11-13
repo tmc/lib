@@ -16,6 +16,9 @@ func (a *fakeSystemAttachment) Close() error   { a.closed++; return nil }
 func (a *fakeSystemAttachment) Disable() error { a.disabled++; return nil }
 
 type fakeSystemBackend struct {
+	queryCookie uint64
+	queryErr    error
+	queryHandle int
 	attachments []*fakeSystemAttachment
 	cpus        []int
 	failAt      int
@@ -34,10 +37,17 @@ func (b *fakeSystemBackend) attach(c Config, cpu int) (systemAttachment, error) 
 	b.cpus = append(b.cpus, cpu)
 	return a, nil
 }
-func (b *fakeSystemBackend) close() error                                   { b.closed++; return nil }
-func (b *fakeSystemBackend) allowProcess(int, uint64) error                 { return nil }
+func (b *fakeSystemBackend) close() error { b.closed++; return nil }
+func (b *fakeSystemBackend) allowProcess(_ int, cookie uint64) error {
+	b.queryCookie = cookie
+	return nil
+}
 func (b *fakeSystemBackend) removeProcess(int) error                        { return nil }
 func (b *fakeSystemBackend) forgetTask(uint64, uint64, uint64) (int, error) { return 2, nil }
+func (b *fakeSystemBackend) processCookie(pidfd int) (uint64, error) {
+	b.queryHandle = pidfd
+	return b.queryCookie, b.queryErr
+}
 func fakeSystem(t *testing.T, max int) (*SystemGroup, *fakeSystemBackend, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "image.so")
@@ -252,5 +262,69 @@ func TestSystemSelectorConfiguration(t *testing.T) {
 	config.MaxProcesses = 1
 	if _, err := validateSystemConfig(config); err == nil {
 		t.Fatal("accepted process bound without selector")
+	}
+}
+
+func TestSystemProcessAllowed(t *testing.T) {
+	g, b, _ := fakeSystem(t, 4)
+	g.config.SelectedProcesses = true
+	g.config.MaxProcesses = 1
+	if _, err := g.ProcessAllowed(11); err == nil {
+		t.Fatal("queried unowned process")
+	}
+	if err := g.AllowProcess(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	epoch := g.Epoch()
+	allowed, err := g.ProcessAllowed(11)
+	if err != nil || !allowed || b.queryHandle != 11 {
+		t.Fatal(allowed, err, b.queryHandle)
+	}
+	for _, cookie := range []uint64{0, 124} {
+		b.queryCookie = cookie
+		allowed, err := g.ProcessAllowed(11)
+		if err != nil || allowed {
+			t.Fatal("accepted missing/wrong cookie", cookie, allowed, err)
+		}
+	}
+	b.queryCookie = 123
+	b.queryErr = syscall.ENOENT
+	if allowed, err := g.ProcessAllowed(11); err != nil || allowed {
+		t.Fatal("missing new leader was allowed", allowed, err)
+	}
+	b.queryErr = syscall.EBADF
+	if allowed, err := g.ProcessAllowed(11); !errors.Is(err, syscall.EBADF) || allowed {
+		t.Fatal("lookup failure became authority", allowed, err)
+	}
+	b.queryErr = nil
+	if g.Epoch() != epoch || len(g.processes) != 1 {
+		t.Fatal("query changed admissions")
+	}
+	g.config.MaxProcesses = 0
+	if _, err := g.ProcessAllowed(11); err == nil {
+		t.Fatal("queried outside process budget")
+	}
+	g.config.MaxProcesses = 1
+	if err := g.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if allowed, err := g.ProcessAllowed(11); err != nil || !allowed {
+		t.Fatal("query after disable", allowed, err)
+	}
+	if err := g.RemoveProcess(11); err != nil {
+		t.Fatal("cleanup after disable", err)
+	}
+	if _, err := g.ProcessAllowed(11); err == nil {
+		t.Fatal("query after revocation")
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.ProcessAllowed(11); err == nil {
+		t.Fatal("queried closed group")
+	}
+	all, _, _ := fakeSystem(t, 4)
+	if _, err := all.ProcessAllowed(11); err == nil {
+		t.Fatal("queried unselected group")
 	}
 }

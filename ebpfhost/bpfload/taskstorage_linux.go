@@ -52,6 +52,18 @@ func (o *Object) InsertTaskStorage(pidfd int, cookie uint64) error {
 	return o.taskStorageOp(2, pidfd, value)
 }
 
+// LookupTaskStorage reads the cookie for a live task selected by pidfd. It
+// reads map authorization state only, not user process memory. Missing task
+// storage or an exited task returns an error wrapping syscall.ENOENT.
+// The caller retains descriptor ownership.
+func (o *Object) LookupTaskStorage(pidfd int) (uint64, error) {
+	value := make([]byte, 8)
+	if err := o.taskStorageOp(1, pidfd, value); err != nil {
+		return 0, err
+	}
+	return binary.LittleEndian.Uint64(value), nil
+}
+
 // DeleteTaskStorage removes the task selected by pidfd. A dead task or absent
 // entry returns an error wrapping syscall.ENOENT; ownership is unchanged.
 func (o *Object) DeleteTaskStorage(pidfd int) error { return o.taskStorageOp(3, pidfd, nil) }

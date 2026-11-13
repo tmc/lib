@@ -16,6 +16,8 @@ func (h *fakeProcessHandle) Close() error { h.closed++; return nil }
 
 type fakeTaskAuthorization struct {
 	insertErr, deleteErr error
+	lookupErr            error
+	lookupFD             int
 	insertFD, deleteFD   int
 	cookie               uint64
 }
@@ -26,6 +28,10 @@ func (a *fakeTaskAuthorization) InsertTaskStorage(fd int, cookie uint64) error {
 	return a.insertErr
 }
 func (a *fakeTaskAuthorization) DeleteTaskStorage(fd int) error { a.deleteFD = fd; return a.deleteErr }
+func (a *fakeTaskAuthorization) LookupTaskStorage(fd int) (uint64, error) {
+	a.lookupFD = fd
+	return a.cookie, a.lookupErr
+}
 func TestProcessSelectorOwnedHandle(t *testing.T) {
 	caller := &fakeProcessHandle{fd: 11}
 	duplicate := &fakeProcessHandle{fd: 71}
@@ -105,5 +111,40 @@ func TestProcessSelectorFailures(t *testing.T) {
 				t.Fatal("owner failed to close duplicate")
 			}
 		})
+	}
+}
+
+func TestProcessSelectorQueryPinnedHandle(t *testing.T) {
+	caller := &fakeProcessHandle{fd: 11}
+	duplicate := &fakeProcessHandle{fd: 71}
+	storage := &fakeTaskAuthorization{}
+	owner := &processSelector{storage: storage, duplicate: func(int) (processHandle, error) { return duplicate, nil }}
+	if err := owner.allow(11, 123); err != nil {
+		t.Fatal(err)
+	}
+	caller.fd = 99 // A replacement process acquired a reused caller fd number.
+	cookie, err := owner.cookie(11)
+	if err != nil || cookie != 123 || storage.lookupFD != 71 || caller.closed != 0 {
+		t.Fatal("query did not use canonical duplicate", cookie, err, storage.lookupFD)
+	}
+	storage.lookupErr = syscall.ENOENT // New TGID leader has no old task storage.
+	if _, err := owner.cookie(11); !errors.Is(err, syscall.ENOENT) {
+		t.Fatal("lost missing-leader result", err)
+	}
+	storage.lookupErr = syscall.EBADF
+	if _, err := owner.cookie(11); !errors.Is(err, syscall.EBADF) {
+		t.Fatal("lost lookup failure", err)
+	}
+	if _, err := owner.cookie(99); err == nil {
+		t.Fatal("queried unowned caller descriptor")
+	}
+	if err := owner.close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.cookie(11); err == nil {
+		t.Fatal("queried closed selector")
+	}
+	if duplicate.closed != 1 || caller.closed != 0 {
+		t.Fatal("query changed descriptor ownership")
 	}
 }

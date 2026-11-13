@@ -12,6 +12,7 @@ type processHandle interface {
 type taskAuthorization interface {
 	InsertTaskStorage(int, uint64) error
 	DeleteTaskStorage(int) error
+	LookupTaskStorage(int) (uint64, error)
 }
 
 // processSelector owns only duplicate pidfds. Injecting the duplicate and map
@@ -62,6 +63,16 @@ func (s *processSelector) remove(pidfd int) error {
 	}
 	delete(s.handles, pidfd)
 	return nil
+}
+func (s *processSelector) cookie(pidfd int) (uint64, error) {
+	if s.closed || s.storage == nil {
+		return 0, errors.New("bpf probe: inactive process selector")
+	}
+	handle, ok := s.handles[pidfd]
+	if !ok {
+		return 0, errors.New("bpf probe: unowned pidfd handle")
+	}
+	return s.storage.LookupTaskStorage(int(handle.Fd()))
 }
 func (s *processSelector) close() error {
 	if s == nil {

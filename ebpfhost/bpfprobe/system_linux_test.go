@@ -110,6 +110,10 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		if err := g.AllowProcess(int(fd), 123); err != nil {
 			t.Fatal(err)
 		}
+		if allowed, err := g.ProcessAllowed(int(fd)); err != nil || !allowed {
+			t.Fatal("live selected task query", allowed, err)
+		}
+
 		second, err := duplicateProcessHandle(int(fd))
 		if err != nil {
 			t.Fatal(err)
@@ -207,6 +211,9 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		}
 	}
 	if selected {
+		if allowed, err := g.ProcessAllowed(int(selectedPIDFD.Fd())); err != nil || allowed {
+			t.Fatal("exited selected task query after disable", allowed, err)
+		}
 		if err := g.RemoveProcess(int(selectedPIDFD.Fd())); err != nil {
 			t.Fatal(err)
 		}

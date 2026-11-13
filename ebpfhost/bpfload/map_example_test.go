@@ -37,3 +37,10 @@ func ExampleObject_DeleteTaskStorage() {
 	fmt.Println(object.DeleteTaskStorage(-1) != nil)
 	// Output: true
 }
+
+func ExampleObject_LookupTaskStorage() {
+	var object bpfload.Object
+	_, err := object.LookupTaskStorage(-1)
+	fmt.Println(err != nil)
+	// Output: true
+}
