@@ -213,7 +213,7 @@ func TestGenerateWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"\tif *benchFlag {\n\t\tforward := func(tok int32, pos int) (int32, error) {\n\t\t\tif dg != nil && pos >= len(promptTokens) {\n\t\t\t\treturn dg.Step(pos, nil)\n\t\t\t}\n\t\t\treturn GPUForwardPass(gpuWeights, cfg, kvCache, scratch, gm, attnFn, sampleFn, tok, pos)\n\t\t}\n\t\treturn runBenchmark(os.Stdout, dtype, promptTokens, *stepsFlag, *benchCountFlag, cfg.MaxSeqLen, kvCache.Reset, forward)\n\t}\n",
+		"\tif *benchFlag {\n\t\tforward := func(tok int32, pos int) (int32, error) {\n\t\t\tif dg != nil && pos >= len(promptTokens) {\n\t\t\t\treturn dg.Step(pos, nil)\n\t\t\t}\n\t\t\treturn GPUForwardPass(gpuWeights, cfg, kvCache, scratch, gm, attnFn, sampleFn, tok, pos)\n\t\t}\n\t\tvariant := \"\"\n\t\tif tpd != nil {\n\t\t\tforward = func(tok int32, pos int) (int32, error) { return tpd.step(tok, pos, cfg.MaxSeqLen) }\n\t\t\tvariant = tpd.benchVariant()\n\t\t}\n\t\treturn runBenchmark(os.Stdout, dtype, variant, promptTokens, *stepsFlag, *benchCountFlag, cfg.MaxSeqLen, kvCache.Reset, forward)\n\t}\n",
 		"st := newDecodeState(promptTokens, *stepsFlag, drafter)\n",
 		"\t\tplain := decode\n\t\tif steps != nil {\n\t\t\tprefill, plain = traceSteps(steps, len(promptTokens), prefill, decode)\n\t\t}\n\t\tprefillDuration, genDuration, err = generate(st, promptTokens, prefill, forward, plain, show, cfg.MaxSeqLen, *stepsFlag, *specDraftFlag)\n\t}\n\tif err != nil {\n\t\treturn err\n\t}\n",
 		"\t\t\tif err == nil {\n\t\t\t\ttok = scratch.HostTokenOut[0]\n\t\t\t}\n\t\t})\n\t\treturn tok, err\n\t}\n\tforward := func(",
@@ -276,7 +276,7 @@ func TestRunBenchmark(t *testing.T) {
 		return out, err
 	}
 	var out strings.Builder
-	if err := runBenchmark(&out, weightBF16, prompt, 4, 2, maxSeq, reset, forward); err != nil {
+	if err := runBenchmark(&out, weightBF16, "", prompt, 4, 2, maxSeq, reset, forward); err != nil {
 		t.Fatal(err)
 	}
 
@@ -323,7 +323,7 @@ func TestRunBenchmark(t *testing.T) {
 	fCap := &fakeKV{kv: make([]int32, 5)}
 	var capFeeds int
 	var capOut strings.Builder
-	if err := runBenchmark(&capOut, weightF32, prompt, 10, 1, 5, func() { clear(fCap.kv) }, func(tok int32, pos int) (int32, error) {
+	if err := runBenchmark(&capOut, weightF32, "", prompt, 10, 1, 5, func() { clear(fCap.kv) }, func(tok int32, pos int) (int32, error) {
 		capFeeds++
 		return fCap.forward(tok, pos)
 	}); err != nil {
@@ -347,7 +347,7 @@ func TestRunBenchmarkErrors(t *testing.T) {
 			return 0, nil
 		}
 		var out strings.Builder
-		err := runBenchmark(&out, weightF32, []int32{1, 2}, steps, 2, 16, reset, forward)
+		err := runBenchmark(&out, weightF32, "", []int32{1, 2}, steps, 2, 16, reset, forward)
 		if err == nil || !strings.Contains(err.Error(), "-steps > 0") {
 			t.Errorf("steps=%d: err = %v, want -steps > 0 refusal", steps, err)
 		}
@@ -359,7 +359,7 @@ func TestRunBenchmarkErrors(t *testing.T) {
 	// When len(prompt) >= maxSeq, decode emits 0 tokens even with steps > 0;
 	// runBenchmark must refuse rather than divide by zero.
 	var out strings.Builder
-	err := runBenchmark(&out, weightF32, []int32{1, 2, 3}, 4, 1, 3, func() {}, func(int32, int) (int32, error) { return 1, nil })
+	err := runBenchmark(&out, weightF32, "", []int32{1, 2, 3}, 4, 1, 3, func() {}, func(int32, int) (int32, error) { return 1, nil })
 	if err == nil || !strings.Contains(err.Error(), "generated 0 tokens") {
 		t.Errorf("full cache: err = %v, want 0-token refusal", err)
 	}
@@ -384,7 +384,7 @@ func TestRunBenchmarkErrors(t *testing.T) {
 				return 1, nil
 			}
 			var buf strings.Builder
-			err := runBenchmark(&buf, weightF32, []int32{1, 2}, 3, 2, 16, func() {}, forward)
+			err := runBenchmark(&buf, weightF32, "", []int32{1, 2}, 3, 2, 16, func() {}, forward)
 			if !errors.Is(err, errBoom) || err.Error() != tt.wantErr {
 				t.Errorf("err = %v, want %q wrapping %v", err, tt.wantErr, errBoom)
 			}
@@ -395,7 +395,7 @@ func TestRunBenchmarkErrors(t *testing.T) {
 	}
 
 	// Output writer error is returned.
-	err = runBenchmark(failWriter{}, weightF32, []int32{1, 2}, 2, 2, 16, func() {}, func(int32, int) (int32, error) { return 1, nil })
+	err = runBenchmark(failWriter{}, weightF32, "", []int32{1, 2}, 2, 2, 16, func() {}, func(int32, int) (int32, error) { return 1, nil })
 	if !errors.Is(err, errFakeWrite) {
 		t.Errorf("write error: got %v, want %v", err, errFakeWrite)
 	}

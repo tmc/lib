@@ -501,8 +501,8 @@ func runGPUInference(
 	if err != nil {
 		return err
 	}
-	if *tpFlag > 0 && (!*egraphFlag || !*egraphAttnFlag || *egraphMegaFlag || *egraphPDLFlag || *cudaGraphFlag || *specDraftFlag > 0 || *benchFlag) {
-		return errors.New("-tp needs -egraph with -egraph-attn, and not -egraph-mega, -egraph-pdl, -cuda-graph, -draft or -bench")
+	if *tpFlag > 0 && (!*egraphFlag || !*egraphAttnFlag || *egraphMegaFlag || *egraphPDLFlag || *cudaGraphFlag || *specDraftFlag > 0) {
+		return errors.New("-tp needs -egraph with -egraph-attn, and not -egraph-mega, -egraph-pdl, -cuda-graph or -draft")
 	}
 	var tpd *tpDecoder
 	if *tpFlag > 0 {
@@ -698,7 +698,12 @@ func runGPUInference(
 			}
 			return GPUForwardPass(gpuWeights, cfg, kvCache, scratch, gm, attnFn, sampleFn, tok, pos)
 		}
-		return runBenchmark(os.Stdout, dtype, promptTokens, *stepsFlag, *benchCountFlag, cfg.MaxSeqLen, kvCache.Reset, forward)
+		variant := ""
+		if tpd != nil {
+			forward = func(tok int32, pos int) (int32, error) { return tpd.step(tok, pos, cfg.MaxSeqLen) }
+			variant = tpd.benchVariant()
+		}
+		return runBenchmark(os.Stdout, dtype, variant, promptTokens, *stepsFlag, *benchCountFlag, cfg.MaxSeqLen, kvCache.Reset, forward)
 	}
 
 	fmt.Print("Streaming : ", *promptFlag)

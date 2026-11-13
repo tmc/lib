@@ -715,6 +715,31 @@ func (d *tpDecoder) describe() string {
 		d.plan.TP, d.g.Mode(), d.g.SMs(0), l.Heads, l.KVHeads, l.Intermediate, ar)
 }
 
+// benchVariant returns the benchmark name keys for d: its rank count, the
+// number of distinct devices those ranks run on, the group mode and the
+// all-reduce.
+func (d *tpDecoder) benchVariant() string {
+	devs := make(map[*cuda.Device]bool)
+	for r := range d.g.Size() {
+		devs[d.g.Device(r)] = true
+	}
+	ar := "fused"
+	switch d.ar.(type) {
+	case nil:
+	case *rankgroup.NCCLAllReduce:
+		ar = "nccl"
+	default:
+		ar = "device"
+	}
+	return tpBenchVariant(d.g.Size(), len(devs), d.g.Mode().String(), ar)
+}
+
+// tpBenchVariant formats benchmark name keys so that a run of several
+// ranks on one device can never be read as a multi-GPU result.
+func tpBenchVariant(ranks, devices int, mode, allReduce string) string {
+	return fmt.Sprintf("/tp=%d/devices=%d/mode=%s/allreduce=%s", ranks, devices, mode, allReduce)
+}
+
 // Close releases the decoder's buffers, modules and group.
 func (d *tpDecoder) Close() error {
 	var errs []error

@@ -9,12 +9,14 @@ import (
 // runBenchmark runs runGPUInference's benchmark suite: one warmup prefill
 // of prompt and then benchCount timed iterations of generate, resetting the
 // KV cache before each and writing TTFT, TPOT and decode throughput lines
-// to out. It refuses steps <= 0 before running any forward pass.
-func runBenchmark(out io.Writer, dtype weightDType, prompt []int32, steps, benchCount, maxSeq int, reset func(), forward func(tok int32, pos int) (int32, error)) error {
+// to out. variant is spliced into each benchmark name after the weights key,
+// such as "/tp=2/devices=1". It refuses steps <= 0 before running any
+// forward pass.
+func runBenchmark(out io.Writer, dtype weightDType, variant string, prompt []int32, steps, benchCount, maxSeq int, reset func(), forward func(tok int32, pos int) (int32, error)) error {
 	if steps <= 0 {
 		return fmt.Errorf("benchmark requires -steps > 0, got %d", steps)
 	}
-	prefix := "BenchmarkLlama32_1B/backend=cuda/weights=" + string(dtype) + "/gen_tokens=16/prompt=neural_network/search_graphs=100"
+	prefix := "BenchmarkLlama32_1B/backend=cuda/weights=" + string(dtype) + variant + "/gen_tokens=16/prompt=neural_network/search_graphs=100"
 	for pos, tokID := range prompt {
 		if _, err := forward(tokID, pos); err != nil {
 			return fmt.Errorf("warmup step %d: %w", pos, err)
