@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -16,6 +17,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudamega"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
+	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
 
 const (
@@ -265,6 +267,32 @@ func (m *serveMegakernel) ops(s *serveStep, sh serveShape) []serveOp {
 		ops = append(ops, s.sampleOps(mo, outTokens)...)
 	}
 	return ops
+}
+
+// abortWhenDone stores stepdesc.AbortHostRequest into the abort word when
+// ctx is done, unless the grid has stored a cause, so that a running step
+// stops at its next grid barrier instead of running to its end. The step
+// then fails for every row, so ctx must belong to the batch owner: engine
+// shutdown, which cancels the scheduler's work context. It must never be
+// one request's context, whose cancellation or deadline would abort the
+// other requests in its batch.
+//
+// The returned stop disarms it and returns once no store can follow. Call
+// it after the stream has synchronized and before takeAbort.
+func (m *serveMegakernel) abortWhenDone(ctx context.Context) (stop func()) {
+	if m == nil || m.abort.Len() == 0 || ctx.Done() == nil {
+		return func() {}
+	}
+	stored := make(chan struct{})
+	unregister := context.AfterFunc(ctx, func() {
+		defer close(stored)
+		atomic.CompareAndSwapUint32(&m.abort.HostSlice()[0], 0, stepdesc.AbortHostRequest)
+	})
+	return func() {
+		if !unregister() {
+			<-stored
+		}
+	}
 }
 
 // takeAbort returns an error naming the cause if the last launch stopped

@@ -1387,6 +1387,16 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			if err == nil && s.faults.syncDue() {
 				err = s.stream.Synchronize(context.Background())
 			}
+			// A megakernel step stops early only for its batch owner: ctx
+			// is the context the step was run with, which the scheduler
+			// derives from its work context, never from one request's, so
+			// one request's cancellation or deadline leaves the step to
+			// run to its end for the others. Shutdown cancels the work
+			// context and so stops a running step at its next grid barrier.
+			disarm := func() {}
+			if err == nil && s.megaShape(sh) {
+				disarm = s.mega.abortWhenDone(ctx)
+			}
 			if err == nil {
 				if exec != nil {
 					if s.correlating() {
@@ -1447,8 +1457,10 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 			s.lastHostLaunchEndNs, _ = iket.MonotonicNanos()
 			// A cancellable context makes Synchronize poll with a backoff that
 			// reaches milliseconds, a step's worth of latency. Submitted work
-			// cannot be cancelled anyway, so wait for it directly.
+			// cannot be cancelled anyway, so wait for it directly; a
+			// megakernel step is stopped through its abort word instead.
 			syncErr := s.stream.Synchronize(context.Background())
+			disarm()
 			// The raw reading lets the causal stitch measure NTP slew
 			// of CLOCK_MONOTONIC instead of budgeting for it.
 			s.lastHostEnd, _ = iket.ReadHostInstant()
