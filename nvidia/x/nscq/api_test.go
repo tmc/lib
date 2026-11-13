@@ -2,6 +2,8 @@ package nscq
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
 	"testing"
 	"unsafe"
 )
@@ -119,11 +121,63 @@ func TestClosed(t *testing.T) {
 	}
 }
 
-func TestNewSessionNoLibrary(t *testing.T) {
+// TestNoLibrary checks that, where libnvidia-nscq is absent, every entry
+// point that reaches the library returns a *LibraryError naming it rather
+// than panicking or calling through an unbound function pointer.
+func TestNoLibrary(t *testing.T) {
 	if Load("") == nil {
 		t.Skip("libnvidia-nscq is installed")
 	}
-	if _, err := NewSession(0); err == nil {
-		t.Error("NewSession succeeded without libnvidia-nscq")
+	if Loaded() || Has("nscq_session_create") {
+		t.Fatal("Loaded or Has reports a library that failed to load")
+	}
+	s := &Session{h: 1, observers: map[*Observer]bool{}}
+	tests := []struct {
+		name string
+		call func() error
+	}{
+		{"NewSession", func() error { _, err := NewSession(0); return err }},
+		{"UUID.Label", func() error { _, err := UUID{}.Label(); return err }},
+		{"Session.Mount", func() error { return s.Mount(UUID{}) }},
+		{"Session.Unmount", func() error { return s.Unmount(UUID{}) }},
+		{"Session.Observe", func() error { return s.Observe() }},
+		{"Observe", func() error { _, err := Observe(s, FieldPhysID); return err }},
+		{"RegisterObserver", func() error {
+			_, err := RegisterObserver(s, FieldPhysID, 0, func(Sample[uint32]) {})
+			return err
+		}},
+		{"Session.Close", func() error { return s.Close() }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.call()
+			var le *LibraryError
+			if !errors.As(err, &le) {
+				t.Fatalf("err = %v, want *LibraryError", err)
+			}
+			if le.Library != "libnvidia-nscq" || !strings.Contains(err.Error(), "libnvidia-nscq") {
+				t.Errorf("err = %q, want it to name libnvidia-nscq", err)
+			}
+		})
+	}
+	registry.Lock()
+	n := len(registry.fns)
+	registry.Unlock()
+	if n != 0 {
+		t.Errorf("%d callbacks registered by refused calls", n)
+	}
+}
+
+// TestLoadMissingPath checks that an explicit path that does not exist, as
+// from NSCQ_LIB_PATH, is reported by that path.
+func TestLoadMissingPath(t *testing.T) {
+	if Loaded() {
+		t.Skip("libnvidia-nscq is loaded")
+	}
+	missing := filepath.Join(t.TempDir(), "libnvidia-nscq.so.2")
+	err := Load(missing)
+	var le *LibraryError
+	if !errors.As(err, &le) || le.Path != missing {
+		t.Fatalf("Load(%q) = %v, want *LibraryError with that Path", missing, err)
 	}
 }
