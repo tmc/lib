@@ -107,6 +107,14 @@ var implChanges = []struct {
 	}},
 	{"warm_code", func(m *cudalower.Megakernel) { m.Impl.WarmCodeBlocks = 2 }},
 	{"expert_prefetch", func(m *cudalower.Megakernel) { m.Impl.ExpertPrefetch = 2 }},
+	{"groups", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Groups = []int{0}
+		m.Stages[1].Impl.Groups = []int{1}
+	}},
+	{"groups_other", func(m *cudalower.Megakernel) {
+		m.Stages[0].Impl.Groups = []int{1}
+		m.Stages[1].Impl.Groups = []int{0}
+	}},
 }
 
 // TestPlanSignatureZeroImpl checks that a megakernel that makes no
@@ -145,7 +153,7 @@ func TestPlanSignatureImpl(t *testing.T) {
 
 	// implChanges must cover every field of both records, or a field the
 	// signature misses goes unnoticed.
-	if n := reflect.TypeFor[cudalower.StageImpl]().NumField(); n != 5 {
+	if n := reflect.TypeFor[cudalower.StageImpl]().NumField(); n != 6 {
 		t.Errorf("StageImpl has %d fields; add the new ones to implChanges", n)
 	}
 	if n := reflect.TypeFor[cudalower.Preload]().NumField(); n != 2 {
@@ -206,5 +214,34 @@ func TestBeamKeepsImplVariants(t *testing.T) {
 		if len(w.Evaluations) != 1 || w.Evaluations[0].Candidate.Name != variant.Name {
 			t.Errorf("%s: hold-out evaluated %d candidates, want the variant alone", ch.name, len(w.Evaluations))
 		}
+	}
+}
+
+// TestPlanSignatureBound checks that a bound megakernel signs its groups
+// and the block numbering Bind gives them, and not the placement record
+// they were checked against. The digest pins the
+// encoding of a binding.
+func TestPlanSignatureBound(t *testing.T) {
+	c := implTestCandidate(t, "moe")
+	m := *c.Megakernel
+	m.Stages = slices.Clone(m.Stages)
+	m.Placement = cudalower.BlockPlacement{SMOrder: []int{0, 1, 2, 3, 4, 5}, SMGroup: []int{0, 0, 0, 1, 1, 1}}
+	if got := ComputePlanSignature(c.Plan, &m); got != c.PlanSignature {
+		t.Errorf("a placement record changed the signature of an unbound megakernel to %s", got)
+	}
+	m.Stages[0].Impl.Groups = []int{1}
+	m.Stages[1].Impl.Groups = []int{0}
+	bound, err := m.Bind()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "4e4c0bcc8812a3e7dff2384322a767e88af14304cb4f67a0059e33f316406ab0"
+	sig := ComputePlanSignature(c.Plan, &bound)
+	if sig != want {
+		t.Errorf("signature of the bound megakernel = %s, want %s", sig, want)
+	}
+	bound.Placement.SMOrder = []int{3, 4, 5, 0, 1, 2}
+	if got := ComputePlanSignature(c.Plan, &bound); got != sig {
+		t.Errorf("the placement record changed the signature to %s", got)
 	}
 }

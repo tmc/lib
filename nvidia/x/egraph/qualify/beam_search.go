@@ -134,6 +134,11 @@ type StructuralBeamWinner struct {
 // optional persistent megakernel stage topology and implementation choices
 // ([cudalower.StageImpl], [cudalower.MegaImpl]). A megakernel that makes no
 // such choice has the signature it had before they existed.
+//
+// The groups a bound megakernel's stages are bound to are choices and are
+// signed, as are the block ranges [cudalower.Megakernel.Bind] gives them.
+// The placement record the binding was checked against is a fact about a
+// device and is not.
 func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) string {
 	return ComputeStagedPlanSignature(plan, mega, cudalower.Staging{})
 }
