@@ -1196,7 +1196,7 @@ var cudaSitesE = map[string]site{
 		"cudaquant/act-bf16", "cudaquant/act-fp8-e4m3-pertoken", "cudaquant/act-mxfp8-e4m3-ue8m0-b32",
 	}},
 	"nvidia/x/cudaquant/quant.go":                {n: 1, units: []string{"cudaquant/rmsnorm-q8-1"}},
-	"nvidia/x/cudaquant/swiglu_quant.go":         {n: 1, skip: "not built by any non-test code path: FusedSwiGLUPerTokenCastSource is called only from cudaquant/swiglu_quant_test.go (grep); llama-infer uses the CPU SwiGLUPerTokenQuantCPU"},
+	"nvidia/x/cudaquant/swiglu_quant.go":         {n: 1, skip: "not built by any non-test code path: FusedSwiGLUPerTokenCastSource is called only from cudaquant tests (swiglu_quant_test.go, owned_activation_emu_test.go, swiglu_quant_native_test.go; grep); llama-infer uses the CPU SwiGLUPerTokenQuantCPU"},
 	"nvidia/x/cudareduce/distill_source.go":      {n: 1, units: []string{"cudareduce/sparse-teacher"}},
 	"nvidia/x/cudareduce/header.go":              {n: 4, units: []string{"cudareduce/reducer"}},
 	"nvidia/x/cudaroofline/streamread/kernel.go": {n: 1, units: []string{"streamread/stream"}},
