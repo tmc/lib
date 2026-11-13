@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/mxfp4"
 	"github.com/tmc/lib/nvidia/x/nvl72"
 	"github.com/tmc/lib/nvidia/x/puffernet"
+	"github.com/tmc/lib/nvidia/x/racktopology"
 	"github.com/tmc/lib/nvidia/x/tcgen05"
 )
 
@@ -496,7 +497,7 @@ var (
 	// example_rack_test.go ExamplePlanMultiRackHierarchicalCollective.
 	nvl72MultiRack = nvl72.MultiRackClusterSpec{
 		NumRacks:             8,
-		GPUsPerRack:          72,
+		Rack:                 racktopology.GB300NVL72,
 		IntraRackBWGBps:      900.0,
 		InterRackRDMA_BWGBps: 100.0,
 		EnableIBGDA:          true,

@@ -3,7 +3,10 @@ package nvl72
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+
+	"github.com/tmc/lib/nvidia/x/racktopology"
 )
 
 // MultiRackClusterSpec configures a multi-rack NVL72 (GB200/GB300) or Vera
@@ -11,22 +14,23 @@ import (
 // Quantum-3 / Spectrum-X SHARP v4 in-network reduction trees, and
 // straggler-resilient elastic MoE fallback.
 type MultiRackClusterSpec struct {
-	NumRacks             int     // e.g. 4, 8, 16 racks
-	GPUsPerRack          int     // e.g. 72 (NVL72) or 144 (Rubin NVL144)
-	IntraRackBWGBps      float64 // e.g. 900.0 (NVSwitch 5) or 1800.0 (NVSwitch 6)
-	InterRackRDMA_BWGBps float64 // e.g. 100.0 (800G ConnectX-8 / Spectrum-X)
-	EnableIBGDA          bool    // GPU-initiated NIC doorbell MMIO from inside megakernel
-	EnableSHARPv4        bool    // In-network switch reduction trees across racks
-	StragglerDeadlineNs  uint64  // %%globaltimer timeout before soft parity/shared-expert fallback
+	NumRacks             int                   // e.g. 4, 8, 16 racks
+	Rack                 racktopology.Topology // trays and GPUs of each rack, e.g. racktopology.GB300NVL72
+	IntraRackBWGBps      float64               // e.g. 900.0 (NVSwitch 5) or 1800.0 (NVSwitch 6)
+	InterRackRDMA_BWGBps float64               // e.g. 100.0 (800G ConnectX-8 / Spectrum-X)
+	EnableIBGDA          bool                  // GPU-initiated NIC doorbell MMIO from inside megakernel
+	EnableSHARPv4        bool                  // In-network switch reduction trees across racks
+	StragglerDeadlineNs  uint64                // %%globaltimer timeout before soft parity/shared-expert fallback
 }
 
-// Validate checks that s has positive dimensions and bandwidths.
+// Validate checks that s has positive dimensions and bandwidths and a valid
+// rack topology.
 func (s MultiRackClusterSpec) Validate() error {
 	if s.NumRacks < 1 {
 		return fmt.Errorf("nvl72: NumRacks %d must be >= 1", s.NumRacks)
 	}
-	if s.GPUsPerRack < 1 {
-		return fmt.Errorf("nvl72: GPUsPerRack %d must be >= 1", s.GPUsPerRack)
+	if err := s.Rack.Validate(); err != nil {
+		return fmt.Errorf("nvl72: rack: %w", err)
 	}
 	if s.IntraRackBWGBps <= 0 {
 		return fmt.Errorf("nvl72: IntraRackBWGBps %v must be > 0", s.IntraRackBWGBps)
@@ -50,7 +54,7 @@ func (s MultiRackClusterSpec) norm() (MultiRackClusterSpec, error) {
 // HierarchicalCollectivePlan models a two-level hierarchical collective across
 // a multi-rack NVL72/NVL144 cluster:
 //   - Level 1 (Intra-Rack): NVSwitch 5/6 symmetric-memory multimem reduction
-//     and broadcast across GPUsPerRack GPUs/dies inside each rack.
+//     and broadcast across the Rack.GPUs() GPUs/dies inside each rack.
 //   - Level 2 (Inter-Rack): Quantum-3 / Spectrum-X SHARP v4 in-network switch
 //     reduction trees (or ring/rail RDMA when SHARP v4 is disabled) paired
 //     with IBGDA GPU-initiated NIC doorbell WQE dispatch.
@@ -79,7 +83,7 @@ type HierarchicalCollectivePlan struct {
 
 // PlanMultiRackHierarchicalCollective models a two-level hierarchical
 // collective over spec for payloadBytes bytes:
-//  1. Intra-rack NVSwitch multimem.ld_reduce across spec.GPUsPerRack ranks.
+//  1. Intra-rack NVSwitch multimem.ld_reduce across spec.Rack.GPUs() ranks.
 //  2. Inter-rack Quantum-3 / Spectrum-X SHARP v4 in-network reduction (or
 //     ring/tree RDMA fallback when EnableSHARPv4 is false) dispatched via
 //     GPU-initiated IBGDA WQE MMIO doorbells (or host proxy when EnableIBGDA
@@ -94,7 +98,7 @@ func PlanMultiRackHierarchicalCollective(spec MultiRackClusterSpec, payloadBytes
 		return nil, fmt.Errorf("nvl72: payloadBytes %d must be > 0", payloadBytes)
 	}
 
-	totalGPUs := spec.NumRacks * spec.GPUsPerRack
+	totalGPUs := spec.NumRacks * spec.Rack.GPUs()
 	payloadF := float64(payloadBytes)
 
 	// Level 1: Intra-rack NVSwitch 5/6 multimem reduce-scatter + broadcast.
@@ -169,7 +173,7 @@ func PlanMultiRackHierarchicalCollective(spec MultiRackClusterSpec, payloadBytes
 		Spec:                      spec,
 		TotalGPUs:                 totalGPUs,
 		PayloadBytes:              payloadBytes,
-		NumRails:                  spec.GPUsPerRack,
+		NumRails:                  spec.Rack.GPUs(),
 		SHARPTreeDepth:            treeDepth,
 		IntraRackAlgorithm:        "nvswitch_multimem_allreduce",
 		InterRackAlgorithm:        interAlgo,
@@ -208,8 +212,8 @@ func (p *HierarchicalCollectivePlan) IBGDADoorbellCUDA() string {
 		if p.Spec.NumRacks > 0 {
 			numRacks = p.Spec.NumRacks
 		}
-		if p.Spec.GPUsPerRack > 0 {
-			gpusPerRack = p.Spec.GPUsPerRack
+		if p.Spec.Rack.Validate() == nil {
+			gpusPerRack = p.Spec.Rack.GPUs()
 		}
 		if !p.Spec.EnableSHARPv4 {
 			enableSHARP = 0
@@ -418,29 +422,31 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 	if err != nil {
 		return nil, err
 	}
-	totalGPUs := spec.NumRacks * spec.GPUsPerRack
-	if totalGPUs < 2 {
-		return nil, fmt.Errorf("nvl72: cluster needs at least 2 total GPUs for elastic migration, have %d", totalGPUs)
-	}
+	perRack := spec.Rack.GPUs()
+	totalGPUs := spec.NumRacks * perRack
 	if failedRank < 0 || failedRank >= totalGPUs {
 		return nil, fmt.Errorf("nvl72: failedRank %d out of range [0, %d)", failedRank, totalGPUs)
 	}
 	if activeDecodeStreams < 1 {
 		return nil, fmt.Errorf("nvl72: activeDecodeStreams %d must be >= 1", activeDecodeStreams)
 	}
+	if spec.NumRacks == 1 && spec.Rack.Trays == 1 {
+		return nil, fmt.Errorf("nvl72: no tray to fail over to in 1 rack of 1 tray")
+	}
 
-	failedRack := failedRank / spec.GPUsPerRack
-	failedLocal := failedRank % spec.GPUsPerRack
+	failedRack := failedRank / perRack
+	failedLocal := failedRank % perRack
 
-	// Prefer a sibling rank on the same compute tray / same rack (high-speed
-	// NVSwitch 900/1800 GB/s domain); fall back to an adjacent rack only if
-	// GPUsPerRack == 1.
+	// A tray fails as a unit, so neither the replacement nor the shard
+	// owners may share the failed rank's tray. Within the rack (the
+	// NVSwitch domain) take the replacement from another tray; with one
+	// tray per rack, take the same rank of the next rack.
 	var replacementRank int
-	if spec.GPUsPerRack > 1 {
-		replacementLocal := (failedLocal + 1) % spec.GPUsPerRack
-		replacementRank = failedRack*spec.GPUsPerRack + replacementLocal
+	peers := otherTrayRanks(spec.Rack, failedLocal)
+	if len(peers) > 0 {
+		replacementRank = failedRack*perRack + failoverRank(spec.Rack, failedLocal)
 	} else {
-		replacementRank = (failedRank + 1) % totalGPUs
+		replacementRank = (failedRank + perRack) % totalGPUs
 	}
 
 	routingTable := make(map[int]int, totalGPUs)
@@ -453,9 +459,9 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 	}
 
 	// Partition the failed rank's KV/expert shards across healthy intra-rack
-	// peers (or inter-rack peers when GPUsPerRack == 1) so no single peer is
-	// overloaded.
-	numShards := min(max(spec.GPUsPerRack-1, 1), 8)
+	// peers on other trays (or inter-rack peers when the rack has one tray)
+	// so no single peer is overloaded.
+	numShards := min(max(len(peers), 1), 8)
 	streamsOnFailed := max((activeDecodeStreams+totalGPUs-1)/totalGPUs, 1)
 	streamsPerShard := max((streamsOnFailed+numShards-1)/numShards, 1)
 
@@ -470,12 +476,8 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 		var sameRack bool
 		var via string
 		var bwGBps float64
-		if spec.GPUsPerRack > 1 {
-			peerLocal := (failedLocal + 1 + s) % spec.GPUsPerRack
-			if peerLocal == failedLocal {
-				peerLocal = (peerLocal + 1) % spec.GPUsPerRack
-			}
-			targetRank = failedRack*spec.GPUsPerRack + peerLocal
+		if len(peers) > 0 {
+			targetRank = failedRack*perRack + peers[s]
 			sameRack = true
 			via = "intra_rack_nvswitch_replica"
 			bwGBps = spec.IntraRackBWGBps
@@ -484,7 +486,7 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 			if targetRack == failedRack {
 				targetRack = (targetRack + 1) % spec.NumRacks
 			}
-			targetRank = targetRack * spec.GPUsPerRack
+			targetRank = targetRack * perRack
 			sameRack = false
 			via = "inter_rack_rdma_parity"
 			bwGBps = spec.InterRackRDMA_BWGBps
@@ -500,7 +502,7 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 			OldOwnerRank:       failedRank,
 			NewOwnerRank:       targetRank,
 			OldRack:            failedRack,
-			NewRack:            targetRank / spec.GPUsPerRack,
+			NewRack:            targetRank / perRack,
 			SameRack:           sameRack,
 			ReconstructedVia:   via,
 			AffectedStreams:    aff,
@@ -535,4 +537,30 @@ func PlanElasticRankMigration(spec MultiRackClusterSpec, failedRank int, activeD
 		TotalMigrationUs:      maxShardUs + graphPatchUs,
 		DowntimeMs:            0.0, // background reconstruction + atomic epoch pointer swap at step boundary
 	}, nil
+}
+
+// failoverRank returns the rank of rack t that takes over rank r: the rank
+// in r's slot on another tray, so the two do not fail together. A rank on
+// an active tray moves to the first spare tray if t has one; otherwise, and
+// for a rank on a spare tray, it moves to the next tray, wrapping to tray 0.
+// t must have more than one tray.
+func failoverRank(t racktopology.Topology, r int) int {
+	tray := t.Tray(r)
+	slot := slices.Index(t.Ranks(tray), r)
+	next := (tray + 1) % t.Trays
+	if firstSpare := t.Trays - t.SpareTrays; t.SpareTrays > 0 && tray < firstSpare {
+		next = firstSpare
+	}
+	return t.Ranks(next)[slot]
+}
+
+// otherTrayRanks returns the ranks of rack t outside r's tray, starting
+// with the tray after r's and wrapping to tray 0.
+func otherTrayRanks(t racktopology.Topology, r int) []int {
+	tray := t.Tray(r)
+	var rs []int
+	for i := 1; i < t.Trays; i++ {
+		rs = append(rs, t.Ranks((tray+i)%t.Trays)...)
+	}
+	return rs
 }
