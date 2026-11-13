@@ -250,6 +250,122 @@ func TestUMMAGEMMEmulatedMutations(t *testing.T) {
 	}
 }
 
+// launchMark replaces a launch with a mark in the emulator's last error,
+// which a launcher that returns cudaPeekAtLastError then returns: a test
+// can tell a launcher that reached its launch from one that returned
+// before it.
+const launchMark = "#undef EG_LAUNCH\n#define EG_LAUNCH(...) do { eg_emu_last_error = cudaErrorInvalidConfiguration; } while (0)\n"
+
+// TestUMMAGEMMLauncherErrors checks what the launcher returns: the launch
+// status when its tensor maps encode, and otherwise the encoder's error,
+// without launching. A launcher or an encoder with a check removed must
+// not pass.
+func TestUMMAGEMMLauncherErrors(t *testing.T) {
+	parallelTest(t)
+	g := UMMAGEMM{Name: "umma_err", N: 128, K: 512, Weight: WeightBF16, Out: F32, MaxM: 4, Stages: 2}
+	src, err := g.CUDA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := g.Launcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		launched = 9 // launchMark's
+		null     = "(const uint16_t*)nullptr"
+	)
+	// In the decode form the first map is w's and the second x's.
+	calls := []struct {
+		name, args string
+		want       uint32
+	}{
+		{"maps encode", "4, x, w", launched},
+		{"no rows", "0, x, w", 0},
+		{"negative rows", "-1, x, w", 1},
+		{"rows above MaxM", "5, x, w", 1},
+		{"first map of nothing", "4, x, " + null, 1},
+		{"second map of nothing", "4, " + null + ", w", 1},
+	}
+	// refuse is an encoder that refuses every map, with an error no other
+	// path of the launcher returns.
+	const refuse = "#define eg_umma_tmap_2d(...) cudaErrorMemoryAllocation\n"
+	run := func(t *testing.T, src, overrides, l string) ([]uint32, error) {
+		t.Helper()
+		var launch []string
+		for i, c := range calls {
+			launch = append(launch, fmt.Sprintf("cudaGetLastError(); status[%d] = umma_err_launch(%s, out, 0)", i, c.args))
+		}
+		res, err := runEmuErr(t, src+launchMark+overrides+l, strings.Join(launch, ";\n    "),
+			emuBuf{"x", "uint16_t", make([]byte, 2*4*g.K)},
+			emuBuf{"w", "uint16_t", make([]byte, 2*g.N*g.K)},
+			emuBuf{"out", "float", make([]byte, 4*4*g.N)},
+			emuBuf{"status", "uint32_t", make([]byte, 4*len(calls))})
+		if err != nil {
+			return nil, err
+		}
+		return bytesU32(res["status"]), nil
+	}
+	var want, wantRefused []uint32
+	for _, c := range calls {
+		want = append(want, c.want)
+		// The launcher asks for maps once it has rows to launch.
+		if strings.HasPrefix(c.args, "4, ") {
+			wantRefused = append(wantRefused, 2)
+		} else {
+			wantRefused = append(wantRefused, c.want)
+		}
+	}
+	got, err := run(t, src, "", l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("launcher returns %v, want %v", got, want)
+	}
+	got, err = run(t, src, refuse, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got, wantRefused) {
+		t.Errorf("launcher with a refusing encoder returns %v, want %v", got, wantRefused)
+	}
+
+	for _, tt := range []struct {
+		name, overrides string
+		in              *string
+		old, new        string
+		want            []uint32
+	}{
+		{"launcher ignores a refused map", refuse, &l, "    if (err != cudaSuccess) return err;\n", "", wantRefused},
+		{"launcher ignores a map of nothing", "", &l, "    if (err != cudaSuccess) return err;\n", "", want},
+		{"second map hides the first's error", "", &l, "    if (err == cudaSuccess) err = eg_umma_tmap_2d(&tb,", "    err = eg_umma_tmap_2d(&tb,", want},
+		{"encoder maps nothing", "", &src, "    if (!map || !base) return cudaErrorInvalidValue;\n", "", want},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parallelTest(t)
+			msrc, ml := src, l
+			mut := strings.Replace(*tt.in, tt.old, tt.new, 1)
+			if mut == *tt.in {
+				t.Fatalf("mutation site %q not found", tt.old)
+			}
+			if tt.in == &src {
+				msrc = mut
+			} else {
+				ml = mut
+			}
+			got, err := run(t, msrc, tt.overrides, ml)
+			if err != nil {
+				t.Logf("emulation failed: %.200s", err)
+				return
+			}
+			if slices.Equal(got, tt.want) {
+				t.Errorf("mutation %q went undetected", tt.name)
+			}
+		})
+	}
+}
+
 // TestUMMAGEMMTensorMapsEmulated launches each kernel twice, once through
 // its launcher and once directly with the maps TensorMaps describes, as a
 // caller that encodes them once per buffer would, and checks that the two
@@ -313,7 +429,7 @@ func TestUMMAGEMMTensorMapsEmulated(t *testing.T) {
 				args := []string{fmt.Sprint(m)}
 				last := 0
 				for j, tm := range maps {
-					fmt.Fprintf(&b, "const eg_tmap t%d = eg_umma_tmap_2d(%s, %d, %d, %d, %d, %d, %d, %v);\n",
+					fmt.Fprintf(&b, "eg_tmap t%[1]d; eg_umma_tmap_2d(&t%[1]d, %s, %d, %d, %d, %d, %d, %d, %v);\n",
 						j, operands[tm.Operand], tm.ElemBytes, tm.Inner, tm.Outer, tm.Stride, tm.BoxInner, tm.BoxOuter, tm.Swizzle128)
 					args = append(args, fmt.Sprintf("t%d", j))
 					last = max(last, tm.Operand)

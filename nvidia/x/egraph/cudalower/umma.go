@@ -222,30 +222,20 @@ EG_DEV uint32_t eg_umma_e2m1(float f) {
 }
 
 #if !defined(__CUDACC_RTC__)
-// eg_umma_tmap_2d encodes a 2D tensor map over a row-major [outer, inner]
-// tensor of elem_bytes elements (BF16 for 2, bytes for 1), rows stride
-// bytes apart, read in boxes of box_inner by box_outer elements.
-static inline eg_tmap eg_umma_tmap_2d(const void* base, int elem_bytes, uint64_t inner, uint64_t outer, uint64_t stride,
-                                      uint32_t box_inner, uint32_t box_outer, bool swizzle128) {
+#if !defined(EG_HOST_EMU)
+` + tensorMapEncode + `#endif
+// eg_umma_tmap_2d encodes in map a 2D tensor map over a row-major [outer,
+// inner] tensor of elem_bytes elements (BF16 for 2, bytes for 1), rows
+// stride bytes apart, read in boxes of box_inner by box_outer elements. It
+// returns an error, and no map, for a tensor it cannot encode.
+static inline cudaError_t eg_umma_tmap_2d(eg_tmap* map, const void* base, int elem_bytes, uint64_t inner, uint64_t outer, uint64_t stride,
+                                          uint32_t box_inner, uint32_t box_outer, bool swizzle128) {
+    if (!map || !base) return cudaErrorInvalidValue;
 #if defined(EG_HOST_EMU)
-    return eg_emu_make_tensor_map_2d(base, (uint32_t)elem_bytes, inner, outer, stride, box_inner, box_outer, swizzle128);
+    *map = eg_emu_make_tensor_map_2d(base, (uint32_t)elem_bytes, inner, outer, stride, box_inner, box_outer, swizzle128);
+    return cudaSuccess;
 #else
-    typedef CUresult (*encode_fn)(CUtensorMap*, CUtensorMapDataType, cuuint32_t, void*, const cuuint64_t*, const cuuint64_t*,
-                                  const cuuint32_t*, const cuuint32_t*, CUtensorMapInterleave, CUtensorMapSwizzle,
-                                  CUtensorMapL2promotion, CUtensorMapFloatOOBfill);
-    static encode_fn encode = nullptr;
-    if (!encode) {
-        cudaDriverEntryPointQueryResult q;
-        cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", (void**)&encode, 12000, cudaEnableDefault, &q);
-    }
-    CUtensorMap m;
-    const cuuint64_t dims[2] = {inner, outer}, strides[1] = {stride};
-    const cuuint32_t box[2] = {box_inner, box_outer}, elem[2] = {1, 1};
-    encode(&m, elem_bytes == 2 ? CU_TENSOR_MAP_DATA_TYPE_BFLOAT16 : CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, const_cast<void*>(base),
-           dims, strides, box, elem, CU_TENSOR_MAP_INTERLEAVE_NONE,
-           swizzle128 ? CU_TENSOR_MAP_SWIZZLE_128B : CU_TENSOR_MAP_SWIZZLE_NONE,
-           CU_TENSOR_MAP_L2_PROMOTION_L2_256B, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
-    return m;
+    return eg_tmap_encode_2d(map, base, elem_bytes, inner, outer, stride, box_inner, box_outer, swizzle128, true);
 #endif
 }
 #endif // !__CUDACC_RTC__
@@ -285,7 +275,8 @@ static inline eg_tmap eg_umma_tmap_2d(const void* base, int elem_bytes, uint64_t
 // N must be a multiple of 128 (decode form) or BN (prefill form), and K a
 // multiple of 64 (BF16) or 256 (NVFP4). The launcher encodes its tensor maps
 // on every call with cuTensorMapEncodeTiled, through the runtime's driver
-// entry point; a caller that launches the kernel itself can encode them
+// entry point, and returns an error instead of launching if it cannot; a
+// caller that launches the kernel itself can encode them
 // once per buffer from [UMMAGEMM.TensorMaps].
 type UMMAGEMM struct {
 	Name     string
@@ -655,21 +646,25 @@ func (g UMMAGEMM) launchParams() []string {
 
 // Launcher returns a host function
 //
-//	void Name_launch(int m, <operands...>, <extras...>, out, cudaStream_t stream)
+//	cudaError_t Name_launch(int m, <operands...>, <extras...>, out, cudaStream_t stream)
 //
 // whose operands are x and w for WeightBF16, and xq, xsf, w, w_sf and w_gs
-// for WeightNVFP4. In the decode form m must be at most MaxM.
+// for WeightNVFP4. It launches nothing and returns cudaSuccess for m == 0.
+// It launches nothing and returns an error for m below 0 or, in the decode
+// form, above MaxM, and for a tensor map it cannot encode. Otherwise it
+// returns the launch status from cudaPeekAtLastError.
 func (g UMMAGEMM) Launcher() (string, error) {
 	g, err := g.norm()
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "inline void %s_launch(int m, %s, cudaStream_t stream) {\n", g.Name, strings.Join(g.launchParams(), ", "))
+	fmt.Fprintf(&b, "inline cudaError_t %s_launch(int m, %s, cudaStream_t stream) {\n", g.Name, strings.Join(g.launchParams(), ", "))
+	b.WriteString("    if (m == 0) return cudaSuccess;\n")
 	if g.MaxM > 0 {
-		fmt.Fprintf(&b, "    if (m <= 0 || m > %d) return;\n", g.MaxM)
+		fmt.Fprintf(&b, "    if (m < 0 || m > %d) return cudaErrorInvalidValue;\n", g.MaxM)
 	} else {
-		b.WriteString("    if (m <= 0) return;\n")
+		b.WriteString("    if (m < 0) return cudaErrorInvalidValue;\n")
 	}
 	fmt.Fprintf(&b, "    constexpr int smem = %d, N = %d, K = %d;\n", g.SharedBytes(), g.N, g.K)
 	fmt.Fprintf(&b, "    static const cudaError_t attr = cudaFuncSetAttribute(%s, cudaFuncAttributeMaxDynamicSharedMemorySize, smem);\n    (void)attr;\n", g.Name)
@@ -684,20 +679,23 @@ func (g UMMAGEMM) Launcher() (string, error) {
 		if g.MaxM > 0 {
 			a, bb, sa, sb = "w", "xq", "w_sf", "xsf"
 		}
-		fmt.Fprintf(&b, "    const eg_tmap ta = eg_umma_tmap_2d(%s, 1, K / 2, %s, K / 2, 128, %d, true);\n", a, aRows, aBox)
-		fmt.Fprintf(&b, "    const eg_tmap tb = eg_umma_tmap_2d(%s, 1, K / 2, %s, K / 2, 128, %d, true);\n", bb, bRows, bBox)
-		fmt.Fprintf(&b, "    const eg_tmap tsa = eg_umma_tmap_2d(%s, 1, K / 16, %s, K / 16, 16, %d, false);\n", sa, aRows, aBox)
-		fmt.Fprintf(&b, "    const eg_tmap tsb = eg_umma_tmap_2d(%s, 1, K / 16, %s, K / 16, 16, %d, false);\n", sb, bRows, bBox)
+		b.WriteString("    eg_tmap ta, tb, tsa, tsb;\n")
+		fmt.Fprintf(&b, "    cudaError_t err = eg_umma_tmap_2d(&ta, %s, 1, K / 2, %s, K / 2, 128, %d, true);\n", a, aRows, aBox)
+		fmt.Fprintf(&b, "    if (err == cudaSuccess) err = eg_umma_tmap_2d(&tb, %s, 1, K / 2, %s, K / 2, 128, %d, true);\n", bb, bRows, bBox)
+		fmt.Fprintf(&b, "    if (err == cudaSuccess) err = eg_umma_tmap_2d(&tsa, %s, 1, K / 16, %s, K / 16, 16, %d, false);\n", sa, aRows, aBox)
+		fmt.Fprintf(&b, "    if (err == cudaSuccess) err = eg_umma_tmap_2d(&tsb, %s, 1, K / 16, %s, K / 16, 16, %d, false);\n", sb, bRows, bBox)
 		args = []string{"m", "ta", "tb", "tsa", "tsb", "w_gs"}
 	} else {
 		a, bb := "x", "w"
 		if g.MaxM > 0 {
 			a, bb = "w", "x"
 		}
-		fmt.Fprintf(&b, "    const eg_tmap ta = eg_umma_tmap_2d(%s, 2, K, %s, K * 2, 64, %d, true);\n", a, aRows, aBox)
-		fmt.Fprintf(&b, "    const eg_tmap tb = eg_umma_tmap_2d(%s, 2, K, %s, K * 2, 64, %d, true);\n", bb, bRows, bBox)
+		b.WriteString("    eg_tmap ta, tb;\n")
+		fmt.Fprintf(&b, "    cudaError_t err = eg_umma_tmap_2d(&ta, %s, 2, K, %s, K * 2, 64, %d, true);\n", a, aRows, aBox)
+		fmt.Fprintf(&b, "    if (err == cudaSuccess) err = eg_umma_tmap_2d(&tb, %s, 2, K, %s, K * 2, 64, %d, true);\n", bb, bRows, bBox)
 		args = []string{"m", "ta", "tb"}
 	}
+	b.WriteString("    if (err != cudaSuccess) return err;\n")
 	for _, e := range g.Extras {
 		args = append(args, e.Name)
 	}
@@ -707,7 +705,8 @@ func (g UMMAGEMM) Launcher() (string, error) {
 	} else {
 		fmt.Fprintf(&b, "    const dim3 grid(N / %d, (m + 127) / 128), block(128);\n", g.BN)
 	}
-	fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, smem, stream, %s);\n}\n", g.Name, strings.Join(args, ", "))
+	fmt.Fprintf(&b, "    EG_LAUNCH(%s, grid, block, smem, stream, %s);\n", g.Name, strings.Join(args, ", "))
+	b.WriteString("    return cudaPeekAtLastError();\n}\n")
 	return b.String(), nil
 }
 
