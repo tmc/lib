@@ -170,7 +170,7 @@ func makeAfmoeLayerTypes(numLayers, globalEvery int) []string {
 }
 
 // ParseAfmoeConfigAny parses an AFMoE configuration along with optional
-// FP8 or OCP MXFP8 quantization metadata.
+// FP8, OCP MXFP8 or OCP MXFP4 quantization metadata.
 func ParseAfmoeConfigAny(data []byte) (*afmoeConfig, *AfmoeQuantConfig, error) {
 	return parseAfmoeConfigAny(data)
 }
@@ -188,7 +188,7 @@ func parseAfmoeConfigAny(data []byte) (*afmoeConfig, *AfmoeQuantConfig, error) {
 		return nil, nil, fmt.Errorf("afmoe config any: requires untied afmoe with silu and no dropout")
 	}
 	switch c.DType {
-	case "bfloat16", "float32", "fp8", "mxfp8":
+	case "bfloat16", "float32", "fp8", "mxfp8", "mxfp4":
 	default:
 		return nil, nil, fmt.Errorf("afmoe config any: unsupported dtype %q", c.DType)
 	}
@@ -221,6 +221,19 @@ func parseAfmoeConfigAny(data []byte) (*afmoeConfig, *AfmoeQuantConfig, error) {
 			if parsed.ScaleFormat == "" {
 				parsed.ScaleFormat = "e8m0"
 			}
+		case "mxfp4":
+			if parsed.BlockSize == 0 {
+				parsed.BlockSize = mxfp8BlockSize
+			}
+			if parsed.BlockSize != mxfp8BlockSize {
+				return nil, nil, fmt.Errorf("afmoe config any: mxfp4 requires block_size=%d, got %d", mxfp8BlockSize, parsed.BlockSize)
+			}
+			if parsed.DataFormat == "" {
+				parsed.DataFormat = "e2m1"
+			}
+			if parsed.ScaleFormat == "" {
+				parsed.ScaleFormat = "e8m0"
+			}
 		case "fp8":
 			if parsed.BlockSize < 0 {
 				return nil, nil, fmt.Errorf("afmoe config any: invalid fp8 block_size %d", parsed.BlockSize)
@@ -237,6 +250,13 @@ func parseAfmoeConfigAny(data []byte) (*afmoeConfig, *AfmoeQuantConfig, error) {
 			QuantMethod: "mxfp8",
 			BlockSize:   mxfp8BlockSize,
 			DataFormat:  "e4m3",
+			ScaleFormat: "e8m0",
+		}
+	} else if c.DType == "mxfp4" {
+		qcfg = &AfmoeQuantConfig{
+			QuantMethod: "mxfp4",
+			BlockSize:   mxfp8BlockSize,
+			DataFormat:  "e2m1",
 			ScaleFormat: "e8m0",
 		}
 	} else if c.DType == "fp8" {
@@ -403,6 +423,17 @@ func EstimateAfmoeFootprint(cfg *afmoeConfig, quantMethod string, epDegree int) 
 		scaleBytesPerRank = replicatedScales + (routedScales+int64(epDegree)-1)/int64(epDegree)
 		replicatedBytes = vecParams*4 + embedAndRouter2D*2 + replicatedQuant2D + replicatedScales
 		routedTotalBytes = routedParams + routedScales
+	case "mxfp4":
+		// OCP MXFP4: 2 E2M1 nibbles pack into 1 byte + 1 byte E8M0 scale per 32 elements,
+		// while 1D vectors (4B) and embed/lm_head/router (2B BF16) remain unquantized.
+		replicatedData := (replicatedQuant2D + 1) / 2
+		routedData := (routedParams + 1) / 2
+		replicatedScales := (replicatedQuant2D + int64(mxfp8BlockSize) - 1) / int64(mxfp8BlockSize)
+		routedScales := (routedParams + int64(mxfp8BlockSize) - 1) / int64(mxfp8BlockSize)
+		scaleBytesTotal = replicatedScales + routedScales
+		scaleBytesPerRank = replicatedScales + (routedScales+int64(epDegree)-1)/int64(epDegree)
+		replicatedBytes = vecParams*4 + embedAndRouter2D*2 + replicatedData + replicatedScales
+		routedTotalBytes = routedData + routedScales
 	default: // "bfloat16"
 		replicatedBytes = vecParams*2 + (embedAndRouter2D+replicatedQuant2D)*2
 		routedTotalBytes = routedParams * 2
