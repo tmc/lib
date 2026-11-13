@@ -178,7 +178,11 @@ func TestCheck(t *testing.T) {
 			a.drop(6)
 			a.take()
 			a.tables[2][2] = 7
-		}, "block 7 is in 2 tables but has 1 holders"},
+		}, "block 6 is in 0 tables and retained 0 times but has 1 holders"},
+		// A holder that is neither a table nor a Retain: what Release left
+		// when it could drop a table's hold.
+		{"unaccounted_holder", func(a *BlockAllocator) { a.holders[7]++ }, "block 7 is in 1 tables and retained 0 times but has 2 holders"},
+		{"negative_retains", func(a *BlockAllocator) { a.retained[9]--; a.holders[9]-- }, "retained -1 times"},
 		{"held_and_free", func(a *BlockAllocator) { a.free = append(a.free, 7) }, "block 7 has 1 holders, on the free list true"},
 		{"unheld_not_free", func(a *BlockAllocator) { a.free = a.free[1:] }, "has 0 holders, on the free list false"},
 		{"free_twice", func(a *BlockAllocator) { a.free = append(a.free, a.free[0]) }, "free list holds block 0 twice"},
@@ -234,5 +238,30 @@ func TestPagedCacheWriteShared(t *testing.T) {
 	}
 	if k, _, _ := pc.ReadToken(1, 3, 0); !slices.Equal(k, []float32{3, 1}) {
 		t.Errorf("ReadToken(1, 3) = %v, want [3 1]: the sharer's write landed in the owner's block", k)
+	}
+}
+
+// Retain and Release refuse a block whose state is corrupt rather than
+// index or count through it.
+func TestRetainReleaseRefuseCorruptState(t *testing.T) {
+	a := NewBlockAllocator(1, 2)
+	if err := a.AllocSequence(1, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	b := a.tables[1][0]
+	a.holders[b] = -1
+	if err := a.Retain([]int{b}); err == nil {
+		t.Error("Retain of a block with -1 holders succeeded")
+	}
+	a = NewBlockAllocator(1, 2)
+	if err := a.AllocSequence(1, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	a.retained = nil
+	if err := a.Retain(a.tables[1]); err == nil {
+		t.Error("Retain on an allocator with no Retain counts succeeded")
+	}
+	if err := a.Release(a.tables[1]); err == nil {
+		t.Error("Release on an allocator with no Retain counts succeeded")
 	}
 }

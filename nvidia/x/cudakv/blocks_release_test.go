@@ -160,3 +160,79 @@ func ExampleBlockAllocator_Release() {
 	fmt.Println(err == nil, holders, a.NumFreeBlocks())
 	// Output: true 1 0
 }
+
+// A sequence's hold on its table is not a Retain. Release used to drop it,
+// returning a block still in the table to the free list, where the next
+// sequence took it: two owners of one block.
+func TestBlockAllocatorReleaseLeavesTableHolds(t *testing.T) {
+	a := cudakv.NewBlockAllocator(1, 1)
+	if err := a.AllocSequence(1, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Release(a.Table(1)); err == nil {
+		t.Fatal("Release dropped a sequence's hold on its own block")
+	}
+	if err := a.AllocSequence(2, nil, 1); err == nil {
+		t.Fatalf("a second sequence took block %v while sequence 1 holds it", a.Table(2))
+	}
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Retained, the block outlives the sequence until one Release.
+	if err := a.Retain(a.Table(1)); err != nil {
+		t.Fatal(err)
+	}
+	a.FreeSequence(1)
+	if a.NumFreeBlocks() != 0 {
+		t.Fatal("retained block returned to the free list with its sequence")
+	}
+	if err := a.Release([]int{0, 0}); err == nil {
+		t.Fatal("Release of one Retain twice succeeded")
+	}
+	if err := a.Release([]int{0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Release([]int{0}); err == nil {
+		t.Fatal("Release of a free block succeeded")
+	}
+	if n, _ := a.Holders(0); n != 0 || a.NumFreeBlocks() != 1 {
+		t.Fatalf("after the last Release: holders %d, free %d; want 0, 1", n, a.NumFreeBlocks())
+	}
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Compaction moves a block's Retains with its holders, so the Release that
+// undoes a Retain names the block where it now is.
+func TestBlockAllocatorCompactionMovesRetains(t *testing.T) {
+	a := cudakv.NewBlockAllocator(1, 4)
+	if err := a.AllocSequence(1, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.AllocSequence(2, nil, 1); err != nil {
+		t.Fatal(err)
+	}
+	kept := a.Table(2)[0]
+	if err := a.Retain([]int{kept}); err != nil {
+		t.Fatal(err)
+	}
+	a.FreeSequence(1)
+	a.FreeSequence(2)
+	plan := a.PlanCompaction(4)
+	dst, ok := plan.Remappings[kept]
+	if !ok {
+		t.Fatalf("compaction does not move retained block %d: %+v", kept, plan)
+	}
+	a.ApplyCompaction(plan)
+	if err := a.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Release([]int{dst}); err != nil {
+		t.Fatalf("Release of the moved block %d: %v", dst, err)
+	}
+	if a.NumFreeBlocks() != 4 {
+		t.Fatalf("free blocks = %d after the last Release, want 4", a.NumFreeBlocks())
+	}
+}

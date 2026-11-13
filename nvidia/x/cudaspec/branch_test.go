@@ -232,6 +232,16 @@ func TestRejectedBranchKVRelease(t *testing.T) {
 	b2Table := alloc.Table(b2SeqID)
 	b2Private := b2Table[len(rootBlocks):]
 
+	// The branches own their private blocks through Retains; a
+	// BlockAllocator releaser undoes those, not a sequence's hold.
+	for _, private := range [][]int{b1Private, b2Private} {
+		if err := alloc.Retain(private); err != nil {
+			t.Fatalf("Retain private blocks failed: %v", err)
+		}
+	}
+	alloc.FreeSequence(b1SeqID)
+	alloc.FreeSequence(b2SeqID)
+
 	b1, err := bt.ProposeBranch(0, []int32{101, 102}, b1Private)
 	if err != nil {
 		t.Fatalf("ProposeBranch 1 failed: %v", err)
@@ -252,7 +262,6 @@ func TestRejectedBranchKVRelease(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Holders(%d): %v", blk, err)
 		}
-		// Notice b2SeqID in alloc still held it unless sequence was freed, but our releaser called alloc.Release!
 		if h != 0 {
 			t.Errorf("rejected block %d holders = %d, want 0", blk, h)
 		}

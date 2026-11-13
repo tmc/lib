@@ -25,12 +25,20 @@ func (r *failingKVRelease) Release(blocks []int) error {
 	}
 	return r.allocator.Release(blocks)
 }
+
+// allocateBranchBlock returns a block the branch owns through a Retain, the
+// hold a BlockAllocator releaser undoes. The sequence that took it has ended.
 func allocateBranchBlock(t *testing.T, a *cudakv.BlockAllocator, sequence int64) int {
 	t.Helper()
 	if err := a.AllocSequence(sequence, nil, 1); err != nil {
 		t.Fatal(err)
 	}
-	return a.Table(sequence)[0]
+	b := a.Table(sequence)[0]
+	if err := a.Retain([]int{b}); err != nil {
+		t.Fatal(err)
+	}
+	a.FreeSequence(sequence)
+	return b
 }
 func TestRollbackReleaseFailurePreservesRetry(t *testing.T) {
 	a := cudakv.NewBlockAllocator(1, 8)

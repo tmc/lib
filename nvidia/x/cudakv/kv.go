@@ -482,8 +482,8 @@ func (pc *PagedCache) Retain(blocks []int) error {
 	return pc.blocks.retain(blocks)
 }
 
-// Release undoes one Retain, or one share taken by AllocSequenceWithPrefix,
-// returning to the pool any block left with no holder.
+// Release undoes one Retain, returning to the pool any block left with no
+// holder. The share AllocSequenceWithPrefix takes ends with FreeSequence.
 func (pc *PagedCache) Release(blocks []int) error {
 	pc.mu.Lock()
 	defer pc.mu.Unlock()

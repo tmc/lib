@@ -28,6 +28,7 @@ type BlockAllocator struct {
 	totalBlocks     int
 	free            []int
 	holders         []int // per block; 0 means free
+	retained        []int // per block, the holders that are Retains
 	tables          map[int64][]int
 	lens            map[int64]int
 	err             error // non-nil when the constructor arguments or extent were invalid
@@ -63,6 +64,7 @@ func NewBlockAllocator(blockSize, totalBlocks int) *BlockAllocator {
 		totalBlocks:     totalBlocks,
 		free:            free,
 		holders:         make([]int, totalBlocks),
+		retained:        make([]int, totalBlocks),
 		tables:          make(map[int64][]int),
 		lens:            make(map[int64]int),
 		allocations:     make(map[int64]uint64),
@@ -80,7 +82,7 @@ func (a *BlockAllocator) admissionError() error {
 	if a.err != nil {
 		return a.err
 	}
-	if a.blockSize <= 0 || a.totalBlocks < 0 || len(a.holders) != a.totalBlocks || a.tables == nil || a.lens == nil {
+	if a.blockSize <= 0 || a.totalBlocks < 0 || len(a.holders) != a.totalBlocks || len(a.retained) != a.totalBlocks || a.tables == nil || a.lens == nil {
 		return ErrBlockAllocatorUninitialized
 	}
 	return nil
@@ -261,6 +263,9 @@ func (a *BlockAllocator) freeSequence(seqID int64) {
 // Retain adds a holder to each block. Every block must already be held: a free
 // block has no contents worth keeping, so retaining one is a caller bug.
 func (a *BlockAllocator) Retain(blocks []int) error {
+	if err := a.admissionError(); err != nil {
+		return err
+	}
 	for _, b := range blocks {
 		if a.unavailable[b] {
 			return fmt.Errorf("%s: block is in a residency transition", pkgName)
@@ -271,6 +276,7 @@ func (a *BlockAllocator) Retain(blocks []int) error {
 	}
 	for _, b := range blocks {
 		a.holders[b]++
+		a.retained[b]++
 	}
 	return nil
 }
@@ -279,21 +285,26 @@ func (a *BlockAllocator) retain(blocks []int) error {
 	return a.Retain(blocks)
 }
 
-// Release removes one holder for each occurrence of a block, freeing those
-// left with none. If any block has fewer holders than requested, Release
-// returns an error without changing any block.
+// Release undoes one Retain for each occurrence of a block, freeing those
+// left with no holder. A sequence's hold on the blocks in its table is not
+// a Retain; only FreeSequence ends it. If any block has fewer Retains than
+// requested, Release returns an error without changing any block.
 func (a *BlockAllocator) Release(blocks []int) error {
+	if err := a.admissionError(); err != nil {
+		return err
+	}
 	releases := make(map[int]int)
 	for _, b := range blocks {
 		if err := a.held(b); err != nil {
 			return fmt.Errorf("%s: release: %w", pkgName, err)
 		}
 		releases[b]++
-		if releases[b] > a.holders[b] {
-			return fmt.Errorf("%s: release: block %d has %d holders, cannot release %d", pkgName, b, a.holders[b], releases[b])
+		if releases[b] > a.retained[b] {
+			return fmt.Errorf("%s: release: block %d has %d retains, cannot release %d", pkgName, b, a.retained[b], releases[b])
 		}
 	}
 	for _, b := range blocks {
+		a.retained[b]--
 		a.drop(b)
 	}
 	return nil
@@ -348,7 +359,7 @@ func (a *BlockAllocator) held(b int) error {
 	if b < 0 || b >= len(a.holders) {
 		return fmt.Errorf("block %d out of range (total %d)", b, len(a.holders))
 	}
-	if a.holders[b] == 0 {
+	if a.holders[b] <= 0 {
 		return fmt.Errorf("block %d is free", b)
 	}
 	return nil
@@ -494,6 +505,8 @@ func (a *BlockAllocator) ApplyCompaction(plan CompactionPlan) {
 	for _, m := range plan.Moves {
 		a.holders[m.DstBlock] = a.holders[m.SrcBlock]
 		a.holders[m.SrcBlock] = 0
+		a.retained[m.DstBlock] = a.retained[m.SrcBlock]
+		a.retained[m.SrcBlock] = 0
 	}
 
 	// Update sequence tables

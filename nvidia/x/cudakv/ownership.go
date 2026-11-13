@@ -66,7 +66,7 @@ func (a *BlockAllocator) Writable(seqID int64, block int) bool {
 //   - a block is on the free list exactly when nothing holds it;
 //   - each resident sequence's table covers its length, in distinct, held
 //     blocks;
-//   - no block appears in more tables than it has holders;
+//   - each block's holders are the tables it appears in plus its Retains;
 //   - a block held more than once is full in every table it appears in, so
 //     no two holders can both be writing it.
 func (a *BlockAllocator) Check() error {
@@ -108,8 +108,8 @@ func (a *BlockAllocator) Check() error {
 		}
 	}
 	for b, n := range tables {
-		if n > a.holders[b] {
-			return fmt.Errorf("%s: block %d is in %d tables but has %d holders", pkgName, b, n, a.holders[b])
+		if r := a.retained[b]; r < 0 || n+r != a.holders[b] {
+			return fmt.Errorf("%s: block %d is in %d tables and retained %d times but has %d holders", pkgName, b, n, r, a.holders[b])
 		}
 	}
 	for _, seq := range seqs {
