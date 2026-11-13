@@ -159,9 +159,10 @@ type serveStep struct {
 	hostTiming  bool
 	hostTimings []serveHostTiming
 
-	// graphs holds the captured step for each shape. With eager set
-	// Eager steps are launched directly.
-	graphs map[serveShape]*cudagraph.Exec
+	// graphs holds the captured steps, one set per layout and one graph
+	// per shape in a set (see captureKey). Eager steps are launched
+	// directly.
+	graphs map[serveCaptureKey]*cudagraph.Exec
 	eager  bool
 
 	// pdl launches pdlKernels with programmatic stream serialization, in
@@ -481,7 +482,7 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
 	}
 	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout,
-		runtimeSnapshot: snapshot, graphs: map[serveShape]*cudagraph.Exec{},
+		runtimeSnapshot: snapshot, graphs: map[serveCaptureKey]*cudagraph.Exec{},
 		eager:    snapshot.Prefill.Eager,
 		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,
 		fp8:      w.fp8 || strings.EqualFold(snapshot.Model.WeightDType, "fp8"),
@@ -954,11 +955,11 @@ func (s *serveStep) setAttentionVariant(splits int, combineMutant bool) error {
 		return nil
 	}
 	oldGraphs, oldSplits, oldMutant := s.graphs, s.splitsOverride, s.combineMutant
-	s.graphs = make(map[serveShape]*cudagraph.Exec, len(oldGraphs))
+	s.graphs = make(map[serveCaptureKey]*cudagraph.Exec, len(oldGraphs))
 	s.splitsOverride, s.combineMutant = splits, combineMutant
 	err := s.dev.WithContext(func() error {
-		for sh := range oldGraphs {
-			if _, err := s.graph(sh); err != nil {
+		for k := range oldGraphs {
+			if _, err := s.graph(k.shape); err != nil {
 				return err
 			}
 		}
@@ -1310,11 +1311,11 @@ func (s *serveStep) runWith(ctx context.Context, rows []serveRow, outputs []int,
 		s.runCtx = stepCtx
 		defer func() { s.runCtx = nil }()
 		err = s.dev.WithContext(func() error {
-			if e := s.graphs[sh.graphKey()]; e != nil && s.faults.recapture(sh.rows) {
+			if e := s.graphs[s.captureKey(sh)]; e != nil && s.faults.recapture(sh.rows) {
 				e.Destroy()
-				delete(s.graphs, sh.graphKey())
+				delete(s.graphs, s.captureKey(sh))
 			}
-			hadGraph := s.graphs[sh.graphKey()] != nil
+			hadGraph := s.graphs[s.captureKey(sh)] != nil
 			if measureHost {
 				t0 = time.Now()
 			}
@@ -1631,11 +1632,12 @@ func (s *serveStep) graph(sh serveShape) (*cudagraph.Exec, error) {
 // graphFor is graph, returning nil when eager is set.
 func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error) {
 	sh = sh.graphKey()
+	key := s.captureKey(sh)
 
 	if eager {
 		return nil, nil
 	}
-	if e := s.graphs[sh]; e != nil {
+	if e := s.graphs[key]; e != nil {
 		return e, nil
 	}
 	m := sh.rows
@@ -1663,7 +1665,7 @@ func (s *serveStep) graphFor(sh serveShape, eager bool) (*cudagraph.Exec, error)
 		}
 		return nil, fmt.Errorf("instantiate %d rows: %w", m, err)
 	}
-	s.graphs[sh] = e
+	s.graphs[key] = e
 	return e, nil
 }
 

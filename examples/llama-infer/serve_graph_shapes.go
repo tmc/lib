@@ -6,8 +6,55 @@ import (
 	"sort"
 
 	"github.com/tmc/lib/examples/internal/servesettings"
+	"github.com/tmc/lib/nvidia/x/cudakv"
 	"github.com/tmc/lib/nvidia/x/stepdesc"
 )
+
+// A serveWeightFormat is the format of the projection weights a step's
+// kernels read.
+type serveWeightFormat uint8
+
+const (
+	serveWeightsBF16 serveWeightFormat = iota
+	serveWeightsFP8                    // E4M3 codes with per-row scales
+)
+
+// A serveLayout is the storage a captured graph addresses: the layout of
+// the KV cache and the format of the weights. A graph bakes in the kernels
+// and extents of one layout, so graphs form one set per layout, and within
+// a set one graph per shape.
+type serveLayout struct {
+	kv      cudakv.Layout
+	weights serveWeightFormat
+}
+
+// A serveCaptureKey names one captured graph: its layout's set and its
+// shape within the set.
+type serveCaptureKey struct {
+	layout serveLayout
+	shape  serveShape
+}
+
+// captureKey returns the key of sh's graph in l's set. Steps whose rows
+// pad to the same widths share a graph; see [serveShape.graphKey].
+func (l serveLayout) captureKey(sh serveShape) serveCaptureKey {
+	return serveCaptureKey{layout: l, shape: sh.graphKey()}
+}
+
+// graphLayout returns the layout the step's graphs address now.
+func (s *serveStep) graphLayout() serveLayout {
+	l := serveLayout{kv: s.kvLayout, weights: serveWeightsBF16}
+	if s.fp8 {
+		l.weights = serveWeightsFP8
+	}
+	return l
+}
+
+// captureKey returns the key of sh's graph in the set of the step's
+// current layout.
+func (s *serveStep) captureKey(sh serveShape) serveCaptureKey {
+	return s.graphLayout().captureKey(sh)
+}
 
 // A serveShape names the padded matrix and attention grids of one step.
 // A zero output or singleton count omits that grid. A sampled step runs

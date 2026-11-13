@@ -11,6 +11,7 @@ import (
 	"github.com/tmc/lib/examples/internal/servesettings"
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
+	"github.com/tmc/lib/nvidia/x/cudakv"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/cudaprofile/iket"
@@ -60,7 +61,8 @@ type serveStep struct {
 	fp8                                          bool
 	scaleLogits                                  bool
 	eager                                        bool
-	graphs                                       map[serveShape]*cudagraph.Exec
+	kvLayout                                     cudakv.Layout
+	graphs                                       map[serveCaptureKey]*cudagraph.Exec
 	iket                                         *serveIKET
 	reqTrace                                     *serveRequestTrace
 	lastWave                                     continuousbatch.Wave

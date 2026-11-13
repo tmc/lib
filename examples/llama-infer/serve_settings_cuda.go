@@ -201,7 +201,7 @@ func (b *serveBackend) warmSettings(ctx context.Context, next *servesettings.Sna
 	if preserveExisting {
 		oldGraphs = nil
 	} else {
-		s.graphs = make(map[serveShape]*cudagraph.Exec)
+		s.graphs = make(map[serveCaptureKey]*cudagraph.Exec)
 	}
 	started := time.Now()
 	var before, after uint

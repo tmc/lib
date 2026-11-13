@@ -705,7 +705,7 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	if _, err := step.run(context.Background(), prefill, []int{15}); err != nil {
 		t.Fatal(err)
 	}
-	if step.graphs[prefillSh.graphKey()] == nil {
+	if step.graphs[step.captureKey(prefillSh)] == nil {
 		t.Fatalf("fp8 prefill step shape %+v was not captured in step.graphs", prefillSh)
 	}
 
@@ -736,7 +736,7 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	if mixedSh.sequenceTokens == 0 {
 		t.Fatalf("mixed step shape %+v has no sequence tokens; it cannot show that graphKey drops them", mixedSh)
 	}
-	exec := step.graphs[mixedSh.graphKey()]
+	exec := step.graphs[step.captureKey(mixedSh)]
 	if exec == nil {
 		t.Fatalf("fp8 mixed step shape %+v did not capture a CUDA graph (eager fallback active); captured keys: %v", mixedSh, slices.Collect(maps.Keys(step.graphs)))
 	}
@@ -748,7 +748,7 @@ func TestServeFP8MixedStepGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if step.graphs[mixedSh.graphKey()] != exec || len(step.graphs) != graphsBefore {
+	if step.graphs[step.captureKey(mixedSh)] != exec || len(step.graphs) != graphsBefore {
 		t.Fatalf("fp8 mixed step did not reuse captured graph: graphs=%d want %d", len(step.graphs), graphsBefore)
 	}
 

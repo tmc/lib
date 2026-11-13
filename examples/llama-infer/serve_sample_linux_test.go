@@ -76,9 +76,9 @@ func TestServeSampledStep(t *testing.T) {
 			if !slices.Equal(same, greedy) {
 				t.Fatalf("all-greedy parameters gave %v, argmax %v", same, greedy)
 			}
-			for sh := range step.graphs {
-				if sh.sampled {
-					t.Fatalf("a greedy step captured sampled shape %+v", sh)
+			for k := range step.graphs {
+				if k.shape.sampled {
+					t.Fatalf("a greedy step captured sampled shape %+v", k.shape)
 				}
 			}
 			graphs := len(step.graphs)

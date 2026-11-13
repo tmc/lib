@@ -1498,6 +1498,7 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 		invFreq:         base.invFreq,
 		kCache:          base.kCache,
 		vCache:          base.vCache,
+		kvLayout:        base.kvLayout,
 		x:               base.x,
 		qkv:             base.qkv,
 		gu:              base.gu,
@@ -1518,7 +1519,7 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 		io:              base.io,
 		hostIO:          base.hostIO,
 		out:             base.out,
-		graphs:          map[serveShape]*cudagraph.Exec{},
+		graphs:          map[serveCaptureKey]*cudagraph.Exec{},
 		eager:           base.eager,
 		tiled:           base.tiled,
 		lt:              base.lt,
@@ -2276,14 +2277,14 @@ func TestServeIKETGraphReplayGEMMTimestampsGPU(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		delete(step.graphs, decodeSh)
+		delete(step.graphs, step.captureKey(decodeSh))
 		step.iket.gemmTimestamps = true
 		execOn, err = step.graph(decodeSh)
 		if err != nil {
 			execOff.Destroy()
 			return err
 		}
-		delete(step.graphs, decodeSh)
+		delete(step.graphs, step.captureKey(decodeSh))
 		return nil
 	})
 	if err != nil {

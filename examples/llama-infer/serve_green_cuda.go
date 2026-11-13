@@ -151,11 +151,11 @@ func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (_ *s
 	}
 	l := &serveStep{
 		dev: s.dev, cfg: s.cfg, slots: s.slots, prefillRows: s.prefillRows, maxRows: s.maxRows,
-		runtimeSnapshot: s.runtimeSnapshot, graphs: map[serveShape]*cudagraph.Exec{},
+		runtimeSnapshot: s.runtimeSnapshot, graphs: map[serveCaptureKey]*cudagraph.Exec{},
 		eager: s.eager, tiled: s.tiled, pageable: s.pageable, pdl: s.pdl,
 		stream: stream,
 		embed:  s.embed, lmHead: s.lmHead, norm: s.norm, layers: s.layers,
-		invFreq: s.invFreq, kCache: s.kCache, vCache: s.vCache,
+		invFreq: s.invFreq, kCache: s.kCache, vCache: s.vCache, kvLayout: s.kvLayout,
 	}
 	defer func() {
 		if err != nil {
