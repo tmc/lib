@@ -141,6 +141,12 @@ func (p *ExecutablePlan) addGraphStep(graph *cudagraph.Graph, step StepPlan, poi
 // Reduction artifacts receive the full input pointer and use output extents
 // for launch geometry; their reduction axes and input shape are compiled in.
 func (p *ExecutablePlan) kernelArguments(step StepPlan, pointers map[string]driver.DevicePtr) ([]any, uint32, error) {
+	return p.kernelArgumentsIn(p.workspace, step, pointers)
+}
+
+// kernelArgumentsIn is kernelArguments with the step's scratch taken from ws,
+// the workspace of one microbatch.
+func (p *ExecutablePlan) kernelArgumentsIn(ws *WorkspaceManager, step StepPlan, pointers map[string]driver.DevicePtr) ([]any, uint32, error) {
 	if p.snap == nil || step.Artifact == nil {
 		return nil, 0, fmt.Errorf("%w: missing kernel snapshot or artifact", ErrUnsupportedBackend)
 	}
@@ -155,10 +161,10 @@ func (p *ExecutablePlan) kernelArguments(step StepPlan, pointers map[string]driv
 	var scratch driver.DevicePtr
 	w := step.Artifact.Resources().Workspace
 	if w.Bytes != 0 {
-		if p.workspace == nil {
+		if ws == nil {
 			return nil, 0, fmt.Errorf("%w: kernel %s workspace owner", ErrMissingBinding, step.NodeName)
 		}
-		buffer := p.workspace.Buffer()
+		buffer := ws.Buffer()
 		var err error
 		scratch, err = artifactScratchPointerAt(buffer.Ptr(), buffer.Len(), step.ScratchOffset, step.ScratchCapacity, w)
 		if err != nil {
@@ -166,7 +172,7 @@ func (p *ExecutablePlan) kernelArguments(step StepPlan, pointers map[string]driv
 		}
 		// Retain WorkspaceManager's closed/range checks after proving its
 		// base+offset arithmetic cannot wrap or leave the owned object.
-		if _, err := p.workspace.SliceAt(step.ScratchOffset, step.ScratchCapacity); err != nil {
+		if _, err := ws.SliceAt(step.ScratchOffset, step.ScratchCapacity); err != nil {
 			return nil, 0, err
 		}
 

@@ -665,35 +665,10 @@ func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (compl
 
 	releases = append(releases, releasePlan)
 
-	// Resolve buffer pointers for all nodes (inputs, outputs, and intermediates)
-	nodePointers := make(map[string]driver.DevicePtr)
-	for name, b := range bindings.inputs {
-		nodePointers[name] = b.DevicePtr
-	}
-	for name, b := range bindings.outputs {
-		nodePointers[name] = b.DevicePtr
-	}
-
-	// For non-output intermediates, resolve into workspace
-	if p.workspace != nil {
-		for name, offset := range p.intermediateLoc {
-			if _, ok := nodePointers[name]; !ok {
-				// Allocate in workspace
-				size := 0
-				for _, step := range p.steps {
-					if step.NodeName == name {
-						size = step.WorkspaceBytes
-						break
-					}
-				}
-				ptr, err := p.workspace.SliceAt(offset, size)
-				if err != nil {
-					p.inFlight = false
-					return nil, fmt.Errorf("cudaplan: resolve workspace for %s: %w", name, err)
-				}
-				nodePointers[name] = ptr
-			}
-		}
+	nodePointers, err := p.nodePointers(bindings, p.workspace)
+	if err != nil {
+		p.inFlight = false
+		return nil, err
 	}
 
 	if p.graphReplay {
@@ -855,32 +830,8 @@ func (p *ExecutablePlan) enqueueWith(stream *cuda.Stream, nodePointers map[strin
 			}
 
 		case BackendLaunch, BackendGraph:
-			if step.Artifact == nil {
-				return fmt.Errorf("%w: missing artifact for %s", ErrUnsupportedBackend, step.NodeName)
-			}
-			if step.Artifact != nil {
-				mod := p.modules[*step.Artifact]
-				if mod == nil {
-					return fmt.Errorf("cudaplan: module not loaded for %s", step.NodeName)
-				}
-				kernel, err := mod.Function(step.Artifact.EntryPoint())
-				if err != nil {
-					return fmt.Errorf("cudaplan: get function %s: %w", step.Artifact.EntryPoint(), err)
-				}
-
-				args, blocks, err := p.kernelArguments(step, nodePointers)
-				if err != nil {
-					return err
-				}
-
-				launcher := cudalaunch.OwnedKernel(kernel).
-					Grid(blocks, 1, 1).
-					Block(256, 1, 1).
-					On(stream)
-
-				if err := launcher.Launch(args...); err != nil {
-					return fmt.Errorf("cudaplan: launch %s: %w", step.NodeName, err)
-				}
+			if err := p.launchStep(stream, step, nodePointers, p.workspace); err != nil {
+				return err
 			}
 		default:
 			return fmt.Errorf("%w: step %s selects %s", ErrUnsupportedBackend, step.NodeName, step.Backend)
@@ -890,6 +841,63 @@ func (p *ExecutablePlan) enqueueWith(stream *cuda.Stream, nodePointers map[strin
 		}
 	}
 
+	return nil
+}
+
+// nodePointers resolves every tensor of one invocation: caller inputs and
+// outputs from bindings, and intermediates at their arena offsets in ws.
+func (p *ExecutablePlan) nodePointers(bindings *Bindings, ws *WorkspaceManager) (map[string]driver.DevicePtr, error) {
+	pointers := make(map[string]driver.DevicePtr)
+	for name, b := range bindings.inputs {
+		pointers[name] = b.DevicePtr
+	}
+	for name, b := range bindings.outputs {
+		pointers[name] = b.DevicePtr
+	}
+	if ws == nil {
+		return pointers, nil
+	}
+	for name, offset := range p.intermediateLoc {
+		if _, ok := pointers[name]; ok {
+			continue
+		}
+		size := 0
+		for _, step := range p.steps {
+			if step.NodeName == name {
+				size = step.WorkspaceBytes
+				break
+			}
+		}
+		ptr, err := ws.SliceAt(offset, size)
+		if err != nil {
+			return nil, fmt.Errorf("cudaplan: resolve workspace for %s: %w", name, err)
+		}
+		pointers[name] = ptr
+	}
+	return pointers, nil
+}
+
+// launchStep launches one registered kernel step on stream, with its
+// intermediates and scratch in ws.
+func (p *ExecutablePlan) launchStep(stream *cuda.Stream, step StepPlan, pointers map[string]driver.DevicePtr, ws *WorkspaceManager) error {
+	if step.Artifact == nil {
+		return fmt.Errorf("%w: missing artifact for %s", ErrUnsupportedBackend, step.NodeName)
+	}
+	mod := p.modules[*step.Artifact]
+	if mod == nil {
+		return fmt.Errorf("cudaplan: module not loaded for %s", step.NodeName)
+	}
+	kernel, err := mod.Function(step.Artifact.EntryPoint())
+	if err != nil {
+		return fmt.Errorf("cudaplan: get function %s: %w", step.Artifact.EntryPoint(), err)
+	}
+	args, blocks, err := p.kernelArgumentsIn(ws, step, pointers)
+	if err != nil {
+		return err
+	}
+	if err := cudalaunch.OwnedKernel(kernel).Grid(blocks, 1, 1).Block(256, 1, 1).On(stream).Launch(args...); err != nil {
+		return fmt.Errorf("cudaplan: launch %s: %w", step.NodeName, err)
+	}
 	return nil
 }
 
