@@ -1,0 +1,40 @@
+Preregistration: the 16-SM peak of the DRAM copy alone (bwprobe gb10.json at bca232196)
+
+Observed: alone/green/dram 8 SMs 220.3, 16 SMs 282.1 [268.2, 289.9], 24 SMs 218.3 bytes/ns;
+by grid 16 SMs 287.8. Already against H3 (placement): the grid launch of 16 blocks does not run on
+the green context's units 0-1, yet peaks too; kept as a test because the grid's SMs are not recorded
+per unit.
+
+Arms (12 fresh processes, each arm twice in mirrored order, same CUBIN and NVRTC as the record):
+ fill/{constant,random}/<units>   pools of units {0}, {0,1}, {0,1,2}, {0..5} (8, 16, 24, 48 SMs), 20 ms
+ timer/constant/<units>           same pools, 400 ms window: device span (%globaltimer, first block
+                                  start to last block end) over host wall time around launch+sync
+ place/constant/<units>           16 SMs on {0,1} {2,3} {4,5} (adjacent) and {0,2} {0,5} {1,4}
+                                  (not adjacent); 8 SMs on each single unit {0}..{5}
+ A/A: place/constant/0,1 against fill/constant/0,1 (identical configuration)
+
+Hypotheses and what each predicts:
+ H1 compression of constant data: random fill brings 16 SMs down to the 8/24-SM level (about 220),
+    constant 16 stays near 282. Rejected if random 16 is within the A/A band of constant 16.
+ H2 %globaltimer rate error: the device/host ratio differs from 1 by more than 1% at 16 SMs
+    (it would need to be about 1.28 to make the peak), or differs between SM counts. Rejected if
+    every ratio is within 1.000 +- 0.005 at all four counts.
+ H3 placement: the peak follows which units, not how many: some 16-SM pools near 282 and others
+    near 220, or one single unit at 8 SMs well above the others. Rejected if all six 16-SM pools
+    are within 5% of each other and all six single units within 5%.
+ H4 count-intrinsic (none of the above): the peak at 16 SMs persists with random data, a timer
+    ratio of 1, and every placement. This is the residual, not a mechanism; if it is what remains,
+    the report says the peak is real and unexplained.
+Supersession rule: alone values of gb10.json are superseded only where an arm here shows the first
+record's number was produced by an artifact (H1 or H2 accepted); then the random-fill, host-checked
+value supersedes it. A replication (fill/constant matches gb10.json within its range) supersedes nothing.
+
+Deviations and notes, fixed before the run:
+ - The random fill is written from the host (fixed-seed PCG words copied to the device before any
+   timing), not on the device, so the CUBIN stays the first record's.
+ - The device span runs from the first block's start to the last block's end, so it includes the
+   2 ms lead as well as the window; the host time includes launch and synchronize overhead. Both
+   clocks see the same interval up to that overhead, which at 400 ms is expected under 0.1%.
+ - Pools here are cut from one split of all 24 driver groups. The first record's 16-SM pool came
+   from a split of only the groups it needed. The run logs the SMs of pool {0,1}; if they differ
+   from gb10.json's sms_seen for alone/green/dram/16, the report says so and H3 is read with that.
