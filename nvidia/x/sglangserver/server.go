@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/tmc/lib/nvidia/x/spantrace"
 )
 
 // Config describes the model a [Server] serves.
@@ -31,6 +33,9 @@ type Config struct {
 	Profiler Profiler
 	// ProfileDir is where a profile goes when StartProfile names no directory.
 	ProfileDir string
+
+	// Tracer records a span per generation request. It may be nil.
+	Tracer *spantrace.Tracer
 }
 
 // A Server serves an [Engine] through SGLang's worker interfaces.
@@ -164,7 +169,7 @@ type generation struct {
 
 // generate checks req and runs it on the engine. It calls emit with each new
 // batch of tokens and the tokens so far. An error is a *statusError.
-func (s *Server) generate(ctx context.Context, req *Request, emit func(tokens, all []int32) error) (*generation, error) {
+func (s *Server) generate(ctx context.Context, req *Request, emit func(tokens, all []int32) error) (g *generation, err error) {
 	start := time.Now()
 	if err := s.check(req); err != nil {
 		return nil, err
@@ -181,6 +186,14 @@ func (s *Server) generate(ctx context.Context, req *Request, emit func(tokens, a
 		first time.Time
 		last  = start
 	)
+	ctx, span := s.startSpan(ctx, req)
+	defer func() {
+		var ttft time.Duration
+		if !first.IsZero() {
+			ttft = first.Sub(start)
+		}
+		endSpan(span, g, ttft, err)
+	}()
 	fin, err := s.eng.Generate(ctx, req, func(tokens []int32) error {
 		if len(tokens) == 0 {
 			return nil
@@ -195,7 +208,7 @@ func (s *Server) generate(ctx context.Context, req *Request, emit func(tokens, a
 		all = append(all, tokens...)
 		return emit(tokens, all)
 	})
-	g := &generation{Finish: fin, id: req.ID, output: all, prompt: len(req.Input), completion: len(all), elapsed: time.Since(start)}
+	g = &generation{Finish: fin, id: req.ID, output: all, prompt: len(req.Input), completion: len(all), elapsed: time.Since(start)}
 	if err == nil {
 		switch fin.Reason {
 		case FinishStop, FinishLength, FinishAbort:

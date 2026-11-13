@@ -13,6 +13,10 @@
 // /health_generate, /model_info, /server_info, /v1/models, and /metrics with
 // SGLang's metric names.
 //
+// With [Config.Tracer] set, each generation request is a span, joined to
+// the trace in the request's traceparent header, and the engine's context
+// holds it so the engine can record its phases.
+//
 // The frontend owns the tokenizer. Text prompts, stop strings, log
 // probabilities, guided decoding, multimodal input, LoRA adapters, sessions,
 // and prefill/decode disaggregation are refused with an error naming the
