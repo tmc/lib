@@ -118,6 +118,8 @@ var probes = []struct {
 	{"totalConstantMemory", driver.DevAttrTotalConstantMemory},
 	{"pageableMemoryAccess", driver.DevAttrPageableMemoryAccess},
 	{"pageableMemoryAccessUsesHostPageTables", driver.DevAttrPageableMemoryAccessUsesHostPageTables},
+	{cudadevicetable.AttrLocalityDomainCount, driver.DevAttrLocalityDomainCount},
+	{cudadevicetable.AttrLocalityDomainSMs, driver.DevAttrLocalityDomainMultiprocessorCount},
 }
 
 // owned names the attributes this tool reads, so update can tell a value it

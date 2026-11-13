@@ -113,6 +113,12 @@
 //
 //	go run ./cmd/cudadevicetable -ptxas /usr/local/cuda/bin/ptxas -update x/cudadevicetable/devices.json
 //
+// [ReadLocalityDomains] reads how many CUDA locality domains a device has
+// and how many SMs each holds, and [Facts.LocalityDomains] reads the same
+// from a record. A driver that predates the attributes leaves them
+// unreported, which is not the same as one domain. B200-, GB200- and
+// GB300-class parts are the devices expected to report more than one.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudadevicetable
