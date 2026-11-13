@@ -133,9 +133,7 @@ func parse(cfg *config) (*module, error) {
 	if p := os.Getenv("CUDA_PATH"); p != "" {
 		args = append(args, "--cuda-path="+p)
 	}
-	if n := major(lib.Version()); n > 0 && n < 19 {
-		args = append(args, sveTypeArgs...)
-	}
+	args = append(args, lib.DeviceParseArgs()...)
 	if cfg.std != "" {
 		args = append(args, "-std="+cfg.std)
 	}
@@ -178,37 +176,6 @@ func parse(cfg *config) (*module, error) {
 		return nil, err
 	}
 	return b.m, nil
-}
-
-// sveTypeArgs name the AArch64 SVE types as incomplete structs, for
-// libclang 18 and earlier.
-//
-// A device-only parse reads the host's system headers with the host's
-// macros. On aarch64, glibc's bits/math-vector.h (2.39 and later), which
-// math.h includes, checks only for clang 11 or later before declaring SVE
-// vector math functions on __SVFloat32_t, __SVFloat64_t, and __SVBool_t.
-// Clang 19 declares those types when either the target or the host (aux)
-// target has them; clang 18 and earlier only when the target does, and
-// here the target is NVPTX. Device code cannot call the host functions,
-// so an incomplete type is enough. These are macros, not an -include,
-// because clang includes the CUDA runtime wrapper, and with it math.h,
-// before any -include on the command line.
-var sveTypeArgs = []string{
-	"-D__SVFloat32_t=struct __cudabind_SVFloat32_t",
-	"-D__SVFloat64_t=struct __cudabind_SVFloat64_t",
-	"-D__SVBool_t=struct __cudabind_SVBool_t",
-}
-
-// major returns the major version in a clang version string, such as 18
-// for "Ubuntu clang version 18.1.3 (1ubuntu1)", or 0 if it has none.
-func major(version string) int {
-	_, v, ok := strings.Cut(version, "clang version ")
-	if !ok {
-		return 0
-	}
-	v, _, _ = strings.Cut(v, ".")
-	n, _ := strconv.Atoi(v)
-	return n
 }
 
 type binder struct {

@@ -36,6 +36,7 @@ func probeMain(name, arch string, out, errout io.Writer) int {
 				if p := os.Getenv("CUDA_PATH"); p != "" {
 					args = append(args, "--cuda-path="+p)
 				}
+				args = append(args, lib.DeviceParseArgs()...)
 				var tu *libclang.TranslationUnit
 				tu, err = lib.Parse("cudadoctor.cu", args, libclang.UnsavedFile{Name: "cudadoctor.cu", Contents: `extern "C" __global__ void doctor(float *out, int n) {}`})
 				if err == nil {

@@ -179,3 +179,25 @@ func TestEnumIntegerType(t *testing.T) {
 	}
 	t.Fatal("enum constant not found")
 }
+
+func TestDeviceParseArgs(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		major   int
+		sve     bool
+	}{
+		{"Ubuntu clang version 18.1.3 (1ubuntu1)", 18, true},
+		{"clang version 21.0.0", 21, false},
+		{"Homebrew clang version 19.1.7", 19, false},
+		{"Apple clang version 17.0.0 (clang-1700.0.13.5)", 17, true},
+		{"", 0, false},
+		{"clang version x", 0, false},
+	} {
+		if got := clangMajor(tc.version); got != tc.major {
+			t.Errorf("clangMajor(%q) = %d, want %d", tc.version, got, tc.major)
+		}
+		if got := deviceParseArgs(tc.version); (len(got) > 0) != tc.sve {
+			t.Errorf("deviceParseArgs(%q) = %q, want SVE type names %v", tc.version, got, tc.sve)
+		}
+	}
+}

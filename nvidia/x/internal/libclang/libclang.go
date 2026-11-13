@@ -254,6 +254,47 @@ func (l *Library) Version() string {
 	return l.string(l.getClangVersion())
 }
 
+// DeviceParseArgs returns the arguments a device-only CUDA parse needs with
+// this library, beyond the caller's own: on libclang 18 and earlier, names
+// for the AArch64 SVE types as incomplete structs.
+//
+// A device-only parse reads the host's system headers with the host's
+// macros. On aarch64, glibc's bits/math-vector.h (2.39 and later), which
+// math.h includes, checks only for clang 11 or later before declaring SVE
+// vector math functions on __SVFloat32_t, __SVFloat64_t and __SVBool_t.
+// Clang 19 declares those types when either the target or the host (aux)
+// target has them; clang 18 and earlier only when the target does, and for
+// a device parse the target is NVPTX. Device code cannot call the host
+// functions, so an incomplete type is enough. These are macros, not an
+// -include, because clang includes the CUDA runtime wrapper, and with it
+// math.h, before any -include on the command line.
+func (l *Library) DeviceParseArgs() []string {
+	return deviceParseArgs(l.Version())
+}
+
+func deviceParseArgs(version string) []string {
+	if n := clangMajor(version); n == 0 || n >= 19 {
+		return nil
+	}
+	return []string{
+		"-D__SVFloat32_t=struct __libclang_SVFloat32_t",
+		"-D__SVFloat64_t=struct __libclang_SVFloat64_t",
+		"-D__SVBool_t=struct __libclang_SVBool_t",
+	}
+}
+
+// clangMajor returns the major version in a clang version string, such as
+// 18 for "Ubuntu clang version 18.1.3 (1ubuntu1)", or 0 if it has none.
+func clangMajor(version string) int {
+	_, v, ok := strings.Cut(version, "clang version ")
+	if !ok {
+		return 0
+	}
+	v, _, _ = strings.Cut(v, ".")
+	n, _ := strconv.Atoi(v)
+	return n
+}
+
 func (l *Library) string(s cxString) string {
 	defer l.disposeString(s)
 	return l.getCString(s)
