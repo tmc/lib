@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/tmc/lib/nvidia/internal/cudaapi"
 	"github.com/tmc/lib/nvidia/x/internal/cudatool"
 )
 
@@ -52,10 +53,11 @@ type toolVersionData struct {
 
 func main() {
 	var (
-		dataDirFlag = flag.String("data", "", "directory containing optiondata text files")
-		outFile     = flag.String("out", "tables.gen.go", "output Go file")
-		pkgName     = flag.String("pkg", "", "package name (defaults to target name)")
-		target      = flag.String("target", "cudatool", "generation target: cudatool, nvrtc, nvjitlink, or nvvm")
+		dataDirFlag      = flag.String("data", "", "directory containing optiondata text files")
+		outFile          = flag.String("out", "tables.gen.go", "output Go file")
+		pkgName          = flag.String("pkg", "", "package name (defaults to target name)")
+		availabilityFile = flag.String("availability", "", "provisional availability.gen.json containing option release history (optional for nvrtc)")
+		target           = flag.String("target", "cudatool", "generation target: cudatool, nvrtc, nvjitlink, or nvvm")
 	)
 	flag.Parse()
 
@@ -119,18 +121,22 @@ func main() {
 	}
 
 	switch *target {
+	case "nvrtc":
+		pkg := *pkgName
+		if pkg == "" {
+			pkg = "nvrtc"
+		}
+		var availability *cudaapi.File
+		if *availabilityFile != "" {
+			availability = readNvrtcAvailability(*availabilityFile, pkg)
+		}
+		generateNvrtcFlags(*outFile, pkg, enrichNvrtcSpecs(nvrtcKnownOptions, allData), availability)
 	case "cudatool":
 		pkg := *pkgName
 		if pkg == "" {
 			pkg = "cudatool"
 		}
 		generateCudaToolTables(*outFile, pkg, allData, toolSet, allArchSet, archByVersion)
-	case "nvrtc":
-		pkg := *pkgName
-		if pkg == "" {
-			pkg = "nvrtc"
-		}
-		generateNvrtcFlags(*outFile, pkg, allData)
 	case "nvjitlink":
 		pkg := *pkgName
 		if pkg == "" {
@@ -283,11 +289,12 @@ func generateCudaToolTables(outFile, pkg string, allData []toolVersionData, tool
 }
 
 type nvrtcOptionSpec struct {
-	Name    string
-	Short   string
-	Arity   string // "bare" or "value"
-	Default string
-	Values  []string
+	Name      string
+	Short     string
+	Arity     string // "bare" or "value"
+	Default   string
+	Values    []string
+	Separator string
 }
 
 // nvrtcKnownOptions are the options accepted by NVRTC per NVIDIA documentation.
@@ -306,7 +313,7 @@ var nvrtcKnownOptions = []nvrtcOptionSpec{
 	{Name: "--maxrregcount", Short: "-maxrregcount", Arity: "value"},
 	{Name: "--extra-device-vectorization", Short: "-extra-device-vectorization", Arity: "bare"},
 	{Name: "-w", Short: "--disable-warnings", Arity: "bare"},
-	{Name: "--warning-as-error", Short: "-Werror", Arity: "bare"},
+	{Name: "--warning-as-error", Short: "-Werror", Arity: "value", Values: []string{"all-warnings", "conversion"}, Separator: ","},
 	{Name: "--include-path", Short: "-I", Arity: "value"},
 	{Name: "-D", Short: "--define-macro", Arity: "value"},
 	{Name: "-U", Short: "--undefine-macro", Arity: "value"},
@@ -326,8 +333,28 @@ var nvrtcKnownOptions = []nvrtcOptionSpec{
 	{Name: "--no-cache", Short: "-no-cache", Arity: "bare"},
 }
 
-func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
-	// Find the latest nvcc options from allData to verify / enrich our specs
+// readNvrtcAvailability reads the NVRTC header history that
+// generate.go names. It must describe pkg with complete CUDA coverage.
+func readNvrtcAvailability(path, pkg string) *cudaapi.File {
+	data, err := os.Open(path)
+	if err != nil {
+		log.Fatalf("genoptions: read availability: %v", err)
+	}
+	defer data.Close()
+	availability, err := cudaapi.ReadProvisional(data)
+	if err != nil {
+		log.Fatalf("genoptions: availability: %v", err)
+	}
+	if availability.Metadata.Package != pkg || availability.Metadata.Scheme != "cuda" || availability.Metadata.Coverage != "complete" {
+		log.Fatal("genoptions: NVRTC requires complete CUDA availability")
+	}
+	return availability
+}
+
+// enrichNvrtcSpecs fills option values, defaults and short spellings
+// that specs leave empty from the newest nvcc optiondata. NVRTC header
+// history, when given, replaces them.
+func enrichNvrtcSpecs(specs []nvrtcOptionSpec, allData []toolVersionData) []nvrtcOptionSpec {
 	var latest cudatool.Options
 	var latestVer cudatool.Version
 	for _, d := range allData {
@@ -336,9 +363,7 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 			latestVer = d.version
 		}
 	}
-
-	// Enrich from latest nvcc optiondata if available
-	specs := append([]nvrtcOptionSpec(nil), nvrtcKnownOptions...)
+	specs = append([]nvrtcOptionSpec(nil), specs...)
 	for i, spec := range specs {
 		if opt, ok := latest.Find(spec.Name); ok {
 			if len(opt.Values) > 0 && len(spec.Values) == 0 {
@@ -352,47 +377,71 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 			}
 		}
 	}
+	return specs
+}
 
+func generateNvrtcFlags(outFile, pkg string, specs []nvrtcOptionSpec, availability *cudaapi.File) {
+	var minima map[string]optionMinimum
+	var floor optionMinimum
+	if availability != nil {
+		var err error
+		specs, err = nvrtcSourceSpecs(specs, availability)
+		if err != nil {
+			log.Fatalf("genoptions: %v", err)
+		}
+		minima, err = optionRequirements(specs, availability)
+		if err != nil {
+			log.Fatalf("genoptions: %v", err)
+		}
+		floor, err = parseOptionRelease(availability.Metadata.Floor)
+		if err != nil {
+			log.Fatalf("genoptions: %v", err)
+		}
+	}
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "// Code generated by genoptions from optiondata. DO NOT EDIT.\n\n")
+	source := "optiondata"
+	if availability != nil {
+		source = "NVRTC availability metadata"
+	}
+	fmt.Fprintf(&buf, "// Code generated by genoptions from %s. DO NOT EDIT.\n\n", source)
 	fmt.Fprintf(&buf, "package %s\n\n", pkg)
 	fmt.Fprintf(&buf, "import (\n\t\"fmt\"\n\t\"strings\"\n)\n\n")
 
 	// Standard flag constants
 	fmt.Fprintf(&buf, "// Standard compiler flag constants accepted by NVRTC.\n")
 	fmt.Fprintf(&buf, "const (\n")
-	fmt.Fprintf(&buf, "\tFlagGpuArchitecture               = %q\n", "--gpu-architecture")
-	fmt.Fprintf(&buf, "\tFlagStd                           = %q\n", "-std")
-	fmt.Fprintf(&buf, "\tFlagUseFastMath                   = %q\n", "--use_fast_math")
-	fmt.Fprintf(&buf, "\tFlagFtz                           = %q\n", "-ftz")
-	fmt.Fprintf(&buf, "\tFlagPrecDiv                       = %q\n", "-prec-div")
-	fmt.Fprintf(&buf, "\tFlagPrecSqrt                      = %q\n", "-prec-sqrt")
-	fmt.Fprintf(&buf, "\tFlagFmad                          = %q\n", "-fmad")
-	fmt.Fprintf(&buf, "\tFlagDeviceAsDefaultExecutionSpace = %q\n", "--device-as-default-execution-space")
-	fmt.Fprintf(&buf, "\tFlagDeviceDebug                   = %q\n", "--device-debug")
-	fmt.Fprintf(&buf, "\tFlagGenerateLineInfo              = %q\n", "--generate-line-info")
-	fmt.Fprintf(&buf, "\tFlagRelocatableDeviceCode         = %q\n", "--relocatable-device-code")
-	fmt.Fprintf(&buf, "\tFlagMaxrregcount                  = %q\n", "--maxrregcount")
-	fmt.Fprintf(&buf, "\tFlagExtraDeviceVectorization      = %q\n", "--extra-device-vectorization")
-	fmt.Fprintf(&buf, "\tFlagDisableWarnings               = %q\n", "-w")
-	fmt.Fprintf(&buf, "\tFlagWarningAsError                = %q\n", "--warning-as-error")
-	fmt.Fprintf(&buf, "\tFlagIncludePath                   = %q\n", "--include-path")
-	fmt.Fprintf(&buf, "\tFlagDefineMacro                   = %q\n", "-D")
-	fmt.Fprintf(&buf, "\tFlagUndefineMacro                 = %q\n", "-U")
-	fmt.Fprintf(&buf, "\tFlagPreInclude                    = %q\n", "--pre-include")
-	fmt.Fprintf(&buf, "\tFlagDLTO                          = %q\n", "-dlto")
-	fmt.Fprintf(&buf, "\tFlagTileOnly                      = %q\n", "--tile-only")
-	fmt.Fprintf(&buf, "\tFlagEnableTile                    = %q\n", "--enable-tile")
-	fmt.Fprintf(&buf, "\tFlagOptiXIR                       = %q\n", "--optix-ir")
-	fmt.Fprintf(&buf, "\tFlagPCH                           = %q\n", "-pch")
-	fmt.Fprintf(&buf, "\tFlagCreatePCH                     = %q\n", "--create-pch")
-	fmt.Fprintf(&buf, "\tFlagUsePCH                        = %q\n", "--use-pch")
-	fmt.Fprintf(&buf, "\tFlagOfastCompile                  = %q\n", "--Ofast-compile")
-	fmt.Fprintf(&buf, "\tFlagRandomSeed                    = %q\n", "--frandom-seed")
-	fmt.Fprintf(&buf, "\tFlagExtensibleWholeProgram        = %q\n", "--extensible-whole-program")
-	fmt.Fprintf(&buf, "\tFlagDeviceStackProtector          = %q\n", "--device-stack-protector")
-	fmt.Fprintf(&buf, "\tFlagTime                          = %q\n", "--time")
-	fmt.Fprintf(&buf, "\tFlagNoCache                       = %q\n", "--no-cache")
+	writeOptionConstant(&buf, "FlagGpuArchitecture", "--gpu-architecture", minima, floor)
+	writeOptionConstant(&buf, "FlagStd", "-std", minima, floor)
+	writeOptionConstant(&buf, "FlagUseFastMath", "--use_fast_math", minima, floor)
+	writeOptionConstant(&buf, "FlagFtz", "-ftz", minima, floor)
+	writeOptionConstant(&buf, "FlagPrecDiv", "-prec-div", minima, floor)
+	writeOptionConstant(&buf, "FlagPrecSqrt", "-prec-sqrt", minima, floor)
+	writeOptionConstant(&buf, "FlagFmad", "-fmad", minima, floor)
+	writeOptionConstant(&buf, "FlagDeviceAsDefaultExecutionSpace", "--device-as-default-execution-space", minima, floor)
+	writeOptionConstant(&buf, "FlagDeviceDebug", "--device-debug", minima, floor)
+	writeOptionConstant(&buf, "FlagGenerateLineInfo", "--generate-line-info", minima, floor)
+	writeOptionConstant(&buf, "FlagRelocatableDeviceCode", "--relocatable-device-code", minima, floor)
+	writeOptionConstant(&buf, "FlagMaxrregcount", "--maxrregcount", minima, floor)
+	writeOptionConstant(&buf, "FlagExtraDeviceVectorization", "--extra-device-vectorization", minima, floor)
+	writeOptionConstant(&buf, "FlagDisableWarnings", "-w", minima, floor)
+	writeOptionConstant(&buf, "FlagWarningAsError", "--warning-as-error", minima, floor)
+	writeOptionConstant(&buf, "FlagIncludePath", "--include-path", minima, floor)
+	writeOptionConstant(&buf, "FlagDefineMacro", "-D", minima, floor)
+	writeOptionConstant(&buf, "FlagUndefineMacro", "-U", minima, floor)
+	writeOptionConstant(&buf, "FlagPreInclude", "--pre-include", minima, floor)
+	writeOptionConstant(&buf, "FlagDLTO", "-dlto", minima, floor)
+	writeOptionConstant(&buf, "FlagTileOnly", "--tile-only", minima, floor)
+	writeOptionConstant(&buf, "FlagEnableTile", "--enable-tile", minima, floor)
+	writeOptionConstant(&buf, "FlagOptiXIR", "--optix-ir", minima, floor)
+	writeOptionConstant(&buf, "FlagPCH", "-pch", minima, floor)
+	writeOptionConstant(&buf, "FlagCreatePCH", "--create-pch", minima, floor)
+	writeOptionConstant(&buf, "FlagUsePCH", "--use-pch", minima, floor)
+	writeOptionConstant(&buf, "FlagOfastCompile", "--Ofast-compile", minima, floor)
+	writeOptionConstant(&buf, "FlagRandomSeed", "--frandom-seed", minima, floor)
+	writeOptionConstant(&buf, "FlagExtensibleWholeProgram", "--extensible-whole-program", minima, floor)
+	writeOptionConstant(&buf, "FlagDeviceStackProtector", "--device-stack-protector", minima, floor)
+	writeOptionConstant(&buf, "FlagTime", "--time", minima, floor)
+	writeOptionConstant(&buf, "FlagNoCache", "--no-cache", minima, floor)
 	fmt.Fprintf(&buf, ")\n\n")
 
 	// Standard C++ standards
@@ -403,6 +452,7 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	fmt.Fprintf(&buf, "\tStdCXX14 = %q\n", "c++14")
 	fmt.Fprintf(&buf, "\tStdCXX17 = %q\n", "c++17")
 	fmt.Fprintf(&buf, "\tStdCXX20 = %q\n", "c++20")
+	writeOptionDoc(&buf, "StdCXX23", "-std=c++23", minima, floor)
 	fmt.Fprintf(&buf, "\tStdCXX23 = %q\n", "c++23")
 	fmt.Fprintf(&buf, ")\n\n")
 
@@ -436,6 +486,7 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	fmt.Fprintf(&buf, "\tArity   string // \"bare\" or \"value\"\n")
 	fmt.Fprintf(&buf, "\tDefault string\n")
 	fmt.Fprintf(&buf, "\tValues  []string\n")
+	fmt.Fprintf(&buf, "\tSeparator string\n")
 	fmt.Fprintf(&buf, "}\n\n")
 
 	fmt.Fprintf(&buf, "// SupportedOptions records all compiler options recognized by NVRTC.\n")
@@ -443,6 +494,9 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	for _, spec := range specs {
 		fmt.Fprintf(&buf, "\t{Name: %q, Short: %q, Arity: %q, Default: %q",
 			spec.Name, spec.Short, spec.Arity, spec.Default)
+		if spec.Separator != "" {
+			fmt.Fprintf(&buf, ", Separator: %q", spec.Separator)
+		}
 		if len(spec.Values) > 0 {
 			fmt.Fprintf(&buf, ", Values: []string{")
 			for vi, val := range spec.Values {
@@ -457,6 +511,10 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	}
 	fmt.Fprintf(&buf, "}\n\n")
 
+	if availability != nil {
+		writeOptionRequirements(&buf, specs, availability)
+	}
+
 	// Option lookup
 	fmt.Fprintf(&buf, "func findOption(name string) (OptionDef, bool) {\n")
 	fmt.Fprintf(&buf, "\tfor _, opt := range SupportedOptions {\n")
@@ -467,9 +525,13 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	fmt.Fprintf(&buf, "\treturn OptionDef{}, false\n")
 	fmt.Fprintf(&buf, "}\n\n")
 
-	// ValidateOption
-	fmt.Fprintf(&buf, "// ValidateOption checks if flag is a recognized NVRTC option and validates its value if constrained.\n")
-	fmt.Fprintf(&buf, "func ValidateOption(flag string) error {\n")
+	// Syntax validation is independent of the loaded compiler.
+	name := "ValidateOption"
+	if availability != nil {
+		name = "ValidateOptionSyntax"
+	}
+	fmt.Fprintf(&buf, "// %s checks the spelling and value of a recognized NVRTC option.\n", name)
+	fmt.Fprintf(&buf, "func %s(flag string) error {\n", name)
 	fmt.Fprintf(&buf, "\tif flag == \"\" {\n\t\treturn fmt.Errorf(\"nvrtc: empty option\")\n\t}\n")
 	fmt.Fprintf(&buf, "\tif strings.ContainsRune(flag, 0) {\n\t\treturn fmt.Errorf(\"nvrtc: option contains NUL\")\n\t}\n")
 	fmt.Fprintf(&buf, "\tif flag == \"-O0\" || flag == \"-O1\" || flag == \"-O2\" || flag == \"-O3\" {\n\t\treturn nil\n\t}\n")
@@ -482,18 +544,20 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	fmt.Fprintf(&buf, "\t\treturn fmt.Errorf(\"nvrtc: option %%q takes no argument, given %%q\", name, val)\n\t}\n")
 	fmt.Fprintf(&buf, "\tif opt.Arity == \"value\" && !hasVal {\n")
 	fmt.Fprintf(&buf, "\t\treturn fmt.Errorf(\"nvrtc: option %%q requires an argument (=value)\", name)\n\t}\n")
-	fmt.Fprintf(&buf, "\tif len(opt.Values) > 0 {\n")
-	fmt.Fprintf(&buf, "\t\tfound := false\n")
-	fmt.Fprintf(&buf, "\t\tfor _, v := range opt.Values {\n")
-	fmt.Fprintf(&buf, "\t\t\tif v == val {\n\t\t\t\tfound = true\n\t\t\t\tbreak\n\t\t\t}\n")
-	fmt.Fprintf(&buf, "\t\t}\n")
-	fmt.Fprintf(&buf, "\t\tif !found {\n")
-	fmt.Fprintf(&buf, "\t\t\treturn fmt.Errorf(\"nvrtc: invalid value %%q for option %%q (allowed: %%s)\", val, name, strings.Join(opt.Values, \", \"))\n")
-	fmt.Fprintf(&buf, "\t\t}\n\t}\n")
 	fmt.Fprintf(&buf, "\tif name == \"--gpu-architecture\" || name == \"-arch\" {\n")
 	fmt.Fprintf(&buf, "\t\tif !strings.HasPrefix(val, \"compute_\") && !strings.HasPrefix(val, \"sm_\") && !strings.HasPrefix(val, \"lto_\") {\n")
 	fmt.Fprintf(&buf, "\t\t\treturn fmt.Errorf(\"nvrtc: invalid architecture %%q (expected compute_*, sm_*, or lto_*)\", val)\n")
 	fmt.Fprintf(&buf, "\t\t}\n\t}\n")
+	buf.WriteString(`	if opt.Arity == "value" && hasVal && val == "" { return fmt.Errorf("nvrtc: option %q requires a nonempty argument", name) }` + "\n")
+	fmt.Fprintf(&buf, "\tif len(opt.Values) > 0 {\n")
+	fmt.Fprintln(&buf, "\t\tvalues := []string{val}")
+	fmt.Fprintln(&buf, "\t\tif opt.Separator != \"\" { values = strings.Split(val, opt.Separator) }")
+	fmt.Fprintln(&buf, "\t\tfor _, value := range values {")
+	fmt.Fprintln(&buf, "\t\t\tfound := false")
+	fmt.Fprintln(&buf, "\t\t\tfor _, v := range opt.Values { if v == value { found = true; break } }")
+	buf.WriteString("\t\t\tif !found { return fmt.Errorf(\"nvrtc: invalid value %q for option %q (allowed: %s)\", value, name, strings.Join(opt.Values, \", \")) }\n")
+	fmt.Fprintln(&buf, "\t\t}")
+	fmt.Fprintln(&buf, "\t}")
 	fmt.Fprintf(&buf, "\treturn nil\n")
 	fmt.Fprintf(&buf, "}\n")
 
@@ -501,9 +565,22 @@ func generateNvrtcFlags(outFile, pkg string, allData []toolVersionData) {
 	if err != nil {
 		log.Fatalf("genoptions: format output: %v\ncode:\n%s", err, buf.String())
 	}
+	if availability == nil {
+		if err := writeGenerated(outFile, formatted); err != nil {
+			log.Fatalf("genoptions: %v", err)
+		}
+		return
+	}
+	metadata, err := nvrtcCompanionMetadata(formatted, availability)
+	if err != nil {
+		log.Fatalf("genoptions: constant availability: %v", err)
+	}
 
 	if err := writeGenerated(outFile, formatted); err != nil {
 		log.Fatalf("genoptions: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(outFile), "option-availability.gen.json"), metadata, 0644); err != nil {
+		log.Fatalf("genoptions: write option availability: %v", err)
 	}
 }
 
