@@ -1,0 +1,982 @@
+{
+	"version": 1,
+	"scope": "one device's measurement: valid only for the device, driver and probe revision it names",
+	"device": {
+		"name": "NVIDIA GB10",
+		"compute_capability": "12.1",
+		"sms": 48,
+		"l2_bytes": 25165824
+	},
+	"conditions": {
+		"cuda_driver": 13050,
+		"kernel_driver": "580.173.02",
+		"nvrtc": "13.0",
+		"platform": "linux/arm64",
+		"processes": 12,
+		"reps": 2,
+		"lead_ns": 2000000,
+		"window_ns": 20000000,
+		"other_compute_processes": 0
+	},
+	"green": {
+		"granule": 2,
+		"groups": 24,
+		"unit_sms": 8,
+		"ignore_coscheduling": true,
+		"pools": "the device's SMs are split once into all 24 groups of 2 SMs that cuDevSmResourceSplitByCount returns (flag ignore SM coscheduling); unit u is groups [u*4, (u+1)*4) in the driver's order, and a pool's green context combines the groups of its units; sms_seen records which SMs each launch ran on"
+	},
+	"preregistered_sha256": "e330a9e9954d55c6bb813a750e014437dd74ba44a379b684d749647b8887acf4",
+	"preregistered_at": "nvidia/x/cudaprobe/bwprobe/testdata/check-prereg.txt",
+	"method": "every arm is the DRAM copy alone in one green context, run twice in each fresh process in mirrored order; one block of 1024 threads per SM of the pool; the window opens 2000000 ns after the first block starts and lasts 20000000 ns, or the arm's own window; constant buffers hold the word 1 (cuMemsetD32), as in the first record; random buffers hold words of a PCG generator with fixed seeds, written from the host before any timing, so that the CUBIN is the first record's; host time is the wall clock from just before the launch to the return of the stream's synchronize; device time is %globaltimer from the first block's start to the last block's end; the timer ratio is device time over host time, a process's mean, its median over processes; a run is discarded and retried up to 3 times as in the first record; the A/A control is place/constant/0,1 over fill/constant/0,1, the same configuration",
+	"rows": [
+		{
+			"arm": "fill/constant/0",
+			"fill": "constant",
+			"pool": [
+				0
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 216056790242.16357,
+				"min": 211906710429.76434,
+				"max": 217455273765.31604
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			]
+		},
+		{
+			"arm": "fill/constant/0,1",
+			"fill": "constant",
+			"pool": [
+				0,
+				1
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 273162966798.05814,
+				"min": 254979078048.08545,
+				"max": 282384879806.1405
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			]
+		},
+		{
+			"arm": "fill/constant/0,1,2",
+			"fill": "constant",
+			"pool": [
+				0,
+				1,
+				2
+			],
+			"sms": 24,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 215140363447.90823,
+				"min": 211764186408.81793,
+				"max": 216578158413.9444
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			]
+		},
+		{
+			"arm": "fill/constant/0,1,2,3,4,5",
+			"fill": "constant",
+			"pool": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5
+			],
+			"sms": 48,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 223636694117.62262,
+				"min": 220768271927.39246,
+				"max": 226614154593.7342
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			]
+		},
+		{
+			"arm": "fill/random/0",
+			"fill": "random",
+			"pool": [
+				0
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 214798652641.56155,
+				"min": 208388061539.47766,
+				"max": 217177199374.3791
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			]
+		},
+		{
+			"arm": "fill/random/0,1",
+			"fill": "random",
+			"pool": [
+				0,
+				1
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 276746324952.869,
+				"min": 242239459495.83002,
+				"max": 285984199464.86096
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			]
+		},
+		{
+			"arm": "fill/random/0,1,2",
+			"fill": "random",
+			"pool": [
+				0,
+				1,
+				2
+			],
+			"sms": 24,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 212248282563.60092,
+				"min": 209624311877.44745,
+				"max": 214643145095.95758
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			]
+		},
+		{
+			"arm": "fill/random/0,1,2,3,4,5",
+			"fill": "random",
+			"pool": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5
+			],
+			"sms": 48,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 225367462317.77856,
+				"min": 220189536804.6125,
+				"max": 226686267796.05695
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			]
+		},
+		{
+			"arm": "timer/constant/0",
+			"fill": "constant",
+			"pool": [
+				0
+			],
+			"sms": 8,
+			"window_ns": 400000000,
+			"n": 12,
+			"rate": {
+				"median": 500186290128.7295,
+				"min": 495838702443.3495,
+				"max": 503412243751.62616
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			],
+			"timer_ratio": {
+				"median": 0.999969812146148,
+				"min": 0.9999620105485356,
+				"max": 0.9999761811512604
+			}
+		},
+		{
+			"arm": "timer/constant/0,1",
+			"fill": "constant",
+			"pool": [
+				0,
+				1
+			],
+			"sms": 16,
+			"window_ns": 400000000,
+			"n": 12,
+			"rate": {
+				"median": 704817696549.4193,
+				"min": 660237967305.112,
+				"max": 736599507189.0826
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			],
+			"timer_ratio": {
+				"median": 0.9999699216449509,
+				"min": 0.9999505631021219,
+				"max": 0.9999743292912419
+			}
+		},
+		{
+			"arm": "timer/constant/0,1,2",
+			"fill": "constant",
+			"pool": [
+				0,
+				1,
+				2
+			],
+			"sms": 24,
+			"window_ns": 400000000,
+			"n": 12,
+			"rate": {
+				"median": 626345310890.4719,
+				"min": 561895782400,
+				"max": 655246667041.5708
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			],
+			"timer_ratio": {
+				"median": 0.9999695815262802,
+				"min": 0.99994974668033,
+				"max": 0.9999748292823032
+			}
+		},
+		{
+			"arm": "timer/constant/0,1,2,3,4,5",
+			"fill": "constant",
+			"pool": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5
+			],
+			"sms": 48,
+			"window_ns": 400000000,
+			"n": 12,
+			"rate": {
+				"median": 225034270332.76263,
+				"min": 221047296000,
+				"max": 225641450875.27057
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			],
+			"timer_ratio": {
+				"median": 0.999968132161909,
+				"min": 0.9999446743071079,
+				"max": 0.9999760836794513
+			}
+		},
+		{
+			"arm": "place/constant/0,1",
+			"fill": "constant",
+			"pool": [
+				0,
+				1
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 270630629144.76813,
+				"min": 257541573180.9214,
+				"max": 288636607605.57056
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			]
+		},
+		{
+			"arm": "place/constant/2,3",
+			"fill": "constant",
+			"pool": [
+				2,
+				3
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 270865256574.7083,
+				"min": 259810106400.12418,
+				"max": 283385968245.95056
+			},
+			"discards": 0,
+			"sms_seen": [
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23,
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			]
+		},
+		{
+			"arm": "place/constant/4,5",
+			"fill": "constant",
+			"pool": [
+				4,
+				5
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 269402510833.39673,
+				"min": 258623085158.45407,
+				"max": 294000709497.8736
+			},
+			"discards": 0,
+			"sms_seen": [
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			]
+		},
+		{
+			"arm": "place/constant/0,2",
+			"fill": "constant",
+			"pool": [
+				0,
+				2
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 273299957529.0659,
+				"min": 257041411332.5163,
+				"max": 289120972491.3235
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			]
+		},
+		{
+			"arm": "place/constant/0,5",
+			"fill": "constant",
+			"pool": [
+				0,
+				5
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 274437170957.79922,
+				"min": 248536485224.4984,
+				"max": 290642278571.747
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7,
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			]
+		},
+		{
+			"arm": "place/constant/1,4",
+			"fill": "constant",
+			"pool": [
+				1,
+				4
+			],
+			"sms": 16,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 264343401466.90924,
+				"min": 241559869183.16278,
+				"max": 285092500003.3715
+			},
+			"discards": 0,
+			"sms_seen": [
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15,
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			]
+		},
+		{
+			"arm": "place/constant/0",
+			"fill": "constant",
+			"pool": [
+				0
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 212986507219.9354,
+				"min": 206444717484.6994,
+				"max": 217130741186.36157
+			},
+			"discards": 0,
+			"sms_seen": [
+				0,
+				1,
+				2,
+				3,
+				4,
+				5,
+				6,
+				7
+			]
+		},
+		{
+			"arm": "place/constant/1",
+			"fill": "constant",
+			"pool": [
+				1
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 211989213440.65167,
+				"min": 210678235987.89587,
+				"max": 217694259385.48328
+			},
+			"discards": 0,
+			"sms_seen": [
+				8,
+				9,
+				10,
+				11,
+				12,
+				13,
+				14,
+				15
+			]
+		},
+		{
+			"arm": "place/constant/2",
+			"fill": "constant",
+			"pool": [
+				2
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 215187564982.19214,
+				"min": 212413773587.82715,
+				"max": 217265059608.5421
+			},
+			"discards": 0,
+			"sms_seen": [
+				16,
+				17,
+				18,
+				19,
+				20,
+				21,
+				22,
+				23
+			]
+		},
+		{
+			"arm": "place/constant/3",
+			"fill": "constant",
+			"pool": [
+				3
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 216266609304.96814,
+				"min": 212137132869.82666,
+				"max": 217692714085.71545
+			},
+			"discards": 0,
+			"sms_seen": [
+				24,
+				25,
+				26,
+				27,
+				28,
+				29,
+				30,
+				31
+			]
+		},
+		{
+			"arm": "place/constant/4",
+			"fill": "constant",
+			"pool": [
+				4
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 216500325919.5406,
+				"min": 213436211693.81613,
+				"max": 217265847630.3956
+			},
+			"discards": 0,
+			"sms_seen": [
+				32,
+				33,
+				34,
+				35,
+				36,
+				37,
+				38,
+				39
+			]
+		},
+		{
+			"arm": "place/constant/5",
+			"fill": "constant",
+			"pool": [
+				5
+			],
+			"sms": 8,
+			"window_ns": 20000000,
+			"n": 12,
+			"rate": {
+				"median": 216062108608.0253,
+				"min": 211927387914.39795,
+				"max": 217558004770.5434
+			},
+			"discards": 0,
+			"sms_seen": [
+				40,
+				41,
+				42,
+				43,
+				44,
+				45,
+				46,
+				47
+			]
+		}
+	],
+	"aa": {
+		"arm": "place/constant/0,1",
+		"of": "fill/constant/0,1",
+		"n": 12,
+		"ratio": {
+			"median": 0.9991929862254078,
+			"min": 0.956847195348454,
+			"max": 1.121115321241201
+		}
+	},
+	"supersedes": [],
+	"not_measured": [
+		"data patterns other than one constant word and uniform random words",
+		"random fill written on the device",
+		"pools that combine groups in an order other than the driver's",
+		"any other device",
+		"DRAM bytes moved, as distinct from the bytes the kernel counts as copied"
+	],
+	"provenance": {
+		"commit": "4e27ac394",
+		"date": "2026-11-13T16:05:49Z",
+		"raw": "samples.jsonl",
+		"raw_sha256": "18d3a922cc0789a4bdceb75b5a9d021f41a1dbf77c77064e54e1567cea4b5486",
+		"source_sha256": "5b7ba5724f044a5430f9f2f55aba42bc3bf71ae06b7026fc3f60ab3bcb9bf018",
+		"cubin_sha256": "f7d05e0187b93fe64b05dccb21f91eb34660a7bf60742d284330bf2423f9463e"
+	},
+	"deviations": [
+		"Not anticipated by the preregistration: the timer arms report 500.2 (8 SMs), 704.8 (16), 626.3 (24) and 225.0 (48) bytes/ns over a 400 ms window, against 216.1, 273.2, 215.1 and 223.6 for the 20 ms fill arms on the same pools. Rates above what DRAM can carry mean the counted chunks were not all DRAM traffic.",
+		"Ruled out from the samples: the window and the clock (every counted span equals the window to four digits, host wall time is 402.01 ms, the lead plus the window, and device over host is 0.99997) and the byte accounting (both arms run one kernel and count one size per chunk).",
+		"Candidate mechanism, not proven: bw_copy sweeps its whole buffer cyclically and does not tie a block to an address range, so a block that falls about one pass behind the others (a pass is about 0.9 ms of device time at any SM count) reads and writes lines the others have just touched; those chunks are served by L2 and counted as copied. Falling a pass behind takes a 0.25% rate difference between blocks over 400 ms, 4.5% over 20 ms. Why 48 SMs shows no inflation is not explained.",
+		"The 20 ms arms cannot be cleared of the same effect at 16 SMs: their samples spread 252-293 (constant) and 224-295 (random) bytes/ns, against about 3% at 8, 24 and 48 SMs, and their medians sit at or above the datasheet DRAM peak of about 273. Until DRAM bytes are counted independently of the kernel (a device counter of DRAM bytes per launch, or a copy whose counted bytes cannot repeat within reach of L2), the 16-SM alone value of gb10.json is not a DRAM fact, and no alone or pair value of this kernel is released as DRAM bandwidth.",
+		"H1, H2 and H3 are rejected as preregistered: random over constant at 16 SMs is 1.013, inside the A/A band [0.957, 1.121]; the timer ratio is 0.99997 at every count; the six 16-SM pools are 264.3-274.4 (3.8% apart) and the six single units 212.0-216.5 (2.1% apart). H4 is not concluded, because every hypothesis was tested on counted bytes, which the finding above shows can include repeats served by L2.",
+		"Pool {0,1} ran on SMs 0-15, the SMs of gb10.json's alone/green/dram/16, although it was cut from one split of all 24 groups.",
+		"This file is the check.json the run wrote at 4e27ac394 with not_measured extended and this list added by hand after the run (the field was added at fde7538f1); every other field is as the run wrote it."
+	]
+}

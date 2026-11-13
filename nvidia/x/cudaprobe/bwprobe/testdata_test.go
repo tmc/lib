@@ -45,3 +45,29 @@ func ExampleDecodeRecord() {
 	// NVIDIA GB10 48 SMs
 	// 25 alone arms, 15 pairs
 }
+
+// TestGB10Check checks the committed check record: it decodes, and it
+// measured the kernel source and the CUBIN of testdata/gb10.json.
+func TestGB10Check(t *testing.T) {
+	data, err := os.ReadFile("testdata/gb10-check.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := bwprobe.DecodeCheck(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := os.ReadFile("testdata/gb10.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := bwprobe.DecodeRecord(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Provenance.SourceSHA256 != r.Provenance.SourceSHA256 || c.Provenance.CubinSHA256 != r.Provenance.CubinSHA256 {
+		t.Errorf("check measured source %s, CUBIN %s; gb10.json %s, %s",
+			c.Provenance.SourceSHA256, c.Provenance.CubinSHA256, r.Provenance.SourceSHA256, r.Provenance.CubinSHA256)
+	}
+	t.Logf("testdata/gb10-check.json sha256 %x", sha256.Sum256(data))
+}
