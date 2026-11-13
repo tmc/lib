@@ -43,6 +43,12 @@ type Arm struct {
 	Name  string `json:"name"`
 	Kind  string `json:"kind"`
 	Parts []Part `json:"parts"` // one, two for a pair, or one per share
+
+	// Check arms only: what the buffers hold, the pool units by index,
+	// and the window, which overrides the run's.
+	Fill     string `json:"fill,omitempty"`
+	Pool     []int  `json:"pool,omitempty"`
+	WindowNS uint64 `json:"window_ns,omitempty"`
 }
 
 // AloneName returns the name of the alone arm of p.

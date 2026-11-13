@@ -46,7 +46,11 @@ type Sample struct {
 	Discard     string     `json:"discard,omitempty"`
 	WindowNS    uint64     `json:"window_ns"`
 	Parts       []Measured `json:"parts,omitempty"`
-	Overlap     float64    `json:"overlap,omitempty"` // share of the window every part was counting
+	Overlap     float64    `json:"overlap,omitempty"`   // share of the window every part was counting
+	Fill        string     `json:"fill,omitempty"`      // check arms: what the buffers hold
+	Pool        []int      `json:"pool,omitempty"`      // check arms: pool units by index
+	HostNS      int64      `json:"host_ns,omitempty"`   // check arms: host wall time from launch to the end of the wait
+	DeviceNS    uint64     `json:"device_ns,omitempty"` // check arms: first block start to last block end
 	CubinSHA256 string     `json:"cubin_sha256"`
 	Driver      string     `json:"driver"`
 	Toolkit     string     `json:"toolkit"`

@@ -53,6 +53,8 @@ type Launch struct {
 	Start    uint64 // %globaltimer when the first counted chunk began
 	End      uint64 // and when the last ended
 	Deadline uint64
+	First    uint64 // %globaltimer when the first block started
+	Last     uint64 // and when the last block ended
 }
 
 // Span returns the device nanoseconds from the first counted chunk's start
@@ -77,7 +79,7 @@ func Decode(words []uint64, window uint64) (Launch, string) {
 	if len(words) == 0 || len(words)%OutWords != 0 {
 		return l, DiscardUnwritten
 	}
-	l.Start = ^uint64(0)
+	l.Start, l.First = ^uint64(0), ^uint64(0)
 	for b := 0; b < len(words); b += OutWords {
 		w := words[b : b+OutWords]
 		if w[0] == 0 || w[1] == 0 || w[7] == 0 {
@@ -102,6 +104,7 @@ func Decode(words []uint64, window uint64) (Launch, string) {
 		l.SMs = append(l.SMs, int(w[0])-1)
 		l.Units += w[4]
 		l.Start, l.End = min(l.Start, w[5]), max(l.End, w[6])
+		l.First, l.Last = min(l.First, w[2]), max(l.Last, w[3])
 	}
 	slices.Sort(l.SMs)
 	l.SMs = slices.Compact(l.SMs)
