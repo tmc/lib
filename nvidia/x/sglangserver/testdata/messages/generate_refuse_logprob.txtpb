@@ -1,0 +1,3 @@
+# proto-message: sglang.runtime.v1.GenerateRequest
+input_ids: 1
+return_logprob: true

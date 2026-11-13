@@ -1,0 +1,3 @@
+# proto-message: sglang.runtime.v1.GenerateRequest
+input_ids: 1
+disaggregated_params { bootstrap_host: "h" bootstrap_port: 1 bootstrap_room: 2 }

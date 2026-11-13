@@ -1,0 +1,6 @@
+# proto-message: sglang.runtime.v1.GenerateResponse
+output_ids: [4, 5, 2147483647]
+meta_info { key: "id" value: "\"req-1\"" }
+meta_info { key: "prompt_tokens" value: "3" }
+meta_info { key: "completion_tokens" value: "2" }
+meta_info { key: "finish_reason" value: "null" }

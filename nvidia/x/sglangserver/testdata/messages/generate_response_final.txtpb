@@ -1,0 +1,6 @@
+# proto-message: sglang.runtime.v1.GenerateResponse
+meta_info { key: "id" value: "\"req-1\"" }
+meta_info { key: "finish_reason" value: "{\"type\":\"stop\",\"matched\":2}" }
+meta_info { key: "cached_tokens" value: "0" }
+meta_info { key: "empty" value: "" }
+finished: true

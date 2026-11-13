@@ -1,0 +1,28 @@
+# proto-message: sglang.runtime.v1.GenerateRequest
+input_ids: [1, 2, 3, 150000, 2147483647]
+sampling_params {
+  temperature: 0.5
+  top_p: 0.9
+  top_k: 40
+  min_p: 0.05
+  frequency_penalty: 0.25
+  presence_penalty: -0.5
+  repetition_penalty: 1.1
+  max_new_tokens: 16
+  min_new_tokens: 2
+  stop_token_ids: [7, 9]
+  ignore_eos: true
+  n: 1
+  seed: -3
+}
+stream: true
+return_logprob: false
+logprob_start_len: -1
+rid: "req-1"
+routing_key: "key-1"
+routed_dp_rank: 0
+trace_headers { key: "traceparent" value: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01" }
+trace_headers { key: "tracestate" value: "congo=t61rcWkgMzE" }
+priority: 5
+kv_hints { protocol_version: "1" message_id: "m" }
+return_text: false

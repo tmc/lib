@@ -1,0 +1,3 @@
+# proto-message: sglang.runtime.v1.GetModelInfoResponse
+model_path: "models/m"
+json_info: "{\"model_path\":\"models/m\"}"

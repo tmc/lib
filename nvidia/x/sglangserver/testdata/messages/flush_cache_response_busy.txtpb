@@ -1,0 +1,2 @@
+# proto-message: sglang.runtime.v1.FlushCacheResponse
+success: false message: "cache not flushed: 1 requests running"

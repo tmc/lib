@@ -1,0 +1,2 @@
+# proto-message: sglang.runtime.v1.ListModelsResponse
+models { id: "served" root: "models/m" max_model_len: 4096 }

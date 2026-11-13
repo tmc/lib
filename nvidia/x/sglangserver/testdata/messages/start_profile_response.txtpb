@@ -1,0 +1,2 @@
+# proto-message: sglang.runtime.v1.StartProfileResponse
+message: "Start profiling."
