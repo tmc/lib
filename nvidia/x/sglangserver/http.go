@@ -20,10 +20,13 @@ import (
 //	GET  /v1/models         the served model, in OpenAI's format
 //	POST /flush_cache       drop the engine's cache; refused while requests run
 //	GET  /metrics           Prometheus metrics with SGLang's names
+//	POST /start_profile     start the Profiler, in the body's output_dir if any
+//	POST /stop_profile      stop the Profiler and return its summary
 //
 // A streamed /generate sends the output tokens so far in each event, as SGLang
 // does by default, and ends with "data: [DONE]". Errors are JSON objects
-// {"error": {"message": ...}}.
+// {"error": {"message": ...}}. As in SGLang, /flush_cache, /start_profile
+// and /stop_profile also accept GET.
 func (s *Server) HTTP() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /generate", s.httpGenerate)
@@ -39,6 +42,10 @@ func (s *Server) HTTP() http.Handler {
 	mux.HandleFunc("POST /flush_cache", s.httpFlush)
 	mux.HandleFunc("GET /flush_cache", s.httpFlush)
 	mux.HandleFunc("GET /metrics", s.httpMetrics)
+	for _, m := range []string{"GET", "POST"} {
+		mux.HandleFunc(m+" /start_profile", s.httpStartProfile)
+		mux.HandleFunc(m+" /stop_profile", s.httpStopProfile)
+	}
 	return mux
 }
 
@@ -336,6 +343,55 @@ func (s *Server) httpFlush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	io.WriteString(w, "Cache flushed.\n")
+}
+
+// httpProfileRequest is the subset of SGLang's ProfileReq the server reads.
+// Options of SGLang's torch profiler, such as activities and with_stack,
+// are ignored; options that change when profiling stops are refused.
+type httpProfileRequest struct {
+	OutputDir      string          `json:"output_dir"`
+	NumSteps       json.RawMessage `json:"num_steps"`
+	StartStep      json.RawMessage `json:"start_step"`
+	ProfileByStage json.RawMessage `json:"profile_by_stage"`
+}
+
+func (s *Server) httpStartProfile(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeError(w, invalidf("read request: %v", err))
+		return
+	}
+	var in httpProfileRequest
+	if len(bytes.TrimSpace(body)) > 0 {
+		if err := json.Unmarshal(body, &in); err != nil {
+			writeError(w, invalidf("decode request: %v", err))
+			return
+		}
+	}
+	for _, f := range []struct {
+		v    json.RawMessage
+		name string
+	}{{in.NumSteps, "num_steps"}, {in.StartStep, "start_step"}, {in.ProfileByStage, "profile_by_stage"}} {
+		if isSet(f.v) {
+			writeError(w, unsupported(f.name, "the profiler runs from start_profile to stop_profile"))
+			return
+		}
+	}
+	msg, err := s.startProfile(in.OutputDir)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	io.WriteString(w, msg+"\n")
+}
+
+func (s *Server) httpStopProfile(w http.ResponseWriter, r *http.Request) {
+	msg, err := s.stopProfile()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	io.WriteString(w, msg+"\n")
 }
 
 func (s *Server) httpMetrics(w http.ResponseWriter, r *http.Request) {

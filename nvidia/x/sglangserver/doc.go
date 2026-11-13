@@ -10,8 +10,8 @@
 // are encoded by hand, so the package depends only on the standard library.
 //
 // [Server.HTTP] serves SGLang's HTTP API: /generate, /flush_cache, /health,
-// /health_generate, /model_info, /server_info, /v1/models, and /metrics with
-// SGLang's metric names.
+// /health_generate, /model_info, /server_info, /v1/models, /start_profile,
+// /stop_profile, and /metrics with SGLang's metric names.
 //
 // With [Config.Tracer] set, each generation request is a span, joined to
 // the trace in the request's traceparent header, and the engine's context

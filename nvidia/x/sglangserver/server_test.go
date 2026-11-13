@@ -743,6 +743,46 @@ func TestPercentEncode(t *testing.T) {
 	}
 }
 
+func TestHTTPProfile(t *testing.T) {
+	ts := newTestServer(t)
+	tests := []struct {
+		method, path, body string
+		code               int
+		want               string
+	}{
+		{"POST", "/stop_profile", "", 400, "profiling is not in progress"},
+		{"POST", "/start_profile", `{"output_dir":"prof","activities":["CPU","GPU"],"with_stack":true}`, 200, "Start profiling.\n"},
+		{"POST", "/start_profile", "", 400, "profiling is already in progress"},
+		{"POST", "/stop_profile", "", 200, "profile written\n"},
+		{"GET", "/start_profile", "", 200, "Start profiling.\n"},
+		{"GET", "/stop_profile", "", 200, "profile written\n"},
+		{"POST", "/start_profile", `{"num_steps":5}`, 400, "num_steps is not supported"},
+		{"POST", "/start_profile", `{"start_step":1}`, 400, "start_step is not supported"},
+		{"POST", "/start_profile", `{"profile_by_stage":true}`, 400, "profile_by_stage is not supported"},
+		{"POST", "/start_profile", `{"num_steps":null,"profile_by_stage":false}`, 200, "Start profiling.\n"},
+		{"POST", "/stop_profile", "", 200, "profile written\n"},
+		{"POST", "/start_profile", `[`, 400, "decode request"},
+	}
+	for _, tt := range tests {
+		code, body := httpDo(t, tt.method, ts.http.URL+tt.path, tt.body)
+		if code != tt.code || !strings.Contains(body, tt.want) {
+			t.Errorf("%s %s %s: %d %q, want %d containing %q", tt.method, tt.path, tt.body, code, body, tt.code, tt.want)
+		}
+	}
+	if want := "prof,default-prof,default-prof"; strings.Join(ts.prof.dirs, ",") != want {
+		t.Errorf("profile dirs = %q, want %s", ts.prof.dirs, want)
+	}
+
+	noProf, err := New(&testEngine{}, Config{ModelPath: "m", ContextLength: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.http.Config.Handler = noProf.HTTP()
+	if code, body := httpDo(t, "POST", ts.http.URL+"/start_profile", ""); code != 501 || !strings.Contains(body, "profiling is not configured") {
+		t.Errorf("start_profile without a profiler: %d %s", code, body)
+	}
+}
+
 // TestGenerateCapsMaxNewTokens checks that the engine sees max_new_tokens
 // capped to the context, as SGLang's scheduler caps it.
 func TestGenerateCapsMaxNewTokens(t *testing.T) {
