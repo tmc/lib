@@ -41,8 +41,12 @@ protocol control. The sibling
 [`pytorch-2.10.0-cpu-eager.chrome.json`](../pytorch-2.10.0-cpu-eager.chrome.json)
 and
 [`pytorch-2.10.0-cpu-inductor.chrome.json`](../pytorch-2.10.0-cpu-inductor.chrome.json)
-are untouched exports from an actual local CPU experiment captured on
-2026-10-27. Their SHA-256 values are respectively
+are exports from an actual local CPU experiment captured on 2026-10-27,
+unchanged except that the home directory in `traceName` reads `/Users/user`.
+Their SHA-256 values are respectively
+`a1cb25063afd88fd84f34d966065d684f68e5cc108728b6ae9d691c65b9ee48a` and
+`e4001507284cb97cfff9be1721c84994f1bc2b82babbcba81bc9ad0f3c613548`;
+the original exports hashed
 `da43e72ecac5387566568d1f139af9b4aaefa3cb5861ce11ff5028e6e96cad47` and
 `39a23a35df382fc29e27e3781849810c74d66d294ed3eac4a9bed401486f01ad`.
 The producer reports PyTorch 2.10.0, Git

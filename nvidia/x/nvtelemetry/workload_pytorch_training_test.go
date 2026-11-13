@@ -11,8 +11,9 @@ import (
 	"github.com/tmc/lib/nvidia/x/nvtelemetry"
 )
 
-// This fixture is the unchanged actual PyTorch 2.10 CPU profile of the finite
-// task-owned adaptation of karpathy/pytorch-made at 81886ccc8270cdf3. Its model
+// This fixture is the actual PyTorch 2.10 CPU profile of the finite task-owned
+// adaptation of karpathy/pytorch-made at 81886ccc8270cdf3, unchanged except
+// that the home directory in traceName reads /Users/user. Its model
 // source is unchanged; the CPU dimensions, binary inputs and finite Adam loop
 // are declared adaptations, not a deployed application or native GPU capture.
 func trainingProfile(t *testing.T) []byte {
@@ -21,7 +22,7 @@ func trainingProfile(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(b)) != "0896543a44c9fd597c59ac6bf0e0de472bd7ad38a12a4143267ea28a2a4cbe8e" {
+	if fmt.Sprintf("%x", sha256.Sum256(b)) != "d8f3cf0cc179547bfd9105dfc6893800c5bc40786b0b90b7b8317f8eb99e4923" {
 		t.Fatal("actual training profile changed")
 	}
 	return b
