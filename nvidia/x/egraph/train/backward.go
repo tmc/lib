@@ -459,30 +459,23 @@ EG_DEV uint16_t eg_f32_to_f16(float f) {
 
 EG_DEV float eg_to_f32(float v) { return v; }
 EG_DEV float eg_to_f32(uint16_t v) { return eg_bf16_to_f32(v); }
-EG_DEV float eg_to_f32(__nv_bfloat16 v) {
-    uint16_t u;
-    __builtin_memcpy(&u, &v, 2);
-    return eg_bf16_to_f32(u);
-}
-EG_DEV float eg_to_f32(__half v) {
-    uint16_t u;
-    __builtin_memcpy(&u, &v, 2);
-    return eg_f16_to_f32(u);
-}
+// The 16-bit types are read and written through their bits, since a
+// type's members differ between cuda_bf16.h and the stand-ins above.
+EG_DEV float eg_to_f32(__nv_bfloat16 v) { return eg_bf16_to_f32(*reinterpret_cast<const uint16_t*>(&v)); }
+EG_DEV float eg_to_f32(__half v) { return eg_f16_to_f32(*reinterpret_cast<const uint16_t*>(&v)); }
 
+// Explicit specializations take no storage class, so they are not EG_DEV.
 template <typename T> EG_DEV T eg_from_f32(float v);
-template <> EG_DEV float eg_from_f32<float>(float v) { return v; }
-template <> EG_DEV uint16_t eg_from_f32<uint16_t>(float v) { return eg_f32_to_bf16(v); }
-template <> EG_DEV __nv_bfloat16 eg_from_f32<__nv_bfloat16>(float v) {
-    const uint16_t u = eg_f32_to_bf16(v);
+template <> __device__ __forceinline__ float eg_from_f32<float>(float v) { return v; }
+template <> __device__ __forceinline__ uint16_t eg_from_f32<uint16_t>(float v) { return eg_f32_to_bf16(v); }
+template <> __device__ __forceinline__ __nv_bfloat16 eg_from_f32<__nv_bfloat16>(float v) {
     __nv_bfloat16 r;
-    __builtin_memcpy(&r, &u, 2);
+    *reinterpret_cast<uint16_t*>(&r) = eg_f32_to_bf16(v);
     return r;
 }
-template <> EG_DEV __half eg_from_f32<__half>(float v) {
-    const uint16_t u = eg_f32_to_f16(v);
+template <> __device__ __forceinline__ __half eg_from_f32<__half>(float v) {
     __half r;
-    __builtin_memcpy(&r, &u, 2);
+    *reinterpret_cast<uint16_t*>(&r) = eg_f32_to_f16(v);
     return r;
 }
 
