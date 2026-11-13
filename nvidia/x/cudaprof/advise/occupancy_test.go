@@ -419,8 +419,12 @@ func TestAdvice_PressureUnread(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX subprocess fixture")
 	}
+	// The fake logs each call so the test can tell that pass 2 reached it.
 	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	calls := filepath.Join(dir, "calls")
 	script := `#!/bin/sh
+echo "$*" >> '` + calls + `'
 for arg do
     if [ "$arg" = "--print-life-ranges" ]; then
         printf 'nvdisasm fatal : Std Elf' >&2
@@ -429,7 +433,6 @@ for arg do
 done
 printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ EXIT ;\n'
 `
-	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -440,6 +443,8 @@ printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ E
 	// installed toolkits, which are searched before PATH. Naming the fixture
 	// both ways selects it whether or not the host has a real nvdisasm.
 	t.Setenv("CUDA_HOME", dir)
+	t.Setenv("CUDA_PATH", "")
+	t.Setenv("CUDA_ROOT", "")
 	t.Setenv("PATH", bin)
 	cubin := synthesizeTestELFForAdvise(map[string][]byte{".text.k": make([]byte, 32)})
 	cap := &cudacapture.Capture{
@@ -456,5 +461,12 @@ printf '.section .text.k,"ax",@progbits\nk:\n/*0000*/ STL [R1], R2 ;\n/*0010*/ E
 	}
 	if !strings.Contains(report.Markdown(), "gpr-cliff, gpr-limit and ugpr were skipped") {
 		t.Error("Markdown does not say the register-pressure audits were skipped")
+	}
+	log, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatalf("fake nvdisasm was not run: %v", err)
+	}
+	if !strings.Contains(string(log), "--print-life-ranges") {
+		t.Errorf("fake nvdisasm calls:\n%s\nwant a pass 2 call with --print-life-ranges", log)
 	}
 }
