@@ -3,6 +3,7 @@ package cudasass_test
 import (
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -72,6 +73,20 @@ func TestParamLayout(t *testing.T) {
 }
 
 type pa = cudasass.ParamAccess
+
+// alignOnly returns ps without MinAlign and Checked, which
+// TestExtractEffectsAlignCheck covers.
+func alignOnly(ps []pa) []pa {
+	if ps == nil {
+		return nil
+	}
+	out := make([]pa, len(ps))
+	for i, p := range ps {
+		p.MinAlign, p.Checked = 0, 0
+		out[i] = p
+	}
+	return out
+}
 
 func ptrs(n int) []cudasass.Param {
 	var ps []cudasass.Param
@@ -179,7 +194,7 @@ func TestExtractEffectsFixtures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(e.Params, tt.want) {
+			if !reflect.DeepEqual(alignOnly(e.Params), tt.want) {
 				t.Errorf("Params =\n%+v\nwant\n%+v", e.Params, tt.want)
 			}
 			if len(e.Unresolved) != 0 || e.Globals != tt.globals {
@@ -286,7 +301,7 @@ $k$sub:
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(e.Params, tt.want) {
+			if !reflect.DeepEqual(alignOnly(e.Params), tt.want) {
 				t.Errorf("Params =\n%+v\nwant\n%+v", e.Params, tt.want)
 			}
 			if len(e.Unresolved) != tt.unresolved || e.Globals != tt.globals {
@@ -399,7 +414,7 @@ func TestExtractEffectsAsync(t *testing.T) {
 			if e.AsyncCopies != tt.copies || e.Waits != tt.waits {
 				t.Errorf("AsyncCopies, Waits = %d, %d; want %d, %d", e.AsyncCopies, e.Waits, tt.copies, tt.waits)
 			}
-			if want := []pa{{Offset: 0, Read: true, Accesses: tt.copies, Align: 16, Extent: e.Params[0].Extent}}; !reflect.DeepEqual(e.Params, want) {
+			if want := []pa{{Offset: 0, Read: true, Accesses: tt.copies, Align: 16, Extent: e.Params[0].Extent}}; !reflect.DeepEqual(alignOnly(e.Params), want) {
 				t.Errorf("Params = %+v, want %+v", e.Params, want)
 			}
 		})
@@ -419,5 +434,66 @@ func TestParamBase(t *testing.T) {
 	}
 	if _, err := cudasass.ParamBase("compute_90"); err == nil {
 		t.Error("ParamBase(compute_90) succeeded")
+	}
+}
+
+// alignDispatch copies in to out with a 16-byte vector path taken only
+// when both pointers are 16-byte aligned, and a scalar path otherwise, as
+// StoreKVCache in examples/llama-infer/forward.cu does. With check false
+// the test of the low bits is gone and the vector path is unconditional.
+func alignDispatch(check bool) string {
+	test := []string{"LOP3.LUT P0, RZ, R0, 0xf, RZ, 0xc0, !PT"}
+	if !check {
+		// Low bits computed into a register, and a predicate from a
+		// mask that is not a low mask: neither is an alignment test.
+		test = []string{"LOP3.LUT R6, R0, R2, 0xf, RZ, 0xc0, !PT", "LOP3.LUT P0, RZ, R0, 0x10, RZ, 0xc0, !PT"}
+	}
+	code := append([]string{"LDC.64 R2, c[0x0][0x210]", "LDC.64 R4, c[0x0][0x218]", "LOP3.LUT R0, R2, R4, RZ, 0xfc, !PT"}, test...)
+	code = append(code, "@P0 BRA `(.L_x_0)", "LDG.E.128 R8, desc[UR4][R2.64]", "STG.E.128 desc[UR4][R4.64], R8", "EXIT",
+		".L_x_0:", "LDG.E R8, desc[UR4][R2.64]", "STG.E desc[UR4][R4.64], R8", "EXIT")
+	var b strings.Builder
+	b.WriteString(".section .text.copy,\"ax\",@progbits\n.text.copy:\n")
+	addr := 0
+	for _, c := range code {
+		if strings.HasSuffix(c, ":") {
+			b.WriteString(c + "\n")
+			continue
+		}
+		fmt.Fprintf(&b, "        /*%04x*/                   %s ;\n", addr, c)
+		addr += 16
+	}
+	return b.String()
+}
+
+func TestExtractEffectsAlignCheck(t *testing.T) {
+	layout := cudasass.ParamLayout{Base: 0x210, Size: 16, Params: ptrs(2)}
+	for _, tt := range []struct {
+		name     string
+		check    bool
+		checked  int
+		required int
+	}{
+		{"checked at run time", true, 16, 4},
+		{"unchecked", false, 0, 16},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d, err := cudasass.ParseString(alignDispatch(tt.check))
+			if err != nil {
+				t.Fatal(err)
+			}
+			e, err := cudasass.ExtractEffects(d.Function("copy"), layout)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(e.Params) != 2 {
+				t.Fatalf("Params = %+v, want two", e.Params)
+			}
+			for _, p := range e.Params {
+				if p.Align != 16 || p.MinAlign != 4 || p.Checked != tt.checked || p.Required() != tt.required {
+					t.Errorf("param %d: Align %d MinAlign %d Checked %d Required %d; want 16, 4, %d, %d",
+						p.Offset, p.Align, p.MinAlign, p.Checked, p.Required(), tt.checked, tt.required)
+				}
+			}
+		})
 	}
 }

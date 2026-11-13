@@ -44,6 +44,25 @@ type ParamAccess struct {
 	// Extent is one past the highest byte reached when every access is at
 	// a constant offset from the parameter, and -1 otherwise.
 	Extent int64
+
+	// MinAlign is the smallest alignment any one access requires.
+	MinAlign int
+
+	// Checked is nonzero when the kernel tests the parameter's low bits
+	// at run time, masking with Checked-1 into a predicate, as a kernel
+	// does that takes a vector path only for aligned pointers.
+	Checked int
+}
+
+// Required returns the alignment a launch must give the parameter. A
+// kernel that checks the alignment at run time needs only what its
+// narrowest access does: which accesses its check guards is not followed,
+// so the requirement is the one every path meets.
+func (p ParamAccess) Required() int {
+	if p.Checked > 0 {
+		return p.MinAlign
+	}
+	return p.Align
 }
 
 // A MissingWaitError reports a shared memory read that an asynchronous copy
@@ -150,8 +169,11 @@ func ExtractEffects(fn *Function, l ParamLayout) (*Effects, error) {
 			st.apply(inst, l, calls)
 		}
 	}
+	checks := alignChecks(fn, l)
 	for _, off := range slices.Sorted(maps.Keys(params)) {
-		e.Params = append(e.Params, *params[off])
+		p := params[off]
+		p.Checked = checks[off]
+		e.Params = append(e.Params, *p)
 	}
 	e.Unresolved = slices.Sorted(maps.Keys(unresolved))
 	return e, nil
@@ -167,12 +189,18 @@ func record(params map[int]*ParamAccess, o origin, a access) {
 	p.Read = p.Read || a.read
 	p.Write = p.Write || a.write
 	off := o.off + a.off
+	need := a.width
+	if !o.variable && !a.variable {
+		need = gcd(a.width, off)
+	}
+	p.Align = max(p.Align, need)
+	if p.MinAlign == 0 || need < p.MinAlign {
+		p.MinAlign = need
+	}
 	if o.variable || a.variable {
-		p.Align = max(p.Align, a.width)
 		p.Extent = -1
 		return
 	}
-	p.Align = max(p.Align, gcd(a.width, off))
 	if p.Extent >= 0 {
 		p.Extent = max(p.Extent, off+int64(a.width))
 	}
@@ -815,4 +843,115 @@ func checkAsync(g *CFG, e *Effects) error {
 		}
 	}
 	return nil
+}
+
+// alignChecks finds the run-time alignment tests in fn: a LOP3 that ANDs
+// a register with a low mask (0x3, 0x7, 0xf, ...) into a predicate. It
+// returns, for each 8-byte parameter whose value reaches the tested
+// register, the mask plus one. Reaching is a backward slice in program
+// order through the register operands of each defining instruction, back
+// to the constant bank load of a parameter word; it does not follow the
+// control flow graph, and an OR of several pointers, tested once,
+// reaches each of them.
+func alignChecks(fn *Function, l ParamLayout) map[int]int {
+	checks := make(map[int]int)
+	for i, inst := range fn.Instructions {
+		op, _, _ := strings.Cut(inst.Opcode, ".")
+		if op != "LOP3" || guardNever(inst.Predicate) {
+			continue
+		}
+		ops := splitOperands(inst.Operands)
+		if len(ops) < 4 {
+			continue
+		}
+		if r, ok := parseRegister(ops[0]); !ok || r.Class != Pred || r.Sink() {
+			continue
+		}
+		mask := int64(-1)
+		var srcs []Register
+		for _, tok := range ops[2:] {
+			if n, ok := immediate(tok); ok && mask < 0 && n > 0 && n < 0x1000 && n&(n+1) == 0 {
+				mask = n
+				continue
+			}
+			if r, ok := parseRegister(tok); ok && r.Class == GPR && !r.Sink() {
+				srcs = append(srcs, r)
+			}
+		}
+		if mask < 0 || len(srcs) == 0 {
+			continue
+		}
+		for _, off := range sliceParams(fn.Instructions[:i], srcs, l) {
+			checks[off] = max(checks[off], int(mask+1))
+		}
+	}
+	return checks
+}
+
+// sliceParams returns the offsets of the 8-byte parameters whose low
+// words reach regs at the end of insts, following each register back to
+// its last definition.
+func sliceParams(insts []Instruction, regs []Register, l ParamLayout) []int {
+	var offs []int
+	seen := make(map[int]bool)
+	type item struct {
+		r   Register
+		end int // search definitions before this index
+		d   int // depth
+	}
+	work := make([]item, 0, len(regs))
+	for _, r := range regs {
+		work = append(work, item{r, len(insts), 0})
+	}
+	for len(work) > 0 {
+		it := work[len(work)-1]
+		work = work[:len(work)-1]
+		if it.d > 16 {
+			continue
+		}
+		for j := it.end - 1; j >= 0; j-- {
+			defs, uses := sliceDefsUses(insts[j])
+			if !slices.Contains(defs, it.r) {
+				continue
+			}
+			ops := splitOperands(insts[j].Operands)
+			if base, _, _ := strings.Cut(insts[j].Opcode, "."); base == "LDC" || base == "LDCU" || base == "ULDC" {
+				if bank, off, ok := bankOffset(ops); ok && bank == 0 {
+					if o := l.word(off - l.Base); o.param >= 0 && !o.hi && !seen[o.param] {
+						seen[o.param] = true
+						offs = append(offs, o.param)
+					}
+				}
+				break
+			}
+			for _, u := range uses {
+				work = append(work, item{u, j, it.d + 1})
+			}
+			break
+		}
+	}
+	return offs
+}
+
+// sliceDefsUses is DefsUses, or, for an opcode outside its subset, the
+// first register operand as the definition and the other registers as
+// uses, which is how SASS orders operands.
+func sliceDefsUses(inst Instruction) (defs, uses []Register) {
+	if d, u, ok := DefsUses(inst); ok {
+		return d, u
+	}
+	for i, tok := range splitOperands(inst.Operands) {
+		for _, f := range strings.FieldsFunc(tok, func(r rune) bool { return strings.ContainsRune("[]+- ", r) }) {
+			r, ok := parseRegister(f)
+			if !ok || r.Class != GPR || r.Sink() {
+				continue
+			}
+			if i == 0 {
+				defs = append(defs, r)
+			} else {
+				uses = append(uses, r)
+			}
+		}
+	}
+	return defs, uses
 }
