@@ -12,6 +12,9 @@ import (
 	"github.com/tmc/lib/nvidia/x/perfetto"
 )
 
+// Keep the published fixed function signature, including function values.
+var _ func(*perfetto.Writer, uint64, uint64, Record) error = WriteRecord
+
 func TestWriteRecordWithoutCallstack(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

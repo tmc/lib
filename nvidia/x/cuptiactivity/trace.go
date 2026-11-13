@@ -14,15 +14,15 @@ import (
 // trace; subtracting it does not establish alignment with other clock domains.
 // Use a standalone trace containing only records with that origin. This writer
 // does not emit clock synchronization packets for merging with host traces.
-// Incomplete records are rejected before writing any trace data. Extra
-// annotations describe caller-supplied context; they do not alter the record.
-func WriteRecord(w *perfetto.Writer, track uint64, origin uint64, r Record, extra ...perfetto.DebugAnnotation) error {
-	return WriteRecordWithCallstack(w, track, origin, r, 0, extra...)
+// Incomplete records are rejected before writing any trace data.
+func WriteRecord(w *perfetto.Writer, track uint64, origin uint64, r Record) error {
+	return WriteRecordWithCallstack(w, track, origin, r, 0)
 }
 
 // WriteRecordWithCallstack writes an activity with an interned submission or
 // scope-entry stack. callstack must have been returned by w.InternCallstack;
 // zero writes no stack. The stack describes host provenance, not GPU execution.
+// Extra annotations describe caller-supplied context; they do not alter the record.
 func WriteRecordWithCallstack(w *perfetto.Writer, track uint64, origin uint64, r Record, callstack uint64, extra ...perfetto.DebugAnnotation) error {
 	if w == nil {
 		return errors.New("cuptiactivity: nil trace writer")
