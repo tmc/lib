@@ -6,9 +6,9 @@ MoE tensor-core prefill (rows grouped by expert, chunks of 2K–16K
 tokens) and batched verification (B×8 rows).
 
 **Status: CPU-verified, GPU-unverified.** The reference is checked against
-`math/big`. The kernel's own source runs correctly under the host emulator,
-and nvcc 13.0.88 and NVRTC 13.0 compile it for sm_100a and sm_103a. It has
-never run on a GPU.
+`math/big`. The kernel's own source runs correctly under the host emulator;
+nvcc 13.0.88 compiles it for sm_100a and sm_103a, and NVRTC 13.0 for sm_103a.
+It has never run on a GPU.
 
 ## Semantics
 
@@ -78,7 +78,13 @@ rerun it after changing the kernel, or `TestCompiled` fails.
 ## What only a GPU can show
 
 The emulator runs the kernel's source, but models the hardware with
-CUTLASS's conventions. These are unverified:
+CUTLASS's conventions. Items 1–4 agree, by reading the source, with
+CUTLASS's `cute/arch/mma_sm100_desc.hpp` (`InstrDescriptorBlockScaled`,
+`make_runtime_instr_desc_block_scaled`) and DeepGEMM's sm100 FP8 GEMM
+(`impls/sm100_fp8_fp4_gemm_1d1d.cuh`, `mma/sm100.cuh`; DeepGEMM 1fc9c66,
+vendored in DeepInfer): the same descriptor bits, scale chunk layout (its
+"UTCCP transposer"), `sf_id = (K offset % 128)/32`, scale columns, K
+advance and accumulate flag. None of it has run here:
 
 1. the scale-factor placement in tensor memory and its selection by sf_id;
 2. the instruction descriptor's bit positions for block scaling;

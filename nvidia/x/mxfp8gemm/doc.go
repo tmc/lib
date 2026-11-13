@@ -1,6 +1,7 @@
-// Package mxfp8gemm defines the grouped MXFP8 matrix product of a
-// mixture-of-experts layer: each group of rows of x, the tokens routed to
-// one expert, is multiplied by that expert's weights.
+// Package mxfp8gemm multiplies MXFP8 matrices group by group, as a
+// mixture-of-experts layer does, on the tensor cores of sm_100a and sm_103a:
+// each group of rows of x, the tokens routed to one expert, by that expert's
+// weights. It defines the exact product and emits a kernel that computes it.
 //
 // # Semantics
 //
@@ -65,9 +66,12 @@
 // copies, accumulate flags and the epilogue. Mutations of each are caught.
 // What it cannot show is how the hardware reads what the kernel gives it:
 // the operand and scale layouts, the descriptor bit positions and the
-// rounding are CUTLASS's conventions, modeled, not measured. The census in
-// testdata shows that nvcc 13.0.88, as on a GB300 host, assembles the kernel for
-// sm_100a and sm_103a into UTCQMMA, UTCCP and UTMALDG without spills.
+// rounding are CUTLASS's conventions, modeled, not measured. They agree,
+// by reading, with CUTLASS's block-scaled descriptor and with DeepGEMM's
+// sm100 FP8 GEMM, which uses the same scale layout and scale-factor ids.
+// The census in testdata shows that nvcc 13.0.88, as on a GB300 host,
+// assembles the kernel for sm_100a and sm_103a into UTCQMMA, UTCCP and
+// UTMALDG without spills.
 //
 // # Status
 //

@@ -153,6 +153,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [modelopt](modelopt/) | Package modelopt reads checkpoints exported by NVIDIA Model Optimizer (ModelOpt) in the Hugging Face layout. |
 | [moonep](moonep/) | Package moonep is a Go port of the host-side layer of MoonEP (github.com/MoonshotAI/MoonEP), an expert-parallel MoE communication library. |
 | [mxfp4](mxfp4/) | Package mxfp4 provides OCP Microscaling FP4 (E2M1) quantization, dequantization, and CUDA fused GEMV kernels. |
+| [mxfp8gemm](mxfp8gemm/) | Package mxfp8gemm multiplies MXFP8 matrices group by group, as a mixture-of-experts layer does, on the tensor cores of sm_100a and sm_103a: each group of rows of x, the tokens routed to one expert, by that expert's weights. |
 | [nccldev](nccldev/) | Package nccldev prepares NCCL 2.31 device-API resources for persistent CUDA megakernels, without nvcc or cgo. |
 | [ncclinspector](ncclinspector/) | Package ncclinspector reads bounded NCCL Inspector v4.1 JSON Lines and attributes collective stalls. |
 | [nccljoin](nccljoin/) | Package nccljoin aligns decoded NCCL Inspector collectives within an explicit caller-selected job and communicator epoch. |
