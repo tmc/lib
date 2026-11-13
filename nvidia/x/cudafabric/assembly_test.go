@@ -36,7 +36,7 @@ func TestAssemblePTX(t *testing.T) {
 	if !strings.Contains(string(version), "release 13.5") {
 		t.Fatalf("requires CUDA 13.5: %s", version)
 	}
-	for _, arch := range []string{"sm_100a", "sm_121a"} {
+	for _, arch := range []string{"sm_100a", "sm_103a", "sm_121a"} {
 		for _, op := range []Operation{Put, Get, Reduce, PullReduce} {
 			t.Run(arch+"/"+string(op), func(t *testing.T) {
 				stem := filepath.Join(dir, arch+"-"+string(op))

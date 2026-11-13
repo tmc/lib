@@ -3,6 +3,7 @@ package cudafabric
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -67,12 +68,18 @@ func TestEndpointLayout(t *testing.T) {
 	}
 }
 func TestEmit(t *testing.T) {
-	for _, arch := range []string{"sm_100a", "sm_121a"} {
+	for _, arch := range []string{"sm_100a", "sm_103a", "sm_121a"} {
 		for _, op := range []Operation{Put, Get, Reduce, PullReduce} {
 			t.Run(arch+"/"+string(op), func(t *testing.T) {
 				src, err := (Plan{op, 256, arch}).EmitPTX()
 				if err != nil {
 					t.Fatal(err)
+				}
+				if err := checkRegisters(src); err != nil {
+					t.Fatal(err)
+				}
+				if checkRegisters(strings.Replace(src, "%thread,", "%tid,", 1)) == nil {
+					t.Error("register shadowing the thread index admitted")
 				}
 				m, err := cudaptx.ParseString(src)
 				if err != nil {
@@ -118,6 +125,20 @@ func checkCompletion(src string) error {
 	}
 	return nil
 }
+
+// specialRegister matches a .reg declaration list naming a PTX special
+// register. ptxas 13.5 then reads "%tid.x" as the declared register with a
+// video selector and refuses the kernel.
+var specialRegister = regexp.MustCompile(`(?m)^\s*\.reg\s+\.\w+\s+.*%(tid|ntid|laneid|warpid|nwarpid|ctaid|nctaid|smid|nsmid|gridid|clock|clock64|globaltimer)\b[^.]`)
+
+// checkRegisters reports a register declaration that shadows a special register.
+func checkRegisters(src string) error {
+	if m := specialRegister.FindString(src); m != "" {
+		return fmt.Errorf("register declaration shadows a special register: %s", strings.TrimSpace(m))
+	}
+	return nil
+}
+
 func TestInvalidPlan(t *testing.T) {
 	for _, p := range []Plan{{Put, 0, "sm_100a"}, {Put, 17, "sm_100a"}, {Put, 32784, "sm_100a"}, {Put, 16, "sm_89"}, {"bad", 16, "sm_100a"}} {
 		if _, err := p.EmitPTX(); err == nil {

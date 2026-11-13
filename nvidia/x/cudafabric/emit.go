@@ -37,7 +37,7 @@ func (p Plan) EmitPTX() (string, error) {
 		return "", fmt.Errorf("cudafabric: bytes %d must be a multiple of 16 in [16, 32768]", p.Bytes)
 	}
 	switch p.Target {
-	case "sm_100a", "sm_121a":
+	case "sm_100a", "sm_103a", "sm_121a":
 	default:
 		return "", fmt.Errorf("cudafabric: unsupported emission target %q", p.Target)
 	}
@@ -64,7 +64,7 @@ func (p Plan) EmitPTX() (string, error) {
 	fmt.Fprintf(&b, `.visible .entry fabric_transfer(.param .u64 buffer, .param .u32 endpoint, .param .u64 offset, .param .u64 status) {
  .reg .pred %%leader, %%done, %%failed, %%again;
  .reg .b8 %%report;
- .reg .b32 %%tid, %%le, %%i, %%word, %%flag, %%report32, %%base, %%smem;
+ .reg .b32 %%thread, %%le, %%i, %%word, %%flag, %%report32, %%base, %%smem;
  .reg .b64 %%ptr, %%off, %%status, %%state, %%addr, %%delta;
  .shared .align 8 .b64 bar;
  .shared .align 16 .b8 buf[%d];
@@ -75,8 +75,8 @@ func (p Plan) EmitPTX() (string, error) {
  cvta.to.global.u64 %%ptr, %%ptr;
  cvta.to.global.u64 %%status, %%status;
  mov.u32 %%base, buf;
- mov.u32 %%tid, %%tid.x;
- setp.eq.u32 %%leader, %%tid, 0;
+ mov.u32 %%thread, %%tid.x;
+ setp.eq.u32 %%leader, %%thread, 0;
  @!%%leader bra INITIALIZED;
  mbarrier.init.layout::v1.shared::cta.b64 [bar], 1;
 `, p.Bytes)
