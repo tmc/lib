@@ -69,6 +69,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [cudalayer](cudalayer/) | Package cudalayer provides experimental CUDA decoder-layer kernels and JIT compilation for the llama inference example. |
 | [cudalayout](cudalayout/) | Package cudalayout describes checked physical tile layouts. |
 | [cudalineinfo](cudalineinfo/) | Package cudalineinfo attributes device code to the source it was generated from. |
+| [cudalitmus](cudalitmus/) | Package cudalitmus runs GPU memory-model litmus tests on a CUDA device and checks the outcomes against tables of what the PTX memory model allows. |
 | [cudaliveness](cudaliveness/) | Package cudaliveness asserts that an instrumentation probe was live for a run. |
 | [cudalock](cudalock/) | Package cudalock coordinates exclusive GPU access across cooperating processes. |
 | [cudalowering](cudalowering/) | Package cudalowering compares the PTX for a kernel with the SASS it lowered to. |
