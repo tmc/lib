@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -64,6 +65,9 @@ func goVet(t *testing.T, dir string, tags ...string) {
 	}
 }
 
+// blanks matches a run of spaces and tabs.
+var blanks = regexp.MustCompile(`[ \t]+`)
+
 func TestGenerate(t *testing.T) {
 	needCompiler(t)
 	tests := []struct {
@@ -116,8 +120,11 @@ func TestGenerate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// gofmt aligns the values of a keyed literal, so the
+			// spaces after a key depend on the longest key near it.
+			got := blanks.ReplaceAllString(string(src), " ")
 			for _, w := range tt.want {
-				if !strings.Contains(string(src), w) {
+				if !strings.Contains(got, blanks.ReplaceAllString(w, " ")) {
 					t.Errorf("generated file lacks %q:\n%s", w, src)
 				}
 			}
