@@ -112,6 +112,7 @@ type ExecutablePlan struct {
 	countedCTAs      uint32
 	megaStateOffset  int
 	backendDecisions []BackendDecision
+	pipe             pipelineState
 }
 
 // Compile builds an ExecutablePlan from a validated cudair.Snapshot.
@@ -699,10 +700,10 @@ func (p *ExecutablePlan) Execute(stream *cuda.Stream, bindings *Bindings) (compl
 			return nil, fmt.Errorf("cudaplan: replay graph: %w", err)
 		}
 		for i, step := range p.steps {
-			executed = append(executed, ExecutedStep{i, step.NodeName, BackendGraph})
+			executed = append(executed, ExecutedStep{Index: i, NodeName: step.NodeName, Backend: BackendGraph})
 		}
 	} else if err := p.enqueueWith(stream, nodePointers, func(i int, step StepPlan) {
-		executed = append(executed, ExecutedStep{i, step.NodeName, BackendLaunch})
+		executed = append(executed, ExecutedStep{Index: i, NodeName: step.NodeName, Backend: BackendLaunch})
 		if step.Backend == BackendCuBLASLt {
 			executed[len(executed)-1].Backend = BackendCuBLASLt
 		}
@@ -978,7 +979,9 @@ func (p *ExecutablePlan) closeWith(ops planCloseOps) error {
 	p.mu.Lock()
 	if pending := p.failedInvocation; pending != nil {
 		p.mu.Unlock()
-		if err := pending.Close(); err != nil {
+		// A drained invocation may still report why it failed; only a
+		// failed drain keeps its resources.
+		if err := pending.Close(); err != nil && !pending.Done() {
 			return fmt.Errorf("cudaplan: drain failed invocation: %w", err)
 		}
 		p.mu.Lock()
@@ -1005,6 +1008,10 @@ func (p *ExecutablePlan) closeWith(ops planCloseOps) error {
 			return fmt.Errorf("cudaplan: destroy graph object: %w", err)
 		}
 		p.graphObj = nil
+	}
+
+	if err := p.closePipeline(ops); err != nil {
+		return err
 	}
 
 	if p.cublasEngine != nil {

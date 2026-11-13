@@ -153,7 +153,7 @@ func TestStreamDrainFailureRetainsOwnerUntilRetry(t *testing.T) {
 }
 
 func TestExecutedBackendReportedPerStep(t *testing.T) {
-	c := &Completion{steps: []ExecutedStep{{0, "x", BackendLaunch}, {1, "y", BackendCuBLASLt}}}
+	c := &Completion{steps: []ExecutedStep{{Index: 0, NodeName: "x", Backend: BackendLaunch}, {Index: 1, NodeName: "y", Backend: BackendCuBLASLt}}}
 	got := c.ExecutedSteps()
 	if len(got) != 2 || got[0].Backend != BackendLaunch || got[1].Backend != BackendCuBLASLt {
 		t.Fatal(got)

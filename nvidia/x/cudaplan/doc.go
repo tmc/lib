@@ -24,6 +24,18 @@
 //	    return err
 //	}
 //
+// # Pipelines
+//
+// [ExecutablePlan.ExecutePipeline] runs a plan for several microbatches at
+// once, its steps cut into [Stage]s, each submitted to a stream the caller
+// supplies, typically a green context's stream from
+// [github.com/tmc/lib/nvidia/x/cudagreen]. Stage s of microbatch b starts
+// after stage s-1 of b, by a CUDA event between the streams, and after
+// stage s of b-1, by stream order. With graph replay each stage of each
+// microbatch is one graph, captured on its stage's stream; the events stay
+// on the streams. Choosing
+// the cuts and the pools is the caller's concern.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch releases.
 package cudaplan

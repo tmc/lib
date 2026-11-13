@@ -16,6 +16,9 @@ type ExecutedStep struct {
 	Index    int
 	NodeName string
 	Backend  TargetBackend
+	// Microbatch is the microbatch the step ran for in
+	// [ExecutablePlan.ExecutePipeline], and 0 otherwise.
+	Microbatch int
 }
 
 // ExecutedSteps returns the actual successfully submitted backends, in plan
