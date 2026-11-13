@@ -436,6 +436,11 @@ func TestWeightsPredictor(t *testing.T) {
 // the run. In that process t32_k16_s3 was disturbed (its first two
 // launches took 123 and 186 us), so its median here is 31.3 us where the
 // other two processes gave 27.9.
+//
+// The decision records the commit its binary was built from, 516e0564f.
+// The branch has been rebased since: that commit is kept at
+// refs/keep/autotune-gb10-decision-516e0564f, and its equivalent in this
+// history is 73dd31bae.
 func TestRetainedGB10Decision(t *testing.T) {
 	capture, err := os.ReadFile("testdata/gb10-sgemm-capture.json")
 	if err != nil {

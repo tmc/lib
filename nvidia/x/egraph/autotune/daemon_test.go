@@ -952,8 +952,9 @@ func TestDaemonTieMargin(t *testing.T) {
 
 // TestDaemonTieMarginOnGB10Captures replays the three captures in
 // testdata, three processes of one native qualification on a GB10 built
-// from 516e0564f, through the daemon. Without a margin the winner changes
-// between processes; with the default it is the analytical choice in each.
+// from 516e0564f (rebased since as 73dd31bae), through the daemon. Without
+// a margin the winner changes between processes; with the default it is
+// the analytical choice in each.
 // It also checks what [autotune.DefaultTieMargin]'s comment says of them.
 func TestDaemonTieMarginOnGB10Captures(t *testing.T) {
 	twin, _ := autotune.TwinForTarget("sm_121a")
