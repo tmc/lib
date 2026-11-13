@@ -128,6 +128,7 @@ type perProcess struct {
 	rates    map[int][]float64 // process -> rate of each part
 	overlap  map[int]float64
 	discards int
+	sms      [][]int // per part, the SMs of every counted run
 }
 
 func byArm(samples []Sample) (map[string]*perProcess, map[string]Arm, []string) {
@@ -139,6 +140,7 @@ func byArm(samples []Sample) (map[string]*perProcess, map[string]Arm, []string) 
 	sums := make(map[string]map[int]*acc)
 	arms := make(map[string]Arm)
 	discards := make(map[string]int)
+	smsSeen := make(map[string][][]int)
 	var names []string
 	for _, s := range samples {
 		if _, ok := arms[s.Arm]; !ok {
@@ -173,10 +175,22 @@ func byArm(samples []Sample) (map[string]*perProcess, map[string]Arm, []string) 
 		}
 		x.overlap += s.Overlap
 		x.n++
+		seen := smsSeen[s.Arm]
+		for len(seen) < len(s.Parts) {
+			seen = append(seen, nil)
+		}
+		for i, m := range s.Parts {
+			seen[i] = append(seen[i], m.SMsSeen...)
+		}
+		smsSeen[s.Arm] = seen
 	}
 	out := make(map[string]*perProcess)
 	for name, procs := range sums {
 		pp := &perProcess{rates: make(map[int][]float64), overlap: make(map[int]float64), discards: discards[name]}
+		for _, sms := range smsSeen[name] {
+			slices.Sort(sms)
+			pp.sms = append(pp.sms, slices.Compact(sms))
+		}
 		for p, x := range procs {
 			r := make([]float64, len(x.sum))
 			for i, v := range x.sum {
@@ -246,7 +260,7 @@ func Reduce(samples []Sample) (alone []Alone, pairs []Pair, aa AA) {
 		switch a.Kind {
 		case KindAlone:
 			q := a.Parts[0]
-			alone = append(alone, Alone{Work: q.Work, Restrict: q.Restrict, SMs: q.SMs, N: len(p.rates), Discards: p.discards,
+			alone = append(alone, Alone{Work: q.Work, Restrict: q.Restrict, SMs: q.SMs, N: len(p.rates), Discards: p.discards, SMsSeen: p.sms[0],
 				Rate: col(p, func(r []float64, _ int) float64 { return r[0] })})
 		case KindAA:
 			of := AloneName(a.Parts[0])
@@ -257,7 +271,7 @@ func Reduce(samples []Sample) (alone []Alone, pairs []Pair, aa AA) {
 			x := Pair{N: len(p.rates), Discards: p.discards,
 				Overlap: col(p, func(_ []float64, k int) float64 { return p.overlap[k] })}
 			for i, q := range a.Parts {
-				s := Side{Work: q.Work, SMs: q.SMs, Rate: col(p, func(r []float64, _ int) float64 { return r[i] })}
+				s := Side{Work: q.Work, SMs: q.SMs, SMsSeen: p.sms[i], Rate: col(p, func(r []float64, _ int) float64 { return r[i] })}
 				if r := ratio(p, i, false, pp[AloneName(q)]); r != nil {
 					s.OfAlone = *r
 				}

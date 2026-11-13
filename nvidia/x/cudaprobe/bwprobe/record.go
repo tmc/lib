@@ -71,6 +71,10 @@ type Green struct {
 	Granule            int  `json:"granule"` // SMs per group
 	Groups             int  `json:"groups"`  // groups the driver makes
 	IgnoreCoscheduling bool `json:"ignore_coscheduling"`
+
+	// Pools says how the green contexts' SMs were chosen, so that a
+	// reader knows what they were not drawn along.
+	Pools string `json:"pools"`
 }
 
 // A WorkSpec describes one kind of work the arms run.
@@ -79,6 +83,7 @@ type WorkSpec struct {
 	Kernel          string `json:"kernel"`
 	RateUnit        string `json:"rate_unit"`
 	WorkingSetBytes int64  `json:"working_set_bytes"` // read plus written; 0 for none
+	CodeBytes       int    `json:"code_bytes"`        // the kernel's .text section in the CUBIN
 	Method          string `json:"method"`
 }
 
@@ -90,6 +95,7 @@ type Alone struct {
 	N        int    `json:"n"` // processes
 	Rate     Spread `json:"rate"`
 	Discards int    `json:"discards"`
+	SMsSeen  []int  `json:"sms_seen"` // %smid of the blocks of every counted run, ascending
 }
 
 // A Side is one launch of a pair: its rate, and its rate over the same
@@ -99,6 +105,7 @@ type Side struct {
 	SMs     int    `json:"sms"`
 	Rate    Spread `json:"rate"`
 	OfAlone Spread `json:"of_alone"`
+	SMsSeen []int  `json:"sms_seen"` // %smid of the blocks of every counted run, ascending
 }
 
 // A Pair is two launches in green contexts on disjoint SMs, timed over
@@ -165,7 +172,7 @@ func (r Record) Validate() error {
 		return fail("conditions %+v incomplete", c)
 	}
 	g := r.Green
-	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs {
+	if g.Granule <= 0 || g.Groups < 2 || g.Granule*g.Groups > d.SMs || g.Pools == "" {
 		return fail("green split of %d groups of %d on %d SMs", g.Groups, g.Granule, d.SMs)
 	}
 	if r.Method == "" {
@@ -174,7 +181,7 @@ func (r Record) Validate() error {
 	works := make(map[string]bool)
 	for _, w := range r.Works {
 		per, unit := PerUnit(w.Work)
-		if !slices.Contains([]string{WorkDRAM, WorkL2, WorkFMA}, w.Work) || works[w.Work] || per <= 0 || w.RateUnit != unit || w.Kernel == "" || w.Method == "" || w.WorkingSetBytes < 0 {
+		if !slices.Contains([]string{WorkDRAM, WorkL2, WorkFMA}, w.Work) || works[w.Work] || per <= 0 || w.RateUnit != unit || w.Kernel == "" || w.Method == "" || w.WorkingSetBytes < 0 || w.CodeBytes <= 0 {
 			return fail("work %+v unknown, repeated or incomplete", w)
 		}
 		works[w.Work] = true
@@ -197,6 +204,9 @@ func (r Record) Validate() error {
 		if a.N <= 0 || a.N > c.Processes || a.Discards < 0 || !a.Rate.valid() {
 			return fail("alone %s: n %d of %d, rate %+v", name, a.N, c.Processes, a.Rate)
 		}
+		if err := checkSMs(a.SMsSeen, a.SMs, d.SMs); err != nil {
+			return fail("alone %s: %v", name, err)
+		}
 		seen[name] = true
 	}
 	for _, p := range r.Pairs {
@@ -208,6 +218,14 @@ func (r Record) Validate() error {
 		for _, s := range []Side{p.A, p.B} {
 			if !works[s.Work] || s.SMs < g.Granule || s.SMs%g.Granule != 0 || !s.Rate.valid() || !s.OfAlone.valid() {
 				return fail("%s: side %+v", name, s)
+			}
+			if err := checkSMs(s.SMsSeen, s.SMs, d.SMs); err != nil {
+				return fail("%s: side %s: %v", name, s.Work, err)
+			}
+		}
+		for _, sm := range p.A.SMsSeen {
+			if _, ok := slices.BinarySearch(p.B.SMsSeen, sm); ok {
+				return fail("%s: SM %d ran blocks of both sides", name, sm)
 			}
 		}
 		if p.B.Work != WorkDRAM || p.A.SMs+p.B.SMs > g.Granule*g.Groups {
@@ -238,6 +256,20 @@ func (r Record) Validate() error {
 	for _, h := range []string{pv.RawSHA256, pv.SourceSHA256, pv.CubinSHA256} {
 		if !hexSHA256.MatchString(h) {
 			return fail("digest %q is not a hex SHA-256", h)
+		}
+	}
+	return nil
+}
+
+// checkSMs reports whether seen is an ascending list of distinct SMs of
+// the device, at least as many as the launch had blocks.
+func checkSMs(seen []int, blocks, sms int) error {
+	if len(seen) < blocks || len(seen) > sms {
+		return fmt.Errorf("%d SMs seen for %d blocks on %d SMs", len(seen), blocks, sms)
+	}
+	for i, sm := range seen {
+		if sm < 0 || sm >= sms || (i > 0 && sm <= seen[i-1]) {
+			return fmt.Errorf("SMs seen %v: not ascending distinct SMs of %d", seen, sms)
 		}
 	}
 	return nil

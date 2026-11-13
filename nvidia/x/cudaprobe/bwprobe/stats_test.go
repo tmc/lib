@@ -28,13 +28,19 @@ func synth(processes int) []Sample {
 					total += q.SMs
 				}
 			}
+			first := 0
 			for _, q := range a.Parts {
+				var seen []int
+				for sm := range q.SMs {
+					seen = append(seen, first+sm)
+				}
+				first += q.SMs
 				rate := 5 * float64(q.SMs) // L2 or FMA
 				if q.Work == WorkDRAM {
 					rate = dram(total) * float64(q.SMs) / float64(total)
 				}
 				_, unit := PerUnit(q.Work)
-				x.Parts = append(x.Parts, Measured{Part: q, Rate: rate * (1 + float64(p)/1000), Unit: unit})
+				x.Parts = append(x.Parts, Measured{Part: q, Rate: rate * (1 + float64(p)/1000), Unit: unit, SMsSeen: seen})
 			}
 			if a.Kind == KindPair {
 				x.Overlap = 0.99
@@ -72,6 +78,9 @@ func TestReduce(t *testing.T) {
 			if !near(p.A.Rate.Min, 25) || !near(p.A.OfAlone.Median, 25.0/40) || !near(p.B.OfAlone.Median, 0.75) ||
 				p.Sum == nil || !near(p.Sum.Min, 100) || p.OfUnion == nil || !near(p.OfUnion.Median, 1) || p.Discards != 1 {
 				t.Errorf("dram+dram 4+12: %+v sum %+v union %+v", p, p.Sum, p.OfUnion)
+			}
+			if len(p.A.SMsSeen) != 4 || p.A.SMsSeen[3] != 3 || len(p.B.SMsSeen) != 12 || p.B.SMsSeen[0] != 4 {
+				t.Errorf("dram+dram 4+12: SMs seen %v and %v", p.A.SMsSeen, p.B.SMsSeen)
 			}
 		case p.A.Work == WorkFMA:
 			if p.Sum != nil || p.OfUnion != nil || !near(p.B.OfAlone.Median, 1) || !near(p.A.OfAlone.Median, 1) {

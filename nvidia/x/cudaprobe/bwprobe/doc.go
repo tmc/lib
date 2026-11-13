@@ -25,6 +25,14 @@
 // not interfere through memory. An A/A arm runs one alone arm again under
 // another name.
 //
+// The green contexts are contiguous runs of the groups the driver's split
+// returns, as cudagreen.Open combines them. They are not drawn along
+// instruction-cache sharing groups or any other measured SM topology. The
+// kernels are a few KB of code, so they do not reach a cache shared that
+// way. Every block reads %smid, and the record lists the SMs each launch
+// ran on. That is how it shows the two launches of a pair were disjoint,
+// not by trusting the plan.
+//
 // The device test runs every arm in each of several fresh processes, in
 // mirrored order, and writes one [Sample] per run; [Reduce] turns them
 // into the [Record]: rates alone by SM count, and per pair each side's

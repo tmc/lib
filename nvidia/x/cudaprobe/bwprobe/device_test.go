@@ -24,6 +24,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cudagreen"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 	"github.com/tmc/lib/nvidia/x/cudaprobe/bwprobe"
+	"github.com/tmc/lib/nvidia/x/cudaprobe/smtopology"
 	"github.com/tmc/lib/nvidia/x/cudatest"
 	"github.com/tmc/lib/nvidia/x/nvrtcx"
 )
@@ -181,7 +182,9 @@ func TestDevice(t *testing.T) {
 		Conditions: bwprobe.Conditions{CUDADriver: f.CUDADriver, KernelDriver: f.KernelDriver, NVRTC: f.NVRTC,
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Processes: processes, Reps: 2,
 			LeadNS: leadNS, WindowNS: int64(window), OtherComputeProcesses: others},
-		Green: bwprobe.Green{Granule: f.Granule, Groups: f.Groups, IgnoreCoscheduling: f.IgnoreCoscheduling},
+		Green: bwprobe.Green{Granule: f.Granule, Groups: f.Groups, IgnoreCoscheduling: f.IgnoreCoscheduling,
+			Pools: "each pool is a contiguous run of the groups cuDevSmResourceSplitByCount returns, combined by cudagreen.Open in the driver's order; " +
+				"they were not chosen along instruction-cache sharing groups or any other measured SM topology, and sms_seen records which SMs each launch ran on"},
 		Method: fmt.Sprintf("every arm runs twice in each fresh process, in mirrored order (forward then backward, or the reverse in odd processes); "+
 			"a launch is one block of %d threads per SM it may use and works for a window of %d ns that opens %d ns after its first block starts; "+
 			"rates are counted chunks over the device span of the counted chunks; a value is the median over processes of each process's mean; "+
@@ -211,6 +214,15 @@ func TestDevice(t *testing.T) {
 		if x.CubinSHA256 != "" {
 			rec.Provenance.CubinSHA256 = x.CubinSHA256
 			break
+		}
+	}
+	cubin, err := os.ReadFile(filepath.Join(dir, "bwprobe.cubin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range rec.Works {
+		if rec.Works[i].CodeBytes, err = smtopology.CodeBytes(cubin, rec.Works[i].Kernel); err != nil {
+			t.Fatal(err)
 		}
 	}
 	rec.Alone, rec.Pairs, rec.AA = bwprobe.Reduce(all)

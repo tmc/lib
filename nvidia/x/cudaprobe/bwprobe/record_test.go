@@ -15,12 +15,12 @@ func validRecord() Record {
 		Device: Device{Name: "test device", ComputeCapability: "9.0", SMs: 16, L2Bytes: 1 << 20},
 		Conditions: Conditions{CUDADriver: 13000, NVRTC: "13.0", Platform: "linux/arm64", Processes: 5, Reps: 2,
 			LeadNS: 2e6, WindowNS: 2e7, OtherComputeProcesses: 0},
-		Green:  Green{Granule: 4, Groups: 4},
+		Green:  Green{Granule: 4, Groups: 4, Pools: "contiguous driver groups"},
 		Method: "synthetic",
 		Works: []WorkSpec{
-			{Work: WorkDRAM, Kernel: CopyKernel, RateUnit: BytesPerSecond, WorkingSetBytes: 8 << 20, Method: "copy"},
-			{Work: WorkL2, Kernel: CopyKernel, RateUnit: BytesPerSecond, WorkingSetBytes: 256 << 10, Method: "copy"},
-			{Work: WorkFMA, Kernel: FMAKernel, RateUnit: FLOPPerSecond, Method: "fma"},
+			{Work: WorkDRAM, Kernel: CopyKernel, RateUnit: BytesPerSecond, WorkingSetBytes: 8 << 20, CodeBytes: 1024, Method: "copy"},
+			{Work: WorkL2, Kernel: CopyKernel, RateUnit: BytesPerSecond, WorkingSetBytes: 256 << 10, CodeBytes: 1024, Method: "copy"},
+			{Work: WorkFMA, Kernel: FMAKernel, RateUnit: FLOPPerSecond, CodeBytes: 768, Method: "fma"},
 		},
 		NotMeasured: []string{"any other device"},
 		Provenance: Provenance{Commit: "09b201f70", Date: time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC), Raw: "samples.jsonl",
@@ -84,6 +84,15 @@ func TestDecodeRecordMutated(t *testing.T) {
 		{"no window", func(r *Record) { r.Conditions.WindowNS = 0 }},
 		{"groups past the device", func(r *Record) { r.Green.Groups = 5 }},
 		{"no method", func(r *Record) { r.Method = "" }},
+		{"no pools", func(r *Record) { r.Green.Pools = "" }},
+		{"no code bytes", func(r *Record) { r.Works[0].CodeBytes = 0 }},
+		{"alone fewer SMs seen than blocks", func(r *Record) { r.Alone[3].SMsSeen = r.Alone[3].SMsSeen[1:] }},
+		{"alone SMs seen not ascending", func(r *Record) { s := r.Alone[3].SMsSeen; s[0], s[1] = s[1], s[0] }},
+		{"alone SM off the device", func(r *Record) { s := r.Alone[3].SMsSeen; s[len(s)-1] = 16 }},
+		{"pair sides share an SM", func(r *Record) {
+			p := pair(r, WorkDRAM)
+			p.A.SMsSeen = []int{0, 1, 2, p.B.SMsSeen[0]}
+		}},
 		{"wrong rate unit", func(r *Record) { r.Works[2].RateUnit = BytesPerSecond }},
 		{"work twice", func(r *Record) { r.Works = append(r.Works, r.Works[0]) }},
 		{"no DRAM work", func(r *Record) { r.Works = r.Works[1:] }},
