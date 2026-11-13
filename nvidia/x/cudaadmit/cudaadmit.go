@@ -20,6 +20,7 @@ type Subject struct {
 	Point  Point
 	Kernel string // entry point, or module name when admitting a whole module
 	Image  []byte // module image (PTX, CUBIN), or nil if not at hand
+	Native []byte // the CUBIN that will run, or nil if not at hand
 	Args   []any  // launch arguments, or nil before binding
 }
 
