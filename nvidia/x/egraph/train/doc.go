@@ -5,6 +5,12 @@
 // quantization, Blackwell tcgen05 dGrad/wGrad backward GEMMs, and fused AdamW
 // with FP32 master weights.
 //
+// For training a Llama-style model in FP32 it also emits the forwards
+// [RMSNorm] and [SwiGLU], [Embedding] and [EmbeddingBackward], [RoPE]
+// (whose transpose is its backward), and causal grouped-query attention,
+// [CausalGQAAttention] and [CausalGQAAttentionBackward]. GEMMs are left to
+// the caller.
+//
 // Each kernel descriptor validates its configuration and emits a self-contained
 // CUDA C++ translation unit via CUDA, Launcher, and Emit (or Source):
 //
