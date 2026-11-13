@@ -59,4 +59,10 @@
 // driver 580.173.02, CUDA 13.4: 258,704.0 ns -> 9,040.0 ns, 28.62x; and on
 // NVIDIA L4 sm_89, driver 580.178.04, CUDA 13.2: 260,096.0 ns -> 9,216.0 ns,
 // 28.22x).
+//
+// Staged candidates: [StagedCandidates] turns a beam candidate into one
+// candidate per legal [cudalower.Staging] of a plan region, each signed by
+// [ComputeStagedPlanSignature]. The cost model prices launches one at a
+// time, so [RankStructuralBeam] declines every staged candidate with
+// [ErrNoConcurrencyFact] rather than ranking it.
 package qualify

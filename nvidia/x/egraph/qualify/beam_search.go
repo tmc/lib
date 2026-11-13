@@ -32,6 +32,12 @@ type StructuralBeamCandidate struct {
 	EstimatedNs   float64                 `json:"estimated_ns"`
 	StepProposals []CandidateStepProposal `json:"step_proposals,omitempty"`
 	CostConfig    cudalower.CostConfig    `json:"-"`
+
+	// Staging runs a region of Plan as a pipeline of segments on disjoint
+	// SM pools ([cudalower.Staging]). The zero value is the unstaged plan.
+	// A staged candidate is not priced: EstimatedNs is meaningless for it,
+	// and [RankStructuralBeam] declines it.
+	Staging cudalower.Staging `json:"staging,omitzero"`
 }
 
 // Handle returns a stable identifier for c suitable for timing pairs and
@@ -120,6 +126,14 @@ type StructuralBeamWinner struct {
 // kernel sequence, step schedules, argument bindings, tail fusions, and
 // optional persistent megakernel stage topology.
 func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) string {
+	return ComputeStagedPlanSignature(plan, mega, cudalower.Staging{})
+}
+
+// ComputeStagedPlanSignature is [ComputePlanSignature] for plan run under
+// staging: its segments' steps and pool shares, its microbatch count, and
+// whether its ends share a pool. The zero Staging signs as
+// ComputePlanSignature does.
+func ComputeStagedPlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel, staging cudalower.Staging) string {
 	type stepSig struct {
 		Index     int                       `json:"index"`
 		Op        string                    `json:"op"`
@@ -152,12 +166,22 @@ func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) stri
 		WaitSlots  []int  `json:"wait_slots,omitempty"`
 		SignalSlot int    `json:"signal_slot"`
 	}
+	type segmentSig struct {
+		Steps  []int `json:"steps"`
+		Groups int   `json:"groups"`
+	}
+	type stagingSig struct {
+		Segments     []segmentSig `json:"segments"`
+		Microbatches int          `json:"microbatches"`
+		ShareEnds    bool         `json:"share_ends,omitempty"`
+	}
 	type planSig struct {
 		OutDType   string         `json:"out_dtype,omitempty"`
 		OutShape   []int          `json:"out_shape,omitempty"`
 		Steps      []stepSig      `json:"steps"`
 		Megakernel bool           `json:"megakernel"`
 		MegaStages []megaStageSig `json:"mega_stages,omitempty"`
+		Staging    *stagingSig    `json:"staging,omitempty"`
 	}
 
 	var sig planSig
@@ -261,6 +285,13 @@ func ComputePlanSignature(plan *cudalower.Plan, mega *cudalower.Megakernel) stri
 				SignalSlot: st.SignalSlot,
 			}
 		}
+	}
+	if !staging.IsZero() {
+		st := &stagingSig{Microbatches: staging.Microbatches, ShareEnds: staging.ShareEnds}
+		for _, seg := range staging.Segments {
+			st.Segments = append(st.Segments, segmentSig{Steps: slices.Clone(seg.Steps), Groups: seg.Groups})
+		}
+		sig.Staging = st
 	}
 	raw, err := json.Marshal(sig)
 	if err != nil {
@@ -634,7 +665,8 @@ func renamePlanForCandidate(plan *cudalower.Plan, candName string) *cudalower.Pl
 // ExpandBeamWithProfile expands each candidate in beam with step-level schedule
 // variants proposed by [ProposeStepCandidates] from causal counter observations
 // and PC-sampling stalls, deduplicating by structural signature and keeping up
-// to maxTotal candidates.
+// to maxTotal candidates. A staged candidate in beam is an error wrapping
+// [ErrNoConcurrencyFact]: its variants could not be priced.
 func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]KernelObservation, stalls map[string]StallSample, maxTotal int) ([]StructuralBeamCandidate, error) {
 	if len(beam) == 0 || maxTotal <= 0 {
 		return nil, nil
@@ -673,6 +705,9 @@ func ExpandBeamWithProfile(beam []StructuralBeamCandidate, causal map[string]Ker
 	for _, base := range beam {
 		if base.Plan == nil {
 			continue
+		}
+		if !base.Staging.IsZero() {
+			return nil, fmt.Errorf("expand beam with profile: candidate %s is staged: %w", base.Handle(), ErrNoConcurrencyFact)
 		}
 		baseCopy := cloneBeamCandidate(base)
 		var allProposals []CandidateStepProposal
@@ -1408,5 +1443,6 @@ func cloneBeamCandidate(c StructuralBeamCandidate) StructuralBeamCandidate {
 		out.Megakernel = &m
 	}
 	out.StepProposals = slices.Clone(c.StepProposals)
+	out.Staging = cloneStaging(c.Staging)
 	return out
 }
