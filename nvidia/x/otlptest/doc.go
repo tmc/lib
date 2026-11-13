@@ -21,4 +21,12 @@
 // Sink decodes nothing it cannot check: [Request.JSON] decodes an
 // OTLP/JSON body for the test to inspect, and protobuf bodies are kept
 // as bytes.
+//
+// [ReadTraces] reads OTLP/JSON trace exports, such as a file exporter's
+// output, into [Span] values, and [Check] checks that they form
+// well-linked traces. The reader is written against the OTLP/JSON
+// encoding alone and shares no code with any producer's decoder, so a
+// test can use it as an independent oracle for an exporter. It is
+// strict: an undefined field, a malformed or zero ID, or a span that ends
+// before it starts is an error.
 package otlptest
