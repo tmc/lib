@@ -42,6 +42,7 @@ func TestDecodeGenerateRequest(t *testing.T) {
 	full.StopTokenIDs = []int32{7, 9}
 	full.IgnoreEOS = true
 	full.Seed, full.HasSeed = -3, true
+	full.maxNewTokensSet = true
 
 	tests := []struct {
 		name string

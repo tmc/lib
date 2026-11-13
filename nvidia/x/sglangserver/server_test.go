@@ -274,7 +274,7 @@ func TestGRPCInfo(t *testing.T) {
 	for k, want := range map[string]any{
 		"served_model_name":    "served",
 		"context_length":       256.0,
-		"max_req_input_len":    255.0,
+		"max_req_input_len":    250.0,
 		"max_total_num_tokens": 1024.0,
 		"skip_tokenizer_init":  true,
 		"version":              "test",
@@ -350,7 +350,7 @@ func TestGRPCGenerateErrors(t *testing.T) {
 		{"refused", readFixture(t, "generate_refuse_stop"), nil, codeInvalidArgument, "stop strings need the tokenizer"},
 		{"empty input", generateRequest("", false, nil, 1), nil, codeInvalidArgument, "input_ids is empty"},
 		{"negative token", generateRequest("", false, []int32{-1}, 1), nil, codeInvalidArgument, "is negative"},
-		{"context length", generateRequest("", false, []int32{1, 2}, 255), nil, codeInvalidArgument, "exceeds the context length of 256"},
+		{"context length", generateRequest("", false, []int32{1, 2}, 255), nil, codeInvalidArgument, "exceeds the model's maximum context length of 256 tokens. You requested a total of 257 tokens"},
 		{"validator", generateRequest("", false, []int32{666}, 1), nil, codeInvalidArgument, "token 666 is not allowed"},
 		{"sampling", generateRequest("", false, []int32{1}, -1), nil, codeInvalidArgument, "max_new_tokens must be non-negative"},
 		{"malformed", []byte{0x0a, 0x05}, nil, codeInvalidArgument, "decode GenerateRequest: truncated"},
@@ -553,7 +553,7 @@ func TestHTTPGenerateRefusals(t *testing.T) {
 		{`{"input_ids":[1],"image_data":"x"}`, 400, "multimodal input is not supported"},
 		{`{"input_ids":[1],"sampling_params":{"top_p":0}}`, 400, "top_p must be in (0, 1]"},
 		{`{"input_ids":[1],"rid":["a"]}`, 400, "rid must be a string"},
-		{`{"input_ids":[1],"sampling_params":{"max_new_tokens":256}}`, 400, "exceeds the context length"},
+		{`{"input_ids":[1],"sampling_params":{"max_new_tokens":256}}`, 400, "Requested token count exceeds the model's maximum context length of 256 tokens"},
 		{`not json`, 400, "decode request"},
 	}
 	for _, tt := range tests {
@@ -667,6 +667,59 @@ func TestMetrics(t *testing.T) {
 	}
 }
 
+// TestFitContext follows SGLang's length checks and max_new_tokens cap; see
+// Server.fitContext for the upstream code each case exercises.
+func TestFitContext(t *testing.T) {
+	tests := []struct {
+		name           string
+		maxTotal       int // KV capacity; 0 for none
+		input          int
+		maxNew, minNew int32
+		explicit       bool // max_new_tokens given by the request
+		wantMax        int32
+		wantMin        int32
+		wantErr        string
+	}{
+		{"prompt fills context", 0, 64, 128, 0, false, 0, 0,
+			"The input (64 tokens) is longer than the model's context length (64 tokens)."},
+		{"explicit total over context", 0, 2, 63, 0, true, 0, 0,
+			"You requested a total of 65 tokens: 2 tokens from the input messages and 63 tokens for the completion."},
+		{"explicit total at context is capped", 0, 2, 62, 0, true, 60, 0, ""},
+		{"default is capped", 0, 10, 128, 0, false, 52, 0, ""},
+		{"zero stays zero", 0, 10, 0, 0, true, 0, 0, ""},
+		{"min_new_tokens follows the cap", 0, 57, 128, 10, false, 5, 5, ""},
+		{"prompt at max_req_input_len", 0, 58, 1, 0, true, 0, 0,
+			"Input length (58 tokens) exceeds the maximum allowed length (57 tokens). This model's maximum context length is 57 tokens on this server."},
+		{"KV capacity caps", 32, 10, 128, 0, false, 20, 0, ""},
+		{"KV capacity refuses", 32, 26, 1, 0, true, 0, 0, "exceeds the maximum allowed length (25 tokens)"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, err := New(&testEngine{}, Config{ModelPath: "m", ContextLength: 64, MaxTotalTokens: tt.maxTotal})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := &Request{Input: make([]int32, tt.input), Sampling: DefaultSampling()}
+			req.Sampling.MaxNewTokens, req.Sampling.MinNewTokens, req.Sampling.maxNewTokensSet = tt.maxNew, tt.minNew, tt.explicit
+			err = s.check(req)
+			if tt.wantErr != "" {
+				var se *statusError
+				if !errors.As(err, &se) || se.code != codeInvalidArgument || !strings.Contains(se.msg, tt.wantErr) {
+					t.Fatalf("err = %v, want INVALID_ARGUMENT containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if req.Sampling.MaxNewTokens != tt.wantMax || req.Sampling.MinNewTokens != tt.wantMin {
+				t.Errorf("max_new_tokens, min_new_tokens = %d, %d; want %d, %d",
+					req.Sampling.MaxNewTokens, req.Sampling.MinNewTokens, tt.wantMax, tt.wantMin)
+			}
+		})
+	}
+}
+
 func TestNew(t *testing.T) {
 	tests := []struct {
 		eng  Engine
@@ -687,5 +740,27 @@ func TestNew(t *testing.T) {
 func TestPercentEncode(t *testing.T) {
 	if got, want := percentEncode("a%b\ncé"), "a%25b%0Ac%C3%A9"; got != want {
 		t.Errorf("percentEncode = %q, want %q", got, want)
+	}
+}
+
+// TestGenerateCapsMaxNewTokens checks that the engine sees max_new_tokens
+// capped to the context, as SGLang's scheduler caps it.
+func TestGenerateCapsMaxNewTokens(t *testing.T) {
+	ts := newTestServer(t) // context 256, KV capacity 1024: max_req_len 255
+	input := make([]int32, 245)
+	for i := range input {
+		input[i] = int32(i + 1)
+	}
+	b, err := json.Marshal(map[string]any{"input_ids": input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body := httpDo(t, "POST", ts.http.URL+"/generate", string(b))
+	if code != 200 {
+		t.Fatalf("status %d: %s", code, body)
+	}
+	// The default max_new_tokens of 128 is capped at 255 - 245 - 1 = 9.
+	if !strings.Contains(body, `"completion_tokens":9,`) || !strings.Contains(body, `"finish_reason":{"type":"length","length":9}`) {
+		t.Errorf("response = %s, want 9 tokens", body)
 	}
 }

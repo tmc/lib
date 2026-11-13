@@ -42,7 +42,9 @@ type Request struct {
 }
 
 // Sampling is the subset of SGLang's SamplingParams a token-ID engine can honor.
-// [DefaultSampling] returns SGLang's defaults.
+// [DefaultSampling] returns SGLang's defaults. Before generation the server
+// lowers MaxNewTokens, and MinNewTokens with it, to fit the context, as
+// SGLang's scheduler does.
 type Sampling struct {
 	Temperature       float32
 	TopP              float32
@@ -57,6 +59,8 @@ type Sampling struct {
 	IgnoreEOS         bool
 	Seed              int64
 	HasSeed           bool
+
+	maxNewTokensSet bool // the request gave max_new_tokens
 }
 
 // DefaultSampling returns the values SGLang uses for parameters a request omits.

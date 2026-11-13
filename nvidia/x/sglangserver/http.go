@@ -190,7 +190,7 @@ func decodeHTTPSampling(b []byte, s *Sampling) error {
 		s.TopK = *p.TopK
 	}
 	if p.MaxNewTokens != nil {
-		s.MaxNewTokens = *p.MaxNewTokens
+		s.MaxNewTokens, s.maxNewTokensSet = *p.MaxNewTokens, true
 	}
 	if p.MinNewTokens != nil {
 		s.MinNewTokens = *p.MinNewTokens
@@ -302,7 +302,7 @@ func (s *Server) httpHealth(w http.ResponseWriter, r *http.Request) {
 func (s *Server) httpHealthGenerate(w http.ResponseWriter, r *http.Request) {
 	req := &Request{Input: []int32{0}, Sampling: DefaultSampling()}
 	req.Sampling.Temperature = 0
-	req.Sampling.MaxNewTokens = 1
+	req.Sampling.MaxNewTokens, req.Sampling.maxNewTokensSet = 1, true
 	if _, err := s.generate(r.Context(), req, func(_, _ []int32) error { return nil }); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]string{"message": err.Error()}})
 	}
@@ -358,6 +358,7 @@ func (s *Server) modelInfoJSON() json.RawMessage {
 // serverInfoJSON returns the GetServerInfo and /server_info document,
 // with the keys of SGLang's server arguments a router reads.
 func (s *Server) serverInfoJSON() json.RawMessage {
+	_, maxReqInputLen := s.maxReqLen()
 	b, _ := json.Marshal(struct { // cannot fail: strings, bools and integers
 		ModelPath         string `json:"model_path"`
 		TokenizerPath     string `json:"tokenizer_path"`
@@ -373,7 +374,7 @@ func (s *Server) serverInfoJSON() json.RawMessage {
 		TokenizerPath:     s.cfg.TokenizerPath,
 		ServedModelName:   s.cfg.ServedModelName,
 		ContextLength:     s.cfg.ContextLength,
-		MaxReqInputLen:    s.cfg.ContextLength - 1,
+		MaxReqInputLen:    maxReqInputLen,
 		MaxTotalNumTokens: s.cfg.MaxTotalTokens,
 		SkipTokenizerInit: true,
 		DPSize:            1,

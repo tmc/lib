@@ -260,9 +260,8 @@ func (s *Server) check(req *Request) error {
 	if err := req.Sampling.Validate(); err != nil {
 		return invalidf("sampling_params: %v", err)
 	}
-	if n := len(req.Input) + int(req.Sampling.MaxNewTokens); n > s.cfg.ContextLength {
-		return invalidf("requested %d tokens (%d input + %d max_new_tokens) exceeds the context length of %d",
-			n, len(req.Input), req.Sampling.MaxNewTokens, s.cfg.ContextLength)
+	if err := s.fitContext(req); err != nil {
+		return err
 	}
 	if v, ok := s.eng.(RequestValidator); ok {
 		if err := v.Validate(req); err != nil {
@@ -270,6 +269,55 @@ func (s *Server) check(req *Request) error {
 		}
 	}
 	return nil
+}
+
+// fitContext checks req's length against the context as SGLang does
+// without --allow-auto-truncate, and lowers MaxNewTokens to fit.
+// The checks and messages follow sgl-project/sglang at 8550edb467ec:
+//
+//   - python/sglang/srt/managers/tokenizer_manager.py, _validate_one_request:
+//     refuse a prompt of context_len tokens or more, and refuse an explicit
+//     max_new_tokens that with the prompt exceeds context_len;
+//   - python/sglang/srt/managers/tp_worker.py: max_req_len is
+//     min(context_len, KV capacity) - 1, and max_req_input_len is max_req_len - 5;
+//   - python/sglang/srt/managers/utils.py, validate_input_length: refuse a
+//     prompt of max_req_input_len tokens or more;
+//   - python/sglang/srt/managers/scheduler.py, init_req_max_new_tokens:
+//     cap max_new_tokens, given or default, at max_req_len - prompt - 1,
+//     and min_new_tokens at max_new_tokens.
+//
+// SGLang reports the third check as an abort with status 400; the server
+// reports it as INVALID_ARGUMENT before generation, like the first two.
+func (s *Server) fitContext(req *Request) error {
+	n, ctx := len(req.Input), s.cfg.ContextLength
+	if n >= ctx {
+		return invalidf("The input (%d tokens) is longer than the model's context length (%d tokens).", n, ctx)
+	}
+	sp := &req.Sampling
+	if sp.maxNewTokensSet && int(sp.MaxNewTokens)+n > ctx {
+		return invalidf("Requested token count exceeds the model's maximum context length of %d tokens. "+
+			"You requested a total of %d tokens: %d tokens from the input messages and %d tokens for the completion. "+
+			"Please reduce the number of tokens in the input messages or the completion to fit within the limit.",
+			ctx, int(sp.MaxNewTokens)+n, n, sp.MaxNewTokens)
+	}
+	maxReqLen, maxReqInputLen := s.maxReqLen()
+	if n >= maxReqInputLen {
+		return invalidf("Input length (%d tokens) exceeds the maximum allowed length (%d tokens). "+
+			"This model's maximum context length is %d tokens on this server. "+
+			"Use a shorter input or enable --allow-auto-truncate.", n, maxReqInputLen-1, maxReqInputLen-1)
+	}
+	sp.MaxNewTokens = int32(max(0, min(int(sp.MaxNewTokens), maxReqLen-n-1)))
+	sp.MinNewTokens = min(sp.MinNewTokens, sp.MaxNewTokens)
+	return nil
+}
+
+// maxReqLen returns SGLang's max_req_len and max_req_input_len.
+func (s *Server) maxReqLen() (maxReqLen, maxReqInputLen int) {
+	maxReqLen = s.cfg.ContextLength - 1
+	if s.cfg.MaxTotalTokens > 0 {
+		maxReqLen = min(maxReqLen, s.cfg.MaxTotalTokens-1)
+	}
+	return maxReqLen, maxReqLen - 5
 }
 
 // flush drops the engine's cache. SGLang refuses while requests run.

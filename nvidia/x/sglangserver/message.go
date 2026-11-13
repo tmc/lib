@@ -83,6 +83,7 @@ func decodeSamplingParams(b []byte, s *Sampling) error {
 			s.RepetitionPenalty, err = fd.float32()
 		case 8:
 			s.MaxNewTokens, err = fd.int32()
+			s.maxNewTokensSet = true
 		case 9:
 			s.MinNewTokens, err = fd.int32()
 		case 10: // stop
