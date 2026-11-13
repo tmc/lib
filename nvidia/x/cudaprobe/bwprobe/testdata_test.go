@@ -71,3 +71,44 @@ func TestGB10Check(t *testing.T) {
 	}
 	t.Logf("testdata/gb10-check.json sha256 %x", sha256.Sum256(data))
 }
+
+// TestGB10Owned checks the committed owned record: it decodes, it names
+// the bw_owned source this package holds, and every arm it supersedes is
+// an arm of testdata/gb10.json.
+func TestGB10Owned(t *testing.T) {
+	data, err := os.ReadFile("testdata/gb10-owned.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := bwprobe.DecodeOwned(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Provenance.SourceSHA256 != bwprobe.OwnedSourceSHA256() {
+		t.Errorf("record measured owned source %s, package holds %s: run the probe again", o.Provenance.SourceSHA256, bwprobe.OwnedSourceSHA256())
+	}
+	first, err := os.ReadFile("testdata/gb10.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := bwprobe.DecodeRecord(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arms := make(map[string]bool)
+	for _, a := range r.Alone {
+		arms[bwprobe.AloneName(bwprobe.Part{Work: a.Work, Restrict: a.Restrict, SMs: a.SMs})] = true
+	}
+	for _, p := range r.Pairs {
+		arms[bwprobe.PairName(bwprobe.Part{Work: p.A.Work, SMs: p.A.SMs}, bwprobe.Part{Work: p.B.Work, SMs: p.B.SMs})] = true
+	}
+	if len(o.Supersedes) == 0 {
+		t.Error("supersedes nothing")
+	}
+	for _, s := range o.Supersedes {
+		if !arms[s] {
+			t.Errorf("supersedes %q, which gb10.json does not hold", s)
+		}
+	}
+	t.Logf("testdata/gb10-owned.json sha256 %x", sha256.Sum256(data))
+}
