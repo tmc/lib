@@ -40,8 +40,12 @@ type CostConfig struct {
 	// on; with neither it stays zero, and what needs it refuses.
 	SMs int
 
-	// LaunchNs is the per-kernel launch overhead in nanoseconds (0 defaults to 2000).
+	// LaunchNs is the per-kernel launch overhead in nanoseconds. Zero
+	// uses an assumed 2000 ns, and every estimate that adds it lists it
+	// in [KernelEstimate.Constants].
 	LaunchNs float64
+	// launchAssumed records that norm supplied LaunchNs.
+	launchAssumed bool
 
 	// MaxKeys overrides the sequence length used to price and schedule
 	// PagedAttention when > 0.
@@ -161,7 +165,8 @@ func (c CostConfig) norm() (CostConfig, error) {
 		}
 	}
 	if c.LaunchNs <= 0 {
-		c.LaunchNs = 2000.0
+		c.LaunchNs = launchNsDefault.Value
+		c.launchAssumed = true
 	}
 	if c.L2GBps < 0 {
 		return c, fmt.Errorf("cudalower: negative L2 rate %g GB/s", c.L2GBps)
@@ -391,6 +396,10 @@ type KernelEstimate struct {
 	// says why.
 	Level  string
 	Reason string
+
+	// Constants are the [CostConstant] values the estimate used, each
+	// with its basis.
+	Constants []CostConstant
 }
 
 // EstimateKernels returns the estimate of each kernel of p, in order. Their
@@ -426,7 +435,7 @@ func (p *Plan) EstimateKernels(cfg CostConfig) ([]KernelEstimate, error) {
 	for _, k := range p.Kernels {
 		e := KernelEstimate{Level: level, Reason: reason}
 		e.Bytes, e.FLOPs = k.Workload(normed)
-		if e.Ns, err = k.estimateStepNs(normed, level); err != nil {
+		if e.Ns, e.Constants, err = k.estimate(normed, level); err != nil {
 			return nil, fmt.Errorf("estimate %s: %w", p.Name, err)
 		}
 		out = append(out, e)
@@ -435,62 +444,84 @@ func (p *Plan) EstimateKernels(cfg CostConfig) ([]KernelEstimate, error) {
 }
 
 func (k PlanKernel) estimateStepNs(cfg CostConfig, level string) (float64, error) {
+	ns, _, err := k.estimate(cfg, level)
+	return ns, err
+}
+
+// estimate returns k's time under cfg with its bytes priced at level, and
+// the cost constants it used.
+func (k PlanKernel) estimate(cfg CostConfig, level string) (float64, []CostConstant, error) {
 	bytes, flops := k.Workload(cfg)
 	bw := cfg.Ceiling.PeakMemoryGBps
 	tflops := cfg.Ceiling.PeakTFLOPS
 	peak := "FP32"
+	// The constants scaling bw and tflops, kept apart: bytes served by
+	// L2 drop the bandwidth factors.
+	var bwUsed, used []CostConstant
+	scale := func(v *float64, c CostConstant) {
+		*v *= c.Value
+		if v == &bw {
+			bwUsed = append(bwUsed, c)
+		} else {
+			used = append(used, c)
+		}
+	}
 	switch {
 	case k.GEMM != nil:
 		if k.GEMM.Prefetch > 0 {
-			bw *= 1.15
+			scale(&bw, gemmPrefetchBW)
 		}
 		if k.GEMM.BlackwellFP4 {
-			bw *= 1.05
+			scale(&bw, gemmFP4BW)
 		}
 	case k.Tile != nil:
 		tflops, peak = cfg.TensorTFLOPS, "tensor"
 		if !k.Tile.WGMMA && !k.Tile.BlackwellFP4 {
-			tflops *= 0.65
+			scale(&tflops, tileNoWGMMATensor)
 		}
 		if k.Tile.Swizzle128B || k.Tile.BlackwellFP4 {
-			bw *= 1.10
+			scale(&bw, tileSwizzleBW)
 		}
 		if k.Tile.GroupM > 1 {
-			bw *= 1.10
+			scale(&bw, tileGroupMBW)
 		}
 	case k.Row != nil:
 		if k.Row.Cluster {
-			bw *= 1.25
+			scale(&bw, rowClusterBW)
 		}
 	case k.Attention != nil:
 		tflops, peak = cfg.TensorTFLOPS, "tensor"
 		if k.Attention.WGMMA {
-			tflops *= 1.50
+			scale(&tflops, attnWGMMATensor)
 		}
 		if k.Attention.Swizzle {
-			bw *= 1.10
+			scale(&bw, attnSwizzleBW)
 		}
 		if k.Attention.TableAhead >= 2 {
-			bw *= 1.05
+			scale(&bw, attnTableAheadBW)
 		}
 	}
 	if level == LevelL2 {
 		// The schedule factors above describe how well a kernel uses
 		// the memory bandwidth; none was fitted to bytes served by L2.
-		bw = cfg.L2GBps
+		bw, bwUsed = cfg.L2GBps, nil
+	}
+	used = append(bwUsed, used...)
+	if cfg.launchAssumed {
+		used = append(used, launchNsDefault)
 	}
 	if bw <= 0 {
-		return 0, fmt.Errorf("cudalower: no memory bandwidth for %s", cfg.deviceName())
+		return 0, nil, fmt.Errorf("cudalower: no memory bandwidth for %s", cfg.deviceName())
 	}
 	memNs := float64(bytes) / bw
 	if flops == 0 {
-		return memNs + cfg.LaunchNs, nil
+		return memNs + cfg.LaunchNs, used, nil
 	}
 	if tflops <= 0 {
-		return 0, fmt.Errorf("cudalower: no %s peak for %s; set CostConfig.TensorTFLOPS or a ceiling that has one", peak, cfg.deviceName())
+		return 0, nil, fmt.Errorf("cudalower: no %s peak for %s; set CostConfig.TensorTFLOPS or a ceiling that has one", peak, cfg.deviceName())
 	}
 	compNs := float64(flops) / (tflops * 1000.0)
-	return max(memNs, compNs) + cfg.LaunchNs, nil
+	return max(memNs, compNs) + cfg.LaunchNs, used, nil
 }
 
 // deviceName names the device c describes, for errors.
