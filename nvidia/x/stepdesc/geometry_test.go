@@ -95,3 +95,68 @@ func ExampleLayout() {
 	// Output:
 	// {Rows:8 Outputs:4 Singles:2 Tiles:true SMs:0} 0x1000200040008
 }
+
+func TestRuns(t *testing.T) {
+	// Rows of slot s at positions p, written s:p.
+	rows := []stepdesc.Row{
+		{Slot: 0, Pos: 40},                                      // decode
+		{Slot: 1, Pos: 0}, {Slot: 1, Pos: 1}, {Slot: 1, Pos: 2}, // chunk
+		{Slot: 1, Pos: 4},                    // gap: not the next position
+		{Slot: 2, Pos: 5}, {Slot: 2, Pos: 6}, // chunk
+		{Slot: 3, Pos: 7}, // next position, other slot
+	}
+	follows := func(i int) bool {
+		return rows[i].Slot == rows[i-1].Slot && rows[i].Pos == rows[i-1].Pos+1
+	}
+	tests := []struct {
+		tile int
+		want [][2]int // start, n
+	}{
+		{16, [][2]int{{0, 1}, {1, 3}, {4, 1}, {5, 2}, {7, 1}}},
+		{2, [][2]int{{0, 1}, {1, 2}, {3, 1}, {4, 1}, {5, 2}, {7, 1}}},
+		{1, [][2]int{{0, 1}, {1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {6, 1}, {7, 1}}},
+		{0, [][2]int{{0, 1}, {1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {6, 1}, {7, 1}}},
+	}
+	for _, tt := range tests {
+		var got [][2]int
+		stepdesc.Runs(len(rows), tt.tile, follows, func(start, n int) { got = append(got, [2]int{start, n}) })
+		if !slices.Equal(got, tt.want) {
+			t.Errorf("Runs(tile %d) = %v, want %v", tt.tile, got, tt.want)
+		}
+	}
+}
+
+func TestPad(t *testing.T) {
+	tests := []struct {
+		rows, outputs, singles int
+		tiles                  bool
+		want                   stepdesc.Geometry
+	}{
+		{0, 0, 0, false, stepdesc.Geometry{Rows: 1}},
+		{3, 3, 3, false, stepdesc.Geometry{Rows: 4, Outputs: 4, Singles: 4}},
+		{12, 4, 3, true, stepdesc.Geometry{Rows: 16, Outputs: 4, Singles: 4, Tiles: true}},
+		{17, 0, 0, true, stepdesc.Geometry{Rows: 24, Tiles: true}},
+	}
+	for _, tt := range tests {
+		if got := stepdesc.Pad(tt.rows, tt.outputs, tt.singles, tt.tiles); got != tt.want {
+			t.Errorf("Pad(%d, %d, %d, %v) = %+v, want %+v", tt.rows, tt.outputs, tt.singles, tt.tiles, got, tt.want)
+		}
+	}
+}
+
+func ExampleRuns() {
+	// Two decode rows, then a three-row chunk of slot 2.
+	rows := []stepdesc.Row{
+		{Slot: 0, Pos: 40}, {Slot: 1, Pos: 7},
+		{Slot: 2, Pos: 0}, {Slot: 2, Pos: 1}, {Slot: 2, Pos: 2},
+	}
+	stepdesc.Runs(len(rows), 16, func(i int) bool {
+		return rows[i].Slot == rows[i-1].Slot && rows[i].Pos == rows[i-1].Pos+1
+	}, func(start, n int) {
+		fmt.Println(start, n)
+	})
+	// Output:
+	// 0 1
+	// 1 1
+	// 2 3
+}

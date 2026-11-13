@@ -62,27 +62,49 @@ func GeometryOf(k uint64) Geometry {
 }
 
 // Layout returns the whole-device geometry of a step over rows that
-// returns the next token of outputs of them. Runs of rows of one slot at
-// consecutive positions, up to tile rows long, are attended a tile at a
-// time and the other rows one at a time; a tile below 2 attends every row
-// on its own. Each nonzero count is padded with [PadRows].
+// returns the next token of outputs of them. Rows are grouped as [Runs]
+// groups them, with tiles of up to tile rows, and the counts are padded
+// as [Pad] pads them. It is the one rule mapping a step's rows to its
+// graph; executors lay out their steps with Runs and Pad to match it.
 func Layout(rows []Row, outputs, tile int) Geometry {
-	n, nt, ns := len(rows), 0, 0
-	for i := 0; i < n; {
-		j := i + 1
-		for j < n && j-i < tile && rows[j].Slot == rows[i].Slot && rows[j].Pos == rows[j-1].Pos+1 {
-			j++
-		}
-		if j-i > 1 {
+	nt, ns := 0, 0
+	Runs(len(rows), tile, func(i int) bool {
+		return rows[i].Slot == rows[i-1].Slot && rows[i].Pos == rows[i-1].Pos+1
+	}, func(_, n int) {
+		if n > 1 {
 			nt++
 		} else {
 			ns++
 		}
+	})
+	return Pad(len(rows), outputs, ns, nt > 0)
+}
+
+// Runs calls f(start, n) for each group of a step's n rows that is
+// attended as one unit, in order. A group is a tile of n > 1 rows, each
+// at the position after the one before in the same sequence, up to tile
+// rows long, or one row attended on its own (n == 1). follows(i) reports
+// whether row i is at the position after row i-1, in the same sequence.
+// A tile below 2 attends every row on its own.
+func Runs(n, tile int, follows func(i int) bool, f func(start, n int)) {
+	for i := 0; i < n; {
+		j := i + 1
+		for j < n && j-i < tile && follows(j) {
+			j++
+		}
+		f(i, j-i)
 		i = j
 	}
-	g := Geometry{Rows: PadRows(n), Tiles: nt > 0}
-	if ns > 0 {
-		g.Singles = PadRows(ns)
+}
+
+// Pad returns the whole-device geometry of a step of rows rows, outputs
+// of them returning a token, and singles of them attended on their own,
+// which attends some rows a tile at a time if tiles is set. Each nonzero
+// count is padded with [PadRows]; rows is always padded.
+func Pad(rows, outputs, singles int, tiles bool) Geometry {
+	g := Geometry{Rows: PadRows(rows), Tiles: tiles}
+	if singles > 0 {
+		g.Singles = PadRows(singles)
 	}
 	if outputs > 0 {
 		g.Outputs = PadRows(outputs)
