@@ -1016,6 +1016,12 @@ func TestIcacheReportNoCounters(t *testing.T) {
 				"cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed\n" +
 				"KERNEL  LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% cold  warm  IDC MPKI cold  warm  GCC MPKI cold  warm  NOTE\n" +
 				"k0      600       0     -      -        -         -              -     -              -     -              -\n"},
+		// An agent that sampled nothing and gave no reason still gets a
+		// header that says so.
+		{"nothing sampled, no reason", &captureMetrics{LaunchesSeen: 7},
+			"no counters from 7 launches: no launch was sampled\n" +
+				"cold = a kernel's earliest sample, warm = median of the rest; MPKI = misses per 1000 instructions executed\n" +
+				"KERNEL  LAUNCHES  SETS  TIME%  CODE KB  CONST KB  NO-INST% cold  warm  IDC MPKI cold  warm  GCC MPKI cold  warm  NOTE\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cap := testCapture(nil, map[string]any{"outcome": "collected"})
