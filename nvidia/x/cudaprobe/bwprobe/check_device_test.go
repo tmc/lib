@@ -246,11 +246,21 @@ func runCheck(t *testing.T, dev *cuda.Device, j job) {
 	}
 }
 
-// openPools splits the device into the driver's groups once and opens a
-// green context for each pool the arms name, from the groups of its units.
+// openPools opens a green context for each pool the arms name.
 func (r *checkRig) openPools() {
+	groups := splitGroups(r.rig)
+	per := r.job.Arms[0].Parts[0].SMs / len(r.job.Arms[0].Pool) / r.job.Facts.Granule // groups per unit
+	for _, a := range r.job.Arms {
+		if key := fmt.Sprint(a.Pool); r.pools[key] == nil {
+			r.pools[key] = openPool(r.rig, groups, per, a.Pool, a.Parts[0].SMs)
+		}
+	}
+}
+
+// splitGroups splits the device's SMs once into all the groups the facts
+// name, with the facts' flags, and checks their sizes.
+func splitGroups(r *rig) []driver.DevResource {
 	f := r.job.Facts
-	per := r.job.Arms[0].Parts[0].SMs / len(r.job.Arms[0].Pool) / f.Granule // groups per unit
 	var groups []driver.DevResource
 	err := r.dev.WithContext(func() error {
 		root, err := r.dev.Raw().DevResource(driver.DevResourceTypeSm)
@@ -279,71 +289,72 @@ func (r *checkRig) openPools() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	for _, a := range r.job.Arms {
-		key := fmt.Sprint(a.Pool)
-		if r.pools[key] != nil {
-			continue
-		}
-		var res []driver.DevResource
-		for _, u := range a.Pool {
-			res = append(res, groups[u*per:(u+1)*per]...)
-		}
-		p := new(pool)
-		err := r.dev.WithContext(func() error {
-			desc, err := driver.DevResourceGenerateDesc(&res[0], uint32(len(res)))
-			if err != nil {
-				return fmt.Errorf("descriptor of %d groups: %w", len(res), err)
-			}
-			if p.ctx, err = driver.NewGreenCtx(desc, r.dev.Raw(), driver.GreenCtxDefaultStream); err != nil {
-				return fmt.Errorf("green context: %w", err)
-			}
-			got, err := p.ctx.DevResource(driver.DevResourceTypeSm)
-			if err != nil {
-				return err
-			}
-			if c := int(got.Sm().SmCount); c != a.Parts[0].SMs {
-				return fmt.Errorf("green context holds %d SMs, want %d", c, a.Parts[0].SMs)
-			}
-			if p.stream, err = p.ctx.StreamCreate(driver.StreamNonBlocking, 0); err != nil {
-				return fmt.Errorf("stream: %w", err)
-			}
-			ctx, err := driver.CtxFromGreenCtx(p.ctx)
-			if err != nil {
-				return err
-			}
-			probe, err := cudagreen.NewSMProbe(ctx, 4*f.SMs)
-			if err != nil {
-				return err
-			}
-			defer probe.Close()
-			if err := probe.Launch(p.stream); err != nil {
-				return err
-			}
-			smids, err := probe.Read()
-			if err != nil {
-				return err
-			}
-			s, err := cudagreen.CheckSMSpread(smids, a.Parts[0].SMs)
-			if err != nil {
-				return err
-			}
-			for _, sm := range s.SMs {
-				p.allowed = append(p.allowed, int(sm))
-			}
-			return nil
-		})
-		if err != nil {
-			r.t.Fatalf("pool %v: %v", a.Pool, err)
-		}
-		r.t.Cleanup(func() {
-			r.dev.WithContext(func() error {
-				p.stream.Close()
-				return p.ctx.Close()
-			})
-		})
-		r.pools[key] = p
-		r.t.Logf("pool %v: SMs %v", a.Pool, p.allowed)
+	return groups
+}
+
+// openPool opens a green context of sms SMs from the groups of the given
+// units, per groups to a unit, and keeps the SMs the partition probe
+// saw it run on.
+func openPool(r *rig, groups []driver.DevResource, per int, units []int, sms int) *pool {
+	var res []driver.DevResource
+	for _, u := range units {
+		res = append(res, groups[u*per:(u+1)*per]...)
 	}
+	p := new(pool)
+	err := r.dev.WithContext(func() error {
+		desc, err := driver.DevResourceGenerateDesc(&res[0], uint32(len(res)))
+		if err != nil {
+			return fmt.Errorf("descriptor of %d groups: %w", len(res), err)
+		}
+		if p.ctx, err = driver.NewGreenCtx(desc, r.dev.Raw(), driver.GreenCtxDefaultStream); err != nil {
+			return fmt.Errorf("green context: %w", err)
+		}
+		got, err := p.ctx.DevResource(driver.DevResourceTypeSm)
+		if err != nil {
+			return err
+		}
+		if c := int(got.Sm().SmCount); c != sms {
+			return fmt.Errorf("green context holds %d SMs, want %d", c, sms)
+		}
+		if p.stream, err = p.ctx.StreamCreate(driver.StreamNonBlocking, 0); err != nil {
+			return fmt.Errorf("stream: %w", err)
+		}
+		ctx, err := driver.CtxFromGreenCtx(p.ctx)
+		if err != nil {
+			return err
+		}
+		probe, err := cudagreen.NewSMProbe(ctx, 4*r.job.Facts.SMs)
+		if err != nil {
+			return err
+		}
+		defer probe.Close()
+		if err := probe.Launch(p.stream); err != nil {
+			return err
+		}
+		smids, err := probe.Read()
+		if err != nil {
+			return err
+		}
+		s, err := cudagreen.CheckSMSpread(smids, sms)
+		if err != nil {
+			return err
+		}
+		for _, sm := range s.SMs {
+			p.allowed = append(p.allowed, int(sm))
+		}
+		return nil
+	})
+	if err != nil {
+		r.t.Fatalf("pool %v: %v", units, err)
+	}
+	r.t.Cleanup(func() {
+		r.dev.WithContext(func() error {
+			p.stream.Close()
+			return p.ctx.Close()
+		})
+	})
+	r.t.Logf("pool %v: SMs %v", units, p.allowed)
+	return p
 }
 
 // check runs check arm a once and returns its sample.
