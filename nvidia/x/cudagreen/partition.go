@@ -3,6 +3,7 @@ package cudagreen
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"unsafe"
 
@@ -99,15 +100,36 @@ type SMProbe struct {
 	spinNs uint64
 }
 
-// NewSMProbe loads the probe in ctx, which it makes current, with an output
-// buffer for grid blocks. Choose grid to be several times the device's SM
-// count, so that an unpartitioned launch reaches every SM.
+// withCurrent runs fn with ctx current on the calling thread and then
+// makes current again whatever context was current before, or none. A
+// probe must not leave its context current: the context may be a green
+// context its caller destroys next, and a later cuCtxSetCurrent of a
+// destroyed context faults.
+func withCurrent(ctx driver.Context, fn func() error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	prev, err := driver.CtxGetCurrent()
+	if err != nil {
+		return fmt.Errorf("cudagreen: probe: get context: %w", err)
+	}
+	if err := ctx.SetCurrent(); err != nil {
+		return fmt.Errorf("cudagreen: probe: set context: %w", err)
+	}
+	err = fn()
+	if rerr := prev.SetCurrent(); rerr != nil && err == nil {
+		err = fmt.Errorf("cudagreen: probe: restore context: %w", rerr)
+	}
+	return err
+}
+
+// NewSMProbe loads the probe in ctx with an output buffer for grid blocks.
+// Choose grid to be several times the device's SM count, so that an
+// unpartitioned launch reaches every SM. Like every SMProbe method, it
+// makes ctx current only while it works and then restores the thread's
+// current context.
 func NewSMProbe(ctx driver.Context, grid int) (_ *SMProbe, err error) {
 	if grid <= 0 {
 		return nil, fmt.Errorf("cudagreen: probe grid %d not positive", grid)
-	}
-	if err := ctx.SetCurrent(); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: set context: %w", err)
 	}
 	p := &SMProbe{ctx: ctx, grid: grid, spinNs: probeSpinNs}
 	defer func() {
@@ -115,14 +137,21 @@ func NewSMProbe(ctx driver.Context, grid int) (_ *SMProbe, err error) {
 			p.Close()
 		}
 	}()
-	if p.mod, err = driver.ModuleLoadData([]byte(SMProbePTX)); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: load: %w", err)
-	}
-	if p.fn, err = p.mod.Function("smid_probe"); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: function: %w", err)
-	}
-	if p.out, err = driver.MemAllocBytes(uint(4 * grid)); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: alloc: %w", err)
+	err = withCurrent(ctx, func() error {
+		var err error
+		if p.mod, err = driver.ModuleLoadData([]byte(SMProbePTX)); err != nil {
+			return fmt.Errorf("cudagreen: probe: load: %w", err)
+		}
+		if p.fn, err = p.mod.Function("smid_probe"); err != nil {
+			return fmt.Errorf("cudagreen: probe: function: %w", err)
+		}
+		if p.out, err = driver.MemAllocBytes(uint(4 * grid)); err != nil {
+			return fmt.Errorf("cudagreen: probe: alloc: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return p, nil
 }
@@ -146,13 +175,12 @@ func (p *SMProbe) SpinNs() uint64 { return p.spinNs }
 // Reset marks every output slot unwritten. Launch calls it; a caller that
 // launches the probe some other way must call it first.
 func (p *SMProbe) Reset() error {
-	if err := p.ctx.SetCurrent(); err != nil {
-		return fmt.Errorf("cudagreen: probe: set context: %w", err)
-	}
-	if err := p.out.MemsetD32(probeUnwritten, uint(p.grid)); err != nil {
-		return fmt.Errorf("cudagreen: probe: reset: %w", err)
-	}
-	return nil
+	return withCurrent(p.ctx, func() error {
+		if err := p.out.MemsetD32(probeUnwritten, uint(p.grid)); err != nil {
+			return fmt.Errorf("cudagreen: probe: reset: %w", err)
+		}
+		return nil
+	})
 }
 
 // Launch resets the output and launches the probe on s. It does not wait.
@@ -167,24 +195,29 @@ func (p *SMProbe) Launch(s driver.Stream) error {
 func (p *SMProbe) launch(s driver.Stream) error {
 	out, spin := p.out, p.spinNs
 	args := []unsafe.Pointer{unsafe.Pointer(&out), unsafe.Pointer(&spin)}
-	if err := p.fn.LaunchKernel(driver.Dim3{X: uint32(p.grid), Y: 1, Z: 1}, driver.Dim3{X: probeBlock, Y: 1, Z: 1}, 0, s, args); err != nil {
-		return fmt.Errorf("cudagreen: probe: launch: %w", err)
-	}
-	return nil
+	return withCurrent(p.ctx, func() error {
+		if err := p.fn.LaunchKernel(driver.Dim3{X: uint32(p.grid), Y: 1, Z: 1}, driver.Dim3{X: probeBlock, Y: 1, Z: 1}, 0, s, args); err != nil {
+			return fmt.Errorf("cudagreen: probe: launch: %w", err)
+		}
+		return nil
+	})
 }
 
 // Read waits for the device and returns the %smid of every probe block. It
 // fails if any block left its slot unwritten.
 func (p *SMProbe) Read() ([]uint32, error) {
-	if err := p.ctx.SetCurrent(); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: set context: %w", err)
-	}
-	if err := driver.CtxSynchronize(); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: synchronize: %w", err)
-	}
 	smids := make([]uint32, p.grid)
-	if err := p.out.CopyToHost(smids); err != nil {
-		return nil, fmt.Errorf("cudagreen: probe: copy: %w", err)
+	err := withCurrent(p.ctx, func() error {
+		if err := driver.CtxSynchronize(); err != nil {
+			return fmt.Errorf("cudagreen: probe: synchronize: %w", err)
+		}
+		if err := p.out.CopyToHost(smids); err != nil {
+			return fmt.Errorf("cudagreen: probe: copy: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	for i, v := range smids {
 		if v == probeUnwritten {
@@ -196,22 +229,21 @@ func (p *SMProbe) Read() ([]uint32, error) {
 
 // Close frees the probe's buffer and unloads its module.
 func (p *SMProbe) Close() error {
-	if err := p.ctx.SetCurrent(); err != nil {
-		return fmt.Errorf("cudagreen: probe: set context: %w", err)
-	}
-	var first error
-	if p.out != 0 {
-		if err := p.out.Free(); err != nil {
-			first = err
+	return withCurrent(p.ctx, func() error {
+		var first error
+		if p.out != 0 {
+			if err := p.out.Free(); err != nil {
+				first = err
+			}
+			p.out = 0
 		}
-		p.out = 0
-	}
-	if p.mod != 0 {
-		if err := p.mod.Close(); err != nil && first == nil {
-			first = err
+		if p.mod != 0 {
+			if err := p.mod.Close(); err != nil && first == nil {
+				first = err
+			}
 		}
-	}
-	return first
+		return first
+	})
 }
 
 // probeGridPerSM is how many probe blocks [Partitions.Verify] launches per
