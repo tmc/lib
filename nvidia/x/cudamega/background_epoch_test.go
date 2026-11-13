@@ -3,6 +3,7 @@ package cudamega
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,8 +24,8 @@ const epochLogWords = 32
 //	pause wait result, both acks, progress after the acks, progress
 //	later, resume wait result, both acks, progress after two more blocks
 //
-// where later is four times as long as the two blocks before the pause
-// took, and at least 2 ms.
+// where later is 2 ms. A block run while paused is caught by
+// epochEmuHooks as the CTA runs it; the 2 ms only adds a second witness.
 //
 // and, if leave is set, raises the leave bit and logs the wait for both
 // CTAs to leave. Every wait is bounded; a failed one sets the abort word
@@ -52,12 +53,7 @@ __global__ void bg_epoch(const unsigned int* pad, unsigned int* progress, unsign
         log[0] = bg_wait_progress(progress, 2u);
         unsigned int* l = log + 1;
         for (unsigned int k = 0u; k < pauses; ++k, l += 9) {
-            // Two blocks, one from each CTA, set how long a pause must
-            // last to show a block that should not run.
-            const unsigned long long t0 = cudamega_now_ns();
-            bg_wait_progress(progress, cudamega_load_acquire_yield(progress) + 2u);
-            unsigned long long window = 4ull * (cudamega_now_ns() - t0);
-            if (window < 2000000ull) window = 2000000ull;
+            const unsigned long long window = 2000000ull;
             unsigned int w = cudamega_pause(yield);
             l[0] = cudamega_wait_acks(acks, 2u, w, abort, SPINS);
             l[1] = cudamega_load_acquire_yield(acks + 0);
@@ -100,7 +96,43 @@ type epochRun struct {
 	acks                   []uint32
 	log                    []uint32
 	out                    []float32 // per background thread, 4 accumulators
+	pausedBlocks           uint32    // blocks counted while the CTA's ack held a pause epoch
 }
+
+// epochEmuHooks has each role CTA record, as it counts a block, whether
+// its own ack holds a pause epoch: a block run after a pause ack is then
+// seen however the emulator's threads are scheduled, where a controller
+// that samples progress sees it only if the block lands in its window.
+// atomicAdd on a launch's progress word is the block count; the launch
+// registers that word, its acks and the first role CTA's index.
+//
+// A launch may also register its yield word as a gate: each CTA then
+// counts its second block only once the controller has raised its first
+// pause. The budget launch does, so that its CTAs run at most two blocks
+// each before the pause, whatever the schedule, and a starved controller
+// cannot find their six-block budget already spent.
+const epochEmuHooks = `
+struct cudamega_emu_launch { unsigned int* progress; unsigned int* acks; unsigned int first; const unsigned int* gate; };
+static cudamega_emu_launch cudamega_emu_launches[3];
+static unsigned int cudamega_emu_paused_blocks[3];
+static unsigned int cudamega_emu_blocks[3][2];
+template <typename T, typename U> T cudamega_emu_add(T* p, U v) {
+    for (int i = 0; i < 3; ++i) {
+        const cudamega_emu_launch& l = cudamega_emu_launches[i];
+        if ((void*)p != (void*)l.progress) continue;
+        const unsigned int cta = blockIdx.x - l.first;
+        const unsigned int a = __atomic_load_n(&l.acks[cta], __ATOMIC_RELAXED);
+        if ((a & 3u) == 2u) { // a pause epoch: CUDAMEGA_YIELD_EPOCH set, CUDAMEGA_YIELD_LEAVE clear
+            __atomic_add_fetch(&cudamega_emu_paused_blocks[i], 1u, __ATOMIC_RELAXED);
+        }
+        if (l.gate != nullptr && ++cudamega_emu_blocks[i][cta] == 2u) {
+            while (__atomic_load_n(l.gate, __ATOMIC_ACQUIRE) == 0u) std::this_thread::yield();
+        }
+    }
+    return atomicAdd(p, v);
+}
+#define atomicAdd(p, v) cudamega_emu_add(p, v)
+`
 
 // runEpochHostEmu runs three launches under cudahostemu with src as the
 // background source:
@@ -111,18 +143,22 @@ type epochRun struct {
 func runEpochHostEmu(t *testing.T, src string) [3]epochRun {
 	t.Helper()
 	const launch = `
+    cudamega_emu_launches[0] = {&progress[0], &acks[0], 1u, nullptr};
+    cudamega_emu_launches[1] = {&progress[1], &acks[2], 1u, &yield[1]};
+    cudamega_emu_launches[2] = {&progress[2], &acks[4], 0u, nullptr};
     eg_emu_launch_cluster(dim3(3), dim3(64), 0, 3, bg_epoch, pad, &progress[0], &yield[0], &abort[0], &acks[0],
                           &elog[0], &out[0], 1ull << 12, 3u, 1u);
     eg_emu_launch_cluster(dim3(3), dim3(64), 0, 3, bg_epoch, pad, &progress[1], &yield[1], &abort[1], &acks[2],
                           &elog[EPOCH_LOG], &out[2 * 64 * 4], 6ull, 1u, 0u);
-    eg_emu_launch(dim3(2), dim3(64), 0, bg_acked, pad, &progress[2], &yield[2], &abort[2], &acks[4], 5ull, 5000000ull)`
+    eg_emu_launch(dim3(2), dim3(64), 0, bg_acked, pad, &progress[2], &yield[2], &abort[2], &acks[4], 5ull, 5000000ull);
+    for (int i = 0; i < 3; ++i) paused_blocks[i] = cudamega_emu_paused_blocks[i]`
 	pad := make([]uint32, BackgroundPadWords)
 	for i := range pad {
 		pad[i] = 0x3f803f80
 	}
 	res, err := cudahostemu.Run(context.Background(), t.TempDir(), cudahostemu.Program{
 		Source: fmt.Sprintf("constexpr unsigned int epochLogWords = %d;\n#define EPOCH_LOG %d\n", epochLogWords, epochLogWords) +
-			src + bgEpochKernels,
+			epochEmuHooks + src + bgEpochKernels,
 		Launch: launch,
 		Buffers: []cudahostemu.Buffer{
 			{Name: "pad", CType: "unsigned int", Data: u32le(pad...)},
@@ -132,6 +168,7 @@ func runEpochHostEmu(t *testing.T, src string) [3]epochRun {
 			{Name: "acks", CType: "unsigned int", Data: cudahostemu.Poison(4 * 6)},
 			{Name: "elog", CType: "unsigned int", Data: cudahostemu.Poison(4 * 2 * epochLogWords)},
 			{Name: "out", CType: "float", Data: cudahostemu.Poison(4 * 4 * 2 * 2 * 64)},
+			{Name: "paused_blocks", CType: "unsigned int", Data: make([]byte, 4*3)},
 		},
 	})
 	if err != nil {
@@ -140,8 +177,9 @@ func runEpochHostEmu(t *testing.T, src string) [3]epochRun {
 	var runs [3]epochRun
 	progress, yield, abort := leU32(res["progress"]), leU32(res["yield"]), leU32(res["abort"])
 	acks, log, out := leU32(res["acks"]), leU32(res["elog"]), leF32(res["out"])
+	paused := leU32(res["paused_blocks"])
 	for i := range runs {
-		runs[i] = epochRun{progress: progress[i], yield: yield[i], abort: abort[i], acks: acks[2*i : 2*i+2]}
+		runs[i] = epochRun{progress: progress[i], yield: yield[i], abort: abort[i], acks: acks[2*i : 2*i+2], pausedBlocks: paused[i]}
 		if i < 2 {
 			runs[i].log = log[i*epochLogWords : (i+1)*epochLogWords]
 			runs[i].out = out[i*2*64*4 : (i+1)*2*64*4]
@@ -175,6 +213,12 @@ func epochProblems(runs [3]epochRun) []string {
 			n = append(n, b)
 		}
 		return n
+	}
+
+	for i, r := range runs {
+		if r.pausedBlocks != 0 {
+			add("launch %d: %d blocks finished while the CTA's ack held a pause epoch", i, r.pausedBlocks)
+		}
 	}
 
 	// Launch 0: three pauses, each seen in order by both CTAs, with no
@@ -290,6 +334,14 @@ func mutateBackground(t *testing.T, name, old, new string) string {
 	return strings.Replace(backgroundSource, old, new, 1)
 }
 
+// epochEmuCatches names, for each host mutant, the problem that catches it
+// on every schedule of the emulator's threads.
+var epochEmuCatches = map[string]string{
+	"never resume":        "blocks did not restart",
+	"ack before stopping": "while the CTA's ack held a pause epoch",
+	"skip one epoch":      "while the CTA's ack held a pause epoch",
+}
+
 // TestBackgroundEpochMutantsHostEmu checks that the host test fails for
 // each host mutant.
 func TestBackgroundEpochMutantsHostEmu(t *testing.T) {
@@ -304,14 +356,18 @@ func TestBackgroundEpochMutantsHostEmu(t *testing.T) {
 		if !m.host {
 			continue
 		}
+		want, ok := epochEmuCatches[m.name]
+		if !ok {
+			t.Fatalf("mutant %q has no entry in epochEmuCatches", m.name)
+		}
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
 			runs := runEpochHostEmu(t, src)
 			bad := epochProblems(runs)
-			if len(bad) == 0 {
-				t.Fatalf("host epoch test passed the mutant: %+v", runs[0].log)
+			if !slices.ContainsFunc(bad, func(p string) bool { return strings.Contains(p, want) }) {
+				t.Fatalf("mutant %q: no problem containing %q, the check that catches it whatever the schedule; found %q", m.name, want, bad)
 			}
-			t.Logf("caught: %s", bad[0])
+			t.Logf("caught: %s", want)
 		})
 	}
 }

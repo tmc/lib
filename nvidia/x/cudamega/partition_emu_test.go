@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,15 +144,26 @@ func TestPartitionedKernelHostEmu(t *testing.T) {
 //
 //	0 1 if two background blocks ran before the pause
 //	1 the pause wait: 0, or 1 if it timed out
-//	2, 3 background blocks (counters[9]) after the acks and 20 ms later
+//	2, 3 background blocks (counters[9]) after the acks and after the hold
 //	4 foreground CTAs done (counters[10]) when the acks arrived
 //	5 the resume wait
 //	6 the wait for every CTA to leave
 //	7 the wait for two more blocks after the resume
 //	8 the second pause wait, at epoch 6
-//	9, 10 background blocks after its acks and 20 ms later
+//	9, 10 background blocks after its acks and after the hold
 //	11 the second resume wait, and 12 foreground CTAs done by then
+//	13, 14 the two holds: 0, or 1 if they timed out
+//	15 blocks the background CTA counted while its ack held a pause
+//	   epoch (yieldEmuHooks)
+//
+// A hold ends when the background CTA has napped twice in its pause loop
+// (yieldEmuNaps) or has run a block, not after a fixed time, so a role
+// that does not pause is caught however the host schedules the CTA's
+// threads: it runs a block, or it neither naps nor runs and the hold
+// times out.
 const partitionedYieldEmuLaunch = `
+    cudamega_emu_progress = counters + 9;
+    cudamega_emu_acks = acks;
     std::thread host([&] {
         unsigned int* const yield = counters + 8;
         unsigned int* const progress = counters + 9;
@@ -177,8 +189,12 @@ const partitionedYieldEmuLaunch = `
         __atomic_store_n(yield, 2u, __ATOMIC_RELEASE);
         elog[1] = wait(acked(2u));
         elog[4] = load(counters + 10);
+        auto hold = [&](unsigned int p) {
+            const unsigned int n = load(&cudamega_emu_naps[BG_CTA]);
+            return wait([&] { return load(progress) != p || load(&cudamega_emu_naps[BG_CTA]) >= n + 2u; });
+        };
         elog[2] = load(progress);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        elog[13] = hold(elog[2]);
         elog[3] = load(progress);
         __atomic_store_n(yield, 4u, __ATOMIC_RELEASE);
         elog[5] = wait(acked(4u));
@@ -186,12 +202,13 @@ const partitionedYieldEmuLaunch = `
         __atomic_store_n(yield, 6u, __ATOMIC_RELEASE);
         elog[8] = wait(acked(6u));
         elog[9] = load(progress);
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        elog[14] = hold(elog[9]);
         elog[10] = load(progress);
         __atomic_store_n(yield, 8u, __ATOMIC_RELEASE);
         elog[11] = wait(acked(8u));
         elog[12] = load(counters + 10);
         elog[6] = wait(acked(1u));
+        elog[15] = __atomic_load_n(&cudamega_emu_paused_blocks, __ATOMIC_RELAXED);
     });
     eg_emu_launch_cluster(dim3(CTAS), dim3(64), 0, CTAS, %s, ` + partitionedEmuArgsAcks + `);
     host.join()`
@@ -228,13 +245,58 @@ func TestPartitionedKernelYieldHostEmuMutants(t *testing.T) {
 		}
 		t.Run(m.name, func(t *testing.T) {
 			t.Parallel()
-			bad := partitionedKernelYieldProblems(t, mutateBackground(t, m.name, m.old, m.new))
-			if len(bad) == 0 {
-				t.Fatalf("mutant %q: the test found nothing wrong", m.name)
+			want, ok := yieldEmuCatches[m.name]
+			if !ok {
+				t.Fatalf("mutant %q has no entry in yieldEmuCatches", m.name)
 			}
-			t.Logf("caught: %s", bad[0])
+			bad := partitionedKernelYieldProblems(t, mutateBackground(t, m.name, m.old, m.new))
+			if !slices.ContainsFunc(bad, func(p string) bool { return strings.Contains(p, want) }) {
+				t.Fatalf("mutant %q: no problem containing %q, the check that catches it whatever the schedule; found %q", m.name, want, bad)
+			}
+			t.Logf("caught: %s", want)
 		})
 	}
+}
+
+// yieldEmuHooks instruments the role in the emulator by wrapping two
+// calls it makes. __nanosleep, which the background role calls only in
+// its pause loop, counts each CTA's naps, so the host can see that a
+// paused CTA is in that loop. atomicAdd on the progress word, by which
+// the background CTA counts a finished block, records in
+// cudamega_emu_paused_blocks each block counted while the CTA's ack holds
+// a pause epoch: the CTA itself records that it ran a block it had
+// promised not to run, at the moment it ran it, so no schedule of the
+// host's threads can hide it.
+const yieldEmuHooks = `
+static unsigned int cudamega_emu_naps[CTAS];
+static unsigned int cudamega_emu_paused_blocks;
+static unsigned int* cudamega_emu_progress;
+static unsigned int* cudamega_emu_acks;
+inline void cudamega_emu_nap(unsigned int ns) {
+    if (threadIdx.x == 0u) __atomic_add_fetch(&cudamega_emu_naps[blockIdx.x], 1u, __ATOMIC_RELEASE);
+    __nanosleep(ns);
+}
+template <typename T, typename U> T cudamega_emu_add(T* p, U v) {
+    if ((void*)p == (void*)cudamega_emu_progress && cudamega_emu_acks != nullptr) {
+        const unsigned int a = __atomic_load_n(&cudamega_emu_acks[blockIdx.x], __ATOMIC_RELAXED);
+        if ((a & 3u) == 2u) { // a pause epoch: CUDAMEGA_YIELD_EPOCH set, CUDAMEGA_YIELD_LEAVE clear
+            __atomic_add_fetch(&cudamega_emu_paused_blocks, 1u, __ATOMIC_RELAXED);
+        }
+    }
+    return atomicAdd(p, v);
+}
+#define __nanosleep(ns) cudamega_emu_nap(ns)
+#define atomicAdd(p, v) cudamega_emu_add(p, v)
+`
+
+// yieldEmuCatches names, for each host mutant, the problem that catches
+// it on every schedule of the emulator's threads. A block run after a
+// pause ack is recorded by the CTA as it runs; a role that never resumes
+// runs no block, and the wait for one times out.
+var yieldEmuCatches = map[string]string{
+	"never resume":        "resume: no two background blocks ran after it",
+	"ack before stopping": "while the CTA's ack held a pause epoch",
+	"skip one epoch":      "while the CTA's ack held a pause epoch",
 }
 
 // partitionedKernelYieldProblems runs partitionedYieldEmuLaunch with src as
@@ -252,7 +314,8 @@ func partitionedKernelYieldProblems(t *testing.T, src string) []string {
 	for i := range acks {
 		acks[i] = yieldAckUnset
 	}
-	prog.roleSource = "#include <thread>\n" + fmt.Sprintf("#define CTAS %d\n", n) + src
+	bg := (split.ServeSMs + split.SimSMs) * split.BlocksPerSM
+	prog.roleSource = "#include <thread>\n" + fmt.Sprintf("#define CTAS %d\n#define BG_CTA %d\n", n, bg) + yieldEmuHooks + src
 	res, w, d, p := runPartitionedHostEmu(t, prog, partitionedYieldEmuLaunch, []cudahostemu.Buffer{
 		{Name: "acks", CType: "unsigned int", Data: u32le(acks...)},
 		{Name: "elog", CType: "unsigned int", Data: make([]byte, 4*16)},
@@ -262,7 +325,7 @@ func partitionedKernelYieldProblems(t *testing.T, src string) []string {
 		t.Fatal(err)
 	}
 	l, c := leU32(res["elog"]), leU32(res["counters"])
-	t.Logf("elog %v, counters %v", l[:13], c)
+	t.Logf("elog %v, counters %v", l, c)
 	var bad []string
 	add := func(format string, args ...any) { bad = append(bad, fmt.Sprintf(format, args...)) }
 	if c[7] != 0 {
@@ -272,7 +335,13 @@ func partitionedKernelYieldProblems(t *testing.T, src string) []string {
 		add("pause: two blocks before it %d, wait %d; want 1, 0", l[0], l[1])
 	}
 	if l[2] != l[3] {
-		add("pause: background blocks %d after the acks, %d 20 ms later: a block ran while paused", l[2], l[3])
+		add("pause: background blocks %d after the acks, %d after the hold: a block ran while paused", l[2], l[3])
+	}
+	if l[15] != 0 {
+		add("%d background blocks finished while the CTA's ack held a pause epoch", l[15])
+	}
+	if l[13] != 0 || l[14] != 0 {
+		add("holds timed out (%d, %d): the background CTA neither napped in its pause loop nor ran a block", l[13], l[14])
 	}
 	if fg := n - split.BackgroundSMs; l[4] >= fg {
 		add("all %d foreground CTAs were done when the pause was acknowledged; raise the train steps", fg)
