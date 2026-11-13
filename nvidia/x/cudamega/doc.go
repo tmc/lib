@@ -71,6 +71,16 @@
 // cp.async.bulk.wait_group.sync_restrict::proxy::async N so TMA bulk waits do
 // not serialize generic-proxy traffic.
 //
+// [LocalityQueueSource] uses the register for a persistent scheduler:
+// each CTA, or cluster, reads its domain at run time and claims work from
+// that domain's queue, then, if allowed, from the others', instead of
+// inferring near and far SMs from memory timings. [PlanLocalityQueues]
+// builds the queues on the host from the domain of each item's memory,
+// and [LocalityQueues.CheckClaims] checks a launch's claims. The claim
+// logic is tested under cudahostemu with a fake domain source; reading
+// the register needs a B200-, GB200- or GB300-class part, and a driver
+// that can load PTX 9.5.
+//
 // [PrepareCooperativeGrid], [NewLlamaDecodeTaskGraph], [LlamaDecodeSource], and
 // [TraceLlamaDecodeHostEmu] lower a multi-layer Llama decode block (RMSNorm,
 // QKV projection, split-half RoPE + KV cache append, causal GQA decode
