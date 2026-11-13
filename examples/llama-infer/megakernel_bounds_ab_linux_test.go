@@ -40,12 +40,20 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 	}
 	const (
 		bound     = "__launch_bounds__(256, 1)"
-		reps      = 20
 		steps     = 16
 		prefill   = 32
 		kernel    = "ServePersistentDecodeMegakernel"
 		batchRows = 16
 	)
+	// LLAMA_MEGAKERNEL_AB_REPS sets the number of repetitions.
+	reps := 20
+	if v := os.Getenv("LLAMA_MEGAKERNEL_AB_REPS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			t.Fatalf("LLAMA_MEGAKERNEL_AB_REPS: bad count %q", v)
+		}
+		reps = n
+	}
 	dev, tracker, w, cfg, cleanup := loadOrBuildServeTestModel(t)
 	defer cleanup()
 	// Each arm is its own step. With autotuning each may pick different
@@ -86,16 +94,29 @@ func TestServeMegakernelLaunchBoundsAB(t *testing.T) {
 			ref  string
 		}{arms0[0], arms0[1], arms0[4]}
 	}
-	// LLAMA_MEGAKERNEL_AB_REF names a file holding another build's
-	// complete megakernel source, such as the one before this change; it
-	// runs as arm OLD under its own launch bound and grid.
-	if ref := os.Getenv("LLAMA_MEGAKERNEL_AB_REF"); ref != "" {
-		arms0 = append(arms0, struct {
-			name string
-			lb   int
-			cs   bool
-			ref  string
-		}{"OLD", 0, false, ref})
+	// LLAMA_MEGAKERNEL_AB_ARMS=aa keeps only the shipped arm and its A/A
+	// copy, for runs that compare other builds through
+	// LLAMA_MEGAKERNEL_AB_REF.
+	if os.Getenv("LLAMA_MEGAKERNEL_AB_ARMS") == "aa" {
+		arms0 = arms0[:2]
+	}
+	// LLAMA_MEGAKERNEL_AB_REF is a comma-separated list of files, each
+	// holding another build's complete megakernel source, such as the one
+	// before this change. An entry NAME=FILE runs as arm NAME, a bare FILE
+	// as arm OLD, each under its own launch bound and grid.
+	if v := os.Getenv("LLAMA_MEGAKERNEL_AB_REF"); v != "" {
+		for _, ref := range strings.Split(v, ",") {
+			name, file, ok := strings.Cut(ref, "=")
+			if !ok {
+				name, file = "OLD", ref
+			}
+			arms0 = append(arms0, struct {
+				name string
+				lb   int
+				cs   bool
+				ref  string
+			}{name, 0, false, file})
+		}
 	}
 	var baseRegs int32
 	for _, spec := range arms0 {
