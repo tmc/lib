@@ -1,0 +1,100 @@
+Preregistration: two-stage spatial pipeline against temporal execution (TestTwoStage)
+
+Question. On one device, does running a memory-bound stage and a compute-bound stage at the same
+time on disjoint SM pools, with microbatches streamed between them by ExecutePipeline, finish the
+same work sooner than running the same steps one after another on all SMs? A null or negative
+result is a valid result.
+
+Device as designed for: 48 SMs that cudagreen.DeviceSplit cuts into 24 groups of 2. A unit is 4
+consecutive groups (8 SMs); every pool is whole units; units are numbered 0-5 in the driver's
+group order. The test refuses a device that does not split into 24 groups.
+
+Workload (synthetic, no model content). One plan, five steps, all cudair nodes with registered
+PTX kernels, run by cudaplan on stream launches (no graph replay):
+ m0, m1   memory steps on a chain of 2^21 float32 (8192 blocks of 256 threads). Each thread
+          issues LOADS (default 8) independent 16-byte loads from its step's side input, at a
+          stride of 32 MiB, and adds their sum times 0 to its chain element. Each memory step
+          reads 16*LOADS*2^21 bytes (256 MiB at LOADS=8, ten L2 sizes on a 24 MiB L2) once per
+          run; each microbatch has its own side inputs, filled with pseudo-random finite words.
+ sl       slice of the chain's first 1474560 elements (5760 blocks); part of stage 0.
+ c0, c1   compute steps on 1474560 float32 (5760 blocks): FMAS dependent FMAs per thread
+          (unrolled by 16) from the element, product with 0 added to it. They touch no memory but
+          their element and a 32-byte header.
+Stage 0 = m0, m1, sl (memory stage); stage 1 = c0, c1 (compute stage). Each microbatch's output
+is c1's 1474560 floats. The product with zero is +0 or -0 and every value is in [1, 2) or above,
+so the output is the chain of float32 adds alone; the host oracle computes it.
+
+Stamps. Thread 0 of every block of m0, m1, c0, c1 lowers a start (%globaltimer) before its work
+and, after a barrier, raises an end, ORs its %smid bit and counts the block, with red.global
+operations on its step's header. A run's device span is the latest end less the earliest start
+over every stamped step of every microbatch. The host span is time from before ExecutePipeline to
+the return of Completion.Wait, by Go's monotonic clock. Both are recorded; the verdict uses the
+device span; host/device is reported per arm as the cross-check.
+
+Arms. B is the number of microbatches.
+ char/mem/k, char/comp/k  stage 0 alone (plan m0, m1, sl) and stage 1 alone (plan c0, c1 on a
+                          separate input) on the first k/8 units, k = 8, 16, 24, 32, 40, 48; B = 4
+                          on one stream; the value is device span / 4 (time per microbatch).
+ char/mem/lastk, char/comp/lastk  the same on the last k/8 units, k = 8, 24 (partition drift).
+ temporal/B               all five steps, B microbatches, one stage on one stream of a green
+                          context of all 6 units (48 SMs); B = 2, 4. The baseline.
+ aa/B                     temporal/B again under another name (A/A).
+ spatial/m<k>+c<48-k>/B   stage 0 on units [0, k/8), stage 1 on the rest, ExecutePipeline;
+                          k = 8, 16, 24; B = 2, 4.
+ swapped/c<k>+m<48-k>/B   control: stage 0 (memory) on units [k/8, 6), stage 1 (compute) on the
+                          first k/8 units; k = 8, 16; B = 2, 4.
+
+Procedure. Fresh child process per sample set, at least 12 processes (TWOSTAGE_PROCESSES=12).
+In each process: one untimed run of every arm in list order, then every arm twice, forward then
+backward in even processes and backward then forward in odd ones (mirrored ABBA). A process's
+value for an arm is the mean of its two timed runs. Medians with [min, max] over processes.
+Every run checks every microbatch's output bit for bit: the temporal arm's output (itself
+checked against the host oracle) for the full plan, the host oracle for the char plans; a
+mismatch fails the run outright, no retry. Retry rule (the only exclusion): a run is discarded
+and retried, up to 3 runs of that arm at that position, if a stamped step counted fewer or more
+blocks than its grid, or any block ran on an SM outside its stage's pool as cudagreen.GroupSMs
+measured it. Discards are counted in the record. No other sample is excluded. Recorded: CUDA
+driver, kernel module version, NVRTC version (not used: PTX is loaded by the driver), compute
+processes listed by nvidia-smi before and after, SMs each stage ran on per arm.
+
+Two runs, in this order, each under the host's GPU lock:
+ Run 1, calibration: TWOSTAGE_ARMS=char, FMAS=8192, LOADS=8, 4 processes. Criteria below.
+   If the memory step fails C1, LOADS becomes 16 and run 1 is repeated once; if it still fails,
+   or the compute step fails C2, stop and report: the experiment cannot be made valid as designed.
+   FMAS for run 2 = 256 * round(8192 * Tm48 / Tc48 / 256), Tm48 and Tc48 the medians of
+   char/mem/48 and char/comp/48 of run 1 (so the two stages take about equal time on 48 SMs).
+ Run 2, main: all arms, 12 processes, FMAS and LOADS from run 1. Its record is the result.
+   The characterization arms are repeated in run 2 at the chosen FMAS; C1-C3 are judged there.
+
+Criteria on run 2's characterization (medians of per-microbatch time t(k)):
+ C1 memory-bound: t_mem(8) / t_mem(48) <= 1.15.
+ C2 compute-bound: t_comp(k) * k / (t_comp(48) * 48) in [0.90, 1.10] for k = 8, 16, 24, 32, 40.
+ C3 balance: rho = t_comp(48) / t_mem(48) in [0.80, 1.25]; reported.
+ Partition drift d = max over (mem, comp) x (8, 24) of |median over processes of
+   t(lastk)/t(k) - 1|.
+
+Predictions, written before any timed run. Model: stage times tm (memory) and tc (compute) on
+their pools; B microbatches take tm + tc + (B-1) * max(tm, tc); temporal takes B * (tm48 + tc48).
+From the bandwidth facts (DRAM copy rate flat from 8 to 48 SMs; compute slowed by 48/n on n SMs)
+and balance rho = 1, ratio of arm over temporal:
+ spatial/m8+c40   B=2 0.850   B=4 0.725
+ spatial/m16+c32  B=2 1.000   B=4 0.875
+ spatial/m24+c24  B=2 1.250   B=4 1.125
+ swapped/c8+m40   B=2 3.250   B=4 3.125
+ swapped/c16+m32  B=2 1.750   B=4 1.625
+ aa               1.000
+The record also states each arm's prediction at the measured rho and from the measured
+characterization stage times (tm = t_mem(k), tc = t_comp(48-k) or the swap). The model ignores
+the slice step, launch gaps and any interference between the stages.
+
+Verdict rule, per spatial and swapped arm, computed by twoVerdict. r(p) = value of the arm over
+value of temporal/B in process p; A/A band = [min, max] over processes of aa/B over temporal/B.
+ faster      if max r < min of the A/A band and median r < 1 - d
+ slower      if min r > max of the A/A band and median r > 1 + d
+ unresolved  otherwise
+Validity: the record is valid only if C1, C2 and C3 hold and every swapped arm is "slower" (if a
+swapped arm is not slower, the mechanism is not what is being measured). An invalid record makes
+no claim about spatial arms.
+Meaning: "no gain on this device" if the record is valid and no spatial arm is "faster" at either
+B. Otherwise the faster arms, with their median ratios, are the result for this workload on this
+device; no claim extends to other workloads, devices, drivers, or microbatch counts.
