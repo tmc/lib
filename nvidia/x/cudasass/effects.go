@@ -678,6 +678,11 @@ func globalAccess(inst Instruction) (access, bool) {
 		a.read, a.write = true, true
 	case "LDGSTS":
 		a.read = true
+	case "UBLKCP", "UBLKRED", "UTMALDG", "UTMASTG", "UTMAREDG", "SULD", "SUST", "SURED", "SUATOM":
+		// Bulk and tensor copies address global memory through a uniform
+		// register or a tensor map, surfaces through a descriptor: the
+		// access is real and its parameter is not followed.
+		return access{read: true}, true
 	default:
 		return access{}, false
 	}
