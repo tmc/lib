@@ -40,6 +40,20 @@
 // holds the launch and code facts of one NVIDIA GB10. They are records of
 // that device and say nothing about another.
 //
+// # Launches at once
+//
+// Launches that share a [Launch.Overlap] name run at the same time, each
+// confined to its own SMs ([Launch.SMs]), as stages on separate green
+// contexts do. Each is priced on its own share, as a launch alone is, and
+// the group takes as long as the slowest of them or as long as their DRAM
+// bytes take at the bandwidth the device sustains for that many launches
+// at once ([FactDRAMPair]), whichever is longer. That bandwidth is a
+// device record for the pair's split of SMs, never the single-launch
+// rate divided: without a usable record for the split the candidate is
+// declined, and so is a group of more than two. The GB10 record
+// holds none yet. Every launch of a group still pays the launch floor, as
+// if the launches did not overlap at their ends.
+//
 // # What is not modelled
 //
 // The model prices bytes by memory level, FLOPs, frame bytes and launches
@@ -66,9 +80,11 @@
 //   - Launch boundaries of a kind the device has no record for, and a
 //     dependent launch released part way through the kernel before it
 //     ([Launch.Trigger]): the device records the two ends only.
-//   - Launches that reach different shares of the device, unless each
-//     records its own work ([Launch.Work]); work stated for the whole
-//     candidate cannot be divided among them.
+//   - Launches that reach different shares of the device, or that
+//     overlap, unless each records its own work ([Launch.Work]); work
+//     stated for the whole candidate cannot be divided among them.
+//   - L2 traffic shared by overlapping launches. Each is priced at the
+//     L2 rate as if alone.
 //   - Cache policy. [Launch.CachePolicy] records how a load treats the
 //     caches and no rate prices it. Candidates that differ in it are a
 //     class of their own.

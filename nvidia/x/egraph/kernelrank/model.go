@@ -147,6 +147,13 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	var terms [6]float64
 	var work float64
 	var err error
+	// Launches that overlap take as long as the slowest of them on its
+	// own share, or as long as their DRAM traffic takes at the
+	// bandwidth the device sustains for that many at once, whichever is
+	// longer.
+	var groups []string
+	slowest := make(map[string]float64)
+	dram := make(map[string]float64)
 	for _, p := range f.Parts {
 		var part [5]float64
 		for i, t := range []struct {
@@ -163,7 +170,23 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			}
 			terms[i] += part[i]
 		}
-		work += (max(part[0]+part[1], part[2]+part[3]) + part[4]) / p.Coverage
+		t := (max(part[0]+part[1], part[2]+part[3]) + part[4]) / p.Coverage
+		if p.Overlap == "" {
+			work += t
+			continue
+		}
+		if _, ok := slowest[p.Overlap]; !ok {
+			groups = append(groups, p.Overlap)
+		}
+		slowest[p.Overlap] = max(slowest[p.Overlap], t)
+		dram[p.Overlap] += p.DRAMBytes
+	}
+	for _, g := range groups {
+		bw := f.OverlapDRAM[g]
+		if bw <= 0 {
+			return estimate{}, fmt.Errorf("%w: no %s record for overlap %q on %s", ErrUnknown, FactDRAMPair, g, m.Product)
+		}
+		work += max(slowest[g], dram[g]/bw)
 	}
 	if f.LaunchN > 1 {
 		// One launch per candidate is the same floor on both sides of
@@ -200,6 +223,9 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 	}
 	if terms[4] > 0 {
 		class += "+local"
+	}
+	if len(groups) > 0 {
+		class += "+overlap"
 	}
 	if b.SubmitGaps {
 		class += "+gaps"
@@ -327,7 +353,7 @@ func sameWork(b Boundary, x, y Features) bool {
 	for i, p := range x.Parts {
 		q := y.Parts[i]
 		if p.DRAMBytes != q.DRAMBytes || p.L2Bytes != q.L2Bytes || p.Tensor != q.Tensor || p.Precision != q.Precision ||
-			p.Scalar != q.Scalar || p.LocalBytes != q.LocalBytes {
+			p.Scalar != q.Scalar || p.LocalBytes != q.LocalBytes || p.Overlap != q.Overlap {
 			return false
 		}
 	}

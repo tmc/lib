@@ -199,6 +199,17 @@ type Launch struct {
 	// one entry for each load the record tells apart. Empty means the
 	// record does not say.
 	CachePolicy []CachePolicy `json:"cache_policy,omitempty"`
+
+	// SMs is the number of SMs the launch is confined to, as a green
+	// context confines it. Zero means the whole device.
+	SMs int `json:"sms,omitempty"`
+
+	// Overlap names a group of launches that run at the same time, each
+	// on its own SMs: a launch on one stage's pool beside a launch on
+	// another's. Every launch of a group states its SMs, the groups'
+	// SMs are disjoint, and all run the same Count. Empty means the
+	// launch runs alone.
+	Overlap string `json:"overlap,omitempty"`
 }
 
 // A CachePolicy is how one global load of a kernel treats the caches. It
@@ -493,6 +504,9 @@ func (d Decision) Validate() error {
 		if kind, ok := strings.CutPrefix(name, FactLaunchNs); ok && !slices.Contains(Follows, kind) {
 			return fail("device fact %q: unknown launch boundary %q", name, kind)
 		}
+		if split, ok := pairSplit(name); ok && (split[0] == 0 || f.Value <= 0) {
+			return fail("device fact %q: %g bytes per ns; the name needs two positive SM counts, smaller first, and the value must be positive", name, f.Value)
+		}
 	}
 	switch d.Provenance.Custody {
 	case Local:
@@ -538,6 +552,9 @@ func (d Decision) Validate() error {
 			return fail("candidate %q: tensor FLOPs without an operand precision", c.Name)
 		}
 		if err := c.launchWork(); err != nil {
+			return fail("candidate %q: %v", c.Name, err)
+		}
+		if err := c.checkOverlap(); err != nil {
 			return fail("candidate %q: %v", c.Name, err)
 		}
 		for _, l := range c.Launches {
@@ -637,6 +654,56 @@ func (c Candidate) launchWork() error {
 	case sum.ReadBytes != c.Work.ReadBytes || sum.WriteBytes != c.Work.WriteBytes ||
 		!near(sum.TensorFLOPs, c.Work.TensorFLOPs) || !near(sum.ScalarFLOPs, c.Work.ScalarFLOPs):
 		return fmt.Errorf("work of the launches does not sum to the candidate's work")
+	}
+	return nil
+}
+
+// An overlap is one group of a candidate's launches that run at once.
+type overlap struct {
+	name     string
+	launches []int // indices into the candidate's launches
+	sms      int   // SMs of all of them
+}
+
+// overlaps returns c's overlap groups in the order they first appear.
+func (c Candidate) overlaps() []overlap {
+	var gs []overlap
+	for i, l := range c.Launches {
+		if l.Overlap == "" {
+			continue
+		}
+		j := slices.IndexFunc(gs, func(g overlap) bool { return g.name == l.Overlap })
+		if j < 0 {
+			gs = append(gs, overlap{name: l.Overlap})
+			j = len(gs) - 1
+		}
+		gs[j].launches = append(gs[j].launches, i)
+		gs[j].sms += l.SMs
+	}
+	return gs
+}
+
+// checkOverlap checks what a record can say of its own overlap groups:
+// two or more launches each, each launch with its SMs, all with one
+// count. Whether the SMs fit the device is a question for the device.
+func (c Candidate) checkOverlap() error {
+	for _, l := range c.Launches {
+		if l.SMs < 0 {
+			return fmt.Errorf("launch %s: %d SMs", l.Kernel, l.SMs)
+		}
+		if l.Overlap != "" && l.SMs == 0 {
+			return fmt.Errorf("launch %s overlaps others in %q and does not say which SMs it is confined to", l.Kernel, l.Overlap)
+		}
+	}
+	for _, g := range c.overlaps() {
+		if len(g.launches) < 2 {
+			return fmt.Errorf("overlap %q has one launch", g.name)
+		}
+		for _, i := range g.launches[1:] {
+			if c.Launches[i].Count != c.Launches[g.launches[0]].Count {
+				return fmt.Errorf("overlap %q: launches run %d and %d times", g.name, c.Launches[g.launches[0]].Count, c.Launches[i].Count)
+			}
+		}
 	}
 	return nil
 }

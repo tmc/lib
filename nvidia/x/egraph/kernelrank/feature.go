@@ -45,6 +45,10 @@ type Part struct {
 	Tensor     float64
 	Precision  cudaroofline.Precision
 	Scalar     float64
+
+	// Overlap is the launch's [Launch.Overlap] group, for a part of one
+	// launch that runs beside others.
+	Overlap string
 }
 
 // Features are the structural features of a candidate: what the model
@@ -103,6 +107,11 @@ type Features struct {
 	// name order. A time or a call made from the features carries it.
 	Reported []string
 
+	// OverlapDRAM is, for each overlap group, the DRAM bandwidth the
+	// device recorded for a pair on the group's split of SMs, in bytes
+	// per nanosecond over both launches ([FactDRAMPair]).
+	OverlapDRAM map[string]float64
+
 	// MemoryChecked reports that the working set was compared with a
 	// device memory capacity. Without a capacity record it is false and
 	// the candidate is ranked unchecked.
@@ -134,6 +143,9 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	}
 	rests(FactSMCount, dev.SMs)
 	sms := int(dev.SMs.Value)
+	if err := c.checkOverlap(); err != nil {
+		return f, fmt.Errorf("%w: %v", ErrUnknown, err)
+	}
 	f.Coverage = -1
 	var (
 		mixed bool      // launches reach different shares of the device
@@ -158,17 +170,25 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		if r.ActiveBlocks < 1 {
 			return f, fmt.Errorf("%w: %s: no block fits an SM, limited by %s", ErrIllegal, l.Kernel, r.LimitingFactor)
 		}
+		// A launch confined to some SMs reaches at most those.
+		share := sms
+		if l.SMs > 0 {
+			if l.SMs > sms {
+				return f, fmt.Errorf("%w: %s: confined to %d SMs of %d", ErrIllegal, l.Kernel, l.SMs, sms)
+			}
+			share = l.SMs
+		}
 		lf := LaunchFeatures{
 			Kernel: l.Kernel, Blocks: l.blocks(), Threads: l.threads(),
 			Registers: *l.Registers, SharedBytes: *l.StaticShared + l.DynamicShared, FrameBytes: *l.FrameBytes,
 			ResidentBlocks: r.ActiveBlocks, Limit: r.LimitingFactor, Occupancy: r.Occupancy,
-			Waves: float64(l.blocks()) / float64(sms*r.ActiveBlocks),
+			Waves: float64(l.blocks()) / float64(share*r.ActiveBlocks),
 		}
 		lf.Fill = min(1, lf.Waves)
-		lf.Coverage = float64(min(l.blocks(), sms)) / float64(sms)
+		lf.Coverage = float64(min(l.blocks(), share)) / float64(sms)
 		// Blocks beyond one per SM stack on the SMs already reached,
 		// up to what an SM holds at once; the rest wait their turn.
-		lf.Depth = float64(min(l.blocks(), sms*r.ActiveBlocks)) / float64(min(l.blocks(), sms)) * float64((l.threads()+31)/32)
+		lf.Depth = float64(min(l.blocks(), share*r.ActiveBlocks)) / float64(min(l.blocks(), share)) * float64((l.threads()+31)/32)
 		if len(f.Launches) == 0 {
 			f.Depth = lf.Depth
 		} else if f.Depth != lf.Depth {
@@ -226,7 +246,33 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		f.MemoryChecked = true
 		rests(FactMemoryBytes, dev.MemoryBytes)
 	}
+	groups := c.overlaps()
+	for _, g := range groups {
+		if g.sms > sms {
+			return f, fmt.Errorf("%w: launches overlapping in %q are confined to %d SMs in all, and %s has %d", ErrIllegal, g.name, g.sms, dev.Product, sms)
+		}
+		// Launches at once share the device's DRAM. What that leaves
+		// them is the device's record for the pair on these SMs, not a
+		// share of the bandwidth one launch reaches alone.
+		if len(g.launches) != 2 {
+			return f, fmt.Errorf("%w: %d launches overlap in %q, and a device records DRAM bandwidth only for pairs", ErrUnknown, len(g.launches), g.name)
+		}
+		a, b := c.Launches[g.launches[0]].SMs, c.Launches[g.launches[1]].SMs
+		name := pairName(a, b)
+		fact := dev.DRAMPairs[[2]int{min(a, b), max(a, b)}]
+		if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
+			return f, fmt.Errorf("%w: launches on %d and %d SMs overlap in %q, and %s of %s is %s", ErrUnknown, a, b, g.name, name, dev.Product, orNone(fact.Basis))
+		}
+		rests(name, fact)
+		if f.OverlapDRAM == nil {
+			f.OverlapDRAM = make(map[string]float64)
+		}
+		f.OverlapDRAM[g.name] = fact.Value
+	}
 	switch {
+	case len(groups) > 0 && own != len(c.Launches):
+		// An overlap group is priced launch by launch.
+		return f, fmt.Errorf("%w: launches overlap in %q and %d of %d launches record their own work", ErrUnknown, groups[0].name, own, len(c.Launches))
 	case own != 0 && own != len(c.Launches):
 		return f, fmt.Errorf("%w: %d of %d launches record their own work", ErrUnknown, own, len(c.Launches))
 	case own == 0 && mixed:
@@ -259,7 +305,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 			if l2 {
 				rests(FactL2Bytes, dev.L2Bytes)
 			}
-			p.Kernel, p.Coverage, p.LocalBytes = l.Kernel, f.Launches[i].Coverage, local[i]
+			p.Kernel, p.Coverage, p.LocalBytes, p.Overlap = l.Kernel, f.Launches[i].Coverage, local[i], l.Overlap
 			f.Parts = append(f.Parts, p)
 		}
 	}

@@ -2,6 +2,7 @@ package kernelrank
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/cudadevicetable"
@@ -71,6 +72,16 @@ const (
 	// that passes at one launch boundary of that kind, in nanoseconds:
 	// from the end of the work before it to the start of the launch.
 	FactLaunchNs = "launch_ns:"
+
+	// FactDRAMPair, followed by two SM counts a+b with a <= b, names the
+	// DRAM bandwidth the device sustained while two DRAM-bound launches
+	// ran at once, one confined to a SMs and the other to b others:
+	// bytes per nanosecond, the two launches' rates added. It is the sum
+	// a probe reads for a pair of copies on disjoint green contexts
+	// (package cudaprobe/bwprobe records it per second). A split with
+	// no entry is unknown; one split's bandwidth is not another's. See
+	// [Launch.Overlap].
+	FactDRAMPair = "dram_bytes_per_ns_pair:"
 )
 
 // DeviceFacts are the device numbers a model divides by, each with its
@@ -98,6 +109,10 @@ type DeviceFacts struct {
 	// costs, keyed by how the launch follows the work before it. A kind
 	// with no entry is unknown; one kind's cost is not another's.
 	LaunchNs map[string]Fact
+
+	// DRAMPairs holds the device's record of [FactDRAMPair], keyed by
+	// the two SM counts, smaller first.
+	DRAMPairs map[[2]int]Fact
 }
 
 // LookupDeviceFacts collects what the tree and the record say about dev.
@@ -116,6 +131,12 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 				f.LaunchNs = make(map[string]Fact)
 			}
 			f.LaunchNs[kind] = fact
+		}
+		if split, ok := pairSplit(name); ok && split[0] > 0 {
+			if f.DRAMPairs == nil {
+				f.DRAMPairs = make(map[[2]int]Fact)
+			}
+			f.DRAMPairs[split] = fact
 		}
 	}
 	// The record's own SM count stands unless the table holds one on a
@@ -136,6 +157,37 @@ func LookupDeviceFacts(dev Device) DeviceFacts {
 		f.DRAM, f.Tensor = measuredRates(c)
 	}
 	return f
+}
+
+// pairSplit returns the SM counts a [FactDRAMPair] name carries. ok is
+// false for a name of another fact; a name of this fact that is not two
+// positive decimal counts, smaller first, returns a zero split and true.
+func pairSplit(name string) (split [2]int, ok bool) {
+	s, ok := strings.CutPrefix(name, FactDRAMPair)
+	if !ok {
+		return split, false
+	}
+	a, b, found := strings.Cut(s, "+")
+	if !found {
+		return split, true
+	}
+	for i, x := range []string{a, b} {
+		n, err := strconv.Atoi(x)
+		if err != nil || n < 1 || strconv.Itoa(n) != x {
+			return [2]int{}, true
+		}
+		split[i] = n
+	}
+	if split[0] > split[1] {
+		return [2]int{}, true
+	}
+	return split, true
+}
+
+// pairName returns the [FactDRAMPair] name of two launches on a and b
+// SMs, in either order.
+func pairName(a, b int) string {
+	return fmt.Sprintf("%s%d+%d", FactDRAMPair, min(a, b), max(a, b))
 }
 
 // tableFact returns a cudadevicetable value as a fact on the basis its
