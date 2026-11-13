@@ -14,6 +14,7 @@ import (
 	"github.com/tmc/lib/nvidia/x/cuda"
 	"github.com/tmc/lib/nvidia/x/cudagraph"
 	"github.com/tmc/lib/nvidia/x/cudagreen"
+	"github.com/tmc/lib/nvidia/x/cudalane"
 	"github.com/tmc/lib/nvidia/x/cudalaunch"
 	"github.com/tmc/lib/nvidia/x/cudamem"
 )
@@ -25,7 +26,9 @@ import (
 type serveGreen struct {
 	parts   *cudagreen.Partitions
 	prefill *serveStep
-	worker  serveGreenWorker
+	// lane owns prefill's stream and resources; closing it closes prefill.
+	lane   *cudalane.Lane
+	worker serveGreenWorker
 }
 
 // openServeGreen splits dev's SMs as snapshot's serve.green_decode_sms
@@ -95,7 +98,7 @@ func openServeGreen(dev *cuda.Device, tracker *cudamem.Tracker, step *serveStep,
 		}
 		return nil, fmt.Errorf("serve green: prefill stream: %w", err)
 	}
-	if gr.prefill, err = step.newLane(prefill, tracker); err != nil {
+	if gr.prefill, gr.lane, err = step.newLane(prefill, tracker); err != nil {
 		return nil, fmt.Errorf("serve green: prefill lane: %w", err)
 	}
 	log.Print(serveGreenSummary(plan))
@@ -106,8 +109,12 @@ func openServeGreen(dev *cuda.Device, tracker *cudamem.Tracker, step *serveStep,
 // stream may be in a green context, and then the green contexts.
 func (gr *serveGreen) close(step *serveStep) error {
 	gr.worker.wait()
-	err := errors.Join(gr.prefill.close(), step.close())
-	gr.prefill = nil
+	var err error
+	if gr.lane != nil {
+		err = gr.lane.Close()
+	}
+	err = errors.Join(err, step.close())
+	gr.prefill, gr.lane = nil, nil
 	if gr.parts != nil {
 		err = errors.Join(err, gr.parts.Close())
 		gr.parts = nil
@@ -143,55 +150,63 @@ func (s *serveStep) rebindStream(st *cuda.Stream) error {
 // newLane returns a step on stream that shares s's serveShared state, the
 // weights and KV cache among it, and has its own kernels, activations, host
 // staging and matrix plans, so it can run beside s. Steps of the two must
-// not write the same KV slot. The lane takes ownership of stream. It traces
-// nothing and has no prefix cache. s must be a single-rank bfloat16 step.
-func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (_ *serveStep, err error) {
+// not write the same KV slot. The returned lane owns the step's stream,
+// module and arena and everything the step builds; closing the lane closes
+// the step. newLane takes ownership of stream. The step traces nothing and
+// has no prefix cache. s must be a single-rank bfloat16 step.
+func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (*serveStep, *cudalane.Lane, error) {
 	if s.fp8 || s.tp != nil {
-		return nil, errors.Join(errors.New("serve lane: needs a single-rank bfloat16 step"), stream.Close())
+		return nil, nil, errors.Join(errors.New("serve lane: needs a single-rank bfloat16 step"), stream.Close())
 	}
 	l := s.laneStep()
-	l.stream = stream
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, l.close())
+	ln, err := cudalane.New(stream, tracker, func(ln *cudalane.Lane) error {
+		l.stream, l.arena = ln.Stream(), ln.Arena()
+		var err error
+		if l.pdl {
+			l.mod, err = loadServePDLKernels(l.dev)
+		} else {
+			l.mod, err = loadServeKernels(l.dev, true)
 		}
-	}()
-	if l.pdl {
-		l.mod, err = loadServePDLKernels(l.dev)
-	} else {
-		l.mod, err = loadServeKernels(l.dev, true)
-	}
+		if err != nil {
+			return err
+		}
+		ln.Defer(l.mod.Close)
+		// The lane releases the stream, module and arena; the step's
+		// close releases the rest, including what the step builds later,
+		// such as graphs and its sampler, before the module.
+		ln.Defer(func() error {
+			l.stream, l.mod, l.arena = nil, nil, nil
+			return l.close()
+		})
+		if err := cudalaunch.BindOwned(l.mod, &l.k); err != nil {
+			return err
+		}
+		l.kernelNames = serveKernelNames(&l.k)
+		if l.pdl {
+			l.pdlKernels = servePDLSet(&l.k)
+			l.pdlEdges = map[serveShape]int{}
+			l.pdlChecked = map[serveShape]bool{}
+		}
+		l.attention = l.k.Attention8
+		if s.attention == s.k.Attention4 {
+			l.attention = l.k.Attention4
+		}
+		l.allocActivations(l.arena)
+		if err := l.arena.Err(); err != nil {
+			return fmt.Errorf("allocate: %w", err)
+		}
+		if err := l.dev.WithContext(func() error { return l.persistGateUp(l.dev) }); err != nil {
+			return err
+		}
+		if err := l.allocHostIO(); err != nil {
+			return err
+		}
+		return l.dev.WithContext(func() error { return l.buildPlans(l.runtimeSnapshot.Compiler.CUBLASLtAutotune) })
+	})
 	if err != nil {
-		return nil, fmt.Errorf("serve lane: %w", err)
+		return nil, nil, fmt.Errorf("serve lane: %w", err)
 	}
-	if err := cudalaunch.BindOwned(l.mod, &l.k); err != nil {
-		return nil, fmt.Errorf("serve lane: %w", err)
-	}
-	l.kernelNames = serveKernelNames(&l.k)
-	if l.pdl {
-		l.pdlKernels = servePDLSet(&l.k)
-		l.pdlEdges = map[serveShape]int{}
-		l.pdlChecked = map[serveShape]bool{}
-	}
-	l.attention = l.k.Attention8
-	if s.attention == s.k.Attention4 {
-		l.attention = l.k.Attention4
-	}
-	l.arena = cudamem.NewTrackedArena(l.dev, tracker)
-	l.allocActivations(l.arena)
-	if err := l.arena.Err(); err != nil {
-		return nil, fmt.Errorf("serve lane: allocate: %w", err)
-	}
-	if err := l.dev.WithContext(func() error { return l.persistGateUp(l.dev) }); err != nil {
-		return nil, fmt.Errorf("serve lane: %w", err)
-	}
-	if err := l.allocHostIO(); err != nil {
-		return nil, fmt.Errorf("serve lane: %w", err)
-	}
-	if err := l.dev.WithContext(func() error { return l.buildPlans(l.runtimeSnapshot.Compiler.CUBLASLtAutotune) }); err != nil {
-		return nil, fmt.Errorf("serve lane: %w", err)
-	}
-	return l, nil
+	return l, ln, nil
 }
 
 // laneStep returns the step newLane builds on: s's serveShared state and
