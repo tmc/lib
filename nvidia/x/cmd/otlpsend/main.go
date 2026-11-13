@@ -19,6 +19,7 @@ import (
 
 	"github.com/tmc/lib/nvidia/x/cudaotlp"
 	"github.com/tmc/lib/nvidia/x/redact"
+	"github.com/tmc/lib/nvidia/x/spantrace"
 )
 
 const (
@@ -84,6 +85,8 @@ func resolveAPIKey(keyFile string) (string, error) {
 	return "", errors.New("otlpsend: no Honeycomb ingest key found in HONEYCOMB_API_KEY or ~/.config/honeycomb")
 }
 
+// postOTLPBatch posts an encoded OTLP request with the Honeycomb
+// headers.
 func postOTLPBatch(
 	ctx context.Context,
 	client *http.Client,
@@ -92,37 +95,16 @@ func postOTLPBatch(
 	dataset string,
 	payload []byte,
 ) (statusCode int, rejected int, rejectMsg string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return 0, 0, "", fmt.Errorf("otlpsend: build request: %w", err)
-	}
-	req.Header.Set("Content-Type", contentTypeProtobuf)
-	req.Header.Set("x-honeycomb-team", apiKey)
+	h := http.Header{}
+	h.Set("x-honeycomb-team", apiKey)
 	if ds := strings.TrimSpace(dataset); ds != "" {
-		req.Header.Set("x-honeycomb-dataset", ds)
+		h.Set("x-honeycomb-dataset", ds)
 	}
-	resp, err := client.Do(req)
+	res, err := spantrace.Post(ctx, client, endpoint, h, payload)
 	if err != nil {
-		return 0, 0, "", fmt.Errorf("otlpsend: http post: %w", err)
+		err = fmt.Errorf("otlpsend: %w", err)
 	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, 0, "", fmt.Errorf("otlpsend: read response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(body))
-		if len(msg) > 256 {
-			msg = msg[:256]
-		}
-		return resp.StatusCode, 0, msg, fmt.Errorf("otlpsend: unexpected HTTP status %d: %s", resp.StatusCode, msg)
-	}
-	rejected, rejectMsg, err = cudaotlp.DecodeExportResponse(body)
-	if err != nil {
-		return resp.StatusCode, 0, "", err
-	}
-	return resp.StatusCode, rejected, rejectMsg, nil
+	return res.Status, int(res.Rejected), res.Message, err
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {

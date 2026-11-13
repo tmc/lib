@@ -77,3 +77,35 @@ func TestOTLPSendMockServer(t *testing.T) {
 		t.Fatalf("unexpected summary: %+v", sum)
 	}
 }
+
+func TestPostOTLPBatch(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		resp         otlptest.Response
+		wantCode     int
+		wantRejected int
+		wantMsg      string
+		wantErr      string
+	}{
+		{name: "ok", resp: protobufOK, wantCode: 200},
+		// partial_success { rejected_spans: 2, error_message: "no" }
+		{name: "partial", resp: otlptest.Response{Header: protobufOK.Header, Body: "\x0a\x06\x08\x02\x12\x02no"}, wantCode: 200, wantRejected: 2, wantMsg: "no"},
+		{name: "status", resp: otlptest.Response{Status: 503, Body: "down"}, wantCode: 503, wantMsg: "down", wantErr: "otlpsend: spantrace: post: status 503: down"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := otlptest.NewSink(tt.resp)
+			defer srv.Close()
+			code, rejected, msg, err := postOTLPBatch(context.Background(), srv.Client(), srv.URL+"/v1/traces", "key", " ds ", []byte("x"))
+			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tt.wantErr)
+			}
+			if code != tt.wantCode || rejected != tt.wantRejected || msg != tt.wantMsg {
+				t.Fatalf("postOTLPBatch = %d, %d, %q; want %d, %d, %q", code, rejected, msg, tt.wantCode, tt.wantRejected, tt.wantMsg)
+			}
+			r := srv.Requests()[0]
+			if r.Header.Get("Content-Type") != contentTypeProtobuf || r.Header.Get("x-honeycomb-team") != "key" || r.Header.Get("x-honeycomb-dataset") != "ds" {
+				t.Fatalf("request header = %v", r.Header)
+			}
+		})
+	}
+}
