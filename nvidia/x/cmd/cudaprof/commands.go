@@ -74,6 +74,9 @@ To view register pressure:
   cudaprof pressure [kernel] capture.pprof
   cudaprof inspect --pressure [kernel] capture.pprof
 
+To list the effect contract each launched kernel's SASS gives, and its coverage:
+  cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture.pprof
+
 To view automated kernel optimization advice:
   cudaprof advise [-e] [-limit N] capture.pprof
   cudaprof inspect --advise capture.pprof
@@ -290,6 +293,7 @@ func commands() []command {
 		{name: "window-mark", run: func(args []string) error { return runWindowMarkCommand(args[1:], os.Stdout, monotonicNanos) }},
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},
+		{name: "effects", usage: effectsUsage, run: func(args []string) error { return runEffectsCommand(args[1:], os.Stdout) }},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},
 		{name: "-extract", usage: extractUsage, run: runExtractCommand},
 		{name: "-pack", usage: packUsage, run: runPackCommand},

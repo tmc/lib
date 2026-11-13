@@ -1,0 +1,119 @@
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/google/pprof/profile"
+	"github.com/tmc/lib/nvidia/x/cudacapture"
+)
+
+// effectsCapture is a capture of one module, the sm_90 effects fixture,
+// that launched each named kernel once. A name prefixed "?" is launched
+// with no module label and a symbol no module defines.
+func effectsCapture(t *testing.T, kernels ...string) *cudacapture.Capture {
+	t.Helper()
+	text, err := os.ReadFile("../../cudasass/testdata/effects-sm90.cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cubin, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := os.ReadFile("../../cudasass/testdata/effects-sm90.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cap := &cudacapture.Capture{
+		Profile:         cudacapture.BuildActivityProfile("", 0, nil, nil),
+		Files:           map[string][]byte{"m7.cubin": cubin, "m7.sass": listing},
+		CodeUnavailable: map[string]string{"source": "test", "ptx": "test", "cubin": "test", "sass": "test"},
+		Modules:         []cudacapture.Module{{ID: "m7", DriverID: 7, Code: cudacapture.CodeFiles{CUBIN: "m7.cubin", SASS: "m7.sass"}}},
+	}
+	for _, k := range kernels {
+		label := map[string][]string{"subtype": {"kernel"}, "name": {k}, "module_id": {"7"}}
+		if name, ok := strings.CutPrefix(k, "?"); ok {
+			label = map[string][]string{"subtype": {"kernel"}, "name": {name}}
+		}
+		cap.Profile.Sample = append(cap.Profile.Sample, &profile.Sample{Value: []int64{1000, 0, 0, 1}, Label: label})
+	}
+	return cap
+}
+
+func TestCaptureEffects(t *testing.T) {
+	lib := regexp.MustCompile(defaultLibrary)
+	cap := effectsCapture(t, "fill", "fill", "_Z5scalePfPKff", "?unknown_kernel", "?cublasLt_splitKreduce_kernel")
+	r, err := captureEffects(cap, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ours != 3 || r.Covered != 2 || r.Library != 1 {
+		t.Fatalf("ours %d covered %d library %d, want 3, 2, 1", r.Ours, r.Covered, r.Library)
+	}
+	rows := make(map[string]effectsRow)
+	for _, k := range r.Kernels {
+		rows[k.Kernel] = k
+	}
+	fill := rows["fill"]
+	if fill.Launches != 2 || fill.Target != "sm_90" || !fill.Covered || len(fill.SHA256) != 64 {
+		t.Errorf("fill = %+v", fill)
+	}
+	if len(fill.Params) != 1 || fill.Params[0].Ordinal != 0 || fill.Params[0].Access != "w" || fill.Params[0].Align != 4 {
+		t.Errorf("fill params = %+v, want parameter 0 written, 4-byte aligned", fill.Params)
+	}
+	if u := rows["unknown_kernel"]; u.Covered || u.Clauses["target"] == "" {
+		t.Errorf("unknown_kernel = %+v, want not covered for want of a module", u)
+	}
+	if l := rows["cublasLt_splitKreduce_kernel"]; !l.Library || l.Covered {
+		t.Errorf("library kernel = %+v", l)
+	}
+	if r.ByClause["async"] != 2 || r.ByClause["target"] != 2 {
+		t.Errorf("by clause = %v", r.ByClause)
+	}
+	// A library kernel is never covered, however complete its contract.
+	r, err = captureEffects(effectsCapture(t, "fill", "_Z5scalePfPKff"), regexp.MustCompile(`^fill$`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Ours != 1 || r.Covered != 1 || r.Library != 1 || r.Kernels[1].Kernel != "fill" || r.Kernels[1].Covered {
+		t.Errorf("with fill a library kernel: ours %d covered %d library %d, rows %+v", r.Ours, r.Covered, r.Library, r.Kernels)
+	}
+	if _, err := captureEffects(effectsCapture(t), lib); err == nil {
+		t.Error("a capture with no launches has coverage")
+	}
+}
+
+func TestEffectsCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := cudacapture.WriteDir(dir, effectsCapture(t, "fill", "?unknown_kernel")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		args    []string
+		wantErr string
+	}{
+		{[]string{dir}, ""},
+		{[]string{"-min", "0.5", dir}, ""},
+		{[]string{"-min", "0.51", dir}, "contracts derived for 1 of 2 launched kernels, below 0.51"},
+	} {
+		var out bytes.Buffer
+		err := runEffectsCommand(tt.args, &out)
+		if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+			t.Errorf("effects %v: err = %v, want %q", tt.args, err, tt.wantErr)
+		}
+		text := out.String()
+		for _, want := range []string{
+			"contracts derived for 1 of 2 launched kernels (50%)",
+			"unknown_kernel target: launch names no captured module",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("effects %v: output lacks %q:\n%s", tt.args, want, text)
+			}
+		}
+	}
+}
