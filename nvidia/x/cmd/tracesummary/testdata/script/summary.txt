@@ -1,0 +1,51 @@
+# One row per path of span names, with folded spans counted.
+tracesummary old.json
+cmp stdout table.golden
+
+# -trim removes a prefix from names and attribute keys.
+tracesummary -trim app. old.json
+cmp stdout trimmed.golden
+
+# Two files are summed together.
+tracesummary -trim app. new.json new.json
+stdout '^  shard +4 +6.000 '
+
+# -diff compares two files by path.
+tracesummary -diff -trim app. old.json new.json
+cmp stdout diff.golden
+
+! tracesummary -diff old.json
+stderr 'needs two files'
+! tracesummary
+stderr 'no files'
+! tracesummary missing.json
+stderr 'missing.json'
+! tracesummary empty.json
+stderr 'empty.json: cudaotlp: empty OTLP span batch'
+
+-- old.json --
+{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"loader"}}]},"scopeSpans":[{"scope":{"name":"test"},"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001000","name":"app.load","kind":1,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000020000000","attributes":[{"key":"app.path","value":{"stringValue":"model.bin"}}]},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001001","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000001000000","endTimeUnixNano":"1700000000003000000","attributes":[{"key":"app.dtype","value":{"stringValue":"bf16"}},{"key":"app.index","value":{"intValue":"0"}}],"parentSpanId":"0000000000001000"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001002","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000003000000","endTimeUnixNano":"1700000000006000000","attributes":[{"key":"app.dtype","value":{"stringValue":"bf16"}},{"key":"app.index","value":{"intValue":"1"}}],"parentSpanId":"0000000000001000"}]}]}]}
+{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"loader"}}]},"scopeSpans":[{"scope":{"name":"test"},"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001003","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000006000000","endTimeUnixNano":"1700000000007000000","attributes":[{"key":"app.dtype","value":{"stringValue":"bf16"}},{"key":"app.index","value":{"intValue":"2"}}],"parentSpanId":"0000000000001000","status":{"code":2,"message":"failed"}},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001004","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000007000000","endTimeUnixNano":"1700000000018000000","attributes":[{"key":"trace.folded.count","value":{"intValue":"5"}},{"key":"trace.folded.failed","value":{"intValue":"3"}},{"key":"trace.folded.total_ms","value":{"doubleValue":12.5}}],"parentSpanId":"0000000000001000"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001005","name":"app.read","kind":1,"startTimeUnixNano":"1700000000001000000","endTimeUnixNano":"1700000000002500000","attributes":[],"parentSpanId":"0000000000001001"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001006","name":"app.check","kind":1,"startTimeUnixNano":"1700000000018000000","endTimeUnixNano":"1700000000020000000","attributes":[],"parentSpanId":"0000000000001000"}]}]}]}
+-- new.json --
+{"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"loader"}}]},"scopeSpans":[{"scope":{"name":"test"},"spans":[{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001000","name":"app.load","kind":1,"startTimeUnixNano":"1700000000000000000","endTimeUnixNano":"1700000000015000000","attributes":[{"key":"app.path","value":{"stringValue":"model.bin"}}]},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001001","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000001000000","endTimeUnixNano":"1700000000002000000","attributes":[{"key":"app.dtype","value":{"stringValue":"bf16"}},{"key":"app.index","value":{"intValue":"0"}}],"parentSpanId":"0000000000001000"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001002","name":"app.shard","kind":1,"startTimeUnixNano":"1700000000002000000","endTimeUnixNano":"1700000000004000000","attributes":[{"key":"app.dtype","value":{"stringValue":"bf16"}},{"key":"app.index","value":{"intValue":"1"}}],"parentSpanId":"0000000000001000"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001005","name":"app.read","kind":1,"startTimeUnixNano":"1700000000001000000","endTimeUnixNano":"1700000000001500000","attributes":[],"parentSpanId":"0000000000001001"},{"traceId":"0af7651916cd43dd8448eb211c80319c","spanId":"0000000000001007","name":"app.mmap","kind":1,"startTimeUnixNano":"1700000000004000000","endTimeUnixNano":"1700000000014000000","attributes":[],"parentSpanId":"0000000000001000"}]}]}]}
+-- empty.json --
+{"resourceSpans":[]}
+-- table.golden --
+span          count  total_ms  mean_ms  min_ms  max_ms  failed  shared
+app.load      1      20.000    20.000   20.000  20.000  0       app.path=model.bin
+  app.shard   8      18.500    2.312    1.000   3.000   4       app.dtype=bf16
+    app.read  1      1.500     1.500    1.500   1.500   0
+  app.check   1      2.000     2.000    2.000   2.000   0
+-- trimmed.golden --
+span      count  total_ms  mean_ms  min_ms  max_ms  failed  shared
+load      1      20.000    20.000   20.000  20.000  0       path=model.bin
+  shard   8      18.500    2.312    1.000   3.000   4       dtype=bf16
+    read  1      1.500     1.500    1.500   1.500   0
+  check   1      2.000     2.000    2.000   2.000   0
+-- diff.golden --
+span      count_a  count_b  total_ms_a  total_ms_b  delta_ms  delta_pct
+load      1        1        20.000      15.000      -5.000    -25.0%
+  shard   8        2        18.500      3.000       -15.500   -83.8%
+    read  1        1        1.500       0.500       -1.000    -66.7%
+  check   1        -        2.000       -           -         -
+  mmap    -        1        -           10.000      -         -
