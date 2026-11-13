@@ -174,3 +174,21 @@ func TestGenerate(t *testing.T) {
 		}
 	}
 }
+
+func TestMajor(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    int
+	}{
+		{"Ubuntu clang version 18.1.3 (1ubuntu1)", 18},
+		{"clang version 21.0.0", 21},
+		{"Homebrew clang version 19.1.7", 19},
+		{"Apple clang version 17.0.0 (clang-1700.0.13.5)", 17},
+		{"", 0},
+		{"clang version x", 0},
+	} {
+		if got := major(tc.version); got != tc.want {
+			t.Errorf("major(%q) = %d, want %d", tc.version, got, tc.want)
+		}
+	}
+}
