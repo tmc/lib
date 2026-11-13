@@ -1,0 +1,189 @@
+package bpfprobe
+
+import (
+	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"syscall"
+	"testing"
+)
+
+type fakeSystemAttachment struct{ closed, disabled int }
+
+func (a *fakeSystemAttachment) Close() error   { a.closed++; return nil }
+func (a *fakeSystemAttachment) Disable() error { a.disabled++; return nil }
+
+type fakeSystemBackend struct {
+	attachments []*fakeSystemAttachment
+	cpus        []int
+	failAt      int
+	closed      int
+}
+
+func (b *fakeSystemBackend) attach(c Config, cpu int) (systemAttachment, error) {
+	if c.PID != 0 {
+		panic("system config passed a task PID")
+	}
+	if b.failAt > 0 && len(b.attachments)+1 == b.failAt {
+		return nil, errors.New("injected attach failure")
+	}
+	a := &fakeSystemAttachment{}
+	b.attachments = append(b.attachments, a)
+	b.cpus = append(b.cpus, cpu)
+	return a, nil
+}
+func (b *fakeSystemBackend) close() error                                   { b.closed++; return nil }
+func (b *fakeSystemBackend) forgetTask(uint64, uint64, uint64) (int, error) { return 2, nil }
+func fakeSystem(t *testing.T, max int) (*SystemGroup, *fakeSystemBackend, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "image.so")
+	if err := os.WriteFile(path, []byte{1, 2, 3}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := &fakeSystemBackend{}
+	c, err := validateSystemConfig(SystemConfig{CPUs: []int{1, 3}, MaxAttachments: max})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &SystemGroup{Probe: &Probe{}, config: c, backend: b, images: make(map[string][]systemAttachment), pairs: make(map[string][]uint64), usedPairs: make(map[uint64]bool)}, b, path
+}
+func TestSystemOwnership(t *testing.T) {
+	g, b, path := fakeSystem(t, 8)
+	pair := []Config{{Path: path, OutputPointer: true, CorrelationTag: 1}, {Path: path, OutputPointer: true, CorrelationTag: 1, Return: true}}
+	if err := g.Add("one", pair); err != nil {
+		t.Fatal(err)
+	}
+	if g.AttachmentCount() != 4 || g.Epoch() != 1 {
+		t.Fatal("wrong initial ownership")
+	}
+	if got := b.cpus; len(got) != 4 || got[0] != 1 || got[1] != 3 || got[2] != 1 || got[3] != 3 {
+		t.Fatal(got)
+	}
+	if err := g.Add("two", pair); err == nil {
+		t.Fatal("accepted shared correlation tag")
+	}
+	if err := g.Remove("foreign"); err == nil {
+		t.Fatal("removed foreign image")
+	}
+	if err := g.Remove("one"); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range b.attachments {
+		if a.closed != 1 {
+			t.Fatal("not closed exactly once")
+		}
+	}
+	if err := g.Add("one", pair); err == nil {
+		t.Fatal("reused stale correlation tag")
+	}
+	if g.Epoch() != 2 || g.AttachmentCount() != 0 {
+		t.Fatal("invalid removal counters")
+	}
+	if n, err := g.ForgetTask(1<<32|2, 123, 7); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b.closed != 1 {
+		t.Fatal("shared owner closed twice")
+	}
+}
+func TestSystemRollback(t *testing.T) {
+	g, b, path := fakeSystem(t, 4)
+	b.failAt = 2
+	if err := g.Add("one", []Config{{Path: path}}); err == nil {
+		t.Fatal("accepted failed addition")
+	}
+	if len(b.attachments) != 1 || b.attachments[0].closed != 1 || g.AttachmentCount() != 0 || g.Epoch() != 1 {
+		t.Fatal("failed rollback ownership/epoch")
+	}
+	b.failAt = 0
+	if err := g.Add("one", []Config{{Path: path}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Disable(); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Add("two", []Config{{Path: path}}); err == nil {
+		t.Fatal("added after disable")
+	}
+	for _, a := range b.attachments[1:] {
+		if a.disabled != 1 {
+			t.Fatal("not disabled")
+		}
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+func TestSystemValidation(t *testing.T) {
+	for _, c := range []SystemConfig{{}, {CPUs: []int{-1}, MaxAttachments: 1}, {CPUs: []int{1, 1}, MaxAttachments: 2}, {CPUs: []int{1}, MaxAttachments: 0}, {CPUs: []int{1}, MaxAttachments: 1, Capacity: 8193}} {
+		if _, err := validateSystemConfig(c); err == nil {
+			t.Fatalf("accepted %+v", c)
+		}
+	}
+	g, _, path := fakeSystem(t, 4)
+	for _, c := range []Config{{Path: path, PID: 1}, {Path: path, TGID: 1}, {Path: path, InheritThreads: true}, {Path: path, UserStack: true}, {Path: path, OutputPointer: true, CorrelationTag: 1}, {Path: path, MemoryRead: &MemoryRead{Size: 65}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Offset: 4097}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, Argument: 11}}, {Path: path, MemoryRead: &MemoryRead{Size: 1, SuccessOnly: true}}} {
+		if err := g.Add("invalid", []Config{c}); err == nil {
+			t.Fatalf("accepted %+v", c)
+		}
+	}
+	var zero SystemGroup
+	if err := zero.Add("one", []Config{{Path: path}}); err == nil {
+		t.Fatal("zero group accepted addition")
+	}
+	if _, err := g.ForgetTask(1, 0, 0); err == nil {
+		t.Fatal("accepted incomplete identity")
+	}
+	if _, err := validateConfig(Config{Path: path, PID: -1}); err == nil {
+		t.Fatal("ordinary attach accepted system mode")
+	}
+}
+
+type fakeTaskMap struct {
+	keys    map[string]bool
+	deletes []string
+}
+
+func (m *fakeTaskMap) NextKey(key, next []byte) error {
+	var keys []string
+	for k := range m.keys {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if key == nil || k > string(key) {
+			copy(next, k)
+			return nil
+		}
+	}
+	return syscall.ENOENT
+}
+func (m *fakeTaskMap) Delete(key []byte) error {
+	if !m.keys[string(key)] {
+		return syscall.ENOENT
+	}
+	delete(m.keys, string(key))
+	m.deletes = append(m.deletes, string(key))
+	return nil
+}
+func TestForgetExactTask(t *testing.T) {
+	m := &fakeTaskMap{keys: make(map[string]bool)}
+	for _, identity := range [][3]uint64{{1, 2, 3}, {1, 2, 4}, {1, 3, 3}, {2, 2, 3}} {
+		key := make([]byte, 40)
+		for i, x := range identity {
+			binary.LittleEndian.PutUint64(key[i*8:], x)
+		}
+		m.keys[string(key)] = true
+	}
+	n, err := forgetTaskMap(m, 40, 1, 2, 3)
+	if err != nil || n != 1 || len(m.keys) != 3 {
+		t.Fatal(n, err, len(m.keys))
+	}
+}

@@ -3,7 +3,6 @@
 package bpfprobe
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -115,7 +114,7 @@ func AttachGroup(configs []Config) (_ *Group, err error) {
 	stackFD := -1
 	outputFD, depthFD := -1, -1
 	for _, c := range validated {
-		if c.OutputPointer {
+		if usesOutputMaps(c) {
 			var files []*os.File
 			outputFD, depthFD, files, err = outputMaps(g.Probe)
 			if err != nil {
@@ -183,7 +182,7 @@ func attachGroupMember(g *Group, c Config, p *Probe) (err error) {
 			return err
 		}
 	}
-	if c.OutputPointer {
+	if usesOutputMaps(c) {
 		if len(g.extras) != 2 {
 			return errors.New("bpf probe: missing group output maps")
 		}
@@ -242,7 +241,7 @@ func Attach(config Config) (_ *Probe, err error) {
 		return nil, err
 	}
 	outputFD, depthFD := -1, -1
-	if c.OutputPointer {
+	if usesOutputMaps(c) {
 		var files []*os.File
 		outputFD, depthFD, files, err = outputMaps(p)
 		if err != nil {
@@ -267,8 +266,12 @@ func Attach(config Config) (_ *Probe, err error) {
 	return p, nil
 }
 
-func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD int) (err error) {
-	p.program, _, err = bpfload.Load(bpfload.ProgramSpec{Type: 2, Instructions: program(ringFD, countFD, c.Tag, c.Return, c.OutputPointer, outputFD, depthFD, c.CorrelationTag, c.TGID, c.generationOffset, c.execOffset, c.execSize, c.UserStack, stackFD)})
+func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD int) error {
+	return attachAt(c, p, ringFD, countFD, outputFD, depthFD, stackFD, c.PID, -1)
+}
+
+func attachAt(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD, pid, cpu int) (err error) {
+	p.program, _, err = bpfload.Load(bpfload.ProgramSpec{Type: 2, Instructions: programConfig(c, ringFD, countFD, outputFD, depthFD, stackFD)})
 	if err != nil {
 		return err
 	}
@@ -313,7 +316,7 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD in
 		Wakeup, BPType                                     uint32
 		Config1, Config2                                   uint64
 	}{Type: uint32(pmu), Size: 72, Config: configBits, Bits: 1, Config1: uint64(uintptr(unsafe.Pointer(&path[0]))), Config2: c.Offset}
-	fd, _, errno := syscall.Syscall6(sysPerfEventOpen, uintptr(unsafe.Pointer(&attr)), uintptr(c.PID), ^uintptr(0), ^uintptr(0), 8, 0)
+	fd, _, errno := syscall.Syscall6(sysPerfEventOpen, uintptr(unsafe.Pointer(&attr)), uintptr(pid), uintptr(cpu), ^uintptr(0), 8, 0)
 	runtime.KeepAlive(path)
 	if errno != 0 {
 		return fmt.Errorf("bpf probe: perf open: %w", errno)
@@ -329,300 +332,8 @@ func attachTo(c Config, p *Probe, ringFD, countFD, outputFD, depthFD, stackFD in
 }
 
 func program(ringFD, countFD int, tag uint64, returning, outputPointer bool, outputFD, depthFD int, pair uint64, tgid uint32, generationOffset, execOffset, execSize uint32, userStack bool, stackFD int) []byte {
-	var out []byte
-	labels := make(map[string]int)
-	type fixup struct {
-		index int
-		label string
-	}
-	var fixups []fixup
-	emit := func(code, dst, src byte, offset int16, imm int32) {
-		b := make([]byte, 8)
-		b[0] = code
-		b[1] = dst | src<<4
-		binary.LittleEndian.PutUint16(b[2:], uint16(offset))
-		binary.LittleEndian.PutUint32(b[4:], uint32(imm))
-		out = append(out, b...)
-	}
-	imm64 := func(dst byte, src byte, value uint64) {
-		emit(0x18, dst, src, 0, int32(value))
-		emit(0, 0, 0, 0, int32(value>>32))
-	}
-	label := func(name string) { labels[name] = len(out) / 8 }
-	jump := func(code, dst, src byte, imm int32, name string) {
-		fixups = append(fixups, fixup{len(out) / 8, name})
-		emit(code, dst, src, 0, imm)
-	}
-	emit(0xb7, 9, 0, 0, 0) // output acquisition flags survive helper calls
-	emit(0xbf, 6, 1, 0, 0) // preserve pt_regs
-	emit(0x85, 0, 0, 0, 5)
-	emit(0x7b, 10, 0, -168, 0) // ktime
-	emit(0x62, 10, 0, -24, 0)
-	emit(0x62, 10, 0, -20, 0)
-	emit(0x85, 0, 0, 0, 35)
-	emit(0xbf, 3, 0, 0, 0)
-	emit(0x07, 3, 0, 0, int32(generationOffset))
-	emit(0xbf, 1, 10, 0, 0)
-	emit(0x07, 1, 0, 0, -24)
-	emit(0xb7, 2, 0, 0, 8)
-	emit(0x85, 0, 0, 0, 113)
-	jump(0x55, 0, 0, 0, "generationmissing")
-	emit(0x79, 0, 10, -24, 0)
-	jump(0x55, 0, 0, 0, "generationdone")
-	label("generationmissing")
-	emit(0xb7, 9, 0, 0, 1<<22)
-	label("generationdone")
-	emit(0x62, 10, 0, -16, 0)
-	emit(0x62, 10, 0, -12, 0)
-	emit(0x85, 0, 0, 0, 35)
-	emit(0xbf, 3, 0, 0, 0)
-	emit(0x07, 3, 0, 0, int32(execOffset))
-	emit(0xbf, 1, 10, 0, 0)
-	emit(0x07, 1, 0, 0, -16)
-	emit(0xb7, 2, 0, 0, int32(execSize))
-	emit(0x85, 0, 0, 0, 113)
-	jump(0x15, 0, 0, 0, "execdone")
-	emit(0x47, 9, 0, 0, 1<<23)
-	label("execdone")
-
-	emit(0x85, 0, 0, 0, 14)
-	if tgid != 0 {
-		emit(0xbf, 1, 0, 0, 0)
-		emit(0x77, 1, 0, 0, 32)
-		jump(0x55, 1, 0, int32(tgid), "exit")
-	}
-	emit(0x7b, 10, 0, -160, 0) // pid/tgid
-	imm64(1, 0, tag)
-	emit(0x7b, 10, 1, -152, 0)
-	// Initialize the complete argument area before optional user-memory reads.
-	emit(0xb7, 1, 0, 0, 0)
-	for i := 0; i < 11; i++ {
-		emit(0x7b, 10, 1, int16(-144+8*i), 0)
-	}
-
-	if outputPointer {
-		jump(0x55, 9, 0, 0, "outputdone")
-		lookup := func(fd int, key int32) {
-			imm64(1, 1, uint64(fd))
-			emit(0xbf, 2, 10, 0, 0)
-			emit(0x07, 2, 0, 0, key)
-			emit(0x85, 0, 0, 0, 1)
-		}
-		update := func(fd int, key, value int32) {
-			imm64(1, 1, uint64(fd))
-			emit(0xbf, 2, 10, 0, 0)
-			emit(0x07, 2, 0, 0, key)
-			emit(0xbf, 3, 10, 0, 0)
-			emit(0x07, 3, 0, 0, value)
-			emit(0xb7, 4, 0, 0, 0)
-			emit(0x85, 0, 0, 0, 2)
-		}
-		remove := func(fd int, key int32) {
-			imm64(1, 1, uint64(fd))
-			emit(0xbf, 2, 10, 0, 0)
-			emit(0x07, 2, 0, 0, key)
-			emit(0x85, 0, 0, 0, 3)
-		}
-		// PID/TGID and explicit entry/return pair key, followed by nesting depth.
-		emit(0x79, 1, 10, -160, 0)
-		emit(0x7b, 10, 1, -208, 0)
-		emit(0x79, 1, 10, -24, 0)
-		emit(0x7b, 10, 1, -200, 0)
-		emit(0x79, 1, 10, -16, 0)
-		emit(0x7b, 10, 1, -192, 0)
-		imm64(1, 0, pair)
-		emit(0x7b, 10, 1, -184, 0)
-		lookup(depthFD, -208)
-		if !returning {
-			emit(0xb7, 8, 0, 0, 1)
-			jump(0x15, 0, 0, 0, "newdepth")
-			emit(0x79, 8, 0, 0, 0)
-			emit(0x07, 8, 0, 0, 1)
-			label("newdepth")
-			emit(0x7b, 10, 8, -216, 0)
-			update(depthFD, -208, -216)
-			jump(0x55, 0, 0, 0, "maperror")
-			jump(0x25, 8, 0, 8, "overflow")
-			emit(0x7b, 10, 8, -176, 0)
-			emit(0x79, 1, 6, argumentRegisterOffsets[0], 0)
-			emit(0x7b, 10, 1, -224, 0)
-			update(outputFD, -208, -224)
-			jump(0x55, 0, 0, 0, "maperror")
-			jump(0x05, 0, 0, 0, "outputdone")
-		} else {
-			jump(0x15, 0, 0, 0, "missing")
-			emit(0x79, 8, 0, 0, 0)
-			jump(0x15, 8, 0, 0, "missing")
-			emit(0xbf, 7, 8, 0, 0)
-			emit(0x07, 7, 0, 0, -1)
-			emit(0x7b, 10, 7, -216, 0)
-			jump(0x15, 7, 0, 0, "deletedepth")
-			update(depthFD, -208, -216)
-			jump(0x55, 0, 0, 0, "maperror")
-			jump(0x05, 0, 0, 0, "depthdone")
-			label("deletedepth")
-			remove(depthFD, -208)
-			jump(0x55, 0, 0, 0, "maperror")
-			label("depthdone")
-			jump(0x25, 8, 0, 8, "overflow")
-			emit(0x7b, 10, 8, -176, 0)
-			lookup(outputFD, -208)
-			jump(0x15, 0, 0, 0, "missing")
-			emit(0x79, 7, 0, 0, 0)
-			remove(outputFD, -208)
-			jump(0x55, 0, 0, 0, "maperror")
-			emit(0x79, 0, 6, returnRegisterOffset, 0)
-			emit(0xbc, 0, 0, 0, 0)
-			jump(0x55, 0, 0, 0, "outputdone") // CUresult/int low32
-			emit(0xbf, 1, 10, 0, 0)
-			emit(0x07, 1, 0, 0, -144)
-			emit(0xb7, 2, 0, 0, 8)
-			emit(0xbf, 3, 7, 0, 0)
-			emit(0x85, 0, 0, 0, 112)
-			jump(0x55, 0, 0, 0, "unreadable")
-			emit(0xb7, 9, 0, 0, 1<<17)
-			jump(0x05, 0, 0, 0, "outputdone")
-		}
-		if returning {
-			label("missing")
-			emit(0xb7, 9, 0, 0, 1<<18)
-			jump(0x05, 0, 0, 0, "outputdone")
-		}
-		label("overflow")
-		emit(0xb7, 9, 0, 0, 1<<19)
-		jump(0x05, 0, 0, 0, "outputdone")
-		if returning {
-			label("unreadable")
-			emit(0xb7, 9, 0, 0, 1<<20)
-			jump(0x05, 0, 0, 0, "outputdone")
-		}
-		label("maperror")
-		emit(0xb7, 9, 0, 0, 1<<21)
-		label("outputdone")
-	}
-	if !returning {
-		offsets := argumentRegisterOffsets
-		for i, offset := range offsets {
-			emit(0x79, 1, 6, offset, 0)
-			emit(0x7b, 10, 1, int16(-144+8*i), 0)
-		}
-		emit(0xbf, 1, 10, 0, 0)
-		emit(0x07, 1, 0, 0, int32(-144+8*len(offsets)))
-		emit(0xb7, 2, 0, 0, int32(8*(11-len(offsets))))
-		emit(0x79, 3, 6, stackPointerOffset, 0)
-		emit(0x07, 3, 0, 0, stackArgumentOffset)
-		emit(0x85, 0, 0, 0, 112)
-		emit(0xb7, 1, 0, 0, int32((1<<len(offsets))-1))
-		emit(0x55, 0, 0, 1, 0)
-		emit(0xb7, 1, 0, 0, 0x7ff)
-	} else {
-		emit(0xb7, 1, 0, 0, 1<<16)
-	}
-	emit(0x4f, 1, 9, 0, 0)
-	emit(0x7b, 10, 1, -32, 0) // argument and output presence flags
-	for i, offset := range []int16{returnRegisterOffset, stackPointerOffset, instructionPointerOffset} {
-		emit(0x79, 1, 6, offset, 0)
-		emit(0x7b, 10, 1, int16(-56+8*i), 0)
-	}
-
-	// An explicit requested bit distinguishes omitted collection from failure.
-	emit(0xb7, 0, 0, 0, -1)
-	emit(0x7b, 10, 0, -8, 0)
-	if userStack {
-		emit(0xbf, 1, 6, 0, 0)
-		imm64(2, 1, uint64(stackFD))
-		emit(0xb7, 3, 0, 0, 256)
-		emit(0x85, 0, 0, 0, 27)
-		emit(0x7b, 10, 0, -8, 0)
-		jump(0x75, 0, 0, 0, "stackok")
-		emit(0x47, 9, 0, 0, 1<<25)
-		label("stackok")
-		emit(0x79, 1, 10, -32, 0)
-		emit(0x47, 1, 0, 0, 1<<24)
-		emit(0x4f, 1, 9, 0, 0)
-		emit(0x7b, 10, 1, -32, 0)
-	}
-	imm64(1, 1, uint64(ringFD))
-	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -168)
-	emit(0xb7, 3, 0, 0, 168)
-	emit(0xb7, 4, 0, 0, 0)
-	emit(0x85, 0, 0, 0, 130)
-	// Store index 0 for successful submission, 1 for a refused/full ring.
-	emit(0xb7, 1, 0, 0, 0)
-	emit(0x55, 0, 0, 1, 0)
-	emit(0x05, 0, 0, 1, 0)
-	emit(0xb7, 1, 0, 0, 1)
-	emit(0x63, 10, 1, -168, 0)
-	imm64(1, 1, uint64(countFD))
-	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -168)
-	emit(0x85, 0, 0, 0, 1)
-	emit(0x15, 0, 0, 2, 0)
-	emit(0xb7, 1, 0, 0, 1)
-	emit(0xdb, 0, 1, 0, 0)
-
-	if outputPointer {
-		// Every state failure increments a separate bounded counter, even if the
-		// corresponding event could not be submitted to a full ring.
-		for bit := 18; bit <= 21; bit++ {
-			emit(0xbf, 1, 9, 0, 0)
-			emit(0x57, 1, 0, 0, 1<<bit)
-			jump(0x15, 1, 0, 0, fmt.Sprintf("state%d", bit))
-			emit(0x62, 10, 0, -168, int32(bit-16))
-			imm64(1, 1, uint64(countFD))
-			emit(0xbf, 2, 10, 0, 0)
-			emit(0x07, 2, 0, 0, -168)
-			emit(0x85, 0, 0, 0, 1)
-			jump(0x15, 0, 0, 0, fmt.Sprintf("state%d", bit))
-			emit(0xb7, 1, 0, 0, 1)
-			emit(0xdb, 0, 1, 0, 0)
-			label(fmt.Sprintf("state%d", bit))
-		}
-	}
-	emit(0xbf, 1, 9, 0, 0)
-	emit(0x57, 1, 0, 0, 1<<22)
-	jump(0x15, 1, 0, 0, "generationcounterdone")
-	emit(0x62, 10, 0, -168, 6)
-	imm64(1, 1, uint64(countFD))
-	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -168)
-	emit(0x85, 0, 0, 0, 1)
-	jump(0x15, 0, 0, 0, "generationcounterdone")
-	emit(0xb7, 1, 0, 0, 1)
-	emit(0xdb, 0, 1, 0, 0)
-	label("generationcounterdone")
-	emit(0xbf, 1, 9, 0, 0)
-	emit(0x57, 1, 0, 0, 1<<23)
-	jump(0x15, 1, 0, 0, "execcounterdone")
-	emit(0x62, 10, 0, -168, 7)
-	imm64(1, 1, uint64(countFD))
-	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -168)
-	emit(0x85, 0, 0, 0, 1)
-	jump(0x15, 0, 0, 0, "execcounterdone")
-	emit(0xb7, 1, 0, 0, 1)
-	emit(0xdb, 0, 1, 0, 0)
-	label("execcounterdone")
-
-	emit(0xbf, 1, 9, 0, 0)
-	emit(0x57, 1, 0, 0, 1<<25)
-	jump(0x15, 1, 0, 0, "stackcounterdone")
-	emit(0x62, 10, 0, -168, 8)
-	imm64(1, 1, uint64(countFD))
-	emit(0xbf, 2, 10, 0, 0)
-	emit(0x07, 2, 0, 0, -168)
-	emit(0x85, 0, 0, 0, 1)
-	jump(0x15, 0, 0, 0, "stackcounterdone")
-	emit(0xb7, 1, 0, 0, 1)
-	emit(0xdb, 0, 1, 0, 0)
-	label("stackcounterdone")
-	label("exit")
-	emit(0xb7, 0, 0, 0, 0)
-	emit(0x95, 0, 0, 0, 0)
-	for _, f := range fixups {
-		offset := labels[f.label] - f.index - 1
-		binary.LittleEndian.PutUint16(out[f.index*8+2:], uint16(int16(offset)))
-	}
-	return out
+	return programConfig(Config{Tag: tag, Return: returning, OutputPointer: outputPointer, CorrelationTag: pair, TGID: tgid, generationOffset: generationOffset, execOffset: execOffset, execSize: execSize, UserStack: userStack}, ringFD, countFD, outputFD, depthFD, stackFD)
+}
+func programConfig(c Config, ringFD, countFD, outputFD, depthFD, stackFD int) []byte {
+	return buildProgram(c, ringFD, countFD, outputFD, depthFD, stackFD, registerABI{returnRegisterOffset, stackPointerOffset, instructionPointerOffset, stackArgumentOffset, argumentRegisterOffsets})
 }

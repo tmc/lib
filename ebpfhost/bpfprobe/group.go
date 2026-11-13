@@ -128,7 +128,7 @@ func (g *Group) Add(configs []Config, verify func() error) error {
 		if c.UserStack && g.stacks == nil {
 			return errors.New("bpf probe: group has no stack map")
 		}
-		if c.OutputPointer && len(g.extras) != 2 {
+		if usesOutputMaps(c) && len(g.extras) != 2 {
 			return errors.New("bpf probe: group has no output maps")
 		}
 		if (c.generationOffset != 0 && c.generationOffset != g.TaskStartOffset) || (c.execOffset != 0 && c.execOffset != g.TaskExecOffset) || (c.execSize != 0 && c.execSize != g.TaskExecSize) {

@@ -31,3 +31,6 @@ func OpenMap(string, bool) (*Object, MapInfo, error)  { return nil, MapInfo{}, E
 func (o *Object) MapInfo() (MapInfo, error)           { return MapInfo{}, ErrUnsupported }
 func (o *Object) Lookup([]byte, []byte) error         { return ErrUnsupported }
 func (o *Object) Update([]byte, []byte, uint64) error { return ErrUnsupported }
+
+func (o *Object) Delete([]byte) error          { return ErrUnsupported }
+func (o *Object) NextKey([]byte, []byte) error { return ErrUnsupported }

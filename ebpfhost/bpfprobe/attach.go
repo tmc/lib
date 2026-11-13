@@ -13,7 +13,8 @@ import (
 
 // Config identifies one uprobe file offset on a single Linux task (thread).
 // Callers must explicitly attach each thread they intend to observe. PID -1
-// and system-wide capture are refused. Offset is an ELF file offset, not a
+// and system-wide capture are refused by Attach; use AttachSystemGroup for
+// explicit system-wide attachment. Offset is an ELF file offset, not a
 // runtime virtual address. Return requests a uretprobe.
 type Config struct {
 	// UserStack captures up to eight user instruction addresses in a bounded
@@ -25,11 +26,15 @@ type Config struct {
 	Tag       uint64
 	Return    bool
 	Capacity  int
-	// OutputPointer captures an eight-byte value through argument zero on
+	// OutputPointer captures an eight-byte value through OutputArgument on
 	// successful (low 32-bit status zero) return. Entry and return probes must
 	// share a nonzero CorrelationTag. Per-task nesting is bounded to eight;
 	// maps are bounded to 4096 bindings and state failures remain explicit.
-	OutputPointer  bool
+	OutputPointer bool
+	// OutputArgument selects the scalar argument containing OutputPointer.
+	OutputArgument uint8
+	// MemoryRead requests a bounded copy of user memory.
+	MemoryRead     *MemoryRead
 	CorrelationTag uint64
 	// InheritThreads is unsupported and rejected before attachment. Linux perf
 	// reinitializes inherited uprobes in the child, which can prevent thread
@@ -38,6 +43,24 @@ type Config struct {
 	TGID                 uint32
 	generationOffset     uint32
 	execOffset, execSize uint32
+}
+
+// MemoryRead selects user memory relative to a scalar argument. Size must be
+// 1..64 and Offset at most 4096. AtReturn saves the pointer at entry and reads
+// it on the paired return, requiring a nonzero CorrelationTag on both probes.
+// SuccessOnly gates return reads on a zero low 32-bit status. Argument is an
+// observed ABI slot, not a source-language parameter index.
+type MemoryRead struct {
+	Argument    uint8
+	Offset      uint32
+	Size        uint16
+	AtReturn    bool
+	SuccessOnly bool
+}
+
+// usesOutputMaps reports whether c saves entry state for its paired return.
+func usesOutputMaps(c Config) bool {
+	return c.OutputPointer || c.MemoryRead != nil && c.MemoryRead.AtReturn
 }
 
 // OutputFailures reports missing entry state, nesting overflow, user-memory
@@ -75,16 +98,22 @@ func (p *Probe) OutputFailures() (OutputFailures, error) {
 // ArgumentsMask marks successfully acquired slots. Return probes have no
 // arguments; ReturnValue alone is the return register observation.
 type Event struct {
-	UserStackRequested    bool
-	StackID               int64
-	Stack                 []uint64
-	StackUnavailable      string
-	ExecID                uint64
-	ExecIDKnown           bool
-	ThreadGeneration      uint64
-	ThreadGenerationKnown bool
-	OutputKnown           bool
-	Output                uint64
+	// MemoryRequested distinguishes a configured read from omitted collection.
+	// MemoryKnown means the entire requested copy succeeded. MemoryError uses
+	// the same bits as OutputError. Memory is owned by this event.
+	MemoryRequested, MemoryKnown bool
+	MemoryError                  uint32
+	Memory                       []byte
+	UserStackRequested           bool
+	StackID                      int64
+	Stack                        []uint64
+	StackUnavailable             string
+	ExecID                       uint64
+	ExecIDKnown                  bool
+	ThreadGeneration             uint64
+	ThreadGenerationKnown        bool
+	OutputKnown                  bool
+	Output                       uint64
 	// OutputError bits mark missing state (1), depth overflow (2), unreadable
 	// user memory (4), and map operation failure (8).
 	OutputError                                   uint32
@@ -95,9 +124,10 @@ type Event struct {
 	ReturnValue, StackPointer, InstructionPointer uint64
 }
 
-// DecodeEvent decodes the fixed little-endian normalized uprobe wire record.
+// DecodeEvent decodes a little-endian normalized uprobe record. Legacy
+// records contain 168 bytes; configured memory reads append a 72-byte footer.
 func DecodeEvent(data []byte) (Event, error) {
-	if len(data) != 168 {
+	if len(data) != 168 && len(data) != 240 {
 		return Event{}, errors.New("bpf probe: invalid event size")
 	}
 	var words [21]uint64
@@ -130,6 +160,19 @@ func DecodeEvent(data []byte) (Event, error) {
 	}
 	if !e.ReturnKnown {
 		copy(e.Arguments[:], words[3:14])
+	}
+	if len(data) == 240 {
+		meta := binary.LittleEndian.Uint64(data[232:])
+		size := int(meta & 0xffff)
+		e.MemoryRequested = meta&(1<<16) != 0
+		e.MemoryKnown = meta&(1<<17) != 0
+		e.MemoryError = uint32(meta>>18) & 15
+		if meta & ^uint64(0x3fffff) != 0 || size > 64 || (e.MemoryRequested && size == 0) || (!e.MemoryRequested && meta != 0) || (e.MemoryKnown && (!e.MemoryRequested || e.MemoryError != 0)) {
+			return Event{}, errors.New("bpf probe: invalid memory flags")
+		}
+		if e.MemoryKnown {
+			e.Memory = append([]byte(nil), data[168:168+size]...)
+		}
 	}
 	return e, nil
 }
@@ -253,6 +296,25 @@ func (p *Probe) Close() error {
 func validateConfig(c Config) (Config, error) {
 	if c.InheritThreads {
 		return c, errors.New("bpf probe: perf uprobe inheritance unsupported: child initialization can fail")
+	}
+	if c.OutputArgument > 10 {
+		return c, errors.New("bpf probe: output argument outside 0..10")
+	}
+	if m := c.MemoryRead; m != nil {
+		if c.OutputPointer {
+			return c, errors.New("bpf probe: conflicting memory reads")
+		}
+		if m.Argument > 10 || m.Size == 0 || m.Size > 64 || m.Offset > 4096 {
+			return c, errors.New("bpf probe: invalid memory read bounds")
+		}
+		if m.AtReturn && c.CorrelationTag == 0 {
+			return c, errors.New("bpf probe: memory correlation tag required")
+		}
+		if !m.AtReturn && (c.Return || m.SuccessOnly) {
+			return c, errors.New("bpf probe: entry memory read cannot require return")
+		}
+		copy := *m
+		c.MemoryRead = &copy
 	}
 	if c.OutputPointer && c.CorrelationTag == 0 {
 		return c, errors.New("bpf probe: output correlation tag required")

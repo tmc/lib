@@ -271,6 +271,16 @@ func (o *Object) Update(key, value []byte, flags uint64) error {
 	}
 	return o.mapOp(2, key, value, flags)
 }
+
+// Delete removes a key from an ordinary fixed-size map. Missing keys return
+// an error wrapping syscall.ENOENT. It does not remove pinned objects.
+func (o *Object) Delete(key []byte) error { return o.mapOp(3, key, nil, 0) }
+
+// NextKey copies the next key in kernel iteration order. A nil key starts
+// iteration. The result is not a snapshot; concurrent changes can restart
+// iteration. End of iteration returns an error wrapping syscall.ENOENT.
+func (o *Object) NextKey(key, next []byte) error { return o.mapOp(4, key, next, 0) }
+
 func (o *Object) mapOp(cmd uintptr, key, value []byte, flags uint64) error {
 	if o == nil {
 		return ErrClosed
@@ -293,7 +303,17 @@ func (o *Object) mapOp(cmd uintptr, key, value []byte, flags uint64) error {
 	default:
 		return errors.New("bpf: unsupported map value layout")
 	}
-	if uint64(len(key)) != uint64(info.KeySize) || uint64(len(value)) != uint64(info.ValueSize) {
+	keySize, valueSize := int(info.KeySize), int(info.ValueSize)
+	if cmd == 3 {
+		valueSize = 0
+	}
+	if cmd == 4 {
+		valueSize = keySize
+		if key == nil {
+			keySize = 0
+		}
+	}
+	if len(key) != keySize || len(value) != valueSize {
 		return errors.New("bpf: map key or value size mismatch")
 	}
 	attr := struct {

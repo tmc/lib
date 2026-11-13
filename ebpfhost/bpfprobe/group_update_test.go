@@ -115,6 +115,10 @@ func TestGroupAddValidation(t *testing.T) {
 		{"capacity", func(g *Group, c *Config) { c.Capacity = 2 << 20 }},
 		{"stack", func(g *Group, c *Config) { c.UserStack = true }},
 		{"output", func(g *Group, c *Config) { c.OutputPointer = true; c.CorrelationTag = 1 }},
+		{"return memory", func(g *Group, c *Config) {
+			c.MemoryRead = &MemoryRead{Size: 8, AtReturn: true}
+			c.CorrelationTag = 1
+		}},
 		{"layout", func(g *Group, c *Config) { c.execOffset = 9 }},
 		{"inherit", func(g *Group, c *Config) { c.InheritThreads = true }},
 		{"limit", func(g *Group, c *Config) { g.probes = make([]*Probe, 256) }},
