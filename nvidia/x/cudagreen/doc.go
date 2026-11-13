@@ -95,6 +95,16 @@
 // one class, so [Open]'s partitions take whole groups of a class, 8 of its
 // 12 SMs.
 //
+// [OpenDomains] opens partitions from CUDA locality domains: it splits
+// the SMs with cuDevSmResourceSplit and DevSmResourceGroupLocalityDomainId,
+// so the driver chooses the SMs of each domain, and a [DomainSpec] may
+// also take the domain's supplemental SMs. [DomainSMs] asks the driver
+// how many SMs each spec would get without creating anything. Domains
+// matter on B200-, GB200- and GB300-class parts, which have more than one;
+// on a device with one, domain 0 is the whole device. The GB10's system
+// driver (13000) has no cuDevSmResourceSplit, so [SupportedDomains]
+// refuses it.
+//
 // This package is outside the compatibility promise of
 // github.com/tmc/lib/nvidia. Its API may change or be removed in patch
 // releases.
