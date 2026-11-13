@@ -70,14 +70,10 @@ func TestOwnedActivationRoundTripOracle(t *testing.T) {
 						amax64 = av
 					}
 				}
-				clamped := math.Max(amax64, 1e-12)
-				ratio32 := float64(float32(clamped / 448.0))
-				wantExp := int(math.Ceil(math.Log2(ratio32))) + 127
-				if wantExp < 0 {
-					wantExp = 0
-				}
-				if wantExp > 254 {
-					wantExp = 254
+				ratio32 := float64(float32(amax64 / 448.0))
+				wantExp := 0
+				if ratio32 > 0 {
+					wantExp = min(max(int(math.Ceil(math.Log2(ratio32)))+127, 0), 254)
 				}
 				gotExp := int(act.UE8M0Scales[r*layout.ScaleStride+blk])
 				if gotExp != wantExp {

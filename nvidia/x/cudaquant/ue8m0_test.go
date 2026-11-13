@@ -32,9 +32,13 @@ func TestUE8M0ScaleQuantDequant(t *testing.T) {
 		{"exact_896_gives_exp_128", 896.0, 448.0, 128, 2.0},
 		{"exact_224_gives_exp_126", 224.0, 448.0, 126, 0.5},
 		{"just_above_448_rounds_up_to_128", 449.0, 448.0, 128, 2.0},
-		{"zero_amax_clamps_to_1e_12", 0.0, 448.0, 79, float32(math.Ldexp(1.0, 79-127))},
+		{"zero_amax_gives_exp_0", 0.0, 448.0, 0, float32(math.Ldexp(1.0, -127))},
+		{"negative_zero_amax_gives_exp_0", float32(math.Copysign(0, -1)), 448.0, 0, float32(math.Ldexp(1.0, -127))},
+		{"quotient_2^-127_gives_exp_0", float32(math.Ldexp(448, -127)), 448.0, 0, float32(math.Ldexp(1.0, -127))},
+		{"quotient_above_2^-127_gives_exp_1", float32(math.Ldexp(449, -127)), 448.0, 1, float32(math.Ldexp(1.0, -126))},
+		{"smallest_subnormal_amax_gives_exp_0", math.Float32frombits(1), 448.0, 0, float32(math.Ldexp(1.0, -127))},
 		{"default_fp8max_when_zero", 448.0, 0.0, 127, 1.0},
-		{"inf_amax_clamps_to_254", float32(math.Inf(1)), 448.0, 254, float32(math.Ldexp(1.0, 254-127))},
+		{"inf_amax_saturates_to_254", float32(math.Inf(1)), 448.0, 254, float32(math.Ldexp(1.0, 254-127))},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,7 +59,7 @@ func TestUE8M0ScaleQuantDequant(t *testing.T) {
 		amax := float32(i) * 0.375
 		gotExp := QuantizeScaleUE8M0(amax, 448.0)
 		gotScale := DequantizeScaleUE8M0(gotExp)
-		wantExp := int(math.Ceil(math.Log2(math.Max(float64(amax), 1e-12)/448.0))) + 127
+		wantExp := int(math.Ceil(math.Log2(float64(amax)/448.0))) + 127
 		if wantExp < 0 {
 			wantExp = 0
 		}
@@ -73,6 +77,15 @@ func TestUE8M0ScaleQuantDequant(t *testing.T) {
 	}
 	if compared < 1000 {
 		t.Fatalf("oracle compared %d cases, want >= 1000", compared)
+	}
+}
+
+func TestUE8M0NaN(t *testing.T) {
+	if got := QuantizeScaleUE8M0(float32(math.NaN()), 448); got != 0xff {
+		t.Errorf("QuantizeScaleUE8M0(NaN, 448) = %d, want 255", got)
+	}
+	if got := DequantizeScaleUE8M0(0xff); !math.IsNaN(float64(got)) {
+		t.Errorf("DequantizeScaleUE8M0(255) = %v, want NaN", got)
 	}
 }
 

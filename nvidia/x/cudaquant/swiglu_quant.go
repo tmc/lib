@@ -162,28 +162,26 @@ func FusedSwiGLUPerTokenCastSource(cfg SwiGLUQuantConfig) (string, error) {
 #define SWIGLU_SCALE_COLS %d
 #define SWIGLU_USE_UE8M0 %d
 
+// swiglu_quant_ue8m0_exp returns the E8M0 biased exponent of the smallest
+// power of two not below amax / 448, the float32 quotient: 0 for a zero
+// block and for quotients at or below 2^-127, 254 above 2^127, 255 for NaN.
 __device__ __forceinline__ unsigned char swiglu_quant_ue8m0_exp(float amax) {
-    float clamped = fmaxf(amax, 1e-12f) * (1.0f / 448.0f);
-    union { float f; unsigned int u; } bits;
-    bits.f = clamped;
-    int exp = (int)(((bits.u - 1u) >> 23) + 1u);
-    if (exp < 0) exp = 0;
-    if (exp > 254) exp = 254;
-    return (unsigned char)exp;
+    unsigned int u = __float_as_uint(__fdiv_rn(fabsf(amax), 448.0f));
+    if (u > 0x7f800000u) return 255u;
+    if (u < 0x00800000u) return u > 0x00400000u ? 1u : 0u;
+    unsigned int exp = (u + 0x007fffffu) >> 23;
+    return (unsigned char)(exp > 254u ? 254u : exp);
 }
 
+// swiglu_dequant_ue8m0_exp returns 2^(exp-127); exponent 0 is the
+// subnormal 2^-127.
 __device__ __forceinline__ float swiglu_dequant_ue8m0_exp(unsigned char exp) {
-    union { unsigned int u; float f; } bits;
-    bits.u = ((unsigned int)exp) << 23;
-    return bits.f;
+    return __uint_as_float(exp == 0u ? 0x00400000u : ((unsigned int)exp) << 23);
 }
 
 __device__ __forceinline__ unsigned char swiglu_f32_to_e4m3(float x) {
-    unsigned char sign = 0;
-    if (x < 0.0f) {
-        sign = 0x80u;
-        x = -x;
-    }
+    unsigned char sign = (unsigned char)((__float_as_uint(x) >> 24) & 0x80u);
+    x = fabsf(x);
     if (x >= 448.0f) return sign | 0x7eu;
     if (x < (1.0f / 1024.0f)) return sign;
     union { float f; unsigned int u; } bits;

@@ -169,7 +169,11 @@ func TestNativeActivationQuantAB(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if !bytes.Equal(values, ref.Values) || !bytes.Equal(scales, wantScales) {
+				want := wantScales
+				if a == armA {
+					want = mainZeroBlockScales(input, layout, wantScales)
+				}
+				if !bytes.Equal(values, ref.Values) || !bytes.Equal(scales, want) {
 					t.Fatalf("%s: arm %s output differs from QuantizeActivation; timing a wrong kernel measures nothing", name, a.name)
 				}
 				for range warm {
@@ -235,4 +239,24 @@ func TestNativeActivationQuantAB(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// mainZeroBlockScales returns scales as main at 47587fb3a writes them for
+// input: its MXFP8 scale rule floored amax at 1e-12, giving an all-zero
+// block exponent 79 where the OCP rule gives 0. The block's codes are the
+// same zeros either way.
+func mainZeroBlockScales(input []float32, layout ActivationLayout, scales []byte) []byte {
+	if layout.Format != ActFormatMXFP8Block32 {
+		return scales
+	}
+	out := bytes.Clone(scales)
+	for r := range layout.Rows {
+		for b := range layout.Cols / 32 {
+			blk := input[r*layout.Cols+b*32:][:32]
+			if !slices.ContainsFunc(blk, func(v float32) bool { return v != 0 }) {
+				out[r*layout.ScaleStride+b] = 79
+			}
+		}
+	}
+	return out
 }

@@ -5,14 +5,14 @@
     {
       "name": "ue8m0_scale.json",
       "op": "ue8m0_scale",
-      "cases": 15,
-      "sha256": "60af735e1aabfa98e07389c0d2551351f70c70c9abc9cd5572cd7dba452483a5"
+      "cases": 19,
+      "sha256": "32de23d9effa7fde26e90016baa725f66bef511ce249816799a998460980bebe"
     },
     {
       "name": "fp8_e4m3_ue8m0_block.json",
       "op": "fp8_e4m3_ue8m0_block",
-      "cases": 9,
-      "sha256": "56a4127ed5554ad2f378a0d3a9f11f5f22fb351b9dbf3cb1b078ef0448d762be"
+      "cases": 11,
+      "sha256": "cc31ec6ee87c3d6bb64fc009a35900c620c6b301e0ce714e7a31932c812c9d98"
     },
     {
       "name": "q8_0_decode.json",

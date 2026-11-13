@@ -134,11 +134,12 @@ func runOwnedActivationEmu(t *testing.T, layout ActivationLayout, input []float3
 	return values, out["scales"], nil
 }
 
-// TestUE8M0KernelRuleEmulated runs the MXFP8 kernel's scale routine over
-// every 509th non-negative float32 bit pattern up to +Inf, plus each power
-// of two and its neighbours times 448, and requires the result of
-// [QuantizeScaleUE8M0]. The routine works in float32 only; the host
-// reference divides in float64.
+// TestUE8M0KernelRuleEmulated runs the scale routines of the MXFP8
+// activation kernel and the fused SwiGLU kernel over every 509th
+// non-negative float32 bit pattern up to +Inf, plus each power of two and
+// its neighbours times 448, and requires the result of
+// [QuantizeScaleUE8M0]. The emulator takes the routines' integer path, not
+// cvt.rp.satfinite.ue8m0x2.f32; TestNativeCvtSweep checks that instruction.
 func TestUE8M0KernelRuleEmulated(t *testing.T) {
 	if _, err := cudahostemu.Compiler(); err != nil {
 		t.Skip(err)
@@ -151,37 +152,128 @@ func TestUE8M0KernelRuleEmulated(t *testing.T) {
 		p := float32(math.Ldexp(448, e))
 		amax = append(amax, p, math.Nextafter32(p, 0), math.Nextafter32(p, float32(math.Inf(1))))
 	}
-	amax = append(amax, 1e-12, math.Nextafter32(1e-12, 0), math.Nextafter32(1e-12, 1), math.MaxFloat32, float32(math.Inf(1)))
+	amax = append(amax, 0, 1e-12, math.MaxFloat32, float32(math.Inf(1)), float32(math.NaN()))
 	in := make([]byte, 4*len(amax))
 	for i, v := range amax {
 		binary.LittleEndian.PutUint32(in[4*i:], math.Float32bits(v))
 	}
-	src, _, err := OwnedActivationKernelSource(ActFormatMXFP8Block32)
+	mx, _, err := OwnedActivationKernelSource(ActFormatMXFP8Block32)
 	if err != nil {
 		t.Fatal(err)
 	}
-	src += `
+	swiglu, err := FusedSwiGLUPerTokenCastSource(SwiGLUQuantConfig{Tokens: 1, IntermediateDim: 128, Recipe: ScaleRecipeUE8M0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, src, fn string }{
+		{"mxfp8_block32", mx, "cudaquant_quant_ue8m0"},
+		{"swiglu", swiglu, "swiglu_quant_ue8m0_exp"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			src := tt.src + `
 __global__ void ue8m0_sweep(const float* in, unsigned char* out, unsigned n) {
-    for (unsigned i = 0; i < n; ++i) out[i] = cudaquant_quant_ue8m0(in[i]);
+    for (unsigned i = 0; i < n; ++i) out[i] = ` + tt.fn + `(in[i]);
 }
 `
+			out, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
+				Source:  src,
+				Launch:  fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, ue8m0_sweep, (const float*)in, out, %du)", len(amax)),
+				Buffers: []cudahostemu.Buffer{{Name: "in", CType: "float", Data: in}, {Name: "out", CType: "unsigned char", Data: cudahostemu.Poison(len(amax))}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad := 0
+			for i, a := range amax {
+				if got, want := out["out"][i], QuantizeScaleUE8M0(a, fp8E4M3Max); got != want {
+					if bad++; bad <= 5 {
+						t.Errorf("amax %#08x (%g): kernel %d, want %d", math.Float32bits(a), a, got, want)
+					}
+				}
+			}
+			if bad > 0 {
+				t.Errorf("%d of %d scales differ", bad, len(amax))
+			}
+		})
+	}
+}
+
+// swigluExactInput returns a UE8M0 SwiGLU configuration and input whose
+// activations the kernel's float32 expf and the host's float64 exp compute
+// alike: the gates are 0 and 32, where silu is exactly 0 and, in float32,
+// exactly the gate. Row 0 is all zeros carrying the sign of up; row 1 has
+// a block whose scale quotient is subnormal.
+func swigluExactInput() (SwiGLUQuantConfig, []float32) {
+	cfg := SwiGLUQuantConfig{Tokens: 3, IntermediateDim: 256, Recipe: ScaleRecipeUE8M0}
+	const d = 256
+	gateUp := make([]float32, cfg.Tokens*2*d)
+	for tok := range cfg.Tokens {
+		row := gateUp[tok*2*d:][:2*d]
+		for c := range d {
+			u := float32(c%9-4) * 0.75
+			switch {
+			case tok == 0:
+				row[c] = 0
+			case tok == 1 && c < 128:
+				row[c], u = 32, float32(math.Ldexp(float64(c%5-2), -140))
+			default:
+				row[c] = 32 * float32(c%2)
+			}
+			row[d+c] = u
+		}
+	}
+	return cfg, gateUp
+}
+
+// TestFusedSwiGLUKernelEmulated runs the fused SwiGLU kernel under
+// cudahostemu on [swigluExactInput] and requires its codes, scales and
+// packed exponents to match [SwiGLUPerTokenQuantCPU] bit for bit.
+func TestFusedSwiGLUKernelEmulated(t *testing.T) {
+	if _, err := cudahostemu.Compiler(); err != nil {
+		t.Skip(err)
+	}
+	cfg, gateUp := swigluExactInput()
+	wantQ, wantScales, wantPacked, err := SwiGLUPerTokenQuantCPU(gateUp, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wantScales[0] != float32(math.Ldexp(1, -127)) || wantScales[2] != float32(math.Ldexp(1, -127)) {
+		t.Fatalf("host scales %v: the zero and subnormal blocks should take 2^-127", wantScales[:3])
+	}
+	src, err := FusedSwiGLUPerTokenCastSource(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := make([]byte, 4*len(gateUp))
+	for i, v := range gateUp {
+		binary.LittleEndian.PutUint32(in[4*i:], math.Float32bits(v))
+	}
 	out, err := cudahostemu.Run(t.Context(), t.TempDir(), cudahostemu.Program{
-		Source:  src,
-		Launch:  fmt.Sprintf("eg_emu_launch(dim3(1), dim3(1), 0, ue8m0_sweep, (const float*)in, out, %du)", len(amax)),
-		Buffers: []cudahostemu.Buffer{{Name: "in", CType: "float", Data: in}, {Name: "out", CType: "unsigned char", Data: cudahostemu.Poison(len(amax))}},
+		Source: src,
+		Launch: fmt.Sprintf("eg_emu_launch(dim3(%d), dim3(32), 0, fused_swiglu_per_token_fp8_quant, (const float*)in, q, scales, packed, %d)", cfg.Tokens, cfg.Tokens),
+		Buffers: []cudahostemu.Buffer{
+			{Name: "in", CType: "float", Data: in},
+			{Name: "q", CType: "unsigned char", Data: cudahostemu.Poison(len(wantQ))},
+			{Name: "scales", CType: "float", Data: cudahostemu.Poison(4 * len(wantScales))},
+			{Name: "packed", CType: "unsigned int", Data: make([]byte, 4*len(wantPacked))},
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := 0
-	for i, a := range amax {
-		if got, want := out["out"][i], QuantizeScaleUE8M0(a, fp8E4M3Max); got != want {
-			if bad++; bad <= 5 {
-				t.Errorf("amax %#08x (%g): kernel %d, want %d", math.Float32bits(a), a, got, want)
-			}
+	for i, w := range wantQ {
+		if got := out["q"][i]; got != w {
+			t.Fatalf("code %d = %#02x, want %#02x", i, got, w)
 		}
 	}
-	if bad > 0 {
-		t.Errorf("%d of %d scales differ", bad, len(amax))
+	for i, w := range wantScales {
+		if got := binary.LittleEndian.Uint32(out["scales"][4*i:]); got != math.Float32bits(w) {
+			t.Fatalf("scale %d = %#08x, want %#08x", i, got, math.Float32bits(w))
+		}
+	}
+	for i, w := range wantPacked {
+		if got := binary.LittleEndian.Uint32(out["packed"][4*i:]); got != w {
+			t.Fatalf("packed exponents word %d = %#08x, want %#08x", i, got, w)
+		}
 	}
 }

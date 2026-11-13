@@ -49,30 +49,66 @@
       }
     },
     {
-      "name": "all-zero block takes the 1e-12 floor",
+      "name": "all-zero block",
       "provenance": "hand",
       "amax": "0x00000000",
       "fp8_max": "0x43e00000",
       "want": {
-        "exponent": 79
+        "exponent": 0
       }
     },
     {
-      "name": "subnormal amax takes the floor",
+      "name": "negative zero",
+      "provenance": "hand",
+      "amax": "0x80000000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 0
+      }
+    },
+    {
+      "name": "subnormal amax",
       "provenance": "hand",
       "amax": "0x00000001",
       "fp8_max": "0x43e00000",
       "want": {
-        "exponent": 79
+        "exponent": 0
       }
     },
     {
-      "name": "NaN amax takes the floor",
+      "name": "quotient 2^-127",
+      "provenance": "hand",
+      "amax": "0x04600000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 0
+      }
+    },
+    {
+      "name": "quotient above 2^-127",
+      "provenance": "hand",
+      "amax": "0x04608000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 1
+      }
+    },
+    {
+      "name": "quotient 2^-126",
+      "provenance": "hand",
+      "amax": "0x04e00000",
+      "fp8_max": "0x43e00000",
+      "want": {
+        "exponent": 1
+      }
+    },
+    {
+      "name": "NaN amax",
       "provenance": "hand",
       "amax": "0x7fc00000",
       "fp8_max": "0x43e00000",
       "want": {
-        "exponent": 79
+        "exponent": 255
       }
     },
     {

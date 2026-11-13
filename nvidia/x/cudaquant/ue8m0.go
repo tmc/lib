@@ -102,49 +102,51 @@ func fp8E4M3ToFloat32(b uint8) (float32, bool) {
 	return val, true
 }
 
-// QuantizeScaleUE8M0 computes the unsigned 8-bit biased power-of-two scale
-// exponent for a block maximum magnitude amax and target format maximum fp8Max:
+// QuantizeScaleUE8M0 returns the UE8M0 (OCP E8M0) biased exponent of the
+// smallest power of two not below q = |amax| / fp8Max, where q is the
+// float32 quotient rounded to nearest even. This is the scale rule of
+// [RecipeMXFP8], and the result of cvt.rp.satfinite.ue8m0x2.f32 on q.
 //
-//	ceil(log2(max(amax, 1e-12) / fp8Max)) + 127
-//
-// clamped to [0, 254]. When fp8Max is non-positive or non-finite, 448.0 is used.
+// An all-zero block (amax 0) gets exponent 0, the scale 2^-127, so its
+// elements quantize to zeros that keep their signs. A quotient at or below
+// 2^-127 also gets 0. A quotient above 2^127, including an infinite amax,
+// saturates to 254, and a NaN amax gives 255, the E8M0 NaN. When fp8Max is
+// non-positive or non-finite, 448 (FP8 E4M3) is used.
 func QuantizeScaleUE8M0(amax float32, fp8Max float32) uint8 {
-	maxVal := float64(fp8Max)
-	if maxVal <= 0 || math.IsNaN(maxVal) || math.IsInf(maxVal, 0) {
-		maxVal = fp8E4M3Max
+	if !(fp8Max > 0) || fp8Max > math.MaxFloat32 {
+		fp8Max = fp8E4M3Max
 	}
-	a := math.Abs(float64(amax))
-	if math.IsNaN(a) {
-		a = 1e-12
-	} else if math.IsInf(a, 1) {
-		return 254
-	}
-	if a < 1e-12 {
-		a = 1e-12
-	}
-	ratio := float32(a / maxVal)
-	if ratio <= 0 {
-		return 0
-	}
-	bits := math.Float32bits(ratio)
-	exp := int((bits >> 23) & 0xff)
-	if exp == 0 {
-		exp = int(math.Ceil(math.Log2(a/maxVal))) + 127
-	} else {
-		exp = int(((bits - 1) >> 23) + 1)
-	}
-	if exp < 0 {
-		return 0
-	}
-	if exp > 254 {
-		return 254
-	}
-	return uint8(exp)
+	a := math.Float32frombits(math.Float32bits(amax) &^ (1 << 31))
+	return ue8m0Ceil(math.Float32bits(a / fp8Max))
 }
 
-// DequantizeScaleUE8M0 reconstructs the float32 power-of-two scale factor
-// 2^(int(exp)-127) from its biased exponent bits via math.Float32frombits(uint32(exp) << 23).
+// ue8m0Ceil returns the E8M0 exponent of the smallest power of two not
+// below the non-negative float32 with bits b, saturating at 254, and 255
+// for NaN. It uses only the bits: a normal value rounds its exponent up
+// when any mantissa bit is set, and a subnormal one lies in (0, 2^-126).
+func ue8m0Ceil(b uint32) uint8 {
+	switch {
+	case b > 0x7f800000:
+		return 0xff
+	case b < 0x00800000: // zero or subnormal
+		if b > 0x00400000 { // above 2^-127
+			return 1
+		}
+		return 0
+	}
+	return uint8(min((b+0x007fffff)>>23, 254))
+}
+
+// DequantizeScaleUE8M0 returns the scale 2^(int(exp)-127) that the UE8M0
+// (OCP E8M0) exponent exp encodes. Exponent 0 is 2^-127, a float32
+// subnormal; exponent 255 is NaN.
 func DequantizeScaleUE8M0(exp uint8) float32 {
+	switch exp {
+	case 0:
+		return math.Float32frombits(0x00400000)
+	case 0xff:
+		return float32(math.NaN())
+	}
 	return math.Float32frombits(uint32(exp) << 23)
 }
 
