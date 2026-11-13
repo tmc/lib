@@ -73,6 +73,9 @@ type serveSequence struct {
 
 // A servePrompt is a prompt being prefilled.
 type servePrompt struct {
+	// ctx is the request's context. A step that finds it done drops the
+	// prompt before taking its rows; see takeCanceledLocked.
+	ctx              context.Context
 	seq              serveSequence
 	state            *continuousbatch.State
 	tokens           []int32
@@ -335,6 +338,37 @@ func (b *serveBackend) finishPrompt(p *servePrompt, snapshot *servesettings.Snap
 	return detokDur
 }
 
+// takeCanceledLocked removes from the pending queue the prompts whose
+// request context is done and returns them. A step calls it at its
+// boundary, before taking prompt rows, so a cancelled prompt is given no
+// rows after the step in which its request was cancelled, as a cancelled
+// decode sequence is left out of the next decode step. The caller holds
+// b.mu and passes the prompts to finishCanceled once it has released it.
+func (b *serveBackend) takeCanceledLocked() []*servePrompt {
+	var canceled []*servePrompt
+	live := b.pending[:0]
+	for _, p := range b.pending {
+		if p.ctx != nil && p.ctx.Err() != nil {
+			canceled = append(canceled, p)
+			continue
+		}
+		live = append(live, p)
+	}
+	clear(b.pending[len(live):])
+	b.pending = live
+	return canceled
+}
+
+// finishCanceled reports each prompt takeCanceledLocked removed with its
+// request's context error. It frees the slot as a failed prompt's is
+// freed: the partly written KV rows are no prefix a later prompt may
+// reuse, so the slot's KV is invalidated before release returns it.
+func (b *serveBackend) finishCanceled(canceled []*servePrompt, snapshot *servesettings.Snapshot) {
+	for _, p := range canceled {
+		b.finishPrompt(p, snapshot, p.ctx.Err())
+	}
+}
+
 func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*servePrompt, error) {
 	if err := cudaContextErr(req.Context, "cuda prefill"); err != nil {
 		return nil, err
@@ -357,7 +391,7 @@ func (b *serveBackend) newPrompt(req continuousbatch.PrefillRequest) (*serveProm
 	if queuedAt.IsZero() {
 		queuedAt = time.Now()
 	}
-	return &servePrompt{seq: seq, state: req.State, tokens: tokens, slotMatched: matched, queuedAt: queuedAt}, nil
+	return &servePrompt{ctx: req.Context, seq: seq, state: req.State, tokens: tokens, slotMatched: matched, queuedAt: queuedAt}, nil
 }
 
 // drain runs prefill-only steps while prompts are pending and no sequence
@@ -436,6 +470,10 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 	stepID = b.stepIDs.Add(1)
 	b.step.traceStepID = stepID
 	b.mu.Lock()
+	var canceled []*servePrompt
+	if prefill {
+		canceled = b.takeCanceledLocked()
+	}
 	pendingBefore = len(b.pending)
 	for _, p := range b.pending {
 		if !prefill {
@@ -474,6 +512,7 @@ func (b *serveBackend) runRowsLocked(ctx context.Context, decode []serveRow, dec
 		parts = append(parts, part{p: p, startPos: startPos, rows: k, firstChunk: firstChunk, last: last})
 	}
 	b.mu.Unlock()
+	b.finishCanceled(canceled, snapshot)
 	if len(rows) == 0 {
 		return nil, nil, nil
 	}

@@ -239,6 +239,7 @@ func (b *serveBackend) runGreenPrefill() {
 	)
 	wave := continuousbatch.Wave{ID: b.waveSeq.Add(1), Phase: "prefill", StartedAt: time.Now()}
 	b.mu.Lock()
+	canceled := b.takeCanceledLocked()
 	for _, p := range b.pending {
 		room := limit - len(rows)
 		if room == 0 || len(outputs) == serveOutputRows {
@@ -268,6 +269,7 @@ func (b *serveBackend) runGreenPrefill() {
 		parts = append(parts, part{p: p, last: last})
 	}
 	b.mu.Unlock()
+	b.finishCanceled(canceled, snapshot)
 	if len(rows) == 0 {
 		return
 	}
