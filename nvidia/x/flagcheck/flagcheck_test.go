@@ -75,6 +75,8 @@ func main() {
 	out := flag.String("out", "", "")
 	fs := flag.NewFlagSet("sub", flag.ExitOnError)
 	k := fs.Int("k", 0, "")
+	var verbose bool
+	fs.BoolVar(&verbose, "verbose", false, "")
 	_, _ = out, k
 }
 `,
@@ -124,8 +126,8 @@ func TestLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tool := cmd["example.com/m/cmd/tool"]; !tool.Has("out") || !tool.Has("k") || tool.Has("test.run") {
-		t.Errorf("tool flags %v, want out and k", tool)
+	if tool := cmd["example.com/m/cmd/tool"]; !tool.Has("out") || !tool.Has("k") || !tool["verbose"] || tool.Has("test.run") {
+		t.Errorf("tool flags %v, want out, k and boolean verbose", tool)
 	}
 	if _, err := Load(ctx, target(dir, "linux"), Command, "./a"); err == nil || !strings.Contains(err.Error(), "not a command") {
 		t.Errorf("Load of a library as a command: %v", err)
