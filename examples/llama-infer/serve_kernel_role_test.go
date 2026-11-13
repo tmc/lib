@@ -18,7 +18,7 @@ func TestServeKernelRole(t *testing.T) {
 	for _, fp8 := range []bool{false, true} {
 		for _, sh := range []serveShape{{rows: 1, outputs: 1, singles: 1}, {rows: 64, outputs: 1, tiles: true}} {
 			t.Run(fmt.Sprintf("fp8=%v/rows=%d", fp8, sh.rows), func(t *testing.T) {
-				s := &serveStep{cfg: cfg, fp8: fp8, scaleLogits: fp8}
+				s := &serveStep{serveShared: serveShared{cfg: cfg}, fp8: fp8, scaleLogits: fp8}
 				for _, op := range s.expectedStepOps(sh) {
 					if r := serveKernelRole(op.opName); !slices.Contains(roles, r) {
 						t.Errorf("op %s: role %q is not a registered kernel.role", op.opName, r)

@@ -17,7 +17,7 @@ import (
 // split heuristic but never exceeds the partial results a step holds. It
 // needs no GPU.
 func TestServeAttentionSplitsOverride(t *testing.T) {
-	s := &serveStep{cfg: ModelConfig{NumKeyValueHeads: 8}}
+	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{NumKeyValueHeads: 8}}}
 	for _, tt := range []struct {
 		override, m, want int
 	}{

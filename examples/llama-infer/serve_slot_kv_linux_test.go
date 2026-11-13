@@ -26,8 +26,10 @@ func newHostSlotKVTestBackend(t *testing.T, slots int, extra map[string]any) (*s
 		t.Fatalf("servesettings.New: %v", err)
 	}
 	s := &serveStep{
-		maxRows:         512,
-		slots:           slots,
+		serveShared: serveShared{
+			maxRows: 512,
+			slots:   slots,
+		},
 		tiled:           true,
 		hostIO:          make([]int32, 7*512),
 		runtimeSnapshot: mgr.Snapshot(),

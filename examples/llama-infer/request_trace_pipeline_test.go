@@ -18,7 +18,7 @@ import (
 // This exercises the actual serving span builder with a synthetic trace; it
 // does not claim that the ranges were captured from a device.
 func TestRequestTraceServingSpanPipeline(t *testing.T) {
-	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	tr := &iket.Trace{LocationTable: []iket.Location{{CTAID: [3]int{0, 0, 0}, WarpID: 0}}}
 	var ranges []iket.Range
@@ -65,7 +65,7 @@ func TestRequestTraceServingSpanPipeline(t *testing.T) {
 }
 
 func TestRequestTracePinnedSettings(t *testing.T) {
-	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	pinned := *defaultServeSettingsSnapshot()
 	pinned.Generation = 17
 	live := pinned
@@ -117,7 +117,7 @@ func TestRequestTracePinnedSettings(t *testing.T) {
 // decode step of the given rows, and a decoded IKET trace of it in which
 // every non-GEMM stage ran in CTAs 0-3, one warp each.
 func syntheticDecodeStep(rows int) (*serveStep, serveShape, *iket.Trace) {
-	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: rows, outputs: rows, singles: rows}
 	tr := &iket.Trace{}
 	for cta := range 4 {

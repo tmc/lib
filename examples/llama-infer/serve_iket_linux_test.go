@@ -1165,14 +1165,16 @@ func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
 	traceID := "4bf92f3577b34da6a3ce929d0e0e4736"
 	sessionID := "00f067aa0ba902b7"
 	step := &serveStep{
-		cfg: ModelConfig{
-			HiddenSize:        4096,
-			IntermediateSize:  14336,
-			NumHiddenLayers:   32,
-			NumAttentionHeads: 32,
-			NumKeyValueHeads:  8,
-			VocabSize:         128256,
-			MaxSeqLen:         2048,
+		serveShared: serveShared{
+			cfg: ModelConfig{
+				HiddenSize:        4096,
+				IntermediateSize:  14336,
+				NumHiddenLayers:   32,
+				NumAttentionHeads: 32,
+				NumKeyValueHeads:  8,
+				VocabSize:         128256,
+				MaxSeqLen:         2048,
+			},
 		},
 		fp8: true,
 	}
@@ -1231,14 +1233,16 @@ func TestValidateSessionSpanCoverageAndHostSpans(t *testing.T) {
 
 	// Verify stepHierarchyToOTLP across granularity levels (step, layer, kernel, exemplar, all_warps, full).
 	synthStep := &serveStep{
-		cfg: ModelConfig{
-			HiddenSize:        512,
-			IntermediateSize:  1024,
-			NumHiddenLayers:   2,
-			NumAttentionHeads: 8,
-			NumKeyValueHeads:  2,
-			VocabSize:         256,
-			MaxSeqLen:         256,
+		serveShared: serveShared{
+			cfg: ModelConfig{
+				HiddenSize:        512,
+				IntermediateSize:  1024,
+				NumHiddenLayers:   2,
+				NumAttentionHeads: 8,
+				NumKeyValueHeads:  2,
+				VocabSize:         256,
+				MaxSeqLen:         256,
+			},
 		},
 		fp8: false,
 	}
@@ -1483,22 +1487,11 @@ func cloneServeStepWithCompileMode(base *serveStep, disableIKET bool, enableRunt
 	snapshot.Tracing.IKETEnabled = enableRuntimeIKET
 	s := &serveStep{
 		runtimeSnapshot: &snapshot,
-		prefillRows:     base.prefillRows,
-		maxRows:         base.maxRows,
+		serveShared:     base.serveShared,
 		dev:             base.dev,
 		stream:          base.stream,
 		mod:             mod,
-		cfg:             base.cfg,
-		slots:           base.slots,
 		arena:           base.arena,
-		embed:           base.embed,
-		lmHead:          base.lmHead,
-		norm:            base.norm,
-		layers:          base.layers,
-		invFreq:         base.invFreq,
-		kCache:          base.kCache,
-		vCache:          base.vCache,
-		kvLayout:        base.kvLayout,
 		x:               base.x,
 		qkv:             base.qkv,
 		gu:              base.gu,
@@ -1797,16 +1790,18 @@ func TestServeIKETOverheadABBA(t *testing.T) {
 
 func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	step := &serveStep{
-		cfg: ModelConfig{
-			HiddenSize:        512,
-			IntermediateSize:  1024,
-			NumHiddenLayers:   1,
-			NumAttentionHeads: 8,
-			NumKeyValueHeads:  2,
-			VocabSize:         256,
-			MaxSeqLen:         256,
+		serveShared: serveShared{
+			cfg: ModelConfig{
+				HiddenSize:        512,
+				IntermediateSize:  1024,
+				NumHiddenLayers:   1,
+				NumAttentionHeads: 8,
+				NumKeyValueHeads:  2,
+				VocabSize:         256,
+				MaxSeqLen:         256,
+			},
+			layers: make([]serveLayer, 1),
 		},
-		layers: make([]serveLayer, 1),
 	}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 

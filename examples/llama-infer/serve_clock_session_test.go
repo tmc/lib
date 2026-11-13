@@ -16,7 +16,7 @@ import (
 // 10 s since the anchor, so the scale=1 mapping puts the step's last kernel
 // 50 us after its host end. Only the measured slew explains that.
 func TestStepOTLPMeasuresHostClockSlew(t *testing.T) {
-	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	const (
 		devBase  uint64 = 1_000_000

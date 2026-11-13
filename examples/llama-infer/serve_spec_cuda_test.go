@@ -17,7 +17,7 @@ import (
 )
 
 func TestServeSpecLayout(t *testing.T) {
-	s := &serveStep{maxRows: 512, slots: 1, tiled: true, verifying: true, hostIO: make([]int32, 7*512)}
+	s := &serveStep{serveShared: serveShared{maxRows: 512, slots: 1}, tiled: true, verifying: true, hostIO: make([]int32, 7*512)}
 	s.cfg.VocabSize, s.cfg.MaxSeqLen = 256, 32
 	rows := []serveRow{{token: 1, slot: 0, pos: 4}, {token: 2, slot: 0, pos: 5}, {token: 3, slot: 0, pos: 6}, {token: 4, slot: 0, pos: 7}}
 	sh, err := s.layout(rows, []int{0, 1, 2, 3})

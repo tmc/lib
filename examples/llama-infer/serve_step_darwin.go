@@ -29,11 +29,20 @@ const (
 
 type serveLayer struct{}
 
+// serveShared on darwin holds the fields of the CUDA build's serveShared
+// that the shared code reads.
+type serveShared struct {
+	cfg    ModelConfig
+	layers []serveLayer
+}
+
 // serveStep on darwin holds only the fields that the IKET, request trace
 // and flight recorder code shared with the CUDA build reads, so that code
 // builds and its tests run here. Darwin serves on Metal and never builds
 // one; loadCUDAProgram always fails.
 type serveStep struct {
+	serveShared
+
 	iketNoSubStages                              bool
 	telemetry                                    *gpuMonitor
 	runtimeSnapshot                              *servesettings.Snapshot
@@ -56,8 +65,6 @@ type serveStep struct {
 	stream                                       *cuda.Stream
 	mod                                          *cuda.Module
 	arena                                        *cudamem.Arena
-	cfg                                          ModelConfig
-	layers                                       []serveLayer
 	fp8                                          bool
 	scaleLogits                                  bool
 	eager                                        bool

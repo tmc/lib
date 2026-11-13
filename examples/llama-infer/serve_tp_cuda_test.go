@@ -498,8 +498,8 @@ func TestServeTPSettingsSyncAndValidation(t *testing.T) {
 		NumAttentionHeads: 16,
 		NumKeyValueHeads:  4,
 	}
-	r0 := &serveStep{cfg: shardedCfg}
-	r1 := &serveStep{cfg: shardedCfg}
+	r0 := &serveStep{serveShared: serveShared{cfg: shardedCfg}}
+	r1 := &serveStep{serveShared: serveShared{cfg: shardedCfg}}
 	tp := &serveTPStep{
 		ranks:      [2]*serveStep{r0, r1},
 		shardedCfg: shardedCfg,

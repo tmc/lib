@@ -140,23 +140,17 @@ func (s *serveStep) rebindStream(st *cuda.Stream) error {
 	return nil
 }
 
-// newLane returns a step on stream that shares s's weights and KV cache
-// and has its own kernels, activations, host staging and matrix plans, so
-// it can run beside s. Steps of the two must not write the same KV slot.
-// The lane takes ownership of stream. It traces nothing and has no prefix
-// cache. s must be a single-rank bfloat16 step.
+// newLane returns a step on stream that shares s's serveShared state, the
+// weights and KV cache among it, and has its own kernels, activations, host
+// staging and matrix plans, so it can run beside s. Steps of the two must
+// not write the same KV slot. The lane takes ownership of stream. It traces
+// nothing and has no prefix cache. s must be a single-rank bfloat16 step.
 func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (_ *serveStep, err error) {
 	if s.fp8 || s.tp != nil {
 		return nil, errors.Join(errors.New("serve lane: needs a single-rank bfloat16 step"), stream.Close())
 	}
-	l := &serveStep{
-		dev: s.dev, cfg: s.cfg, slots: s.slots, prefillRows: s.prefillRows, maxRows: s.maxRows,
-		runtimeSnapshot: s.runtimeSnapshot, graphs: map[serveCaptureKey]*cudagraph.Exec{},
-		eager: s.eager, tiled: s.tiled, pageable: s.pageable, pdl: s.pdl,
-		stream: stream,
-		embed:  s.embed, lmHead: s.lmHead, norm: s.norm, layers: s.layers,
-		invFreq: s.invFreq, kCache: s.kCache, vCache: s.vCache, kvLayout: s.kvLayout,
-	}
+	l := s.laneStep()
+	l.stream = stream
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, l.close())
@@ -198,6 +192,21 @@ func (s *serveStep) newLane(stream *cuda.Stream, tracker *cudamem.Tracker) (_ *s
 		return nil, fmt.Errorf("serve lane: %w", err)
 	}
 	return l, nil
+}
+
+// laneStep returns the step newLane builds on: s's serveShared state and
+// the settings a lane starts from, with no device resources.
+func (s *serveStep) laneStep() *serveStep {
+	return &serveStep{
+		serveShared:     s.serveShared,
+		dev:             s.dev,
+		runtimeSnapshot: s.runtimeSnapshot,
+		graphs:          map[serveCaptureKey]*cudagraph.Exec{},
+		eager:           s.eager,
+		tiled:           s.tiled,
+		pageable:        s.pageable,
+		pdl:             s.pdl,
+	}
 }
 
 // startGreen sets up b's prefill worker.

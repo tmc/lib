@@ -54,19 +54,21 @@ func TestStepPlanBindServeCUDALinux(t *testing.T) {
 	for _, dims := range []stepplan.ModelDims{dimsBF16, dimsFP8} {
 		const maxRows = 4096
 		step := &serveStep{
-			cfg: ModelConfig{
-				HiddenSize:        dims.Hidden,
-				IntermediateSize:  dims.Intermediate,
-				NumHiddenLayers:   dims.Layers,
-				NumAttentionHeads: dims.Heads,
-				NumKeyValueHeads:  dims.KVHeads,
-				VocabSize:         dims.Vocab,
-				MaxSeqLen:         4096,
+			serveShared: serveShared{
+				cfg: ModelConfig{
+					HiddenSize:        dims.Hidden,
+					IntermediateSize:  dims.Intermediate,
+					NumHiddenLayers:   dims.Layers,
+					NumAttentionHeads: dims.Heads,
+					NumKeyValueHeads:  dims.KVHeads,
+					VocabSize:         dims.Vocab,
+					MaxSeqLen:         4096,
+				},
+				maxRows: maxRows,
+				layers:  make([]serveLayer, dims.Layers),
 			},
-			maxRows: maxRows,
-			fp8:     dims.DType == "fp8",
-			layers:  make([]serveLayer, dims.Layers),
-			io:      syntheticInt32Slice(t, ioOut*maxRows+maxRows),
+			fp8: dims.DType == "fp8",
+			io:  syntheticInt32Slice(t, ioOut*maxRows+maxRows),
 		}
 		for _, sh := range shapes {
 			bk := stepplan.BucketKey{

@@ -144,7 +144,7 @@ func TestServeStepPlanWarmOutsideBuckets(t *testing.T) {
 // TestRequestTraceServingSpanPipeline does.
 func planStepSpans(t *testing.T, plan *serveStepPlan, sh serveShape) []cudaotlp.Span {
 	t.Helper()
-	step := &serveStep{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1), stepPlan: plan}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}, stepPlan: plan}
 	tr := &iket.Trace{LocationTable: []iket.Location{{}}}
 	var ranges []iket.Range
 	for i, op := range step.expectedStepOps(sh) {

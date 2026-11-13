@@ -59,8 +59,10 @@ func TestRequestTraceStepSpans(t *testing.T) {
 	h := traceHeaders(traceHeader, "iket")
 	tr, _ := tracer.admit(h, "req-traced", true)
 	step := &serveStep{
-		cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
-		layers: make([]serveLayer, 1),
+		serveShared: serveShared{
+			cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
+			layers: make([]serveLayer, 1),
+		},
 	}
 	rt := &serveRequestTrace{step: step, cfg: defaultServeIKETDeepConfig()}
 	plan := newServeStepTrace(3, []*requestTrace{nil, tr, nil})

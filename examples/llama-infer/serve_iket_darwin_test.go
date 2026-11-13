@@ -87,16 +87,18 @@ func TestServeCUDisabledByteIdentical(t *testing.T) {
 
 func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 	step := &serveStep{
-		cfg: ModelConfig{
-			HiddenSize:        512,
-			IntermediateSize:  1024,
-			NumHiddenLayers:   1,
-			NumAttentionHeads: 8,
-			NumKeyValueHeads:  2,
-			VocabSize:         256,
-			MaxSeqLen:         256,
+		serveShared: serveShared{
+			cfg: ModelConfig{
+				HiddenSize:        512,
+				IntermediateSize:  1024,
+				NumHiddenLayers:   1,
+				NumAttentionHeads: 8,
+				NumKeyValueHeads:  2,
+				VocabSize:         256,
+				MaxSeqLen:         256,
+			},
+			layers: make([]serveLayer, 1),
 		},
-		layers: make([]serveLayer, 1),
 	}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 
@@ -317,7 +319,7 @@ func TestServeIKETGEMMTimestampAttributionControls(t *testing.T) {
 }
 
 func TestServingRooflineEnrichment(t *testing.T) {
-	s := &serveStep{cfg: ModelConfig{HiddenSize: 8, NumAttentionHeads: 2, NumKeyValueHeads: 1, IntermediateSize: 16, VocabSize: 32}, rooflineCeiling: &cudaotlp.RooflineCeiling{Architecture: "sm_89", Residency: "device", PeakMemoryGBps: 300, PeakTFLOPS: 30, MemoryProvenance: "unverified", ComputeProvenance: "unverified"}, kernelResources: map[string]serveKernelResource{"ServeEmbed": {resource: cudaoccupancy.KernelResource{Registers: 32}, maxThreads: 256}}}
+	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{HiddenSize: 8, NumAttentionHeads: 2, NumKeyValueHeads: 1, IntermediateSize: 16, VocabSize: 32}}, rooflineCeiling: &cudaotlp.RooflineCeiling{Architecture: "sm_89", Residency: "device", PeakMemoryGBps: 300, PeakTFLOPS: 30, MemoryProvenance: "unverified", ComputeProvenance: "unverified"}, kernelResources: map[string]serveKernelResource{"ServeEmbed": {resource: cudaoccupancy.KernelResource{Registers: 32}, maxThreads: 256}}}
 	spans := []cudaotlp.Span{
 		{SpanID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindStep}},
 		{SpanID: "layer", ParentID: "step", Start: 1, End: 10001, Attrs: map[string]any{"span_kind": cudaotlp.SpanKindLayer}},
@@ -365,9 +367,11 @@ func TestServingRooflineEnrichment(t *testing.T) {
 // engine.path, so its spans can be told from the e-graph decoder's.
 func TestServeIKETEnginePath(t *testing.T) {
 	step := &serveStep{
-		cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
-		layers: make([]serveLayer, 1),
-		iket:   &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
+		serveShared: serveShared{
+			cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
+			layers: make([]serveLayer, 1),
+		},
+		iket: &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
 	}
 	names := []string{"embed_lookup", "rmsnorm", "rope_kv_store", "decode_attention", "decode_attn_combine", "swiglu", "argmax_reduce"}
 	var ranges []iket.Range
@@ -411,9 +415,11 @@ func TestServeIKETEnginePath(t *testing.T) {
 // records, only when the trace options ask for payloads.
 func TestServeIKETPayloadSummaries(t *testing.T) {
 	step := &serveStep{
-		cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
-		layers: make([]serveLayer, 1),
-		iket:   &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
+		serveShared: serveShared{
+			cfg:    ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256},
+			layers: make([]serveLayer, 1),
+		},
+		iket: &serveIKET{gemmTimestamps: true, lastGEMMTicks: [][2]uint64{{1600, 2500}, {3800, 4700}, {5100, 6400}, {6900, 7900}, {8300, 9400}}},
 	}
 	names := []string{"embed_lookup", "rmsnorm", "rope_kv_store", "decode_attention", "decode_attn_combine", "swiglu", "argmax_reduce"}
 	var ranges []iket.Range

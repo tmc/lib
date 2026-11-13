@@ -21,11 +21,13 @@ func TestWarmShapesCoverLayout(t *testing.T) {
 						prepared[sh] = true
 					}
 					s := &serveStep{
-						cfg:     ModelConfig{VocabSize: 8, MaxSeqLen: 4096},
-						slots:   64,
-						maxRows: 4096,
-						tiled:   tiled,
-						hostIO:  make([]int32, ioOut*4096),
+						serveShared: serveShared{
+							cfg:     ModelConfig{VocabSize: 8, MaxSeqLen: 4096},
+							slots:   64,
+							maxRows: 4096,
+						},
+						tiled:  tiled,
+						hostIO: make([]int32, ioOut*4096),
 					}
 					policy := admissionPolicyFromSnapshot(next)
 					rng := rand.New(rand.NewPCG(3, 4))

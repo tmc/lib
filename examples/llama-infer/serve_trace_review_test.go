@@ -42,7 +42,7 @@ func TestServeTraceLegacyBaselineTail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &serveStep{runtimeSnapshot: m.Snapshot(), cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	s := &serveStep{runtimeSnapshot: m.Snapshot(), serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	tr := syntheticServeTrace(s, sh)
 	resets, drains, parks := 0, 0, 0

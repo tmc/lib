@@ -99,6 +99,24 @@ const (
 	ioOut
 )
 
+// serveShared is the state of a serveStep that a lane made by newLane
+// shares with it: the model's shape, the step's row capacity, the weights
+// and the KV cache. Neither step changes it after construction, and the
+// lane copies it as one value. State a lane must not share, such as
+// kernels, activations, host staging, plans and graphs, stays in
+// serveStep.
+type serveShared struct {
+	cfg                  ModelConfig
+	slots                int
+	prefillRows, maxRows int
+
+	embed, lmHead, norm driver.DevicePtr
+	layers              []serveLayer
+	invFreq             cudamem.Slice[float32]
+	kCache, vCache      cudamem.Slice[uint16]
+	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
+}
+
 // A serveStep runs the bfloat16 forward pass for a batch of rows drawn from
 // any number of sequences, each held in one slot of a fixed KV pool.
 //
@@ -106,6 +124,8 @@ const (
 // The output and down projections accumulate into the float32 residual
 // stream (beta = 1), so the residual adds cost nothing.
 type serveStep struct {
+	serveShared
+
 	iketNoSubStages     bool
 	telemetry           *gpuMonitor
 	verifying           bool // consecutive speculative rows use the single-row causal attention path
@@ -121,17 +141,8 @@ type serveStep struct {
 	mod     *cuda.Module
 	k       serveKernels
 	// attention is the attention kernel for the model's group size.
-	attention            *cuda.Kernel
-	cfg                  ModelConfig
-	slots                int
-	prefillRows, maxRows int
-	arena                *cudamem.Arena
-
-	embed, lmHead, norm driver.DevicePtr
-	layers              []serveLayer
-	invFreq             cudamem.Slice[float32]
-	kCache, vCache      cudamem.Slice[uint16]
-	kvLayout            cudakv.Layout // of kCache and of vCache, as serve.cu addresses them
+	attention *cuda.Kernel
+	arena     *cudamem.Arena
 
 	x, qkv, gu, logits cudamem.Slice[float32]
 	partial            cudamem.Slice[float32] // split attention results
@@ -485,7 +496,8 @@ func newServeStepWithSettings(dev *cuda.Device, tracker *cudamem.Tracker, w *GPU
 	if err := kvLayout.Check(); err != nil {
 		return nil, fmt.Errorf("serve step: kv cache: %w", err)
 	}
-	s := &serveStep{dev: dev, cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout,
+	s := &serveStep{dev: dev,
+		serveShared:     serveShared{cfg: cfg, slots: slots, prefillRows: prefillRows, maxRows: maxRows, kvLayout: kvLayout},
 		runtimeSnapshot: snapshot, graphs: map[serveCaptureKey]*cudagraph.Exec{},
 		eager:    snapshot.Prefill.Eager,
 		tiled:    hd == 64 && group*servePrefillTile == 64 && !snapshot.Prefill.UntiledAttention,

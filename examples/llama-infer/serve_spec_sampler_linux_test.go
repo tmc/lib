@@ -44,7 +44,7 @@ func TestServeSpecSamplerRouting(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					history := newServeSpecHistory([]int32{1, 2, 3, 4, 1, 2}, 3)
 					before := slices.Clone(history.tokens)
-					step := &serveStep{cfg: ModelConfig{MaxSeqLen: 64}, runtimeSnapshot: manager.Snapshot()}
+					step := &serveStep{serveShared: serveShared{cfg: ModelConfig{MaxSeqLen: 64}}, runtimeSnapshot: manager.Snapshot()}
 					if tp {
 						step.tp = &serveTPStep{ranks: [2]*serveStep{step, {}}}
 					}

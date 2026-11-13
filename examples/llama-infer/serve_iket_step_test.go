@@ -64,7 +64,7 @@ func TestTraceSettingsStageAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := &serveStep{cfg: ModelConfig{NumHiddenLayers: 16}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{NumHiddenLayers: 16}}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
 	previous := *defaultServeSettingsSnapshot()
 	previous.Tracing.IKETGEMMTimestamps = false
 	next := previous
@@ -96,7 +96,7 @@ func TestTraceSettingsRejectUnavailableCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := &serveStep{cfg: ModelConfig{NumHiddenLayers: 16}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{NumHiddenLayers: 16}}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
 	next := *defaultServeSettingsSnapshot()
 	next.Tracing.IKETGEMMTimestamps = false
 	next.Tracing.IKETSubStages = true
@@ -195,7 +195,7 @@ func TestTraceOptionsStagePhysicalBuffer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	step := &serveStep{cfg: ModelConfig{NumHiddenLayers: 16}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
+	step := &serveStep{serveShared: serveShared{cfg: ModelConfig{NumHiddenLayers: 16}}, iket: &serveIKET{cfg: cfg, hostInit: raw}}
 	snapshot := *defaultServeSettingsSnapshot()
 	snapshot.Tracing.IKETGEMMTimestamps = false
 	snapshot.Tracing.IKETOptions = "level=full"

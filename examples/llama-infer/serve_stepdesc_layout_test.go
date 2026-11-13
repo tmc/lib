@@ -16,7 +16,7 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 	const R = 2048
 	r := rand.New(rand.NewPCG(1, 82))
 	for _, tiled := range []bool{true, false} {
-		s := &serveStep{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R, hostIO: make([]int32, ioOut*R), tiled: tiled}
+		s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R}, hostIO: make([]int32, ioOut*R), tiled: tiled}
 		for trial := range 2000 {
 			var rows []stepdesc.Row
 			slot := 0
@@ -67,7 +67,7 @@ func TestPlanGraphKeyMatchesLayout(t *testing.T) {
 // geometry its graph key names, so checkShape accepts the step.
 func TestStepPlanDescriptorLayout(t *testing.T) {
 	const R = 2048
-	s := &serveStep{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R, hostIO: make([]int32, ioOut*R), tiled: true}
+	s := &serveStep{serveShared: serveShared{cfg: ModelConfig{VocabSize: 1000, MaxSeqLen: 4096}, slots: 64, maxRows: R}, hostIO: make([]int32, ioOut*R), tiled: true}
 	for i, d := range stepPlanDescriptors(t, 500) {
 		rows := make([]serveRow, len(d.Rows))
 		for j, row := range d.Rows {

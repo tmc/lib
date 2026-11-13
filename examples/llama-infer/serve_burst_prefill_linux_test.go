@@ -12,8 +12,12 @@ import (
 func TestBurstPrefillLayout(t *testing.T) {
 	for _, capacity := range []int{512, 2048, 4096} {
 		s := &serveStep{
-			cfg:   ModelConfig{VocabSize: 100, MaxSeqLen: 512},
-			slots: 64, maxRows: capacity, tiled: true,
+			serveShared: serveShared{
+				cfg:     ModelConfig{VocabSize: 100, MaxSeqLen: 512},
+				slots:   64,
+				maxRows: capacity,
+			},
+			tiled:  true,
 			hostIO: make([]int32, ioOut*capacity),
 		}
 		rows := make([]serveRow, capacity)

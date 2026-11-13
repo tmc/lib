@@ -29,7 +29,7 @@ func TestServeTelemetryExportIncludesUntracedSteps(t *testing.T) {
 	clock := nvtelemetry.NewFakeClock(0, 0)
 	monitor := newGPUMonitor(nvtelemetry.NewMonitor(steadyGPU{}, nvtelemetry.MonitorConfig{Clock: clock, Period: 20 * time.Millisecond}), "", nil)
 	defer monitor.close()
-	s := &serveStep{runtimeSnapshot: m.Snapshot(), telemetry: monitor, cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}
+	s := &serveStep{runtimeSnapshot: m.Snapshot(), telemetry: monitor, serveShared: serveShared{cfg: ModelConfig{HiddenSize: 512, IntermediateSize: 1024, NumHiddenLayers: 1, NumAttentionHeads: 8, NumKeyValueHeads: 2, VocabSize: 256, MaxSeqLen: 256}, layers: make([]serveLayer, 1)}}
 	sh := serveShape{rows: 1, outputs: 1, singles: 1}
 	tr := syntheticServeTrace(s, sh)
 	s.iket = &serveIKET{traceID: cudaotlp.DeterministicTraceID("telemetry"), sessionSpanID: cudaotlp.DeterministicSpanID("telemetry"), otlpOut: out, probes: &serveProbeOps{set: func(driver.DevicePtr) error { return nil }, reset: func(*cuda.Stream) error { return nil }, drain: func(string) (*iket.Trace, error) { return tr, nil }}}

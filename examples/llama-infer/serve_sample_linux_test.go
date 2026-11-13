@@ -38,7 +38,7 @@ func TestBackendsSample(t *testing.T) {
 // TestServeTPStepSampledValidatesRows checks that sampled requests reach
 // the TP step's row validation instead of a blanket sampling refusal.
 func TestServeTPStepSampledValidatesRows(t *testing.T) {
-	s := &serveStep{tp: &serveTPStep{ranks: [2]*serveStep{{maxRows: 1}, {}}}}
+	s := &serveStep{tp: &serveTPStep{ranks: [2]*serveStep{{serveShared: serveShared{maxRows: 1}}, {}}}}
 	sample := []cudasample.SampleRowParams{{Seed: 1, Temperature: 0.7}}
 	_, err := s.runWith(t.Context(), nil, nil, sample, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "0 rows") {
