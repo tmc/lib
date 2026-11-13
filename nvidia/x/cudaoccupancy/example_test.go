@@ -69,3 +69,10 @@ func ExampleKernelResource_Calculate_tensorMemory() {
 	// Output:
 	// sm_103: 8/64 warps (12.5%, 2 blocks/SM) limited by tensor_memory
 }
+
+func ExampleWaves() {
+	// 300 blocks on 132 SMs holding one block each.
+	ratio, rounds := cudaoccupancy.Waves(300, 132)
+	fmt.Printf("%.2f waves in %d rounds\n", ratio, rounds)
+	// Output: 2.27 waves in 3 rounds
+}
