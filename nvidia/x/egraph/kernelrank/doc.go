@@ -59,9 +59,12 @@
 // sustains for the two at once ([FactDRAMPair]), whichever is longer.
 // That bandwidth is a device record for the pair's split of SMs, never
 // the single-launch rate divided: without a usable record for the split
-// the candidate is declined, and so is a group of more than two. The GB10
-// record holds neither fact yet. Every launch of a group still pays the
-// launch floor, as if the launches did not overlap at their ends.
+// the candidate is declined, and so is a group of more than two. Every
+// launch of a group still pays the launch floor, as if the launches did
+// not overlap at their ends.
+//
+// The GB10 has no DRAM bandwidth facts: the bwprobe record of 2026-11-13
+// was withdrawn because its counted bytes include L2 repeats.
 //
 // # What is not modelled
 //
