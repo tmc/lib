@@ -77,6 +77,9 @@ To view register pressure:
 To list the effect contract each launched kernel's SASS gives, and its coverage:
   cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture.pprof
 
+To write a serving-image certificate for the modules a capture loaded:
+  cudaprof certify -model config.json -settings FILE [-receipt NAME=FILE:LABEL]... [-o FILE] capture.pprof
+
 To list device-side wait loops and gate on a deadline exit for each:
   cudaprof waits [-json] [-library REGEXP] capture.pprof|module.cubin|listing.sass...
 
@@ -297,6 +300,7 @@ func commands() []command {
 		{name: "qualify", run: func(args []string) error { return runQualifyCommand(args[1:], os.Stdout) }},
 		{name: "lines", usage: linesUsage, run: runLinesCommand},
 		{name: "effects", usage: effectsUsage, run: func(args []string) error { return runEffectsCommand(args[1:], os.Stdout) }},
+		{name: "certify", usage: certifyUsage, run: func(args []string) error { return runCertifyCommand(args[1:], os.Stdout, os.Stderr) }},
 		{name: "pressure", usage: pressureUsage, run: runPressureCommand},
 		{name: "waits", usage: waitsUsage, run: func(args []string) error { return runWaitsCommand(args[1:], os.Stdout) }},
 		{name: "-extract", usage: extractUsage, run: runExtractCommand},
