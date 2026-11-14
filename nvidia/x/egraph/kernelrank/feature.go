@@ -159,10 +159,23 @@ type Group struct {
 	// keeps beside the other ([FactDRAMBesideFMA], [FactFMABesideDRAM]),
 	// one per lane. It is nil otherwise.
 	Beside []float64
+
+	// Bound is, for a group of two lanes that both move DRAM bytes,
+	// what Beside would be if lane j were bound by its FLOPs and the
+	// other by its DRAM traffic: Bound[j] holds the shares with lane j
+	// on the FMA side, or is nil when lane j does other work than
+	// scalar FLOPs or the device has no record for the split. Which
+	// lane binds is for the model to say, which holds the compute
+	// rates. When neither lane binds by FLOPs, DRAM prices the group.
+	Bound [2][]float64
+
+	// why holds the reasons DRAM and each of Bound are missing.
+	why [3]string
 }
 
 func (g Group) equal(h Group) bool {
-	return g.Name == h.Name && g.Scale == h.Scale && g.DRAM == h.DRAM && slices.Equal(g.Beside, h.Beside) && slices.EqualFunc(g.Lanes, h.Lanes, slices.Equal)
+	return g.Name == h.Name && g.Scale == h.Scale && g.DRAM == h.DRAM && slices.Equal(g.Beside, h.Beside) &&
+		slices.Equal(g.Bound[0], h.Bound[0]) && slices.Equal(g.Bound[1], h.Bound[1]) && slices.EqualFunc(g.Lanes, h.Lanes, slices.Equal)
 }
 
 // Extract computes c's features on dev, after checking that every launch
@@ -459,16 +472,39 @@ func pairFacts(dev DeviceFacts, g *Group, parts []Part, sms [2]int, first int, w
 	}
 	switch {
 	case dram[0] && dram[1]:
+		// Both lanes move DRAM bytes. If neither is bound by its
+		// FLOPs, the pair record prices them; if one is, the
+		// records beside FMAs do, with it on the FMA side.
 		name := pairName(sms[0], sms[1])
 		fact := dev.DRAMPairs[[2]int{min(sms[0], sms[1]), max(sms[0], sms[1])}]
-		if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
-			return fmt.Errorf("%w: %s, and %s of %s is %s", ErrUnknown, where, name, dev.Product, orNone(fact.Basis))
+		if usable(fact.Basis, allowUnverified) && fact.Value > 0 {
+			// A pair record from another run than the lanes' is
+			// missing for this candidate.
+			if why := sameRun(name, fact); why != "" {
+				g.why[0] = why
+			} else {
+				rests(name, fact)
+				g.DRAM = fact.Value
+			}
+		} else {
+			g.why[0] = fmt.Sprintf("%s, and %s of %s is %s", where, name, dev.Product, orNone(fact.Basis))
 		}
-		if why := sameRun(name, fact); why != "" {
+		for j, lane := range g.Lanes {
+			if !slices.ContainsFunc(lane, func(i int) bool { return parts[i].Scalar > 0 }) || slices.ContainsFunc(lane, func(i int) bool { return parts[i].Tensor > 0 }) {
+				g.why[1+j] = fmt.Sprintf("%s, and the records beside DRAM traffic hold FMAs that do scalar FLOPs only", where)
+				continue
+			}
+			g.Bound[j], g.why[1+j] = besideShares(dev, sms, 1-j, first, where, allowUnverified, rests)
+		}
+		if g.DRAM == 0 && g.Bound[0] == nil && g.Bound[1] == nil {
+			why := g.why[0]
+			for j, lane := range g.Lanes {
+				if slices.ContainsFunc(lane, func(i int) bool { return parts[i].Scalar > 0 }) {
+					why += fmt.Sprintf("; were lane %d bound by its FLOPs, %s", j, g.why[1+j])
+				}
+			}
 			return fmt.Errorf("%w: %s", ErrUnknown, why)
 		}
-		rests(name, fact)
-		g.DRAM = fact.Value
 	case !dram[0] && !dram[1]:
 		return fmt.Errorf("%w: %s, and neither moves DRAM bytes; no record holds compute beside compute", ErrUnknown, where)
 	default:

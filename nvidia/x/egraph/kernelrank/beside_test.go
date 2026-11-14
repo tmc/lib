@@ -211,3 +211,82 @@ func TestStagedBeside(t *testing.T) {
 		}
 	}
 }
+
+// TestBesideBoundPrice prices a copy beside FMAs that move bytes of their
+// own, in one overlap group on 24 SMs each. Alone, the copy's 1e6 bytes
+// take 20000 ns at 50 bytes per ns; the FMAs' 2e7 FLOPs take 40000 ns
+// and their 1e5 bytes 2000, so the FMAs are bound by their FLOPs and
+// take the FMA side of the records beside DRAM traffic. The copy's pool
+// moves the FMAs' bytes as well: (20000+2000)/dram at its share. Every
+// record is SYNTHETIC.
+func TestBesideBoundPrice(t *testing.T) {
+	tests := []struct {
+		name     string
+		facts    map[string]kernelrank.Fact
+		fmaFirst bool
+		want     float64
+	}{
+		{"copy slowed to half", beside("24", "24", "dram-first", 0.5, 1), false, 44000},
+		{"FMAs slowed", beside("24", "24", "dram-first", 1, 0.8), false, 50000},
+		{"order: FMAs first", merge(beside("24", "24", "dram-first", 1, 1), beside("24", "24", "fma-first", 0.5, 1)), true, 44000},
+		{"order: copy first", merge(beside("24", "24", "dram-first", 1, 1), beside("24", "24", "fma-first", 0.5, 1)), false, 40000},
+		// A pair record is not used when one lane is bound by FLOPs.
+		{"pair record ignored", merge(beside("24", "24", "dram-first", 0.5, 1), map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(1)}), false, 44000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, m, cand := overlapCase(t, tt.facts)
+			c := cand(24, "stages")
+			i := 1
+			if tt.fmaFirst {
+				i = 0
+			}
+			*c.Launches[i].Work = kernelrank.Work{ScalarFLOPs: 2e7, ReadBytes: 5e4, WriteBytes: 5e4, WorkingSetBytes: 1e5, Derivation: "invented"}
+			p, err := m.Price(d, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if math.Abs(p.Ns-tt.want) > 1e-6 {
+				t.Errorf("overlap: %v, want %g ns", p, tt.want)
+			}
+		})
+	}
+}
+
+// TestBesideBoundDeclines checks that a group of two lanes that both
+// move DRAM bytes is declined by name when one is bound by FLOPs and
+// there is no record beside FMAs for it, or when both are.
+func TestBesideBoundDeclines(t *testing.T) {
+	bytes := func(flops float64) kernelrank.Work {
+		return kernelrank.Work{ScalarFLOPs: flops, ReadBytes: 5e4, WriteBytes: 5e4, WorkingSetBytes: 1e5, Derivation: "invented"}
+	}
+	tests := []struct {
+		name   string
+		facts  map[string]kernelrank.Fact
+		works  [2]kernelrank.Work
+		reason string
+	}{
+		{"no record beside FMAs", map[string]kernelrank.Fact{kernelrank.FactDRAMPair + "24+24": synthetic2(100)}, [2]kernelrank.Work{{}, bytes(2e7)},
+			"stage1 is bound by its FLOPs (40000 ns against 2000 ns of DRAM traffic) in overlap \"stages\"; launches on 24 and 24 SMs overlap in \"stages\", and dram_of_alone_beside_fma:24+24:dram-first of NVIDIA GB10 is not recorded"},
+		{"other order only", beside("24", "24", "dram-first", 1, 1), [2]kernelrank.Work{bytes(2e7), {}},
+			"dram_bytes_per_ns_pair:24+24 of NVIDIA GB10 is not recorded; were lane 0 bound by its FLOPs, launches on 24 and 24 SMs overlap in \"stages\", and dram_of_alone_beside_fma:24+24:fma-first of NVIDIA GB10 is not recorded"},
+		{"both bound by FLOPs", beside("24", "24", "dram-first", 1, 1), [2]kernelrank.Work{bytes(2e7), bytes(2e7)},
+			"no record holds compute beside compute"},
+		{"neither record", nil, [2]kernelrank.Work{{}, bytes(2e7)},
+			"dram_bytes_per_ns_pair:24+24 of NVIDIA GB10 is not recorded"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, m, cand := overlapCase(t, tt.facts)
+			c := cand(24, "stages")
+			for i, w := range tt.works {
+				if w.Derivation != "" {
+					*c.Launches[i].Work = w
+				}
+			}
+			if _, err := m.Predict(d, c); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), tt.reason) {
+				t.Errorf("Predict: %v, want ErrUnknown naming %q", err, tt.reason)
+			}
+		})
+	}
+}

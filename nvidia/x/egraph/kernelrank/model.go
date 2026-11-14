@@ -198,6 +198,12 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			work += t
 		}
 	}
+	// Each lane of a group runs its parts one after another on its own
+	// share. Two lanes at once take as long as the slower, or as long
+	// as their DRAM traffic takes at the bandwidth the device sustains
+	// for the two, whichever is longer. A lane beside FMAs, or of FMAs
+	// beside DRAM traffic, runs at the share of its alone rate the
+	// device kept for it.
 	for _, g := range f.Groups {
 		slowest, err := groupTime(f, g, times, compute, m.Product)
 		if err != nil {
@@ -597,40 +603,92 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 }
 
 // groupTime returns the time g's lanes take at once, from each part's
-// time on its own share and the FLOPs' share of it. Each lane runs its
-// parts one after another on its own share. Two lanes at once take as
-// long as the slower, or as long as their DRAM traffic takes at the
-// bandwidth the device sustains for the two, whichever is longer. A
-// lane beside FMAs, or of FMAs beside DRAM traffic, runs at the share of
-// its alone rate the device kept for it.
+// time on its own share and the FLOPs' share of it.
+//
+// A lane of FMAs beside DRAM traffic, or one of DRAM traffic beside
+// FMAs, runs at the share of its alone rate the device kept for it
+// (g.Beside). Two lanes that both move DRAM bytes take as long as the
+// slower, or as long as their DRAM bytes take at the bandwidth the
+// device sustains for the two (g.DRAM), whichever is longer, unless one
+// lane is bound by its FLOPs. Then it is the FMA side of g.Bound: it
+// runs at its share, and the other lane, at its share, moves its own
+// bytes and the FMA lane's at its own alone rate. That the DRAM lane's
+// pool moves both lanes' bytes is an assumption; the records beside
+// DRAM traffic hold FMAs that move no bytes.
 func groupTime(f Features, g Group, times, compute []float64, product string) (float64, error) {
-	var slowest, dram float64
-	for j, lane := range g.Lanes {
+	if len(g.Lanes) == 1 {
 		var t float64
-		for _, i := range lane {
+		for _, i := range g.Lanes[0] {
 			t += times[i]
+		}
+		return t, nil
+	}
+	var t, flops, dramT, bytes [2]float64
+	for j, lane := range g.Lanes {
+		for _, i := range lane {
 			p := f.Parts[i]
-			if len(g.Lanes) == 1 || p.DRAMBytes == 0 {
+			t[j] += times[i]
+			if p.DRAMBytes > 0 {
+				flops[j] += compute[i]
+				dramT[j] += p.DRAMBytes / p.AloneDRAM
+				bytes[j] += p.DRAMBytes
+			}
+		}
+	}
+	boundPart := func(j int) error {
+		for _, i := range g.Lanes[j] {
+			if f.Parts[i].DRAMBytes == 0 {
 				continue
 			}
-			if c, d := compute[i], p.DRAMBytes/p.AloneDRAM; c > d {
-				// The records beside DRAM traffic are of launches
-				// bound by DRAM and of FMAs that move no bytes.
-				return 0, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; the records beside DRAM traffic hold DRAM-bound launches and FMAs that move no bytes",
-					ErrUnknown, p.Kernel, c, d, g.Name)
+			if c, d := compute[i], f.Parts[i].DRAMBytes/f.Parts[i].AloneDRAM; c > d {
+				return fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s", ErrUnknown, f.Parts[i].Kernel, c, d, g.Name)
 			}
-			dram += p.DRAMBytes
 		}
-		if g.Beside != nil {
-			t /= g.Beside[j]
-		}
-		slowest = max(slowest, t)
+		return fmt.Errorf("%w: lane %d is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s", ErrUnknown, j, flops[j], dramT[j], g.Name)
 	}
-	if len(g.Lanes) > 1 && g.Beside == nil {
-		if g.DRAM <= 0 {
-			return 0, fmt.Errorf("%w: no %s record for %s on %s", ErrUnknown, FactDRAMPair, g.Name, product)
+	if g.Beside != nil {
+		for j := range g.Lanes {
+			if flops[j] > 0 && boundPartAny(f, g.Lanes[j], compute) {
+				// The DRAM lane's record is of a DRAM-bound launch.
+				return 0, fmt.Errorf("%w; the records beside FMAs hold DRAM-bound launches", boundPart(j))
+			}
 		}
-		slowest = max(slowest, dram/g.DRAM)
+		return max(t[0]/g.Beside[0], t[1]/g.Beside[1]), nil
 	}
-	return slowest, nil
+	bound := [2]bool{flops[0] > dramT[0], flops[1] > dramT[1]}
+	switch {
+	case bound[0] && bound[1]:
+		return 0, fmt.Errorf("%w; so is the other lane, and no record holds compute beside compute", boundPart(0))
+	case bound[0] || bound[1]:
+		c := 0
+		if bound[1] {
+			c = 1
+		}
+		d := 1 - c
+		shares := g.Bound[c]
+		if shares == nil {
+			return 0, fmt.Errorf("%w; %s", boundPart(c), g.why[1+c])
+		}
+		rate := bytes[d] / dramT[d] // the DRAM lane's own alone rate
+		return max(t[c]/shares[c], (t[d]+bytes[c]/rate)/shares[d]), nil
+	}
+	for j := range g.Lanes {
+		if boundPartAny(f, g.Lanes[j], compute) {
+			// The pair record is of DRAM-bound launches.
+			return 0, fmt.Errorf("%w; the pair record holds DRAM-bound launches", boundPart(j))
+		}
+	}
+	if g.DRAM <= 0 {
+		return 0, fmt.Errorf("%w: %s", ErrUnknown, g.why[0])
+	}
+	return max(t[0], t[1], (bytes[0]+bytes[1])/g.DRAM), nil
+}
+
+// boundPartAny reports whether a part of lane that moves DRAM bytes is
+// bound by its FLOPs.
+func boundPartAny(f Features, lane []int, compute []float64) bool {
+	return slices.ContainsFunc(lane, func(i int) bool {
+		p := f.Parts[i]
+		return p.DRAMBytes > 0 && compute[i] > p.DRAMBytes/p.AloneDRAM
+	})
 }

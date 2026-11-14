@@ -77,11 +77,14 @@
 // of its alone rate the device kept for it beside the other
 // ([FactDRAMBesideFMA], [FactFMABesideDRAM]); those records are of a copy
 // beside a chain of dependent FMAs, and are used for any DRAM-bound
-// launch beside any scalar FLOPs. Without a usable record for the split
-// and, on an equal split, the order, the candidate is declined, and so
-// is a group of more than two, and every other work beside DRAM traffic:
-// L2 traffic, tensor-core work, frame traffic, a launch bound by its
-// FLOPs that moves DRAM bytes, and FLOPs beside FLOPs. Every launch of a
+// launch beside any scalar FLOPs. A launch of scalar FLOPs that also
+// moves DRAM bytes, and is bound by its FLOPs, is priced as the FMA
+// side too; the DRAM-bound side then moves its bytes as well, at its own
+// alone rate. That is an assumption: the records hold FMAs that move no
+// bytes. Without a usable record for the split and, on an equal split,
+// the order, the candidate is declined, and so is a group of more than
+// two, and every other work beside DRAM traffic: L2 traffic, tensor-core
+// work, frame traffic, and FLOPs beside FLOPs. Every launch of a
 // group still pays the launch floor, as if the launches did not overlap
 // at their ends.
 //
