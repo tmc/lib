@@ -27,9 +27,11 @@ var (
 	// an acquire-load helper.
 	poll        = regexp.MustCompile(`volatile\s+[\w\s]*\*|\bld(\.\w+)*\.(acquire|relaxed|volatile)\b|ld_acquire|load_acquire`)
 	volatileVar = regexp.MustCompile(`volatile\s+[\w\s]*\*\s*(?:const\s+|__restrict__\s+)*(\w+)\s*[=,)]`)
-	// bound matches what a bounded wait checks besides the word it
-	// waits for: a clock, a deadline or budget, or a poll count.
-	bound = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|spin|backstop`)
+	// clock matches what a bounded wait checks besides the word it
+	// waits for, other than a poll count: a clock, a deadline or budget.
+	clock = regexp.MustCompile(`globaltimer|now_ns|clock64|deadline|budget|backstop`)
+	// step matches a variable the loop steps by one or by an amount.
+	step = regexp.MustCompile(`(?:\+\+|--)\s*(\w+)|\b(\w+)\s*(?:\+\+|--|[-+]=)`)
 	// qualifier matches what declares a device function, including the
 	// macros, such as EG_DEV, that expand to __device__.
 	qualifier = regexp.MustCompile(`__(?:device|global)__|\b[A-Z][A-Z0-9_]*_DEV\b`)
@@ -125,6 +127,28 @@ func polls(text string, deref *regexp.Regexp) bool {
 	return poll.MatchString(text) || deref != nil && deref.MatchString(text)
 }
 
+// counted reports whether a loop's text compares a variable it steps
+// against something, as in spins == spin_limit or ++n < 100, so that the
+// loop ends after so many polls. A counter used otherwise, such as
+// (spins & 63) == 0 to read an abort word every 64th poll, bounds
+// nothing, whatever its name.
+func counted(text string) bool {
+	seen := map[string]bool{}
+	for _, m := range step.FindAllStringSubmatch(text, -1) {
+		v := m[1] + m[2]
+		if seen[v] {
+			continue
+		}
+		seen[v] = true
+		q := regexp.QuoteMeta(v)
+		cmp := regexp.MustCompile(`\b` + q + `\s*(?:==|!=|>=|<=|>[^>=]|<[^<=])|(?:==|!=|>=|<=|[^-<>]>|[^<>]<)\s*` + q + `\b`)
+		if cmp.MatchString(text) {
+			return true
+		}
+	}
+	return false
+}
+
 // withoutLoops blanks the loops nested in a loop's text after its first
 // character, so that an outer loop is judged by its own polls and
 // bounds; the nested ones are judged on their own.
@@ -157,10 +181,13 @@ func withoutLoops(text string) string {
 // sees other agents' stores: a volatile pointer or a variable declared
 // as one, a PTX ld with acquire, relaxed or volatile semantics, or an
 // acquire-load helper. A for loop is one only if it has no condition or
-// its condition holds such a load, so a counted for loop is not one. The loop is bounded
-// if its text names a clock, a deadline or budget, or a spin count, as
-// eg_wait_ge and eg_grid_barrier from [Header] do. Comments neither hide
-// a loop nor bound one.
+// its condition holds such a load, so a counted for loop is not one.
+//
+// The loop is bounded if its text names a clock, a deadline or budget,
+// or compares a variable the loop steps against a limit, as eg_wait_ge
+// and eg_grid_barrier from [Header] do. A poll count bounds a loop only
+// where it is compared, whatever the variable's name. Comments neither
+// hide a loop nor bound one.
 //
 // The scan reads the text, not the compiled code: it is meant for
 // generated kernels and the sources in this tree, whose waits follow
@@ -189,7 +216,8 @@ func Waits(src string) []Wait {
 		switch rest := strings.TrimLeft(src[shut+1:], " \t\r\n"); {
 		case src[m[2]:m[3]] == "for":
 			if foreverFor.MatchString(cond) {
-				text = statement(src, shut+1)
+				// The header holds no poll, but may step a count.
+				text = cond + statement(src, shut+1)
 				break
 			}
 			// A for loop whose condition polls waits as a while
@@ -226,7 +254,7 @@ func Waits(src string) []Wait {
 		loops = append(loops, Wait{
 			Line:    1 + strings.Count(src[:m[0]], "\n"),
 			Func:    fn,
-			Bounded: bound.MatchString(text),
+			Bounded: clock.MatchString(text) || counted(text),
 		})
 	}
 	return loops
