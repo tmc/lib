@@ -358,3 +358,64 @@ func FuzzDecode(f *testing.F) {
 		}
 	})
 }
+
+// TestTargetSuffix pins that a certificate entry certifies only the
+// target it records, suffix included: an entry for sm_90 does not
+// certify sm_90a code, which runs only on compute capability 9.0, and
+// an entry for sm_90a does not certify plain sm_90 code.
+func TestTargetSuffix(t *testing.T) {
+	plain, dis := fixture(t)
+	i := bytes.Index(plain, []byte("-arch sm_90 \x00"))
+	if i < 0 {
+		t.Fatal("fixture records no -arch sm_90 option")
+	}
+	arch := bytes.Clone(plain)
+	copy(arch[i:], "-arch sm_90a\x00")
+	for _, tt := range []struct {
+		name   string
+		cubin  []byte
+		target string // recorded in the entry; "" keeps what NewKernel read
+		ok     bool
+	}{
+		{"sm_90 entry, sm_90 code", plain, "", true},
+		{"sm_90a entry, sm_90a code", arch, "", true},
+		{"sm_90 entry, sm_90a code", arch, "sm_90", false},
+		{"sm_90a entry, sm_90 code", plain, "sm_90a", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			k, err := servecert.NewKernel(tt.cubin, dis, "fill")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.target != "" {
+				k.Target = tt.target
+			}
+			m := &servecert.Manifest{
+				Version:  servecert.Version,
+				Model:    servecert.Bind(model, nil, servecert.Tested),
+				Settings: servecert.Bind(settings, nil, servecert.Tested),
+				Kernels:  []servecert.Kernel{k},
+			}
+			img := servecert.Image{Model: model, Settings: settings, Modules: []servecert.Module{{Cubin: tt.cubin, Kernels: []string{"fill"}}}}
+			var r *cudaadmit.Refusal
+			if err := m.Check(img); (err == nil) != tt.ok || err != nil && !errors.As(err, &r) {
+				t.Errorf("Check = %v, want ok=%v", err, tt.ok)
+			}
+			for _, s := range []cudaadmit.Subject{
+				{Point: cudaadmit.Load, Kernel: "fill", Native: tt.cubin},
+				{Point: cudaadmit.Load, Native: tt.cubin},
+			} {
+				if err := m.Clause().Check(s); (err == nil) != tt.ok || err != nil && !errors.As(err, &r) {
+					t.Errorf("Clause().Check(kernel %q) = %v, want ok=%v", s.Kernel, err, tt.ok)
+				}
+			}
+		})
+	}
+	k, err := servecert.NewKernel(arch, dis, "fill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.Target != "sm_90a" {
+		t.Errorf("NewKernel target = %q, want sm_90a", k.Target)
+	}
+}

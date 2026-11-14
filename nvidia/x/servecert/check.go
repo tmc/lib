@@ -1,6 +1,7 @@
 package servecert
 
 import (
+	"bytes"
 	"cmp"
 	"errors"
 	"fmt"
@@ -25,8 +26,9 @@ type Module struct {
 
 // Check refuses img unless m covers it: the model and settings hash to
 // what m bound, every launched kernel has an entry for its cubin's hash,
-// and every such entry passes [Kernel.Check]. It recomputes every hash
-// from img rather than trusting a recorded one. Each violation is a
+// every such entry records the target read from the cubin, suffix
+// included, and passes [Kernel.Check]. It recomputes every hash and
+// target from img rather than trusting a recorded one. Each violation is a
 // [*cudaadmit.Refusal] of kind "certificate"; Check joins them all.
 func (m *Manifest) Check(img Image) error {
 	var errs []error
@@ -47,12 +49,26 @@ func (m *Manifest) Check(img Image) error {
 				refuse(name, "cubin %.12s is not in the certificate with this kernel", h)
 				continue
 			}
-			if err := k.Check(); err != nil {
+			if err := k.checkNative(mod.Cubin); err != nil {
 				errs = append(errs, err)
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkNative refuses k unless cubin's target, read with
+// [cudasass.ReadTarget], is the one k records, suffix included: code
+// for sm_121a is not code for sm_121. It then applies [Kernel.Check].
+func (k Kernel) checkNative(cubin []byte) error {
+	t, err := cudasass.ReadTarget(bytes.NewReader(cubin))
+	switch {
+	case err != nil:
+		return &cudaadmit.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("target: %v", err)}
+	case t.String() != k.Target:
+		return &cudaadmit.Refusal{Kernel: k.Name, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin targets %s, the certificate records %q", t, k.Target)}
+	}
+	return k.Check()
 }
 
 // kernel returns the entry for kernel name in the cubin with hash h.
@@ -95,7 +111,9 @@ func (k Kernel) Check() error {
 // subject that names a kernel is refused if that kernel has no entry for
 // the image or its entry fails [Kernel.Check]; one that names none, a whole
 // module, is refused if any entry for the image fails it, and admitted if
-// the image is one of m's data modules. At the load point a subject with no native image cannot
+// the image is one of m's data modules. An entry passes only if it
+// records the image's target, suffix included, as [Manifest.Check]
+// requires. At the load point a subject with no native image cannot
 // be decided. A subject at another point with no native image is admitted:
 // cudahotswap's swap and bind subjects carry launch arguments, which the
 // kernel's contract clauses check, and a swap candidate's module has
@@ -118,7 +136,7 @@ func (m *Manifest) Clause() cudaadmit.Clause {
 			for _, k := range m.Kernels {
 				if k.Cubin == h {
 					found = true
-					if err := k.Check(); err != nil {
+					if err := k.checkNative(s.Native); err != nil {
 						errs = append(errs, err)
 					}
 				}
@@ -132,6 +150,6 @@ func (m *Manifest) Clause() cudaadmit.Clause {
 		if !ok {
 			return &cudaadmit.Refusal{Kernel: s.Kernel, Kind: "certificate", Param: -1, Reason: fmt.Sprintf("cubin %.12s is not in the certificate with this kernel", h)}
 		}
-		return k.Check()
+		return k.checkNative(s.Native)
 	}}
 }
