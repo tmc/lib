@@ -293,8 +293,9 @@ func TestNativeOpenDomainsGraph(t *testing.T) {
 // on the GB10 refuses it with CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION,
 // for domain 0 whole and for an 8-SM partition of it, with
 // cuDevSmResourceSplitByCount and cuDevSmResourceSplit alike, and the
-// package documents the fallback. The test fails if the split is accepted
-// or refused for another reason, so that the documentation is revisited.
+// package documents the fallback. The test tries both and fails if either
+// accepts the split or refuses it for another reason, so that the
+// documentation is revisited.
 // It runs only with CUDA_GREEN_NATIVE=1 and an inherited GPU lock.
 func TestNativeDomainGroups(t *testing.T) {
 	dev, arch, _, g := nativeDevice(t)
@@ -313,14 +314,37 @@ func TestNativeDomainGroups(t *testing.T) {
 			parent := groups[0]
 			n := int(parent.Sm().SmCount)
 			t.Logf("%s domain %d: %d SMs, resource %+v; splitting into groups of %d", arch, spec.Domain, n, parent.Sm(), g.Granule())
-			sub, err := splitGroups(parent, g, n/g.Granule())
-			switch {
-			case err == nil:
-				t.Errorf("driver split domain %d's %d SMs into %d groups of %d; the documented refusal is stale", spec.Domain, n, len(sub), g.Granule())
-			case errors.Is(err, driver.ErrInvalidResourceConfiguration):
-				t.Logf("refused, as documented: %v", err)
-			default:
-				t.Errorf("nested split: %v, want CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION", err)
+			byCount := func() (int, error) {
+				sub, err := splitGroups(parent, g, n/g.Granule())
+				return len(sub), err
+			}
+			// byGroups asks cuDevSmResourceSplit for n/granule groups of a
+			// granule's SMs each, the same split by group parameters.
+			byGroups := func() (int, error) {
+				k := n / g.Granule()
+				gp := make([]driver.CuDevSmResourceGroupParams, k)
+				for i := range gp {
+					gp[i] = driver.CuDevSmResourceGroupParams{SmCount: uint32(g.Granule())}
+				}
+				sub := make([]driver.DevResource, k)
+				if err := driver.DevSmResourceSplit(&sub[0], uint32(k), &parent, nil, 0, &gp[0]); err != nil {
+					return 0, fmt.Errorf("cuDevSmResourceSplit into %d groups of %d: %w", k, g.Granule(), err)
+				}
+				return k, nil
+			}
+			for _, split := range []struct {
+				name string
+				fn   func() (int, error)
+			}{{"by count", byCount}, {"by groups", byGroups}} {
+				k, err := split.fn()
+				switch {
+				case err == nil:
+					t.Errorf("driver split domain %d's %d SMs %s into %d groups of %d; the documented refusal is stale", spec.Domain, n, split.name, k, g.Granule())
+				case errors.Is(err, driver.ErrInvalidResourceConfiguration):
+					t.Logf("split %s refused, as documented: %v", split.name, err)
+				default:
+					t.Errorf("nested split %s: %v, want CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION", split.name, err)
+				}
 			}
 		})
 	}
