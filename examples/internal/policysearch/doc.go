@@ -16,7 +16,8 @@
 //
 // Under open-loop arrivals, optionally with a concurrency cap, goodput is
 // a rate: PoissonGoodput runs a goodput.Ladder, the definition shared with
-// servebench's hardware ladder, against the simulator. Lane55Arms maps
+// servebench's hardware ladder, against the simulator, and RateEvaluator
+// scores every candidate of a search that way. Lane55Arms maps
 // llama-infer's two-GPU serve.pd_roles arms onto pdsim.
 //
 //	sim := &policysearch.Simulator{Config: cfg, SLO: slo}

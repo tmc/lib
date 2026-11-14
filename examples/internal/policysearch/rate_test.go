@@ -110,3 +110,63 @@ func TestPoissonGoodputRefusesOtherSLO(t *testing.T) {
 		t.Fatal("PoissonGoodput accepted a ladder SLO that differs from the simulator's")
 	}
 }
+
+// TestRateEvaluatorCountsExtrapolationAsMiss runs a chunk past the cost
+// model's 512-row envelope: every run leaves it, so the cell scores no
+// goodput, while the same chunk inside the envelope scores some.
+func TestRateEvaluatorCountsExtrapolationAsMiss(t *testing.T) {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 100 * time.Millisecond}
+	e := &RateEvaluator{
+		Sim:    &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo},
+		Ladder: goodput.Ladder{Lo: 0.5, Hi: 8, Tol: 0.1, Runs: 2, Requests: 40, SLO: slo},
+	}
+	cell := Cell{Name: "long", Load: &Load{Prompt: pdsim.UniformDist(1500, 2000), Output: pdsim.FixedDist(16)}, Cap: 16}
+	score := func(chunk int) Score {
+		c, err := GPUTheta{Chunk: chunk}.Candidate(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sc, err := e.Evaluate(c, cell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sc
+	}
+	in, out := score(512), score(2048)
+	if in.Goodput <= 0 || in.ExtrapolatedRuns != 0 {
+		t.Errorf("chunk 512: goodput %.2f with %d extrapolated runs, want positive with none", in.Goodput, in.ExtrapolatedRuns)
+	}
+	if out.Goodput != 0 || out.ExtrapolatedRuns == 0 {
+		t.Errorf("chunk 2048: goodput %.2f with %d extrapolated runs, want 0 with some", out.Goodput, out.ExtrapolatedRuns)
+	}
+	if _, err := e.Evaluate(Candidate{Name: "x", Policy: pdsim.NewStaticMixedPolicy()}, Cell{Name: "closed"}); err == nil {
+		t.Error("cell without load: want error")
+	}
+}
+
+// TestRateEvaluatorSeedsDraws checks that Seed changes the arrivals: two
+// evaluators with different seeds see different runs.
+func TestRateEvaluatorSeedsDraws(t *testing.T) {
+	m := pdsim.DefaultL4Llama1BCostModel()
+	slo := goodput.SLO{TTFTP99: time.Second, ITLP99: 35 * time.Millisecond}
+	sim := &Simulator{Config: pdsim.DefaultSimConfig(m, pdsim.LevelGPU, 1), SLO: slo}
+	l := goodput.Ladder{Lo: 1, Hi: 32, Tol: 0.05, Runs: 2, Requests: 60, SLO: slo}
+	c, err := GPUTheta{Chunk: 256}.Candidate(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cell := Cell{Name: "var", Load: &Load{Prompt: pdsim.UniformDist(200, 400), Output: pdsim.UniformDist(32, 256)}, Cap: 16}
+	a, err := (&RateEvaluator{Sim: sim, Ladder: l}).Evaluate(c, cell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := (&RateEvaluator{Sim: sim, Ladder: l, Seed: 100}).Evaluate(c, cell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ta, tb := a.Ladder.Trials[0].Runs[0], b.Ladder.Trials[0].Runs[0]
+	if ta.TTFTP99 == tb.TTFTP99 && ta.ITLP99 == tb.ITLP99 {
+		t.Errorf("seed 0 and seed 100 gave identical first runs %+v", ta)
+	}
+}

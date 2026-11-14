@@ -29,6 +29,8 @@ type Cell struct {
 	Requests    []pdsim.RequestSpec
 	Concurrency int
 	Cap         int
+	// Load is the request mix of a rate cell; see RateEvaluator.
+	Load *Load
 }
 
 // A Candidate is one point of the policy space. Name is its θ encoding.
@@ -53,6 +55,10 @@ type Score struct {
 	// wrong, so such a run scores no goodput even when it met the SLO.
 	Extrapolated bool
 	Metrics      pdsim.SimMetrics
+	// Ladder is a rate cell's goodput search, and ExtrapolatedRuns its
+	// runs scored as misses for leaving the envelope; see RateEvaluator.
+	Ladder           *goodput.Result
+	ExtrapolatedRuns int
 }
 
 // An Evaluator scores a candidate in a cell.
