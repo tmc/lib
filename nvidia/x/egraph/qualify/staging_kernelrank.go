@@ -1,17 +1,19 @@
 package qualify
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/tmc/lib/nvidia/x/egraph/cudalower"
 	"github.com/tmc/lib/nvidia/x/egraph/kernelrank"
 )
 
 // ErrNotDescribed is why a candidate is not priced by a kernelrank model:
 // there is no [Describer], or the description leaves out what a kernelrank
 // candidate needs. A plan states neither, so nothing here fills them in.
-var ErrNotDescribed = errors.New("launches not described")
+// It is [cudalower.ErrNotDescribed], with which a plan step that
+// [cudalower.Plan.Describe] cannot describe is refused.
+var ErrNotDescribed = cudalower.ErrNotDescribed
 
 // A LaunchDescription says how a candidate's plan runs on one device: what
 // a [kernelrank.Candidate] needs and a [cudalower.Plan] does not state.
