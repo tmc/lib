@@ -822,5 +822,5 @@ var cudalowerSites = map[string]site{
 	"nvidia/x/egraph/cudalower/wgmma.go":                {n: 1, units: []string{"cudalower/qwen3moe-layer-h200-m8"}},
 
 	// dattnbench writes benchmark sources for an nvcc build outside the tree.
-	"nvidia/x/egraph/cudalower/internal/dattnbench/main.go": {n: 1, skip: "not built by any non-test code path: dattnbench writes .cu files (its l2flush kernel, the generated DecodeAttention and the hand-written ServeAttention) and compiles none; the benchmark builds them with nvcc outside the tree"},
+	"nvidia/x/egraph/cudalower/internal/dattnbench/main.go": {n: 3, skip: "not built by any non-test code path: dattnbench writes .cu files (its l2flush kernel, the gen_tail wrapper around the generated DecodeAttention, and the hand-written ServeAttention) and compiles none; the benchmark builds them with nvcc outside the tree; the third __global__ is the declaration tailControl searches for"},
 }

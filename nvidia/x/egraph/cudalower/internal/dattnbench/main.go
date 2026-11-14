@@ -8,15 +8,18 @@
 //
 //	dattnbench -serve examples/llama-infer/serve.cu -out dir
 //
-// It writes gen.cu, gen_mut.cu, gen_spin.cu, hw.cu and plans.json to dir.
+// It writes gen.cu, gen_mut.cu, gen_spin.cu, gen_tail.cu, hw.cu and
+// plans.json to dir.
 // Build each source with nvcc -shared -Xcompiler -fPIC.
 //
 // The shape is Llama-3.2-1B attention: 32 query heads over 8 KV heads of
 // 64, BF16, 16-token pages. gen_mut.cu scales head 0's output by 1.01 on
 // both output paths, so a parity gate must reject it at every cell.
 // gen_spin.cu makes every block with keys wait -spin-ns on %globaltimer
-// before its first load, so a timing method must see the kernel move by
-// about spin-ns per wave.
+// before its first load; in a bandwidth-bound kernel the other resident
+// blocks hide part of that wait. gen_tail.cu leaves the kernel body as it
+// is and has the last block to finish wait -spin-ns, so the kernel must
+// take spin-ns longer at every cell.
 package main
 
 import (
@@ -79,6 +82,10 @@ func run(serve, out, device string, spinNs int) error {
 	if err != nil {
 		return err
 	}
+	tail, err := tailControl(src, spinNs)
+	if err != nil {
+		return err
+	}
 	hw, err := os.ReadFile(serve)
 	if err != nil {
 		return err
@@ -95,6 +102,7 @@ func run(serve, out, device string, spinNs int) error {
 		"gen.cu":      src + genEntry,
 		"gen_mut.cu":  mut + genEntry,
 		"gen_spin.cu": spin + genEntry,
+		"gen_tail.cu": tail + genEntry,
 		"hw.cu":       "#define CUDAPROFILE_DISABLE 1\n" + string(hw) + hwEntry,
 		"plans.json":  string(js) + "\n",
 	}
@@ -131,6 +139,41 @@ func spinControl(src string, ns int) (string, error) {
       do { asm volatile("mov.u64 %%0, %%%%globaltimer;" : "=l"(t1)); } while (t1 - t0 < %dull); }
 `, ns)
 	return strings.Replace(src, at, at+wait, 1), nil
+}
+
+// tailControl wraps the kernel so that after its body each block takes a
+// grid-wide ticket and the block taking the last one waits ns on
+// %globaltimer. Every other block has passed its ticket by then, so the
+// kernel ends ns later however many waves it runs.
+func tailControl(src string, ns int) (string, error) {
+	head := "__global__ void __launch_bounds__(128) " + name + "("
+	if strings.Count(src, head) != 1 {
+		return "", fmt.Errorf("tail control: %q occurs %d times, want 1", head, strings.Count(src, head))
+	}
+	src = strings.Replace(src, head, "static __device__ __forceinline__ void "+name+"_body(", 1)
+	const at = "inline void " + name + "_launch("
+	if strings.Count(src, at) != 1 {
+		return "", fmt.Errorf("tail control: %q occurs %d times, want 1", at, strings.Count(src, at))
+	}
+	wrap := fmt.Sprintf(`__device__ unsigned int %[1]s_ticket;
+__global__ void __launch_bounds__(128) %[1]s(const uint16_t* __restrict__ q, const uint16_t* __restrict__ k_cache,
+    const uint16_t* __restrict__ v_cache, const int32_t* __restrict__ block_table, int max_pages,
+    const int32_t* __restrict__ seqlens, int chunk, uint16_t* __restrict__ out, unsigned char* __restrict__ ws) {
+    %[1]s_body(q, k_cache, v_cache, block_table, max_pages, seqlens, chunk, out, ws);
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        __threadfence();
+        if (atomicAdd(&%[1]s_ticket, 1u) == gridDim.x * gridDim.y * gridDim.z - 1) {
+            %[1]s_ticket = 0;
+            unsigned long long t0, t1;
+            asm volatile("mov.u64 %%0, %%%%globaltimer;" : "=l"(t0));
+            do { asm volatile("mov.u64 %%0, %%%%globaltimer;" : "=l"(t1)); } while (t1 - t0 < %[2]dull);
+        }
+    }
+}
+
+`, name, ns)
+	return strings.Replace(src, at, wrap+at, 1), nil
 }
 
 func uniform(b, n int) []int32 {

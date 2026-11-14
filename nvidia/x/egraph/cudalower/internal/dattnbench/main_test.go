@@ -17,6 +17,7 @@ func TestEdits(t *testing.T) {
 	}{
 		{"mutant", mutant, []string{"acc / sum * (kvh * G + h == 0 ? 1.01f", "acc.x / sum * (kvh * G + h == 0 ? 1.01f"}},
 		{"spin", func(s string) (string, error) { return spinControl(s, 20000) }, []string{"%%globaltimer", "< 20000ull"}},
+		{"tail", func(s string) (string, error) { return tailControl(s, 20000) }, []string{name + "_body(q, k_cache", name + "_ticket, 1u", "< 20000ull"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
