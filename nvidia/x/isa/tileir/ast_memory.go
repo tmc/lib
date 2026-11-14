@@ -331,7 +331,8 @@ func (c *memoryChain) block(ops []*Operation) error {
 		case "cuda_tile.join_tokens":
 			return astUnsupported("memory route requires one linear predecessor")
 		case "cuda_tile.load_ptr_tko", "cuda_tile.store_ptr_tko", "cuda_tile.load_view_tko", "cuda_tile.store_view_tko",
-			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko":
+			"cuda_tile.atomic_rmw_tko", "cuda_tile.atomic_cas_tko",
+			"cuda_tile.gdc_wait_tko", "cuda_tile.gdc_launch_dependents_tko":
 			if c.current == "" || len(op.Operands) == 0 || op.Operands[len(op.Operands)-1] != c.current {
 				return astUnsupported("broken memory predecessor token")
 			}
@@ -359,9 +360,10 @@ func (c *memoryChain) block(ops []*Operation) error {
 }
 
 // memoryStore reports whether the operation named name writes memory:
-// a store, or an atomic operation.
+// a store, an atomic operation, or one of the grid dependency operations,
+// which the vendor marks as writes.
 func memoryStore(name string) bool {
-	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko" || atomicOp(name)
+	return name == "cuda_tile.store_ptr_tko" || name == "cuda_tile.store_view_tko" || atomicOp(name) || gridDependencyOp(name)
 }
 
 // loop follows the chain through a cuda_tile.for or cuda_tile.loop with

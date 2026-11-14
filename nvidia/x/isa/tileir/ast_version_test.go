@@ -22,6 +22,8 @@ func TestASTVersionedSubset(t *testing.T) {
 		"exp.rounding_mode 13.3 omitted at its default",
 		"fpowi 13.4",
 		"ftoi.saturating 13.4",
+		"gdc_launch_dependents_tko 13.4",
+		"gdc_wait_tko 13.4",
 		"insert 13.4",
 		"load_view_tko.inbounds 13.4 omitted at its default",
 		"make_gather_scatter_view 13.3",

@@ -78,6 +78,7 @@ func astBodyOps() []astOp {
 		constantOps(),
 		memoryOps(),
 		atomicOps(),
+		gridDependencyOps(),
 		arithOps(),
 		bitwiseOps(),
 		mathOps(),

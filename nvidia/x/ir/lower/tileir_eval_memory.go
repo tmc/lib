@@ -12,6 +12,12 @@ func memorySteps() []stepOp {
 	return append(viewSteps(), []stepOp{
 		{name: "make_token", step: tileToken, result: anyResults},
 		{name: "join_tokens", step: tileToken, result: anyResults},
+		// The interpreter runs the blocks of a grid one after the other,
+		// and a launch after the one it follows has completed, so there
+		// is nothing for a grid dependency operation to wait for or to
+		// start early. It yields a token as join_tokens does.
+		{name: "gdc_wait_tko", step: tileToken, result: anyResults},
+		{name: "gdc_launch_dependents_tko", step: tileToken, result: anyResults},
 		{name: "offset", step: offset},
 		{name: "load_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.load(c.args, c.rt) }},
 		{name: "store_ptr_tko", step: func(c *call) ([]*tileValue, error) { return c.in.store(c.args) }, result: someResult},

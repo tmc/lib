@@ -180,3 +180,26 @@ func (b *Builder) shape(op, name, view string, rank int, elem tileir.Type) []str
 	b.Emit(res, op, []string{view}, "", ty)
 	return res
 }
+
+// GridDependencyWait emits cuda_tile.gdc_wait_tko, ordered after tokIn,
+// and returns its token. With programmatic dependent launch it waits for
+// the kernels this one depends on to complete and makes their stores
+// visible; without it, and on a chip before sm_90, it does nothing. It
+// needs Tile IR 13.4.
+func (b *Builder) GridDependencyWait(tokIn string) (tokOut string) {
+	tokOut = b.Name("tok")
+	b.Emit([]string{tokOut}, "gdc_wait_tko", []string{tokIn}, "", tileir.Token)
+	return tokOut
+}
+
+// GridDependencyLaunchDependents emits cuda_tile.gdc_launch_dependents_tko,
+// ordered after tokIn, and returns its token. With programmatic dependent
+// launch it lets the kernels that depend on this one start once every
+// block has executed it or exited; it orders no memory access for them.
+// Without that launch attribute, and on a chip before sm_90, it does
+// nothing. It needs Tile IR 13.4.
+func (b *Builder) GridDependencyLaunchDependents(tokIn string) (tokOut string) {
+	tokOut = b.Name("tok")
+	b.Emit([]string{tokOut}, "gdc_launch_dependents_tko", []string{tokIn}, "", tileir.Token)
+	return tokOut
+}
