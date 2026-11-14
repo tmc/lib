@@ -529,13 +529,21 @@ func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 }
 
 // graphSpan returns the device span of launches back-to-back launches of
-// rows' captured step, measured by events on its stream.
+// rows' captured step, measured by events on its stream. Every row is an
+// output.
 func graphSpan(t *testing.T, step *serveStep, rows []serveRow, launches int) time.Duration {
 	t.Helper()
 	outs := make([]int, len(rows))
 	for i := range outs {
 		outs[i] = i
 	}
+	return graphSpanOutputs(t, step, rows, outs, launches)
+}
+
+// graphSpanOutputs is graphSpan for a step whose outputs are the rows
+// indexed by outs.
+func graphSpanOutputs(t *testing.T, step *serveStep, rows []serveRow, outs []int, launches int) time.Duration {
+	t.Helper()
 	// The step leaves rows' inputs on the device for the launches below.
 	if _, err := step.run(context.Background(), rows, outs); err != nil {
 		t.Fatal(err)

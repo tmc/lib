@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -286,11 +285,12 @@ func TestDecodeFloorOps(t *testing.T) {
 	}
 }
 
-// TestDecodeFloorGEMMWidth compares a 1-row bf16 decode step whose
-// projection multiplies run on the 2-row plans (gemmMinRows 2) against the
-// step as built, on device spans of interleaved arms with an A/A repeat,
-// and checks that it decodes the same greedy tokens. Run it with
-// LLAMA_DECODE_FLOOR=1.
+// TestDecodeFloorGEMMWidth compares bf16 steps whose projection multiplies
+// run at gemmMinRows 2 against the same steps at gemmMinRows 0, at 1, 2
+// and 4 decode rows and for a 64-row prefill with one output, on device
+// spans of interleaved arms with an A/A repeat of the 1-row arm. It fails
+// if width 2 changes the greedy tokens of any of them, or makes any of
+// them slower than the A/A spread allows. Run it with LLAMA_DECODE_FLOOR=1.
 func TestDecodeFloorGEMMWidth(t *testing.T) {
 	path := os.Getenv("LLAMA_MODEL_PATH")
 	if path == "" || os.Getenv("LLAMA_DECODE_FLOOR") == "" {
@@ -303,7 +303,7 @@ func TestDecodeFloorGEMMWidth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const slots, ctxLen, rounds, decode = 16, 300, 12, 32
+	const slots, ctxLen, rounds, decode, prefillRows, prefillSlot = 16, 300, 12, 32, 64, 5
 	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +315,7 @@ func TestDecodeFloorGEMMWidth(t *testing.T) {
 	if err := step.setScaleLogits(true); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("gemmMinRows as built: %d", step.gemmMinRows)
 	ctx := context.Background()
 	prompt := make([]serveRow, ctxLen)
 	for i := range prompt {
@@ -334,69 +335,122 @@ func TestDecodeFloorGEMMWidth(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// prefill is a fresh 64-token prompt on a slot no decode arm reads,
+	// with only its last row as output.
+	prefill := make([]serveRow, prefillRows)
+	for i := range prefill {
+		prefill[i] = serveRow{token: int32(2000 + i), slot: prefillSlot, pos: i}
+	}
+	prefillOuts := []int{prefillRows - 1}
 
-	// greedy decodes from the end of slot 0's prompt and returns the tokens
-	// and the first step's logits.
+	// greedy decodes n slots together from the end of their prompts and
+	// returns each slot's tokens, the first step's logits, and the token
+	// the prefill step picks.
 	vocab := eng.mCfg.VocabSize
-	greedy := func(w int) ([]int32, []float32) {
+	greedy := func(w, n int) ([][]int32, []float32, int32) {
 		setWidth(w)
-		tok := int32(1234)
-		var toks []int32
-		logits := make([]float32, vocab)
-		for i := range decode {
-			out, err := step.run(ctx, []serveRow{{token: tok, slot: 0, pos: ctxLen + i}}, []int{0})
+		toks := make([][]int32, n)
+		cur := make([]int32, n)
+		for i := range cur {
+			cur[i] = 1234
+		}
+		logits := make([]float32, n*vocab)
+		outs := make([]int, n)
+		for i := range outs {
+			outs[i] = i
+		}
+		for k := range decode {
+			rows := make([]serveRow, n)
+			for i := range rows {
+				rows[i] = serveRow{token: cur[i], slot: i, pos: ctxLen + k}
+			}
+			out, err := step.run(ctx, rows, outs)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if i == 0 {
-				if err := step.dev.WithContext(func() error { return step.logits.Slice(0, vocab).CopyToHost(logits) }); err != nil {
+			if k == 0 {
+				if err := step.dev.WithContext(func() error { return step.logits.Slice(0, n*vocab).CopyToHost(logits) }); err != nil {
 					t.Fatal(err)
 				}
 			}
-			tok = out[0]
-			toks = append(toks, tok)
+			for i := range n {
+				cur[i] = out[i]
+				toks[i] = append(toks[i], out[i])
+			}
 		}
-		return toks, logits
+		out, err := step.run(ctx, prefill, prefillOuts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return toks, logits, out[0]
 	}
-	baseToks, baseLogits := greedy(0)
-	w2Toks, w2Logits := greedy(2)
-	maxDiff := 0.0
-	for i := range baseLogits {
-		maxDiff = max(maxDiff, math.Abs(float64(baseLogits[i]-w2Logits[i])))
-	}
-	t.Logf("greedy %d tokens: base %v", decode, baseToks)
-	t.Logf("greedy %d tokens: w2   %v", decode, w2Toks)
-	t.Logf("first-step max |logit diff| %.6g", maxDiff)
-	if !slices.Equal(baseToks, w2Toks) {
-		t.Errorf("2-row plans change the greedy tokens")
+	for _, n := range []int{1, 2, 4} {
+		baseToks, baseLogits, basePre := greedy(0, n)
+		w2Toks, w2Logits, w2Pre := greedy(2, n)
+		maxDiff := 0.0
+		for i := range baseLogits {
+			maxDiff = max(maxDiff, math.Abs(float64(baseLogits[i]-w2Logits[i])))
+		}
+		t.Logf("b%d: first-step max |logit diff| %.6g; prefill token %d, w2 %d", n, maxDiff, basePre, w2Pre)
+		for i := range n {
+			t.Logf("b%d slot %d greedy %d tokens: base %v", n, i, decode, baseToks[i])
+			if !slices.Equal(baseToks[i], w2Toks[i]) {
+				t.Logf("b%d slot %d greedy %d tokens: w2   %v", n, i, decode, w2Toks[i])
+				t.Errorf("b%d slot %d: 2-row plans change the greedy tokens", n, i)
+			}
+		}
+		if basePre != w2Pre {
+			t.Errorf("prefill: 2-row plans change the token, %d to %d", basePre, w2Pre)
+		}
 	}
 
-	arms := []struct {
-		name        string
-		rows, width int
-	}{{"b1", 1, 0}, {"b1-aa", 1, 0}, {"b1-w2", 1, 2}, {"b4", 4, 0}, {"b4-w2", 4, 2}}
-	span := make([][]float64, len(arms))
+	type arm struct {
+		name   string
+		rows   []serveRow
+		outs   []int
+		width  int
+		ns     []float64
+		versus int // index of the arm this one is compared with, or -1
+	}
+	decodeRows := func(n int) ([]serveRow, []int) {
+		rows, outs := make([]serveRow, n), make([]int, n)
+		for i := range rows {
+			rows[i], outs[i] = serveRow{token: 1234, slot: i, pos: ctxLen}, i
+		}
+		return rows, outs
+	}
+	var arms []*arm
+	add := func(name string, rows []serveRow, outs []int, width, versus int) {
+		arms = append(arms, &arm{name: name, rows: rows, outs: outs, width: width, versus: versus})
+	}
+	r1, o1 := decodeRows(1)
+	r2, o2 := decodeRows(2)
+	r4, o4 := decodeRows(4)
+	add("b1", r1, o1, 0, -1)
+	add("b1-aa", r1, o1, 0, -1)
+	add("b1-w2", r1, o1, 2, 0)
+	add("b2", r2, o2, 0, -1)
+	add("b2-w2", r2, o2, 2, 3)
+	add("b4", r4, o4, 0, -1)
+	add("b4-w2", r4, o4, 2, 5)
+	add("p64", prefill, prefillOuts, 0, -1)
+	add("p64-w2", prefill, prefillOuts, 2, 7)
+	const launches = 3
 	for r := range rounds {
 		for k := range arms {
-			ai := (k + r) % len(arms)
-			a := arms[ai]
+			a := arms[(k+r)%len(arms)]
 			setWidth(a.width)
-			rows := make([]serveRow, a.rows)
-			for i := range rows {
-				rows[i] = serveRow{token: 1234, slot: i, pos: ctxLen}
-			}
-			span[ai] = append(span[ai], float64(graphTime(t, step, rows)))
+			a.ns = append(a.ns, float64(graphSpanOutputs(t, step, a.rows, a.outs, launches))/launches)
 		}
 	}
 	setWidth(0)
-	for ai, a := range arms {
-		t.Logf("%-6s device %.1f us/step (range %.1f-%.1f over %d rounds)", a.name, medianOf(span[ai])/1e3, slices.Min(span[ai])/1e3, slices.Max(span[ai])/1e3, rounds)
+	for _, a := range arms {
+		t.Logf("%-7s device %.1f us/step (range %.1f-%.1f over %d rounds)", a.name, medianOf(a.ns)/1e3, slices.Min(a.ns)/1e3, slices.Max(a.ns)/1e3, rounds)
 	}
-	ratio := func(a, b int) string {
+	ratio := func(a, b *arm) (med float64, up, down int) {
 		var rs []float64
-		up, down := 0, 0
 		for r := range rounds {
-			x := span[a][r] / span[b][r]
+			x := a.ns[r] / b.ns[r]
 			rs = append(rs, x)
 			if x > 1 {
 				up++
@@ -404,9 +458,23 @@ func TestDecodeFloorGEMMWidth(t *testing.T) {
 				down++
 			}
 		}
-		return fmt.Sprintf("median %.4f, %d above %d below, sign p %.4f", medianOf(rs), up, down, signTestP(up, down))
+		return medianOf(rs), up, down
 	}
-	t.Logf("A/A   b1-aa/b1: %s", ratio(1, 0))
-	t.Logf("w2    b1-w2/b1: %s", ratio(2, 0))
-	t.Logf("w2    b4-w2/b4: %s", ratio(4, 3))
+	aa, up, down := ratio(arms[1], arms[0])
+	t.Logf("A/A    b1-aa/b1: median %.4f, %d above %d below, sign p %.4f", aa, up, down, signTestP(up, down))
+	// Width 2 is slower if its median ratio exceeds the A/A spread (at
+	// least 0.5%) and most rounds agree, at sign test p < 0.05.
+	tol := max(0.005, math.Abs(aa-1))
+	for _, a := range arms {
+		if a.versus < 0 {
+			continue
+		}
+		b := arms[a.versus]
+		med, up, down := ratio(a, b)
+		p := signTestP(up, down)
+		t.Logf("w2     %s/%s: median %.4f, %d above %d below, sign p %.4f", a.name, b.name, med, up, down, p)
+		if med > 1+tol && up > down && p < 0.05 {
+			t.Errorf("%s is slower than %s: median ratio %.4f exceeds 1+%.4f at sign p %.4f", a.name, b.name, med, tol, p)
+		}
+	}
 }
