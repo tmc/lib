@@ -51,8 +51,17 @@
 // that writes nothing, a copy's rate is the stream's times
 // [FactDRAMCopyOfStream], from the same run, so that the candidate's
 // rates come from one run; a candidate of copies only keeps
-// [FactDRAMAlone]. That two directions add in time is an assumption: the
-// records hold read-only streams and copies, and no other proportion.
+// [FactDRAMAlone]. That the two directions add in time is measured on the
+// GB10 for 3.125%, 9.375% and 25% written, on 8 to 48 SMs (bwprobe's
+// write-mix record): the median of predicted over measured time is 0.980
+// to 1.008, within its band of 2.8%. It falls with the write share and
+// the SM count, to 0.980 at 25% on 48 SMs, so the rule prices a little
+// fast there. Each process's ratio spreads wider (its A/A is 0.918 to
+// 1.072), so the verdict rests on medians. On 8 SMs a 50% mix that
+// alternates loads and stores runs at 0.935 of the copy's rate,
+// unexplained. A launch that writes more than [MaxWriteShare] of its
+// bytes and less than it reads is declined: between 25% and 50% no
+// record says that times add.
 // Bandwidth does
 // not grow in proportion to SMs, so the whole-device rate scaled by the
 // share is never used for it: without a usable record for the count, a

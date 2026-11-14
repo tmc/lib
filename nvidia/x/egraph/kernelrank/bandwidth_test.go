@@ -458,4 +458,12 @@ func TestBandwidthDirection(t *testing.T) {
 			}
 		})
 	}
+	// Past the largest write share the write-mix record measured, a
+	// launch that reads more than it writes is declined.
+	c := kernelrank.Candidate{Name: "writes 30%", Launches: []kernelrank.Launch{launch("m", 2.8e8, 1.2e8)}}
+	c.Work = totalWork(c.Launches)
+	reason := "m writes 30.0% of the bytes it moves; reads and writes are priced apart only up to 25% written"
+	if _, err := m.Predict(d, c); !errors.Is(err, kernelrank.ErrUnknown) || !strings.Contains(err.Error(), reason) {
+		t.Errorf("writes 30%%: Predict: %v, want ErrUnknown naming %q", err, reason)
+	}
 }

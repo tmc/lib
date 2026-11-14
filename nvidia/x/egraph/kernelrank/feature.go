@@ -669,8 +669,18 @@ func aloneRate(dev DeviceFacts, l Launch, stream, allowUnverified bool, rests fu
 	if w >= r {
 		return copy, nil
 	}
+	if share := w / (r + w); share > MaxWriteShare {
+		return 0, fmt.Errorf("%w: %s writes %.1f%% of the bytes it moves; reads and writes are priced apart only up to %.0f%% written, the largest share measured", ErrUnknown, l.Kernel, 100*share, 100*MaxWriteShare)
+	}
 	return (r + w) / (2*w/copy + (r-w)/read.Value), nil
 }
+
+// MaxWriteShare is the largest share of its bytes a confined launch that
+// reads more than it writes may write and be priced as a copy and a
+// read-only stream: the largest share the GB10's write-mix record
+// measured (bwprobe gb10-wmix.json, 3.125%, 9.375% and 25% written).
+// Between it and a copy's 50% no record says that times add.
+const MaxWriteShare = 0.25
 
 // aloneName returns the [FactDRAMAlone] name for k SMs.
 func aloneName(k int) string { return fmt.Sprintf("%s%d", FactDRAMAlone, k) }
