@@ -2,10 +2,10 @@ package cudagreen
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
-	"slices"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/driver"
@@ -205,11 +205,7 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	want := make([]uint32, 0, len(classes[0]))
-	for _, sm := range classes[0] {
-		want = append(want, uint32(sm))
-	}
-	slices.Sort(want)
+	want := classes[0]
 	t.Logf("class 0 from %s: groups %v, SMs %v", src, sets[0], want)
 
 	ctx, err := driver.CtxFromGreenCtx(p.GreenCtx(0))
@@ -266,14 +262,14 @@ func TestNativeOpenGroupsGraph(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			spread, _ := CheckSMSpread(smids, len(smids))
+			spread, err := CheckSMSpreadIn(smids, want)
 			t.Logf("replay %d: %d blocks on SMs %v", r, spread.Blocks, spread.SMs)
-			for _, sm := range spread.SMs {
-				if _, ok := slices.BinarySearch(want, sm); !ok {
-					t.Logf("replay %d ran a block on SM %d, outside class 0 %v", r, sm, want)
-					escaped = true
-					break
+			if err != nil {
+				if !errors.Is(err, ErrPartitionEscaped) {
+					t.Fatal(err)
 				}
+				t.Logf("replay %d outside class 0 %v: %v", r, want, err)
+				escaped = true
 			}
 		}
 		return escaped

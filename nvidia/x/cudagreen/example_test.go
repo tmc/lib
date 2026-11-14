@@ -39,3 +39,16 @@ func ExampleCheckSMSpread() {
 	// <nil>
 	// cudagreen: work ran outside its partition: 8 blocks ran on 6 SMs, partition holds 4
 }
+
+func ExampleCheckSMSpreadIn() {
+	// A partition of SMs 8 to 11 whose work ran on four SMs, one of them SM
+	// 24: the count is within the partition, the set is not.
+	allowed := []int{8, 9, 10, 11}
+	_, err := cudagreen.CheckSMSpread([]uint32{8, 9, 10, 24}, len(allowed))
+	fmt.Println(err)
+	_, err = cudagreen.CheckSMSpreadIn([]uint32{8, 9, 10, 24}, allowed)
+	fmt.Println(err)
+	// Output:
+	// <nil>
+	// cudagreen: work ran outside its partition: 4 blocks ran on SMs [24], outside the 4 allowed
+}

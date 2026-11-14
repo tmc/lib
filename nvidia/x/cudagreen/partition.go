@@ -40,6 +40,37 @@ func CheckSMSpread(smids []uint32, limit int) (SMSpread, error) {
 	return s, nil
 }
 
+// CheckSMSpreadIn is [CheckSMSpread] against the SMs a partition may use
+// rather than their count: it returns the distinct SMs in smids, with
+// Limit the number of allowed SMs, and an error wrapping
+// [ErrPartitionEscaped] that names each SM not in allowed. A count misses
+// work that escaped onto as many SMs as the partition holds; this does
+// not. An empty smids or allowed is an error.
+func CheckSMSpreadIn(smids []uint32, allowed []int) (SMSpread, error) {
+	if len(allowed) == 0 {
+		return SMSpread{}, errors.New("cudagreen: no allowed SMs")
+	}
+	if len(smids) == 0 {
+		return SMSpread{}, errors.New("cudagreen: probe reported no blocks")
+	}
+	in := make(map[uint32]bool, len(allowed))
+	for _, sm := range allowed {
+		in[uint32(sm)] = true
+	}
+	sms := slices.Compact(slices.Sorted(slices.Values(smids)))
+	s := SMSpread{Blocks: len(smids), SMs: sms, Limit: len(in)}
+	var out []uint32
+	for _, sm := range sms {
+		if !in[sm] {
+			out = append(out, sm)
+		}
+	}
+	if len(out) > 0 {
+		return s, fmt.Errorf("%w: %d blocks ran on SMs %v, outside the %d allowed", ErrPartitionEscaped, len(smids), out, len(in))
+	}
+	return s, nil
+}
+
 // SMProbePTX is the probe kernel smid_probe(u32 *out, u64 spin_ns). Thread
 // 0 of each block spins for spin_ns nanoseconds of %globaltimer, so that the
 // blocks of one launch are resident together and the block scheduler has
