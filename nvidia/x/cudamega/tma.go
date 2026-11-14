@@ -18,9 +18,11 @@ import (
 // sm_110 target, the parts that can have more than one locality domain.
 // Elsewhere, on the host and on sm_120 and sm_121 among others, the
 // helpers return the defined fallback, domain 0 and not supplemental. ptxas
-// 13.5 accepts the registers for every target from sm_100 up, and on
-// sm_121a lowers both to the constant 0, but an older assembler rejects
-// them; the guard keeps the source independent of which one runs.
+// 13.5 accepts the registers for every target from sm_100 up, but an older
+// assembler rejects them; the guard keeps the source independent of which
+// one runs. On sm_121a ptxas 13.5 lowers both to the compile-time constant
+// 0, and no instruction reads them at run time; on sm_100a it reads them
+// from SR_VIRTID and a byte table in constant bank 0.
 // Defining CUDAMEGA_REQUIRE_LOCALITY_REGISTERS turns the fallback into a
 // compile error, for a kernel that must not run without real domain IDs;
 // [CheckLocalityRegisters] answers the same question on the host.
