@@ -544,10 +544,6 @@ func generateNvrtcFlags(outFile, pkg string, specs []nvrtcOptionSpec, availabili
 	fmt.Fprintf(&buf, "\t\treturn fmt.Errorf(\"nvrtc: option %%q takes no argument, given %%q\", name, val)\n\t}\n")
 	fmt.Fprintf(&buf, "\tif opt.Arity == \"value\" && !hasVal {\n")
 	fmt.Fprintf(&buf, "\t\treturn fmt.Errorf(\"nvrtc: option %%q requires an argument (=value)\", name)\n\t}\n")
-	fmt.Fprintf(&buf, "\tif name == \"--gpu-architecture\" || name == \"-arch\" {\n")
-	fmt.Fprintf(&buf, "\t\tif !strings.HasPrefix(val, \"compute_\") && !strings.HasPrefix(val, \"sm_\") && !strings.HasPrefix(val, \"lto_\") {\n")
-	fmt.Fprintf(&buf, "\t\t\treturn fmt.Errorf(\"nvrtc: invalid architecture %%q (expected compute_*, sm_*, or lto_*)\", val)\n")
-	fmt.Fprintf(&buf, "\t\t}\n\t}\n")
 	buf.WriteString(`	if opt.Arity == "value" && hasVal && val == "" { return fmt.Errorf("nvrtc: option %q requires a nonempty argument", name) }` + "\n")
 	fmt.Fprintf(&buf, "\tif len(opt.Values) > 0 {\n")
 	fmt.Fprintln(&buf, "\t\tvalues := []string{val}")
@@ -558,6 +554,13 @@ func generateNvrtcFlags(outFile, pkg string, specs []nvrtcOptionSpec, availabili
 	buf.WriteString("\t\t\tif !found { return fmt.Errorf(\"nvrtc: invalid value %q for option %q (allowed: %s)\", value, name, strings.Join(opt.Values, \", \")) }\n")
 	fmt.Fprintln(&buf, "\t\t}")
 	fmt.Fprintln(&buf, "\t}")
+	// The architecture prefix check follows the value list, so a value
+	// outside the list reports the allowed values, as it did before
+	// availability was read.
+	fmt.Fprintf(&buf, "\tif name == \"--gpu-architecture\" || name == \"-arch\" {\n")
+	fmt.Fprintf(&buf, "\t\tif !strings.HasPrefix(val, \"compute_\") && !strings.HasPrefix(val, \"sm_\") && !strings.HasPrefix(val, \"lto_\") {\n")
+	fmt.Fprintf(&buf, "\t\t\treturn fmt.Errorf(\"nvrtc: invalid architecture %%q (expected compute_*, sm_*, or lto_*)\", val)\n")
+	fmt.Fprintf(&buf, "\t\t}\n\t}\n")
 	fmt.Fprintf(&buf, "\treturn nil\n")
 	fmt.Fprintf(&buf, "}\n")
 
