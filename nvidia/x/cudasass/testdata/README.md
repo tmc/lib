@@ -256,6 +256,12 @@ In both kernels the compiler folds the every-64th-poll read of the abort
 word into one exit predicate, set false or from that read; with the
 deadline deleted, no exit depends on the spin count alone, and
 TestWaitsAbortPoll holds the wait to unbounded, not counted.
+waits/jumptable.sm_121a.sass is jumptable.cu, recorded the same way: a
+spin in each case of a switch that ptxas compiles to a jump table, an
+indirect BRX or BRXU whose targets nvdisasm names in a BRANCH_TARGETS
+annotation, as the serve megakernel's switch on its row count does.
+TestWaitsJumpTable holds its six waits to bounded, and to unbounded with
+the deadline deleted.
 
 # Effect fixtures
 

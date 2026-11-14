@@ -648,3 +648,45 @@ func TestWaitsAbortPoll(t *testing.T) {
 		}
 	}
 }
+
+// TestWaitsJumpTable classifies waits behind a switch that ptxas compiles
+// to a jump table, whose BRX and BRXU targets nvdisasm names: the graph
+// takes its edges from those names instead of giving up as degenerate.
+func TestWaitsJumpTable(t *testing.T) {
+	listing, err := os.ReadFile("testdata/waits/jumptable.sm_121a.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := cudasass.ParseString(string(listing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		function string
+		want     cudasass.WaitClass
+	}{
+		{"jumptable", cudasass.WaitBounded},
+		{"jumptable_nodeadline", cudasass.WaitUnbounded},
+	} {
+		g, err := cudasass.NewCFG(d.Function(tt.function))
+		if err != nil {
+			t.Fatalf("%s: %v", tt.function, err)
+		}
+		if g.IsDegenerate {
+			t.Errorf("%s: graph is degenerate: indirect blocks %v", tt.function, g.Indirect)
+		}
+		n := 0
+		for _, w := range g.Waits() {
+			if w.Class == cudasass.WaitLocal {
+				continue
+			}
+			n++
+			if w.Class != tt.want {
+				t.Errorf("%s %#x: %v (%s), want %v", tt.function, w.Address, w.Class, w.Reason, tt.want)
+			}
+		}
+		if n != 6 {
+			t.Errorf("%s: %d waits, want one per case, 6", tt.function, n)
+		}
+	}
+}

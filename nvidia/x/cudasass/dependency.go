@@ -757,6 +757,11 @@ func BasicBlocks(fn *Function) []BasicBlock {
 				leaders[a] = true
 			}
 		}
+		if targets, ok := fn.branchTargets(inst); ok {
+			for _, a := range targets {
+				leaders[a] = true
+			}
+		}
 	}
 	var blocks []BasicBlock
 	cur := BasicBlock{Start: fn.Instructions[0].Address}

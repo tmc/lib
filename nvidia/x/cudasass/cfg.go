@@ -35,8 +35,12 @@ type CFG struct {
 	Edges    []FlowEdge   // sorted by From, then To, then Kind
 
 	// Indirect lists the blocks that end in an indirect branch (BRX, BRXU,
-	// JMX, JMXU), in order. Their targets come from a register at run time,
-	// so Edges has no edge for them, only the fall-through of a guarded one.
+	// JMX, JMXU) whose targets the listing does not name, in order. Their
+	// targets come from a register at run time, so Edges has no edge for
+	// them, only the fall-through of a guarded one. A jump-table branch
+	// that nvdisasm annotates with its targets, as in
+	// BRXU UR4 -0x260 (*"BRANCH_TARGETS .L_x_1,.L_x_2"*), has a Taken
+	// edge to each and is not listed here.
 	Indirect []int
 
 	// IsDegenerate reports that Indirect is not empty: the graph is missing
@@ -75,7 +79,23 @@ func NewCFG(fn *Function) (*CFG, error) {
 		always, never := guard(last.Predicate)
 		switch base := BaseOpcode(last.Opcode); {
 		case class.Indirect:
-			g.Indirect = append(g.Indirect, i)
+			targets, ok := fn.branchTargets(last)
+			for _, a := range targets {
+				if _, in := block[a]; !in {
+					ok = false
+				}
+			}
+			if !ok {
+				g.Indirect = append(g.Indirect, i)
+			} else if !never {
+				var seen []int
+				for _, a := range targets {
+					if to := block[a]; !slices.Contains(seen, to) {
+						seen = append(seen, to)
+						add(to, Taken)
+					}
+				}
+			}
 			if !always {
 				add(i+1, FallThrough)
 			}
@@ -125,6 +145,30 @@ func NewCFG(fn *Function) (*CFG, error) {
 	})
 	g.IsDegenerate = len(g.Indirect) > 0
 	return g, nil
+}
+
+// branchTargets returns the targets nvdisasm names for an indirect branch,
+// as in BRXU UR4 -0x260 (*"BRANCH_TARGETS .L_x_1,.L_x_2"*), which it reads
+// from the jump table ptxas records in the cubin. It reports false if the
+// branch names none, or names one that does not resolve.
+func (fn *Function) branchTargets(inst Instruction) ([]uint64, bool) {
+	_, rest, ok := strings.Cut(inst.Operands, `(*"BRANCH_TARGETS `)
+	if !ok {
+		return nil, false
+	}
+	list, _, ok := strings.Cut(rest, `"*)`)
+	if !ok {
+		return nil, false
+	}
+	var out []uint64
+	for _, tok := range strings.Split(list, ",") {
+		a, ok := fn.target(tok)
+		if !ok {
+			return nil, false
+		}
+		out = append(out, a)
+	}
+	return out, len(out) > 0
 }
 
 // guard reports whether a predicate such as "@P0", "@!PT" or "" always holds
