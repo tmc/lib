@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"reflect"
 	"testing"
 
 	"github.com/tmc/lib/nvidia/x/cudaprobe/bwprobe"
@@ -111,4 +112,55 @@ func TestGB10Owned(t *testing.T) {
 		}
 	}
 	t.Logf("testdata/gb10-owned.json sha256 %x", sha256.Sum256(data))
+}
+
+// TestGB10Mix checks the committed mix record: it decodes, it names the
+// sources this package holds, its verdicts are what JudgeMix gives against
+// testdata/gb10-owned.json, and every arm it supersedes is an arm of
+// testdata/gb10.json.
+func TestGB10Mix(t *testing.T) {
+	data, err := os.ReadFile("testdata/gb10-mix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := bwprobe.DecodeMix(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Provenance.SourceSHA256 != bwprobe.MixSourceSHA256() || m.OwnedSourceSHA256 != bwprobe.OwnedSourceSHA256() {
+		t.Errorf("record measured sources %s and %s, package holds %s and %s: run the probe again",
+			m.Provenance.SourceSHA256, m.OwnedSourceSHA256, bwprobe.MixSourceSHA256(), bwprobe.OwnedSourceSHA256())
+	}
+	prior, err := os.ReadFile("testdata/gb10-owned.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(prior)); got != m.PriorSHA256 {
+		t.Errorf("record judged against owned record %s, testdata holds %s", m.PriorSHA256, got)
+	}
+	o, err := bwprobe.DecodeOwned(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bwprobe.JudgeMix(m, o); !reflect.DeepEqual(got, m.Verdicts) {
+		t.Errorf("JudgeMix gives\n%v\nrecord holds\n%v", got, m.Verdicts)
+	}
+	first, err := os.ReadFile("testdata/gb10.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := bwprobe.DecodeRecord(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arms := make(map[string]bool)
+	for _, a := range r.Alone {
+		arms[bwprobe.AloneName(bwprobe.Part{Work: a.Work, Restrict: a.Restrict, SMs: a.SMs})] = true
+	}
+	for _, s := range m.Supersedes {
+		if !arms[s] {
+			t.Errorf("supersedes %q, which gb10.json does not hold as an alone arm", s)
+		}
+	}
+	t.Logf("testdata/gb10-mix.json sha256 %x", sha256.Sum256(data))
 }
