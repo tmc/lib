@@ -503,6 +503,14 @@ func (b *timedBackend) DecodeBatch(ctx context.Context, states []*continuousbatc
 // host gap falls between them.
 func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 	t.Helper()
+	const reps = 3
+	return graphSpan(t, step, rows, reps) / reps
+}
+
+// graphSpan returns the device span of launches back-to-back launches of
+// rows' captured step, measured by events on its stream.
+func graphSpan(t *testing.T, step *serveStep, rows []serveRow, launches int) time.Duration {
+	t.Helper()
 	outs := make([]int, len(rows))
 	for i := range outs {
 		outs[i] = i
@@ -515,7 +523,6 @@ func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 	if lerr != nil {
 		t.Fatal(lerr)
 	}
-	const reps = 3
 	var d time.Duration
 	err := step.dev.WithContext(func() error {
 		exec, err := step.graph(sh)
@@ -536,7 +543,7 @@ func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 		if err := evs[0].Record(step.stream); err != nil {
 			return err
 		}
-		for range reps {
+		for range launches {
 			if err := exec.Launch(step.stream); err != nil {
 				return err
 			}
@@ -553,7 +560,7 @@ func graphTime(t *testing.T, step *serveStep, rows []serveRow) time.Duration {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d / reps
+	return d
 }
 
 func TestServeHostTimingBreakdown(t *testing.T) {
