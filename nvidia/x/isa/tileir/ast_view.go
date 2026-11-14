@@ -8,13 +8,15 @@ import (
 	"strings"
 )
 
-// viewOps returns the operations that make tensor views and partition
-// views and that load and store tiles through them. The strided and
-// gather/scatter views and their types are not encoded.
+// viewOps returns the operations that make tensor views, partition
+// views, strided views and gather/scatter views and that load and store
+// tiles through them.
 func viewOps() []astOp {
 	return []astOp{
 		{name: "make_tensor_view", check: checkMakeTensorView, groups: tensorViewGroups, region: outsideReduce},
 		{name: "make_partition_view", check: checkMakePartitionView, region: outsideReduce},
+		{name: "make_strided_view", check: checkMakeStridedView, region: outsideReduce},
+		{name: "make_gather_scatter_view", check: checkMakeGatherScatterView, region: outsideReduce},
 		{name: "get_tensor_shape", check: checkViewShape, region: outsideReduce},
 		{name: "get_index_space_shape", check: checkViewShape, region: outsideReduce},
 		{name: "load_view_tko", check: checkLoadView, groups: viewAccessGroups(0), attrs: checkViewAttrs, region: outsideReduce},
@@ -100,39 +102,107 @@ func checkPartitionView(t *PartitionViewType) error {
 	if t == nil || t.View == nil {
 		return astUnsupported("nil partition view type")
 	}
-	if err := checkTensorView(t.View); err != nil {
-		return err
-	}
-	if len(t.TileShape) == 0 || len(t.TileShape) != len(t.View.Shape) {
-		return astUnsupported("partition view tile of rank %d over a tensor view of rank %d", len(t.TileShape), len(t.View.Shape))
-	}
-	for _, d := range t.TileShape {
-		if d <= 0 || d > math.MaxInt32 || d&(d-1) != 0 {
-			return astUnsupported("partition view tile dimensions must be positive powers of two")
-		}
-	}
 	if !identityDimMap(t.DimMap, len(t.TileShape)) {
 		return astUnsupported("partition view with a non-identity dim_map")
 	}
-	switch t.Padding {
+	return checkViewTile("partition view", t.TileShape, t.View, t.Padding)
+}
+
+// checkStridedView admits the strided views the encoder writes: those
+// StridedViewType::verify (Types.cpp:785) accepts whose dimension map is
+// the identity.
+func checkStridedView(t *StridedViewType) error {
+	if t == nil || t.View == nil {
+		return astUnsupported("nil strided view type")
+	}
+	if !identityDimMap(t.DimMap, len(t.TileShape)) {
+		return astUnsupported("strided view with a non-identity dim_map")
+	}
+	if err := checkViewTile("strided view", t.TileShape, t.View, t.Padding); err != nil {
+		return err
+	}
+	if len(t.TraversalStrides) != len(t.TileShape) {
+		return astUnsupported("strided view tile of rank %d with %d traversal strides", len(t.TileShape), len(t.TraversalStrides))
+	}
+	for _, s := range t.TraversalStrides {
+		if s <= 0 || s > math.MaxInt32 {
+			return astUnsupported("strided view traversal strides must be positive and fit in an i32")
+		}
+	}
+	return nil
+}
+
+// checkGatherScatterView admits the gather/scatter views that
+// GatherScatterViewType::verify (Types.cpp:930) accepts.
+func checkGatherScatterView(t *GatherScatterViewType) error {
+	if t == nil || t.View == nil {
+		return astUnsupported("nil gather/scatter view type")
+	}
+	if err := checkViewTile("gather/scatter view", t.TileShape, t.View, t.Padding); err != nil {
+		return err
+	}
+	if t.SparseDim < 0 || t.SparseDim >= len(t.TileShape) {
+		return astUnsupported("gather/scatter view sparse_dim %d outside a tensor view of rank %d", t.SparseDim, len(t.TileShape))
+	}
+	return nil
+}
+
+// checkViewTile checks what the partition, strided and gather/scatter
+// views share (verifyPartitionViewLike, Types.cpp:569): a tensor view the
+// encoder writes, a tile of its rank whose extents are positive powers of
+// two and a padding value that fits its element type.
+func checkViewTile(what string, tile []int64, view *TensorViewType, padding string) error {
+	if err := checkTensorView(view); err != nil {
+		return err
+	}
+	if len(tile) == 0 || len(tile) != len(view.Shape) {
+		return astUnsupported("%s tile of rank %d over a tensor view of rank %d", what, len(tile), len(view.Shape))
+	}
+	for _, d := range tile {
+		if d <= 0 || d > math.MaxInt32 || d&(d-1) != 0 {
+			return astUnsupported("%s tile dimensions must be positive powers of two", what)
+		}
+	}
+	switch padding {
 	case "", PadZero:
 	case PadNegZero, PadNaN, PadPosInf, PadNegInf:
-		if !t.View.ElementType.IsFloat() {
-			return astUnsupported("padding value %s on a view of %s, which is not floating-point", t.Padding, t.View.ElementType)
+		if !view.ElementType.IsFloat() {
+			return astUnsupported("padding value %s on a view of %s, which is not floating-point", padding, view.ElementType)
 		}
 	default:
-		return astUnsupported("unknown padding value %q", t.Padding)
+		return astUnsupported("unknown padding value %q", padding)
 	}
-	return checkASTType(t.TileType())
+	return checkASTType(NewTile(tile, view.ElementType))
 }
 
 // viewType reports whether t is a view type.
 func viewType(t Type) bool {
 	switch t.(type) {
-	case *TensorViewType, *PartitionViewType:
+	case *TensorViewType, *PartitionViewType, *StridedViewType, *GatherScatterViewType:
 		return true
 	}
 	return false
+}
+
+// accessView reports whether t is a view that a tile is loaded from or
+// stored to, and returns the number of its index operands and the type of
+// its tiles.
+func accessView(t Type) (rank int, tile *TileType, ok bool) {
+	switch v := t.(type) {
+	case *PartitionViewType:
+		if v != nil && v.View != nil {
+			return len(v.TileShape), v.TileType(), true
+		}
+	case *StridedViewType:
+		if v != nil && v.View != nil {
+			return len(v.TileShape), v.TileType(), true
+		}
+	case *GatherScatterViewType:
+		if v != nil && v.View != nil {
+			return len(v.TileShape), v.TileType(), true
+		}
+	}
+	return 0, nil, false
 }
 
 // appendInt32s appends vals as the vendor's int32 array: an element count
@@ -290,6 +360,150 @@ func decodePartitionView(payload []byte, pool []Type, ver BytecodeVersion) (*Par
 	return p, nil
 }
 
+// encodeStridedView returns the type table entry of t: the tag, the
+// optional-parameter bitfield whose bit 0 says a padding value follows,
+// the tile shape, the traversal strides, the tensor view's type index,
+// the dimension map written out in full and the padding value
+// (_bytecode/type.py:184).
+func encodeStridedView(t *StridedViewType, pool []Type) []byte {
+	pad := slices.Index(paddingValues, t.Padding)
+	b := appendVarInt(nil, uint64(KindStridedView))
+	b = appendVarInt(b, uint64(b2u(pad >= 0)))
+	b = appendInt32s(b, t.TileShape)
+	b = appendInt32s(b, t.TraversalStrides)
+	b = appendVarInt(b, uint64(findTypeIndex(pool, t.View)))
+	b = appendInt32s(b, t.dimMap())
+	if pad >= 0 {
+		b = appendVarInt(b, uint64(pad))
+	}
+	return b
+}
+
+// encodeGatherScatterView returns the type table entry of t: the tag, the
+// optional-parameter bitfield whose bit 0 says a padding value follows,
+// the tile shape, the tensor view's type index, the sparse dimension and
+// the padding value (_bytecode/type.py:168).
+func encodeGatherScatterView(t *GatherScatterViewType, pool []Type) []byte {
+	pad := slices.Index(paddingValues, t.Padding)
+	b := appendVarInt(nil, uint64(KindGatherScatter))
+	b = appendVarInt(b, uint64(b2u(pad >= 0)))
+	b = appendInt32s(b, t.TileShape)
+	b = appendVarInt(b, uint64(findTypeIndex(pool, t.View)))
+	b = appendVarInt(b, uint64(t.SparseDim))
+	if pad >= 0 {
+		b = appendVarInt(b, uint64(pad))
+	}
+	return b
+}
+
+// viewFlags reads the optional-parameter bitfield of a strided or
+// gather/scatter view's type table entry.
+func (c *astCursor) viewFlags(what string) (hasPadding bool, err error) {
+	flags, err := c.uint()
+	if err != nil {
+		return false, err
+	}
+	if flags > 1 {
+		return false, fmt.Errorf("tileir: invalid %s optional parameters", what)
+	}
+	return flags == 1, nil
+}
+
+// tensorView reads the index of a tensor view type already in pool.
+func (c *astCursor) tensorView(pool []Type, what string) (*TensorViewType, error) {
+	view, err := c.typeRef(pool)
+	if err != nil {
+		return nil, err
+	}
+	tv, ok := view.(*TensorViewType)
+	if !ok || tv == nil {
+		return nil, fmt.Errorf("tileir: %s of a type that is not a tensor view", what)
+	}
+	return tv, nil
+}
+
+// padding reads a padding value.
+func (c *astCursor) padding(what string) (string, error) {
+	pad, err := c.uint()
+	if err != nil || pad >= uint64(len(paddingValues)) {
+		return "", fmt.Errorf("tileir: invalid %s padding value", what)
+	}
+	return paddingValues[pad], nil
+}
+
+// decodeStridedView reads the payload of a strided view's type table
+// entry. An identity dimension map decodes as a nil DimMap.
+func decodeStridedView(payload []byte, pool []Type) (*StridedViewType, error) {
+	const what = "strided view"
+	c := astCursor{data: payload}
+	hasPadding, err := c.viewFlags(what)
+	if err != nil {
+		return nil, err
+	}
+	t := new(StridedViewType)
+	if t.TileShape, err = c.ints(4); err != nil {
+		return nil, err
+	}
+	if t.TraversalStrides, err = c.ints(4); err != nil {
+		return nil, err
+	}
+	if t.View, err = c.tensorView(pool, what); err != nil {
+		return nil, err
+	}
+	dimMap, err := c.ints(4)
+	if err != nil {
+		return nil, err
+	}
+	if hasPadding {
+		if t.Padding, err = c.padding(what); err != nil {
+			return nil, err
+		}
+	}
+	if c.off != len(payload) {
+		return nil, fmt.Errorf("tileir: trailing %s type payload", what)
+	}
+	m := make([]int32, len(dimMap))
+	for i, d := range dimMap {
+		m[i] = int32(d)
+	}
+	if len(m) != len(t.TileShape) || !identityDimMap(m, len(t.TileShape)) {
+		t.DimMap = m
+	}
+	return t, nil
+}
+
+// decodeGatherScatterView reads the payload of a gather/scatter view's
+// type table entry.
+func decodeGatherScatterView(payload []byte, pool []Type) (*GatherScatterViewType, error) {
+	const what = "gather/scatter view"
+	c := astCursor{data: payload}
+	hasPadding, err := c.viewFlags(what)
+	if err != nil {
+		return nil, err
+	}
+	t := new(GatherScatterViewType)
+	if t.TileShape, err = c.ints(4); err != nil {
+		return nil, err
+	}
+	if t.View, err = c.tensorView(pool, what); err != nil {
+		return nil, err
+	}
+	dim, err := c.uint()
+	if err != nil || dim > math.MaxInt32 {
+		return nil, fmt.Errorf("tileir: invalid %s sparse dimension", what)
+	}
+	t.SparseDim = int(dim)
+	if hasPadding {
+		if t.Padding, err = c.padding(what); err != nil {
+			return nil, err
+		}
+	}
+	if c.off != len(payload) {
+		return nil, fmt.Errorf("tileir: trailing %s type payload", what)
+	}
+	return t, nil
+}
+
 // indexTiles reports an error unless types are rank-0 tiles of one
 // integer type, as view indices and dynamic extents must be
 // (Types.cpp:911, CudaTile.cpp:5441).
@@ -350,6 +564,28 @@ func checkMakePartitionView(name string, result Type, operands, returns []Type) 
 	return nil
 }
 
+func checkMakeStridedView(name string, result Type, operands, returns []Type) error {
+	view, ok := result.(*StridedViewType)
+	if !ok || view == nil || len(operands) != 1 {
+		return astUnsupported("make_strided_view result must be a strided view of one tensor view")
+	}
+	if tensor, ok := operands[0].(*TensorViewType); !ok || !typeEqual(tensor, view.View) {
+		return astUnsupported("make_strided_view of %s, which is not the view's %s", operands[0], view.View)
+	}
+	return nil
+}
+
+func checkMakeGatherScatterView(name string, result Type, operands, returns []Type) error {
+	view, ok := result.(*GatherScatterViewType)
+	if !ok || view == nil || len(operands) != 1 {
+		return astUnsupported("make_gather_scatter_view result must be a gather/scatter view of one tensor view")
+	}
+	if tensor, ok := operands[0].(*TensorViewType); !ok || !typeEqual(tensor, view.View) {
+		return astUnsupported("make_gather_scatter_view of %s, which is not the view's %s", operands[0], view.View)
+	}
+	return nil
+}
+
 // checkViewShape checks get_tensor_shape of a tensor view and
 // get_index_space_shape of a partition view: one scalar integer tile for
 // each dimension of the view, all of one type, i32 or i64.
@@ -398,11 +634,10 @@ func viewAccessGroups(before int) func(result Type, operands []Type) ([]int, err
 		if len(operands) <= before {
 			return nil, astUnsupported("view access operand arity")
 		}
-		view, ok := operands[before].(*PartitionViewType)
-		if !ok || view == nil {
-			return nil, astUnsupported("view access through %s, which is not a partition view", operands[before])
+		rank, _, ok := accessView(operands[before])
+		if !ok {
+			return nil, astUnsupported("view access through %s, which is not a partition, strided or gather/scatter view", operands[before])
 		}
-		rank := len(view.TileShape)
 		token := len(operands) - before - 1 - rank
 		if token != 0 && token != 1 {
 			return nil, astUnsupported("view of rank %d needs %d index operands and at most one token, got %d operands after the view", rank, rank, len(operands)-before-1)
@@ -425,14 +660,37 @@ func checkViewAccess(before int, tile Type, operands []Type) error {
 	if err != nil {
 		return err
 	}
-	view := operands[before].(*PartitionViewType)
-	if err := indexTiles("view index operands", operands[before+1:before+1+sizes[before+1]]); err != nil {
+	_, want, _ := accessView(operands[before])
+	index := operands[before+1 : before+1+sizes[before+1]]
+	if g, ok := operands[before].(*GatherScatterViewType); ok {
+		if err := gatherScatterIndices(g, index); err != nil {
+			return err
+		}
+	} else if err := indexTiles("view index operands", index); err != nil {
 		return err
 	}
-	if want := view.TileType(); !typeEqual(tile, want) {
+	if !typeEqual(tile, want) {
 		return astUnsupported("view access of %s through a view of %s", tile, want)
 	}
 	return nil
+}
+
+// gatherScatterIndices checks the index operands of an access through g
+// as GatherScatterViewType::verifyIndices does (Types.cpp:1006): a
+// rank-one integer tile of TileShape[SparseDim] element indices at
+// SparseDim and, at every other dimension, a scalar integer tile, all of
+// one type.
+func gatherScatterIndices(g *GatherScatterViewType, index []Type) error {
+	sparse := index[g.SparseDim]
+	tile, ok := sparse.(*TileType)
+	if !ok || tile == nil || len(tile.Shape) != 1 || tile.ElementType == nil || !tile.ElementType.IsInt() {
+		return astUnsupported("gather/scatter index at dimension %d must be a rank-one integer tile", g.SparseDim)
+	}
+	if n := g.TileShape[g.SparseDim]; tile.Shape[0] != n {
+		return astUnsupported("gather/scatter index of %d elements at dimension %d, which the view's tile has %d of", tile.Shape[0], g.SparseDim, n)
+	}
+	dense := slices.Concat(index[:g.SparseDim], index[g.SparseDim+1:])
+	return indexTiles("view index operands other than the gather/scatter index", dense)
 }
 
 func checkLoadView(name string, result Type, operands, returns []Type) error {

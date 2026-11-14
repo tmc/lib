@@ -16,6 +16,8 @@ func viewSteps() []stepOp {
 	return []stepOp{
 		{name: "make_tensor_view", step: makeTensorView, result: someResult},
 		{name: "make_partition_view", step: makePartitionView, result: someResult},
+		{name: "make_strided_view", step: makeStridedView, result: someResult},
+		{name: "make_gather_scatter_view", step: makeGatherScatterView, result: someResult},
 		{name: "get_tensor_shape", step: tensorShape, result: anyResults},
 		{name: "get_index_space_shape", step: indexSpaceShape, result: anyResults},
 		{name: "load_view_tko", step: loadView},
@@ -23,14 +25,54 @@ func viewSteps() []stepOp {
 	}
 }
 
-// A view is the value of a tensor view, or of a partition view of one:
-// the element at coordinate c of the tensor is element
-// base.off + Σ c[d]*strides[d] of buffer base.buf.
+// A view is the value of a tensor view, or of a partition, strided or
+// gather/scatter view of one: the element at coordinate c of the tensor
+// is element base.off + Σ c[d]*strides[d] of buffer base.buf. At most one
+// of part, strided and gather is set; none is for a tensor view.
 type tileView struct {
 	base    ptrRef
 	shape   []uint64
 	strides []uint64
-	part    *tileir.PartitionViewType // nil for a tensor view
+	part    *tileir.PartitionViewType
+	strided *tileir.StridedViewType
+	gather  *tileir.GatherScatterViewType
+}
+
+// tiled reports whether v is a view of tiles, not a tensor view.
+func (v *tileView) tiled() bool { return v.part != nil || v.strided != nil || v.gather != nil }
+
+// tile returns the shape of the tiles of v, which is tiled, and the
+// value that a load reads for an element outside the tensor.
+func (v *tileView) tile() (shape []int64, padding string) {
+	switch {
+	case v.part != nil:
+		return v.part.TileShape, v.part.Padding
+	case v.strided != nil:
+		return v.strided.TileShape, v.strided.Padding
+	}
+	return v.gather.TileShape, v.gather.Padding
+}
+
+// tileType returns the type of the tiles of v, which is tiled.
+func (v *tileView) tileType() *tileir.TileType {
+	switch {
+	case v.part != nil:
+		return v.part.TileType()
+	case v.strided != nil:
+		return v.strided.TileType()
+	}
+	return v.gather.TileType()
+}
+
+// String returns the type of v, which is tiled.
+func (v *tileView) String() string {
+	switch {
+	case v.part != nil:
+		return v.part.String()
+	case v.strided != nil:
+		return v.strided.String()
+	}
+	return v.gather.String()
 }
 
 // makeTensorView takes the extents the type leaves dynamic from the
@@ -73,7 +115,7 @@ func makeTensorView(c *call) ([]*tileValue, error) {
 
 func makePartitionView(c *call) ([]*tileValue, error) {
 	t, ok := c.types[0].(*tileir.PartitionViewType)
-	if !ok || len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.part != nil {
+	if !ok || len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.tiled() {
 		return nil, fmt.Errorf("make_partition_view of type %v", c.types[0])
 	}
 	v := *c.args[0].view
@@ -84,9 +126,40 @@ func makePartitionView(c *call) ([]*tileValue, error) {
 	return []*tileValue{{view: &v}}, nil
 }
 
+func makeStridedView(c *call) ([]*tileValue, error) {
+	t, ok := c.types[0].(*tileir.StridedViewType)
+	if !ok || len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.tiled() {
+		return nil, fmt.Errorf("make_strided_view of type %v", c.types[0])
+	}
+	v := *c.args[0].view
+	if len(t.TileShape) != len(v.shape) || len(t.TraversalStrides) != len(v.shape) || !identity(t.DimMap) {
+		return nil, fmt.Errorf("no interpretation for %s", t)
+	}
+	for _, s := range t.TraversalStrides {
+		if s <= 0 {
+			return nil, fmt.Errorf("no interpretation for %s", t)
+		}
+	}
+	v.strided = t
+	return []*tileValue{{view: &v}}, nil
+}
+
+func makeGatherScatterView(c *call) ([]*tileValue, error) {
+	t, ok := c.types[0].(*tileir.GatherScatterViewType)
+	if !ok || len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.tiled() {
+		return nil, fmt.Errorf("make_gather_scatter_view of type %v", c.types[0])
+	}
+	v := *c.args[0].view
+	if len(t.TileShape) != len(v.shape) || t.SparseDim < 0 || t.SparseDim >= len(v.shape) {
+		return nil, fmt.Errorf("no interpretation for %s", t)
+	}
+	v.gather = t
+	return []*tileValue{{view: &v}}, nil
+}
+
 // tensorShape returns the extents of a tensor view.
 func tensorShape(c *call) ([]*tileValue, error) {
-	if len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.part != nil {
+	if len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.tiled() {
 		return nil, errors.New("get_tensor_shape of a value that is not a tensor view")
 	}
 	v := c.args[0].view
@@ -126,24 +199,32 @@ func identity(dimMap []int32) bool {
 	return true
 }
 
-// A tileAccess is one tile of a partition view: the tile at index, whose
-// element k, in row-major order, is the tensor element at coordinate
-// index[d]*tile[d] + k[d] along each dimension d.
+// A tileAccess is one tile of a view of tiles: element k of the tile, in
+// row-major order, is the tensor element at coordinate coord(k)[d] along
+// each dimension d. For a partition view the tile at index i starts at
+// i[d]*tile[d]; for a strided view, at i[d]*step[d]; for a gather/scatter
+// view it starts at the start offset of each dimension but the sparse
+// one, whose coordinate is the element index of the tile's row k[d].
 type tileAccess struct {
 	v      *tileView
 	origin []uint64 // coordinate of the tile's first element
 	tile   []uint64
+	sparse int      // the dimension reached by element index, or -1
+	rows   []uint64 // the element indices of the sparse dimension
 }
 
-// access returns the tile of the partition view pv at the index operands
-// index, read as unsigned integers. The index space along dimension d is
-// the ceil(shape[d]/tile[d]) tiles that hold an element of the tensor;
-// an index outside it is an error, as is a tile that reaches outside the
-// tensor along a dimension that inbounds promises it does not.
+// access returns the tile of the view of tiles pv at the index operands
+// index, read as unsigned integers. A partition or strided view's index
+// space along dimension d is the ceil(shape[d]/step[d]) tiles that start
+// inside the tensor, where step is the tile or the traversal stride; an
+// index outside it is an error, as is a tile that reaches outside the
+// tensor along a dimension that inbounds promises it does not. A
+// gather/scatter view's start offsets must be inside the tensor, and its
+// element indices need not be: a row outside is padding.
 func (c *call) access(pv *tileValue, index []*tileValue) (*tileAccess, error) {
 	v := pv.view
-	if v == nil || v.part == nil {
-		return nil, fmt.Errorf("%s through a value that is not a partition view", c.name)
+	if v == nil || !v.tiled() {
+		return nil, fmt.Errorf("%s through a value that is not a view of tiles", c.name)
 	}
 	rank := len(v.shape)
 	if len(index) != rank {
@@ -153,24 +234,63 @@ func (c *call) access(pv *tileValue, index []*tileValue) (*tileAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &tileAccess{v: v, origin: make([]uint64, rank), tile: make([]uint64, rank)}
+	shape, _ := v.tile()
+	a := &tileAccess{v: v, origin: make([]uint64, rank), tile: make([]uint64, rank), sparse: -1}
+	if v.gather != nil {
+		a.sparse = v.gather.SparseDim
+	}
 	for d := range rank {
+		a.tile[d] = uint64(shape[d])
+		if d == a.sparse {
+			rows := index[d]
+			if len(rows.i) != int(a.tile[d]) {
+				return nil, fmt.Errorf("%s gather/scatter index has %d elements for a tile of %d rows", c.name, len(rows.i), a.tile[d])
+			}
+			bits := intBits(rows.kind())
+			a.rows = make([]uint64, len(rows.i))
+			for k, r := range rows.i {
+				a.rows[k] = unsigned(r, bits)
+			}
+			continue
+		}
 		if len(index[d].i) != 1 {
 			return nil, fmt.Errorf("%s index %d is not a scalar integer", c.name, d)
 		}
 		i := unsigned(index[d].i[0], intBits(index[d].kind()))
-		tile, extent := uint64(v.part.TileShape[d]), v.shape[d]
-		space := extent / tile
-		if extent%tile != 0 {
-			space++
+		tile, extent := a.tile[d], v.shape[d]
+		if v.gather != nil {
+			// The offset of a run of elements: it must start inside the
+			// tensor, or the whole run is outside.
+			if i >= extent {
+				return nil, fmt.Errorf("%s start offset %d of dimension %d is outside the view's %d elements", c.name, i, d, extent)
+			}
+			a.origin[d] = i
+		} else {
+			step := tile
+			if v.strided != nil {
+				step = uint64(v.strided.TraversalStrides[d])
+			}
+			space := extent / step
+			if extent%step != 0 {
+				space++
+			}
+			if i >= space {
+				every := ""
+				if step != tile {
+					every = fmt.Sprintf(" every %d", step)
+				}
+				return nil, fmt.Errorf("%s index %d of dimension %d is outside the view's %d tiles of %d%s over %d elements", c.name, i, d, space, tile, every, extent)
+			}
+			// i < space, so i*step < extent and does not overflow.
+			a.origin[d] = i * step
 		}
-		if i >= space {
-			return nil, fmt.Errorf("%s index %d of dimension %d is outside the view's %d tiles of %d over %d elements", c.name, i, d, space, tile, extent)
-		}
-		// i < space, so i*tile < extent and does not overflow.
-		a.origin[d], a.tile[d] = i*tile, tile
-		if inbounds[d] && extent-a.origin[d] < tile {
+		if inbounds[d] && (v.gather != nil || extent-a.origin[d] < tile) {
 			return nil, fmt.Errorf("%s declares dimension %d in bounds, but the tile at index %d reaches element %d of %d", c.name, d, i, a.origin[d]+tile, extent)
+		}
+	}
+	for d, in := range inbounds {
+		if in && d == a.sparse {
+			return nil, fmt.Errorf("%s declares the gather/scatter dimension %d in bounds", c.name, d)
 		}
 	}
 	return a, nil
@@ -206,6 +326,7 @@ func (a *tileAccess) each(in *interp, what string, f func(i int, off int, inside
 	}
 	buf := in.bufs[a.v.base.buf]
 	k := make([]uint64, rank)
+	coord := make([]uint64, rank)
 	for i := range n {
 		// The coordinates of element i: the last dimension varies fastest.
 		for d, rest := rank-1, uint64(i); d >= 0; d-- {
@@ -217,21 +338,26 @@ func (a *tileAccess) each(in *interp, what string, f func(i int, off int, inside
 		inside, overflow := true, false
 		var delta uint64
 		for d := range rank {
-			if k[d] >= a.v.shape[d]-a.origin[d] {
-				inside = false
-				break
+			if d == a.sparse {
+				coord[d] = a.rows[k[d]]
+				if coord[d] >= a.v.shape[d] {
+					inside = false
+					break
+				}
+			} else {
+				if k[d] >= a.v.shape[d]-a.origin[d] {
+					inside = false
+					break
+				}
+				coord[d] = a.origin[d] + k[d]
 			}
-			hi, lo := bits.Mul64(a.origin[d]+k[d], a.v.strides[d])
+			hi, lo := bits.Mul64(coord[d], a.v.strides[d])
 			var carry uint64
 			delta, carry = bits.Add64(delta, lo, 0)
 			overflow = overflow || hi != 0 || carry != 0
 		}
 		off := a.v.base.off + int64(delta)
 		if inside && (overflow || delta > math.MaxInt64 || off < a.v.base.off || off < 0 || off >= int64(buf.len())) {
-			coord := make([]uint64, rank)
-			for d := range rank {
-				coord[d] = a.origin[d] + k[d]
-			}
 			return fmt.Errorf("%s of view element %v out of bounds [0,%d)", what, coord, buf.len())
 		}
 		if err := f(i, int(off), inside); err != nil {
@@ -253,9 +379,9 @@ func loadView(c *call) ([]*tileValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	part := a.v.part
-	if !sameTile(c.rt, part) {
-		return nil, fmt.Errorf("load_view_tko of %s through %s", c.rt, part)
+	_, padding := a.v.tile()
+	if !sameTile(c.rt, a.v.tileType()) {
+		return nil, fmt.Errorf("load_view_tko of %s through %s", c.rt, a.v)
 	}
 	v := newValue(c.rt)
 	buf := c.in.bufs[a.v.base.buf]
@@ -264,7 +390,7 @@ func loadView(c *call) ([]*tileValue, error) {
 			buf.load(v, i, off)
 			return nil
 		}
-		return v.pad(i, part.Padding)
+		return v.pad(i, padding)
 	})
 	if err != nil {
 		return nil, err
@@ -313,8 +439,8 @@ func storeView(c *call) ([]*tileValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !sameTile(val.typ, a.v.part) {
-		return nil, fmt.Errorf("store_view_tko of %s through %s", val.typ, a.v.part)
+	if !sameTile(val.typ, a.v.tileType()) {
+		return nil, fmt.Errorf("store_view_tko of %s through %s", val.typ, a.v)
 	}
 	buf := c.in.bufs[a.v.base.buf]
 	err = a.each(c.in, "store", func(i, off int, inside bool) error {
@@ -329,13 +455,14 @@ func storeView(c *call) ([]*tileValue, error) {
 	return []*tileValue{{}}, nil
 }
 
-// sameTile reports whether t is the type of the tiles of part.
-func sameTile(t *tileir.TileType, part *tileir.PartitionViewType) bool {
-	if t == nil || len(t.Shape) != len(part.TileShape) || t.ElementType.Kind() != part.View.ElementType.Kind() {
+// sameTile reports whether t is the type of the tiles of a view whose
+// tiles have type want.
+func sameTile(t, want *tileir.TileType) bool {
+	if t == nil || len(t.Shape) != len(want.Shape) || t.ElementType.Kind() != want.ElementType.Kind() {
 		return false
 	}
 	for d := range t.Shape {
-		if t.Shape[d] != part.TileShape[d] {
+		if t.Shape[d] != want.Shape[d] {
 			return false
 		}
 	}

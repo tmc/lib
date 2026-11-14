@@ -369,35 +369,35 @@ func (p *PartitionViewType) String() string {
 		return "!cuda_tile.partition_view<unknown>"
 	}
 	var b strings.Builder
-	b.WriteString("!cuda_tile.partition_view<tile=(")
-	for i, dim := range p.TileShape {
-		if i > 0 {
-			b.WriteByte('x')
-		}
-		b.WriteString(strconv.FormatInt(dim, 10))
-	}
-	b.WriteString("), ")
+	b.WriteString("!cuda_tile.partition_view<")
+	writeViewTile(&b, p.TileShape)
+	b.WriteString(", ")
 	if p.Padding != "" {
 		b.WriteString("padding_value = " + p.Padding + ", ")
 	}
 	b.WriteString(p.View.text())
-	if !identityDimMap(p.DimMap, len(p.TileShape)) {
-		b.WriteString(", dim_map=[")
-		for i, d := range p.DimMap {
-			if i > 0 {
-				b.WriteString(", ")
-			}
-			b.WriteString(strconv.Itoa(int(d)))
-		}
-		b.WriteByte(']')
-	}
+	writeDimMap(&b, p.DimMap, len(p.TileShape))
 	b.WriteByte('>')
 	return b.String()
 }
 
-// StridedViewType represents a strided tensor memory access view.
+// StridedViewType is a view of a tensor view as tiles of TileShape that
+// start at multiples of TraversalStrides: tile (i, j, ...) starts at
+// element i*TraversalStrides[0] of dimension 0, and so on. A stride
+// larger than the tile leaves gaps between tiles, and a smaller one makes
+// them overlap. Its index space has ceil(extent/stride) tiles along each
+// dimension, and a tile at the far edge may reach outside the tensor
+// view: a load reads Padding there and a store writes nothing there.
+//
+// DimMap maps each tile dimension to a dimension of the tensor view; nil
+// is the identity. The identity is not printed, whichever way it is
+// written.
 type StridedViewType struct {
-	ElementType Type
+	TileShape        []int64
+	TraversalStrides []int64
+	View             *TensorViewType
+	DimMap           []int32
+	Padding          string // one of the Pad constants, or ""
 }
 
 func (s *StridedViewType) Kind() TypeKind { return KindStridedView }
@@ -406,12 +406,53 @@ func (s *StridedViewType) IsNumber() bool { return false }
 func (s *StridedViewType) IsFloat() bool  { return false }
 func (s *StridedViewType) IsInt() bool    { return false }
 func (s *StridedViewType) String() string {
-	return "!cuda_tile.strided_view"
+	if s == nil || s.View == nil {
+		return "!cuda_tile.strided_view<unknown>"
+	}
+	var b strings.Builder
+	b.WriteString("!cuda_tile.strided_view<")
+	writeViewTile(&b, s.TileShape)
+	b.WriteString(", traversal_strides=[")
+	for i, d := range s.TraversalStrides {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatInt(d, 10))
+	}
+	b.WriteString("], ")
+	if s.Padding != "" {
+		b.WriteString("padding_value = " + s.Padding + ", ")
+	}
+	b.WriteString(s.View.text())
+	writeDimMap(&b, s.DimMap, len(s.TileShape))
+	b.WriteByte('>')
+	return b.String()
 }
 
-// GatherScatterViewType represents an indexed non-contiguous tensor view.
+// TileType returns the type of the tiles of the view: TileShape elements
+// of the tensor view's element type.
+func (s *StridedViewType) TileType() *TileType {
+	return NewTile(s.TileShape, s.View.ElementType)
+}
+
+// dimMap returns the dimension map of s written out in full.
+func (s *StridedViewType) dimMap() []int32 { return fullDimMap(s.DimMap, len(s.TileShape)) }
+
+// GatherScatterViewType is a view of a tensor view in which one
+// dimension, SparseDim, is reached by an index for each element of the
+// tile and the others by a start offset and a contiguous run of
+// TileShape elements. A load or store takes, for each dimension, the
+// start offset of that run as a scalar and, for SparseDim, a rank-one
+// tile of TileShape[SparseDim] element indices in its place.
+//
+// An element index outside the tensor view makes a row of padding: a load
+// reads Padding for it and a store writes nothing. So does an element of
+// a run that reaches outside the tensor view.
 type GatherScatterViewType struct {
-	ElementType Type
+	TileShape []int64
+	View      *TensorViewType
+	SparseDim int
+	Padding   string // one of the Pad constants, or ""
 }
 
 func (g *GatherScatterViewType) Kind() TypeKind { return KindGatherScatter }
@@ -420,7 +461,65 @@ func (g *GatherScatterViewType) IsNumber() bool { return false }
 func (g *GatherScatterViewType) IsFloat() bool  { return false }
 func (g *GatherScatterViewType) IsInt() bool    { return false }
 func (g *GatherScatterViewType) String() string {
-	return "!cuda_tile.gather_scatter_view"
+	if g == nil || g.View == nil {
+		return "!cuda_tile.gather_scatter_view<unknown>"
+	}
+	var b strings.Builder
+	b.WriteString("!cuda_tile.gather_scatter_view<")
+	writeViewTile(&b, g.TileShape)
+	b.WriteString(", ")
+	if g.Padding != "" {
+		b.WriteString("padding_value = " + g.Padding + ", ")
+	}
+	b.WriteString(g.View.text())
+	b.WriteString(", sparse_dim=" + strconv.Itoa(g.SparseDim) + ">")
+	return b.String()
+}
+
+// TileType returns the type of the tiles of the view: TileShape elements
+// of the tensor view's element type.
+func (g *GatherScatterViewType) TileType() *TileType {
+	return NewTile(g.TileShape, g.View.ElementType)
+}
+
+// writeViewTile writes the tile=(4x2) field of a view type.
+func writeViewTile(b *strings.Builder, shape []int64) {
+	b.WriteString("tile=(")
+	for i, dim := range shape {
+		if i > 0 {
+			b.WriteByte('x')
+		}
+		b.WriteString(strconv.FormatInt(dim, 10))
+	}
+	b.WriteByte(')')
+}
+
+// writeDimMap writes the dim_map field of a view type of tile rank rank,
+// which an identity map leaves out.
+func writeDimMap(b *strings.Builder, m []int32, rank int) {
+	if identityDimMap(m, rank) {
+		return
+	}
+	b.WriteString(", dim_map=[")
+	for i, d := range m {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(strconv.Itoa(int(d)))
+	}
+	b.WriteByte(']')
+}
+
+// fullDimMap returns m, or the identity of rank rank if m is nil.
+func fullDimMap(m []int32, rank int) []int32 {
+	if m != nil {
+		return m
+	}
+	m = make([]int32, rank)
+	for i := range m {
+		m[i] = int32(i)
+	}
+	return m
 }
 
 // NewTile constructs a new TileType.
@@ -513,6 +612,14 @@ func ParseType(s string) (Type, error) {
 
 	if strings.HasPrefix(s, "partition_view<") && strings.HasSuffix(s, ">") {
 		return parsePartitionView(s[len("partition_view<") : len(s)-1])
+	}
+
+	if strings.HasPrefix(s, "strided_view<") && strings.HasSuffix(s, ">") {
+		return parseStridedView(s[len("strided_view<") : len(s)-1])
+	}
+
+	if strings.HasPrefix(s, "gather_scatter_view<") && strings.HasSuffix(s, ">") {
+		return parseGatherScatterView(s[len("gather_scatter_view<") : len(s)-1])
 	}
 
 	if strings.Contains(s, "->") {
@@ -650,69 +757,198 @@ func parseTensorView(s string) (*TensorViewType, error) {
 // tensor_view<...> and an optional dim_map=[1, 0]. An identity dim_map
 // parses as a nil DimMap.
 func parsePartitionView(s string) (*PartitionViewType, error) {
-	fields := SplitOperands(s)
-	for i := range fields {
-		fields[i] = strings.TrimSpace(fields[i])
-	}
-	p := new(PartitionViewType)
-	tile, ok := "", false
-	if len(fields) > 0 {
-		tile, ok = keyed(fields[0], "tile")
-	}
-	if !ok || !strings.HasPrefix(tile, "(") || !strings.HasSuffix(tile, ")") {
-		return nil, fmt.Errorf("partition view %q does not start with tile=(...)", s)
-	}
-	for _, d := range strings.Split(tile[1:len(tile)-1], "x") {
-		dim, err := strconv.ParseInt(strings.TrimSpace(d), 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid partition view tile dimension %q: %w", d, err)
-		}
-		p.TileShape = append(p.TileShape, dim)
-	}
-	fields = fields[1:]
-	if len(fields) > 0 {
-		if pad, ok := keyed(fields[0], "padding_value"); ok {
-			switch pad {
-			case PadZero, PadNegZero, PadNaN, PadPosInf, PadNegInf:
-				p.Padding = pad
-			default:
-				return nil, fmt.Errorf("invalid partition view padding value %q", pad)
-			}
-			fields = fields[1:]
-		}
-	}
-	if len(fields) == 0 || !strings.HasPrefix(fields[0], "tensor_view<") || !strings.HasSuffix(fields[0], ">") {
-		return nil, fmt.Errorf("partition view %q has no tensor view", s)
-	}
-	view, err := parseTensorView(fields[0][len("tensor_view<") : len(fields[0])-1])
+	f, err := newViewFields("partition view", s)
 	if err != nil {
 		return nil, err
 	}
-	p.View = view
-	fields = fields[1:]
-	if len(fields) == 0 {
-		return p, nil
+	p := new(PartitionViewType)
+	if p.TileShape, err = f.tile(); err != nil {
+		return nil, err
 	}
-	list, ok := keyed(fields[0], "dim_map")
-	if !ok || len(fields) != 1 {
-		return nil, fmt.Errorf("invalid partition view field %q", fields[0])
+	if p.Padding, err = f.padding(); err != nil {
+		return nil, err
+	}
+	if p.View, err = f.tensorView(); err != nil {
+		return nil, err
+	}
+	if p.DimMap, err = f.dimMap(len(p.TileShape)); err != nil {
+		return nil, err
+	}
+	return p, f.end()
+}
+
+// parseStridedView parses the text between the angle brackets of a
+// strided_view type: tile=(4x2), traversal_strides=[4,3], an optional
+// padding_value = zero, a tensor_view<...> and an optional
+// dim_map=[1, 0].
+func parseStridedView(s string) (*StridedViewType, error) {
+	f, err := newViewFields("strided view", s)
+	if err != nil {
+		return nil, err
+	}
+	v := new(StridedViewType)
+	if v.TileShape, err = f.tile(); err != nil {
+		return nil, err
+	}
+	list, ok := f.next("traversal_strides")
+	if !ok {
+		return nil, fmt.Errorf("strided view %q has no traversal_strides=[...] after its tile", s)
+	}
+	if v.TraversalStrides, err = parseDims(list); err != nil {
+		return nil, fmt.Errorf("invalid strided view traversal strides: %w", err)
+	}
+	if v.Padding, err = f.padding(); err != nil {
+		return nil, err
+	}
+	if v.View, err = f.tensorView(); err != nil {
+		return nil, err
+	}
+	if v.DimMap, err = f.dimMap(len(v.TileShape)); err != nil {
+		return nil, err
+	}
+	return v, f.end()
+}
+
+// parseGatherScatterView parses the text between the angle brackets of a
+// gather_scatter_view type: tile=(4x4), an optional padding_value =
+// zero, a tensor_view<...> and sparse_dim=0.
+func parseGatherScatterView(s string) (*GatherScatterViewType, error) {
+	f, err := newViewFields("gather/scatter view", s)
+	if err != nil {
+		return nil, err
+	}
+	g := new(GatherScatterViewType)
+	if g.TileShape, err = f.tile(); err != nil {
+		return nil, err
+	}
+	if g.Padding, err = f.padding(); err != nil {
+		return nil, err
+	}
+	if g.View, err = f.tensorView(); err != nil {
+		return nil, err
+	}
+	dim, ok := f.next("sparse_dim")
+	if !ok {
+		return nil, fmt.Errorf("gather/scatter view %q has no sparse_dim after its tensor view", s)
+	}
+	if g.SparseDim, err = strconv.Atoi(dim); err != nil || g.SparseDim < 0 {
+		return nil, fmt.Errorf("invalid gather/scatter view sparse_dim %q", dim)
+	}
+	return g, f.end()
+}
+
+// viewFields reads the comma-separated fields of a view type in order.
+type viewFields struct {
+	what   string // the kind of view, for errors
+	text   string
+	fields []string
+}
+
+func newViewFields(what, s string) (*viewFields, error) {
+	f := &viewFields{what: what, text: s, fields: SplitOperands(s)}
+	for i := range f.fields {
+		f.fields[i] = strings.TrimSpace(f.fields[i])
+	}
+	return f, nil
+}
+
+// next consumes the next field if it is key=value and returns the value.
+func (f *viewFields) next(key string) (string, bool) {
+	if len(f.fields) == 0 {
+		return "", false
+	}
+	v, ok := keyed(f.fields[0], key)
+	if ok {
+		f.fields = f.fields[1:]
+	}
+	return v, ok
+}
+
+// end returns an error if a field is left.
+func (f *viewFields) end() error {
+	if len(f.fields) != 0 {
+		return fmt.Errorf("invalid %s field %q", f.what, f.fields[0])
+	}
+	return nil
+}
+
+func (f *viewFields) tile() ([]int64, error) {
+	tile, ok := f.next("tile")
+	if !ok || !strings.HasPrefix(tile, "(") || !strings.HasSuffix(tile, ")") {
+		return nil, fmt.Errorf("%s %q does not start with tile=(...)", f.what, f.text)
+	}
+	var shape []int64
+	for _, d := range strings.Split(tile[1:len(tile)-1], "x") {
+		dim, err := strconv.ParseInt(strings.TrimSpace(d), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s tile dimension %q: %w", f.what, d, err)
+		}
+		shape = append(shape, dim)
+	}
+	return shape, nil
+}
+
+func (f *viewFields) padding() (string, error) {
+	pad, ok := f.next("padding_value")
+	if !ok {
+		return "", nil
+	}
+	switch pad {
+	case PadZero, PadNegZero, PadNaN, PadPosInf, PadNegInf:
+		return pad, nil
+	}
+	return "", fmt.Errorf("invalid %s padding value %q", f.what, pad)
+}
+
+func (f *viewFields) tensorView() (*TensorViewType, error) {
+	if len(f.fields) == 0 || !strings.HasPrefix(f.fields[0], "tensor_view<") || !strings.HasSuffix(f.fields[0], ">") {
+		return nil, fmt.Errorf("%s %q has no tensor view", f.what, f.text)
+	}
+	text := f.fields[0]
+	f.fields = f.fields[1:]
+	return parseTensorView(text[len("tensor_view<") : len(text)-1])
+}
+
+// dimMap reads an optional dim_map of a view of tile rank rank. An
+// identity map is a nil one.
+func (f *viewFields) dimMap(rank int) ([]int32, error) {
+	list, ok := f.next("dim_map")
+	if !ok {
+		return nil, nil
 	}
 	elems, err := bracketed(list)
 	if err != nil {
-		return nil, fmt.Errorf("invalid partition view dim_map: %w", err)
+		return nil, fmt.Errorf("invalid %s dim_map: %w", f.what, err)
 	}
-	dimMap := make([]int32, 0, len(elems))
+	m := make([]int32, 0, len(elems))
 	for _, e := range elems {
 		d, err := strconv.ParseInt(e, 10, 32)
 		if err != nil {
-			return nil, fmt.Errorf("invalid partition view dim_map entry %q: %w", e, err)
+			return nil, fmt.Errorf("invalid %s dim_map entry %q: %w", f.what, e, err)
 		}
-		dimMap = append(dimMap, int32(d))
+		m = append(m, int32(d))
 	}
-	if !identityDimMap(dimMap, len(p.TileShape)) {
-		p.DimMap = dimMap
+	if identityDimMap(m, rank) {
+		return nil, nil
 	}
-	return p, nil
+	return m, nil
+}
+
+// parseDims parses a bracketed list of numbers.
+func parseDims(list string) ([]int64, error) {
+	elems, err := bracketed(list)
+	if err != nil {
+		return nil, err
+	}
+	dims := make([]int64, 0, len(elems))
+	for _, e := range elems {
+		d, err := strconv.ParseInt(e, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a number", e)
+		}
+		dims = append(dims, d)
+	}
+	return dims, nil
 }
 
 // parseDim parses one shape or stride extent: a decimal number, or "?"

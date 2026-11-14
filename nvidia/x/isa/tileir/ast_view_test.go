@@ -464,10 +464,8 @@ func TestViewRefused(t *testing.T) {
 		mutate  func(m *Module)
 		want    string
 	}{
-		{"make_strided_view", 2, false, func(m *Module) { op(m, 2).OpCode = "cuda_tile.make_strided_view" }, `operation "cuda_tile.make_strided_view"`},
-		{"make_gather_scatter_view", 2, false, func(m *Module) { op(m, 2).OpCode = "cuda_tile.make_gather_scatter_view" }, `operation "cuda_tile.make_gather_scatter_view"`},
-		{"strided view type", 2, false, func(m *Module) { op(m, 2).TypeVal = &StridedViewType{ElementType: Float32} }, "structural type *tileir.StridedViewType"},
-		{"gather scatter view type", 2, false, func(m *Module) { op(m, 2).TypeVal = &GatherScatterViewType{ElementType: Float32} }, "structural type *tileir.GatherScatterViewType"},
+		{"make_strided_view of a partition view", 2, false, func(m *Module) { op(m, 2).OpCode = "cuda_tile.make_strided_view" }, "make_strided_view result must be a strided view"},
+		{"make_gather_scatter_view of a partition view", 2, false, func(m *Module) { op(m, 2).OpCode = "cuda_tile.make_gather_scatter_view" }, "make_gather_scatter_view result must be a gather/scatter view"},
 		{"non-identity dim_map", 2, false, func(m *Module) { pv(m).DimMap = []int32{1, 0} }, "non-identity dim_map"},
 		{"short dim_map", 2, false, func(m *Module) { pv(m).DimMap = []int32{0} }, "non-identity dim_map"},
 		{"integer nan padding", 2, false, func(m *Module) {
@@ -511,7 +509,7 @@ func TestViewRefused(t *testing.T) {
 			pv(m).View = &other
 		}, "which is not the view's"},
 		{"partition of a tile", 2, false, func(m *Module) { op(m, 2).Operands[0] = "%i0" }, "which is not the view's"},
-		{"load through a tensor view", 2, false, func(m *Module) { op(m, 3).Operands[0] = "%tv" }, "not a partition view"},
+		{"load through a tensor view", 2, false, func(m *Module) { op(m, 3).Operands[0] = "%tv" }, "not a partition, strided or gather/scatter view"},
 		{"too few indices", 2, false, func(m *Module) { op(m, 3).Operands = []string{"%pv", "%i0"} }, "needs 2 index operands"},
 		{"too many indices", 2, false, func(m *Module) { op(m, 3).Operands = []string{"%pv", "%i0", "%i1", "%i0", "%tok"} }, "needs 2 index operands"},
 		{"index types differ", 2, true, func(m *Module) { op(m, 3).Operands[2] = "%n" }, "must all be of one type"},

@@ -99,16 +99,44 @@ func (b *Builder) MakePartitionView(tview string, ty *tileir.PartitionViewType) 
 	return res
 }
 
+// MakeStridedView emits cuda_tile.make_strided_view: the tensor view
+// tview, of type ty.View, as the tiles ty, which start every
+// ty.TraversalStrides elements.
+func (b *Builder) MakeStridedView(tview string, ty *tileir.StridedViewType) string {
+	res := b.Name("sview")
+	b.Emit([]string{res}, "make_strided_view", []string{tview}, "", ty)
+	return res
+}
+
+// MakeGatherScatterView emits cuda_tile.make_gather_scatter_view: the
+// tensor view tview, of type ty.View, as the tiles ty, whose dimension
+// ty.SparseDim is reached by element index.
+func (b *Builder) MakeGatherScatterView(tview string, ty *tileir.GatherScatterViewType) string {
+	res := b.Name("gview")
+	b.Emit([]string{res}, "make_gather_scatter_view", []string{tview}, "", ty)
+	return res
+}
+
+// A TileView is the type of a view that tiles are loaded from and stored
+// to: a *tileir.PartitionViewType, *tileir.StridedViewType or
+// *tileir.GatherScatterViewType.
+type TileView interface {
+	tileir.Type
+	TileType() *tileir.TileType
+}
+
 // LoadView emits cuda_tile.load_view_tko of the tile of view, of type ty,
 // at index, ordered after tokIn. index names one scalar integer tile for
-// each dimension of the view, all of one type, read as unsigned. It
-// returns the tile and the new token. The load declares no dimension in
-// bounds: an element of the tile outside the tensor view reads as the
-// view's padding value.
-func (b *Builder) LoadView(view string, ty *tileir.PartitionViewType, index []string, tokIn string) (string, string) {
+// each dimension of the view, all of one type, read as unsigned; for a
+// gather/scatter view the index of its sparse dimension is instead a
+// rank-one integer tile of the element indices, one for each row of the
+// tile. It returns the tile and the new token. The load declares no
+// dimension in bounds: an element of the tile outside the tensor view
+// reads as the view's padding value.
+func (b *Builder) LoadView(view string, ty TileView, index []string, tokIn string) (string, string) {
 	val := b.Name("ld")
 	tokOut := b.Name("tok")
-	tile := tileir.NewTile(ty.TileShape, ty.View.ElementType)
+	tile := ty.TileType()
 	operands := append(append([]string{view}, index...), tokIn)
 	b.Emit([]string{val, tokOut}, "load_view_tko", operands, "{memory_ordering_semantics = weak}", tileir.NewFunction(nil, []tileir.Type{tile, tileir.Token}))
 	return val, tokOut

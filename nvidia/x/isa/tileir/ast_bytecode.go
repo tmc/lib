@@ -246,6 +246,10 @@ func checkASTType(t Type) error {
 		return checkTensorView(t)
 	case *PartitionViewType:
 		return checkPartitionView(t)
+	case *StridedViewType:
+		return checkStridedView(t)
+	case *GatherScatterViewType:
+		return checkGatherScatterView(t)
 	default:
 		return astUnsupported("structural type %T", t)
 	}
@@ -832,6 +836,10 @@ func decodeASTPoolType(tag uint64, payload []byte, pool []Type, version Bytecode
 		return decodeTensorView(payload, pool, version)
 	case KindPartitionView:
 		return decodePartitionView(payload, pool, version)
+	case KindStridedView:
+		return decodeStridedView(payload, pool)
+	case KindGatherScatter:
+		return decodeGatherScatterView(payload, pool)
 	}
 	if TypeKind(tag) != KindTile && TypeKind(tag) != KindFunction {
 		t := decodeType(tag, payload, pool, version)

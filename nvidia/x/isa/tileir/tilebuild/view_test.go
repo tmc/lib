@@ -134,3 +134,77 @@ func TestViewsStatic(t *testing.T) {
 		t.Fatalf("EncodeBytecode: %v\n%s", err, mod)
 	}
 }
+
+// TestViewKinds checks the text of what the strided and gather/scatter
+// view helpers emit, that a kernel built from them parses back from its
+// printed form to the same bytes, and that it encodes, decodes and
+// encodes again to the same bytes at every version that has the views.
+func TestViewKinds(t *testing.T) {
+	tv := &tileir.TensorViewType{Shape: []int64{8, 16}, Strides: []int64{16, 1}, ElementType: tileir.Float32}
+	sv := &tileir.StridedViewType{TileShape: []int64{4, 2}, TraversalStrides: []int64{3, 2}, View: tv, Padding: tileir.PadZero}
+	gv := &tileir.GatherScatterViewType{TileShape: []int64{4, 2}, View: tv, SparseDim: 0, Padding: tileir.PadNaN}
+	rows := tileir.NewTile([]int64{4}, tileir.Int32)
+	scalar := tileir.NewTile(nil, tileir.Int32)
+
+	var b tilebuild.Builder
+	tok := b.MakeToken()
+	tview := b.MakeTensorView("%p", tv, nil)
+	sview := b.MakeStridedView(tview, sv)
+	gview := b.MakeGatherScatterView(tview, gv)
+	x, tok := b.LoadView(sview, sv, []string{"%i", "%j"}, tok)
+	tok = b.StoreView(gview, x, []string{"%rows", "%j"}, tok)
+	y, tok := b.LoadView(gview, gv, []string{"%rows", "%j"}, tok)
+	b.StoreView(sview, y, []string{"%i", "%j"}, tok)
+	b.Return()
+	mod := &tileir.Module{Name: "m", Functions: []*tileir.Function{{
+		Name:  "k",
+		Entry: true,
+		Params: []*tileir.Param{
+			tilebuild.Param("%p", ptr), tilebuild.Param("%i", scalar), tilebuild.Param("%j", scalar), tilebuild.Param("%rows", rows),
+		},
+		Operations: b.Ops(),
+	}}}
+	text := mod.String()
+	for _, want := range []string{
+		"%sview_2 = cuda_tile.make_strided_view %tview_1 : !cuda_tile.strided_view<tile=(4x2), traversal_strides=[3,2], padding_value = zero, tensor_view<8x16xf32, strides=[16,1]>>",
+		"%gview_3 = cuda_tile.make_gather_scatter_view %tview_1 : !cuda_tile.gather_scatter_view<tile=(4x2), padding_value = nan, tensor_view<8x16xf32, strides=[16,1]>, sparse_dim=0>",
+		"cuda_tile.load_view_tko %sview_2, %i, %j, %tok_0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)",
+		"cuda_tile.store_view_tko %ld_4, %gview_3, %rows, %j, %tok_5, {memory_ordering_semantics = weak} : !cuda_tile.token",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in:\n%s", want, text)
+		}
+	}
+	if err := mod.CheckOpTable(); err != nil {
+		t.Fatalf("CheckOpTable: %v\n%s", err, mod)
+	}
+	for _, v := range tileir.ASTBytecodeVersions() {
+		data, err := mod.EncodeBytecodeVersion(v)
+		if v.Minor < 3 {
+			if err == nil {
+				t.Errorf("%s: the views encode", v)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: EncodeBytecodeVersion: %v\n%s", v, err, mod)
+		}
+		bm, err := tileir.DecodeBytecodeBytes(data)
+		if err != nil || bm.Functions[0].BodyDecodeError != nil {
+			t.Fatalf("%s: decode: %v, %v", v, err, bm.Functions[0].BodyDecodeError)
+		}
+		again, err := bm.ToModule().EncodeBytecodeVersion(v)
+		if err != nil || !bytes.Equal(data, again) {
+			t.Errorf("%s: decoded module encodes differently: %v", v, err)
+		}
+	}
+	parsed, err := tileir.ParseString(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, errA := mod.EncodeBytecode()
+	p, errP := parsed.EncodeBytecode()
+	if errA != nil || errP != nil || !bytes.Equal(a, p) {
+		t.Errorf("printed module parses to a different encoding: %v, %v\n%s", errA, errP, text)
+	}
+}

@@ -406,9 +406,13 @@ func (c *targetCheck) typ(op *Operation, t Type, text string) {
 			c.typ(op, t.View, "")
 		}
 	case *StridedViewType:
-		c.typ(op, t.ElementType, "")
+		if t.View != nil {
+			c.typ(op, t.View, "")
+		}
 	case *GatherScatterViewType:
-		c.typ(op, t.ElementType, "")
+		if t.View != nil {
+			c.typ(op, t.View, "")
+		}
 	case *FunctionType:
 		for _, u := range slices.Concat(t.Inputs, t.Results) {
 			c.typ(op, u, "")

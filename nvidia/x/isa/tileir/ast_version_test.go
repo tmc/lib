@@ -24,6 +24,8 @@ func TestASTVersionedSubset(t *testing.T) {
 		"ftoi.saturating 13.4",
 		"insert 13.4",
 		"load_view_tko.inbounds 13.4 omitted at its default",
+		"make_gather_scatter_view 13.3",
+		"make_strided_view 13.3",
 		"mmaf.fast_acc 13.3",
 		"pack 13.3",
 		"store_view_tko.inbounds 13.4 omitted at its default",
