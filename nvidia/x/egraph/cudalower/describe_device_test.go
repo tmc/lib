@@ -142,6 +142,22 @@ func harness(p *Plan, lo, hi, count int) (string, error) {
 	return b.String(), nil
 }
 
+// gb10Device returns kernelrank's record of the GB10.
+func gb10Device(t *testing.T) kernelrank.Device {
+	t.Helper()
+	raw, err := os.ReadFile("../kernelrank/testdata/gb10-device.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dev kernelrank.Device
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&dev); err != nil {
+		t.Fatal(err)
+	}
+	return dev
+}
+
 // ncuMetrics are the counters TestDescribeCounters reads.
 var ncuMetrics = []string{
 	"l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum",
@@ -151,7 +167,12 @@ var ncuMetrics = []string{
 	"smsp__sass_thread_inst_executed_op_fadd_pred_on.sum",
 	"smsp__sass_thread_inst_executed_op_fmul_pred_on.sum",
 	"smsp__sass_thread_inst_executed_op_ffma_pred_on.sum",
+	"gpu__time_duration.sum",            // ns
+	"sm__cycles_elapsed.avg.per_second", // Hz
 }
+
+// gb10FP32Lanes is the FP32 lanes of the GB10: 48 SMs of 128.
+const gb10FP32Lanes = 48 * 128
 
 // ncuRun runs exe under ncu and returns each launch's metrics, in launch
 // order. Caches are flushed before each launch and clocks held at base.
@@ -198,13 +219,15 @@ func ncuRun(t *testing.T, exe string) []map[string]float64 {
 // launched whole and the first two staged in 2 and 4 microbatches: the
 // sectors the global loads and stores request must equal ReadBytes/32 and
 // WriteBytes/32 exactly. The sectors L2 reads and misses, and the FP32
-// instructions, are logged beside the working set and ScalarFLOPs. Run it under gpu-lock with
-// -cudalower.nvcc and -cudalower.ncu set.
+// instructions, are logged beside the working set and ScalarFLOPs, and
+// each kernel's DRAM and FP32 rates beside the device's. Run it under
+// gpu-lock with -cudalower.nvcc and -cudalower.ncu set.
 func TestDescribeCounters(t *testing.T) {
 	if *describeNVCC == "" || *describeNCU == "" {
 		t.Skip("set -cudalower.nvcc and -cudalower.ncu to read the device's counters")
 	}
 	p := llamaDecodePost(t, llama8B, 4)
+	dev := gb10Device(t)
 	dir := t.TempDir()
 	for _, run := range []struct {
 		name          string
@@ -229,7 +252,7 @@ func TestDescribeCounters(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var ld, l2, st, miss, flops float64
+				var ld, l2, st, miss, flops, ns, hz float64
 				for mb := range run.count {
 					m := got[(i-run.lo)*run.count+mb]
 					ld += m[ncuMetrics[0]]
@@ -237,10 +260,20 @@ func TestDescribeCounters(t *testing.T) {
 					st += m[ncuMetrics[2]]
 					miss += m[ncuMetrics[3]]
 					flops += m[ncuMetrics[4]] + m[ncuMetrics[5]] + 2*m[ncuMetrics[6]]
+					ns += m[ncuMetrics[7]]
+					hz += m[ncuMetrics[8]] / float64(run.count)
 				}
 				name := planKernelName(k)
 				t.Logf("%s: load sectors %.0f (derived %d), L2 read sectors %.0f, store sectors %.0f (derived %d), L2 read misses %.0f sectors (working set %d, %.3f), fp32 flops %.0f (derived %.0f, %.3f)",
 					name, ld, w.ReadBytes/32, l2, st, w.WriteBytes/32, miss, w.WorkingSetBytes/32, miss*32/float64(w.WorkingSetBytes), flops, w.ScalarFLOPs, flops/w.ScalarFLOPs)
+				// Boundness: the rate each kernel reached against the
+				// device's, the DRAM rate from the L2 read misses (reads
+				// only), the FP32 peak from the clock ncu held.
+				dram := dev.Facts["dram_bytes_per_ns_alone:48"].Value
+				peak := gb10FP32Lanes * 2 * hz / 1e9
+				t.Logf("%s: %.0f ns at %.3f GHz; DRAM %.1f bytes/ns (%.3f of %.1f), derived working set over the time %.1f bytes/ns; FP32 %.1f flop/ns (%.4f of %.0f); derived intensity %.3f flop/byte, ridge %.1f",
+					name, ns, hz/1e9, miss*32/ns, miss*32/ns/dram, dram, float64(w.WorkingSetBytes)/ns, w.ScalarFLOPs/ns, w.ScalarFLOPs/ns/peak, peak,
+					w.ScalarFLOPs/float64(w.WorkingSetBytes), peak/dram)
 				if ld != float64(w.ReadBytes/32) {
 					t.Errorf("%s: %.0f load sectors, derived %d", name, ld, w.ReadBytes/32)
 				}
@@ -281,16 +314,7 @@ func describeDecodeGB10(t *testing.T, p *Plan) {
 		t.Logf("cubin: %s: %d registers, %d static shared, %d frame, %d code bytes", name, r.Registers, r.StaticShared, r.FrameBytes, r.CodeBytes)
 	}
 	region := &Plan{Name: p.Name, Kernels: p.Kernels[:2]}
-	raw, err := os.ReadFile("../kernelrank/testdata/gb10-device.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var dev kernelrank.Device
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&dev); err != nil {
-		t.Fatal(err)
-	}
+	dev := gb10Device(t)
 	d := kernelrank.Decision{Device: dev, Boundary: kernelrank.Boundary{Kind: kernelrank.DeviceSpan}}
 	// The model of kernelrank's TestStagedGB10: no fitted rates, a
 	// launch floor of zero, prices only from the device's facts.
