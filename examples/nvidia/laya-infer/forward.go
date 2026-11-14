@@ -712,7 +712,8 @@ func (m *model) launch(p *pass, region func(string, func() error) error) error {
 	}
 
 	return in("gather", func() error {
-		return run(m.k.gatherRows, uint32(len(p.rowIdx)), 1, 1, 256,
+		// Embed is a float row gather: out[r,:] = h[rowIdx[r],:].
+		return run(m.k.embed, uint32(len(p.rowIdx)), 1, 1, 256,
 			s.h, s.rowIdx, s.rows, int32(len(p.rowIdx)), int32(d))
 	})
 }

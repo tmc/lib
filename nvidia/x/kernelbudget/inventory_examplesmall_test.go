@@ -455,7 +455,7 @@ func exampleSmallUnits() []unit {
 				}
 				// Every other launch is 256 threads (forward.go:518-715).
 				for _, e := range []string{"LayerNorm", "LayerNormHalf", "ToHalf", "Embed", "EmbedHalf", "AttnSoftmax",
-					"AddResidual", "AddBias", "AddBiasHalf", "AddTypeEmb", "GeGLU", "GeGLUHalf", "ReLU", "ReLUHalf", "GatherRows"} {
+					"AddResidual", "AddBias", "AddBiasHalf", "AddTypeEmb", "GeGLU", "GeGLUHalf", "ReLU", "ReLUHalf"} {
 					ks = append(ks, kernel{entry: e, block: 256, launcher: at})
 				}
 				return ks
@@ -498,7 +498,7 @@ var exampleSmallSites = map[string]site{
 	exNVIDIA + "/egraph-fusion/benchmark.go":             {n: 7, units: []string{"egraph-fusion/bench"}},
 	exNVIDIA + "/features/main.go":                       {n: 1, units: []string{"features/noop"}},
 	exNVIDIA + "/jit-vector-add/main.go":                 {n: 1, units: []string{"jit-vector-add/add"}},
-	exNVIDIA + "/laya-infer/forward.cu":                  {n: 20, units: []string{"laya-infer/forward"}},
+	exNVIDIA + "/laya-infer/forward.cu":                  {n: 19, units: []string{"laya-infer/forward"}},
 	exNVIDIA + "/qwen-egraph-infer/egraph_opt.go":        {n: 10, units: []string{"qwen-egraph-infer/fused", "qwen-egraph-infer/unfused"}},
 	exNVIDIA + "/simple-addition/main.go":                {n: 1, units: []string{"simple-addition/vectoradd"}},
 	"examples/internal/faultbench/cmd/gpustream/main.go": {n: 1, units: []string{"faultbench/gpustream"}},

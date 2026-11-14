@@ -123,8 +123,9 @@ extern "C" __global__ void ToHalf(const float *__restrict__ x, half_t *__restric
         y[i] = stf<half_t>(x[i]);
 }
 
-// Gather token embeddings: x[b,t,:] = emb[ids[b,t],:]. The table may be half;
-// the residual it starts is float32.
+// Gather rows: x[r,:] = emb[ids[r],:]. Embed starts the float32 residual from
+// the token embedding table, which may be half, and also gathers the marker
+// and CLS rows out of the final hidden states.
 template <typename T>
 __device__ __forceinline__ void embed(
     const T *__restrict__ emb, const int *__restrict__ ids, float *__restrict__ x, int rows, int d)
@@ -339,20 +340,6 @@ extern "C" __global__ void GELU(float *__restrict__ x, int n)
 {
     for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += blockDim.x * gridDim.x)
         x[i] = gelu_erf(x[i]);
-}
-
-// Gather arbitrary rows: out[r,:] = x[rowIdx[r],:].
-extern "C" __global__ void GatherRows(
-    const float *__restrict__ x,
-    const int *__restrict__ rowIdx,
-    float *__restrict__ out,
-    int rows, int d)
-{
-    int r = blockIdx.x;
-    if (r >= rows) return;
-    const float *src = x + (size_t)rowIdx[r] * d;
-    float *dst = out + (size_t)r * d;
-    for (int i = threadIdx.x; i < d; i += blockDim.x) dst[i] = src[i];
 }
 
 // Fused attention.

@@ -29,7 +29,6 @@ type kernels struct {
 	geglu       driver.Function
 	relu        driver.Function
 	gelu        driver.Function
-	gatherRows  driver.Function
 
 	// The half-precision variants, which read or write half operands.
 	layerNormHalf driver.Function
@@ -76,7 +75,6 @@ func (k *kernels) entries() []entry {
 		{"GeGLU", &k.geglu},
 		{"ReLU", &k.relu},
 		{"GELU", &k.gelu},
-		{"GatherRows", &k.gatherRows},
 		{"LayerNormHalf", &k.layerNormHalf},
 		{"ToHalf", &k.toHalf},
 		{"EmbedHalf", &k.embedHalf},
