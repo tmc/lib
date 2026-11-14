@@ -9,13 +9,18 @@ func SplitOperands(s string) []string {
 	var ops []string
 	var cur strings.Builder
 	angle, curly, paren, square := 0, 0, 0, 0
-	inQuote := false
+	inQuote, escaped := false, false
 	var prev rune
 
 	for _, r := range s {
 		if inQuote {
 			cur.WriteRune(r)
-			if r == '"' && prev != '\\' {
+			switch {
+			case escaped:
+				escaped = false
+			case r == '\\':
+				escaped = true
+			case r == '"':
 				inQuote = false
 			}
 			prev = r

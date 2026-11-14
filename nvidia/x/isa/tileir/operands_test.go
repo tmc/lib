@@ -54,6 +54,16 @@ func TestSplitOperands(t *testing.T) {
 			want:  []string{`loc("kernel,v2.cu":14:10)`, "%tok0"},
 		},
 		{
+			name:  "string literal ending in an escaped backslash",
+			input: `{message = "a\\", other = 1}`,
+			want:  []string{`{message = "a\\", other = 1}`},
+		},
+		{
+			name:  "string literal with an escaped quote and a comma",
+			input: `message = "a\", b", %x`,
+			want:  []string{`message = "a\", b"`, "%x"},
+		},
+		{
 			name:  "mma operands with loc",
 			input: "%vA, %vB, %cst, loc(#loc6)",
 			want:  []string{"%vA", "%vB", "%cst", "loc(#loc6)"},
