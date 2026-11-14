@@ -1,0 +1,201 @@
+// Package tileprintf formats what the Tile IR operation print_tko prints:
+// a C printf format applied to the elements of tiles of integers and
+// floats.
+//
+// It is the reference for the CPU implementation of a print and for the
+// Tile IR interpreter, which share it so that they cannot disagree. It
+// has the part of printf that applies to those elements: the flags
+// "-+ #0", a width, a precision, and the conversions d, i, u, o, x, X, c,
+// e, E, f, F, g and G. A length modifier is read and ignored, because an
+// element has the width of its own type. A conversion that does not fit
+// its element is an error, where a device's output is undefined.
+package tileprintf
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// An Arg is one element to format: an integer of some width, or a float.
+// Tile IR integers have no sign, so an Int holds the bits of the element,
+// sign-extended from its width.
+type Arg struct {
+	float bool
+	bits  uint
+	i     int64
+	f     float64
+}
+
+// Int returns the integer element whose low bits bits hold the two's
+// complement encoding of v: 1, 8, 16, 32 or 64.
+func Int(v int64, bits uint) Arg { return Arg{i: v, bits: bits} }
+
+// Float returns the floating-point element v. An element of 32 bits or
+// fewer is passed as the float64 that holds it, as C's varargs do.
+func Float(v float64) Arg { return Arg{float: true, f: v} }
+
+func wrap(v int64, bits uint) int64 {
+	if bits == 0 || bits >= 64 {
+		return v
+	}
+	shift := 64 - bits
+	return v << shift >> shift
+}
+
+func unsigned(v int64, bits uint) uint64 {
+	if bits == 0 || bits >= 64 {
+		return uint64(v)
+	}
+	return uint64(v) & (1<<bits - 1)
+}
+
+// Expressions returns the number of format expressions in format: each
+// starts with a % that is not the second of a %% pair, and ends at the
+// first character of "diuoxXeEfFgGaAcsSpn%" after it. A "%%" is an
+// escaped percent sign, not an expression. It is the count that the
+// vendor verifier of print_tko requires to equal the number of arguments
+// (CudaTile.cpp:5880-5913). It returns an error for an expression that is
+// not ended.
+func Expressions(format string) (int, error) {
+	n := 0
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			continue
+		}
+		end := strings.IndexAny(format[i+1:], "diuoxXeEfFgGaAcsSpn%")
+		if end < 0 {
+			return 0, fmt.Errorf("unterminated format expression at byte %d of %q", i, format)
+		}
+		if end == 0 && format[i+1] == '%' {
+			i++ // the escaped percent sign
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+// Sprintf formats args by the C printf format. An integer given to a float
+// conversion, or a float to an integer one, is an error, as are a format
+// with other than one expression for each argument and a conversion
+// that is not one of those in the package comment.
+func Sprintf(format string, args ...Arg) (string, error) {
+	var out strings.Builder
+	next := 0
+	for i := 0; i < len(format); i++ {
+		if format[i] != '%' {
+			out.WriteByte(format[i])
+			continue
+		}
+		j := i + 1
+		for j < len(format) && strings.IndexByte("-+ #0", format[j]) >= 0 {
+			j++
+		}
+		flags := format[i+1 : j]
+		start := j
+		for j < len(format) && format[j] >= '0' && format[j] <= '9' {
+			j++
+		}
+		width := format[start:j]
+		precision, hasPrecision := "", false
+		if j < len(format) && format[j] == '.' {
+			hasPrecision = true
+			start = j + 1
+			for j = start; j < len(format) && format[j] >= '0' && format[j] <= '9'; j++ {
+			}
+			precision = format[start:j]
+		}
+		for j < len(format) && strings.IndexByte("hlLzjt", format[j]) >= 0 {
+			j++
+		}
+		if j >= len(format) {
+			return "", fmt.Errorf("unterminated format expression")
+		}
+		verb := format[j]
+		escaped := j == i+1 && verb == '%'
+		i = j
+		if escaped {
+			out.WriteByte('%')
+			continue
+		}
+		if next >= len(args) {
+			return "", fmt.Errorf("more format expressions than arguments")
+		}
+		a := args[next]
+		next++
+		s, err := formatArg(a, flags, width, precision, hasPrecision, verb)
+		if err != nil {
+			return "", err
+		}
+		out.WriteString(s)
+	}
+	if next != len(args) {
+		return "", fmt.Errorf("%d format expressions for %d arguments", next, len(args))
+	}
+	return out.String(), nil
+}
+
+// formatArg formats one element by one conversion.
+func formatArg(a Arg, flags, width, precision string, hasPrecision bool, verb byte) (string, error) {
+	goFlags := strings.ReplaceAll(flags, "'", "")
+	spec := "%" + goFlags + width
+	if hasPrecision {
+		if precision == "" {
+			precision = "0"
+		}
+		spec += "." + precision
+	}
+	switch verb {
+	case 'd', 'i', 'u', 'o', 'x', 'X', 'c':
+		if a.float {
+			return "", fmt.Errorf("%%%c is given a float", verb)
+		}
+		bits := a.bits
+		switch verb {
+		case 'd', 'i':
+			return fmt.Sprintf(spec+"d", wrap(a.i, bits)), nil
+		case 'c':
+			return fmt.Sprintf("%"+strings.ReplaceAll(goFlags, "0", "")+width+"c", rune(byte(a.i))), nil
+		case 'u':
+			return fmt.Sprintf(spec+"d", unsigned(a.i, bits)), nil
+		}
+		return fmt.Sprintf(spec+string(verb), unsigned(a.i, bits)), nil
+	case 'e', 'E', 'f', 'F', 'g', 'G':
+		if !a.float {
+			return "", fmt.Errorf("%%%c is given an integer", verb)
+		}
+		if math.IsNaN(a.f) || math.IsInf(a.f, 0) {
+			s := "nan"
+			switch {
+			case math.IsInf(a.f, 1):
+				s = "inf"
+				if strings.Contains(flags, "+") {
+					s = "+inf"
+				}
+			case math.IsInf(a.f, -1):
+				s = "-inf"
+			}
+			if verb == 'E' || verb == 'F' || verb == 'G' {
+				s = strings.ToUpper(s)
+			}
+			w, _ := strconv.Atoi(width)
+			for len(s) < w && !strings.Contains(flags, "-") {
+				s = " " + s
+			}
+			for len(s) < w {
+				s += " "
+			}
+			return s, nil
+		}
+		if !hasPrecision {
+			spec += ".6" // C's default; Go's %g would print the shortest digits
+		}
+		if verb == 'F' {
+			verb = 'f'
+		}
+		return fmt.Sprintf(spec+string(verb), a.f), nil
+	}
+	return "", fmt.Errorf("conversion %%%c is not interpreted", verb)
+}
