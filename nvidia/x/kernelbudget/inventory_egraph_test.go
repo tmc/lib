@@ -188,6 +188,10 @@ func egserveUnits() []unit {
 const (
 	egraphNoCaller = "not built by any non-test code path: the emitter's output reaches no NVRTC, nvcc or cudahotswap compile outside tests (checked: no non-test caller of the emitter in nvidia/ or examples/, and the package itself calls no compiler)"
 
+	// egraphTrainGap is why the train kernels examples/nvidia/llama-infer
+	// compiles have no unit yet.
+	egraphTrainGap = "built at run time by examples/nvidia/llama-infer trainserve_cuda.go cudaTrainerSource, with sizes from the served model's config; needs a unit that compiles that translation unit for a pinned config"
+
 	egraphHotSwapOnly = "not built by any non-test code path: compiled only through a caller-supplied cudahotswap.Service; no non-test code in nvidia/ or examples/ passes one to these pipelines (only nvidia/x/cmd/cudahotswap calls cudahotswap.NewService)"
 )
 
@@ -242,12 +246,12 @@ var egraphSites = map[string]site{
 	"nvidia/x/egraph/specdecode/specdecode_loop.go":   {n: 2, skip: egraphNoCaller + " (SpeculativeDecodeController)"},
 	"nvidia/x/egraph/specdecode/tree_spec.go":         {n: 3, skip: egraphNoCaller + " (TreeSpecVerify)"},
 
-	"nvidia/x/egraph/train/attention.go":     {n: 3, skip: egraphNoCaller + " (package train has no non-test importer)"},
-	"nvidia/x/egraph/train/backward.go":      {n: 3, skip: egraphNoCaller + " (package train has no non-test importer)"},
-	"nvidia/x/egraph/train/blackwell_bwd.go": {n: 2, skip: egraphNoCaller + " (package train has no non-test importer)"},
-	"nvidia/x/egraph/train/forward.go":       {n: 5, skip: egraphNoCaller + " (package train has no non-test importer)"},
-	"nvidia/x/egraph/train/optim.go":         {n: 1, skip: egraphNoCaller + " (package train has no non-test importer)"},
-	"nvidia/x/egraph/train/optim_rl.go":      {n: 6, skip: egraphNoCaller + " (package train has no non-test importer)"},
+	"nvidia/x/egraph/train/attention.go":     {n: 3, gap: egraphTrainGap},
+	"nvidia/x/egraph/train/backward.go":      {n: 3, gap: egraphTrainGap},
+	"nvidia/x/egraph/train/blackwell_bwd.go": {n: 2, skip: egraphNoCaller + " (no non-test caller of this emitter; llama-infer uses only the forward, attention and backward.go kernels)"},
+	"nvidia/x/egraph/train/forward.go":       {n: 5, gap: egraphTrainGap},
+	"nvidia/x/egraph/train/optim.go":         {n: 1, skip: egraphNoCaller + " (no non-test caller of this emitter; llama-infer uses only the forward, attention and backward.go kernels)"},
+	"nvidia/x/egraph/train/optim_rl.go":      {n: 6, skip: egraphNoCaller + " (no non-test caller of this emitter; llama-infer uses only the forward, attention and backward.go kernels)"},
 
 	"nvidia/x/egraph/warpsynth/emit.go": {n: 1, skip: egraphNoCaller + " (package warpsynth has no non-test importer)"},
 }
