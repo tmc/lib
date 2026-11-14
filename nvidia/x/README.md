@@ -188,6 +188,7 @@ From the nvidia module, run `go run ./internal/cmd/xinventory`; use
 | [safetensors](safetensors/) | Package safetensors reads and writes the Hugging Face safetensors format. |
 | [samplestat](samplestat/) | Package samplestat computes quantiles of sorted samples under a named rule, so a report can say which rule produced each number. |
 | [sassequiv](sassequiv/) | Package sassequiv compares two compilations of a kernel, from their SASS, to find a change in what they compute. |
+| [servecert](servecert/) | Package servecert records what has been checked about a serving image and checks the record against what is loaded. |
 | [sglangserver](sglangserver/) | Package sglangserver serves a token-ID [Engine] through a subset of SGLang's worker interfaces, so that an engine built on this module can stand where an SGLang worker does, for example behind a router or NVIDIA Dynamo's SGLang sidecar. |
 | [spanschema](spanschema/) | Package spanschema is the registered attribute vocabulary of the spans that cudaotlp and its producers export. |
 | [spantrace](spantrace/) | Package spantrace records the phases of a running program as OpenTelemetry spans and exports them as OTLP: to a writer of OTLP/JSON lines, to an OTLP/HTTP collector, or both. |
