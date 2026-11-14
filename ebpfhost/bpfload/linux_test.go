@@ -70,6 +70,7 @@ func TestNativeLoad(t *testing.T) {
 	if err != nil {
 		t.Fatalf("kernel load refused: %v; verifier=%q", err, log)
 	}
+	t.Logf("load attempts: programs=1 attempts=%d retries=%d", o.Attempts(), o.Attempts()-1)
 	if err := o.Close(); err != nil {
 		t.Fatal(err)
 	}

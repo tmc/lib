@@ -137,6 +137,7 @@ int main(void) { if(getchar()!='x')return 2;pthread_t t;void *result;if(pthread_
 		}
 		t.Fatal(err)
 	}
+	logLoadAttempts(t, g)
 	start() // Future process, attached by mapped inode rather than task inheritance.
 	for _, in := range inputs {
 		if _, err := in.Write([]byte("x")); err != nil {
@@ -264,4 +265,35 @@ func nativeAllowedCPUs(t *testing.T) []int {
 	}
 	t.Fatal("allowed CPU set unavailable")
 	return nil
+}
+
+// logLoadAttempts logs how many BPF_PROG_LOAD calls the group's programs
+// took. Each attempt beyond the first was a retry after EAGAIN.
+func logLoadAttempts(t *testing.T, g *SystemGroup) {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var all []systemAttachment
+	for _, a := range g.images {
+		all = append(all, a...)
+	}
+	all = append(all, g.lifecycle...)
+	programs, attempts, most := 0, 0, 0
+	for _, a := range all {
+		p, ok := a.(*Probe)
+		if !ok {
+			t.Fatalf("attachment %T, want *Probe", a)
+		}
+		n := p.program.Attempts()
+		if n < 1 {
+			t.Fatalf("program loaded with %d attempts", n)
+		}
+		programs++
+		attempts += n
+		most = max(most, n)
+	}
+	if programs == 0 {
+		t.Fatal("no programs attached")
+	}
+	t.Logf("load attempts: programs=%d attempts=%d retries=%d max=%d", programs, attempts, attempts-programs, most)
 }
