@@ -325,6 +325,7 @@ type OpcodeClass struct {
 
 	leadPreds bool  // predicate operands before the destinations are destinations
 	carryOuts bool  // predicate operands just after the destinations are destinations
+	predMask  bool  // R2P PR, Ra, mask: defines P0..P6 for the mask's set bits and reads Ra
 	width     width // how many consecutive registers a register operand names
 }
 
@@ -461,6 +462,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"LDGDEPBAR":     {Fence: true},                                      // commits the LDGSTS before it as one group
 	"DEPBAR":        {Fence: true},                                      // DEPBAR.LE SB0, 0x0 waits for copy groups; SB0 is a scoreboard, not a register
 	"ENDCOLLECTIVE": {Branch: true},                                     // closes the WARPSYNC.COLLECTIVE region of a divergent vote; control continues after it
+	"R2P":           {predMask: true},                                   // R2P PR, R2, 0x6 writes P1 and P2 from bits 1 and 2 of R2
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -507,6 +509,7 @@ var opcodeModifiers = map[string]string{
 	"LDGDEPBAR":     "",
 	"DEPBAR":        "LE",
 	"ENDCOLLECTIVE": "",
+	"R2P":           "",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the
@@ -687,6 +690,26 @@ func DefsUses(i Instruction) (defs, uses []Register, ok bool) {
 		}
 	}
 	ops := splitOperands(i.Operands)
+	if class.predMask {
+		if len(ops) != 3 || strings.TrimSpace(ops[0]) != "PR" {
+			return nil, nil, false
+		}
+		mask, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(ops[2]), "0x"), 16, 8)
+		if err != nil || mask > 0x7f {
+			return nil, nil, false
+		}
+		for k := range 7 {
+			if mask&(1<<k) != 0 {
+				defs = append(defs, Register{Class: Pred, Num: k})
+			}
+		}
+		for _, r := range registersIn(ops[1]) {
+			if !r.Sink() {
+				uses = append(uses, r)
+			}
+		}
+		return defs, uses, true
+	}
 	isPred := func(tok string) bool {
 		r, ok := parseRegister(tok)
 		return ok && (r.Class == Pred || r.Class == UPred) && !strings.HasPrefix(strings.TrimSpace(tok), "!")

@@ -27,9 +27,9 @@ var wideFixtures = []struct {
 	{"testdata/liverange/batchargmax.sm_121a.wide.sass", 94},
 	// testdata/liverange/convert.cu, recorded by gen.sh with nvdisasm 13.5,
 	// the last with -ftz=true.
-	{"testdata/liverange/convert.sm_90.wide.sass", 652},
-	{"testdata/liverange/convert.sm_121a.wide.sass", 700},
-	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 703},
+	{"testdata/liverange/convert.sm_90.wide.sass", 688},
+	{"testdata/liverange/convert.sm_121a.wide.sass", 738},
+	{"testdata/liverange/convert.sm_121a.ftz.wide.sass", 741},
 	// ../cudalowering/testdata/tcgen05.cta1.sm_100a.ptx assembled by ptxas
 	// 13.5; see testdata/README.md. It holds R2UR and WARPSYNC.ALL.
 	{"testdata/liverange/tcgen05.cta1.sm_100a.wide.sass", 102},
@@ -83,6 +83,11 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 							seen[f.name]++
 						}
 					}
+					if base == "R2P" {
+						// nvdisasm marks no write through PR; see
+						// TestR2PDefinesItsMaskPredicates.
+						defs = nil
+					}
 					if got, want := registerNames(defs), m.defs; !slices.Equal(got, want) {
 						t.Errorf("%s %#x %s %s %s: defs %v, nvdisasm %v", fn.Name, inst.Address, inst.Predicate, inst.Opcode, inst.Operands, got, want)
 					}
@@ -96,7 +101,7 @@ func TestDefsUsesAgreesWithWideLifeRanges(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE"} {
+	for _, op := range []string{"LEA", "ULEA", "FSETP", "FSEL", "FMNMX", "MUFU", "FCHK", "HADD2", "VIMNMX", "IMNMX", "USHF", "R2UR", "WARPSYNC", "BREAK", "RET", "USEL", "F2FP", "F2F", "F2I", "I2F", "I2FP", "FRND", "IABS", "FLO", "BREV", "IDP4A", "VOTE", "MATCH", "REDUX", "ATOMS", "LDGSTS", "LDGDEPBAR", "DEPBAR", "ENDCOLLECTIVE", "R2P"} {
 		if seen[op] == 0 {
 			t.Errorf("no fixture compares %s", op)
 		}
@@ -212,4 +217,62 @@ func registerNames(regs []cudasass.Register) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// TestR2PDefinesItsMaskPredicates checks R2P PR, Ra, mask, whose writes
+// nvdisasm's wide life ranges do not mark, against how ptxas uses it in
+// convert.cu's bits_probe: each predicate DefsUses says it defines is read
+// later in the block before anything else defines it, and each predicate it
+// does not define is defined again before it is read, or not read.
+func TestR2PDefinesItsMaskPredicates(t *testing.T) {
+	seen := 0
+	for _, path := range []string{"testdata/liverange/convert.sm_90.wide.sass", "testdata/liverange/convert.sm_121a.wide.sass"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := cudasass.ParseString(string(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range cudasass.BasicBlocks(d.Function("bits_probe")) {
+			for n, inst := range b.Instructions {
+				if cudasass.BaseOpcode(inst.Opcode) != "R2P" {
+					continue
+				}
+				seen++
+				defs, _, ok := cudasass.DefsUses(inst)
+				if !ok {
+					t.Fatalf("%s %#x: R2P outside the covered subset", path, inst.Address)
+				}
+				for k := range 7 {
+					p := cudasass.Register{Class: cudasass.Pred, Num: k}
+					read := readBeforeDefined(b.Instructions[n+1:], p)
+					if want := slices.Contains(defs, p); read != want {
+						t.Errorf("%s %#x %s %s: P%d read before redefined = %v, DefsUses defines it = %v", path, inst.Address, inst.Opcode, inst.Operands, k, read, want)
+					}
+				}
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("checked %d R2P instructions, want 2", seen)
+	}
+}
+
+// readBeforeDefined reports whether insts read r before one defines it.
+func readBeforeDefined(insts []cudasass.Instruction, r cudasass.Register) bool {
+	for _, inst := range insts {
+		defs, uses, ok := cudasass.DefsUses(inst)
+		if !ok {
+			return false
+		}
+		if slices.Contains(uses, r) {
+			return true
+		}
+		if slices.Contains(defs, r) {
+			return false
+		}
+	}
+	return false
 }
