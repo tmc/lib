@@ -127,5 +127,7 @@ struct cudaprof_test_counter_image {
    callback, the launch itself as the emulated profiler sees it, and the exit
    callback with result. */
 int cudaprof_test_fire_kernel(const char *symbol, uint32_t correlation, int result);
+/* cudaprof_test_fire_kernel_on is fire_kernel into stream, a CUstream. */
+int cudaprof_test_fire_kernel_on(const char *symbol, uint32_t correlation, int result, void *stream);
 
 #endif

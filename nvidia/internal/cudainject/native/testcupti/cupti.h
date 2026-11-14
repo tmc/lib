@@ -132,6 +132,11 @@ CUresult cuFuncGetParamInfo(CUfunction func, size_t paramIndex, size_t *paramOff
 void cudaprof_test_set_capturing(CUstream stream, CUstreamCaptureStatus status, int result);
 unsigned cudaprof_test_capture_queries(void);
 int cudaprof_test_capture_queried(CUstream stream);
+/* capture_violations counts the calls the driver refuses inside an active
+   capture that the fakes see while a stream is capturing: cuCtxSynchronize,
+   which also invalidates every active capture as the driver does, and
+   cuptiRangeProfilerStart. */
+unsigned cudaprof_test_capture_violations(void);
 CUresult cuStreamIsCapturing(CUstream hStream, CUstreamCaptureStatus *captureStatus);
 /* The all-API callback fakes. fire_named delivers an enter and an exit
    callback for one call, with CUPTI's name for it and its return value, if

@@ -305,10 +305,18 @@ int main(int argc, char **argv) {
 	   later argument is one step: NAME launches it once, NAME*N launches it
 	   N times, !NAME is a launch the driver fails, @N makes context N
 	   current, ~N sleeps N milliseconds, and + and - drive the driver
-	   profiler range edges. */
+	   profiler range edges. ^NAME launches into a stream
+	   that is capturing, as a target building a CUDA graph by stream
+	   capture does, and $ ends that capture. [ begins a capture on another
+	   stream through the driver's begin capture call, and ] ends it, so
+	   launches in between go to a stream that is not capturing while one
+	   that is. The result line counts the
+	   calls the stub saw that a capture does not allow. */
 	if (strcmp(scenario, "metrics") == 0) {
 		int fired = 0;
 		uint32_t correlation = 100;
+		CUstream capturing = (CUstream)(uintptr_t)0x5100;
+		CUstream other = (CUstream)(uintptr_t)0x5200;
 		(void)cuCtxSetCurrent((void *)(uintptr_t)1);
 		for (int i = 2; i < argc; i++) {
 			const char *step = argv[i];
@@ -319,6 +327,31 @@ int main(int argc, char **argv) {
 			if (strcmp(step, "-") == 0) {
 				if (!cudaprof_test_fire_callback(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuProfilerStop, CUPTI_API_ENTER)) return 3;
 				continue;
+			}
+			if (step[0] == '$') { cudaprof_test_set_capturing(capturing, CU_STREAM_CAPTURE_STATUS_NONE, 0); continue; }
+			if (step[0] == '[' || step[0] == ']') {
+				/* cuStreamBeginCapture_v2 and cuStreamEndCapture both take
+				   the stream first. */
+				struct { CUstream stream; void *second; } params = {other, NULL};
+				int open = step[0] == '[';
+				unsigned cbid = open ? CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2 : CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture;
+				if (open) cudaprof_test_set_capturing(other, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 0 /* API_ENTER */, &params, ++correlation, 0);
+				int result = 0;
+				if (!open) {
+					/* The driver ends an invalidated capture with an error. */
+					CUstreamCaptureStatus st = CU_STREAM_CAPTURE_STATUS_NONE;
+					(void)cuStreamIsCapturing(other, &st);
+					if (st == CU_STREAM_CAPTURE_STATUS_INVALIDATED) result = CUDA_ERROR_STREAM_CAPTURE_INVALIDATED;
+					cudaprof_test_set_capturing(other, CU_STREAM_CAPTURE_STATUS_NONE, 0);
+				}
+				(void)cudaprof_test_fire_api_result(CUPTI_CB_DOMAIN_DRIVER_API, cbid, 1 /* API_EXIT */, &params, correlation, result);
+				continue;
+			}
+			int captured = step[0] == '^';
+			if (captured) {
+				cudaprof_test_set_capturing(capturing, CU_STREAM_CAPTURE_STATUS_ACTIVE, 0);
+				step++;
 			}
 			if (step[0] == '@') { (void)cuCtxSetCurrent((void *)(uintptr_t)strtoul(step + 1, NULL, 10)); continue; }
 			if (step[0] == '~') {
@@ -333,9 +366,9 @@ int main(int argc, char **argv) {
 			unsigned long n = 1;
 			char *star = strchr(name, '*');
 			if (star != NULL) { *star = '\0'; n = strtoul(star + 1, NULL, 10); }
-			for (unsigned long j = 0; j < n; j++) fired += cudaprof_test_fire_kernel(name, ++correlation, failed);
+			for (unsigned long j = 0; j < n; j++) fired += cudaprof_test_fire_kernel_on(name, ++correlation, failed, captured ? capturing : NULL);
 		}
-		printf("{\"scenario\":\"metrics\",\"fired\":%d}\n", fired);
+		printf("{\"scenario\":\"metrics\",\"fired\":%d,\"capture_violations\":%u}\n", fired, cudaprof_test_capture_violations());
 		return 0;
 	}
 	if (threads == 0) threads = 1;

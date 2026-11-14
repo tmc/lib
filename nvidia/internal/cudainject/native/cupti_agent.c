@@ -7221,9 +7221,11 @@ static void CUPTIAPI range_callback(void *userdata, CUpti_CallbackDomain domain,
 		api_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
 	/* The agent's own calls, made while resolving a launch's module. */
 	if (resolving) return;
+	if (metrics_requested && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API))
+		metrics_capture_callback(domain, cbid, (const CUpti_CallbackData *)cbdata);
 	if (metrics_requested && domain == CUPTI_CB_DOMAIN_DRIVER_API && gemm_launch_cbid(cbid)) {
 		atomic_fetch_add(&callback_active, 1);
-		if (!atomic_load(&shutdown_started)) metrics_launch((const CUpti_CallbackData *)cbdata);
+		if (!atomic_load(&shutdown_started)) metrics_launch(cbid, (const CUpti_CallbackData *)cbdata);
 		atomic_fetch_sub(&callback_active, 1);
 	}
 	if (dependency_enabled && (domain == CUPTI_CB_DOMAIN_DRIVER_API || domain == CUPTI_CB_DOMAIN_RUNTIME_API)) {
@@ -7902,6 +7904,27 @@ __attribute__((constructor)) static void cudaprof_cupti_init(void) {
 				};
 				for (size_t i = 0; i < sizeof(launches) / sizeof(launches[0]); i++) {
 					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, launches[i]);
+					if (r != CUPTI_SUCCESS) metrics_refuse_callbacks(r);
+				}
+				/* The sampler must not run while any stream captures; see
+				   metrics_capture_callback. Without these it cannot know. */
+				static const CUpti_CallbackId driver_captures[] = {
+					CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_ptsz,
+					CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2_ptsz,
+					CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCaptureToGraph, CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCaptureToGraph_ptsz,
+					CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture, CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture_ptsz,
+				};
+				static const CUpti_CallbackId runtime_captures[] = {
+					CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_v10000, CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_ptsz_v10000,
+					CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_v12030, CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_ptsz_v12030,
+					CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_v10000, CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_ptsz_v10000,
+				};
+				for (size_t i = 0; i < sizeof(driver_captures) / sizeof(driver_captures[0]); i++) {
+					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_DRIVER_API, driver_captures[i]);
+					if (r != CUPTI_SUCCESS) metrics_refuse_callbacks(r);
+				}
+				for (size_t i = 0; i < sizeof(runtime_captures) / sizeof(runtime_captures[0]); i++) {
+					CUptiResult r = cuptiEnableCallback(1, range_subscriber, CUPTI_CB_DOMAIN_RUNTIME_API, runtime_captures[i]);
 					if (r != CUPTI_SUCCESS) metrics_refuse_callbacks(r);
 				}
 			}

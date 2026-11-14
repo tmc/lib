@@ -55,7 +55,13 @@ typedef enum {
 	CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_v9000 = 269,
 	CUPTI_RUNTIME_TRACE_CBID_cudaLaunchCooperativeKernel_ptsz_v9000 = 270,
 	CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_v11060 = 430,
-	CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060 = 431
+	CUPTI_RUNTIME_TRACE_CBID_cudaLaunchKernelExC_ptsz_v11060 = 431,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_v10000 = 315,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCapture_ptsz_v10000 = 316,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_v10000 = 319,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamEndCapture_ptsz_v10000 = 320,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_v12030 = 452,
+	CUPTI_RUNTIME_TRACE_CBID_cudaStreamBeginCaptureToGraph_ptsz_v12030 = 453
 } CUpti_runtime_api_trace_cbid_subset;
 
 typedef enum {
@@ -68,6 +74,12 @@ typedef enum {
  CUPTI_DRIVER_TRACE_CBID_cuMemPrefetchAsync_v2_ptsz=717,
  CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture = 497,
 	CUPTI_DRIVER_TRACE_CBID_cuStreamEndCapture_ptsz = 498,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture = 495,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_ptsz = 496,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2 = 539,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCapture_v2_ptsz = 540,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCaptureToGraph = 720,
+	CUPTI_DRIVER_TRACE_CBID_cuStreamBeginCaptureToGraph_ptsz = 721,
 	CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate = 513,
 	CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiate_v2 = 578,
 	CUPTI_DRIVER_TRACE_CBID_cuGraphInstantiateWithFlags = 643,
@@ -345,6 +357,7 @@ typedef struct CUgraphExec_st *CUgraphExec;
 typedef int CUresult;
 #define CUDA_SUCCESS 0
 #define CUDA_ERROR_INVALID_VALUE 1
+#define CUDA_ERROR_STREAM_CAPTURE_INVALIDATED 901
 typedef struct {
 	CUgraph graph;
 	CUgraph originalGraph;

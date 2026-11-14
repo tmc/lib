@@ -250,9 +250,11 @@ type metricsProcess struct {
 	// BudgetSkips counts launches not sampled because the budget said
 	// no; Contended counts launches that ran inside another
 	// launch's sample, which discards it; OtherContext counts launches on
-	// a context other than the profiled one.
+	// a context other than the profiled one; Captured counts launches into
+	// a capturing stream, which run nothing and are never sampled.
 	BudgetSkips           uint64   `json:"budget_skips,omitempty"`
 	Contended             uint64   `json:"contended,omitempty"`
+	Captured              uint64   `json:"captured,omitempty"`
 	OtherContext          uint64   `json:"other_context,omitempty"`
 	Unnamed               uint64   `json:"unnamed,omitempty"`
 	SampledCorrelationIDs []uint64 `json:"sampled_correlation_ids,omitempty"`
@@ -497,6 +499,7 @@ type agentMetrics struct {
 	Unnamed      uint64 `json:"unnamed_or_table_full"`
 	BudgetSkips  uint64 `json:"budget_skips"`
 	Contended    uint64 `json:"contended"`
+	Captured     uint64 `json:"captured"`
 	Kernels      []struct {
 		Index         uint32 `json:"index"`
 		Name          string `json:"name"`
@@ -678,7 +681,7 @@ func (m *captureMetrics) collect(activities []captureActivity) []captureActivity
 			reasons = append(reasons, fmt.Sprintf("%s: %v", filepath.Base(path), err))
 			continue
 		}
-		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
+		p := metricsProcess{PID: a.PID, Generation: a.Generation, Reason: a.Reason, Launches: a.Launches, Sampled: a.Starts, BudgetSkips: a.BudgetSkips, Contended: a.Contended, Captured: a.Captured, OtherContext: a.OtherContext, Unnamed: a.Unnamed, SampledCorrelationIDs: a.Sampled, SampledIDsTruncated: a.Truncated}
 		if a.Reason != "" {
 			reasons = append(reasons, a.Reason)
 		}

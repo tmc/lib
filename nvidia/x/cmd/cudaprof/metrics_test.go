@@ -505,6 +505,66 @@ func TestCaptureMetricsStubAgent(t *testing.T) {
 	}
 }
 
+// TestCaptureMetricsStreamCapture launches kernels into a stream that is
+// capturing a CUDA graph, as a serve step built by stream capture does. The
+// sampler must leave those launches alone: they run nothing, and sampling
+// one synchronizes the context, which the driver refuses inside a capture
+// and answers by invalidating it.
+func TestCaptureMetricsStreamCapture(t *testing.T) {
+	target := stubAgentTarget(t)
+	for _, tt := range []struct {
+		name     string
+		steps    []string
+		sampled  uint64
+		captured uint64
+	}{
+		// k0's first launch is skipped as every kernel's is; the four
+		// captured launches would otherwise be the three sampled.
+		{name: "captured launches", steps: []string{"k0", "^k0*4", "$", "k0*4"}, sampled: 3, captured: 4},
+		// A run whose every launch is captured samples nothing and never
+		// sets the profiler up.
+		{name: "only captured", steps: []string{"^k0*5", "$"}, sampled: 0, captured: 4},
+		// The launches go to a stream that is not capturing while another
+		// stream is. Sampling one would still synchronize the context,
+		// which invalidates the other stream's capture.
+		{name: "capture on another stream", steps: []string{"k0", "[", "k0*4", "]", "k0*4"}, sampled: 3, captured: 4},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			result, err := runCapture(t.Context(), captureOptions{
+				command:        append([]string{target, "metrics"}, tt.steps...),
+				Env:            []string{"PATH=" + os.Getenv("PATH")},
+				NoInject:       true,
+				Metrics:        "on",
+				metricsBackend: stubMetrics{},
+				Stdout:         &stdout,
+				DrainTimeout:   time.Second,
+			})
+			if err != nil || result.TargetExitCode != 0 || result.CaptureError != "" {
+				t.Fatalf("err %v, exit %d, capture error %q", err, result.TargetExitCode, result.CaptureError)
+			}
+			var harness struct {
+				Fired      int  `json:"fired"`
+				Violations *int `json:"capture_violations"`
+			}
+			lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+			if err := json.Unmarshal([]byte(lines[len(lines)-1]), &harness); err != nil || harness.Violations == nil {
+				t.Fatalf("harness output %q: %v", stdout.String(), err)
+			}
+			if *harness.Violations != 0 {
+				t.Errorf("%d calls a capture refuses were made while the stream captured, want 0", *harness.Violations)
+			}
+			m := result.Metrics
+			if m == nil || len(m.Processes) != 1 {
+				t.Fatalf("metrics %+v, want one process", m)
+			}
+			if p := m.Processes[0]; p.Sampled != tt.sampled || p.Captured != tt.captured {
+				t.Errorf("sampled %d, captured %d; want %d, %d", p.Sampled, p.Captured, tt.sampled, tt.captured)
+			}
+		})
+	}
+}
+
 // TestCaptureMetricsOffExportsZero checks the two ways a capture hands the
 // agent no request: --metrics=off and a request that could not be met.
 func TestCaptureMetricsOffExportsZero(t *testing.T) {

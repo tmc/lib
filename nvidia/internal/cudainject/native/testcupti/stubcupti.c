@@ -494,8 +494,11 @@ int cuCtxGetCurrent(void **pctx) {
 	return 0;
 }
 
+static void stub_capture_violated(int invalidate);
+
 int cuCtxSynchronize(void) {
 	atomic_fetch_add(&hw_trace_sync_calls, 1);
+	stub_capture_violated(1);
 	return 0;
 }
 
@@ -1762,8 +1765,33 @@ static struct { CUstream stream; CUstreamCaptureStatus status; int result, queri
 static int test_capture_count;
 static _Atomic unsigned capture_queries;
 
+static _Atomic unsigned capture_violations;
+
+unsigned cudaprof_test_capture_violations(void) { return atomic_load(&capture_violations); }
+
+/* stub_capture_violated counts a call made while a stream captures, and
+   with invalidate marks every active capture invalidated. */
+static void stub_capture_violated(int invalidate) {
+	int active = 0;
+	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_capture_count; i++) {
+		if (test_captures[i].status != CU_STREAM_CAPTURE_STATUS_ACTIVE) continue;
+		active = 1;
+		if (invalidate) test_captures[i].status = CU_STREAM_CAPTURE_STATUS_INVALIDATED;
+	}
+	pthread_mutex_unlock(&test_code_mu);
+	if (active) atomic_fetch_add(&capture_violations, 1);
+}
+
 void cudaprof_test_set_capturing(CUstream stream, CUstreamCaptureStatus status, int result) {
 	pthread_mutex_lock(&test_code_mu);
+	for (int i = 0; i < test_capture_count; i++) {
+		if (test_captures[i].stream != stream) continue;
+		test_captures[i].status = status;
+		test_captures[i].result = result;
+		pthread_mutex_unlock(&test_code_mu);
+		return;
+	}
 	if (test_capture_count < TEST_CAPTURE_STREAMS) {
 		test_captures[test_capture_count].stream = stream;
 		test_captures[test_capture_count].status = status;
@@ -2051,6 +2079,7 @@ CUptiResult cuptiRangeProfilerSetConfig(CUpti_RangeProfiler_SetConfig_Params *pP
 CUptiResult cuptiRangeProfilerStart(CUpti_RangeProfiler_Start_Params *pParams) {
 	if (pParams == NULL || !range_object(pParams->pRangeProfilerObject) || range_stub.started || range_stub.image == NULL) return CUPTI_ERROR_INVALID_PARAMETER;
 	if (stub_current_ctx != range_stub.ctx) return CUPTI_ERROR_INVALID_PARAMETER;
+	stub_capture_violated(0);
 	const char *refuse = getenv("CUDAPROF_TEST_METRICS_REFUSE");
 	if (refuse != NULL && range_firing != NULL && strcmp(refuse, range_firing) == 0) return CUPTI_ERROR_UNKNOWN;
 	/* The first Start of a process sets the profiler up, about 0.4 s on a
@@ -2100,10 +2129,15 @@ CUptiResult cuptiRangeProfilerGetCounterDataInfo(CUpti_RangeProfiler_GetCounterD
 }
 
 int cudaprof_test_fire_kernel(const char *symbol, uint32_t correlation, int result) {
+	return cudaprof_test_fire_kernel_on(symbol, correlation, result, NULL);
+}
+
+int cudaprof_test_fire_kernel_on(const char *symbol, uint32_t correlation, int result, void *stream) {
 	if (!subscriber_live || subscriber_cb == NULL) return 0;
 	if (!cudaprof_test_callback_enabled(CUPTI_CB_DOMAIN_DRIVER_API, CUPTI_DRIVER_TRACE_CBID_cuLaunchKernel)) return 0;
 	cuLaunchKernel_params launch;
 	memset(&launch, 0, sizeof launch);
+	launch.hStream = (CUstream)stream;
 	CUpti_CallbackData data;
 	memset(&data, 0, sizeof data);
 	data.callbackSite = CUPTI_API_ENTER;
