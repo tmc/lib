@@ -109,3 +109,56 @@ func TestUtilityEncodeRefusals(t *testing.T) {
 		})
 	}
 }
+
+// printChainModule returns a kernel that loads, prints what it loaded and
+// stores it: the print takes the token print names and the store the
+// token store names, of %t0 before the load, %t1 of the load, or %t2 of
+// the print.
+func printChainModule(print, store string) string {
+	return `cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<!cuda_tile.ptr<f32>>) {
+    %t0 = cuda_tile.make_token : !cuda_tile.token
+    %v, %t1 = cuda_tile.load_ptr_tko %p, %t0, {memory_ordering_semantics = weak} : () -> (!cuda_tile.tile<f32>, !cuda_tile.token)
+    %t2 = cuda_tile.print_tko %v, ` + print + `, {str = "v=%f\n"} : !cuda_tile.token
+    %t3 = cuda_tile.store_ptr_tko %p, %v, ` + store + `, {memory_ordering_semantics = weak} : !cuda_tile.token
+    cuda_tile.return
+  }
+}
+`
+}
+
+// TestPrintMemoryChain checks that a print is a step of the memory token
+// chain: the access after it takes the print's token, and one that takes
+// the token before it, which the print also takes, is refused.
+func TestPrintMemoryChain(t *testing.T) {
+	m, err := ParseString(printChainModule("%t1", "%t2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := m.EncodeBytecode()
+	if err != nil {
+		t.Fatalf("a store after a print: %v", err)
+	}
+	bm, err := DecodeBytecodeBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bm.Functions[0].BodyDecodeError; err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if ops := bm.Functions[0].Operations; ops[2].OpCode != "cuda_tile.print_tko" {
+		t.Errorf("third operation is %s, want the print", ops[2].OpCode)
+	}
+	for _, tt := range []struct{ name, print, store string }{
+		{"store skips the print", "%t1", "%t1"},
+		{"print skips the load", "%t0", "%t2"},
+	} {
+		m, err = ParseString(printChainModule(tt.print, tt.store))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if data, err := m.EncodeBytecode(); data != nil || !errors.Is(err, ErrUnsupportedASTEncoding) || !strings.Contains(err.Error(), "broken memory predecessor token") {
+			t.Errorf("%s: %x, %v", tt.name, data, err)
+		}
+	}
+}
