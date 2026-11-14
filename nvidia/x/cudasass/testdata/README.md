@@ -226,6 +226,14 @@ the same build. TestWaitsOfRealKernels classifies the loops of all three
 and of BatchArgmax; TestSubroutineMatchesNvdisasm checks the subroutines
 of call.cu against the graph.
 
+waits/bounded.sm_121a.sass is bounded.cu, one kernel per wait class,
+recorded the same way with nvcc 13.5 (V13.5.37) -O3.
+waits/bounded.mutant.sm_121a.sass is nvdisasm -c of that cubin after
+waits/mutate.py overwrote two instructions of bounded: the UISETP that
+compares %globaltimer with the deadline became the cubin's own NOP, and
+the back edge BRA.U !UP0 became BRA.U, taken always. The two listings
+differ in those two lines alone.
+
 # Effect fixtures
 
 effects-sm90.cu, effects-sm90.cubin.hex and effects-sm90.sass are copies of

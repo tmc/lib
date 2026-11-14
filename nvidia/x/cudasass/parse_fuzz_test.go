@@ -249,6 +249,8 @@ func TestSeedCorpusCoversEveryRecordedFixture(t *testing.T) {
 		"testdata/waits/gen.sh":                         "records the spin-wait fixtures",
 		"testdata/waits/call.cu":                        "CUDA source of the subroutine-call wait fixture, not a disassembly",
 		"testdata/waits/call.sm_121a.bbcfg.dot":         "seed of FuzzDOTGraphs in dot_test.go",
+		"testdata/waits/bounded.cu":                     "CUDA source of the wait-class fixture, not a disassembly",
+		"testdata/waits/mutate.py":                      "rewrites the bounded fixture's cubin into its deadline mutant",
 		"testdata/liverange/defsuses.sm_121a.bbcfg.dot": "seed of FuzzDOTGraphs in dot_test.go",
 		"testdata/liverange/tool-versions.txt":          "toolkit and image that recorded the life-range witnesses",
 		"testdata/mnemonics/tool-versions.txt":          "toolkit and image that recorded the mnemonic controls",

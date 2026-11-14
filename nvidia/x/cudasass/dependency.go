@@ -437,6 +437,7 @@ var opcodeClasses = map[string]OpcodeClass{
 	"WARPSYNC": {},                                         // WARPSYNC.ALL
 	"BREAK":    {},                                         // @P0 BREAK.RELIABLE P1, B1 reads P0 and P1; B1 is a convergence barrier, not a register
 	"USEL":     {Defs: 1, width: pairs64},                  // USEL URd, URZ, 0x1, !UP0; USEL.64 URd, URa, URb, !UP0 selects pairs
+	"CCTL":     {Fence: true},                              // CCTL.IVALL, after the load of ld.acquire.gpu, invalidates L1 and names no register
 }
 
 // opcodeModifiers lists, for some opcodes of [opcodeClasses], every
@@ -461,6 +462,7 @@ var opcodeModifiers = map[string]string{
 	"WARPSYNC": "ALL",
 	"BREAK":    "RELIABLE",
 	"USEL":     "64",
+	"CCTL":     "IVALL",
 }
 
 // Classify returns the class of an opcode, and false if it is not in the

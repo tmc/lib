@@ -409,6 +409,13 @@ k:
 // stay unbounded: covering an opcode must not hide the load an exit
 // depends on. call.cu's reach it only through a called subroutine, and
 // must stay unbounded too: following a call must not hide the load.
+//
+// bounded.cu holds the four classes as nvcc compiles them. Its acquire
+// loads are LDG.E.STRONG.GPU followed by CCTL.IVALL, and the deadline of
+// bounded is read by CS2UR into uniform registers and compared by UISETP
+// on the back edge's BRA.U. bounded.mutant.sm_121a.sass is the same
+// listing with that compare overwritten by a NOP and the BRA.U made
+// unconditional: bounded must become unbounded.
 func TestWaitsOfRealKernels(t *testing.T) {
 	unbounded := func(fn string, addr uint64, loads ...uint64) cudasass.Wait {
 		return cudasass.Wait{
@@ -447,6 +454,38 @@ func TestWaitsOfRealKernels(t *testing.T) {
 			unbounded("spin_div", 0x30, 0x40),
 			unbounded("spin_call_branch", 0x20, 0x30),
 			unbounded("spin_call", 0x20, 0x30),
+		}},
+		{"testdata/waits/bounded.sm_121a.sass", []cudasass.Wait{
+			{
+				Function: "counted", Address: 0x50, Class: cudasass.WaitCounted,
+				Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
+				Loads:  []uint64{0x50},
+			},
+			unbounded("unbounded", 0xb0, 0xc0),
+			{
+				Function: "bounded_nocause", Address: 0xb0, Class: cudasass.WaitBoundedNoCause,
+				Reason: "no deadline exit stores before it leaves",
+				Loads:  []uint64{0xe0}, Timers: []uint64{0xb0},
+			},
+			{
+				Function: "bounded", Address: 0x70, Class: cudasass.WaitBounded,
+				Reason: "a deadline exit stores before it leaves",
+				Loads:  []uint64{0x70}, Timers: []uint64{0xb0}, Causes: []uint64{0x100},
+			},
+		}},
+		{"testdata/waits/bounded.mutant.sm_121a.sass", []cudasass.Wait{
+			{
+				Function: "counted", Address: 0x50, Class: cudasass.WaitCounted,
+				Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
+				Loads:  []uint64{0x50},
+			},
+			unbounded("unbounded", 0xb0, 0xc0),
+			{
+				Function: "bounded_nocause", Address: 0xb0, Class: cudasass.WaitBoundedNoCause,
+				Reason: "no deadline exit stores before it leaves",
+				Loads:  []uint64{0xe0}, Timers: []uint64{0xb0},
+			},
+			unbounded("bounded", 0x70, 0x70),
 		}},
 	}
 	for _, tt := range tests {

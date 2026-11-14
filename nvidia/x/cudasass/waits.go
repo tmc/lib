@@ -79,9 +79,9 @@ type Wait struct {
 // definition outside the loop is loop-invariant and ends the search.
 //
 // A wait loop is bounded when some exit's condition also depends on a read
-// of %globaltimer inside the loop (CS2R, S2R or S2UR of SR_GLOBALTIMERLO or
-// SR_GLOBALTIMERHI), and has a cause code when a path from that exit stores
-// to memory before it leaves the function. An exit through a predicated
+// of %globaltimer inside the loop (CS2R, CS2UR, S2R or S2UR of
+// SR_GLOBALTIMERLO or SR_GLOBALTIMERHI), and has a cause code when a path
+// from that exit stores to memory before it leaves the function. An exit through a predicated
 // EXIT, RET or KILL inside the loop leaves at once, so it stores nothing.
 // Without a deadline, a wait loop with an exit that reads no memory and
 // depends on a definition inside the loop that depends on itself across
@@ -659,7 +659,7 @@ func defines(inst Instruction, r Register) (d, known bool) {
 // globalTimerRead reports whether inst reads %globaltimer.
 func globalTimerRead(inst Instruction) bool {
 	switch BaseOpcode(inst.Opcode) {
-	case "CS2R", "S2R", "S2UR":
+	case "CS2R", "CS2UR", "S2R", "S2UR":
 		return strings.Contains(inst.Operands, "SR_GLOBALTIMER")
 	}
 	return false
