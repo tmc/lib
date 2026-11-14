@@ -319,3 +319,9 @@ image's e_ident, e_machine, e_version and e_flags:
 Across the 7810 ELF images of libcublas and libcublasLt 13.10 and the two
 captures (9345 notes), the version word is 2, 127 or 129, and every note
 has the six fields this package reads.
+
+tkinfo-nvasm-13.0-sm75.cubin.hex is built the same way from ELF 6284 of
+libcublasLt.so.13.10.0.20 (cuobjdump -xelf, named sm_75): one note by
+"nvasm_internal" 13.0 whose options read "-typ elf64 -arch SM75 -novliw
+-opext none -smode none". All 60 such notes in libcublasLt 13.10 spell the
+target SM75 or SM80, on images whose header and cuobjdump name agree.

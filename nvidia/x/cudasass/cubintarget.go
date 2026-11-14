@@ -141,12 +141,12 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 		}
 		return Target{}, fmt.Errorf("cudasass: read target of sm_%d image: notes by %s: %w", sm, strings.Join(noArch, ", "), ErrNoTargetOption)
 	}
-	t, err := ParseTarget(opts[0])
+	t, err := parseArchOption(opts[0])
 	if err != nil {
 		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %q: %w", opts[0], err)
 	}
 	for _, opt := range opts[1:] {
-		if u, err := ParseTarget(opt); err != nil || u != t {
+		if u, err := parseArchOption(opt); err != nil || u != t {
 			return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %s disagrees with -arch %s", opt, t)
 		}
 	}
@@ -154,6 +154,18 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %s disagrees with header sm_%d", t, sm)
 	}
 	return t, nil
+}
+
+// parseArchOption parses an -arch option's value. Besides ptxas's sm_XY,
+// sm_XYf and sm_XYa it reads "SM75", the spelling of CUDA 13's internal
+// assembler (tool "nvasm_internal") in cuBLASLt 13.10's sm_75 and sm_80
+// images, as baseline sm_75. That assembler records no suffix in any of
+// the 60 images measured, all of which cuobjdump names without one.
+func parseArchOption(s string) (Target, error) {
+	if n, ok := strings.CutPrefix(s, "SM"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+		return ParseTarget("sm_" + n)
+	}
+	return ParseTarget(s)
 }
 
 // archOption returns the value of the -arch option in a ptxas option

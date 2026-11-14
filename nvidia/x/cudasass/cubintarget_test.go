@@ -173,6 +173,30 @@ func TestRunsOnMatchesLoad(t *testing.T) {
 	}
 }
 
+// TestReadTargetNvasm reads the "-arch SM75" spelling of the note CUDA
+// 13's internal assembler writes, and nothing near it.
+func TestReadTargetNvasm(t *testing.T) {
+	b := readHexFixture(t, "testdata/tkinfo-nvasm-13.0-sm75.cubin.hex")
+	if b == nil {
+		t.Fatal("missing fixture")
+	}
+	got, err := cudasass.ReadTarget(bytes.NewReader(b))
+	if err != nil || got.String() != "sm_75" {
+		t.Fatalf("ReadTarget = %v, %v; want sm_75", got, err)
+	}
+	for _, arch := range []string{"SM7a", "SM  ", "Sm75", "SM75a"} {
+		old := []byte("-arch SM75 -novliw ")
+		repl := []byte(fmt.Sprintf("%-*s", len(old), "-arch "+arch+" -novliw"))
+		if len(repl) != len(old) || !bytes.Contains(b, old) {
+			t.Fatalf("cannot write -arch %s over %q", arch, old)
+		}
+		other := bytes.Replace(b, old, repl, 1)
+		if got, err := cudasass.ReadTarget(bytes.NewReader(other)); err == nil {
+			t.Errorf("-arch %q admitted as %s", arch, got)
+		}
+	}
+}
+
 func TestTargetRunsOn(t *testing.T) {
 	tests := []struct {
 		target       string
