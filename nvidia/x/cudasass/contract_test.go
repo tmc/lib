@@ -1,6 +1,8 @@
 package cudasass_test
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"os"
 	"strings"
@@ -24,7 +26,7 @@ func TestCubinContract(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Contract(%s): %v", kernel, err)
 		}
-		if c.Target != "sm_90" || c.CubinSHA256 != im.SHA256() {
+		if c.Target != (cudasass.Target{SM: 90}) || c.CubinSHA256 != im.SHA256() {
 			t.Errorf("%s: target %q, hash %x; want sm_90 and the cubin's", kernel, c.Target, c.CubinSHA256[:4])
 		}
 		if c.Registers == 0 || c.MaxGPR < 0 || c.MaxGPR >= c.Registers {
@@ -49,7 +51,7 @@ func TestCubinContract(t *testing.T) {
 
 func TestContractDerived(t *testing.T) {
 	full := func() *cudasass.Contract {
-		return &cudasass.Contract{Target: "sm_121", Registers: 32, MaxGPR: 30, Effects: &cudasass.Effects{}}
+		return &cudasass.Contract{Target: cudasass.Target{SM: 121}, Registers: 32, MaxGPR: 30, Effects: &cudasass.Effects{}}
 	}
 	missing := &cudasass.MissingWaitError{Function: "k", Copy: 0x10, Use: 0x40}
 	for _, tt := range []struct {
@@ -58,7 +60,7 @@ func TestContractDerived(t *testing.T) {
 		unmet []cudasass.Clause
 	}{
 		{"complete", func(*cudasass.Contract) {}, nil},
-		{"no target", func(c *cudasass.Contract) { c.Target = "" }, []cudasass.Clause{cudasass.ClauseTarget}},
+		{"no target", func(c *cudasass.Contract) { c.Target = cudasass.Target{} }, []cudasass.Clause{cudasass.ClauseTarget}},
 		{"no regcount", func(c *cudasass.Contract) { c.Registers = 0 }, []cudasass.Clause{cudasass.ClauseResources}},
 		{"register past the count", func(c *cudasass.Contract) { c.MaxGPR = 32 }, []cudasass.Clause{cudasass.ClauseResources}},
 		{"unresolved access", func(c *cudasass.Contract) { c.Effects.Unresolved = []uint64{0x80} },
@@ -133,5 +135,46 @@ func TestExtractEffectsBulkCopyUnresolved(t *testing.T) {
 	}
 	if len(e.Params) != 1 || !e.Params[0].Write {
 		t.Errorf("Params = %+v, want the STG through parameter 0", e.Params)
+	}
+}
+
+// A cubin whose .note.nv.tkinfo records no -arch option has an unknown
+// feature-set suffix, so its target clause is not derived.
+func TestCubinContractNoTargetOption(t *testing.T) {
+	text, err := os.ReadFile("testdata/effects-sm90.cubin.hex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := hex.DecodeString(strings.Join(strings.Fields(string(text)), ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := bytes.Index(b, []byte("-arch sm_90")); i < 0 {
+		t.Fatal("fixture records no -arch option")
+	} else {
+		copy(b[i:], "-zzzz")
+	}
+	im, err := cudasass.OpenCubin(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := os.ReadFile("testdata/effects-sm90.sass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := cudasass.ParseString(string(listing))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := im.Contract(d.Function("fill"), "fill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok, why := c.Derived(cudasass.ClauseTarget)
+	if ok || !strings.Contains(why, "no -arch option") {
+		t.Errorf("Derived(target) = %v, %q; want not derived, no -arch option", ok, why)
+	}
+	if ok, why := c.Derived(cudasass.ClauseAccess); !ok {
+		t.Errorf("Derived(access) = false, %q; want derived", why)
 	}
 }

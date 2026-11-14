@@ -115,21 +115,3 @@ func (im *CubinImage) ParamLayout(kernel string) (ParamLayout, error) {
 	}
 	return l, nil
 }
-
-// Target returns the architecture in the cubin's ELF header, such as
-// "sm_90". ABI version 8 and later record it in bits 8 to 15 of e_flags,
-// earlier versions in bits 0 to 7.
-func (im *CubinImage) Target() (string, error) {
-	if len(im.data) < 52 {
-		return "", fmt.Errorf("cubin target: header too short")
-	}
-	flags := binary.LittleEndian.Uint32(im.data[48:])
-	sm := flags & 0xff
-	if im.data[8] >= 8 {
-		sm = flags >> 8 & 0xff
-	}
-	if sm == 0 {
-		return "", fmt.Errorf("cubin target: e_flags %#x names no architecture", flags)
-	}
-	return fmt.Sprintf("sm_%d", sm), nil
-}

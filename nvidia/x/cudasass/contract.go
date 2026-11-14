@@ -1,6 +1,7 @@
 package cudasass
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +13,7 @@ import (
 type Clause int
 
 const (
-	ClauseTarget    Clause = iota // the architecture in the cubin header
+	ClauseTarget    Clause = iota // the target the cubin was compiled for
 	ClauseResources               // registers, static shared memory, local memory
 	ClauseAlignment               // the alignment each pointer parameter needs
 	ClauseAccess                  // what each pointer parameter is read or written through
@@ -45,7 +46,7 @@ func (c Clause) String() string {
 type Contract struct {
 	Kernel      string
 	CubinSHA256 [32]byte
-	Target      string // "sm_121", from the ELF header
+	Target      Target // zero if [ReadTarget] failed; then Derived says why
 	Layout      ParamLayout
 
 	Registers   int // per thread, EIATTR_REGCOUNT
@@ -61,6 +62,8 @@ type Contract struct {
 
 	// MaxGPR is the highest general register the instructions name, or -1.
 	MaxGPR int
+
+	targetErr error
 }
 
 // Contract reads the contract of kernel from im and fn, the kernel's
@@ -72,10 +75,8 @@ func (im *CubinImage) Contract(fn *Function, kernel string) (*Contract, error) {
 		return nil, fmt.Errorf("contract %s: no disassembly", kernel)
 	}
 	c := &Contract{Kernel: kernel, CubinSHA256: im.SHA256(), MaxGPR: -1}
+	c.Target, c.targetErr = ReadTarget(bytes.NewReader(im.data))
 	var err error
-	if c.Target, err = im.Target(); err != nil {
-		return nil, fmt.Errorf("contract %s: %w", kernel, err)
-	}
 	if c.Layout, err = im.ParamLayout(kernel); err != nil {
 		return nil, fmt.Errorf("contract %s: %w", kernel, err)
 	}
@@ -129,8 +130,11 @@ func maxGPR(inst Instruction) int {
 func (c *Contract) Derived(cl Clause) (bool, string) {
 	switch cl {
 	case ClauseTarget:
-		if c.Target == "" {
-			return false, "no architecture in the cubin header"
+		switch {
+		case c.targetErr != nil:
+			return false, c.targetErr.Error()
+		case c.Target.SM == 0:
+			return false, "no target"
 		}
 		return true, ""
 	case ClauseResources:

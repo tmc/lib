@@ -96,26 +96,33 @@ func TestSASSContractNotDerived(t *testing.T) {
 
 func TestCheckTarget(t *testing.T) {
 	for _, tt := range []struct {
-		cubin, device string
-		ok            bool
+		cubin        string
+		major, minor int
+		ok           bool
 	}{
-		{"sm_90", "sm_90", true},
-		{"sm_90", "sm_90a", true},
-		{"sm_90", "sm_100", false},
-		{"sm_120", "sm_121", true},
-		{"sm_121", "sm_120", false},
-		{"sm_121", "sm_121a", true},
-		{"sm_100", "sm_103", true},
-		{"sm_89", "sm_90", false},
+		{"sm_90", 9, 0, true},
+		{"sm_90", 10, 0, false},
+		{"sm_120", 12, 1, true},
+		{"sm_120f", 12, 1, true},
+		{"sm_121", 12, 0, false},
+		{"sm_121a", 12, 1, true},
+		{"sm_120a", 12, 1, false},
+		{"sm_100", 10, 3, true},
+		{"sm_100a", 10, 3, false},
+		{"sm_89", 9, 0, false},
 	} {
-		err := CheckTarget(&cudasass.Contract{Kernel: "k", Target: tt.cubin}, tt.device)
+		target, err := cudasass.ParseTarget(tt.cubin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = CheckTarget(&cudasass.Contract{Kernel: "k", Target: target, Registers: 1}, tt.major, tt.minor)
 		var r *cudaadmit.Refusal
 		if tt.ok && err != nil || !tt.ok && (!errors.As(err, &r) || r.Kind != "target") {
-			t.Errorf("CheckTarget(%s on %s) = %v, want ok=%v", tt.cubin, tt.device, err, tt.ok)
+			t.Errorf("CheckTarget(%s on %d.%d) = %v, want ok=%v", tt.cubin, tt.major, tt.minor, err, tt.ok)
 		}
 	}
-	if err := CheckTarget(&cudasass.Contract{Kernel: "k", Target: ""}, "sm_90"); err == nil {
-		t.Error("CheckTarget with no target succeeded")
+	if err := CheckTarget(&cudasass.Contract{Kernel: "k"}, 9, 0); err == nil || !strings.Contains(err.Error(), "not derived") {
+		t.Errorf("CheckTarget with no target = %v, want a not-derived error", err)
 	}
 }
 
@@ -123,7 +130,7 @@ func TestCheckTarget(t *testing.T) {
 // path accepts a misaligned sub-slice; its contract must too.
 func TestSASSContractCheckedAlignment(t *testing.T) {
 	c := &cudasass.Contract{
-		Kernel: "StoreKVCache", Target: "sm_121", Registers: 32,
+		Kernel: "StoreKVCache", Target: cudasass.Target{SM: 121}, Registers: 32,
 		Layout: cudasass.ParamLayout{Base: 0x380, Size: 16, Params: []cudasass.Param{{Ordinal: 0, Offset: 0, Size: 8}, {Ordinal: 1, Offset: 8, Size: 8}}},
 		Effects: &cudasass.Effects{Params: []cudasass.ParamAccess{
 			{Offset: 0, Read: true, Align: 16, MinAlign: 4, Checked: 16, Extent: -1},

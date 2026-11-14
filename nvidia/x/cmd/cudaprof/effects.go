@@ -20,8 +20,8 @@ import (
 const effectsUsage = `usage: cudaprof effects [-json] [-library REGEXP] [-min FRACTION] capture
 
 Effects reads the effect contract of every kernel the capture launched
-from the module image it ran from: the target in the cubin header, the
-registers and shared memory the cubin records, and, from the SASS, the
+from the module image it ran from: the target the cubin was compiled
+for, suffix included, the registers and shared memory the cubin records, and, from the SASS, the
 alignment each pointer parameter needs, what is read and written through
 it, and whether every asynchronous copy is waited for before use.
 
@@ -218,7 +218,9 @@ func captureEffects(cap *cudacapture.Capture, lib *regexp.Regexp) (*effectsRepor
 			row.Clauses[cl.String()] = why
 		}
 		if c != nil {
-			row.Target = c.Target
+			if c.Target.SM != 0 {
+				row.Target = c.Target.String()
+			}
 			row.Covered = c.Complete() && !row.Library
 			if c.Effects != nil {
 				for _, p := range c.Effects.Params {

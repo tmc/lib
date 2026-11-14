@@ -47,10 +47,6 @@ func readListing(t *testing.T, name string) *cudasass.Disassembly {
 // fill(int *, int).
 func TestParamLayout(t *testing.T) {
 	im := readCubin(t, "testdata/effects-sm90.cubin.hex")
-	target, err := im.Target()
-	if err != nil || target != "sm_90" {
-		t.Errorf("Target() = %q, %v; want sm_90", target, err)
-	}
 	for _, tt := range []struct {
 		kernel string
 		want   cudasass.ParamLayout
