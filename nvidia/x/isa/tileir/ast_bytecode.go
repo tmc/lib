@@ -84,6 +84,7 @@ func astBodyOps() []astOp {
 		convertOps(),
 		compareOps(),
 		shapeOps(),
+		packOps(),
 		matmulOps(),
 		controlOps(),
 	)

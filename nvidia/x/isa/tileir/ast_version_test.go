@@ -25,7 +25,9 @@ func TestASTVersionedSubset(t *testing.T) {
 		"insert 13.4",
 		"load_view_tko.inbounds 13.4 omitted at its default",
 		"mmaf.fast_acc 13.3",
+		"pack 13.3",
 		"store_view_tko.inbounds 13.4 omitted at its default",
+		"unpack 13.3",
 	}
 	var got []string
 	for _, o := range astBodyOps() {
@@ -97,6 +99,7 @@ func TestVersionBodies(t *testing.T) {
 	v := func(minor uint8) BytecodeVersion { return BytecodeVersion{Major: 13, Minor: minor} }
 	f32, i32, i1 := NewTile([]int64{4}, Float32), NewTile([]int64{4}, Int32), NewTile([]int64{4}, Int1)
 	mat := NewTile([]int64{2, 2}, Float32)
+	f16, i8 := NewTile([]int64{4}, Float16), NewTile([]int64{8}, Int8)
 	one := func(code, attrs string, typ Type, operands ...string) *Operation {
 		return &Operation{OpCode: "cuda_tile." + code, Results: []string{"%r"}, Operands: operands, Attributes: attrs, TypeVal: typ, Type: typ.String()}
 	}
@@ -154,6 +157,18 @@ func TestVersionBodies(t *testing.T) {
 		{
 			name: "fpowi", m: versionFunc(f32, []Type{f32, i32}, one("fpowi", "", f32, "%a", "%b")), since: v(4),
 			body: func(BytecodeVersion) []byte { return []byte{0x79, 1, 0, 1} },
+		},
+		{
+			// pack: opcode 0x6f, result type, operand. No flags and no
+			// attributes, and no older file has it. The types are the
+			// parameter's, f16 and tile<4xf16>, 0 and 1, then the result's,
+			// i8 and tile<8xi8>, 2 and 3.
+			name: "pack", m: versionFunc(i8, []Type{f16}, one("pack", "", i8, "%a")), since: v(3),
+			body: func(BytecodeVersion) []byte { return []byte{0x6f, 3, 0} },
+		},
+		{
+			name: "unpack", m: versionFunc(f16, []Type{i8}, one("unpack", "", f16, "%a")), since: v(3),
+			body: func(BytecodeVersion) []byte { return []byte{0x70, 3, 0} },
 		},
 		{
 			// An i1 constant of equal elements: one byte, 0xff, before

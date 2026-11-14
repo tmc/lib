@@ -19,6 +19,8 @@ func convertSteps() []stepOp {
 		{name: "exti", step: exti},
 		{name: "trunci", step: trunci},
 		{name: "bitcast", step: bitcast},
+		{name: "pack", step: pack},
+		{name: "unpack", step: unpack},
 	}
 }
 
@@ -143,6 +145,61 @@ func bitcast(c *call) ([]*tileValue, error) {
 	}
 	for i := range elements(c.rt) {
 		v.setBits(i, c.args[0].bits(i))
+	}
+	return []*tileValue{v}, nil
+}
+
+// byteWidth returns the width in bytes of an element of kind k that pack
+// and unpack reinterpret: 2, 4 or 8. An 8-bit element has no use for
+// them, and an i1 element has no byte order.
+func byteWidth(op string, k tileir.TypeKind) (int, error) {
+	switch w := elemBits(k); w {
+	case 16, 32, 64:
+		return int(w / 8), nil
+	}
+	return 0, fmt.Errorf("%s of %v elements", op, k)
+}
+
+// pack is cuda_tile.pack: the bytes of the elements of a rank-one tile,
+// each element least significant byte first.
+func pack(c *call) ([]*tileValue, error) {
+	from := c.args[0]
+	n, err := byteWidth("pack", from.kind())
+	if err != nil {
+		return nil, err
+	}
+	if rk := c.rt.ElementType.Kind(); rk != tileir.KindInt8 || elements(c.rt) != elements(from.typ)*n {
+		return nil, fmt.Errorf("pack of %d elements of %v to %d elements of %v", elements(from.typ), from.kind(), elements(c.rt), rk)
+	}
+	v := newValue(c.rt)
+	for i := range elements(from.typ) {
+		b := from.bits(i)
+		for j := range n {
+			v.setBits(i*n+j, b>>(8*j)&0xff)
+		}
+	}
+	return []*tileValue{v}, nil
+}
+
+// unpack is cuda_tile.unpack, the inverse of pack: elements made of the
+// bytes of a rank-one tile of i8, least significant byte first.
+func unpack(c *call) ([]*tileValue, error) {
+	from := c.args[0]
+	rk := c.rt.ElementType.Kind()
+	n, err := byteWidth("unpack", rk)
+	if err != nil {
+		return nil, err
+	}
+	if from.kind() != tileir.KindInt8 || elements(from.typ) != elements(c.rt)*n {
+		return nil, fmt.Errorf("unpack of %d elements of %v to %d elements of %v", elements(from.typ), from.kind(), elements(c.rt), rk)
+	}
+	v := newValue(c.rt)
+	for i := range elements(c.rt) {
+		var b uint64
+		for j := range n {
+			b |= from.bits(i*n+j) << (8 * j)
+		}
+		v.setBits(i, b)
 	}
 	return []*tileValue{v}, nil
 }

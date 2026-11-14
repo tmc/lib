@@ -57,6 +57,8 @@ func TestTypedOpTable(t *testing.T) {
 		{"ExtI/bool", tileir.Int1, "cuda_tile.exti %", func(b *tilebuild.Builder, x string) { b.ExtI(x, false, tile(tileir.Int8)) }},
 		{"TruncI", tileir.Int64, "cuda_tile.trunci %", func(b *tilebuild.Builder, x string) { b.TruncI(x, tile(tileir.Int16)) }},
 		{"Bitcast", tileir.Float16, "cuda_tile.bitcast %", func(b *tilebuild.Builder, x string) { b.Bitcast(x, tile(tileir.Int16)) }},
+		{"Pack", tileir.Float16, "cuda_tile.pack %", func(b *tilebuild.Builder, x string) { b.Pack(x, tileir.NewTile([]int64{8}, tileir.Int8)) }},
+		{"Unpack", tileir.Int8, "cuda_tile.unpack %", func(b *tilebuild.Builder, x string) { b.Unpack(x, tileir.NewTile([]int64{2}, tileir.Int16)) }},
 		{"ExpOf", tileir.Float16, "cuda_tile.exp %", func(b *tilebuild.Builder, x string) { b.ExpOf(x, tile(tileir.Float16)) }},
 		{"RsqrtOf", tileir.Float64, "cuda_tile.rsqrt %", func(b *tilebuild.Builder, x string) { b.RsqrtOf(x, tile(tileir.Float64)) }},
 	}

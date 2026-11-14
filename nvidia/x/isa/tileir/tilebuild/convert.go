@@ -65,3 +65,22 @@ func (b *Builder) Bitcast(x string, ty tileir.Type) string {
 	b.Emit([]string{res}, "bitcast", []string{x}, "", ty)
 	return res
 }
+
+// Pack emits cuda_tile.pack reinterpreting the rank-one tile x as ty, a
+// rank-one tile of i8 holding its bytes: each element in order, least
+// significant byte first. x does not have 8-bit elements. It needs Tile
+// IR 13.3.
+func (b *Builder) Pack(x string, ty tileir.Type) string {
+	res := b.Name("pack")
+	b.Emit([]string{res}, "pack", []string{x}, "", ty)
+	return res
+}
+
+// Unpack emits cuda_tile.unpack reinterpreting the rank-one tile x of
+// i8, bytes in the order Pack writes them, as ty, a rank-one tile of an
+// element type that is not 8 bits wide. It needs Tile IR 13.3.
+func (b *Builder) Unpack(x string, ty tileir.Type) string {
+	res := b.Name("unpack")
+	b.Emit([]string{res}, "unpack", []string{x}, "", ty)
+	return res
+}

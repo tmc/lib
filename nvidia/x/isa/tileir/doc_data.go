@@ -474,6 +474,18 @@ var rawOpDocs = []*OpDoc{
 		Syntax:   []string{"%res = cuda_tile.bitcast %a : !cuda_tile.tile<...> -> !cuda_tile.tile<...>"},
 	},
 	{
+		Mnemonic: "pack",
+		Category: CatTypeCast,
+		Summary:  "Reinterprets a rank-1 numeric tile as a rank-1 tile of i8 holding its bytes, each element little-endian; Tile IR 13.3.",
+		Syntax:   []string{"%res = cuda_tile.pack %a : !cuda_tile.tile<Nxf16> -> !cuda_tile.tile<2Nxi8>"},
+	},
+	{
+		Mnemonic: "unpack",
+		Category: CatTypeCast,
+		Summary:  "Reinterprets a rank-1 tile of i8 as a rank-1 numeric tile of another width, each element little-endian; Tile IR 13.3.",
+		Syntax:   []string{"%res = cuda_tile.unpack %a : !cuda_tile.tile<2Nxi8> -> !cuda_tile.tile<Nxf16>"},
+	},
+	{
 		Mnemonic: "ftof",
 		Category: CatTypeCast,
 		Summary:  "Converts floating-point precision between types (e.g. f16 to f32).",
