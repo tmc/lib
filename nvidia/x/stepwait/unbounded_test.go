@@ -99,6 +99,31 @@ var unboundedWaits = map[string]int{
 	"nvidia/x/nvl72/wide_ep.go:eg_nvl72_multicast_barrier":                  1,
 }
 
+// countBounds lists the polling loops, by file and function, that bound
+// themselves with a poll count Waits does not recognize, with the bound
+// each must keep. A litmus test's spin is what it measures, so it keeps
+// its own bound rather than moving to eg_wait_ge. TestNoUnboundedWaits
+// accepts a listed loop only while the loop's own lines hold its bound,
+// and fails on a listed loop it does not find.
+var countBounds = map[string]string{
+	// gives up after 2^24 polls, setting timedout
+	"nvidia/x/cudalitmus/litmus.cu:spin": "n > (1L << 24)",
+}
+
+// boundLines is how many lines from a loop's for or while countBound reads.
+const boundLines = 8
+
+// countBound reports whether the boundLines lines of src from line hold
+// bound.
+func countBound(src string, line int, bound string) bool {
+	lines := strings.Split(src, "\n")
+	if line < 1 || line > len(lines) {
+		return false
+	}
+	end := min(line-1+boundLines, len(lines))
+	return strings.Contains(strings.Join(lines[line-1:end], "\n"), bound)
+}
+
 // sources calls f with each production CUDA source unit under root/dir:
 // .cu, .cuh and .h files, and the string literals of .go files that hold
 // device code. It skips tests, testdata and cudahostemu, whose waits are
@@ -166,6 +191,7 @@ func TestNoUnboundedWaits(t *testing.T) {
 	found := map[string]int{}
 	where := map[string][]string{}
 	seen := map[string]bool{}
+	counted := map[string]int{}
 	total := 0
 	for _, dir := range []string{"nvidia", "examples"} {
 		sources(t, root, dir, func(rel string, line int, src string) {
@@ -173,12 +199,24 @@ func TestNoUnboundedWaits(t *testing.T) {
 				key := rel + ":" + w.Func
 				seen[key] = true
 				total++
+				if bound, ok := countBounds[key]; ok && !w.Bounded {
+					counted[key]++
+					if countBound(src, w.Line, bound) {
+						continue
+					}
+					t.Errorf("%s:%d: the loop countBounds lists no longer holds its bound %q", rel, line+w.Line-1, bound)
+				}
 				if !w.Bounded {
 					found[key]++
 					where[key] = append(where[key], fmt.Sprintf("%s:%d", rel, line+w.Line-1))
 				}
 			}
 		})
+	}
+	for k, bound := range countBounds {
+		if counted[k] == 0 {
+			t.Errorf("%s: countBounds lists a loop bounded by %q that the scan did not find; delete its line", k, bound)
+		}
 	}
 	for _, k := range diffWaits(found, unboundedWaits) {
 		t.Errorf("%s: %d unbounded waits %v, unboundedWaits lists %d; bound new waits with eg_wait_ge or eg_grid_barrier from stepwait.Header, and delete migrated ones from the list",
