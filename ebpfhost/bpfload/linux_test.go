@@ -187,6 +187,9 @@ func TestLoadRetriesEAGAIN(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if o.Attempts() != tt.calls {
+					t.Errorf("Attempts() = %d, want %d", o.Attempts(), tt.calls)
+				}
 				if err := o.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -195,6 +198,9 @@ func TestLoadRetriesEAGAIN(t *testing.T) {
 			var load *LoadError
 			if !errors.As(err, &load) || !errors.Is(err, tt.wantErr) {
 				t.Fatalf("err = %v, want LoadError wrapping %v", err, tt.wantErr)
+			}
+			if load.Attempts != tt.calls {
+				t.Errorf("LoadError.Attempts = %d, want %d", load.Attempts, tt.calls)
 			}
 		})
 	}

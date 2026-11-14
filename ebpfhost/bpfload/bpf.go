@@ -26,6 +26,9 @@ type ProgramSpec struct {
 type LoadError struct {
 	Err error
 	Log string
+	// Attempts is the number of BPF_PROG_LOAD calls Load made, including
+	// those retried after EAGAIN.
+	Attempts int
 }
 
 func (e *LoadError) Error() string { return fmt.Sprintf("bpf load: %v", e.Err) }
@@ -38,9 +41,20 @@ type Object struct {
 	mu       sync.Mutex
 	fd       int
 	open     bool
+	attempts int
 }
 
 func newObject(fd int) *Object { return &Object{fd: fd, open: true} }
+
+// Attempts reports how many BPF_PROG_LOAD calls Load made to create o,
+// including those retried after EAGAIN. It is zero for objects not created
+// by Load, and stays valid after Close.
+func (o *Object) Attempts() int {
+	if o == nil {
+		return 0
+	}
+	return o.attempts
+}
 func (o *Object) Close() error {
 	if o == nil {
 		return nil

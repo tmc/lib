@@ -60,8 +60,9 @@ func Load(spec ProgramSpec) (*Object, string, error) {
 		Name                        [16]byte
 		IfIndex, ExpectedAttachType uint32
 	}{Type: s.Type, Count: uint32(len(s.Instructions) / 8), Instructions: pointer(s.Instructions), License: pointer(license), LogLevel: 1, LogSize: uint32(len(log)), LogBuffer: pointer(log), ExpectedAttachType: s.ExpectedAttachType}
-	var fd int
+	var fd, attempts int
 	for range loadAttempts {
+		attempts++
 		clear(log)
 		fd, err = loadCall(5, unsafe.Pointer(&attr), unsafe.Sizeof(attr))
 		if !errors.Is(err, syscall.EAGAIN) {
@@ -73,9 +74,11 @@ func Load(spec ProgramSpec) (*Object, string, error) {
 	runtime.KeepAlive(log)
 	text := logText(log)
 	if err != nil {
-		return nil, text, &LoadError{Err: err, Log: text}
+		return nil, text, &LoadError{Err: err, Log: text, Attempts: attempts}
 	}
-	return newObject(fd), text, nil
+	o := newObject(fd)
+	o.attempts = attempts
+	return o, text, nil
 }
 
 // LoadBTF asks the kernel to validate and load a raw BTF blob. ELF extraction
