@@ -1,0 +1,120 @@
+Preregistration: streams that write part of the bytes they move, against "times add" (TestWMix)
+
+Why. The cost model prices a launch that reads more than it writes as read time plus write time, with the
+read rate from the read-only stream (bw_stream, 0% written) and the write cost from the owned copy (bw_owned,
+50% written). No record holds a write fraction between 0% and 50%. This run measures streams that write about
+3%, 10% and 25% of the bytes they move, in the same processes as bw_stream and bw_owned, at 8 to 48 SMs, and
+compares each with the time "times add" predicts from this run's own 0% and 50% arms. It can come out either
+way; the rules below are fixed before any timed run.
+
+Write fraction. f = bytes written / (bytes read + bytes written), over the counted chunks of a run. bw_wmix
+tallies, per block, the bytes it loaded and stored in its counted chunks (tally[2b], tally[2b+1]); the record
+holds, per arm, the sums over all counted runs and their f (read_bytes, written_bytes, write_fraction). The
+nominal fractions are s/32 for s stores in every 32 operations: s = 1, 3, 8 (3.125%, 9.375%, 25%; the
+granularity is 1/32, so "10%" is 9.375%), and s = 0 and 16 for bw_wmix's own 0% and 50% arms.
+
+Kernel. wmix.cu, a source apart from mix.cu and owned.cu so their records keep their digests. bw_wmix has
+bw_stream's access (mix.cu) in the 1024-thread shape of the alone arms of gb10-mix.json: one block of 1024
+threads per SM; block b owns 8 regions of 32 MiB at b*256 MiB; each round warp w takes column (i+w) mod 65536
+of each region and its 32 lanes move 512 contiguous bytes there, 16 a lane; a chunk is one warp's round, 8
+operations, 4096 bytes moved, at every mix. Each operation is either a load (ld.global.v4.u32, the default
+cache operator, as bw_stream) or a store (st.global.cg.v4.u32, as bw_owned's stores). A 32-bit mask over 4
+rounds decides which: operation j of round n is a store if bit (n mod 4)*8 + j is set. Masks spread the s
+stores evenly: operation o of 32 is a store if floor((o+1)s/32) > floor(os/32) (s=1: 0x80000000; s=3:
+0x80200400; s=8: 0x88888888; s=16: 0xaaaaaaaa; recorded per work). A column's round is always the same
+mod 4 (65536 columns, 32 warps: 2048 rounds a pass, a multiple of 4), so an address is always loaded or always
+stored, never both.
+Write kind: ordinary (non-atomic) 16-byte stores with the .cg operator, the kind bw_owned uses; the kernel
+never reads a line before writing it; every store of a warp writes 512 contiguous, 512-aligned bytes, four
+whole 128-byte lines, so no line is partly written. The stored values depend on no load and are never zero.
+Whether the memory system reads a written line from DRAM first (read for ownership) is not observable on this
+device; bw_owned's stores are of the same kind, so "times add" with bw_owned's write cost includes whatever it
+does there.
+Distribution, primary (w<s>, "apart"): each store goes to a separate buffer dst, at the address the load would
+have read in src, so written and read lines are in different buffers, as bw_owned writes a buffer it does not
+read and as a launch writes an output apart from its inputs. The written lines of a pass are 512-byte columns
+spread through the block's 256 MiB of dst, interleaved in time with the loads (every round of a mix with s=8
+or 16; one round in 4 for s=1, three of every 4 rounds for s=3). Secondary, labelled, not switched to (i<s>, "in
+place"): the stores go into src itself (dst = src, the separate buffer used for both), at the columns the
+loads of that mask never read, so written and read columns are neighbours in one buffer.
+Kernel check K, fixed now: no kernel has local bytes, each fits a block of 1024 threads per SM, cuobjdump -sass
+of the run's CUBINs finds 8 LDG in bw_stream's innermost loop that holds one, and 8 LDG and 8 STG in
+bw_wmix's (one of each per operation slot, the mask choosing which runs). If K fails for bw_wmix, no mix is a
+fact; for bw_stream or bw_owned, none of that kernel's values is.
+
+Bytes per arm. Every bw_wmix chunk moves 4096 bytes, so a pass moves 256 MiB per block at every mix, of which
+f is written. bw_stream reads 256 MiB per block per pass. bw_owned keeps gb10-mix.json's slice, 24576 chunks of
+4 KiB of src and of dst (96 MiB each, 192 MiB moved), so that its anchor is the arm that record measured.
+
+No counted byte from L2. L2 is 24 MiB. A block's slice is 256 MiB of moved bytes (10.7 L2 sizes); its warps
+advance together behind a barrier, so it returns to an address only after moving its whole slice, and in the
+meanwhile the launch's k blocks move k*256 MiB (at least 2 GiB). bw_owned: 192 MiB a block, as gb10-mix.json.
+Buffers on 48 SMs: src (bw_stream's and the apart mixes' loads) 12 GiB, dst (the mixes' stores, and the in-place
+mixes' loads) 12 GiB, bw_owned's src and dst 4.5 GiB each; all filled with pseudo-random words by bw_owned_fill.
+Controls on bw_wmix, for the mix w3 (WMixControlFrac) and for w16:
+ C0  cached negative control: cached/20ms/w3/<k>, k = 8, 16, every block side by side in 128 columns of each
+     region (512 KiB a block; 4 and 8 MiB in all, under half the L2) must move at least 1.5 x once/once/w3/<k>.
+     If either fails, no mix is a fact.
+ C1  per k: alone/400ms/<w>/<k> within 5% of alone/20ms/<w>/<k>, and alone/20ms <= 1.10 x once/once/<w>/<k>
+     (one pass over fresh addresses, window 2 s), for w = w3 and w16. A k that fails is no fact for any mix.
+ W   tally: every row of a bw_wmix work has f within 0.001 of s/32. Census: after the timed runs each process
+     zeroes dst, runs one pass of every mix with stores on 8 SMs (8 blocks), and counts the 4-byte words of dst
+     that are no longer zero; the bytes must equal 8 * 256 MiB * s/32 exactly in every process. A work that
+     fails W is no fact.
+ A   anchors: alone/20ms/stream/<k> and alone/20ms/owned/<k> within 1 +/- 0.025 of alone/20ms/stream<k> and
+     alone/20ms/owned<k> of gb10-mix.json at every k (the band of gb10-shape.json's anchors). If any fails, the
+     record says so in its deviations and the reference basis below gives no verdict at any k.
+ AA  identical arm: aa/20ms/w3/<k>, k = 8 and 48, right after the alone arms at that k, over alone/20ms/w3/<k>:
+     median within 1 +/- 0.025. If either fails, no ratio below gives a verdict.
+ fact alone/20ms/<w>/<k> where K, W(w), C0, C1(k) hold and all 12 processes counted it; for stream and owned,
+     K and all 12 processes counted it.
+
+Arms, 12 fresh processes (as in every earlier record), pools of the first k units of 8 SMs, k = 8 to 48 SMs:
+ for each k, adjacent:  alone/20ms/{stream, owned, w0, w1, w3, w8, w16, i1, i3, i8, i16}/<k>
+                        and at k = 8 and 48 right after them aa/20ms/w3/<k> (identical arm, another name)
+ then alone/400ms/{w3, w16}/<k>, once/once/{w3, w16}/<k>, cached/20ms/w3/{8,16}. 94 arms.
+Each process runs every arm once untimed, then twice timed in mirrored order: forward then backward in even
+processes, backward then forward in odd ones, so order is reversed on alternate rounds and between processes.
+A run is discarded and retried up to 3 times (placement, late, moved, unwritten, work).
+
+Statistic. Per arm, the median over processes of each process's mean of its 2 counted runs (bytes moved per
+second; bytes read for bw_stream). Every ratio is taken within each process and reported as median [min, max]
+over processes.
+
+Prediction under "times add". From a 0% arm reading at c0 and a 50% arm moving c50 bytes per second, a byte
+read costs 1/c0 and a byte written 2/c50 - 1/c0. A mix with realised fraction f, measured at c, then takes
+per byte moved T(f) = (1 - 2f)/c0 + 2f/c50, and
+    Q = c * ((1 - 2f)/c0 + 2f/c50)   (predicted time over measured time)
+Q > 1: the mix ran faster than times add predicts; Q < 1: slower. Q is computed per process from that
+process's means, for each mix, SM count and basis:
+ reference (primary)  c0 = bw_stream, c50 = bw_owned, the arms the cost model uses: for w1, w3, w8
+ self                 c0 = w0, c50 = w16, the same kernel: for w1, w3, w8
+ inplace              c0 = w0, c50 = i16: for i1, i3, i8
+Reported without a verdict: w0 over bw_stream and w16 over bw_owned per k (do the kernels agree).
+What Q can resolve, with c0 = 236 and c50 = 220 bytes per ns (gb10-mix.json near 8 SMs): if writes cost
+nothing Q = 1.037, 1.119, 1.382 at f = 1/32, 3/32, 8/32; if a written byte costs twice what times add says,
+Q = 0.966, 0.904, 0.783. The 1/32 mix can barely tell those from 1.
+
+Bands, taken from the earlier records' within-process repeat spread, not chosen after: the largest deviation
+from 1 of any process's A/A ratio in gb10-owned.json (owned 0.988 to 1.025), gb10-mix.json (stream 0.972 to
+1.006, owned 0.978 to 1.014, dep 0.9995 to 1.0004) and gb10-shape.json (narrow 0.979 to 1.020, 0.991 to 1.013)
+is 0.028 (aa/20ms/stream16 of gb10-mix.json, 0.972). For each mix, basis and k where the mix and both basis
+arms are facts (and A holds, for the reference basis, and AA holds):
+ agrees      |median Q - 1| <= 0.028
+ disagrees   |median Q - 1| > 0.028 and every process's Q on the same side of 1
+ unresolved  otherwise
+ no verdict  where a fact or control above is missing
+Per mix and basis, over the six counts: "agrees" if at least 5 of 6 agree, "disagrees" if at least 5 of 6
+disagree, "unresolved" otherwise. The headline is the reference basis for w1, w3 and w8; self and inplace are
+secondary and are reported whatever the headline.
+
+Not measured: DRAM bytes by a device counter (none on this device), so whether a store's line is read first;
+write fractions other than these; any mix beside another launch; any other device.
+
+Gates before the run: go build; go vet for darwin and linux/arm64; gofmt; go test -count=1 -timeout 300s of
+the package. Before this preregistration was committed, TestWMixSASS compiled the kernels on the device and
+listed their SASS, timing nothing (at 519a39bd5 plus this change, uncommitted): bw_stream 64 registers, bw_owned
+56, bw_wmix 64, no local bytes, occupancy 1 at 1024 threads for each; innermost loops: bw_stream 8 LDG.E.128, bw_owned 8
+LDG.E.128.STRONG.GPU and 8 STG.E.128.STRONG.GPU, bw_wmix 8 LDG.E.128 and 8 STG.E.128.STRONG.GPU, bw_wmix's each predicated
+on its mask bit, with no branch between them. So bw_wmix loads as bw_stream does and stores as bw_owned does. These
+findings are the K expectation above.

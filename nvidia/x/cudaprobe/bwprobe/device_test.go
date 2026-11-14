@@ -66,7 +66,7 @@ type Facts struct {
 
 // A job is the work of one child process.
 type job struct {
-	Mode     string // "facts", "run", "check", "owned", "mix", "shapefacts" or "shape"
+	Mode     string // "facts", "run", "check", "owned", "mix", "shapefacts", "shape", "wmixfacts" or "wmix"
 	Dir      string
 	Out      string
 	Process  int
@@ -363,6 +363,16 @@ func TestChild(t *testing.T) {
 		}
 	case "shape":
 		runShape(t, dev, j)
+	case "wmixfacts":
+		data, err := json.MarshalIndent(wmixFacts(t, dev, j), "", "\t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(j.Out, append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	case "wmix":
+		runWMix(t, dev, j)
 	default:
 		t.Fatalf("unknown mode %q", j.Mode)
 	}
