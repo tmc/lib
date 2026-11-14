@@ -123,6 +123,9 @@ func emuCompileArgs(usePCH bool, flags []string) []string {
 
 func runProgram(t *testing.T, p cudahostemu.Program) (map[string][]byte, error) {
 	t.Helper()
+	if os.Getenv(emuNativeEnv) == "1" {
+		return runProgramNative(t, p)
+	}
 	res, err := runProgramOnce(t, p)
 	recordEmu(t, res, err)
 	return res, err
