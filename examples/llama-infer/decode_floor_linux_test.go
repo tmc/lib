@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -282,4 +284,129 @@ func TestDecodeFloorOps(t *testing.T) {
 		b1, aa, b4 := medianOf(opNs[0][n]), medianOf(opNs[1][n]), medianOf(opNs[2][n])
 		t.Logf("%-18s %10.1f %10.1f %10.1f %10.1f", n, b1/1e3, aa/1e3, b4/1e3, (b1-b4)/1e3)
 	}
+}
+
+// TestDecodeFloorGEMMWidth compares a 1-row bf16 decode step whose
+// projection multiplies run on the 2-row plans (gemmMinRows 2) against the
+// step as built, on device spans of interleaved arms with an A/A repeat,
+// and checks that it decodes the same greedy tokens. Run it with
+// LLAMA_DECODE_FLOOR=1.
+func TestDecodeFloorGEMMWidth(t *testing.T) {
+	path := os.Getenv("LLAMA_MODEL_PATH")
+	if path == "" || os.Getenv("LLAMA_DECODE_FLOOR") == "" {
+		t.Skip("LLAMA_MODEL_PATH or LLAMA_DECODE_FLOOR is empty")
+	}
+	cfg := Llama3_2_1BConfig(path)
+	cfg.Precision = "bf16"
+	cfg.MaxSeqLen = 2048
+	eng, err := GetOrCompileEngine(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const slots, ctxLen, rounds, decode = 16, 300, 12, 32
+	step, err := newTestServeStep(t, eng.dev, eng.memory, eng.weights, eng.mCfg, slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer step.close()
+	if step.fp8 {
+		t.Skip("gemmMinRows applies to bf16 steps")
+	}
+	if err := step.setScaleLogits(true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	prompt := make([]serveRow, ctxLen)
+	for i := range prompt {
+		prompt[i] = serveRow{token: int32(1000 + i), pos: i}
+	}
+	for slot := range 4 {
+		for i := range prompt {
+			prompt[i].slot = slot
+		}
+		if _, err := step.run(ctx, prompt, []int{ctxLen - 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setWidth := func(w int) {
+		step.gemmMinRows = w
+		if err := step.dev.WithContext(func() error { step.resetCapturedGraphs(); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// greedy decodes from the end of slot 0's prompt and returns the tokens
+	// and the first step's logits.
+	vocab := eng.mCfg.VocabSize
+	greedy := func(w int) ([]int32, []float32) {
+		setWidth(w)
+		tok := int32(1234)
+		var toks []int32
+		logits := make([]float32, vocab)
+		for i := range decode {
+			out, err := step.run(ctx, []serveRow{{token: tok, slot: 0, pos: ctxLen + i}}, []int{0})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				if err := step.dev.WithContext(func() error { return step.logits.Slice(0, vocab).CopyToHost(logits) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tok = out[0]
+			toks = append(toks, tok)
+		}
+		return toks, logits
+	}
+	baseToks, baseLogits := greedy(0)
+	w2Toks, w2Logits := greedy(2)
+	maxDiff := 0.0
+	for i := range baseLogits {
+		maxDiff = max(maxDiff, math.Abs(float64(baseLogits[i]-w2Logits[i])))
+	}
+	t.Logf("greedy %d tokens: base %v", decode, baseToks)
+	t.Logf("greedy %d tokens: w2   %v", decode, w2Toks)
+	t.Logf("first-step max |logit diff| %.6g", maxDiff)
+	if !slices.Equal(baseToks, w2Toks) {
+		t.Errorf("2-row plans change the greedy tokens")
+	}
+
+	arms := []struct {
+		name        string
+		rows, width int
+	}{{"b1", 1, 0}, {"b1-aa", 1, 0}, {"b1-w2", 1, 2}, {"b4", 4, 0}, {"b4-w2", 4, 2}}
+	span := make([][]float64, len(arms))
+	for r := range rounds {
+		for k := range arms {
+			ai := (k + r) % len(arms)
+			a := arms[ai]
+			setWidth(a.width)
+			rows := make([]serveRow, a.rows)
+			for i := range rows {
+				rows[i] = serveRow{token: 1234, slot: i, pos: ctxLen}
+			}
+			span[ai] = append(span[ai], float64(graphTime(t, step, rows)))
+		}
+	}
+	setWidth(0)
+	for ai, a := range arms {
+		t.Logf("%-6s device %.1f us/step (range %.1f-%.1f over %d rounds)", a.name, medianOf(span[ai])/1e3, slices.Min(span[ai])/1e3, slices.Max(span[ai])/1e3, rounds)
+	}
+	ratio := func(a, b int) string {
+		var rs []float64
+		up, down := 0, 0
+		for r := range rounds {
+			x := span[a][r] / span[b][r]
+			rs = append(rs, x)
+			if x > 1 {
+				up++
+			} else if x < 1 {
+				down++
+			}
+		}
+		return fmt.Sprintf("median %.4f, %d above %d below, sign p %.4f", medianOf(rs), up, down, signTestP(up, down))
+	}
+	t.Logf("A/A   b1-aa/b1: %s", ratio(1, 0))
+	t.Logf("w2    b1-w2/b1: %s", ratio(2, 0))
+	t.Logf("w2    b4-w2/b4: %s", ratio(4, 3))
 }

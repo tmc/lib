@@ -138,11 +138,15 @@ type serveStep struct {
 	normX, attn, act   cudamem.Slice[uint16]
 	fp8                bool
 	scaleLogits        bool // run ServeScaleLogitsFP8 after lm-head for raw logit reads
-	normXFP8, attnFP8  cudamem.Slice[byte]
-	actFP8             cudamem.Slice[byte]
-	wScales, xScales   cudamem.Slice[float32]
-	outScales          cudamem.Slice[float32]
-	headScale          driver.DevicePtr
+	// gemmMinRows, if above 1, is the least row count a bf16 projection
+	// multiply runs at: a narrower step multiplies its padding rows too,
+	// on the wider plan. It must be a width stepdesc.PadWidths returns.
+	gemmMinRows       int
+	normXFP8, attnFP8 cudamem.Slice[byte]
+	actFP8            cudamem.Slice[byte]
+	wScales, xScales  cudamem.Slice[float32]
+	outScales         cudamem.Slice[float32]
+	headScale         driver.DevicePtr
 	// mu serializes steps, which share the storage below.
 	mu sync.Mutex
 	// io holds, at multiples of s.maxRows, the step's tokens, slots,
@@ -1751,12 +1755,22 @@ func (s *serveStep) megaShape(sh serveShape) bool {
 	return s.mega != nil && !s.fp8 && s.tp == nil && !sh.tiles && sh.rows <= serveMegaMaxRows
 }
 
+// gemmRows returns the row count a bf16 projection multiply of a step of
+// m rows runs at.
+func (s *serveStep) gemmRows(m int) int {
+	if s.fp8 || m <= 0 || m >= s.gemmMinRows {
+		return m
+	}
+	return s.gemmMinRows
+}
+
 // ops returns the launches of a step of shape sh.
 func (s *serveStep) ops(sh serveShape) []serveOp {
 	if s.megaShape(sh) {
 		return s.mega.ops(s, sh)
 	}
 	m, mo, ms := sh.rows, sh.outputs, sh.singles
+	gm, gmo := s.gemmRows(m), s.gemmRows(mo)
 	cfg := &s.cfg
 	R := s.maxRows
 	io := func(i int) cudamem.Slice[int32] { return s.io.Slice(i*R, (i+1)*R) }
@@ -1804,7 +1818,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.fp8 {
 					return s.gemmAt(i*4+0, s.qkvP[m], s.normXFP8.Ptr(), l.qkv, s.qkv.Ptr())
 				}
-				return s.gemmAt(i*4+0, s.qkvP[m], s.normX.Ptr(), l.qkv, s.qkv.Ptr())
+				return s.gemmAt(i*4+0, s.qkvP[gm], s.normX.Ptr(), l.qkv, s.qkv.Ptr())
 			}},
 			serveOp{"rope-store", func() error {
 				var xScale, wScale driver.DevicePtr
@@ -1848,14 +1862,14 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.fp8 {
 					return s.gemmAt(i*4+1, s.oP[m], s.attnFP8.Ptr(), l.o, s.qkv.Ptr())
 				}
-				return s.gemmAt(i*4+1, s.oP[m], s.attn.Ptr(), l.o, s.x.Ptr())
+				return s.gemmAt(i*4+1, s.oP[gm], s.attn.Ptr(), l.o, s.x.Ptr())
 			}},
 			normOp("norm", m, noRows, postRes, postResW, l.postNorm, l.postMinW, s.xScales),
 			serveOp{"gate-up", func() error {
 				if s.fp8 {
 					return s.gemmAt(i*4+2, s.guP[m], s.normXFP8.Ptr(), l.gateUp, s.gu.Ptr())
 				}
-				return s.gemmAt(i*4+2, s.guP[m], s.normX.Ptr(), l.gateUp, s.gu.Ptr())
+				return s.gemmAt(i*4+2, s.guP[gm], s.normX.Ptr(), l.gateUp, s.gu.Ptr())
 			}},
 			serveOp{"swiglu", func() error {
 				if !s.fp8 {
@@ -1868,7 +1882,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 				if s.fp8 {
 					return s.gemmAt(i*4+3, s.downP[m], s.actFP8.Ptr(), l.down, s.qkv.Ptr())
 				}
-				return s.gemmAt(i*4+3, s.downP[m], s.act.Ptr(), l.down, s.x.Ptr())
+				return s.gemmAt(i*4+3, s.downP[gm], s.act.Ptr(), l.down, s.x.Ptr())
 			}},
 		)
 	}
@@ -1885,7 +1899,7 @@ func (s *serveStep) ops(sh serveShape) []serveOp {
 		normOp("final-norm", mo, outIdx, s.qkv.Ptr(), lastDown, s.norm, 0, s.outScales),
 		serveOp{"lm-head", func() error {
 			if !s.fp8 {
-				return s.gemmAt(headGEMMIdx, s.headP[mo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
+				return s.gemmAt(headGEMMIdx, s.headP[gmo], s.normX.Ptr(), s.lmHead, s.logits.Ptr())
 			}
 			if err := s.gemmAt(headGEMMIdx, s.headP[mo], s.normXFP8.Ptr(), s.lmHead, s.logits.Ptr()); err != nil {
 				return err
