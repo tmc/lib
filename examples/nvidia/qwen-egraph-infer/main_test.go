@@ -94,12 +94,6 @@ func TestGenerateQwenMegakernelsFromPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed generating CUDA from fused plan: %v", err)
 	}
-	if !strings.Contains(fusedSrc, "Fused RoPE + Paged KV Store (selected by e-graph plan)") {
-		t.Errorf("expected fused RoPE kernel in output")
-	}
-	if !strings.Contains(fusedSrc, "Fused Gate + Up + SiLU (selected by e-graph plan)") {
-		t.Errorf("expected fused GateUp kernel in output")
-	}
 	if !strings.Contains(fusedSrc, "QwenEmbeddingLookup") || !strings.Contains(fusedSrc, "QwenArgmaxSampling") {
 		t.Errorf("expected common embedding and argmax kernels in output")
 	}
@@ -116,10 +110,16 @@ func TestGenerateQwenMegakernelsFromPlan(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed generating CUDA from unfused plan: %v", err)
 	}
-	if !strings.Contains(unfusedSrc, "Unfused RoPE + Paged KV Store (baseline fallback)") {
-		t.Errorf("expected unfused RoPE baseline kernel in output")
+
+	// The plan's fused_swiglu_gemv selects the GateUp loop fusion; no
+	// plan changes the RoPE or DownAdd code. Comments do not count.
+	fusedK, unfusedK := kernelCode(fusedSrc), kernelCode(unfusedSrc)
+	if fusedK["QwenFusedGateUpSilu"] == unfusedK["QwenFusedGateUpSilu"] {
+		t.Errorf("fused and unfused plans compile the same QwenFusedGateUpSilu")
 	}
-	if !strings.Contains(unfusedSrc, "Unfused Gate + Up + SiLU (baseline fallback)") {
-		t.Errorf("expected unfused GateUp baseline kernel in output")
+	for _, k := range []string{"QwenFusedRoPEStoreKV", "QwenFusedDownAdd"} {
+		if fusedK[k] == "" || fusedK[k] != unfusedK[k] {
+			t.Errorf("%s: fused and unfused plans differ, or it is missing", k)
+		}
 	}
 }
