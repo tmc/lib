@@ -317,3 +317,125 @@ func TestVerifyRegionTokens(t *testing.T) {
 		t.Error("no hazard for the token of the last store")
 	}
 }
+
+// TestVerifyScanBodyTokens checks what VerifyTokens makes of the body
+// of a scan and of a reduce, which has no memory effects. A body that
+// combines its arguments takes no part in the token chain: the kernel
+// has the one hazard every kernel has, the token of its last store. A
+// body that takes a token, or makes one, is reported, and does not
+// consume the token it takes.
+func TestVerifyScanBodyTokens(t *testing.T) {
+	const (
+		tv    = "!cuda_tile.tensor_view<?x16xf32, strides=[?,1]>"
+		pv    = "!cuda_tile.partition_view<tile=(4x2), tensor_view<?x16xf32, strides=[?,1]>>"
+		weak  = ", {memory_ordering_semantics = weak} : "
+		store = weak + "!cuda_tile.token\n"
+		load  = weak + "() -> (!cuda_tile.tile<4x2xf32>, !cuda_tile.token)\n"
+		add   = "      %2 = cuda_tile.addf %0, %1, {rounding_mode = nearest_even} : !cuda_tile.tile<f32>\n"
+	)
+	// kernel returns a kernel that loads a tile, scans or reduces it
+	// with the given body after the block arguments %0 and %1, in a
+	// branch of an if for inIf, and stores a tile with the token tok.
+	kernel := func(op, body, tok string, inIf bool) string {
+		attrs, result := "{dim = 1, reverse = false, identities = [0e+00 : f32]}", "!cuda_tile.tile<4x2xf32>"
+		if op == "reduce" {
+			attrs, result = "{dim = 1, identities = [0e+00 : f32]}", "!cuda_tile.tile<4xf32>"
+		}
+		open, shut := "", ""
+		if inIf {
+			open = "    %r = cuda_tile.if %c : " + result + " {\n    ^bb0:\n"
+			shut = "      cuda_tile.yield %s\n    } {\n    ^bb0:\n      cuda_tile.yield %x\n    }\n"
+		}
+		return `cuda_tile.module @m {
+  cuda_tile.entry @k(%p: !cuda_tile.tile<ptr<f32>>, %n: !cuda_tile.tile<i64>, %i: !cuda_tile.tile<i32>, %c: !cuda_tile.tile<i1>) {
+    %tok0 = cuda_tile.make_token : !cuda_tile.token
+    %tview = cuda_tile.make_tensor_view %p, %n, %n : ` + tv + `
+    %a = cuda_tile.make_partition_view %tview : ` + pv + `
+    %x, %tok1 = cuda_tile.load_view_tko %a, %i, %i, %tok0` + load + open +
+			`    %s = cuda_tile.` + op + ` %x, ` + attrs + ` : ` + result + ` {
+    ^bb0(%0: !cuda_tile.tile<f32>, %1: !cuda_tile.tile<f32>):
+` + body + `      cuda_tile.yield %2
+    }
+` + shut + `    %tok3 = cuda_tile.store_view_tko %x, %a, %i, %i, ` + tok + store + `    cuda_tile.return
+  }
+}`
+	}
+	const (
+		bodyStore = "      %tok2 = cuda_tile.store_view_tko %x, %a, %i, %i, %tok1" + store
+		bodyLoad  = "      %y, %tok2 = cuda_tile.load_view_tko %a, %i, %i, %tok1" + load
+		bodyToken = "      %tok2 = cuda_tile.make_token : !cuda_tile.token\n"
+		bodyJoin  = "      %tok2 = cuda_tile.join_tokens %tok0, %tok1 : !cuda_tile.token\n"
+		nested    = `      %c = cuda_tile.cmpf %0, %1, {comparison_predicate = less_than, comparison_ordering = ordered} : !cuda_tile.tile<i1>
+      %tok2 = cuda_tile.if %c : !cuda_tile.token {
+      ^bb0:
+        %t = cuda_tile.store_view_tko %x, %a, %i, %i, %tok1` + store + `        cuda_tile.yield %t
+      } {
+      ^bb0:
+        cuda_tile.yield %tok1
+      }
+`
+	)
+	tests := []struct {
+		name     string
+		op       string
+		body     string
+		inIf     bool   // the scan is in a branch of an if
+		tok      string // of the store after the scan
+		impure   bool   // operations of the body are reported
+		unspent  string // a token reported as never consumed, besides %tok3
+		unsynced bool   // the store after the scan is reported too
+	}{
+		{name: "scan", op: "scan", body: add, tok: "%tok1"},
+		{name: "reduce", op: "reduce", body: add, tok: "%tok1"},
+		{name: "scan that stores", op: "scan", body: bodyStore + add, tok: "%tok1", impure: true},
+		{name: "reduce that stores", op: "reduce", body: bodyStore + add, tok: "%tok1", impure: true},
+		{name: "scan that loads", op: "scan", body: bodyLoad + add, tok: "%tok1", impure: true},
+		{name: "scan that makes a token", op: "scan", body: bodyToken + add, tok: "%tok1", impure: true},
+		{name: "scan that joins tokens", op: "scan", body: bodyJoin + add, tok: "%tok1", impure: true},
+		{name: "scan that stores in an if", op: "scan", body: nested + add, tok: "%tok1", impure: true},
+		{name: "scan in an if", op: "scan", body: add, inIf: true, tok: "%tok1"},
+		{name: "scan in an if that stores", op: "scan", body: bodyStore + add, inIf: true, tok: "%tok1", impure: true},
+		// The body is the only user of %tok1: it does not consume it,
+		// and the store that skips the load is not synchronized with it.
+		{name: "scan that takes the last token", op: "scan", body: bodyStore + add, tok: "%tok0", impure: true, unspent: "%tok1", unsynced: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mod, err := tileir.ParseString(kernel(tt.op, tt.body, tt.tok, tt.inIf))
+			if err != nil {
+				t.Fatal(err)
+			}
+			hazards, shapes := mod.Verify()
+			if len(shapes) != 0 {
+				t.Errorf("shape errors: %v", shapes)
+			}
+			impure, last, unspent := false, false, false
+			for _, h := range hazards {
+				switch {
+				case h.Kind == tileir.HazardImpureBody:
+					impure = true
+					if !strings.Contains(h.Message, "cuda_tile."+tt.op) {
+						t.Errorf("hazard does not name the %s: %v", tt.op, h)
+					}
+				case strings.Contains(h.Message, `"%tok3"`):
+					last = true
+				case tt.unspent != "" && h.Kind == tileir.HazardUnconsumedToken && strings.Contains(h.Message, `"`+tt.unspent+`"`):
+					unspent = true
+				case tt.unspent != "" && h.Kind == tileir.HazardDanglingAsyncTransfer && strings.Contains(h.Message, `"`+tt.unspent+`"`):
+				case tt.unsynced && h.Kind == tileir.HazardUnsynchronizedWrite && h.Op.Results[0] == "%tok3":
+				default:
+					t.Errorf("hazard: %v", h)
+				}
+			}
+			if impure != tt.impure {
+				t.Errorf("operations of the body reported: %v, want %v: %v", impure, tt.impure, hazards)
+			}
+			if !last {
+				t.Error("no hazard for the token of the last store")
+			}
+			if unspent != (tt.unspent != "") {
+				t.Errorf("token %s reported as never consumed: %v, want %v", tt.unspent, unspent, tt.unspent != "")
+			}
+		})
+	}
+}

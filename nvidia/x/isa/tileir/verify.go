@@ -2,6 +2,7 @@ package tileir
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,7 @@ const (
 	HazardUnsynchronizedRead
 	HazardUnsynchronizedWrite
 	HazardDanglingAsyncTransfer
+	HazardImpureBody
 )
 
 // String returns the string representation of the hazard kind.
@@ -26,6 +28,8 @@ func (k HazardKind) String() string {
 		return "unsynchronized_write"
 	case HazardDanglingAsyncTransfer:
 		return "dangling_async_transfer"
+	case HazardImpureBody:
+		return "impure_body"
 	default:
 		return fmt.Sprintf("hazard(%d)", int(k))
 	}
@@ -184,10 +188,26 @@ func (f *Function) VerifyTokens() []TokenHazard {
 
 		// An operation with regions uses what the operations in them
 		// use: a token that a branch or a loop body consumes is
-		// consumed, and the token the operation yields follows it.
+		// consumed, and the token the operation yields follows it. The
+		// body of a reduce or a scan has no memory effects
+		// (CudaTile.cpp:6007-6024): an operation there that takes or
+		// makes a token is a hazard, and consumes nothing.
 		operands := op.Operands
 		if len(op.Regions) > 0 {
 			operands = append(append([]string(nil), operands...), regionOperands(op)...)
+			isToken := func(name string) bool {
+				_, ok := tokenProducers[name]
+				return ok || strings.HasPrefix(name, "%tok")
+			}
+			for _, pure := range pureOps(op) {
+				for _, inner := range impureOps(pure, isToken) {
+					hazards = append(hazards, TokenHazard{
+						Op:      inner,
+						Kind:    HazardImpureBody,
+						Message: fmt.Sprintf("%s in the body of the %s at line %d, which must have no memory effects", inner.OpCode, pure.OpCode, pure.Line),
+					})
+				}
+			}
 		}
 
 		// Propagate predecessor dependencies to produced tokens
@@ -344,8 +364,11 @@ func (f *Function) VerifyTokens() []TokenHazard {
 }
 
 // regionOperands returns the operands of the operations in the regions
-// of op, at any depth.
+// of op, at any depth, but for the regions of a reduce or a scan.
 func regionOperands(op *Operation) []string {
+	if pureBody(op) {
+		return nil
+	}
 	var operands []string
 	for _, r := range op.Regions {
 		for _, b := range r.Blocks {
@@ -356,6 +379,50 @@ func regionOperands(op *Operation) []string {
 		}
 	}
 	return operands
+}
+
+// pureBody reports whether op is a reduce or a scan, whose body must be
+// free of memory effects.
+func pureBody(op *Operation) bool {
+	name := strings.TrimPrefix(strings.ToLower(op.OpCode), "cuda_tile.")
+	return name == "reduce" || name == "scan"
+}
+
+// pureOps returns op if it is a reduce or a scan, and otherwise those
+// in its regions, at any depth.
+func pureOps(op *Operation) []*Operation {
+	if pureBody(op) {
+		return []*Operation{op}
+	}
+	var pure []*Operation
+	for _, r := range op.Regions {
+		for _, b := range r.Blocks {
+			for _, inner := range b.Operations {
+				pure = append(pure, pureOps(inner)...)
+			}
+		}
+	}
+	return pure
+}
+
+// impureOps returns the operations in the regions of op, at any depth,
+// that touch the memory token chain: one that makes or joins tokens, a
+// load, a store or an atomic operation, or one with an operand that
+// isToken reports to be a token.
+func impureOps(op *Operation, isToken func(string) bool) []*Operation {
+	var impure []*Operation
+	for _, r := range op.Regions {
+		for _, b := range r.Blocks {
+			for _, inner := range b.Operations {
+				name := strings.TrimPrefix(strings.ToLower(inner.OpCode), "cuda_tile.")
+				if name == "make_token" || name == "join_tokens" || strings.HasSuffix(name, "_tko") || slices.ContainsFunc(inner.Operands, isToken) {
+					impure = append(impure, inner)
+				}
+				impure = append(impure, impureOps(inner, isToken)...)
+			}
+		}
+	}
+	return impure
 }
 
 // VerifyShapes validates that tile shapes and dimensions are mathematically compatible.
