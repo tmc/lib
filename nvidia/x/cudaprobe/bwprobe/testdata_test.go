@@ -225,3 +225,61 @@ func TestGB10Shape(t *testing.T) {
 	}
 	t.Logf("testdata/gb10-shape.json sha256 %x", sha256.Sum256(data))
 }
+
+// TestGB10WMix checks the committed write-mix record: it decodes, names
+// the sources, preregistration and prior this package holds, and its
+// verdicts are what JudgeWMix gives; moving one ratio changes them.
+func TestGB10WMix(t *testing.T) {
+	data, err := os.ReadFile("testdata/gb10-wmix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := bwprobe.DecodeWMix(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Provenance.SourceSHA256 != bwprobe.WMixSourceSHA256() || w.MixSourceSHA256 != bwprobe.MixSourceSHA256() || w.OwnedSourceSHA256 != bwprobe.OwnedSourceSHA256() {
+		t.Errorf("record measured sources %s, %s and %s; package holds %s, %s and %s: run the probe again",
+			w.Provenance.SourceSHA256, w.MixSourceSHA256, w.OwnedSourceSHA256, bwprobe.WMixSourceSHA256(), bwprobe.MixSourceSHA256(), bwprobe.OwnedSourceSHA256())
+	}
+	for _, f := range []struct{ path, want string }{
+		{"testdata/wmix-prereg.txt", w.Preregistered},
+		{"testdata/gb10-mix.json", w.PriorSHA256},
+	} {
+		b, err := os.ReadFile(f.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(b)); got != f.want {
+			t.Errorf("record names %s as %s, testdata holds %s", f.path, f.want, got)
+		}
+	}
+	prior, err := os.ReadFile("testdata/gb10-mix.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := bwprobe.DecodeMix(prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := bwprobe.JudgeWMix(w, m); !reflect.DeepEqual(got, w.Verdicts) {
+		t.Errorf("JudgeWMix gives\n%v\nrecord holds\n%v", got, w.Verdicts)
+	}
+	// The check can fail: move the reference ratio of w3 at 48 SMs into
+	// another band and the recomputed verdicts must differ.
+	moved := w
+	moved.Ratios = slices.Clone(w.Ratios)
+	for i, r := range moved.Ratios {
+		if r.Of == bwprobe.WMixWork(bwprobe.WMixApart, bwprobe.WMixControlFrac) && r.Basis == bwprobe.BasisReference && r.SMs == w.Device.SMs {
+			v := 1.2
+			if bwprobe.WMixBandOf(r.Ratio) != "agrees" {
+				v = 1.0
+			}
+			moved.Ratios[i].Ratio = bwprobe.Spread{Median: v, Min: v, Max: v}
+		}
+	}
+	if reflect.DeepEqual(bwprobe.JudgeWMix(moved, m), w.Verdicts) {
+		t.Error("a record with its 48-SM w3 ratio moved still matches its verdicts")
+	}
+	t.Logf("testdata/gb10-wmix.json sha256 %x", sha256.Sum256(data))
+}
