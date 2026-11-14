@@ -1700,6 +1700,7 @@ var (
 		"nvrtcx.(*CompiledModule).LoadOutputModule",
 		"nvrtcx.(*CompiledModule).LoadOutputWithLog",
 		"nvrtcx.(*CompiledModule).LoadOwnedOutput",
+		"nvrtcx.(*Prepared).Compile",
 		"nvrtcx.Compile",
 		"nvrtcx.CompileContext",
 		"nvrtcx.SpliceAndCompile",
