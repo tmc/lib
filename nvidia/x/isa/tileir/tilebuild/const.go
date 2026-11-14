@@ -88,3 +88,12 @@ func (b *Builder) BlockID() (x, y, z string) {
 	b.Emit([]string{x, y, z}, "get_tile_block_id", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
 	return x, y, z
 }
+
+// NumBlocks emits cuda_tile.get_num_tile_blocks and returns the three
+// scalar i32 extents of the launch grid.
+func (b *Builder) NumBlocks() (x, y, z string) {
+	i32 := tileir.NewTile(nil, tileir.Int32)
+	x, y, z = b.Name("nx"), b.Name("ny"), b.Name("nz")
+	b.Emit([]string{x, y, z}, "get_num_tile_blocks", nil, "", tileir.NewFunction(nil, []tileir.Type{i32, i32, i32}))
+	return x, y, z
+}

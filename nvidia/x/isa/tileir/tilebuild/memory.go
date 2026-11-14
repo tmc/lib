@@ -123,3 +123,32 @@ func (b *Builder) StoreView(view, val string, index []string, tokIn string) stri
 	b.Emit([]string{tokOut}, "store_view_tko", operands, "{memory_ordering_semantics = weak}", tileir.Token)
 	return tokOut
 }
+
+// TensorShape emits cuda_tile.get_tensor_shape of the tensor view tview,
+// of type ty, and returns its extents along each dimension as scalar
+// tiles of elem, i32 or i64.
+func (b *Builder) TensorShape(tview string, ty *tileir.TensorViewType, elem tileir.Type) []string {
+	return b.shape("get_tensor_shape", "tshape", tview, len(ty.Shape), elem)
+}
+
+// IndexSpaceShape emits cuda_tile.get_index_space_shape of the partition
+// view pview, of type ty, and returns the number of tiles along each
+// dimension as scalar tiles of elem, i32 or i64.
+func (b *Builder) IndexSpaceShape(pview string, ty *tileir.PartitionViewType, elem tileir.Type) []string {
+	return b.shape("get_index_space_shape", "ishape", pview, len(ty.TileShape), elem)
+}
+
+func (b *Builder) shape(op, name, view string, rank int, elem tileir.Type) []string {
+	t := tileir.NewTile(nil, elem)
+	res := make([]string, rank)
+	types := make([]tileir.Type, rank)
+	for i := range res {
+		res[i], types[i] = b.Name(name), t
+	}
+	var ty tileir.Type = t
+	if rank != 1 {
+		ty = tileir.NewFunction(nil, types)
+	}
+	b.Emit(res, op, []string{view}, "", ty)
+	return res
+}

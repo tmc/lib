@@ -15,18 +15,36 @@ func constSteps() []stepOp {
 	return []stepOp{
 		{name: "constant", step: func(c *call) ([]*tileValue, error) { return one(constant(c.op, c.rt)) }},
 		{name: "get_tile_block_id", step: blockID, result: anyResults},
+		{name: "get_num_tile_blocks", step: numBlocks, result: anyResults},
 	}
 }
 
-func blockID(c *call) ([]*tileValue, error) {
+func blockID(c *call) ([]*tileValue, error) { return scalars(c, c.block[:]) }
+
+func numBlocks(c *call) ([]*tileValue, error) { return scalars(c, c.in.grid[:]) }
+
+// scalars returns the integers n as scalar tiles of the types of c's
+// results, one for each result, and an error if there are more results
+// than integers or an integer does not fit its type.
+func scalars[T int | uint64](c *call, n []T) ([]*tileValue, error) {
+	if len(c.types) > len(n) {
+		return nil, fmt.Errorf("%s has %d results, want at most %d", c.name, len(c.types), len(n))
+	}
 	var out []*tileValue
 	for i, t := range c.types {
 		tt, err := tileOf(t)
 		if err != nil {
 			return nil, err
 		}
+		bits := intBits(tt.ElementType.Kind())
+		if bits == 0 || len(tt.Shape) != 0 {
+			return nil, fmt.Errorf("%s result %d of type %v is not a scalar integer", c.name, i, t)
+		}
+		if bits < 64 && uint64(n[i]) >= 1<<(bits-1) {
+			return nil, fmt.Errorf("%s: %d does not fit %v", c.name, n[i], t)
+		}
 		v := newValue(tt)
-		v.i[0] = int64(c.block[i])
+		v.i[0] = int64(n[i])
 		out = append(out, v)
 	}
 	return out, nil

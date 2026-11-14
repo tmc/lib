@@ -15,6 +15,8 @@ func viewOps() []astOp {
 	return []astOp{
 		{name: "make_tensor_view", check: checkMakeTensorView, groups: tensorViewGroups, region: outsideReduce},
 		{name: "make_partition_view", check: checkMakePartitionView, region: outsideReduce},
+		{name: "get_tensor_shape", check: checkViewShape, region: outsideReduce},
+		{name: "get_index_space_shape", check: checkViewShape, region: outsideReduce},
 		{name: "load_view_tko", check: checkLoadView, groups: viewAccessGroups(0), attrs: checkViewAttrs, region: outsideReduce},
 		{name: "store_view_tko", check: checkStoreView, groups: viewAccessGroups(1), attrs: checkViewAttrs, region: outsideReduce},
 	}
@@ -344,6 +346,46 @@ func checkMakePartitionView(name string, result Type, operands, returns []Type) 
 	}
 	if tensor, ok := operands[0].(*TensorViewType); !ok || !typeEqual(tensor, view.View) {
 		return astUnsupported("make_partition_view of %s, which is not the view's %s", operands[0], view.View)
+	}
+	return nil
+}
+
+// checkViewShape checks get_tensor_shape of a tensor view and
+// get_index_space_shape of a partition view: one scalar integer tile for
+// each dimension of the view, all of one type, i32 or i64.
+func checkViewShape(name string, result Type, operands, returns []Type) error {
+	if len(operands) != 1 {
+		return astUnsupported("%s takes one view", name)
+	}
+	var rank int
+	switch v := operands[0].(type) {
+	case *TensorViewType:
+		if name != "get_tensor_shape" {
+			return astUnsupported("%s of %s, which is not a partition view", name, v)
+		}
+		rank = len(v.Shape)
+	case *PartitionViewType:
+		if name != "get_index_space_shape" {
+			return astUnsupported("%s of %s, which is not a tensor view", name, v)
+		}
+		rank = len(v.TileShape)
+	default:
+		return astUnsupported("%s of %s, which is not a view", name, operands[0])
+	}
+	results := []Type{result}
+	if tuple, ok := result.(*FunctionType); ok {
+		results = tuple.Results
+	}
+	if len(results) != rank {
+		return astUnsupported("%s of a view of rank %d has %d results", name, rank, len(results))
+	}
+	for _, t := range results {
+		if !scalarMemoryType(t, KindInt32) && !scalarMemoryType(t, KindInt64) {
+			return astUnsupported("%s results must be scalar tile<i32> or tile<i64>", name)
+		}
+		if !typeEqual(t, results[0]) {
+			return astUnsupported("%s results must have one type", name)
+		}
 	}
 	return nil
 }

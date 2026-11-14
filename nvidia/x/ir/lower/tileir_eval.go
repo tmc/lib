@@ -93,7 +93,7 @@ func evalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 	if !ok || len(sig.Inputs) != len(params) {
 		return errors.New("tileirlower: decoded signature disagrees with parameters")
 	}
-	in := &interp{}
+	in := &interp{grid: grid}
 	for i, p := range params {
 		name := strings.TrimPrefix(p.Name, "%")
 		data, ok := bufs[name]
@@ -164,6 +164,7 @@ func (v *tileValue) kind() tileir.TypeKind {
 type interp struct {
 	params []*tileValue
 	bufs   []*buffer
+	grid   [3]int // the blocks along each dimension of the launch
 }
 
 func elements(t *tileir.TileType) int {

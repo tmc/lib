@@ -15,6 +15,7 @@ func constantOps() []astOp {
 	return []astOp{
 		{name: "constant", check: checkConstant},
 		{name: "get_tile_block_id", check: checkBlockID},
+		{name: "get_num_tile_blocks", check: checkBlockID},
 	}
 }
 
@@ -23,14 +24,16 @@ func checkConstant(name string, result Type, operands, returns []Type) error {
 	return err
 }
 
+// checkBlockID checks get_tile_block_id and get_num_tile_blocks: no
+// operands and a scalar tile<i32> for each of the three grid dimensions.
 func checkBlockID(name string, result Type, operands, returns []Type) error {
 	tuple, ok := result.(*FunctionType)
 	if !ok || tuple == nil || len(tuple.Results) != 3 || len(operands) != 0 {
-		return astUnsupported("block ID requires three results")
+		return astUnsupported("%s requires three results and no operands", name)
 	}
 	for _, typ := range tuple.Results {
 		if !scalarMemoryType(typ, KindInt32) {
-			return astUnsupported("block ID results must be scalar tile<i32>")
+			return astUnsupported("%s results must be scalar tile<i32>", name)
 		}
 	}
 	return nil

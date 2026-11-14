@@ -488,10 +488,14 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	if !versionAtLeast(version, spec.Since) {
 		return nil, astUnsupported("%s requires bytecode version %s, writing %s", op.OpCode, spec.Since, version)
 	}
-	if len(op.Results) != spec.NumResults || (name == "return") != last {
+	nres := spec.NumResults
+	if spec.VariadicResults {
+		nres = len(op.Results)
+	}
+	if len(op.Results) != nres || (name == "return") != last {
 		return nil, astUnsupported("result arity or misplaced return in %s", op.OpCode)
 	}
-	if spec.NumResults == 0 && (op.TypeVal != nil || op.Type != "") {
+	if nres == 0 && (op.TypeVal != nil || op.Type != "") {
 		return nil, astUnsupported("result type on zero-result operation")
 	}
 	attrs, err := astAttributes(op.Attributes)
@@ -502,10 +506,10 @@ func (e *astEncoder) op(body []byte, op *Operation, last bool) ([]byte, error) {
 	var results []Type
 	body = appendVarInt(body, uint64(spec.Opcode))
 	if astResultCountField(spec) {
-		body = appendVarInt(body, uint64(spec.NumResults))
+		body = appendVarInt(body, uint64(nres))
 	}
-	if spec.NumResults != 0 {
-		results, err = astResultTypes(op, spec.NumResults)
+	if nres != 0 {
+		results, err = astResultTypes(op, nres)
 		if err != nil {
 			return nil, err
 		}
@@ -1099,14 +1103,16 @@ func (d *astDecoder) op() (*Operation, error) {
 	if !versionAtLeast(d.version, spec.Since) {
 		return nil, astUnsupported("%s in a version %s body", name, d.version)
 	}
+	nres := uint64(spec.NumResults)
 	if astResultCountField(spec) {
 		count, err := c.uint()
-		if err != nil || count != uint64(spec.NumResults) {
+		if err != nil || (count != nres && !spec.VariadicResults) {
 			return nil, fmt.Errorf("tileir: invalid result count")
 		}
+		nres = count
 	}
 	op := &Operation{OpCode: name}
-	results, err := d.resultTypes(uint64(spec.NumResults))
+	results, err := d.resultTypes(nres)
 	if err != nil {
 		return nil, err
 	}

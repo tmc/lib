@@ -1,6 +1,7 @@
 package lower
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/bits"
@@ -15,6 +16,8 @@ func viewSteps() []stepOp {
 	return []stepOp{
 		{name: "make_tensor_view", step: makeTensorView, result: someResult},
 		{name: "make_partition_view", step: makePartitionView, result: someResult},
+		{name: "get_tensor_shape", step: tensorShape, result: anyResults},
+		{name: "get_index_space_shape", step: indexSpaceShape, result: anyResults},
 		{name: "load_view_tko", step: loadView},
 		{name: "store_view_tko", step: storeView, result: someResult},
 	}
@@ -79,6 +82,39 @@ func makePartitionView(c *call) ([]*tileValue, error) {
 	}
 	v.part = t
 	return []*tileValue{{view: &v}}, nil
+}
+
+// tensorShape returns the extents of a tensor view.
+func tensorShape(c *call) ([]*tileValue, error) {
+	if len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.part != nil {
+		return nil, errors.New("get_tensor_shape of a value that is not a tensor view")
+	}
+	v := c.args[0].view
+	if len(c.types) != len(v.shape) {
+		return nil, fmt.Errorf("get_tensor_shape of a view of rank %d has %d results", len(v.shape), len(c.types))
+	}
+	return scalars(c, v.shape)
+}
+
+// indexSpaceShape returns the number of tiles of a partition view along
+// each dimension: the ceil(shape/tile) tiles that hold an element.
+func indexSpaceShape(c *call) ([]*tileValue, error) {
+	if len(c.args) != 1 || c.args[0].view == nil || c.args[0].view.part == nil {
+		return nil, errors.New("get_index_space_shape of a value that is not a partition view")
+	}
+	v := c.args[0].view
+	if len(c.types) != len(v.shape) {
+		return nil, fmt.Errorf("get_index_space_shape of a view of rank %d has %d results", len(v.shape), len(c.types))
+	}
+	space := make([]uint64, len(v.shape))
+	for d, extent := range v.shape {
+		tile := uint64(v.part.TileShape[d])
+		space[d] = extent / tile
+		if extent%tile != 0 {
+			space[d]++
+		}
+	}
+	return scalars(c, space)
 }
 
 func identity(dimMap []int32) bool {
