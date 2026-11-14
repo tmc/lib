@@ -26,6 +26,7 @@ func TestTypedOpTable(t *testing.T) {
 		{"WrapI/addi", tileir.Int16, "cuda_tile.addi %", func(b *tilebuild.Builder, x string) { b.WrapI("addi", x, x, tile(tileir.Int16)) }},
 		{"WrapI/subi", tileir.Int64, "cuda_tile.subi %", func(b *tilebuild.Builder, x string) { b.WrapI("subi", x, x, tile(tileir.Int64)) }},
 		{"WrapI/muli", tileir.Int8, "overflow = none", func(b *tilebuild.Builder, x string) { b.WrapI("muli", x, x, tile(tileir.Int8)) }},
+		{"MulHiI", tileir.Int32, "cuda_tile.mulhii %", func(b *tilebuild.Builder, x string) { b.MulHiI(x, x, tile(tileir.Int32)) }},
 		{"DivI/signed", tileir.Int32, "cuda_tile.divi %", func(b *tilebuild.Builder, x string) { b.DivI(x, x, true, tile(tileir.Int32)) }},
 		{"DivI/unsigned", tileir.Int32, "signedness = unsigned", func(b *tilebuild.Builder, x string) { b.DivI(x, x, false, tile(tileir.Int32)) }},
 		{"DivI/rounding", tileir.Int32, "rounding = zero", func(b *tilebuild.Builder, x string) { b.DivI(x, x, true, tile(tileir.Int32)) }},

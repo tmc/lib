@@ -87,6 +87,12 @@ func TestEvalIntegerOps(t *testing.T) {
 	}{
 		{"addi wraps", i8, []int8{127, -128, 1}, []int8{1, -1, 2},
 			func(b *B, x, y string, ty tileir.Type) string { return b.WrapI("addi", x, y, ty) }, []int8{-128, 127, 3}},
+		{"mulhii u8", i8, []uint8{255, 128, 16, 3}, []uint8{255, 2, 16, 5},
+			func(b *B, x, y string, ty tileir.Type) string { return b.MulHiI(x, y, ty) }, []uint8{254, 1, 1, 0}},
+		{"mulhii u32", tileir.Int32, []uint32{math.MaxUint32, 1 << 31, 7}, []uint32{math.MaxUint32, 2, 9},
+			func(b *B, x, y string, ty tileir.Type) string { return b.MulHiI(x, y, ty) }, []uint32{math.MaxUint32 - 1, 1, 0}},
+		{"mulhii u64", i64, []uint64{math.MaxUint64, 1 << 63, 3}, []uint64{math.MaxUint64, 4, 5},
+			func(b *B, x, y string, ty tileir.Type) string { return b.MulHiI(x, y, ty) }, []uint64{math.MaxUint64 - 1, 2, 0}},
 		{"subi wraps unsigned", i8, []uint8{0, 5}, []uint8{1, 3},
 			func(b *B, x, y string, ty tileir.Type) string { return b.WrapI("subi", x, y, ty) }, []uint8{255, 2}},
 		{"muli wraps", i64, []int64{math.MaxInt64, -3}, []int64{2, 5},

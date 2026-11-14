@@ -92,6 +92,15 @@ func (b *Builder) WrapI(opCode, lhs, rhs string, ty tileir.Type) string {
 	return res
 }
 
+// MulHiI emits cuda_tile.mulhii: the high half of the product of lhs and
+// rhs read as unsigned integers, that is the product shifted right by
+// the width of the element type.
+func (b *Builder) MulHiI(lhs, rhs string, ty tileir.Type) string {
+	res := b.Name("mulhii")
+	b.Emit([]string{res}, "mulhii", []string{lhs, rhs}, "", ty)
+	return res
+}
+
 // DivI emits cuda_tile.divi rounding toward zero, reading its operands
 // as signed or unsigned. Division by zero, and of the most negative
 // signed value by -1, is undefined.

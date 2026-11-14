@@ -17,6 +17,9 @@ func arithOps() []astOp {
 		{name: "addi", check: checkElementwise},
 		{name: "subi", check: checkElementwise},
 		{name: "muli", check: checkElementwise},
+		// Ops.td: mulhii is the high half of the product of two
+		// unsigned integers, and has no attributes.
+		{name: "mulhii", check: checkElementwise},
 		{name: "divi", check: checkElementwise, attrs: checkDiviAttrs},
 		{name: "maxf", check: checkElementwise},
 		{name: "minf", check: checkElementwise},

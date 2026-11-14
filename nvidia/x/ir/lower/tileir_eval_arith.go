@@ -3,6 +3,7 @@ package lower
 import (
 	"fmt"
 	"math"
+	"math/bits"
 	"strings"
 
 	"github.com/tmc/lib/nvidia/x/isa/tileir"
@@ -24,6 +25,7 @@ func arithSteps() []stepOp {
 		{name: "addi", step: intWrap(func(a, b int64) int64 { return a + b })},
 		{name: "subi", step: intWrap(func(a, b int64) int64 { return a - b })},
 		{name: "muli", step: intWrap(func(a, b int64) int64 { return a * b })},
+		{name: "mulhii", step: mulhii},
 		{name: "divi", step: divi},
 		{name: "maxi", step: minMaxI},
 		{name: "mini", step: minMaxI},
@@ -49,6 +51,25 @@ func fma(c *call) ([]*tileValue, error) {
 			continue
 		}
 		v.f[i] = round(k, refmath.FMA(x, y, z))
+	}
+	return []*tileValue{v}, nil
+}
+
+// mulhii interprets mulhii: the high half of the product of two
+// unsigned integers, whose full product is twice the width of the
+// element type.
+func mulhii(c *call) ([]*tileValue, error) {
+	v, err := typedResult(c)
+	if err != nil {
+		return nil, err
+	}
+	width := intBits(c.rt.ElementType.Kind())
+	for i := range v.i {
+		hi, lo := bits.Mul64(unsigned(c.args[0].i[i], width), unsigned(c.args[1].i[i], width))
+		if width < 64 {
+			hi = hi<<(64-width) | lo>>width
+		}
+		v.i[i] = wrap(int64(hi), width)
 	}
 	return []*tileValue{v}, nil
 }
