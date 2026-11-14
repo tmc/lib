@@ -1,0 +1,264 @@
+{
+  "cublas": {
+    "baseline": "cuBLAS 13.10.0 build 20 (CUBLAS_VER_* in cublas/cublas_api.h, CUDA 13.5 headers)",
+    "inputs": [
+      {
+        "path": "cublas/cublas_api.h",
+        "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. The typed inventory is the exported API generated from the headers listed below; it gives no CUDA release in which an API was introduced, deprecated or removed, and no oldest compatible runtime."
+  },
+  "cublaslt": {
+    "baseline": "cuBLASLt from cuBLAS 13.10.0 build 20 (CUBLAS_VER_* in cublas/cublas_api.h, CUDA 13.5 headers)",
+    "inputs": [
+      {
+        "path": "cublas/cublasLt.h",
+        "sha256": "95268583832b0da6daaa7a7fb2c4d6c560d15e5fe5ea77f3f4ff715125452ab4"
+      },
+      {
+        "path": "cublas/cublas_api.h",
+        "sha256": "1c98178eae8101e2e8d8d34c9a1c21aa1907d6f51de2e4de12086f34c3ad6c51"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. The typed inventory is the exported API generated from the headers listed below; it gives no CUDA release in which an API was introduced, deprecated or removed, and no oldest compatible runtime."
+  },
+  "cublasmp": {
+    "baseline": "cuBLASMp 0.10.0 (CUBLASMP_VER_* in cublasmp.h; vendor archive 0.10.0.3695)",
+    "inputs": [
+      {
+        "path": "cmd/gen-cublasmp/headers/cublasmp.h",
+        "sha256": "024414f9be9a4c2b98c18ea7160a071939882b850209674505f8f51a8a594a7e"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cudensitymat": {
+    "baseline": "cuDensityMat 0.6.0 (CUDENSITYMAT_* in cudensitymat.h; cuQuantum 26.06.0.17)",
+    "inputs": [
+      {
+        "path": "cmd/gen-cudensitymat/headers/cudensitymat.h",
+        "sha256": "50625556ef18505d3a9c427b01491952eeeecbd7440061f1b8d12f6c4885ae59"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cudnn": {
+    "baseline": "cuDNN 9.20.0 (CUDNN_* in libcudnn/cudnn_version_v9.h; vendor archive 9.20.0.48)",
+    "inputs": [
+      {
+        "path": "libcudnn/cudnn_version_v9.h",
+        "sha256": "8d79398cefba20da6ca84b9b9c3160490373709b4bc940893695a2b7bc2a9528"
+      },
+      {
+        "path": "libcudnn/cudnn_graph_v9.h",
+        "sha256": "75a70552a07660d25ad900dd45f180ec557965fd41433be8723bbd4c64337308"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cudss": {
+    "baseline": "cuDSS 0.8.0 (CUDSS_VERSION_* in cudss.h; vendor archive 0.8.0.10)",
+    "inputs": [
+      {
+        "path": "cmd/gen-cudss/headers/cudss.h",
+        "sha256": "d328a3bec10ad702174c61c7701daada7aa78db3bda265b30751ff485de62b50"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cusolver": {
+    "baseline": "cuSOLVER 12.4.1 build 2 (CUSOLVER_VER_* in cusolver/cusolver_common.h, CUDA 13.5 headers)",
+    "inputs": [
+      {
+        "path": "cusolver/cusolverDn.h",
+        "sha256": "36e07e3f13add9d18bb7e2adaea8d2a871e4c5c113afb994a170517cfde5f344"
+      },
+      {
+        "path": "cusolver/cusolver_common.h",
+        "sha256": "ac8a34f028c0def666776b69b7416b01444a944170b885a88ebcb9c36e7c9e76"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. The typed inventory is the exported API generated from the headers listed below; it gives no CUDA release in which an API was introduced, deprecated or removed, and no oldest compatible runtime."
+  },
+  "cusolvermp": {
+    "baseline": "cuSOLVERMp 0.9.1 (CUSOLVERMP_VER_* in cusolverMp.h; vendor archive 0.9.1.9318)",
+    "inputs": [
+      {
+        "path": "cmd/gen-cusolvermp/headers/cusolverMp.h",
+        "sha256": "a5f235a0a357b018abe65718bb9eb766e14bff2febffcf4ea971d372aa89acaa"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "custatevec": {
+    "baseline": "cuStateVec 1.14.0 (CUSTATEVEC_VER_* in custatevec.h; cuQuantum 26.06.0.17)",
+    "inputs": [
+      {
+        "path": "cmd/gen-custatevec/headers/cuquantum/custatevec.h",
+        "sha256": "9e1652e39be74c2af0fc8015d23678362273aecb0a0ef59924dcb6659180c40c"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cutensor": {
+    "baseline": "cuTENSOR 2.7.0 (CUTENSOR_* in libcutensor/cutensor.h)",
+    "inputs": [
+      {
+        "path": "libcutensor/cutensor.h",
+        "sha256": "edebfe038e91ce0c662a60e85f22e555bb2dec8d662f71f32491a33736cdf62c"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "cutensornet": {
+    "baseline": "cuTensorNet 2.13.0 (CUTENSORNET_* in cutensornet.h; cutensornet-cu13 2.13.0 wheel)",
+    "inputs": [
+      {
+        "path": "cmd/gen-cutensornet/headers/cuquantum/cutensornet.h",
+        "sha256": "f70f31595c3c7b44682a7e4bdcd468504615983a4ec628f519cf18f0036a4687"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "dcgm": {
+    "baseline": "DCGM 4.7.0 (datacenter-gpu-manager-4-dev 4.7.0-2 package)",
+    "inputs": [
+      {
+        "path": "usr/include/datacenter-gpu-manager-4/dcgm_agent.h",
+        "sha256": "0a50783e3f87ac7ecfd5f9b0b6690ff74e7eff9b12ea6c3c192c6af8bea58484"
+      },
+      {
+        "path": "usr/include/datacenter-gpu-manager-4/dcgm_structs.h",
+        "sha256": "b990e2707e57cbe0ad1480cb7cfa5ce9b3505a20867a79bdf5446de5b6c7b7ec"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "fabricmanager": {
+    "baseline": "Fabric Manager headers from cuda-headers; the release is not recorded",
+    "inputs": [
+      {
+        "path": "fabricmanager/nv_fm_agent.h",
+        "sha256": "782af92a96b8395f4bc28363574900b7aef3b400933197820edce2976e46d049"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. The typed inventory is the exported API generated from the headers listed below; it gives no CUDA release in which an API was introduced, deprecated or removed, and no oldest compatible runtime. The header carries no version macro and its vendor archive was not recorded, so no release is claimed."
+  },
+  "gdrcopy": {
+    "baseline": "GDRCopy 2.6 (GDR_API_*_VERSION in gdrapi.h; NVIDIA/gdrcopy revision 93c606bbcaa10457cbbab93163aa446d902b983d)",
+    "inputs": [
+      {
+        "path": "cmd/gen-gdrcopy/headers/gdrapi.h",
+        "sha256": "d10ebb8e963fab356ee2fc9841721743dc948f28d4056e40aae5661c510d9dc8"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nccl": {
+    "baseline": "NCCL 2.31.2 (NCCL_MAJOR/MINOR/PATCH in pinned/nccl/2.31.2-1/nccl.h)",
+    "inputs": [
+      {
+        "path": "pinned/nccl/2.31.2-1/nccl.h",
+        "sha256": "e80038b44f95d81cad88205e580e2b746bf5946e150697c8a9859a308f097382"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "ncclep": {
+    "baseline": "NCCL EP 0.2.0 (NCCL_EP_* in nccl_ep.h; NVIDIA/nccl-extensions revision 850d97a66ab6882ed0fca3856ce620f0d0ed7f93)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nccl-extensions/headers/nccl_ep/nccl_ep.h",
+        "sha256": "a9b23b78db72c5973b3ff79be2658f95c000cf31aa759e94599a1b349e09b208"
+      },
+      {
+        "path": "cmd/gen-nccl-extensions/headers/nccl_ep/ep_enums.h",
+        "sha256": "8c0ed44272623923a8bc018423ca93fdb9e27cb5da3ca2c345a5ce7c9bfb32fe"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "ncclll": {
+    "baseline": "ll_buffer.h from the low-latency-nccl fork, commit 5357eff325eddf978137de7140195a5568fa8a11; no release",
+    "inputs": [
+      {
+        "path": "cmd/gen-nccl-extensions/headers/nccl_ll/ll_buffer.h",
+        "sha256": "40d79a8ff5cbd9f48ac067d66459ae6eed2e2ecd9c385005c04126492d0fdbc2"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. The typed inventory is the exported API generated from the headers listed below; it gives no CUDA release in which an API was introduced, deprecated or removed, and no oldest compatible runtime. The header is an unmerged contribution, not part of any NCCL or nccl-extensions release."
+  },
+  "ncclm2n": {
+    "baseline": "NCCL M2N 0.2.0 (NCCL_M2N_* in nccl_m2n.h; NVIDIA/nccl-extensions revision 850d97a66ab6882ed0fca3856ce620f0d0ed7f93)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nccl-extensions/headers/nccl_m2n/nccl_m2n.h",
+        "sha256": "2ea1e425de4a2a4698407341d476771c2049882a624d5ae567a36c119d8c6e58"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nvcomp": {
+    "baseline": "nvCOMP 5.3.0 build 16 (NVCOMP_VER_* in nvcomp/version.h; vendor archive 5.3.0.16)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nvcomp/headers/nvcomp.h",
+        "sha256": "245c6c5e22d88a64ac0d678e75d6aa8cca5b71f37d97aba88a04931bf9610c0d"
+      },
+      {
+        "path": "cmd/gen-nvcomp/headers/nvcomp/version.h",
+        "sha256": "f017fbe17b7d72338064cb7d546fca361fb9f73e7a51cd5abe2a99a73ba036a8"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nvdec": {
+    "baseline": "NVDEC API 13.1 (NVDECAPI_*_VERSION in dynlink_cuviddec.h; nv-codec-headers n13.1.15.0)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nvcodec/headers/dynlink_cuviddec.h",
+        "sha256": "0d9f490e8699a2e000904275d9e380e7ee9945e5717b95f920358013153c6377"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nvenc": {
+    "baseline": "NVENC API 13.0 (NVENCAPI_*_VERSION in nvEncodeAPI.h; nv-codec-headers n13.0.19.0)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nvcodec/headers/nvenc-13.0/nvEncodeAPI.h",
+        "sha256": "4fe4094541ef0f8a13249d97a8692dc5f835a6e9dd42eeadb3e2f7321d54dc7e"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nvjpeg2k": {
+    "baseline": "nvJPEG2000 0.11.0 build 51 (NVJPEG2K_VER_* in nvjpeg2k_version.h; vendor archive 0.11.0.51)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nvjpeg2k/headers/nvjpeg2k.h",
+        "sha256": "f83384fe203c45daa35d2b9f8947d25576eacec0b5459cd158dbe67c083d0c2e"
+      },
+      {
+        "path": "cmd/gen-nvjpeg2k/headers/nvjpeg2k_version.h",
+        "sha256": "96f571468a18a17ffaacc572286a2e047a5299bdda4ae720e46a3cfaca98b464"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  },
+  "nvshmem": {
+    "baseline": "NVSHMEM 3.7.2 (NVSHMEM_VENDOR_* in non_abi/nvshmem_version.h; vendor archive 3.7.2)",
+    "inputs": [
+      {
+        "path": "cmd/gen-nvshmem/headers/nvshmem_host.h",
+        "sha256": "17366838d3b1b0c4b56384135898db0993b1fa3040f94bbfbf1d466497c90692"
+      },
+      {
+        "path": "cmd/gen-nvshmem/headers/non_abi/nvshmem_version.h",
+        "sha256": "b0258b4177ccbde6748bad4b968eefc659a1e2553ae61be03ebc4cc7540d919f"
+      }
+    ],
+    "note": "Note: Per-release API history is deferred. This library is versioned separately from the CUDA toolkit, so CUDA releases do not date its API. The typed inventory is the exported API generated from the header below; it gives no release in which an API was introduced, deprecated or removed, and no oldest compatible library version."
+  }
+}
