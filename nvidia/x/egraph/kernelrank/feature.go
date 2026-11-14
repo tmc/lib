@@ -194,14 +194,20 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 	// more than the effects their arms measure.
 	var firstBW string
 	var firstBWFact Fact
-	bandwidth := func(name string, fact Fact) error {
+	sameRun := func(name string, fact Fact) (why string) {
 		if firstBW == "" {
 			firstBW, firstBWFact = name, fact
-			return nil
+			return ""
 		}
 		if fact.SourceSHA256 != firstBWFact.SourceSHA256 {
-			return fmt.Errorf("%w: %s and %s of %s come from different runs (%s and %s); one candidate's DRAM bandwidths are read from one run",
-				ErrUnknown, firstBW, name, dev.Product, digest(firstBWFact), digest(fact))
+			return fmt.Sprintf("%s and %s of %s come from different runs (%s and %s); one candidate's DRAM bandwidths are read from one run",
+				firstBW, name, dev.Product, digest(firstBWFact), digest(fact))
+		}
+		return ""
+	}
+	bandwidth := func(name string, fact Fact) error {
+		if why := sameRun(name, fact); why != "" {
+			return fmt.Errorf("%w: %s", ErrUnknown, why)
 		}
 		return nil
 	}
@@ -397,13 +403,13 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 		}
 		a, b := c.Launches[g.launches[0]].SMs, c.Launches[g.launches[1]].SMs
 		where := fmt.Sprintf("launches on %d and %d SMs overlap in %q", a, b, g.name)
-		if err := pairFacts(dev, &grp, f.Parts, [2]int{a, b}, 0, where, allowUnverified, rests, bandwidth); err != nil {
+		if err := pairFacts(dev, &grp, f.Parts, [2]int{a, b}, 0, where, allowUnverified, rests, sameRun); err != nil {
 			return f, err
 		}
 		f.Groups = append(f.Groups, grp)
 	}
 	if c.Staging != nil {
-		steps, err := stagingSteps(dev, c, f.Parts, allowUnverified, rests, bandwidth)
+		steps, err := stagingSteps(dev, c, f.Parts, allowUnverified, rests, sameRun)
 		if err != nil {
 			return f, err
 		}
@@ -437,7 +443,7 @@ func Extract(dev DeviceFacts, c Candidate, allowUnverified bool) (Features, erro
 // Whether a lane that moves DRAM bytes is bound by them is for the model
 // to say, which holds the compute rates. where says where the lanes run,
 // for a reason.
-func pairFacts(dev DeviceFacts, g *Group, parts []Part, sms [2]int, first int, where string, allowUnverified bool, rests func(string, Fact), bandwidth func(string, Fact) error) error {
+func pairFacts(dev DeviceFacts, g *Group, parts []Part, sms [2]int, first int, where string, allowUnverified bool, rests func(string, Fact), sameRun func(string, Fact) string) error {
 	var dram [2]bool
 	for j, lane := range g.Lanes {
 		for n, i := range lane {
@@ -458,8 +464,8 @@ func pairFacts(dev DeviceFacts, g *Group, parts []Part, sms [2]int, first int, w
 		if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
 			return fmt.Errorf("%w: %s, and %s of %s is %s", ErrUnknown, where, name, dev.Product, orNone(fact.Basis))
 		}
-		if err := bandwidth(name, fact); err != nil {
-			return err
+		if why := sameRun(name, fact); why != "" {
+			return fmt.Errorf("%w: %s", ErrUnknown, why)
 		}
 		rests(name, fact)
 		g.DRAM = fact.Value
@@ -470,18 +476,33 @@ func pairFacts(dev DeviceFacts, g *Group, parts []Part, sms [2]int, first int, w
 		if !dram[0] {
 			d = 1
 		}
-		names := [2]string{FactDRAMBesideFMA + besideKey(sms[d], sms[1-d], d == first), FactFMABesideDRAM + besideKey(sms[1-d], sms[d], d == first)}
-		facts := [2]Fact{dev.DRAMBesideFMA[names[0][len(FactDRAMBesideFMA):]], dev.FMABesideDRAM[names[1][len(FactFMABesideDRAM):]]}
-		for k, fact := range facts {
-			if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
-				return fmt.Errorf("%w: %s, and %s of %s is %s", ErrUnknown, where, names[k], dev.Product, orNone(fact.Basis))
-			}
-			rests(names[k], fact)
+		shares, why := besideShares(dev, sms, d, first, where, allowUnverified, rests)
+		if shares == nil {
+			return fmt.Errorf("%w: %s", ErrUnknown, why)
 		}
-		g.Beside = make([]float64, 2)
-		g.Beside[d], g.Beside[1-d] = facts[0].Value, facts[1].Value
+		g.Beside = shares
 	}
 	return nil
+}
+
+// besideShares returns, for two lanes on sms[0] and sms[1] SMs with lane
+// d moving DRAM bytes beside scalar FMAs on the other, the share of its
+// alone rate each lane keeps ([FactDRAMBesideFMA], [FactFMABesideDRAM]),
+// one per lane, or nil and why when the device has no usable record.
+func besideShares(dev DeviceFacts, sms [2]int, d, first int, where string, allowUnverified bool, rests func(string, Fact)) ([]float64, string) {
+	names := [2]string{FactDRAMBesideFMA + besideKey(sms[d], sms[1-d], d == first), FactFMABesideDRAM + besideKey(sms[1-d], sms[d], d == first)}
+	facts := [2]Fact{dev.DRAMBesideFMA[names[0][len(FactDRAMBesideFMA):]], dev.FMABesideDRAM[names[1][len(FactFMABesideDRAM):]]}
+	for k, fact := range facts {
+		if !usable(fact.Basis, allowUnverified) || fact.Value <= 0 {
+			return nil, fmt.Sprintf("%s, and %s of %s is %s", where, names[k], dev.Product, orNone(fact.Basis))
+		}
+	}
+	for k, fact := range facts {
+		rests(names[k], fact)
+	}
+	shares := make([]float64, 2)
+	shares[d], shares[1-d] = facts[0].Value, facts[1].Value
+	return shares, ""
 }
 
 // laneKind reports whether p, a part in group g of two lanes, moves DRAM
@@ -516,7 +537,7 @@ func digest(fact Fact) string {
 // parts are c's parts, one per launch. A step that runs more than two
 // pools at once, or two without the device's record for their split, is
 // declined. Pools take the device's SMs in the order of their numbers.
-func stagingSteps(dev DeviceFacts, c Candidate, parts []Part, allowUnverified bool, rests func(string, Fact), bandwidth func(string, Fact) error) ([]Group, error) {
+func stagingSteps(dev DeviceFacts, c Candidate, parts []Part, allowUnverified bool, rests func(string, Fact), sameRun func(string, Fact) string) ([]Group, error) {
 	s := c.Staging
 	k, b := len(s.Segments), s.Microbatches
 	sms := c.pools()
@@ -544,7 +565,7 @@ func stagingSteps(dev DeviceFacts, c Candidate, parts []Part, allowUnverified bo
 				first = 1
 			}
 			where := fmt.Sprintf("pools of %d and %d SMs run at once in %s", x, y, g.Name)
-			if err := pairFacts(dev, &g, parts, [2]int{x, y}, first, where, allowUnverified, rests, bandwidth); err != nil {
+			if err := pairFacts(dev, &g, parts, [2]int{x, y}, first, where, allowUnverified, rests, sameRun); err != nil {
 				return nil, err
 			}
 		default:

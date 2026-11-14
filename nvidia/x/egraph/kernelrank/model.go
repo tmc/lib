@@ -198,40 +198,10 @@ func (m *Model) estimate(b Boundary, f Features) (estimate, error) {
 			work += t
 		}
 	}
-	// Each lane of a group runs its parts one after another on its own
-	// share. Two lanes at once take as long as the slower, or as long
-	// as their DRAM traffic takes at the bandwidth the device sustains
-	// for the two, whichever is longer. A lane beside FMAs, or of FMAs
-	// beside DRAM traffic, runs at the share of its alone rate the
-	// device kept for it.
 	for _, g := range f.Groups {
-		var slowest, dram float64
-		for j, lane := range g.Lanes {
-			var t float64
-			for _, i := range lane {
-				t += times[i]
-				p := f.Parts[i]
-				if len(g.Lanes) == 1 || p.DRAMBytes == 0 {
-					continue
-				}
-				if c, d := compute[i], p.DRAMBytes/p.AloneDRAM; c > d {
-					// The records beside DRAM traffic are of launches
-					// bound by DRAM and of FMAs that move no bytes.
-					return estimate{}, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; the records beside DRAM traffic hold DRAM-bound launches and FMAs that move no bytes",
-						ErrUnknown, p.Kernel, c, d, g.Name)
-				}
-				dram += p.DRAMBytes
-			}
-			if g.Beside != nil {
-				t /= g.Beside[j]
-			}
-			slowest = max(slowest, t)
-		}
-		if len(g.Lanes) > 1 && g.Beside == nil {
-			if g.DRAM <= 0 {
-				return estimate{}, fmt.Errorf("%w: no %s record for %s on %s", ErrUnknown, FactDRAMPair, g.Name, m.Product)
-			}
-			slowest = max(slowest, dram/g.DRAM)
+		slowest, err := groupTime(f, g, times, compute, m.Product)
+		if err != nil {
+			return estimate{}, err
 		}
 		work += g.Scale * slowest
 	}
@@ -624,4 +594,43 @@ func Calibrate(product string, ds []Decision, allowUnverified bool) *Model {
 		}
 	}
 	return m
+}
+
+// groupTime returns the time g's lanes take at once, from each part's
+// time on its own share and the FLOPs' share of it. Each lane runs its
+// parts one after another on its own share. Two lanes at once take as
+// long as the slower, or as long as their DRAM traffic takes at the
+// bandwidth the device sustains for the two, whichever is longer. A
+// lane beside FMAs, or of FMAs beside DRAM traffic, runs at the share of
+// its alone rate the device kept for it.
+func groupTime(f Features, g Group, times, compute []float64, product string) (float64, error) {
+	var slowest, dram float64
+	for j, lane := range g.Lanes {
+		var t float64
+		for _, i := range lane {
+			t += times[i]
+			p := f.Parts[i]
+			if len(g.Lanes) == 1 || p.DRAMBytes == 0 {
+				continue
+			}
+			if c, d := compute[i], p.DRAMBytes/p.AloneDRAM; c > d {
+				// The records beside DRAM traffic are of launches
+				// bound by DRAM and of FMAs that move no bytes.
+				return 0, fmt.Errorf("%w: %s is bound by its FLOPs (%.0f ns against %.0f ns of DRAM traffic) in %s; the records beside DRAM traffic hold DRAM-bound launches and FMAs that move no bytes",
+					ErrUnknown, p.Kernel, c, d, g.Name)
+			}
+			dram += p.DRAMBytes
+		}
+		if g.Beside != nil {
+			t /= g.Beside[j]
+		}
+		slowest = max(slowest, t)
+	}
+	if len(g.Lanes) > 1 && g.Beside == nil {
+		if g.DRAM <= 0 {
+			return 0, fmt.Errorf("%w: no %s record for %s on %s", ErrUnknown, FactDRAMPair, g.Name, product)
+		}
+		slowest = max(slowest, dram/g.DRAM)
+	}
+	return slowest, nil
 }
