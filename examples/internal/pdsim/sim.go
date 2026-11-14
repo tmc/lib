@@ -165,7 +165,8 @@ type SimMetrics struct {
 	DecodeSteps       int     `json:"decode_steps"`
 
 	// ExtrapolatedSteps counts GPU steps outside the cost model's
-	// Envelope, priced by extrapolation. EnvelopeOwed reports that the
+	// Envelope, priced by extrapolation, and node KV handoffs outside its
+	// TransferBytes. EnvelopeOwed reports that the
 	// model records no envelope, so no step was checked, or that the run
 	// took green-context split steps and the envelope records no measured
 	// split; those steps count as extrapolated.
@@ -207,6 +208,16 @@ func (c *envelopeCheck) green(d, p, ctx int) {
 // prompt rows.
 func (c *envelopeCheck) step(d, p, ctx int) {
 	if c.env != nil && d+p > 0 && !c.env.Contains(d, p, ctx) {
+		c.outside++
+	}
+}
+
+// transfer notes one node KV handoff of tokens tokens at bytesPerToken.
+func (c *envelopeCheck) transfer(tokens, bytesPerToken int) {
+	if c.env == nil || c.env.TransferBytes == nil || tokens <= 0 {
+		return
+	}
+	if b := int64(tokens) * int64(bytesPerToken); b < c.env.TransferBytes.Min || b > c.env.TransferBytes.Max {
 		c.outside++
 	}
 }
@@ -1063,6 +1074,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 		xferMS := 0.0
 		if needsKVTransfer {
 			xferMS = m.KVTransferDurationMS(r.spec.PromptTokens, cfg.Level)
+			check.transfer(r.spec.PromptTokens, m.KVBytesPerToken)
 		}
 		if xferMS > 0 {
 			r.kvXferMS += xferMS
@@ -1251,6 +1263,7 @@ func runMultiGPU(cfg SimConfig, policy Policy, specs []RequestSpec, concurrency 
 					for i := 0; i < migratedSeqs && i < len(live); i++ {
 						ctxTokens := live[i].spec.PromptTokens + live[i].generated
 						stall += m.KVTransferDurationMS(ctxTokens, cfg.Level)
+						check.transfer(ctxTokens, m.KVBytesPerToken)
 					}
 				} else {
 					// Control-plane handshake overhead when repurposing an idle/prefill GPU.

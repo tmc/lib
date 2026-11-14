@@ -113,6 +113,16 @@ type Envelope struct {
 	// GreenPrefillComputeExponent and the split's fixed terms). Empty
 	// means no fit is recorded: every split step is outside the envelope.
 	GreenSplitSource string `json:"green_split_source,omitempty"`
+	// TransferBytes is the measured range of node KV handoff sizes. It
+	// is nil when the handoff cost is not fitted to measurements; handoffs
+	// are then not checked.
+	TransferBytes *ByteRange `json:"transfer_bytes,omitempty"`
+}
+
+// A ByteRange is an inclusive range of sizes in bytes.
+type ByteRange struct {
+	Min int64 `json:"min"`
+	Max int64 `json:"max"`
 }
 
 // A ContextRange is an inclusive range of mean context lengths in tokens.
@@ -194,6 +204,12 @@ type CostModel struct {
 	// a concurrent prefill green context is hammering shared L2 and GDDR6 DRAM
 	// (~0.14 on L4 for 1B bf16).
 	GreenSharedDRAMContention float64 `json:"green_shared_dram_contention"`
+
+	// GreenDecodeContentionFactor, if positive, is a measured decode
+	// slowdown under a saturating prefill on the other partition. It
+	// replaces GreenSharedDRAMContention: every split decode step beside
+	// prompt rows is scaled by it, whatever the prompt rows.
+	GreenDecodeContentionFactor float64 `json:"green_decode_contention_factor,omitempty"`
 
 	// GreenPrefillComputeExponent controls how prefill duration scales with SM
 	// fraction (totalSMs / prefillSMs)^exponent. Compute-bound GEMM+attention
@@ -397,6 +413,10 @@ func (m *CostModel) Clone() *CostModel {
 			context := *m.Envelope.Context
 			env.Context = &context
 		}
+		if m.Envelope.TransferBytes != nil {
+			r := *m.Envelope.TransferBytes
+			env.TransferBytes = &r
+		}
 		cp.Envelope = &env
 	}
 	if m.TensorParallel != nil {
@@ -594,7 +614,10 @@ func (m *CostModel) GreenContextStepDurationMS(decodeRows, promptRows, decodeSMs
 
 	if decodeRows > 0 {
 		decodeMS = baseDecode * smFactor
-		if promptRows > 0 {
+		switch {
+		case promptRows > 0 && m.GreenDecodeContentionFactor > 0:
+			decodeMS *= m.GreenDecodeContentionFactor
+		case promptRows > 0:
 			prefillIntensity := math.Min(1.25, float64(promptRows)/300.0)
 			decodeMS *= 1.0 + m.GreenSharedDRAMContention*prefillIntensity
 		}

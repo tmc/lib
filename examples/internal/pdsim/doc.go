@@ -21,6 +21,11 @@
 // step costs were measured; SimMetrics.ExtrapolatedSteps counts the steps
 // outside it.
 //
+// RegimeCostModel binds a regime-conditioned pdcost model to one serving
+// configuration and converts it to a CostModel. Terms carry the measured
+// contention and KV transfer costs fitted apart from the step costs. Score
+// runs a workload under that model.
+//
 // Basic usage:
 //
 //	model := pdsim.DefaultL4Llama1BCostModel()

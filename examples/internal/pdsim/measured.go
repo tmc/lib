@@ -40,6 +40,20 @@ func LoadMeasuredCostModel(path string, base *CostModel, shape pdcost.Shape, con
 		return nil, fmt.Errorf("pdsim: at most one measured cost option set is allowed")
 	}
 	allowSynthetic := len(admission) == 1 && admission[0].AllowSynthetic
+	sum := sha256.Sum256(data)
+	return measuredCostModel(fitted, base, shape, contextTokens, allowSynthetic, "observed bounds of "+path, &pdcost.Source{Path: path, SHA256: fmt.Sprintf("%x", sum)})
+}
+
+// measuredCostModel converts fitted to a CostModel on base. envSource
+// names the envelope's bounds; file, if set, is appended to the fit's
+// sources.
+func measuredCostModel(fitted *pdcost.Model, base *CostModel, shape pdcost.Shape, contextTokens int, allowSynthetic bool, envSource string, file *pdcost.Source) (*CostModel, error) {
+	if base == nil || base.MaxStepRows < 1 || len(base.DecodeCurve) == 0 || contextTokens < 0 {
+		return nil, fmt.Errorf("pdsim: base model and context length required")
+	}
+	if shape.Model != base.Provenance.Model || shape.DType != base.Provenance.DType {
+		return nil, fmt.Errorf("pdsim: simulated shape does not match base workload")
+	}
 	if fitted.Provenance.Kind != pdcost.MeasurementNative && !allowSynthetic {
 		return nil, fmt.Errorf("pdsim: synthetic step costs require explicit allow-synthetic")
 	}
@@ -133,13 +147,14 @@ func LoadMeasuredCostModel(path string, base *CostModel, shape pdcost.Shape, con
 	if context.Min > context.Max {
 		return nil, fmt.Errorf("pdsim: fitted pieces observed no common context range")
 	}
-	out.Envelope = &Envelope{MaxDecodeRows: maxDecode, MaxStepRows: base.MaxStepRows, Context: &context, Source: "observed bounds of " + path}
+	out.Envelope = &Envelope{MaxDecodeRows: maxDecode, MaxStepRows: base.MaxStepRows, Context: &context, Source: envSource}
 	out.IsolatedPrefillBaseMS = out.DecodeCurve[0].MS
 	out.IsolatedPrefillMSPerRow = out.PrefillSlopes[0].MSPerRow
 	provenance := fitted.Provenance
 	provenance.Sources = append([]pdcost.Source(nil), provenance.Sources...)
-	sum := sha256.Sum256(data)
-	provenance.Sources = append(provenance.Sources, pdcost.Source{Path: path, SHA256: fmt.Sprintf("%x", sum)})
+	if file != nil {
+		provenance.Sources = append(provenance.Sources, *file)
+	}
 	out.Provenance.StepFit = &provenance
 	out.Provenance.StepFitContextTokens = &contextTokens
 	return out, nil
