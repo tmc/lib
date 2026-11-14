@@ -67,6 +67,13 @@
 // ratio of shapes is taken within each process, and [Shape] is their
 // record, judged by [JudgeShape].
 //
+// bw_wmix (WMixSource) is bw_stream's access with some of its loads
+// replaced by stores, a mask choosing which, so that a stream writes a
+// set fraction of the bytes it moves and tallies the bytes it read and
+// wrote. [WMixPlan] lists it beside bw_stream and bw_owned at each SM
+// count, [PredictedOverMeasured] is what read time plus write time
+// predicts of it, and [WMix] is the record, judged by [JudgeWMix].
+//
 // The device test runs only when BWPROBE_OUT names a directory to create,
 // and skips without a CUDA device.
 //

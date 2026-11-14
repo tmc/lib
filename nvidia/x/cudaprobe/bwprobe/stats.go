@@ -43,6 +43,11 @@ type Measured struct {
 	// BlocksPerSM is, for each SM of SMsSeen, the blocks that ran on it;
 	// shape arms only.
 	BlocksPerSM []int `json:"blocks_per_sm,omitempty"`
+
+	// ReadBytes and WrittenBytes are the bytes of the counted chunks as
+	// the kernel tallied them; write-mix arms only.
+	ReadBytes    uint64 `json:"read_bytes,omitempty"`
+	WrittenBytes uint64 `json:"written_bytes,omitempty"`
 }
 
 // A Sample is one run of an arm: one line of the probe's JSONL output.
