@@ -121,6 +121,12 @@ func TestServeBatchInvarianceDiag(t *testing.T) {
 	if s.fp8 {
 		t.Fatal("bf16 step expected")
 	}
+	// The diagnostic compares logit values bit for bit, so it reads scaled
+	// logits. Scaling is a no-op for bf16 but keeps the reads correct if
+	// the step is ever FP8.
+	if err := s.setScaleLogits(true); err != nil {
+		t.Fatal(err)
+	}
 	mc := s.cfg
 	h, inter, hd := mc.HiddenSize, mc.IntermediateSize, mc.HeadDim()
 	qDim, kvDim := mc.NumAttentionHeads*hd, mc.NumKeyValueHeads*hd
