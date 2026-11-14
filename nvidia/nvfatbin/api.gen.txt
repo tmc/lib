@@ -10,109 +10,109 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"13.3.29","archive_sha256":"f3e933b61a26f7b1f8b053bac4a66193e115b006911e2e493623ca01ec8560d4","inputs":[{"path":"pinned/nvfatbin/cuda-13.3/include/nvFatbin.h","sha256":"d2844bdfe8a938fd7434e6209486f5b0a28002f816245be3847e1cb0f54602ad"},{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/nvfatbin/cuda-13.3/history-source.json","sha256":"a86abdc592cdbf554f97aa2ff031546532316acd4e7ce8c6774d04d050ab6eeb"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"13.4.49","archive_sha256":"83774b25cd54caefae9e9e1e9d7007d18589ee81a11565dc7cafcd12c6114dba","inputs":[{"path":"pinned/nvfatbin/cuda-13.4/include/nvFatbin.h","sha256":"9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/nvfatbin/cuda-13.4/history-source.json","sha256":"0632fe9bae777b6a6ad1b0e4cfeca64a126ebd868cc8b7ea3731cf8d122d3f56"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"13.5.37","archive_sha256":"01fd609d8c55b8dc61dec3e658c423d0cc32a36b3d58f5baf981886bbdac85e0","inputs":[{"path":"pinned/nvfatbin/cuda-13.5/include/nvFatbin.h","sha256":"9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/nvfatbin/cuda-13.5/history-source.json","sha256":"e1e82135d7718cbf5e62dd7ab2a7a246570ea8a5a4c0afd114baab9787f55191"}]}
-pkg nvfatbin, const ErrCompressedSizeExceeded = 7 # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64
-pkg nvfatbin, const ErrCompressedSizeExceeded Result # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64
-pkg nvfatbin, const ErrCompressionFailed = 6 # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64
-pkg nvfatbin, const ErrCompressionFailed Result # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64
-pkg nvfatbin, const ErrElfArchMismatch = 2 # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64
-pkg nvfatbin, const ErrElfArchMismatch Result # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64
-pkg nvfatbin, const ErrElfSizeMismatch = 3 # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64
-pkg nvfatbin, const ErrElfSizeMismatch Result # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64
-pkg nvfatbin, const ErrEmptyInput = 11 # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64
-pkg nvfatbin, const ErrEmptyInput Result # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64
-pkg nvfatbin, const ErrIdentifierReuse = 16 # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrIdentifierReuse Result # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrInternal = 1 # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64
-pkg nvfatbin, const ErrInternal Result # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64
-pkg nvfatbin, const ErrInternalPtxOption = 17 # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64 since=12.6
-pkg nvfatbin, const ErrInternalPtxOption Result # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64 since=12.6
-pkg nvfatbin, const ErrInvalidArch = 9 # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64
-pkg nvfatbin, const ErrInvalidArch Result # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64
-pkg nvfatbin, const ErrInvalidIndex = 15 # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrInvalidIndex Result # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrInvalidNvvm = 10 # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64
-pkg nvfatbin, const ErrInvalidNvvm Result # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64
-pkg nvfatbin, const ErrMissingFatbin = 14 # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrMissingFatbin Result # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrMissingPtxArch = 12 # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrMissingPtxArch Result # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrMissingPtxVersion = 4 # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64
-pkg nvfatbin, const ErrMissingPtxVersion Result # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64
-pkg nvfatbin, const ErrNullPointer = 5 # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64
-pkg nvfatbin, const ErrNullPointer Result # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64
-pkg nvfatbin, const ErrPtxArchMismatch = 13 # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrPtxArchMismatch Result # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64 since=12.5
-pkg nvfatbin, const ErrUnrecognizedOption = 8 # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64
-pkg nvfatbin, const ErrUnrecognizedOption Result # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64
-pkg nvfatbin, const Success = 0 # c=NVFATBIN_SUCCESS platform=darwin-arm64
-pkg nvfatbin, const Success Result # c=NVFATBIN_SUCCESS platform=darwin-arm64
-pkg nvfatbin, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
-pkg nvfatbin, func Close() error # c=go:Close platform=darwin-arm64
-pkg nvfatbin, func Create(...string) (Handle, error) # c=nvFatbinCreate has=HasCreate platform=darwin-arm64
-pkg nvfatbin, func Has(string) bool # c=go:Has platform=darwin-arm64
-pkg nvfatbin, func HasAddCubin() bool # c=go:HasAddCubin platform=darwin-arm64
-pkg nvfatbin, func HasAddIndex() bool # c=go:HasAddIndex platform=darwin-arm64
-pkg nvfatbin, func HasAddLTOIR() bool # c=go:HasAddLTOIR platform=darwin-arm64
-pkg nvfatbin, func HasAddPTX() bool # c=go:HasAddPTX platform=darwin-arm64
-pkg nvfatbin, func HasAddReloc() bool # c=go:HasAddReloc platform=darwin-arm64
-pkg nvfatbin, func HasAddTileIR() bool # c=go:HasAddTileIR platform=darwin-arm64
-pkg nvfatbin, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64
-pkg nvfatbin, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64
-pkg nvfatbin, func HasGet() bool # c=go:HasGet platform=darwin-arm64
-pkg nvfatbin, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64
-pkg nvfatbin, func HasSize() bool # c=go:HasSize platform=darwin-arm64
-pkg nvfatbin, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64
-pkg nvfatbin, func Load(string) error # c=go:Load platform=darwin-arm64
-pkg nvfatbin, func Loaded() bool # c=go:Loaded platform=darwin-arm64
-pkg nvfatbin, func Path() string # c=go:Path platform=darwin-arm64
-pkg nvfatbin, func Version() (uint32, uint32, error) # c=nvFatbinVersion has=HasVersion platform=darwin-arm64
-pkg nvfatbin, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
-pkg nvfatbin, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
-pkg nvfatbin, method (*Handle) Destroy() error # c=nvFatbinDestroy has=HasDestroy platform=darwin-arm64
-pkg nvfatbin, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
-pkg nvfatbin, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
-pkg nvfatbin, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
-pkg nvfatbin, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
-pkg nvfatbin, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
-pkg nvfatbin, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
-pkg nvfatbin, method (Handle) AddCubin(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddCubin has=HasAddCubin platform=darwin-arm64
-pkg nvfatbin, method (Handle) AddIndex(unsafe.Pointer, uint, string) error # c=nvFatbinAddIndex has=HasAddIndex platform=darwin-arm64 since=12.5
-pkg nvfatbin, method (Handle) AddLTOIR(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddLTOIR has=HasAddLTOIR platform=darwin-arm64
-pkg nvfatbin, method (Handle) AddPTX(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddPTX has=HasAddPTX platform=darwin-arm64
-pkg nvfatbin, method (Handle) AddPTXString(string, string, string, string) error # c=go:Handle.AddPTXString platform=darwin-arm64
-pkg nvfatbin, method (Handle) AddReloc(unsafe.Pointer, uint) error # c=nvFatbinAddReloc has=HasAddReloc platform=darwin-arm64 since=12.5
-pkg nvfatbin, method (Handle) AddTileIR(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddTileIR has=HasAddTileIR platform=darwin-arm64 since=13.1
-pkg nvfatbin, method (Handle) Get() ([]uint8, error) # c=nvFatbinGet has=HasGet platform=darwin-arm64
-pkg nvfatbin, method (Handle) Size() (uint, error) # c=nvFatbinSize has=HasSize platform=darwin-arm64
-pkg nvfatbin, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
-pkg nvfatbin, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
-pkg nvfatbin, method (Result) String() string # c=go:Result.String platform=darwin-arm64
-pkg nvfatbin, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
-pkg nvfatbin, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
-pkg nvfatbin, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
-pkg nvfatbin, type CallError struct # c=go:CallError platform=darwin-arm64
-pkg nvfatbin, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
-pkg nvfatbin, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
-pkg nvfatbin, type Handle uintptr # c=nvFatbinHandle platform=darwin-arm64
-pkg nvfatbin, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
-pkg nvfatbin, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
-pkg nvfatbin, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
-pkg nvfatbin, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
-pkg nvfatbin, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
-pkg nvfatbin, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
-pkg nvfatbin, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
-pkg nvfatbin, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
-pkg nvfatbin, type Result int32 # c=nvFatbinResult platform=darwin-arm64
-pkg nvfatbin, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
-pkg nvfatbin, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
-pkg nvfatbin, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
-pkg nvfatbin, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
-pkg nvfatbin, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
-pkg nvfatbin, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
-pkg nvfatbin, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
-pkg nvfatbin, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64
+pkg nvfatbin, const ErrCompressedSizeExceeded = 7 # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrCompressedSizeExceeded Result # c=NVFATBIN_ERROR_COMPRESSED_SIZE_EXCEEDED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrCompressionFailed = 6 # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrCompressionFailed Result # c=NVFATBIN_ERROR_COMPRESSION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrElfArchMismatch = 2 # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrElfArchMismatch Result # c=NVFATBIN_ERROR_ELF_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrElfSizeMismatch = 3 # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrElfSizeMismatch Result # c=NVFATBIN_ERROR_ELF_SIZE_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrEmptyInput = 11 # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrEmptyInput Result # c=NVFATBIN_ERROR_EMPTY_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrIdentifierReuse = 16 # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrIdentifierReuse Result # c=NVFATBIN_ERROR_IDENTIFIER_REUSE platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrInternal = 1 # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrInternal Result # c=NVFATBIN_ERROR_INTERNAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrInternalPtxOption = 17 # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvfatbin, const ErrInternalPtxOption Result # c=NVFATBIN_ERROR_INTERNAL_PTX_OPTION platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvfatbin, const ErrInvalidArch = 9 # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrInvalidArch Result # c=NVFATBIN_ERROR_INVALID_ARCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrInvalidIndex = 15 # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrInvalidIndex Result # c=NVFATBIN_ERROR_INVALID_INDEX platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrInvalidNvvm = 10 # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrInvalidNvvm Result # c=NVFATBIN_ERROR_INVALID_NVVM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrMissingFatbin = 14 # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrMissingFatbin Result # c=NVFATBIN_ERROR_MISSING_FATBIN platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxArch = 12 # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxArch Result # c=NVFATBIN_ERROR_MISSING_PTX_ARCH platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrMissingPtxVersion = 4 # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrMissingPtxVersion Result # c=NVFATBIN_ERROR_MISSING_PTX_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrNullPointer = 5 # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrNullPointer Result # c=NVFATBIN_ERROR_NULL_POINTER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrPtxArchMismatch = 13 # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrPtxArchMismatch Result # c=NVFATBIN_ERROR_PTX_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, const ErrUnrecognizedOption = 8 # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const ErrUnrecognizedOption Result # c=NVFATBIN_ERROR_UNRECOGNIZED_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const Success = 0 # c=NVFATBIN_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, const Success Result # c=NVFATBIN_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Close() error # c=go:Close platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Create(...string) (Handle, error) # c=nvFatbinCreate has=HasCreate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Has(string) bool # c=go:Has platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddCubin() bool # c=go:HasAddCubin platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddIndex() bool # c=go:HasAddIndex platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddLTOIR() bool # c=go:HasAddLTOIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddPTX() bool # c=go:HasAddPTX platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddReloc() bool # c=go:HasAddReloc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasAddTileIR() bool # c=go:HasAddTileIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasGet() bool # c=go:HasGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasSize() bool # c=go:HasSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Load(string) error # c=go:Load platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Loaded() bool # c=go:Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Path() string # c=go:Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, func Version() (uint32, uint32, error) # c=nvFatbinVersion has=HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*Handle) Destroy() error # c=nvFatbinDestroy has=HasDestroy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) AddCubin(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddCubin has=HasAddCubin platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) AddIndex(unsafe.Pointer, uint, string) error # c=nvFatbinAddIndex has=HasAddIndex platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, method (Handle) AddLTOIR(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddLTOIR has=HasAddLTOIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) AddPTX(unsafe.Pointer, uint, string, string, string) error # c=nvFatbinAddPTX has=HasAddPTX platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) AddPTXString(string, string, string, string) error # c=go:Handle.AddPTXString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) AddReloc(unsafe.Pointer, uint) error # c=nvFatbinAddReloc has=HasAddReloc platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg nvfatbin, method (Handle) AddTileIR(unsafe.Pointer, uint, string, string) error # c=nvFatbinAddTileIR has=HasAddTileIR platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvfatbin, method (Handle) Get() ([]uint8, error) # c=nvFatbinGet has=HasGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Handle) Size() (uint, error) # c=nvFatbinSize has=HasSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, method (Result) String() string # c=go:Result.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type BindFailure struct # c=go:BindFailure platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type CallError struct # c=go:CallError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type Handle uintptr # c=nvFatbinHandle platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct # c=go:LibraryError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type Result int32 # c=nvFatbinResult platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type SymbolError struct # c=go:SymbolError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvfatbin, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64,linux-amd64,linux-arm64

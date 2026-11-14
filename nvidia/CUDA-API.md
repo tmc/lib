@@ -49,9 +49,9 @@ Component version: `12.2.140`. Source profile: `profiles/linux-x86_64/cuda-12.2.
 
 Baseline: 4347 API records. Coverage: complete.
 
-- Deprecated (since CUDA 11.3): `pkg driver, func LaunchCooperativeKernelMultiDevice(*LaunchParams, uint32, uint32) error` [Go targets: darwin-arm64] (`cuLaunchCooperativeKernelMultiDevice`); check `HasLaunchCooperativeKernelMultiDevice`.
-- Deprecated (since CUDA 5.0): `pkg driver, method (Device) ComputeCapability() (int, int, error)` [Go targets: darwin-arm64] (`cuDeviceComputeCapability`); check `HasDeviceComputeCapability`.
-- Deprecated (since CUDA 5.0): `pkg driver, method (Device) Properties() (Devprop, error)` [Go targets: darwin-arm64] (`cuDeviceGetProperties`); check `HasDeviceGetProperties`.
+- Deprecated (since CUDA 11.3): `pkg driver, func LaunchCooperativeKernelMultiDevice(*LaunchParams, uint32, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLaunchCooperativeKernelMultiDevice`); check `HasLaunchCooperativeKernelMultiDevice`.
+- Deprecated (since CUDA 5.0): `pkg driver, method (Device) ComputeCapability() (int, int, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceComputeCapability`); check `HasDeviceComputeCapability`.
+- Deprecated (since CUDA 5.0): `pkg driver, method (Device) Properties() (Devprop, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetProperties`); check `HasDeviceGetProperties`.
 
 ### nvjitlink
 
@@ -77,8 +77,8 @@ Component version: `12.2.140`. Source profile: `profiles/linux-x86_64/cuda-12.2.
 
 Baseline: 596 API records. Coverage: complete.
 
-- Deprecated (since CUDA 12.0): `pkg nvrtc, method (Program) NVVM() ([]uint8, error)` [Go targets: darwin-arm64] (`nvrtcGetNVVM`); check `HasGetNVVM`; use `Program.LTOIR`.
-- Deprecated (since CUDA 12.0): `pkg nvrtc, method (Program) NVVMSize() (uint, error)` [Go targets: darwin-arm64] (`nvrtcGetNVVMSize`); check `HasGetNVVMSize`; use `Program.LTOIRSize`.
+- Deprecated (since CUDA 12.0): `pkg nvrtc, method (Program) NVVM() ([]uint8, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetNVVM`); check `HasGetNVVM`; use `Program.LTOIR`.
+- Deprecated (since CUDA 12.0): `pkg nvrtc, method (Program) NVVMSize() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetNVVMSize`); check `HasGetNVVMSize`; use `Program.LTOIRSize`.
 
 ### nvvm
 
@@ -108,8 +108,8 @@ No recorded API changes.
 
 Component version: `1.8.1.2`. Source profile: `profiles/linux-x86_64/cuda-12.3.2/redistrib.json`; archive SHA256 `3f71f3497a7a87dffc3e8c7dc06e128bb4d876eebd8719be94f366c62975035e`.
 
-- Added: `pkg cufile, const ParallelIoSupported` [Go targets: linux-arm64] (`CU_FILE_PARALLEL_IO_SUPPORTED`).
-- Added: `pkg cufile, func GetVersion() (int32, error)` [Go targets: linux-arm64] (`cuFileGetVersion`); check `HasGetVersion`.
+- Added: `pkg cufile, const ParallelIoSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_PARALLEL_IO_SUPPORTED`).
+- Added: `pkg cufile, func GetVersion() (int32, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetVersion`); check `HasGetVersion`.
 
 ### cupti
 
@@ -135,45 +135,45 @@ CUDA 12.3 (driver r545).
 
 Component version: `12.3.101`. Source profile: `profiles/linux-x86_64/cuda-12.3.2/redistrib.json`; archive SHA256 `e37d478d1e7a10490d55fb87a5ef379a18c648f3010e1d3687c4298ddc3e9e19`.
 
-- Added: `pkg driver, const DevAttrHandleTypeFabricSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED`).
-- Added: `pkg driver, const DevAttrMpsEnabled` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_MPS_ENABLED`).
-- Added: `pkg driver, const ErrLossyQuery` [Go targets: darwin-arm64] (`CUDA_ERROR_LOSSY_QUERY`).
-- Added: `pkg driver, const GraphCondTypeIf` [Go targets: darwin-arm64] (`CU_GRAPH_COND_TYPE_IF`).
-- Added: `pkg driver, const GraphCondTypeWhile` [Go targets: darwin-arm64] (`CU_GRAPH_COND_TYPE_WHILE`).
-- Added: `pkg driver, const GraphDebugDotFlagsConditionalNodeParams` [Go targets: darwin-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_CONDITIONAL_NODE_PARAMS`).
-- Added: `pkg driver, const GraphDependencyTypeDefault` [Go targets: darwin-arm64] (`CU_GRAPH_DEPENDENCY_TYPE_DEFAULT`).
-- Added: `pkg driver, const GraphDependencyTypeProgrammatic` [Go targets: darwin-arm64] (`CU_GRAPH_DEPENDENCY_TYPE_PROGRAMMATIC`).
-- Added: `pkg driver, const GraphNodeTypeConditional` [Go targets: darwin-arm64] (`CU_GRAPH_NODE_TYPE_CONDITIONAL`).
-- Added: `pkg driver, const JITMinCtaPerSm` [Go targets: darwin-arm64] (`CU_JIT_MIN_CTA_PER_SM`).
-- Added: `pkg driver, const LaunchAttributeLaunchCompletionEvent` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_LAUNCH_COMPLETION_EVENT`).
-- Added: `pkg driver, const MemHandleTypeFabric` [Go targets: darwin-arm64] (`CU_MEM_HANDLE_TYPE_FABRIC`).
-- Added: `pkg driver, method (Function) Name() (string, error)` [Go targets: darwin-arm64] (`cuFuncGetName`); check `HasFuncGetName`.
-- New variant: `pkg driver, method (Graph) AddDependenciesV2(*GraphNode, *GraphNode, *GraphEdgeData, uint) error` [Go targets: darwin-arm64] (`cuGraphAddDependencies_v2`); check `HasGraphAddDependenciesV2`.
-- New variant: `pkg driver, method (Graph) AddNodeV2(*GraphNode, *GraphEdgeData, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64] (`cuGraphAddNode_v2`); check `HasGraphAddNodeV2`.
-- Added: `pkg driver, method (Graph) ConditionalHandleCreate(Context, uint32, uint32) (uint64, error)` [Go targets: darwin-arm64] (`cuGraphConditionalHandleCreate`); check `HasGraphConditionalHandleCreate`.
-- New variant: `pkg driver, method (Graph) EdgesV2(*GraphNode, *GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64] (`cuGraphGetEdges_v2`); check `HasGraphGetEdgesV2`.
-- New variant: `pkg driver, method (Graph) RemoveDependenciesV2(*GraphNode, *GraphNode, *GraphEdgeData, uint) error` [Go targets: darwin-arm64] (`cuGraphRemoveDependencies_v2`); check `HasGraphRemoveDependenciesV2`.
-- New variant: `pkg driver, method (GraphNode) DependenciesV2(*GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64] (`cuGraphNodeGetDependencies_v2`); check `HasGraphNodeGetDependenciesV2`.
-- New variant: `pkg driver, method (GraphNode) DependentNodesV2(*GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64] (`cuGraphNodeGetDependentNodes_v2`); check `HasGraphNodeGetDependentNodesV2`.
-- Added: `pkg driver, method (Kernel) Name() (string, error)` [Go targets: darwin-arm64] (`cuKernelGetName`); check `HasKernelGetName`.
-- Added: `pkg driver, method (Stream) BeginCaptureToGraph(Graph, *GraphNode, *GraphEdgeData, uint, StreamCaptureMode) error` [Go targets: darwin-arm64] (`cuStreamBeginCaptureToGraph`); check `HasStreamBeginCaptureToGraph`.
-- New variant: `pkg driver, method (Stream) CaptureInfoV3(*StreamCaptureStatus, *uint64, *Graph, **GraphNode, **GraphEdgeData, *uint) error` [Go targets: darwin-arm64] (`cuStreamGetCaptureInfo_v3`); check `HasStreamGetCaptureInfoV3`.
-- New variant: `pkg driver, method (Stream) UpdateCaptureDependenciesV2(*GraphNode, *GraphEdgeData, uint, StreamupdatecapturedependenciesFlags) error` [Go targets: darwin-arm64] (`cuStreamUpdateCaptureDependencies_v2`); check `HasStreamUpdateCaptureDependenciesV2`.
-- Added: `pkg driver, type ConditionalNodeParams struct` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS`).
-- Added: `pkg driver, type ConditionalNodeParams struct, Ctx Context` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.ctx`).
-- Added: `pkg driver, type ConditionalNodeParams struct, Handle uint64` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.handle`).
-- Added: `pkg driver, type ConditionalNodeParams struct, PhGraphOut uintptr` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.phGraph_out`).
-- Added: `pkg driver, type ConditionalNodeParams struct, Size uint32` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.size`).
-- Added: `pkg driver, type ConditionalNodeParams struct, Type GraphConditionalNodeType` [Go targets: darwin-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.type`).
-- Added: `pkg driver, type GraphConditionalNodeType int32` [Go targets: darwin-arm64] (`CUgraphConditionalNodeType`).
-- Added: `pkg driver, type GraphDependencyType int32` [Go targets: darwin-arm64] (`CUgraphDependencyType`).
-- Added: `pkg driver, type GraphEdgeData struct` [Go targets: darwin-arm64] (`CUgraphEdgeData`).
-- Added: `pkg driver, type GraphEdgeData struct, FromPort uint8` [Go targets: darwin-arm64] (`CUgraphEdgeData.from_port`).
-- Added: `pkg driver, type GraphEdgeData struct, Reserved [5]uint8` [Go targets: darwin-arm64] (`CUgraphEdgeData.reserved`).
-- Added: `pkg driver, type GraphEdgeData struct, ToPort uint8` [Go targets: darwin-arm64] (`CUgraphEdgeData.to_port`).
-- Added: `pkg driver, type GraphEdgeData struct, Type uint8` [Go targets: darwin-arm64] (`CUgraphEdgeData.type`).
-- Added: `pkg driver, type MemFabricHandle struct` [Go targets: darwin-arm64] (`CUmemFabricHandle_v1`).
-- Added: `pkg driver, type MemFabricHandle struct, Data [64]uint8` [Go targets: darwin-arm64] (`CUmemFabricHandle_v1.data`).
+- Added: `pkg driver, const DevAttrHandleTypeFabricSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HANDLE_TYPE_FABRIC_SUPPORTED`).
+- Added: `pkg driver, const DevAttrMpsEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_MPS_ENABLED`).
+- Added: `pkg driver, const ErrLossyQuery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_LOSSY_QUERY`).
+- Added: `pkg driver, const GraphCondTypeIf` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_COND_TYPE_IF`).
+- Added: `pkg driver, const GraphCondTypeWhile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_COND_TYPE_WHILE`).
+- Added: `pkg driver, const GraphDebugDotFlagsConditionalNodeParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_CONDITIONAL_NODE_PARAMS`).
+- Added: `pkg driver, const GraphDependencyTypeDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_DEPENDENCY_TYPE_DEFAULT`).
+- Added: `pkg driver, const GraphDependencyTypeProgrammatic` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_DEPENDENCY_TYPE_PROGRAMMATIC`).
+- Added: `pkg driver, const GraphNodeTypeConditional` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_NODE_TYPE_CONDITIONAL`).
+- Added: `pkg driver, const JITMinCtaPerSm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_JIT_MIN_CTA_PER_SM`).
+- Added: `pkg driver, const LaunchAttributeLaunchCompletionEvent` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_LAUNCH_COMPLETION_EVENT`).
+- Added: `pkg driver, const MemHandleTypeFabric` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_HANDLE_TYPE_FABRIC`).
+- Added: `pkg driver, method (Function) Name() (string, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFuncGetName`); check `HasFuncGetName`.
+- New variant: `pkg driver, method (Graph) AddDependenciesV2(*GraphNode, *GraphNode, *GraphEdgeData, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphAddDependencies_v2`); check `HasGraphAddDependenciesV2`.
+- New variant: `pkg driver, method (Graph) AddNodeV2(*GraphNode, *GraphEdgeData, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphAddNode_v2`); check `HasGraphAddNodeV2`.
+- Added: `pkg driver, method (Graph) ConditionalHandleCreate(Context, uint32, uint32) (uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphConditionalHandleCreate`); check `HasGraphConditionalHandleCreate`.
+- New variant: `pkg driver, method (Graph) EdgesV2(*GraphNode, *GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphGetEdges_v2`); check `HasGraphGetEdgesV2`.
+- New variant: `pkg driver, method (Graph) RemoveDependenciesV2(*GraphNode, *GraphNode, *GraphEdgeData, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphRemoveDependencies_v2`); check `HasGraphRemoveDependenciesV2`.
+- New variant: `pkg driver, method (GraphNode) DependenciesV2(*GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetDependencies_v2`); check `HasGraphNodeGetDependenciesV2`.
+- New variant: `pkg driver, method (GraphNode) DependentNodesV2(*GraphNode, *GraphEdgeData, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetDependentNodes_v2`); check `HasGraphNodeGetDependentNodesV2`.
+- Added: `pkg driver, method (Kernel) Name() (string, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuKernelGetName`); check `HasKernelGetName`.
+- Added: `pkg driver, method (Stream) BeginCaptureToGraph(Graph, *GraphNode, *GraphEdgeData, uint, StreamCaptureMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamBeginCaptureToGraph`); check `HasStreamBeginCaptureToGraph`.
+- New variant: `pkg driver, method (Stream) CaptureInfoV3(*StreamCaptureStatus, *uint64, *Graph, **GraphNode, **GraphEdgeData, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetCaptureInfo_v3`); check `HasStreamGetCaptureInfoV3`.
+- New variant: `pkg driver, method (Stream) UpdateCaptureDependenciesV2(*GraphNode, *GraphEdgeData, uint, StreamupdatecapturedependenciesFlags) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamUpdateCaptureDependencies_v2`); check `HasStreamUpdateCaptureDependenciesV2`.
+- Added: `pkg driver, type ConditionalNodeParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS`).
+- Added: `pkg driver, type ConditionalNodeParams struct, Ctx Context` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.ctx`).
+- Added: `pkg driver, type ConditionalNodeParams struct, Handle uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.handle`).
+- Added: `pkg driver, type ConditionalNodeParams struct, PhGraphOut uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.phGraph_out`).
+- Added: `pkg driver, type ConditionalNodeParams struct, Size uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.size`).
+- Added: `pkg driver, type ConditionalNodeParams struct, Type GraphConditionalNodeType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CONDITIONAL_NODE_PARAMS.type`).
+- Added: `pkg driver, type GraphConditionalNodeType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphConditionalNodeType`).
+- Added: `pkg driver, type GraphDependencyType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphDependencyType`).
+- Added: `pkg driver, type GraphEdgeData struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphEdgeData`).
+- Added: `pkg driver, type GraphEdgeData struct, FromPort uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphEdgeData.from_port`).
+- Added: `pkg driver, type GraphEdgeData struct, Reserved [5]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphEdgeData.reserved`).
+- Added: `pkg driver, type GraphEdgeData struct, ToPort uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphEdgeData.to_port`).
+- Added: `pkg driver, type GraphEdgeData struct, Type uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphEdgeData.type`).
+- Added: `pkg driver, type MemFabricHandle struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemFabricHandle_v1`).
+- Added: `pkg driver, type MemFabricHandle struct, Data [64]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemFabricHandle_v1.data`).
 
 ### nvjitlink
 
@@ -187,49 +187,49 @@ CUDA 12.3 (driver r545).
 
 Component version: `12.3.101`. Source profile: `profiles/linux-x86_64/cuda-12.3.2/redistrib.json`; archive SHA256 `34ab12792d46a839012236608ec446a13f6e7775556f9122a7c33bc742b3b29d`.
 
-- Added: `pkg nvml, const EncoderQueryAV1` [Go targets: darwin-arm64] (`NVML_ENCODER_QUERY_AV1`).
-- Added: `pkg nvml, const ErrGpuNotFound` [Go targets: darwin-arm64] (`NVML_ERROR_GPU_NOT_FOUND`).
-- Added: `pkg nvml, const GpuIntstanceProfileCapsP2P` [Go targets: darwin-arm64] (`NVML_GPU_INTSTANCE_PROFILE_CAPS_P2P`).
-- Added: `pkg nvml, const PowerScopeMemory` [Go targets: darwin-arm64] (`NVML_POWER_SCOPE_MEMORY`).
-- Added: `pkg nvml, method (Device) C2cModeInfoV(*C2cModeInfoV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetC2cModeInfoV`); check `HasDeviceGetC2cModeInfoV`.
-- Added: `pkg nvml, method (Device) LastBBXFlushTime(*uint64, *uint) error` [Go targets: darwin-arm64] (`nvmlDeviceGetLastBBXFlushTime`); check `HasDeviceGetLastBBXFlushTime`.
-- Added: `pkg nvml, type C2cModeInfoV1 struct` [Go targets: darwin-arm64] (`nvmlC2cModeInfo_v1_t`).
-- Added: `pkg nvml, type C2cModeInfoV1 struct, IsC2cEnabled uint32` [Go targets: darwin-arm64] (`nvmlC2cModeInfo_v1_t.isC2cEnabled`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Capabilities uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.capabilities`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Id uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.id`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, InstanceCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.instanceCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, MultiprocessorCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.multiprocessorCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Name [96]uint8` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.name`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedCopyEngineCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedCopyEngineCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedDecoderCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedDecoderCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedEncoderCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedEncoderCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedJpegCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedJpegCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedOfaCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedOfaCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SliceCount uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sliceCount`).
-- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.version`).
-- Added: `pkg nvml, type GpuFabricInfo struct, CliqueId uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_t.cliqueId`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Capabilities uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.capabilities`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, CopyEngineCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.copyEngineCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, DecoderCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.decoderCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, EncoderCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.encoderCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Id uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.id`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, InstanceCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.instanceCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, JpegCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.jpegCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, MemorySizeMB uint64` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.memorySizeMB`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, MultiprocessorCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.multiprocessorCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Name [96]uint8` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.name`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, OfaCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.ofaCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, SliceCount uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.sliceCount`).
-- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.version`).
+- Added: `pkg nvml, const EncoderQueryAV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_ENCODER_QUERY_AV1`).
+- Added: `pkg nvml, const ErrGpuNotFound` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_ERROR_GPU_NOT_FOUND`).
+- Added: `pkg nvml, const GpuIntstanceProfileCapsP2P` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INTSTANCE_PROFILE_CAPS_P2P`).
+- Added: `pkg nvml, const PowerScopeMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SCOPE_MEMORY`).
+- Added: `pkg nvml, method (Device) C2cModeInfoV(*C2cModeInfoV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetC2cModeInfoV`); check `HasDeviceGetC2cModeInfoV`.
+- Added: `pkg nvml, method (Device) LastBBXFlushTime(*uint64, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetLastBBXFlushTime`); check `HasDeviceGetLastBBXFlushTime`.
+- Added: `pkg nvml, type C2cModeInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlC2cModeInfo_v1_t`).
+- Added: `pkg nvml, type C2cModeInfoV1 struct, IsC2cEnabled uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlC2cModeInfo_v1_t.isC2cEnabled`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Capabilities uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.capabilities`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Id uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.id`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, InstanceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.instanceCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, MultiprocessorCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.multiprocessorCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Name [96]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.name`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedCopyEngineCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedCopyEngineCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedDecoderCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedDecoderCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedEncoderCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedEncoderCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedJpegCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedJpegCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SharedOfaCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sharedOfaCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, SliceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.sliceCount`).
+- Added: `pkg nvml, type ComputeInstanceProfileInfoV3 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlComputeInstanceProfileInfo_v3_t.version`).
+- Added: `pkg nvml, type GpuFabricInfo struct, CliqueId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_t.cliqueId`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Capabilities uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.capabilities`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, CopyEngineCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.copyEngineCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, DecoderCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.decoderCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, EncoderCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.encoderCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Id uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.id`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, InstanceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.instanceCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, JpegCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.jpegCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, MemorySizeMB uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.memorySizeMB`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, MultiprocessorCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.multiprocessorCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Name [96]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.name`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, OfaCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.ofaCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, SliceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.sliceCount`).
+- Added: `pkg nvml, type GpuInstanceProfileInfoV3 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceProfileInfo_v3_t.version`).
 
 ### nvrtc
 
 Component version: `12.3.107`. Source profile: `profiles/linux-x86_64/cuda-12.3.2/redistrib.json`; archive SHA256 `bc9d2f9d8f8847f76cc936f61d66f55ea4a898294e1799e2a63480b553b60e0b`.
 
-- Added: `pkg nvrtc, option --jump-table-density` [Go targets: darwin-arm64] (`option:--jump-table-density`).
-- Added: `pkg nvrtc, option -jtd` [Go targets: darwin-arm64] (`option:-jtd`).
+- Added: `pkg nvrtc, option --jump-table-density` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--jump-table-density`).
+- Added: `pkg nvrtc, option -jtd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-jtd`).
 
 ### nvvm
 
@@ -249,11 +249,11 @@ No recorded API changes.
 
 Component version: `11.2.1.3`. Source profile: `profiles/linux-x86_64/cuda-12.4.1/redistrib.json`; archive SHA256 `0963b4b57fb7fe9217e97b494159ff4719f1abdc407b2dc215d71bae0576bb02`.
 
-- Added: `pkg cufft, const NvfftPlanPropertyInt64PatientJit` [Go targets: darwin-arm64] (`NVFFT_PLAN_PROPERTY_INT64_PATIENT_JIT`).
-- Added: `pkg cufft, method (Handle) PlanPropertyInt64(Property) (int64, error)` [Go targets: darwin-arm64] (`cufftGetPlanPropertyInt64`); check `HasGetPlanPropertyInt64`.
-- Added: `pkg cufft, method (Handle) ResetPlanProperty(Property) error` [Go targets: darwin-arm64] (`cufftResetPlanProperty`); check `HasResetPlanProperty`.
-- Added: `pkg cufft, method (Handle) SetPlanPropertyInt64(Property, int64) error` [Go targets: darwin-arm64] (`cufftSetPlanPropertyInt64`); check `HasSetPlanPropertyInt64`.
-- Added: `pkg cufft, type Property int32` [Go targets: darwin-arm64] (`cufftProperty`).
+- Added: `pkg cufft, const NvfftPlanPropertyInt64PatientJit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFFT_PLAN_PROPERTY_INT64_PATIENT_JIT`).
+- Added: `pkg cufft, method (Handle) PlanPropertyInt64(Property) (int64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cufftGetPlanPropertyInt64`); check `HasGetPlanPropertyInt64`.
+- Added: `pkg cufft, method (Handle) ResetPlanProperty(Property) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cufftResetPlanProperty`); check `HasResetPlanProperty`.
+- Added: `pkg cufft, method (Handle) SetPlanPropertyInt64(Property, int64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cufftSetPlanPropertyInt64`); check `HasSetPlanPropertyInt64`.
+- Added: `pkg cufft, type Property int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cufftProperty`).
 
 ### cufile
 
@@ -277,11 +277,11 @@ No recorded API changes.
 
 Component version: `12.3.1.170`. Source profile: `profiles/linux-x86_64/cuda-12.4.1/redistrib.json`; archive SHA256 `21b7e5c3afd8c3e761471c644b8bbf36cd528dd0f9d274becbeb09b79dd9bec5`.
 
-- Added: `pkg cusparse, const SpsmUpdateDiagonal` [Go targets: darwin-arm64] (`CUSPARSE_SPSM_UPDATE_DIAGONAL`).
-- Added: `pkg cusparse, const SpsmUpdateGeneral` [Go targets: darwin-arm64] (`CUSPARSE_SPSM_UPDATE_GENERAL`).
-- Added: `pkg cusparse, method (Handle) SpMVPreprocess(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error` [Go targets: darwin-arm64] (`cusparseSpMV_preprocess`); check `HasSpMVPreprocess`.
-- Added: `pkg cusparse, method (Handle) SpSMUpdateMatrix(SpSMDescr, driver.DevicePtr, SpSMUpdate) error` [Go targets: darwin-arm64] (`cusparseSpSM_updateMatrix`); check `HasSpSMUpdateMatrix`.
-- Added: `pkg cusparse, type SpSMUpdate int32` [Go targets: darwin-arm64] (`cusparseSpSMUpdate_t`).
+- Added: `pkg cusparse, const SpsmUpdateDiagonal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPSM_UPDATE_DIAGONAL`).
+- Added: `pkg cusparse, const SpsmUpdateGeneral` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPSM_UPDATE_GENERAL`).
+- Added: `pkg cusparse, method (Handle) SpMVPreprocess(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMV_preprocess`); check `HasSpMVPreprocess`.
+- Added: `pkg cusparse, method (Handle) SpSMUpdateMatrix(SpSMDescr, driver.DevicePtr, SpSMUpdate) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpSM_updateMatrix`); check `HasSpSMUpdateMatrix`.
+- Added: `pkg cusparse, type SpSMUpdate int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpSMUpdate_t`).
 
 ### driver
 
@@ -289,57 +289,57 @@ CUDA 12.4 (driver r550).
 
 Component version: `12.4.127`. Source profile: `profiles/linux-x86_64/cuda-12.4.1/redistrib.json`; archive SHA256 `0483bff9a36e7a44465db3cd42874f6f70f019297dcf803fbefcbf58d7448c8f`.
 
-- Added: `pkg driver, const AsyncNotificationTypeOverBudget` [Go targets: darwin-arm64] (`CU_ASYNC_NOTIFICATION_TYPE_OVER_BUDGET`).
-- Added: `pkg driver, const DevResourceTypeInvalid` [Go targets: darwin-arm64] (`CU_DEV_RESOURCE_TYPE_INVALID`).
-- Added: `pkg driver, const DevResourceTypeSm` [Go targets: darwin-arm64] (`CU_DEV_RESOURCE_TYPE_SM`).
-- Added: `pkg driver, const ErrFunctionNotLoaded` [Go targets: darwin-arm64] (`CUDA_ERROR_FUNCTION_NOT_LOADED`).
-- Added: `pkg driver, const ErrInvalidResourceConfiguration` [Go targets: darwin-arm64] (`CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION`).
-- Added: `pkg driver, const ErrInvalidResourceType` [Go targets: darwin-arm64] (`CUDA_ERROR_INVALID_RESOURCE_TYPE`).
-- Added: `pkg driver, const FunctionLoadingStateLoaded` [Go targets: darwin-arm64] (`CU_FUNCTION_LOADING_STATE_LOADED`).
-- Added: `pkg driver, const FunctionLoadingStateUnloaded` [Go targets: darwin-arm64] (`CU_FUNCTION_LOADING_STATE_UNLOADED`).
-- Added: `pkg driver, const GreenCtxDefaultStream` [Go targets: darwin-arm64] (`CU_GREEN_CTX_DEFAULT_STREAM`).
-- Added: `pkg driver, const JITMaxThreadsPerBlock` [Go targets: darwin-arm64] (`CU_JIT_MAX_THREADS_PER_BLOCK`).
-- Added: `pkg driver, const JITOverrideDirectiveValues` [Go targets: darwin-arm64] (`CU_JIT_OVERRIDE_DIRECTIVE_VALUES`).
-- Added: `pkg driver, const LaunchAttributeDeviceUpdatableKernelNode` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE`).
-- Added: `pkg driver, func CtxFromGreenCtx(GreenCtx) (Context, error)` [Go targets: darwin-arm64] (`cuCtxFromGreenCtx`); check `HasCtxFromGreenCtx`.
-- Added: `pkg driver, func DevResourceGenerateDesc(*DevResource, uint32) (DevResourceDesc, error)` [Go targets: darwin-arm64] (`cuDevResourceGenerateDesc`); check `HasDevResourceGenerateDesc`.
-- Added: `pkg driver, func DevSmResourceSplitByCount(*DevResource, *uint32, *DevResource, *DevResource, DevsmresourcesplitbycountFlags, uint32) error` [Go targets: darwin-arm64] (`cuDevSmResourceSplitByCount`); check `HasDevSmResourceSplitByCount`.
-- Added: `pkg driver, func NewGreenCtx(DevResourceDesc, Device, GreenctxcreateFlags) (GreenCtx, error)` [Go targets: darwin-arm64] (`cuGreenCtxCreate`); check `HasGreenCtxCreate`.
-- Added: `pkg driver, method (*GreenCtx) Close() error` [Go targets: darwin-arm64] (`cuGreenCtxDestroy`); check `HasGreenCtxDestroy`.
-- Added: `pkg driver, method (Context) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64] (`cuCtxGetDevResource`); check `HasCtxGetDevResource`.
-- Added: `pkg driver, method (Device) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64] (`cuDeviceGetDevResource`); check `HasDeviceGetDevResource`.
-- Added: `pkg driver, method (Device) RegisterAsyncNotification(uintptr, uintptr) (AsyncCallbackHandle, error)` [Go targets: darwin-arm64] (`cuDeviceRegisterAsyncNotification`); check `HasDeviceRegisterAsyncNotification`.
-- Added: `pkg driver, method (Device) UnregisterAsyncNotification(AsyncCallbackHandle) error` [Go targets: darwin-arm64] (`cuDeviceUnregisterAsyncNotification`); check `HasDeviceUnregisterAsyncNotification`.
-- Added: `pkg driver, method (Function) IsLoaded() (FunctionLoadingState, error)` [Go targets: darwin-arm64] (`cuFuncIsLoaded`); check `HasFuncIsLoaded`.
-- Added: `pkg driver, method (Function) Load() error` [Go targets: darwin-arm64] (`cuFuncLoad`); check `HasFuncLoad`.
-- Added: `pkg driver, method (Function) ParamInfo(uint) (uint, uint, error)` [Go targets: darwin-arm64] (`cuFuncGetParamInfo`); check `HasFuncGetParamInfo`.
-- Added: `pkg driver, method (GreenCtx) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64] (`cuGreenCtxGetDevResource`); check `HasGreenCtxGetDevResource`.
-- Added: `pkg driver, method (GreenCtx) RecordEvent(Event) error` [Go targets: darwin-arm64] (`cuGreenCtxRecordEvent`); check `HasGreenCtxRecordEvent`.
-- Added: `pkg driver, method (GreenCtx) WaitEvent(Event) error` [Go targets: darwin-arm64] (`cuGreenCtxWaitEvent`); check `HasGreenCtxWaitEvent`.
-- Added: `pkg driver, method (Kernel) ParamInfo(uint) (uint, uint, error)` [Go targets: darwin-arm64] (`cuKernelGetParamInfo`); check `HasKernelGetParamInfo`.
-- Added: `pkg driver, method (Library) EnumerateKernels(*Kernel, uint32) error` [Go targets: darwin-arm64] (`cuLibraryEnumerateKernels`); check `HasLibraryEnumerateKernels`.
-- Added: `pkg driver, method (Library) KernelCount() (uint32, error)` [Go targets: darwin-arm64] (`cuLibraryGetKernelCount`); check `HasLibraryGetKernelCount`.
-- Added: `pkg driver, method (Module) EnumerateFunctions(*Function, uint32) error` [Go targets: darwin-arm64] (`cuModuleEnumerateFunctions`); check `HasModuleEnumerateFunctions`.
-- Added: `pkg driver, method (Module) FunctionCount() (uint32, error)` [Go targets: darwin-arm64] (`cuModuleGetFunctionCount`); check `HasModuleGetFunctionCount`.
-- Added: `pkg driver, method (Stream) GreenCtx() (GreenCtx, error)` [Go targets: darwin-arm64] (`cuStreamGetGreenCtx`); check `HasStreamGetGreenCtx`.
-- Added: `pkg driver, type AsyncCallback func(uintptr, uintptr, AsyncCallbackHandle)` [Go targets: darwin-arm64] (`CUasyncCallback`).
-- Added: `pkg driver, type AsyncCallbackHandle uintptr` [Go targets: darwin-arm64] (`CUasyncCallbackHandle`).
-- Added: `pkg driver, type AsyncNotificationInfo struct` [Go targets: darwin-arm64] (`CUasyncNotificationInfo`).
-- Added: `pkg driver, type AsyncNotificationInfo struct, Info [1]uint64` [Go targets: darwin-arm64] (`CUasyncNotificationInfo.info`).
-- Added: `pkg driver, type AsyncNotificationInfo struct, Type AsyncNotificationType` [Go targets: darwin-arm64] (`CUasyncNotificationInfo.type`).
-- Added: `pkg driver, type AsyncNotificationType int32` [Go targets: darwin-arm64] (`CUasyncNotificationType`).
-- Added: `pkg driver, type DevResource struct` [Go targets: darwin-arm64] (`CUdevResource_v1`).
-- Added: `pkg driver, type DevResource struct, AnonymousUnion [10]uint32` [Go targets: darwin-arm64] (`CUdevResource_v1.anonymousUnion`).
-- Added: `pkg driver, type DevResource struct, InternalPadding [92]uint8` [Go targets: darwin-arm64] (`CUdevResource_v1._internal_padding`).
-- Added: `pkg driver, type DevResource struct, Type DevResourceType` [Go targets: darwin-arm64] (`CUdevResource_v1.type`).
-- Added: `pkg driver, type DevResourceDesc uintptr` [Go targets: darwin-arm64] (`CUdevResourceDesc`).
-- Added: `pkg driver, type DevResourceType int32` [Go targets: darwin-arm64] (`CUdevResourceType`).
-- Added: `pkg driver, type DevSmResource struct` [Go targets: darwin-arm64] (`CUdevSmResource`).
-- Added: `pkg driver, type DevSmResource struct, SmCount uint32` [Go targets: darwin-arm64] (`CUdevSmResource.smCount`).
-- Added: `pkg driver, type FunctionLoadingState int32` [Go targets: darwin-arm64] (`CUfunctionLoadingState`).
-- Added: `pkg driver, type GraphDeviceNode uintptr` [Go targets: darwin-arm64] (`CUgraphDeviceNode`).
-- Added: `pkg driver, type GreenCtx uintptr` [Go targets: darwin-arm64] (`CUgreenCtx`).
-- Added: `pkg driver, type GreenctxcreateFlags int32` [Go targets: darwin-arm64] (`CUgreenCtxCreate_flags`).
+- Added: `pkg driver, const AsyncNotificationTypeOverBudget` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ASYNC_NOTIFICATION_TYPE_OVER_BUDGET`).
+- Added: `pkg driver, const DevResourceTypeInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_RESOURCE_TYPE_INVALID`).
+- Added: `pkg driver, const DevResourceTypeSm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_RESOURCE_TYPE_SM`).
+- Added: `pkg driver, const ErrFunctionNotLoaded` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_FUNCTION_NOT_LOADED`).
+- Added: `pkg driver, const ErrInvalidResourceConfiguration` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_INVALID_RESOURCE_CONFIGURATION`).
+- Added: `pkg driver, const ErrInvalidResourceType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_INVALID_RESOURCE_TYPE`).
+- Added: `pkg driver, const FunctionLoadingStateLoaded` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FUNCTION_LOADING_STATE_LOADED`).
+- Added: `pkg driver, const FunctionLoadingStateUnloaded` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FUNCTION_LOADING_STATE_UNLOADED`).
+- Added: `pkg driver, const GreenCtxDefaultStream` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GREEN_CTX_DEFAULT_STREAM`).
+- Added: `pkg driver, const JITMaxThreadsPerBlock` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_JIT_MAX_THREADS_PER_BLOCK`).
+- Added: `pkg driver, const JITOverrideDirectiveValues` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_JIT_OVERRIDE_DIRECTIVE_VALUES`).
+- Added: `pkg driver, const LaunchAttributeDeviceUpdatableKernelNode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_DEVICE_UPDATABLE_KERNEL_NODE`).
+- Added: `pkg driver, func CtxFromGreenCtx(GreenCtx) (Context, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxFromGreenCtx`); check `HasCtxFromGreenCtx`.
+- Added: `pkg driver, func DevResourceGenerateDesc(*DevResource, uint32) (DevResourceDesc, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDevResourceGenerateDesc`); check `HasDevResourceGenerateDesc`.
+- Added: `pkg driver, func DevSmResourceSplitByCount(*DevResource, *uint32, *DevResource, *DevResource, DevsmresourcesplitbycountFlags, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDevSmResourceSplitByCount`); check `HasDevSmResourceSplitByCount`.
+- Added: `pkg driver, func NewGreenCtx(DevResourceDesc, Device, GreenctxcreateFlags) (GreenCtx, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxCreate`); check `HasGreenCtxCreate`.
+- Added: `pkg driver, method (*GreenCtx) Close() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxDestroy`); check `HasGreenCtxDestroy`.
+- Added: `pkg driver, method (Context) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxGetDevResource`); check `HasCtxGetDevResource`.
+- Added: `pkg driver, method (Device) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetDevResource`); check `HasDeviceGetDevResource`.
+- Added: `pkg driver, method (Device) RegisterAsyncNotification(uintptr, uintptr) (AsyncCallbackHandle, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceRegisterAsyncNotification`); check `HasDeviceRegisterAsyncNotification`.
+- Added: `pkg driver, method (Device) UnregisterAsyncNotification(AsyncCallbackHandle) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceUnregisterAsyncNotification`); check `HasDeviceUnregisterAsyncNotification`.
+- Added: `pkg driver, method (Function) IsLoaded() (FunctionLoadingState, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFuncIsLoaded`); check `HasFuncIsLoaded`.
+- Added: `pkg driver, method (Function) Load() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFuncLoad`); check `HasFuncLoad`.
+- Added: `pkg driver, method (Function) ParamInfo(uint) (uint, uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFuncGetParamInfo`); check `HasFuncGetParamInfo`.
+- Added: `pkg driver, method (GreenCtx) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxGetDevResource`); check `HasGreenCtxGetDevResource`.
+- Added: `pkg driver, method (GreenCtx) RecordEvent(Event) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxRecordEvent`); check `HasGreenCtxRecordEvent`.
+- Added: `pkg driver, method (GreenCtx) WaitEvent(Event) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxWaitEvent`); check `HasGreenCtxWaitEvent`.
+- Added: `pkg driver, method (Kernel) ParamInfo(uint) (uint, uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuKernelGetParamInfo`); check `HasKernelGetParamInfo`.
+- Added: `pkg driver, method (Library) EnumerateKernels(*Kernel, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLibraryEnumerateKernels`); check `HasLibraryEnumerateKernels`.
+- Added: `pkg driver, method (Library) KernelCount() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLibraryGetKernelCount`); check `HasLibraryGetKernelCount`.
+- Added: `pkg driver, method (Module) EnumerateFunctions(*Function, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuModuleEnumerateFunctions`); check `HasModuleEnumerateFunctions`.
+- Added: `pkg driver, method (Module) FunctionCount() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuModuleGetFunctionCount`); check `HasModuleGetFunctionCount`.
+- Added: `pkg driver, method (Stream) GreenCtx() (GreenCtx, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetGreenCtx`); check `HasStreamGetGreenCtx`.
+- Added: `pkg driver, type AsyncCallback func(uintptr, uintptr, AsyncCallbackHandle)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncCallback`).
+- Added: `pkg driver, type AsyncCallbackHandle uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncCallbackHandle`).
+- Added: `pkg driver, type AsyncNotificationInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncNotificationInfo`).
+- Added: `pkg driver, type AsyncNotificationInfo struct, Info [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncNotificationInfo.info`).
+- Added: `pkg driver, type AsyncNotificationInfo struct, Type AsyncNotificationType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncNotificationInfo.type`).
+- Added: `pkg driver, type AsyncNotificationType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUasyncNotificationType`).
+- Added: `pkg driver, type DevResource struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResource_v1`).
+- Added: `pkg driver, type DevResource struct, AnonymousUnion [10]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResource_v1.anonymousUnion`).
+- Added: `pkg driver, type DevResource struct, InternalPadding [92]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResource_v1._internal_padding`).
+- Added: `pkg driver, type DevResource struct, Type DevResourceType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResource_v1.type`).
+- Added: `pkg driver, type DevResourceDesc uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResourceDesc`).
+- Added: `pkg driver, type DevResourceType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResourceType`).
+- Added: `pkg driver, type DevSmResource struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource`).
+- Added: `pkg driver, type DevSmResource struct, SmCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource.smCount`).
+- Added: `pkg driver, type FunctionLoadingState int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUfunctionLoadingState`).
+- Added: `pkg driver, type GraphDeviceNode uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphDeviceNode`).
+- Added: `pkg driver, type GreenCtx uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgreenCtx`).
+- Added: `pkg driver, type GreenctxcreateFlags int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgreenCtxCreate_flags`).
 
 ### nvfatbin
 
@@ -360,152 +360,152 @@ CUDA 12.4 (driver r550).
 
 Component version: `12.4.127`. Source profile: `profiles/linux-x86_64/cuda-12.4.1/redistrib.json`; archive SHA256 `15af54c7d909f6e24db8b557e34276d70778fcb26f1969b7a9fe42abaa919265`.
 
-- Added: `pkg nvml, const CcKeyRotationThresholdAttackerAdvantageMax` [Go targets: darwin-arm64] (`NVML_CC_KEY_ROTATION_THRESHOLD_ATTACKER_ADVANTAGE_MAX`).
-- Added: `pkg nvml, const CcKeyRotationThresholdAttackerAdvantageMin` [Go targets: darwin-arm64] (`NVML_CC_KEY_ROTATION_THRESHOLD_ATTACKER_ADVANTAGE_MIN`).
-- Added: `pkg nvml, const CcSystemMultigpuNone` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_MULTIGPU_NONE`).
-- Added: `pkg nvml, const CcSystemMultigpuProtectedPcie` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_MULTIGPU_PROTECTED_PCIE`).
-- Added: `pkg nvml, const DeviceVgpuCapComputeMediaEngineGpu` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_COMPUTE_MEDIA_ENGINE_GPU`).
-- Added: `pkg nvml, const DeviceVgpuCapDeviceStreaming` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_DEVICE_STREAMING`).
-- Added: `pkg nvml, const DeviceVgpuCapMiniQuarterGpu` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_MINI_QUARTER_GPU`).
-- Added: `pkg nvml, const EncoderQueryUnknown` [Go targets: darwin-arm64] (`NVML_ENCODER_QUERY_UNKNOWN`).
-- Added: `pkg nvml, const ErrInvalidState` [Go targets: darwin-arm64] (`NVML_ERROR_INVALID_STATE`).
-- Added: `pkg nvml, const FieldDevIsMigModeIndependentMigQueryCapable` [Go targets: darwin-arm64] (`NVML_FI_DEV_IS_MIG_MODE_INDEPENDENT_MIG_QUERY_CAPABLE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwFalse` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_FALSE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwTrue` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_TRUE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftDegradedBw` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_DEGRADED_BW`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthDegradedBw` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_DEGRADED_BW`).
-- Added: `pkg nvml, const InvalidVgpuPlacementId` [Go targets: darwin-arm64] (`NVML_INVALID_VGPU_PLACEMENT_ID`).
-- Added: `pkg nvml, const JpgUtilizationSamples` [Go targets: darwin-arm64] (`NVML_JPG_UTILIZATION_SAMPLES`).
-- Added: `pkg nvml, const OfaUtilizationSamples` [Go targets: darwin-arm64] (`NVML_OFA_UTILIZATION_SAMPLES`).
-- Added: `pkg nvml, const P2PCapsIndexPci` [Go targets: darwin-arm64] (`NVML_P2P_CAPS_INDEX_PCI`).
-- Added: `pkg nvml, func SystemGetConfComputeKeyRotationThresholdInfo(*ConfComputeGetKeyRotationThresholdInfo) error` [Go targets: darwin-arm64] (`nvmlSystemGetConfComputeKeyRotationThresholdInfo`); check `HasSystemGetConfComputeKeyRotationThresholdInfo`.
-- Added: `pkg nvml, func SystemGetConfComputeSettings(*SystemConfComputeSettings) error` [Go targets: darwin-arm64] (`nvmlSystemGetConfComputeSettings`); check `HasSystemGetConfComputeSettings`.
-- Added: `pkg nvml, func SystemGetConfComputeSettingsV1(*SystemConfComputeSettings) error` [Go targets: darwin-arm64] (`nvmlSystemGetConfComputeSettings`); check `HasSystemGetConfComputeSettingsV1`.
-- Added: `pkg nvml, func SystemSetConfComputeKeyRotationThresholdInfo(*ConfComputeSetKeyRotationThresholdInfo) error` [Go targets: darwin-arm64] (`nvmlSystemSetConfComputeKeyRotationThresholdInfo`); check `HasSystemSetConfComputeKeyRotationThresholdInfo`.
-- Buffer wrapper available: `pkg nvml, method (Device) GpuFabricInfoV(*GpuFabricInfoV2) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuFabricInfoV`); physical entry introduced in CUDA 12.4; buffer `nvmlGpuFabricInfo_v2_t` introduced in CUDA 12.4; check `HasDeviceGetGpuFabricInfoV`.
-- Added: `pkg nvml, method (Device) NumaNodeId() (uint32, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNumaNodeId`); check `HasDeviceGetNumaNodeId`.
-- Added: `pkg nvml, method (Device) PciInfoExt() (PciInfoExt, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetPciInfoExt`); check `HasDeviceGetPciInfoExt`.
-- Added: `pkg nvml, method (Device) ProcessesUtilizationInfo(*ProcessesUtilizationInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetProcessesUtilizationInfo`); check `HasDeviceGetProcessesUtilizationInfo`.
-- Added: `pkg nvml, method (Device) SetVgpuCapabilities(DeviceVgpuCapability, EnableState) error` [Go targets: darwin-arm64] (`nvmlDeviceSetVgpuCapabilities`); check `HasDeviceSetVgpuCapabilities`.
-- Added: `pkg nvml, method (Device) SetVgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64] (`nvmlDeviceSetVgpuHeterogeneousMode`); check `HasDeviceSetVgpuHeterogeneousMode`.
-- Added: `pkg nvml, method (Device) SramEccErrorStatus(*EccSramErrorStatus) error` [Go targets: darwin-arm64] (`nvmlDeviceGetSramEccErrorStatus`); check `HasDeviceGetSramEccErrorStatus`.
-- Added: `pkg nvml, method (Device) VgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuHeterogeneousMode`); check `HasDeviceGetVgpuHeterogeneousMode`.
-- Added: `pkg nvml, method (Device) VgpuInstancesUtilizationInfo(*VgpuInstancesUtilizationInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuInstancesUtilizationInfo`); check `HasDeviceGetVgpuInstancesUtilizationInfo`.
-- Added: `pkg nvml, method (Device) VgpuProcessesUtilizationInfo(*VgpuProcessesUtilizationInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuProcessesUtilizationInfo`); check `HasDeviceGetVgpuProcessesUtilizationInfo`.
-- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeCreatablePlacements(VgpuTypeId, *VgpuPlacementListV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuTypeCreatablePlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v1_t` introduced in CUDA 12.4; check `HasDeviceGetVgpuTypeCreatablePlacements`.
-- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeSupportedPlacements(VgpuTypeId, *VgpuPlacementListV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuTypeSupportedPlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v1_t` introduced in CUDA 12.4; check `HasDeviceGetVgpuTypeSupportedPlacements`.
-- Added: `pkg nvml, method (VgpuInstance) PlacementId(*VgpuPlacementId) error` [Go targets: darwin-arm64] (`nvmlVgpuInstanceGetPlacementId`); check `HasVgpuInstanceGetPlacementId`.
-- Added: `pkg nvml, method (VgpuTypeId) FbReservation() (uint64, error)` [Go targets: darwin-arm64] (`nvmlVgpuTypeGetFbReservation`); check `HasVgpuTypeGetFbReservation`.
-- Added: `pkg nvml, method (VgpuTypeId) GspHeapSize() (uint64, error)` [Go targets: darwin-arm64] (`nvmlVgpuTypeGetGspHeapSize`); check `HasVgpuTypeGetGspHeapSize`.
-- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct` [Go targets: darwin-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t`).
-- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct, AttackerAdvantage uint64` [Go targets: darwin-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t.attackerAdvantage`).
-- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t.version`).
-- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct` [Go targets: darwin-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t`).
-- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct, MaxAttackerAdvantage uint64` [Go targets: darwin-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t.maxAttackerAdvantage`).
-- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t.version`).
-- Added: `pkg nvml, type EccSramErrorStatus struct` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateCor uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateCor`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketL2 uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketL2`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketMcu uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketMcu`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketOther uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketOther`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketPcie uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketPcie`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketSm uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketSm`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncParity uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncParity`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncSecDed uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncSecDed`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, BThresholdExceeded uint32` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.bThresholdExceeded`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, Version uint32` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.version`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileCor uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileCor`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileUncParity uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileUncParity`).
-- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileUncSecDed uint64` [Go targets: darwin-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileUncSecDed`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, CliqueId uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.cliqueId`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.clusterUuid`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, HealthMask uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.healthMask`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, State GpuFabricState` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.state`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, Status Result` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.status`).
-- Added: `pkg nvml, type GpuFabricInfoV2 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v2_t.version`).
-- Added: `pkg nvml, type PciInfoExt struct` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t`).
-- Added: `pkg nvml, type PciInfoExt struct, BaseClass uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.baseClass`).
-- Added: `pkg nvml, type PciInfoExt struct, Bus uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.bus`).
-- Added: `pkg nvml, type PciInfoExt struct, BusId [32]uint8` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.busId`).
-- Added: `pkg nvml, type PciInfoExt struct, Device uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.device`).
-- Added: `pkg nvml, type PciInfoExt struct, Domain uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.domain`).
-- Added: `pkg nvml, type PciInfoExt struct, PciDeviceId uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.pciDeviceId`).
-- Added: `pkg nvml, type PciInfoExt struct, PciSubSystemId uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.pciSubSystemId`).
-- Added: `pkg nvml, type PciInfoExt struct, SubClass uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.subClass`).
-- Added: `pkg nvml, type PciInfoExt struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPciInfoExt_v1_t.version`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, DecUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.decUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, EncUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.encUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, JpgUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.jpgUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, MemUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.memUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, OfaUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.ofaUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, Pid uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.pid`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, SmUtil uint32` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.smUtil`).
-- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64] (`nvmlProcessUtilizationInfo_v1_t.timeStamp`).
-- Added: `pkg nvml, type ProcessesUtilizationInfo struct` [Go targets: darwin-arm64] (`nvmlProcessesUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type ProcessesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64] (`nvmlProcessesUtilizationInfo_v1_t.lastSeenTimeStamp`).
-- Added: `pkg nvml, type ProcessesUtilizationInfo struct, ProcUtilArray uintptr` [Go targets: darwin-arm64] (`nvmlProcessesUtilizationInfo_v1_t.procUtilArray`).
-- Added: `pkg nvml, type ProcessesUtilizationInfo struct, ProcessSamplesCount uint32` [Go targets: darwin-arm64] (`nvmlProcessesUtilizationInfo_v1_t.processSamplesCount`).
-- Added: `pkg nvml, type ProcessesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlProcessesUtilizationInfo_v1_t.version`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct, CcFeature uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t.ccFeature`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct, DevToolsMode uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t.devToolsMode`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct, Environment uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t.environment`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct, MultiGpuMode uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t.multiGpuMode`).
-- Added: `pkg nvml, type SystemConfComputeSettings struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v1_t.version`).
-- Added: `pkg nvml, type VgpuHeterogeneousMode struct` [Go targets: darwin-arm64] (`nvmlVgpuHeterogeneousMode_v1_t`).
-- Added: `pkg nvml, type VgpuHeterogeneousMode struct, Mode uint32` [Go targets: darwin-arm64] (`nvmlVgpuHeterogeneousMode_v1_t.mode`).
-- Added: `pkg nvml, type VgpuHeterogeneousMode struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuHeterogeneousMode_v1_t.version`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, DecUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.decUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, EncUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.encUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, JpgUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.jpgUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, MemUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.memUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, OfaUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.ofaUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, SmUtil Value` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.smUtil`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.timeStamp`).
-- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, VgpuInstance VgpuInstance` [Go targets: darwin-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.vgpuInstance`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.lastSeenTimeStamp`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, SampleValType ValueType` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.sampleValType`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, VgpuInstanceCount uint32` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.vgpuInstanceCount`).
-- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, VgpuUtilArray uintptr` [Go targets: darwin-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.vgpuUtilArray`).
-- Added: `pkg nvml, type VgpuPlacementId struct` [Go targets: darwin-arm64] (`nvmlVgpuPlacementId_v1_t`).
-- Added: `pkg nvml, type VgpuPlacementId struct, PlacementId uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementId_v1_t.placementId`).
-- Added: `pkg nvml, type VgpuPlacementId struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementId_v1_t.version`).
-- Added: `pkg nvml, type VgpuPlacementListV1 struct` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v1_t`).
-- Added: `pkg nvml, type VgpuPlacementListV1 struct, Count uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v1_t.count`).
-- Added: `pkg nvml, type VgpuPlacementListV1 struct, PlacementIds uintptr` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v1_t.placementIds`).
-- Added: `pkg nvml, type VgpuPlacementListV1 struct, PlacementSize uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v1_t.placementSize`).
-- Added: `pkg nvml, type VgpuPlacementListV1 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v1_t.version`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, DecUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.decUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, EncUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.encUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, JpgUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.jpgUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, MemUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.memUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, OfaUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.ofaUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, Pid uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.pid`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, ProcessName [64]uint8` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.processName`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, SmUtil uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.smUtil`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.timeStamp`).
-- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, VgpuInstance VgpuInstance` [Go targets: darwin-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.vgpuInstance`).
-- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t`).
-- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.lastSeenTimeStamp`).
-- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, VgpuProcUtilArray uintptr` [Go targets: darwin-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.vgpuProcUtilArray`).
-- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, VgpuProcessCount uint32` [Go targets: darwin-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.vgpuProcessCount`).
+- Added: `pkg nvml, const CcKeyRotationThresholdAttackerAdvantageMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_KEY_ROTATION_THRESHOLD_ATTACKER_ADVANTAGE_MAX`).
+- Added: `pkg nvml, const CcKeyRotationThresholdAttackerAdvantageMin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_KEY_ROTATION_THRESHOLD_ATTACKER_ADVANTAGE_MIN`).
+- Added: `pkg nvml, const CcSystemMultigpuNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_MULTIGPU_NONE`).
+- Added: `pkg nvml, const CcSystemMultigpuProtectedPcie` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_MULTIGPU_PROTECTED_PCIE`).
+- Added: `pkg nvml, const DeviceVgpuCapComputeMediaEngineGpu` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_COMPUTE_MEDIA_ENGINE_GPU`).
+- Added: `pkg nvml, const DeviceVgpuCapDeviceStreaming` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_DEVICE_STREAMING`).
+- Added: `pkg nvml, const DeviceVgpuCapMiniQuarterGpu` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_MINI_QUARTER_GPU`).
+- Added: `pkg nvml, const EncoderQueryUnknown` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_ENCODER_QUERY_UNKNOWN`).
+- Added: `pkg nvml, const ErrInvalidState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_ERROR_INVALID_STATE`).
+- Added: `pkg nvml, const FieldDevIsMigModeIndependentMigQueryCapable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_IS_MIG_MODE_INDEPENDENT_MIG_QUERY_CAPABLE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwFalse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_FALSE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskDegradedBwTrue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_DEGRADED_BW_TRUE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftDegradedBw` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_DEGRADED_BW`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthDegradedBw` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_DEGRADED_BW`).
+- Added: `pkg nvml, const InvalidVgpuPlacementId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_INVALID_VGPU_PLACEMENT_ID`).
+- Added: `pkg nvml, const JpgUtilizationSamples` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_JPG_UTILIZATION_SAMPLES`).
+- Added: `pkg nvml, const OfaUtilizationSamples` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OFA_UTILIZATION_SAMPLES`).
+- Added: `pkg nvml, const P2PCapsIndexPci` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_P2P_CAPS_INDEX_PCI`).
+- Added: `pkg nvml, func SystemGetConfComputeKeyRotationThresholdInfo(*ConfComputeGetKeyRotationThresholdInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetConfComputeKeyRotationThresholdInfo`); check `HasSystemGetConfComputeKeyRotationThresholdInfo`.
+- Added: `pkg nvml, func SystemGetConfComputeSettings(*SystemConfComputeSettings) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetConfComputeSettings`); check `HasSystemGetConfComputeSettings`.
+- Added: `pkg nvml, func SystemGetConfComputeSettingsV1(*SystemConfComputeSettings) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetConfComputeSettings`); check `HasSystemGetConfComputeSettingsV1`.
+- Added: `pkg nvml, func SystemSetConfComputeKeyRotationThresholdInfo(*ConfComputeSetKeyRotationThresholdInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemSetConfComputeKeyRotationThresholdInfo`); check `HasSystemSetConfComputeKeyRotationThresholdInfo`.
+- Buffer wrapper available: `pkg nvml, method (Device) GpuFabricInfoV(*GpuFabricInfoV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuFabricInfoV`); physical entry introduced in CUDA 12.4; buffer `nvmlGpuFabricInfo_v2_t` introduced in CUDA 12.4; check `HasDeviceGetGpuFabricInfoV`.
+- Added: `pkg nvml, method (Device) NumaNodeId() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNumaNodeId`); check `HasDeviceGetNumaNodeId`.
+- Added: `pkg nvml, method (Device) PciInfoExt() (PciInfoExt, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPciInfoExt`); check `HasDeviceGetPciInfoExt`.
+- Added: `pkg nvml, method (Device) ProcessesUtilizationInfo(*ProcessesUtilizationInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetProcessesUtilizationInfo`); check `HasDeviceGetProcessesUtilizationInfo`.
+- Added: `pkg nvml, method (Device) SetVgpuCapabilities(DeviceVgpuCapability, EnableState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetVgpuCapabilities`); check `HasDeviceSetVgpuCapabilities`.
+- Added: `pkg nvml, method (Device) SetVgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetVgpuHeterogeneousMode`); check `HasDeviceSetVgpuHeterogeneousMode`.
+- Added: `pkg nvml, method (Device) SramEccErrorStatus(*EccSramErrorStatus) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetSramEccErrorStatus`); check `HasDeviceGetSramEccErrorStatus`.
+- Added: `pkg nvml, method (Device) VgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuHeterogeneousMode`); check `HasDeviceGetVgpuHeterogeneousMode`.
+- Added: `pkg nvml, method (Device) VgpuInstancesUtilizationInfo(*VgpuInstancesUtilizationInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuInstancesUtilizationInfo`); check `HasDeviceGetVgpuInstancesUtilizationInfo`.
+- Added: `pkg nvml, method (Device) VgpuProcessesUtilizationInfo(*VgpuProcessesUtilizationInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuProcessesUtilizationInfo`); check `HasDeviceGetVgpuProcessesUtilizationInfo`.
+- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeCreatablePlacements(VgpuTypeId, *VgpuPlacementListV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuTypeCreatablePlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v1_t` introduced in CUDA 12.4; check `HasDeviceGetVgpuTypeCreatablePlacements`.
+- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeSupportedPlacements(VgpuTypeId, *VgpuPlacementListV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuTypeSupportedPlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v1_t` introduced in CUDA 12.4; check `HasDeviceGetVgpuTypeSupportedPlacements`.
+- Added: `pkg nvml, method (VgpuInstance) PlacementId(*VgpuPlacementId) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceGetPlacementId`); check `HasVgpuInstanceGetPlacementId`.
+- Added: `pkg nvml, method (VgpuTypeId) FbReservation() (uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeGetFbReservation`); check `HasVgpuTypeGetFbReservation`.
+- Added: `pkg nvml, method (VgpuTypeId) GspHeapSize() (uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeGetGspHeapSize`); check `HasVgpuTypeGetGspHeapSize`.
+- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t`).
+- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct, AttackerAdvantage uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t.attackerAdvantage`).
+- Added: `pkg nvml, type ConfComputeGetKeyRotationThresholdInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeGetKeyRotationThresholdInfo_v1_t.version`).
+- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t`).
+- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct, MaxAttackerAdvantage uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t.maxAttackerAdvantage`).
+- Added: `pkg nvml, type ConfComputeSetKeyRotationThresholdInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlConfComputeSetKeyRotationThresholdInfo_v1_t.version`).
+- Added: `pkg nvml, type EccSramErrorStatus struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateCor uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateCor`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketL2 uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketL2`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketMcu uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketMcu`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketOther uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketOther`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketPcie uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketPcie`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncBucketSm uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncBucketSm`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncParity uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncParity`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, AggregateUncSecDed uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.aggregateUncSecDed`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, BThresholdExceeded uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.bThresholdExceeded`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.version`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileCor uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileCor`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileUncParity uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileUncParity`).
+- Added: `pkg nvml, type EccSramErrorStatus struct, VolatileUncSecDed uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramErrorStatus_v1_t.volatileUncSecDed`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, CliqueId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.cliqueId`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.clusterUuid`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, HealthMask uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.healthMask`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, State GpuFabricState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.state`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, Status Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.status`).
+- Added: `pkg nvml, type GpuFabricInfoV2 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v2_t.version`).
+- Added: `pkg nvml, type PciInfoExt struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t`).
+- Added: `pkg nvml, type PciInfoExt struct, BaseClass uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.baseClass`).
+- Added: `pkg nvml, type PciInfoExt struct, Bus uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.bus`).
+- Added: `pkg nvml, type PciInfoExt struct, BusId [32]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.busId`).
+- Added: `pkg nvml, type PciInfoExt struct, Device uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.device`).
+- Added: `pkg nvml, type PciInfoExt struct, Domain uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.domain`).
+- Added: `pkg nvml, type PciInfoExt struct, PciDeviceId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.pciDeviceId`).
+- Added: `pkg nvml, type PciInfoExt struct, PciSubSystemId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.pciSubSystemId`).
+- Added: `pkg nvml, type PciInfoExt struct, SubClass uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.subClass`).
+- Added: `pkg nvml, type PciInfoExt struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPciInfoExt_v1_t.version`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, DecUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.decUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, EncUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.encUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, JpgUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.jpgUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, MemUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.memUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, OfaUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.ofaUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, Pid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.pid`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, SmUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.smUtil`).
+- Added: `pkg nvml, type ProcessUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessUtilizationInfo_v1_t.timeStamp`).
+- Added: `pkg nvml, type ProcessesUtilizationInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessesUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type ProcessesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessesUtilizationInfo_v1_t.lastSeenTimeStamp`).
+- Added: `pkg nvml, type ProcessesUtilizationInfo struct, ProcUtilArray uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessesUtilizationInfo_v1_t.procUtilArray`).
+- Added: `pkg nvml, type ProcessesUtilizationInfo struct, ProcessSamplesCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessesUtilizationInfo_v1_t.processSamplesCount`).
+- Added: `pkg nvml, type ProcessesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessesUtilizationInfo_v1_t.version`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct, CcFeature uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t.ccFeature`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct, DevToolsMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t.devToolsMode`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct, Environment uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t.environment`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct, MultiGpuMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t.multiGpuMode`).
+- Added: `pkg nvml, type SystemConfComputeSettings struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v1_t.version`).
+- Added: `pkg nvml, type VgpuHeterogeneousMode struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuHeterogeneousMode_v1_t`).
+- Added: `pkg nvml, type VgpuHeterogeneousMode struct, Mode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuHeterogeneousMode_v1_t.mode`).
+- Added: `pkg nvml, type VgpuHeterogeneousMode struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuHeterogeneousMode_v1_t.version`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, DecUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.decUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, EncUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.encUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, JpgUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.jpgUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, MemUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.memUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, OfaUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.ofaUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, SmUtil Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.smUtil`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.timeStamp`).
+- Added: `pkg nvml, type VgpuInstanceUtilizationInfoV1 struct, VgpuInstance VgpuInstance` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceUtilizationInfo_v1_t.vgpuInstance`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.lastSeenTimeStamp`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, SampleValType ValueType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.sampleValType`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, VgpuInstanceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.vgpuInstanceCount`).
+- Added: `pkg nvml, type VgpuInstancesUtilizationInfo struct, VgpuUtilArray uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstancesUtilizationInfo_v1_t.vgpuUtilArray`).
+- Added: `pkg nvml, type VgpuPlacementId struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementId_v1_t`).
+- Added: `pkg nvml, type VgpuPlacementId struct, PlacementId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementId_v1_t.placementId`).
+- Added: `pkg nvml, type VgpuPlacementId struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementId_v1_t.version`).
+- Added: `pkg nvml, type VgpuPlacementListV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v1_t`).
+- Added: `pkg nvml, type VgpuPlacementListV1 struct, Count uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v1_t.count`).
+- Added: `pkg nvml, type VgpuPlacementListV1 struct, PlacementIds uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v1_t.placementIds`).
+- Added: `pkg nvml, type VgpuPlacementListV1 struct, PlacementSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v1_t.placementSize`).
+- Added: `pkg nvml, type VgpuPlacementListV1 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v1_t.version`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, DecUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.decUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, EncUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.encUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, JpgUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.jpgUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, MemUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.memUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, OfaUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.ofaUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, Pid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.pid`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, ProcessName [64]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.processName`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, SmUtil uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.smUtil`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, TimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.timeStamp`).
+- Added: `pkg nvml, type VgpuProcessUtilizationInfoV1 struct, VgpuInstance VgpuInstance` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessUtilizationInfo_v1_t.vgpuInstance`).
+- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t`).
+- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, LastSeenTimeStamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.lastSeenTimeStamp`).
+- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, VgpuProcUtilArray uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.vgpuProcUtilArray`).
+- Added: `pkg nvml, type VgpuProcessesUtilizationInfo struct, VgpuProcessCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuProcessesUtilizationInfo_v1_t.vgpuProcessCount`).
 
 ### nvrtc
 
 Component version: `12.4.127`. Source profile: `profiles/linux-x86_64/cuda-12.4.1/redistrib.json`; archive SHA256 `b5e7a984fcf05d3123684d7926e595306d31fbf99f9b19e9a0d268a02fc75827`.
 
-- Added: `pkg nvrtc, option --fdevice-syntax-only` [Go targets: darwin-arm64] (`option:--fdevice-syntax-only`).
-- Added: `pkg nvrtc, option --minimal` [Go targets: darwin-arm64] (`option:--minimal`).
-- Added: `pkg nvrtc, option -fdevice-syntax-only` [Go targets: darwin-arm64] (`option:-fdevice-syntax-only`).
-- Added: `pkg nvrtc, option -minimal` [Go targets: darwin-arm64] (`option:-minimal`).
+- Added: `pkg nvrtc, option --fdevice-syntax-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--fdevice-syntax-only`).
+- Added: `pkg nvrtc, option --minimal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--minimal`).
+- Added: `pkg nvrtc, option -fdevice-syntax-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-fdevice-syntax-only`).
+- Added: `pkg nvrtc, option -minimal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-minimal`).
 
 ### nvvm
 
@@ -525,7 +525,7 @@ No recorded API changes.
 
 Component version: `11.2.3.61`. Source profile: `profiles/linux-x86_64/cuda-12.5.1/redistrib.json`; archive SHA256 `c69cc32712f2396aaf497894945572e8c3e2668b89614e1a56c2d8e3cece4e54`.
 
-- Added: `pkg cufft, const NvfftPlanPropertyInt64MaxNumHostThreads` [Go targets: darwin-arm64] (`NVFFT_PLAN_PROPERTY_INT64_MAX_NUM_HOST_THREADS`).
+- Added: `pkg cufft, const NvfftPlanPropertyInt64MaxNumHostThreads` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFFT_PLAN_PROPERTY_INT64_MAX_NUM_HOST_THREADS`).
 
 ### cufile
 
@@ -549,7 +549,7 @@ No recorded API changes.
 
 Component version: `12.5.1.3`. Source profile: `profiles/linux-x86_64/cuda-12.5.1/redistrib.json`; archive SHA256 `2b1c4295f7c5d57b986268086ee3e05b599afcc6fe303ccacf393cda2a7b1aff`.
 
-- Added: `pkg cusparse, const SpmmBsrALG1` [Go targets: darwin-arm64] (`CUSPARSE_SPMM_BSR_ALG1`).
+- Added: `pkg cusparse, const SpmmBsrALG1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMM_BSR_ALG1`).
 
 ### driver
 
@@ -557,62 +557,62 @@ CUDA 12.5 (driver r555).
 
 Component version: `12.5.82`. Source profile: `profiles/linux-x86_64/cuda-12.5.1/redistrib.json`; archive SHA256 `2e92179494712a41e9ba979ac81909cccbc7cbbadac9c3e0fd217fd410270df5`.
 
-- Added: `pkg driver, const AdFormatAyuv` [Go targets: darwin-arm64] (`CU_AD_FORMAT_AYUV`).
-- Added: `pkg driver, const AdFormatNV16` [Go targets: darwin-arm64] (`CU_AD_FORMAT_NV16`).
-- Added: `pkg driver, const AdFormatP010` [Go targets: darwin-arm64] (`CU_AD_FORMAT_P010`).
-- Added: `pkg driver, const AdFormatP016` [Go targets: darwin-arm64] (`CU_AD_FORMAT_P016`).
-- Added: `pkg driver, const AdFormatP210` [Go targets: darwin-arm64] (`CU_AD_FORMAT_P210`).
-- Added: `pkg driver, const AdFormatP216` [Go targets: darwin-arm64] (`CU_AD_FORMAT_P216`).
-- Added: `pkg driver, const AdFormatY210` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y210`).
-- Added: `pkg driver, const AdFormatY216` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y216`).
-- Added: `pkg driver, const AdFormatY410` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y410`).
-- Added: `pkg driver, const AdFormatY416` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y416`).
-- Added: `pkg driver, const AdFormatY444Planar10` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y444_PLANAR10`).
-- Added: `pkg driver, const AdFormatY444Planar8` [Go targets: darwin-arm64] (`CU_AD_FORMAT_Y444_PLANAR8`).
-- Added: `pkg driver, const AdFormatYUY2` [Go targets: darwin-arm64] (`CU_AD_FORMAT_YUY2`).
-- Added: `pkg driver, const CigDataTypeD3d12CommandQueue` [Go targets: darwin-arm64] (`CIG_DATA_TYPE_D3D12_COMMAND_QUEUE`).
-- Added: `pkg driver, const CoredumpDefaultFlags` [Go targets: darwin-arm64] (`CU_COREDUMP_DEFAULT_FLAGS`).
-- Added: `pkg driver, const CoredumpLightweightFlags` [Go targets: darwin-arm64] (`CU_COREDUMP_LIGHTWEIGHT_FLAGS`).
-- Added: `pkg driver, const CoredumpSettingsCoredumpGenerationFlags` [Go targets: darwin-arm64] (`CU_COREDUMP_GENERATION_FLAGS`).
-- Added: `pkg driver, const CoredumpSkipAbort` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_ABORT`).
-- Added: `pkg driver, const CoredumpSkipGlobalMemory` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_GLOBAL_MEMORY`).
-- Added: `pkg driver, const CoredumpSkipLocalMemory` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_LOCAL_MEMORY`).
-- Added: `pkg driver, const CoredumpSkipNonrelocatedElfImages` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_NONRELOCATED_ELF_IMAGES`).
-- Added: `pkg driver, const CoredumpSkipSharedMemory` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_SHARED_MEMORY`).
-- Added: `pkg driver, const DevAttrD3d12CigSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_D3D12_CIG_SUPPORTED`).
-- Added: `pkg driver, const DevSmResourceSplitIgnoreSmCoscheduling` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_SPLIT_IGNORE_SM_COSCHEDULING`).
-- Added: `pkg driver, const DevSmResourceSplitMaxPotentialClusterSize` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_SPLIT_MAX_POTENTIAL_CLUSTER_SIZE`).
-- Added: `pkg driver, const LaunchAttributePreferredSharedMemoryCarveout` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT`).
-- Added: `pkg driver, const LimitCigEnabled` [Go targets: darwin-arm64] (`CU_LIMIT_CIG_ENABLED`).
-- Added: `pkg driver, const LimitCigShmemFallbackEnabled` [Go targets: darwin-arm64] (`CU_LIMIT_CIG_SHMEM_FALLBACK_ENABLED`).
-- Added: `pkg driver, const LimitShmemSize` [Go targets: darwin-arm64] (`CU_LIMIT_SHMEM_SIZE`).
-- New variant: `pkg driver, func CtxCreateV4(*CtxCreateParams, CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64] (`cuCtxCreate_v4`); check `HasCtxCreateV4`.
-- Added: `pkg driver, method (Context) RecordEvent(Event) error` [Go targets: darwin-arm64] (`cuCtxRecordEvent`); check `HasCtxRecordEvent`.
-- Added: `pkg driver, method (Context) WaitEvent(Event) error` [Go targets: darwin-arm64] (`cuCtxWaitEvent`); check `HasCtxWaitEvent`.
-- Added: `pkg driver, method (GreenCtx) StreamCreate(StreamFlags, int32) (Stream, error)` [Go targets: darwin-arm64] (`cuGreenCtxStreamCreate`); check `HasGreenCtxStreamCreate`.
-- Added: `pkg driver, method (Kernel) Library() (Library, error)` [Go targets: darwin-arm64] (`cuKernelGetLibrary`); check `HasKernelGetLibrary`.
-- New variant: `pkg driver, method (Stream) CtxV2() (Context, GreenCtx, error)` [Go targets: darwin-arm64] (`cuStreamGetCtx_v2`); check `HasStreamGetCtxV2`.
-- Added: `pkg driver, type CigDataType int32` [Go targets: darwin-arm64] (`CUcigDataType`).
-- Added: `pkg driver, type CoredumpGenerationFlags uint32` [Go targets: darwin-arm64] (`CUCoredumpGenerationFlags`).
-- Added: `pkg driver, type CtxCigParam struct` [Go targets: darwin-arm64] (`CUctxCigParam`).
-- Added: `pkg driver, type CtxCigParam struct, SharedData uintptr` [Go targets: darwin-arm64] (`CUctxCigParam.sharedData`).
-- Added: `pkg driver, type CtxCigParam struct, SharedDataType CigDataType` [Go targets: darwin-arm64] (`CUctxCigParam.sharedDataType`).
-- Added: `pkg driver, type CtxCreateParams struct` [Go targets: darwin-arm64] (`CUctxCreateParams`).
-- Added: `pkg driver, type CtxCreateParams struct, CigParams uintptr` [Go targets: darwin-arm64] (`CUctxCreateParams.cigParams`).
-- Added: `pkg driver, type CtxCreateParams struct, ExecAffinityParams uintptr` [Go targets: darwin-arm64] (`CUctxCreateParams.execAffinityParams`).
-- Added: `pkg driver, type CtxCreateParams struct, NumExecAffinityParams int32` [Go targets: darwin-arm64] (`CUctxCreateParams.numExecAffinityParams`).
+- Added: `pkg driver, const AdFormatAyuv` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_AYUV`).
+- Added: `pkg driver, const AdFormatNV16` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_NV16`).
+- Added: `pkg driver, const AdFormatP010` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_P010`).
+- Added: `pkg driver, const AdFormatP016` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_P016`).
+- Added: `pkg driver, const AdFormatP210` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_P210`).
+- Added: `pkg driver, const AdFormatP216` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_P216`).
+- Added: `pkg driver, const AdFormatY210` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y210`).
+- Added: `pkg driver, const AdFormatY216` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y216`).
+- Added: `pkg driver, const AdFormatY410` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y410`).
+- Added: `pkg driver, const AdFormatY416` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y416`).
+- Added: `pkg driver, const AdFormatY444Planar10` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y444_PLANAR10`).
+- Added: `pkg driver, const AdFormatY444Planar8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_Y444_PLANAR8`).
+- Added: `pkg driver, const AdFormatYUY2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_YUY2`).
+- Added: `pkg driver, const CigDataTypeD3d12CommandQueue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CIG_DATA_TYPE_D3D12_COMMAND_QUEUE`).
+- Added: `pkg driver, const CoredumpDefaultFlags` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_DEFAULT_FLAGS`).
+- Added: `pkg driver, const CoredumpLightweightFlags` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_LIGHTWEIGHT_FLAGS`).
+- Added: `pkg driver, const CoredumpSettingsCoredumpGenerationFlags` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_GENERATION_FLAGS`).
+- Added: `pkg driver, const CoredumpSkipAbort` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_ABORT`).
+- Added: `pkg driver, const CoredumpSkipGlobalMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_GLOBAL_MEMORY`).
+- Added: `pkg driver, const CoredumpSkipLocalMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_LOCAL_MEMORY`).
+- Added: `pkg driver, const CoredumpSkipNonrelocatedElfImages` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_NONRELOCATED_ELF_IMAGES`).
+- Added: `pkg driver, const CoredumpSkipSharedMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_SHARED_MEMORY`).
+- Added: `pkg driver, const DevAttrD3d12CigSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_D3D12_CIG_SUPPORTED`).
+- Added: `pkg driver, const DevSmResourceSplitIgnoreSmCoscheduling` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_SPLIT_IGNORE_SM_COSCHEDULING`).
+- Added: `pkg driver, const DevSmResourceSplitMaxPotentialClusterSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_SPLIT_MAX_POTENTIAL_CLUSTER_SIZE`).
+- Added: `pkg driver, const LaunchAttributePreferredSharedMemoryCarveout` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_PREFERRED_SHARED_MEMORY_CARVEOUT`).
+- Added: `pkg driver, const LimitCigEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LIMIT_CIG_ENABLED`).
+- Added: `pkg driver, const LimitCigShmemFallbackEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LIMIT_CIG_SHMEM_FALLBACK_ENABLED`).
+- Added: `pkg driver, const LimitShmemSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LIMIT_SHMEM_SIZE`).
+- New variant: `pkg driver, func CtxCreateV4(*CtxCreateParams, CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxCreate_v4`); check `HasCtxCreateV4`.
+- Added: `pkg driver, method (Context) RecordEvent(Event) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxRecordEvent`); check `HasCtxRecordEvent`.
+- Added: `pkg driver, method (Context) WaitEvent(Event) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxWaitEvent`); check `HasCtxWaitEvent`.
+- Added: `pkg driver, method (GreenCtx) StreamCreate(StreamFlags, int32) (Stream, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxStreamCreate`); check `HasGreenCtxStreamCreate`.
+- Added: `pkg driver, method (Kernel) Library() (Library, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuKernelGetLibrary`); check `HasKernelGetLibrary`.
+- New variant: `pkg driver, method (Stream) CtxV2() (Context, GreenCtx, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetCtx_v2`); check `HasStreamGetCtxV2`.
+- Added: `pkg driver, type CigDataType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcigDataType`).
+- Added: `pkg driver, type CoredumpGenerationFlags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUCoredumpGenerationFlags`).
+- Added: `pkg driver, type CtxCigParam struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCigParam`).
+- Added: `pkg driver, type CtxCigParam struct, SharedData uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCigParam.sharedData`).
+- Added: `pkg driver, type CtxCigParam struct, SharedDataType CigDataType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCigParam.sharedDataType`).
+- Added: `pkg driver, type CtxCreateParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCreateParams`).
+- Added: `pkg driver, type CtxCreateParams struct, CigParams uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCreateParams.cigParams`).
+- Added: `pkg driver, type CtxCreateParams struct, ExecAffinityParams uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCreateParams.execAffinityParams`).
+- Added: `pkg driver, type CtxCreateParams struct, NumExecAffinityParams int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUctxCreateParams.numExecAffinityParams`).
 
 ### nvfatbin
 
 Component version: `12.5.82`. Source profile: `profiles/linux-x86_64/cuda-12.5.1/redistrib.json`; archive SHA256 `d04cc1a3ff99cd2022a10293beec12f3590344fe23ef3dc0eff5178a65a8c728`.
 
-- Added: `pkg nvfatbin, const ErrIdentifierReuse` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_IDENTIFIER_REUSE`).
-- Added: `pkg nvfatbin, const ErrInvalidIndex` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_INVALID_INDEX`).
-- Added: `pkg nvfatbin, const ErrMissingFatbin` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_MISSING_FATBIN`).
-- Added: `pkg nvfatbin, const ErrMissingPtxArch` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_MISSING_PTX_ARCH`).
-- Added: `pkg nvfatbin, const ErrPtxArchMismatch` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_PTX_ARCH_MISMATCH`).
-- Added: `pkg nvfatbin, method (Handle) AddIndex(unsafe.Pointer, uint, string) error` [Go targets: darwin-arm64] (`nvFatbinAddIndex`); check `HasAddIndex`.
-- Added: `pkg nvfatbin, method (Handle) AddReloc(unsafe.Pointer, uint) error` [Go targets: darwin-arm64] (`nvFatbinAddReloc`); check `HasAddReloc`.
+- Added: `pkg nvfatbin, const ErrIdentifierReuse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_IDENTIFIER_REUSE`).
+- Added: `pkg nvfatbin, const ErrInvalidIndex` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_INVALID_INDEX`).
+- Added: `pkg nvfatbin, const ErrMissingFatbin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_MISSING_FATBIN`).
+- Added: `pkg nvfatbin, const ErrMissingPtxArch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_MISSING_PTX_ARCH`).
+- Added: `pkg nvfatbin, const ErrPtxArchMismatch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_PTX_ARCH_MISMATCH`).
+- Added: `pkg nvfatbin, method (Handle) AddIndex(unsafe.Pointer, uint, string) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvFatbinAddIndex`); check `HasAddIndex`.
+- Added: `pkg nvfatbin, method (Handle) AddReloc(unsafe.Pointer, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvFatbinAddReloc`); check `HasAddReloc`.
 
 ### nvjitlink
 
@@ -626,26 +626,26 @@ CUDA 12.5 (driver r555).
 
 Component version: `12.5.82`. Source profile: `profiles/linux-x86_64/cuda-12.5.1/redistrib.json`; archive SHA256 `52991dfd16427cf7c99b808b3ff259a1064cec11a8663c7a76611704d4990903`.
 
-- Added: `pkg nvml, const DriverMcdm` [Go targets: darwin-arm64] (`NVML_DRIVER_MCDM`).
-- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdMax` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_MAX`).
-- Added: `pkg nvml, const FieldDevPcieCountRxBytes` [Go targets: darwin-arm64] (`NVML_FI_DEV_PCIE_COUNT_RX_BYTES`).
-- Added: `pkg nvml, const FieldDevPcieCountTxBytes` [Go targets: darwin-arm64] (`NVML_FI_DEV_PCIE_COUNT_TX_BYTES`).
-- Added: `pkg nvml, const TemperatureThresholdGpsCurr` [Go targets: darwin-arm64] (`NVML_TEMPERATURE_THRESHOLD_GPS_CURR`).
-- Added: `pkg nvml, method (Device) Capabilities() (DeviceCapabilities, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetCapabilities`); check `HasDeviceGetCapabilities`.
-- Added: `pkg nvml, method (Device) ClockOffsets(*ClockOffset) error` [Go targets: darwin-arm64] (`nvmlDeviceGetClockOffsets`); check `HasDeviceGetClockOffsets`.
-- New variant: `pkg nvml, method (Device) DriverModelV2(*DriverModel, *DriverModel) error` [Go targets: darwin-arm64] (`nvmlDeviceGetDriverModel_v2`); check `HasDeviceGetDriverModelV2`.
-- Added: `pkg nvml, method (Device) SetClockOffsets(*ClockOffset) error` [Go targets: darwin-arm64] (`nvmlDeviceSetClockOffsets`); check `HasDeviceSetClockOffsets`.
-- Added: `pkg nvml, type ClockOffset struct` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t`).
-- Added: `pkg nvml, type ClockOffset struct, ClockOffsetMHz int32` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.clockOffsetMHz`).
-- Added: `pkg nvml, type ClockOffset struct, MaxClockOffsetMHz int32` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.maxClockOffsetMHz`).
-- Added: `pkg nvml, type ClockOffset struct, MinClockOffsetMHz int32` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.minClockOffsetMHz`).
-- Added: `pkg nvml, type ClockOffset struct, Pstate Pstates` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.pstate`).
-- Added: `pkg nvml, type ClockOffset struct, Type ClockType` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.type`).
-- Added: `pkg nvml, type ClockOffset struct, Version uint32` [Go targets: darwin-arm64] (`nvmlClockOffset_v1_t.version`).
-- Added: `pkg nvml, type DeviceCapabilities struct` [Go targets: darwin-arm64] (`nvmlDeviceCapabilities_v1_t`).
-- Added: `pkg nvml, type DeviceCapabilities struct, CapMask uint32` [Go targets: darwin-arm64] (`nvmlDeviceCapabilities_v1_t.capMask`).
-- Added: `pkg nvml, type DeviceCapabilities struct, Version uint32` [Go targets: darwin-arm64] (`nvmlDeviceCapabilities_v1_t.version`).
-- Removed from NVIDIA headers: `pkg nvml, method (Device) DriverModelV1(*DriverModel, *DriverModel) error` [Go targets: darwin-arm64] (`nvmlDeviceGetDriverModel`); check `HasDeviceGetDriverModelV1`.
+- Added: `pkg nvml, const DriverMcdm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DRIVER_MCDM`).
+- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_MAX`).
+- Added: `pkg nvml, const FieldDevPcieCountRxBytes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_PCIE_COUNT_RX_BYTES`).
+- Added: `pkg nvml, const FieldDevPcieCountTxBytes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_PCIE_COUNT_TX_BYTES`).
+- Added: `pkg nvml, const TemperatureThresholdGpsCurr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_TEMPERATURE_THRESHOLD_GPS_CURR`).
+- Added: `pkg nvml, method (Device) Capabilities() (DeviceCapabilities, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetCapabilities`); check `HasDeviceGetCapabilities`.
+- Added: `pkg nvml, method (Device) ClockOffsets(*ClockOffset) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetClockOffsets`); check `HasDeviceGetClockOffsets`.
+- New variant: `pkg nvml, method (Device) DriverModelV2(*DriverModel, *DriverModel) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetDriverModel_v2`); check `HasDeviceGetDriverModelV2`.
+- Added: `pkg nvml, method (Device) SetClockOffsets(*ClockOffset) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetClockOffsets`); check `HasDeviceSetClockOffsets`.
+- Added: `pkg nvml, type ClockOffset struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t`).
+- Added: `pkg nvml, type ClockOffset struct, ClockOffsetMHz int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.clockOffsetMHz`).
+- Added: `pkg nvml, type ClockOffset struct, MaxClockOffsetMHz int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.maxClockOffsetMHz`).
+- Added: `pkg nvml, type ClockOffset struct, MinClockOffsetMHz int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.minClockOffsetMHz`).
+- Added: `pkg nvml, type ClockOffset struct, Pstate Pstates` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.pstate`).
+- Added: `pkg nvml, type ClockOffset struct, Type ClockType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.type`).
+- Added: `pkg nvml, type ClockOffset struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClockOffset_v1_t.version`).
+- Added: `pkg nvml, type DeviceCapabilities struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCapabilities_v1_t`).
+- Added: `pkg nvml, type DeviceCapabilities struct, CapMask uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCapabilities_v1_t.capMask`).
+- Added: `pkg nvml, type DeviceCapabilities struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCapabilities_v1_t.version`).
+- Removed from NVIDIA headers: `pkg nvml, method (Device) DriverModelV1(*DriverModel, *DriverModel) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetDriverModel`); check `HasDeviceGetDriverModelV1`.
 
 ### nvrtc
 
@@ -703,14 +703,14 @@ CUDA 12.6 (driver r560).
 
 Component version: `12.6.77`. Source profile: `profiles/linux-x86_64/cuda-12.6.3/redistrib.json`; archive SHA256 `f74689258a60fd9c5bdfa7679458527a55e22442691ba678dcfaeffbf4391ef9`.
 
-- Added: `pkg driver, const CoredumpSkipConstbankMemory` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_CONSTBANK_MEMORY`).
-- Added: `pkg driver, type MemPoolProps struct, Usage uint16` [Go targets: darwin-arm64] (`CUmemPoolProps_v1.usage`).
+- Added: `pkg driver, const CoredumpSkipConstbankMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_CONSTBANK_MEMORY`).
+- Added: `pkg driver, type MemPoolProps struct, Usage uint16` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemPoolProps_v1.usage`).
 
 ### nvfatbin
 
 Component version: `12.6.77`. Source profile: `profiles/linux-x86_64/cuda-12.6.3/redistrib.json`; archive SHA256 `a4046f5337656af57bb3861dd80207143dc928c3ff9a12670fb982f1e3e17ee5`.
 
-- Added: `pkg nvfatbin, const ErrInternalPtxOption` [Go targets: darwin-arm64] (`NVFATBIN_ERROR_INTERNAL_PTX_OPTION`).
+- Added: `pkg nvfatbin, const ErrInternalPtxOption` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFATBIN_ERROR_INTERNAL_PTX_OPTION`).
 
 ### nvjitlink
 
@@ -724,74 +724,74 @@ CUDA 12.6 (driver r560).
 
 Component version: `12.6.77`. Source profile: `profiles/linux-x86_64/cuda-12.6.3/redistrib.json`; archive SHA256 `bf297acf16ddc9340859180c5395689fcd890c1e3295915851de3977f306d601`.
 
-- Added: `pkg nvml, const DeviceArchBlackwell` [Go targets: darwin-arm64] (`NVML_DEVICE_ARCH_BLACKWELL`).
-- Added: `pkg nvml, const DeviceVgpuCapWarmUpdate` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_WARM_UPDATE`).
-- Added: `pkg nvml, const EventTypeDramRetirementEvent` [Go targets: darwin-arm64] (`nvmlEventTypeDramRetirementEvent`).
-- Added: `pkg nvml, const EventTypeDramRetirementFailure` [Go targets: darwin-arm64] (`nvmlEventTypeDramRetirementFailure`).
-- Added: `pkg nvml, const EventTypeFatalPoisonError` [Go targets: darwin-arm64] (`nvmlEventTypeFatalPoisonError`).
-- Added: `pkg nvml, const EventTypeNonFatalPoisonError` [Go targets: darwin-arm64] (`nvmlEventTypeNonFatalPoisonError`).
-- Added: `pkg nvml, const EventTypeSingleBitEccErrorStorm` [Go targets: darwin-arm64] (`nvmlEventTypeSingleBitEccErrorStorm`).
-- Added: `pkg nvml, const FieldDevDrainAndResetStatus` [Go targets: darwin-arm64] (`NVML_FI_DEV_DRAIN_AND_RESET_STATUS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountBufferOverrunErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountEffectiveBer` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_BER`).
-- Added: `pkg nvml, const FieldDevNvlinkCountEffectiveErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoveryEvents` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoveryFailedEvents` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoverySuccessfulEvents` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountLocalLinkIntegrityErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountMalformedPacketErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBer` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane0` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE0`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane1` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE1`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRcvBytes` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_BYTES`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRcvErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRcvGeneralErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRcvPackets` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_PACKETS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRcvRemoteErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountSymbolBer` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_SYMBOL_BER`).
-- Added: `pkg nvml, const FieldDevNvlinkCountSymbolErrors` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountVL15Dropped` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_VL15_DROPPED`).
-- Added: `pkg nvml, const FieldDevNvlinkCountXmitBytes` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_BYTES`).
-- Added: `pkg nvml, const FieldDevNvlinkCountXmitDiscards` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_DISCARDS`).
-- Added: `pkg nvml, const FieldDevNvlinkCountXmitPackets` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_PACKETS`).
-- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdMin` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_MIN`).
-- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdSupported` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_SUPPORTED`).
-- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdUnits` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_UNITS`).
-- Added: `pkg nvml, const FieldDevPcieInboundAtomicsMask` [Go targets: darwin-arm64] (`NVML_FI_DEV_PCIE_INBOUND_ATOMICS_MASK`).
-- Added: `pkg nvml, const FieldDevPcieOutboundAtomicsMask` [Go targets: darwin-arm64] (`NVML_FI_DEV_PCIE_OUTBOUND_ATOMICS_MASK`).
-- Added: `pkg nvml, const FieldDevResetStatus` [Go targets: darwin-arm64] (`NVML_FI_DEV_RESET_STATUS`).
-- Added: `pkg nvml, const GpmMetricNvofa1Util` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVOFA_1_UTIL`).
-- Added: `pkg nvml, const NvlinkLowPowerThresholdUnit100us` [Go targets: darwin-arm64] (`NVML_NVLINK_LOW_POWER_THRESHOLD_UNIT_100US`).
-- Added: `pkg nvml, const NvlinkLowPowerThresholdUnit50US` [Go targets: darwin-arm64] (`NVML_NVLINK_LOW_POWER_THRESHOLD_UNIT_50US`).
-- Added: `pkg nvml, const PcieAtomicsCapCas128` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS128`).
-- Added: `pkg nvml, const PcieAtomicsCapCas32` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS32`).
-- Added: `pkg nvml, const PcieAtomicsCapCas64` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS64`).
-- Added: `pkg nvml, const PcieAtomicsCapFetchadd32` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_FETCHADD32`).
-- Added: `pkg nvml, const PcieAtomicsCapFetchadd64` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_FETCHADD64`).
-- Added: `pkg nvml, const PcieAtomicsCapSwap32` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_SWAP32`).
-- Added: `pkg nvml, const PcieAtomicsCapSwap64` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_CAP_SWAP64`).
-- Added: `pkg nvml, const PcieAtomicsOpsMax` [Go targets: darwin-arm64] (`NVML_PCIE_ATOMICS_OPS_MAX`).
-- Added: `pkg nvml, const ValueTypeUnsignedShort` [Go targets: darwin-arm64] (`NVML_VALUE_TYPE_UNSIGNED_SHORT`).
-- Added: `pkg nvml, const VgpuDriverCapWarmUpdate` [Go targets: darwin-arm64] (`NVML_VGPU_DRIVER_CAP_WARM_UPDATE`).
-- Added: `pkg nvml, func SystemGetDriverBranch(*SystemDriverBranchInfo, uint32) error` [Go targets: darwin-arm64] (`nvmlSystemGetDriverBranch`); check `HasSystemGetDriverBranch`.
-- Added: `pkg nvml, method (VgpuTypeId) BAR1Info(*VgpuTypeBar1Info) error` [Go targets: darwin-arm64] (`nvmlVgpuTypeGetBAR1Info`); check `HasVgpuTypeGetBAR1Info`.
-- Added: `pkg nvml, type SystemDriverBranchInfo struct` [Go targets: darwin-arm64] (`nvmlSystemDriverBranchInfo_v1_t`).
-- Added: `pkg nvml, type SystemDriverBranchInfo struct, Branch [80]uint8` [Go targets: darwin-arm64] (`nvmlSystemDriverBranchInfo_v1_t.branch`).
-- Added: `pkg nvml, type SystemDriverBranchInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemDriverBranchInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuTypeBar1Info struct` [Go targets: darwin-arm64] (`nvmlVgpuTypeBar1Info_v1_t`).
-- Added: `pkg nvml, type VgpuTypeBar1Info struct, Bar1Size uint64` [Go targets: darwin-arm64] (`nvmlVgpuTypeBar1Info_v1_t.bar1Size`).
-- Added: `pkg nvml, type VgpuTypeBar1Info struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuTypeBar1Info_v1_t.version`).
+- Added: `pkg nvml, const DeviceArchBlackwell` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ARCH_BLACKWELL`).
+- Added: `pkg nvml, const DeviceVgpuCapWarmUpdate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_WARM_UPDATE`).
+- Added: `pkg nvml, const EventTypeDramRetirementEvent` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeDramRetirementEvent`).
+- Added: `pkg nvml, const EventTypeDramRetirementFailure` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeDramRetirementFailure`).
+- Added: `pkg nvml, const EventTypeFatalPoisonError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeFatalPoisonError`).
+- Added: `pkg nvml, const EventTypeNonFatalPoisonError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeNonFatalPoisonError`).
+- Added: `pkg nvml, const EventTypeSingleBitEccErrorStorm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeSingleBitEccErrorStorm`).
+- Added: `pkg nvml, const FieldDevDrainAndResetStatus` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_DRAIN_AND_RESET_STATUS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountBufferOverrunErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_BUFFER_OVERRUN_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountEffectiveBer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_BER`).
+- Added: `pkg nvml, const FieldDevNvlinkCountEffectiveErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_EFFECTIVE_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoveryEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_EVENTS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoveryFailedEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_FAILED_EVENTS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountLinkRecoverySuccessfulEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LINK_RECOVERY_SUCCESSFUL_EVENTS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountLocalLinkIntegrityErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_LOCAL_LINK_INTEGRITY_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountMalformedPacketErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_MALFORMED_PACKET_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE0`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE1`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRcvBytes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_BYTES`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRcvErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRcvGeneralErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_GENERAL_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRcvPackets` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_PACKETS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRcvRemoteErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RCV_REMOTE_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountSymbolBer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_SYMBOL_BER`).
+- Added: `pkg nvml, const FieldDevNvlinkCountSymbolErrors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_SYMBOL_ERRORS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountVL15Dropped` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_VL15_DROPPED`).
+- Added: `pkg nvml, const FieldDevNvlinkCountXmitBytes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_BYTES`).
+- Added: `pkg nvml, const FieldDevNvlinkCountXmitDiscards` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_DISCARDS`).
+- Added: `pkg nvml, const FieldDevNvlinkCountXmitPackets` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_XMIT_PACKETS`).
+- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdMin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_MIN`).
+- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_SUPPORTED`).
+- Added: `pkg nvml, const FieldDevNvlinkGetPowerThresholdUnits` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_GET_POWER_THRESHOLD_UNITS`).
+- Added: `pkg nvml, const FieldDevPcieInboundAtomicsMask` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_PCIE_INBOUND_ATOMICS_MASK`).
+- Added: `pkg nvml, const FieldDevPcieOutboundAtomicsMask` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_PCIE_OUTBOUND_ATOMICS_MASK`).
+- Added: `pkg nvml, const FieldDevResetStatus` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_RESET_STATUS`).
+- Added: `pkg nvml, const GpmMetricNvofa1Util` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVOFA_1_UTIL`).
+- Added: `pkg nvml, const NvlinkLowPowerThresholdUnit100us` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_LOW_POWER_THRESHOLD_UNIT_100US`).
+- Added: `pkg nvml, const NvlinkLowPowerThresholdUnit50US` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_LOW_POWER_THRESHOLD_UNIT_50US`).
+- Added: `pkg nvml, const PcieAtomicsCapCas128` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS128`).
+- Added: `pkg nvml, const PcieAtomicsCapCas32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS32`).
+- Added: `pkg nvml, const PcieAtomicsCapCas64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_CAS64`).
+- Added: `pkg nvml, const PcieAtomicsCapFetchadd32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_FETCHADD32`).
+- Added: `pkg nvml, const PcieAtomicsCapFetchadd64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_FETCHADD64`).
+- Added: `pkg nvml, const PcieAtomicsCapSwap32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_SWAP32`).
+- Added: `pkg nvml, const PcieAtomicsCapSwap64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_CAP_SWAP64`).
+- Added: `pkg nvml, const PcieAtomicsOpsMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PCIE_ATOMICS_OPS_MAX`).
+- Added: `pkg nvml, const ValueTypeUnsignedShort` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VALUE_TYPE_UNSIGNED_SHORT`).
+- Added: `pkg nvml, const VgpuDriverCapWarmUpdate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_DRIVER_CAP_WARM_UPDATE`).
+- Added: `pkg nvml, func SystemGetDriverBranch(*SystemDriverBranchInfo, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetDriverBranch`); check `HasSystemGetDriverBranch`.
+- Added: `pkg nvml, method (VgpuTypeId) BAR1Info(*VgpuTypeBar1Info) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeGetBAR1Info`); check `HasVgpuTypeGetBAR1Info`.
+- Added: `pkg nvml, type SystemDriverBranchInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemDriverBranchInfo_v1_t`).
+- Added: `pkg nvml, type SystemDriverBranchInfo struct, Branch [80]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemDriverBranchInfo_v1_t.branch`).
+- Added: `pkg nvml, type SystemDriverBranchInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemDriverBranchInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuTypeBar1Info struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeBar1Info_v1_t`).
+- Added: `pkg nvml, type VgpuTypeBar1Info struct, Bar1Size uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeBar1Info_v1_t.bar1Size`).
+- Added: `pkg nvml, type VgpuTypeBar1Info struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeBar1Info_v1_t.version`).
 
 ### nvrtc
 
 Component version: `12.6.85`. Source profile: `profiles/linux-x86_64/cuda-12.6.3/redistrib.json`; archive SHA256 `a4289ba86f0deeccf4e1d94c58559eae4c8184fcb6eaade8fcab45584e6cf402`.
 
-- Added: `pkg nvrtc, option --device-stack-protector` [Go targets: darwin-arm64] (`option:--device-stack-protector`).
-- Added: `pkg nvrtc, option --device-stack-protector=false` [Go targets: darwin-arm64] (`value:--device-stack-protector=false`).
-- Added: `pkg nvrtc, option --device-stack-protector=true` [Go targets: darwin-arm64] (`value:--device-stack-protector=true`).
-- Added: `pkg nvrtc, option -device-stack-protector` [Go targets: darwin-arm64] (`option:-device-stack-protector`).
-- Added: `pkg nvrtc, option -device-stack-protector=false` [Go targets: darwin-arm64] (`value:-device-stack-protector=false`).
-- Added: `pkg nvrtc, option -device-stack-protector=true` [Go targets: darwin-arm64] (`value:-device-stack-protector=true`).
+- Added: `pkg nvrtc, option --device-stack-protector` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--device-stack-protector`).
+- Added: `pkg nvrtc, option --device-stack-protector=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--device-stack-protector=false`).
+- Added: `pkg nvrtc, option --device-stack-protector=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--device-stack-protector=true`).
+- Added: `pkg nvrtc, option -device-stack-protector` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-device-stack-protector`).
+- Added: `pkg nvrtc, option -device-stack-protector=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-device-stack-protector=false`).
+- Added: `pkg nvrtc, option -device-stack-protector=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-device-stack-protector=true`).
 
 ### nvvm
 
@@ -817,7 +817,7 @@ No recorded API changes.
 
 Component version: `1.13.1.3`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `34a4bfe8fe98cb97e7631dfd29969284287f7cf8e19b372d49a4ee8f1e7ed797`.
 
-- Added: `pkg cufile, const NvmeP2PSupported` [Go targets: linux-arm64] (`CU_FILE_NVME_P2P_SUPPORTED`).
+- Added: `pkg cufile, const NvmeP2PSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_NVME_P2P_SUPPORTED`).
 
 ### cupti
 
@@ -835,11 +835,11 @@ No recorded API changes.
 
 Component version: `12.5.8.93`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `aa535ceb56690518c89257d985b13d505f951e4bba7591dbfaa179fc2fff329e`.
 
-- Added: `pkg cusparse, const R4F_E2M1` [Go targets: darwin-arm64] (`CUDA_R_4F_E2M1`).
-- Added: `pkg cusparse, const R6F_E2M3` [Go targets: darwin-arm64] (`CUDA_R_6F_E2M3`).
-- Added: `pkg cusparse, const R6F_E3M2` [Go targets: darwin-arm64] (`CUDA_R_6F_E3M2`).
-- Added: `pkg cusparse, const R8F_UE4M3` [Go targets: darwin-arm64] (`CUDA_R_8F_UE4M3`).
-- Added: `pkg cusparse, const R8F_UE8M0` [Go targets: darwin-arm64] (`CUDA_R_8F_UE8M0`).
+- Added: `pkg cusparse, const R4F_E2M1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_4F_E2M1`).
+- Added: `pkg cusparse, const R6F_E2M3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_6F_E2M3`).
+- Added: `pkg cusparse, const R6F_E3M2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_6F_E3M2`).
+- Added: `pkg cusparse, const R8F_UE4M3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_8F_UE4M3`).
+- Added: `pkg cusparse, const R8F_UE8M0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_8F_UE8M0`).
 
 ### driver
 
@@ -847,110 +847,110 @@ CUDA 12.8 (driver r570).
 
 Component version: `12.8.90`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `8d566b5fe745c46842dc16945cf36686227536decd2302c372be86da37faca68`.
 
-- Added: `pkg driver, const AdFormatUnormInt1010102` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UNORM_INT_101010_2`).
-- Added: `pkg driver, const AdFormatYuv44416bitSemiplanar` [Go targets: darwin-arm64] (`CU_AD_FORMAT_YUV444_16bit_SemiPlanar`).
-- Added: `pkg driver, const AdFormatYuv4448bitSemiplanar` [Go targets: darwin-arm64] (`CU_AD_FORMAT_YUV444_8bit_SemiPlanar`).
-- Added: `pkg driver, const DevAttrGpuPciDeviceId` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_PCI_DEVICE_ID`).
-- Added: `pkg driver, const DevAttrGpuPciSubsystemId` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_PCI_SUBSYSTEM_ID`).
-- Added: `pkg driver, const DevAttrHostNumaMultinodeIpcSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_MULTINODE_IPC_SUPPORTED`).
-- Added: `pkg driver, const DevAttrMemDecompressAlgorithmMask` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_MEM_DECOMPRESS_ALGORITHM_MASK`).
-- Added: `pkg driver, const DevAttrMemDecompressMaximumLength` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_MEM_DECOMPRESS_MAXIMUM_LENGTH`).
-- Added: `pkg driver, const ErrContained` [Go targets: darwin-arm64] (`CUDA_ERROR_CONTAINED`).
-- Added: `pkg driver, const ErrKeyRotation` [Go targets: darwin-arm64] (`CUDA_ERROR_KEY_ROTATION`).
-- Added: `pkg driver, const ErrTensorMemoryLeak` [Go targets: darwin-arm64] (`CUDA_ERROR_TENSOR_MEMORY_LEAK`).
-- Added: `pkg driver, const GraphCondTypeSwitch` [Go targets: darwin-arm64] (`CU_GRAPH_COND_TYPE_SWITCH`).
-- Added: `pkg driver, const GraphInstantiateConditionalHandleUnused` [Go targets: darwin-arm64] (`CUDA_GRAPH_INSTANTIATE_CONDITIONAL_HANDLE_UNUSED`).
-- Added: `pkg driver, const LaunchAttributePreferredClusterDimension` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_PREFERRED_CLUSTER_DIMENSION`).
-- Added: `pkg driver, const MemDecompressAlgorithmDeflate` [Go targets: darwin-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_DEFLATE`).
-- Added: `pkg driver, const MemDecompressAlgorithmSnappy` [Go targets: darwin-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_SNAPPY`).
-- Added: `pkg driver, const MemDecompressUnsupported` [Go targets: darwin-arm64] (`CU_MEM_DECOMPRESS_UNSUPPORTED`).
-- Added: `pkg driver, const MemRangeFlagDmaBufMappingTypePcie` [Go targets: darwin-arm64] (`CU_MEM_RANGE_FLAG_DMA_BUF_MAPPING_TYPE_PCIE`).
-- Added: `pkg driver, const MemcpyFlagDefault` [Go targets: darwin-arm64] (`CU_MEMCPY_FLAG_DEFAULT`).
-- Added: `pkg driver, const MemcpyFlagPreferOverlapWithCompute` [Go targets: darwin-arm64] (`CU_MEMCPY_FLAG_PREFER_OVERLAP_WITH_COMPUTE`).
-- Added: `pkg driver, const MemcpyOperandTypeArray` [Go targets: darwin-arm64] (`CU_MEMCPY_OPERAND_TYPE_ARRAY`).
-- Added: `pkg driver, const MemcpyOperandTypePointer` [Go targets: darwin-arm64] (`CU_MEMCPY_OPERAND_TYPE_POINTER`).
-- Added: `pkg driver, const MemcpySrcAccessOrderAny` [Go targets: darwin-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_ANY`).
-- Added: `pkg driver, const MemcpySrcAccessOrderDuringApiCall` [Go targets: darwin-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_DURING_API_CALL`).
-- Added: `pkg driver, const MemcpySrcAccessOrderInvalid` [Go targets: darwin-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_INVALID`).
-- Added: `pkg driver, const MemcpySrcAccessOrderStream` [Go targets: darwin-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_STREAM`).
-- Added: `pkg driver, const PointerAttributeIsHwDecompressCapable` [Go targets: darwin-arm64] (`CU_POINTER_ATTRIBUTE_IS_HW_DECOMPRESS_CAPABLE`).
-- Added: `pkg driver, const ProcessStateCheckpointed` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_CHECKPOINTED`).
-- Added: `pkg driver, const ProcessStateFailed` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_FAILED`).
-- Added: `pkg driver, const ProcessStateLocked` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_LOCKED`).
-- Added: `pkg driver, const ProcessStateRunning` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_RUNNING`).
-- Added: `pkg driver, const TargetCompute100` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_100`).
-- Added: `pkg driver, const TargetCompute100A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_100A`).
-- Added: `pkg driver, const TargetCompute120` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_120`).
-- Added: `pkg driver, const TargetCompute120A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_120A`).
-- Added: `pkg driver, const TensorMapDataType16U4Align16b` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U4_ALIGN16B`).
-- Added: `pkg driver, const TensorMapDataType16U4Align8b` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U4_ALIGN8B`).
-- Added: `pkg driver, const TensorMapDataType16U6Align16b` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U6_ALIGN16B`).
-- Added: `pkg driver, const TensorMapIm2colWideModeW` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_IM2COL_WIDE_MODE_W`).
-- Added: `pkg driver, const TensorMapIm2colWideModeW128` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_IM2COL_WIDE_MODE_W128`).
-- Added: `pkg driver, const TensorMapSwizzle128BAtom32B` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_32B`).
-- Added: `pkg driver, const TensorMapSwizzle128BAtom32BFlip8B` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_32B_FLIP_8B`).
-- Added: `pkg driver, const TensorMapSwizzle128BAtom64B` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_64B`).
-- Added: `pkg driver, func CheckpointProcessCheckpoint(int32, *CheckpointCheckpointArgs) error` [Go targets: darwin-arm64] (`cuCheckpointProcessCheckpoint`); check `HasCheckpointProcessCheckpoint`.
-- Added: `pkg driver, func CheckpointProcessGetRestoreThreadId(int32) (int32, error)` [Go targets: darwin-arm64] (`cuCheckpointProcessGetRestoreThreadId`); check `HasCheckpointProcessGetRestoreThreadId`.
-- Added: `pkg driver, func CheckpointProcessGetState(int32) (ProcessState, error)` [Go targets: darwin-arm64] (`cuCheckpointProcessGetState`); check `HasCheckpointProcessGetState`.
-- Added: `pkg driver, func CheckpointProcessLock(int32, *CheckpointLockArgs) error` [Go targets: darwin-arm64] (`cuCheckpointProcessLock`); check `HasCheckpointProcessLock`.
-- Added: `pkg driver, func CheckpointProcessRestore(int32, *CheckpointRestoreArgs) error` [Go targets: darwin-arm64] (`cuCheckpointProcessRestore`); check `HasCheckpointProcessRestore`.
-- Added: `pkg driver, func CheckpointProcessUnlock(int32, *CheckpointUnlockArgs) error` [Go targets: darwin-arm64] (`cuCheckpointProcessUnlock`); check `HasCheckpointProcessUnlock`.
-- Added: `pkg driver, func TensorMapEncodeIm2colWide(*TensorMap, TensorMapDataType, uint32, uintptr, *uint64, *uint64, int32, int32, uint32, uint32, *uint32, TensorMapInterleave, TensorMapIm2ColWideMode, TensorMapSwizzle, TensorMapL2promotion, TensorMapFloatOOBfill) error` [Go targets: darwin-arm64] (`cuTensorMapEncodeIm2colWide`); check `HasTensorMapEncodeIm2colWide`.
-- New variant: `pkg driver, method (Event) ElapsedTimeV2(Event) (float32, error)` [Go targets: darwin-arm64] (`cuEventElapsedTime_v2`); check `HasEventElapsedTimeV2`.
-- Added: `pkg driver, method (Stream) Device() (Device, error)` [Go targets: darwin-arm64] (`cuStreamGetDevice`); check `HasStreamGetDevice`.
-- Added: `pkg driver, method (Stream) MemBatchDecompressAsync(*MemDecompressParams, uint, uint32) (uint, error)` [Go targets: darwin-arm64] (`cuMemBatchDecompressAsync`); check `HasMemBatchDecompressAsync`.
-- New variant: `pkg driver, method (Stream) Memcpy3DBatchAsync(uint, *Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64] (`cuMemcpy3DBatchAsync_v2`); check `HasMemcpy3DBatchAsync`.
-- Added: `pkg driver, method (Stream) Memcpy3DBatchAsyncV1(uint, *Memcpy3dBatchOp, uint64) (uint, error)` [Go targets: darwin-arm64] (`cuMemcpy3DBatchAsync`); check `HasMemcpy3DBatchAsyncV1`.
-- New variant: `pkg driver, method (Stream) MemcpyBatchAsync(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint) error` [Go targets: darwin-arm64] (`cuMemcpyBatchAsync_v2`); check `HasMemcpyBatchAsync`.
-- Added: `pkg driver, method (Stream) MemcpyBatchAsyncV1(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint, *uint) error` [Go targets: darwin-arm64] (`cuMemcpyBatchAsync`); check `HasMemcpyBatchAsyncV1`.
-- Added: `pkg driver, type CheckpointCheckpointArgs struct` [Go targets: darwin-arm64] (`CUcheckpointCheckpointArgs`).
-- Added: `pkg driver, type CheckpointCheckpointArgs struct, Reserved [56]uint8` [Go targets: darwin-arm64] (`CUcheckpointCheckpointArgs.reserved`).
-- Added: `pkg driver, type CheckpointLockArgs struct` [Go targets: darwin-arm64] (`CUcheckpointLockArgs`).
-- Added: `pkg driver, type CheckpointLockArgs struct, Reserved0 uint32` [Go targets: darwin-arm64] (`CUcheckpointLockArgs.reserved0`).
-- Added: `pkg driver, type CheckpointLockArgs struct, Reserved1 [7]uint64` [Go targets: darwin-arm64] (`CUcheckpointLockArgs.reserved1`).
-- Added: `pkg driver, type CheckpointLockArgs struct, TimeoutMs uint32` [Go targets: darwin-arm64] (`CUcheckpointLockArgs.timeoutMs`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct, Reserved [40]uint8` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs.reserved`).
-- Added: `pkg driver, type CheckpointUnlockArgs struct` [Go targets: darwin-arm64] (`CUcheckpointUnlockArgs`).
-- Added: `pkg driver, type CheckpointUnlockArgs struct, Reserved [8]uint64` [Go targets: darwin-arm64] (`CUcheckpointUnlockArgs.reserved`).
-- Added: `pkg driver, type Extent3D struct` [Go targets: darwin-arm64] (`CUextent3D_v1`).
-- Added: `pkg driver, type Extent3D struct, Depth uint` [Go targets: darwin-arm64] (`CUextent3D_v1.depth`).
-- Added: `pkg driver, type Extent3D struct, Height uint` [Go targets: darwin-arm64] (`CUextent3D_v1.height`).
-- Added: `pkg driver, type Extent3D struct, Width uint` [Go targets: darwin-arm64] (`CUextent3D_v1.width`).
-- Added: `pkg driver, type MemDecompressAlgorithm int32` [Go targets: darwin-arm64] (`CUmemDecompressAlgorithm`).
-- Added: `pkg driver, type MemDecompressParams struct` [Go targets: darwin-arm64] (`CUmemDecompressParams`).
-- Added: `pkg driver, type MemDecompressParams struct, Algo MemDecompressAlgorithm` [Go targets: darwin-arm64] (`CUmemDecompressParams.algo`).
-- Added: `pkg driver, type MemDecompressParams struct, Dst uintptr` [Go targets: darwin-arm64] (`CUmemDecompressParams.dst`).
-- Added: `pkg driver, type MemDecompressParams struct, DstActBytes uintptr` [Go targets: darwin-arm64] (`CUmemDecompressParams.dstActBytes`).
-- Added: `pkg driver, type MemDecompressParams struct, DstNumBytes uint` [Go targets: darwin-arm64] (`CUmemDecompressParams.dstNumBytes`).
-- Added: `pkg driver, type MemDecompressParams struct, Padding [20]uint8` [Go targets: darwin-arm64] (`CUmemDecompressParams.padding`).
-- Added: `pkg driver, type MemDecompressParams struct, Src uintptr` [Go targets: darwin-arm64] (`CUmemDecompressParams.src`).
-- Added: `pkg driver, type MemDecompressParams struct, SrcNumBytes uint` [Go targets: darwin-arm64] (`CUmemDecompressParams.srcNumBytes`).
-- Added: `pkg driver, type MemRangeFlags int32` [Go targets: darwin-arm64] (`CUmemRangeFlags`).
-- Added: `pkg driver, type Memcpy3DOperand struct` [Go targets: darwin-arm64] (`CUmemcpy3DOperand_v1`).
-- Added: `pkg driver, type Memcpy3DOperand struct, Op [4]uint64` [Go targets: darwin-arm64] (`CUmemcpy3DOperand_v1.op`).
-- Added: `pkg driver, type Memcpy3DOperand struct, Type Memcpy3DOperandType` [Go targets: darwin-arm64] (`CUmemcpy3DOperand_v1.type`).
-- Added: `pkg driver, type Memcpy3DOperandType int32` [Go targets: darwin-arm64] (`CUmemcpy3DOperandType`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct, Dst Memcpy3DOperand` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.dst`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct, Extent Extent3D` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.extent`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct, Flags uint32` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.flags`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct, Src Memcpy3DOperand` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.src`).
-- Added: `pkg driver, type Memcpy3dBatchOp struct, SrcAccessOrder MemcpySrcAccessOrder` [Go targets: darwin-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.srcAccessOrder`).
-- Added: `pkg driver, type MemcpyAttributes struct` [Go targets: darwin-arm64] (`CUmemcpyAttributes_v1`).
-- Added: `pkg driver, type MemcpyAttributes struct, DstLocHint MemLocation` [Go targets: darwin-arm64] (`CUmemcpyAttributes_v1.dstLocHint`).
-- Added: `pkg driver, type MemcpyAttributes struct, Flags uint32` [Go targets: darwin-arm64] (`CUmemcpyAttributes_v1.flags`).
-- Added: `pkg driver, type MemcpyAttributes struct, SrcAccessOrder MemcpySrcAccessOrder` [Go targets: darwin-arm64] (`CUmemcpyAttributes_v1.srcAccessOrder`).
-- Added: `pkg driver, type MemcpyAttributes struct, SrcLocHint MemLocation` [Go targets: darwin-arm64] (`CUmemcpyAttributes_v1.srcLocHint`).
-- Added: `pkg driver, type MemcpyFlags int32` [Go targets: darwin-arm64] (`CUmemcpyFlags`).
-- Added: `pkg driver, type MemcpySrcAccessOrder int32` [Go targets: darwin-arm64] (`CUmemcpySrcAccessOrder`).
-- Added: `pkg driver, type Offset3D struct` [Go targets: darwin-arm64] (`CUoffset3D_v1`).
-- Added: `pkg driver, type Offset3D struct, X uint` [Go targets: darwin-arm64] (`CUoffset3D_v1.x`).
-- Added: `pkg driver, type Offset3D struct, Y uint` [Go targets: darwin-arm64] (`CUoffset3D_v1.y`).
-- Added: `pkg driver, type Offset3D struct, Z uint` [Go targets: darwin-arm64] (`CUoffset3D_v1.z`).
-- Added: `pkg driver, type ProcessState int32` [Go targets: darwin-arm64] (`CUprocessState`).
-- Added: `pkg driver, type TensorMapIm2ColWideMode int32` [Go targets: darwin-arm64] (`CUtensorMapIm2ColWideMode`).
+- Added: `pkg driver, const AdFormatUnormInt1010102` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UNORM_INT_101010_2`).
+- Added: `pkg driver, const AdFormatYuv44416bitSemiplanar` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_YUV444_16bit_SemiPlanar`).
+- Added: `pkg driver, const AdFormatYuv4448bitSemiplanar` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_YUV444_8bit_SemiPlanar`).
+- Added: `pkg driver, const DevAttrGpuPciDeviceId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_PCI_DEVICE_ID`).
+- Added: `pkg driver, const DevAttrGpuPciSubsystemId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_PCI_SUBSYSTEM_ID`).
+- Added: `pkg driver, const DevAttrHostNumaMultinodeIpcSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_MULTINODE_IPC_SUPPORTED`).
+- Added: `pkg driver, const DevAttrMemDecompressAlgorithmMask` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_MEM_DECOMPRESS_ALGORITHM_MASK`).
+- Added: `pkg driver, const DevAttrMemDecompressMaximumLength` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_MEM_DECOMPRESS_MAXIMUM_LENGTH`).
+- Added: `pkg driver, const ErrContained` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_CONTAINED`).
+- Added: `pkg driver, const ErrKeyRotation` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_KEY_ROTATION`).
+- Added: `pkg driver, const ErrTensorMemoryLeak` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_TENSOR_MEMORY_LEAK`).
+- Added: `pkg driver, const GraphCondTypeSwitch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_COND_TYPE_SWITCH`).
+- Added: `pkg driver, const GraphInstantiateConditionalHandleUnused` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_GRAPH_INSTANTIATE_CONDITIONAL_HANDLE_UNUSED`).
+- Added: `pkg driver, const LaunchAttributePreferredClusterDimension` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_PREFERRED_CLUSTER_DIMENSION`).
+- Added: `pkg driver, const MemDecompressAlgorithmDeflate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_DEFLATE`).
+- Added: `pkg driver, const MemDecompressAlgorithmSnappy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_SNAPPY`).
+- Added: `pkg driver, const MemDecompressUnsupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_DECOMPRESS_UNSUPPORTED`).
+- Added: `pkg driver, const MemRangeFlagDmaBufMappingTypePcie` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_RANGE_FLAG_DMA_BUF_MAPPING_TYPE_PCIE`).
+- Added: `pkg driver, const MemcpyFlagDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_FLAG_DEFAULT`).
+- Added: `pkg driver, const MemcpyFlagPreferOverlapWithCompute` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_FLAG_PREFER_OVERLAP_WITH_COMPUTE`).
+- Added: `pkg driver, const MemcpyOperandTypeArray` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_OPERAND_TYPE_ARRAY`).
+- Added: `pkg driver, const MemcpyOperandTypePointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_OPERAND_TYPE_POINTER`).
+- Added: `pkg driver, const MemcpySrcAccessOrderAny` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_ANY`).
+- Added: `pkg driver, const MemcpySrcAccessOrderDuringApiCall` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_DURING_API_CALL`).
+- Added: `pkg driver, const MemcpySrcAccessOrderInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_INVALID`).
+- Added: `pkg driver, const MemcpySrcAccessOrderStream` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMCPY_SRC_ACCESS_ORDER_STREAM`).
+- Added: `pkg driver, const PointerAttributeIsHwDecompressCapable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_POINTER_ATTRIBUTE_IS_HW_DECOMPRESS_CAPABLE`).
+- Added: `pkg driver, const ProcessStateCheckpointed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_CHECKPOINTED`).
+- Added: `pkg driver, const ProcessStateFailed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_FAILED`).
+- Added: `pkg driver, const ProcessStateLocked` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_LOCKED`).
+- Added: `pkg driver, const ProcessStateRunning` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_RUNNING`).
+- Added: `pkg driver, const TargetCompute100` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_100`).
+- Added: `pkg driver, const TargetCompute100A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_100A`).
+- Added: `pkg driver, const TargetCompute120` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_120`).
+- Added: `pkg driver, const TargetCompute120A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_120A`).
+- Added: `pkg driver, const TensorMapDataType16U4Align16b` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U4_ALIGN16B`).
+- Added: `pkg driver, const TensorMapDataType16U4Align8b` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U4_ALIGN8B`).
+- Added: `pkg driver, const TensorMapDataType16U6Align16b` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_DATA_TYPE_16U6_ALIGN16B`).
+- Added: `pkg driver, const TensorMapIm2colWideModeW` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_IM2COL_WIDE_MODE_W`).
+- Added: `pkg driver, const TensorMapIm2colWideModeW128` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_IM2COL_WIDE_MODE_W128`).
+- Added: `pkg driver, const TensorMapSwizzle128BAtom32B` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_32B`).
+- Added: `pkg driver, const TensorMapSwizzle128BAtom32BFlip8B` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_32B_FLIP_8B`).
+- Added: `pkg driver, const TensorMapSwizzle128BAtom64B` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_SWIZZLE_128B_ATOM_64B`).
+- Added: `pkg driver, func CheckpointProcessCheckpoint(int32, *CheckpointCheckpointArgs) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessCheckpoint`); check `HasCheckpointProcessCheckpoint`.
+- Added: `pkg driver, func CheckpointProcessGetRestoreThreadId(int32) (int32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessGetRestoreThreadId`); check `HasCheckpointProcessGetRestoreThreadId`.
+- Added: `pkg driver, func CheckpointProcessGetState(int32) (ProcessState, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessGetState`); check `HasCheckpointProcessGetState`.
+- Added: `pkg driver, func CheckpointProcessLock(int32, *CheckpointLockArgs) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessLock`); check `HasCheckpointProcessLock`.
+- Added: `pkg driver, func CheckpointProcessRestore(int32, *CheckpointRestoreArgs) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessRestore`); check `HasCheckpointProcessRestore`.
+- Added: `pkg driver, func CheckpointProcessUnlock(int32, *CheckpointUnlockArgs) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointProcessUnlock`); check `HasCheckpointProcessUnlock`.
+- Added: `pkg driver, func TensorMapEncodeIm2colWide(*TensorMap, TensorMapDataType, uint32, uintptr, *uint64, *uint64, int32, int32, uint32, uint32, *uint32, TensorMapInterleave, TensorMapIm2ColWideMode, TensorMapSwizzle, TensorMapL2promotion, TensorMapFloatOOBfill) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuTensorMapEncodeIm2colWide`); check `HasTensorMapEncodeIm2colWide`.
+- New variant: `pkg driver, method (Event) ElapsedTimeV2(Event) (float32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuEventElapsedTime_v2`); check `HasEventElapsedTimeV2`.
+- Added: `pkg driver, method (Stream) Device() (Device, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetDevice`); check `HasStreamGetDevice`.
+- Added: `pkg driver, method (Stream) MemBatchDecompressAsync(*MemDecompressParams, uint, uint32) (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemBatchDecompressAsync`); check `HasMemBatchDecompressAsync`.
+- New variant: `pkg driver, method (Stream) Memcpy3DBatchAsync(uint, *Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpy3DBatchAsync_v2`); check `HasMemcpy3DBatchAsync`.
+- Added: `pkg driver, method (Stream) Memcpy3DBatchAsyncV1(uint, *Memcpy3dBatchOp, uint64) (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpy3DBatchAsync`); check `HasMemcpy3DBatchAsyncV1`.
+- New variant: `pkg driver, method (Stream) MemcpyBatchAsync(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpyBatchAsync_v2`); check `HasMemcpyBatchAsync`.
+- Added: `pkg driver, method (Stream) MemcpyBatchAsyncV1(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpyBatchAsync`); check `HasMemcpyBatchAsyncV1`.
+- Added: `pkg driver, type CheckpointCheckpointArgs struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCheckpointArgs`).
+- Added: `pkg driver, type CheckpointCheckpointArgs struct, Reserved [56]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCheckpointArgs.reserved`).
+- Added: `pkg driver, type CheckpointLockArgs struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointLockArgs`).
+- Added: `pkg driver, type CheckpointLockArgs struct, Reserved0 uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointLockArgs.reserved0`).
+- Added: `pkg driver, type CheckpointLockArgs struct, Reserved1 [7]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointLockArgs.reserved1`).
+- Added: `pkg driver, type CheckpointLockArgs struct, TimeoutMs uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointLockArgs.timeoutMs`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct, Reserved [40]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs.reserved`).
+- Added: `pkg driver, type CheckpointUnlockArgs struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointUnlockArgs`).
+- Added: `pkg driver, type CheckpointUnlockArgs struct, Reserved [8]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointUnlockArgs.reserved`).
+- Added: `pkg driver, type Extent3D struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUextent3D_v1`).
+- Added: `pkg driver, type Extent3D struct, Depth uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUextent3D_v1.depth`).
+- Added: `pkg driver, type Extent3D struct, Height uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUextent3D_v1.height`).
+- Added: `pkg driver, type Extent3D struct, Width uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUextent3D_v1.width`).
+- Added: `pkg driver, type MemDecompressAlgorithm int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressAlgorithm`).
+- Added: `pkg driver, type MemDecompressParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams`).
+- Added: `pkg driver, type MemDecompressParams struct, Algo MemDecompressAlgorithm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.algo`).
+- Added: `pkg driver, type MemDecompressParams struct, Dst uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.dst`).
+- Added: `pkg driver, type MemDecompressParams struct, DstActBytes uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.dstActBytes`).
+- Added: `pkg driver, type MemDecompressParams struct, DstNumBytes uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.dstNumBytes`).
+- Added: `pkg driver, type MemDecompressParams struct, Padding [20]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.padding`).
+- Added: `pkg driver, type MemDecompressParams struct, Src uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.src`).
+- Added: `pkg driver, type MemDecompressParams struct, SrcNumBytes uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemDecompressParams.srcNumBytes`).
+- Added: `pkg driver, type MemRangeFlags int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemRangeFlags`).
+- Added: `pkg driver, type Memcpy3DOperand struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpy3DOperand_v1`).
+- Added: `pkg driver, type Memcpy3DOperand struct, Op [4]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpy3DOperand_v1.op`).
+- Added: `pkg driver, type Memcpy3DOperand struct, Type Memcpy3DOperandType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpy3DOperand_v1.type`).
+- Added: `pkg driver, type Memcpy3DOperandType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpy3DOperandType`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct, Dst Memcpy3DOperand` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.dst`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct, Extent Extent3D` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.extent`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.flags`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct, Src Memcpy3DOperand` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.src`).
+- Added: `pkg driver, type Memcpy3dBatchOp struct, SrcAccessOrder MemcpySrcAccessOrder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY3D_BATCH_OP_v1.srcAccessOrder`).
+- Added: `pkg driver, type MemcpyAttributes struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyAttributes_v1`).
+- Added: `pkg driver, type MemcpyAttributes struct, DstLocHint MemLocation` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyAttributes_v1.dstLocHint`).
+- Added: `pkg driver, type MemcpyAttributes struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyAttributes_v1.flags`).
+- Added: `pkg driver, type MemcpyAttributes struct, SrcAccessOrder MemcpySrcAccessOrder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyAttributes_v1.srcAccessOrder`).
+- Added: `pkg driver, type MemcpyAttributes struct, SrcLocHint MemLocation` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyAttributes_v1.srcLocHint`).
+- Added: `pkg driver, type MemcpyFlags int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpyFlags`).
+- Added: `pkg driver, type MemcpySrcAccessOrder int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemcpySrcAccessOrder`).
+- Added: `pkg driver, type Offset3D struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUoffset3D_v1`).
+- Added: `pkg driver, type Offset3D struct, X uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUoffset3D_v1.x`).
+- Added: `pkg driver, type Offset3D struct, Y uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUoffset3D_v1.y`).
+- Added: `pkg driver, type Offset3D struct, Z uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUoffset3D_v1.z`).
+- Added: `pkg driver, type ProcessState int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUprocessState`).
+- Added: `pkg driver, type TensorMapIm2ColWideMode int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUtensorMapIm2ColWideMode`).
 
 ### nvfatbin
 
@@ -970,302 +970,302 @@ CUDA 12.8 (driver r570).
 
 Component version: `12.8.90`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `d68109dcbf59691909c05b01213e5c3d19b4b27f7e7c18e42c6adc0a7f4f6f31`.
 
-- Added: `pkg nvml, const CcSystemCpuCapsAmdSevSnp` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SEV_SNP`).
-- Added: `pkg nvml, const CcSystemCpuCapsAmdSnpVtom` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SNP_VTOM`).
-- Added: `pkg nvml, const ComputeInstanceProfileCapsGfx` [Go targets: darwin-arm64] (`NVML_COMPUTE_INSTANCE_PROFILE_CAPS_GFX`).
-- Added: `pkg nvml, const DeviceVgpuCapHomogeneousPlacements` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_HOMOGENEOUS_PLACEMENTS`).
-- Added: `pkg nvml, const EventTypeGpuRecoveryAction` [Go targets: darwin-arm64] (`nvmlEventTypeGpuRecoveryAction`).
-- Added: `pkg nvml, const EventTypeGpuUnavailableError` [Go targets: darwin-arm64] (`nvmlEventTypeGpuUnavailableError`).
-- Added: `pkg nvml, const FieldDevGetGpuRecoveryAction` [Go targets: darwin-arm64] (`NVML_FI_DEV_GET_GPU_RECOVERY_ACTION`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory0` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_0`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory1` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_1`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory10` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_10`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory11` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_11`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory12` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_12`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory13` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_13`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory14` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_14`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory15` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_15`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory2` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_2`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory3` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_3`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory4` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_4`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory5` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_5`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory6` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_6`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory7` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_7`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory8` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_8`).
-- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory9` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_9`).
-- Added: `pkg nvml, const FieldPwrSmoothingActivePresetProfile` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ACTIVE_PRESET_PROFILE`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePercentTmpFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PERCENT_TMP_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampDownHystVal` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_HYST_VAL`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampDownRate` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_RATE`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampUpRate` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_UP_RATE`).
-- Added: `pkg nvml, const FieldPwrSmoothingAppliedTmpCeil` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_APPLIED_TMP_CEIL`).
-- Added: `pkg nvml, const FieldPwrSmoothingAppliedTmpFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_APPLIED_TMP_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingEnabled` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ENABLED`).
-- Added: `pkg nvml, const FieldPwrSmoothingHwCircuitryPercentLifetimeRemaining` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_HW_CIRCUITRY_PERCENT_LIFETIME_REMAINING`).
-- Added: `pkg nvml, const FieldPwrSmoothingImmRampDownEnabled` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_IMM_RAMP_DOWN_ENABLED`).
-- Added: `pkg nvml, const FieldPwrSmoothingMaxNumPresetProfiles` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_MAX_NUM_PRESET_PROFILES`).
-- Added: `pkg nvml, const FieldPwrSmoothingMaxPercentTmpFloorSetting` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_MAX_PERCENT_TMP_FLOOR_SETTING`).
-- Added: `pkg nvml, const FieldPwrSmoothingMinPercentTmpFloorSetting` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PERCENT_TMP_FLOOR_SETTING`).
-- Added: `pkg nvml, const FieldPwrSmoothingPrivLvl` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PRIV_LVL`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfilePercentTmpFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PERCENT_TMP_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfileRampDownHystVal` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_DOWN_HYST_VAL`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfileRampDownRate` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_DOWN_RATE`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfileRampUpRate` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_UP_RATE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryFalse` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_FALSE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryTrue` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_TRUE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryFalse` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_FALSE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryTrue` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_TRUE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyFalse` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_FALSE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyTrue` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_TRUE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftAccessTimeoutRecovery` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ACCESS_TIMEOUT_RECOVERY`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftRouteRecovery` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ROUTE_RECOVERY`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftRouteUnhealthy` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ROUTE_UNHEALTHY`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthAccessTimeoutRecovery` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ACCESS_TIMEOUT_RECOVERY`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthRouteRecovery` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ROUTE_RECOVERY`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthRouteUnhealthy` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ROUTE_UNHEALTHY`).
-- Added: `pkg nvml, const GpuInstanceProfile1SliceGfx` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_GFX`).
-- Added: `pkg nvml, const GpuInstanceProfile2SliceGfx` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_GFX`).
-- Added: `pkg nvml, const GpuInstanceProfile4SliceGfx` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_4_SLICE_GFX`).
-- Added: `pkg nvml, const GpuInstanceProfileCapsGfx` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_CAPS_GFX`).
-- Added: `pkg nvml, const GpuInstanceProfileCapsP2P` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_CAPS_P2P`).
-- Added: `pkg nvml, const GpuRecoveryActionDrainAndReset` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_DRAIN_AND_RESET`).
-- Added: `pkg nvml, const GpuRecoveryActionDrainP2P` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_DRAIN_P2P`).
-- Added: `pkg nvml, const GpuRecoveryActionGpuReset` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_GPU_RESET`).
-- Added: `pkg nvml, const GpuRecoveryActionNodeReboot` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_NODE_REBOOT`).
-- Added: `pkg nvml, const GpuRecoveryActionNone` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_NONE`).
-- Added: `pkg nvml, const InforomDen` [Go targets: darwin-arm64] (`NVML_INFOROM_DEN`).
-- Added: `pkg nvml, const N255MaskBitsPerElem` [Go targets: darwin-arm64] (`NVML_255_MASK_BITS_PER_ELEM`).
-- Added: `pkg nvml, const N255MaskNumElems` [Go targets: darwin-arm64] (`NVML_255_MASK_NUM_ELEMS`).
-- Added: `pkg nvml, const NvlinkBerExpShift` [Go targets: darwin-arm64] (`NVML_NVLINK_BER_EXP_SHIFT`).
-- Added: `pkg nvml, const NvlinkBerExpWidth` [Go targets: darwin-arm64] (`NVML_NVLINK_BER_EXP_WIDTH`).
-- Added: `pkg nvml, const NvlinkBerMantissaShift` [Go targets: darwin-arm64] (`NVML_NVLINK_BER_MANTISSA_SHIFT`).
-- Added: `pkg nvml, const NvlinkBerMantissaWidth` [Go targets: darwin-arm64] (`NVML_NVLINK_BER_MANTISSA_WIDTH`).
-- Added: `pkg nvml, const NvlinkStateActive` [Go targets: darwin-arm64] (`NVML_NVLINK_STATE_ACTIVE`).
-- Added: `pkg nvml, const NvlinkStateInactive` [Go targets: darwin-arm64] (`NVML_NVLINK_STATE_INACTIVE`).
-- Added: `pkg nvml, const NvlinkStateSleep` [Go targets: darwin-arm64] (`NVML_NVLINK_STATE_SLEEP`).
-- Added: `pkg nvml, const NvlinkTotalSupportedBwModes` [Go targets: darwin-arm64] (`NVML_NVLINK_TOTAL_SUPPORTED_BW_MODES`).
-- Added: `pkg nvml, const NvlinkVersion10` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_1_0`).
-- Added: `pkg nvml, const NvlinkVersion20` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_2_0`).
-- Added: `pkg nvml, const NvlinkVersion22` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_2_2`).
-- Added: `pkg nvml, const NvlinkVersion30` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_3_0`).
-- Added: `pkg nvml, const NvlinkVersion31` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_3_1`).
-- Added: `pkg nvml, const NvlinkVersion40` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_4_0`).
-- Added: `pkg nvml, const NvlinkVersion50` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_5_0`).
-- Added: `pkg nvml, const NvlinkVersionInvalid` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_INVALID`).
-- Added: `pkg nvml, const PerfModesBufferSize` [Go targets: darwin-arm64] (`NVML_PERF_MODES_BUFFER_SIZE`).
-- Added: `pkg nvml, const PowerProfileBalanced` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_BALANCED`).
-- Added: `pkg nvml, const PowerProfileCompute` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_COMPUTE`).
-- Added: `pkg nvml, const PowerProfileDcpcie` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_DCPCIE`).
-- Added: `pkg nvml, const PowerProfileHmmaDense` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_HMMA_DENSE`).
-- Added: `pkg nvml, const PowerProfileHmmaSparse` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_HMMA_SPARSE`).
-- Added: `pkg nvml, const PowerProfileHpc` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_HPC`).
-- Added: `pkg nvml, const PowerProfileLlmInference` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_LLM_INFERENCE`).
-- Added: `pkg nvml, const PowerProfileLlmTraining` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_LLM_TRAINING`).
-- Added: `pkg nvml, const PowerProfileMaxP` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MAX_P`).
-- Added: `pkg nvml, const PowerProfileMaxQ` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MAX_Q`).
-- Added: `pkg nvml, const PowerProfileMemoryBound` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MEMORY_BOUND`).
-- Added: `pkg nvml, const PowerProfileMig` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MIG`).
-- Added: `pkg nvml, const PowerProfileNetwork` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_NETWORK`).
-- Added: `pkg nvml, const PowerProfileRbm` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_RBM`).
-- Added: `pkg nvml, const PowerProfileSyncBalanced` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_SYNC_BALANCED`).
-- Added: `pkg nvml, const PowerSmoothingAdminOverrideNotSet` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_ADMIN_OVERRIDE_NOT_SET`).
-- Added: `pkg nvml, const PowerSmoothingMaxNumProfiles` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_MAX_NUM_PROFILES`).
-- Added: `pkg nvml, const PowerSmoothingNumProfileParams` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_NUM_PROFILE_PARAMS`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamPercentTmpFloor` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PERCENT_TMP_FLOOR`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamRampDownHysteresis` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_DOWN_HYSTERESIS`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamRampDownRate` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_DOWN_RATE`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamRampUpRate` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_UP_RATE`).
-- Added: `pkg nvml, const ThermalCoolerSignalCount` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_SIGNAL_COUNT`).
-- Added: `pkg nvml, const ThermalCoolerSignalNone` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_SIGNAL_NONE`).
-- Added: `pkg nvml, const ThermalCoolerSignalToggle` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_SIGNAL_TOGGLE`).
-- Added: `pkg nvml, const ThermalCoolerSignalVariable` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_SIGNAL_VARIABLE`).
-- Added: `pkg nvml, const ThermalCoolerTargetGpu` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_TARGET_GPU`).
-- Added: `pkg nvml, const ThermalCoolerTargetGpuRelated` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_TARGET_GPU_RELATED`).
-- Added: `pkg nvml, const ThermalCoolerTargetMemory` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_TARGET_MEMORY`).
-- Added: `pkg nvml, const ThermalCoolerTargetNone` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_TARGET_NONE`).
-- Added: `pkg nvml, const ThermalCoolerTargetPowerSupply` [Go targets: darwin-arm64] (`NVML_THERMAL_COOLER_TARGET_POWER_SUPPLY`).
-- Added: `pkg nvml, const VgpuPgpuHeterogeneousMode` [Go targets: darwin-arm64] (`NVML_VGPU_PGPU_HETEROGENEOUS_MODE`).
-- Added: `pkg nvml, const VgpuPgpuHomogeneousMode` [Go targets: darwin-arm64] (`NVML_VGPU_PGPU_HOMOGENEOUS_MODE`).
-- Added: `pkg nvml, const WorkloadPowerMaxProfiles` [Go targets: darwin-arm64] (`NVML_WORKLOAD_POWER_MAX_PROFILES`).
-- Added: `pkg nvml, method (Device) CoolerInfo(*CoolerInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetCoolerInfo`); check `HasDeviceGetCoolerInfo`.
-- Added: `pkg nvml, method (Device) CurrentClockFreqs(*DeviceCurrentClockFreqs) error` [Go targets: darwin-arm64] (`nvmlDeviceGetCurrentClockFreqs`); check `HasDeviceGetCurrentClockFreqs`.
-- Added: `pkg nvml, method (Device) DramEncryptionMode(*DramEncryptionInfo, *DramEncryptionInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetDramEncryptionMode`); check `HasDeviceGetDramEncryptionMode`.
-- Added: `pkg nvml, method (Device) FanSpeedRPM(*FanSpeedInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetFanSpeedRPM`); check `HasDeviceGetFanSpeedRPM`.
-- Added: `pkg nvml, method (Device) MarginTemperature() (MarginTemperature, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetMarginTemperature`); check `HasDeviceGetMarginTemperature`.
-- Added: `pkg nvml, method (Device) NvlinkBwMode(*NvlinkGetBwMode) error` [Go targets: darwin-arm64] (`nvmlDeviceGetNvlinkBwMode`); check `HasDeviceGetNvlinkBwMode`.
-- Added: `pkg nvml, method (Device) NvlinkSupportedBwModes(*NvlinkSupportedBwModes) error` [Go targets: darwin-arm64] (`nvmlDeviceGetNvlinkSupportedBwModes`); check `HasDeviceGetNvlinkSupportedBwModes`.
-- Added: `pkg nvml, method (Device) PerformanceModes(*DevicePerfModes) error` [Go targets: darwin-arm64] (`nvmlDeviceGetPerformanceModes`); check `HasDeviceGetPerformanceModes`.
-- Added: `pkg nvml, method (Device) PlatformInfo(*PlatformInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetPlatformInfo`); check `HasDeviceGetPlatformInfo`.
-- Added: `pkg nvml, method (Device) PowerSmoothingActivatePresetProfile(*PowerSmoothingProfile) error` [Go targets: darwin-arm64] (`nvmlDevicePowerSmoothingActivatePresetProfile`); check `HasDevicePowerSmoothingActivatePresetProfile`.
-- Added: `pkg nvml, method (Device) PowerSmoothingSetState(*PowerSmoothingState) error` [Go targets: darwin-arm64] (`nvmlDevicePowerSmoothingSetState`); check `HasDevicePowerSmoothingSetState`.
-- Added: `pkg nvml, method (Device) PowerSmoothingUpdatePresetProfileParam(*PowerSmoothingProfile) error` [Go targets: darwin-arm64] (`nvmlDevicePowerSmoothingUpdatePresetProfileParam`); check `HasDevicePowerSmoothingUpdatePresetProfileParam`.
-- Added: `pkg nvml, method (Device) SetDramEncryptionMode(*DramEncryptionInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceSetDramEncryptionMode`); check `HasDeviceSetDramEncryptionMode`.
-- Added: `pkg nvml, method (Device) SetNvlinkBwMode(*NvlinkSetBwMode) error` [Go targets: darwin-arm64] (`nvmlDeviceSetNvlinkBwMode`); check `HasDeviceSetNvlinkBwMode`.
-- Added: `pkg nvml, method (Device) TemperatureV(*Temperature) error` [Go targets: darwin-arm64] (`nvmlDeviceGetTemperatureV`); check `HasDeviceGetTemperatureV`.
-- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeCreatablePlacementsWithV2Buffer(VgpuTypeId, *VgpuPlacementList) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuTypeCreatablePlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v2_t` introduced in CUDA 12.8; check `HasDeviceGetVgpuTypeCreatablePlacements`.
-- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeSupportedPlacementsWithV2Buffer(VgpuTypeId, *VgpuPlacementList) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuTypeSupportedPlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v2_t` introduced in CUDA 12.8; check `HasDeviceGetVgpuTypeSupportedPlacements`.
-- Added: `pkg nvml, method (Device) WorkloadPowerProfileClearRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileClearRequestedProfiles`); check `HasDeviceWorkloadPowerProfileClearRequestedProfiles`.
-- Added: `pkg nvml, method (Device) WorkloadPowerProfileGetCurrentProfiles(*WorkloadPowerProfileCurrentProfiles) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileGetCurrentProfiles`); check `HasDeviceWorkloadPowerProfileGetCurrentProfiles`.
-- Added: `pkg nvml, method (Device) WorkloadPowerProfileGetProfilesInfo(*WorkloadPowerProfileProfilesInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileGetProfilesInfo`); check `HasDeviceWorkloadPowerProfileGetProfilesInfo`.
-- Added: `pkg nvml, method (Device) WorkloadPowerProfileSetRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileSetRequestedProfiles`); check `HasDeviceWorkloadPowerProfileSetRequestedProfiles`.
-- Added: `pkg nvml, method (VgpuInstance) RuntimeStateSize() (VgpuRuntimeState, error)` [Go targets: darwin-arm64] (`nvmlVgpuInstanceGetRuntimeStateSize`); check `HasVgpuInstanceGetRuntimeStateSize`.
-- Added: `pkg nvml, type CoolerControl int32` [Go targets: darwin-arm64] (`nvmlCoolerControl_t`).
-- Added: `pkg nvml, type CoolerInfo struct` [Go targets: darwin-arm64] (`nvmlCoolerInfo_v1_t`).
-- Added: `pkg nvml, type CoolerInfo struct, Index uint32` [Go targets: darwin-arm64] (`nvmlCoolerInfo_v1_t.index`).
-- Added: `pkg nvml, type CoolerInfo struct, SignalType CoolerControl` [Go targets: darwin-arm64] (`nvmlCoolerInfo_v1_t.signalType`).
-- Added: `pkg nvml, type CoolerInfo struct, Target CoolerTarget` [Go targets: darwin-arm64] (`nvmlCoolerInfo_v1_t.target`).
-- Added: `pkg nvml, type CoolerInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlCoolerInfo_v1_t.version`).
-- Added: `pkg nvml, type CoolerTarget int32` [Go targets: darwin-arm64] (`nvmlCoolerTarget_t`).
-- Added: `pkg nvml, type DeviceCurrentClockFreqs struct` [Go targets: darwin-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t`).
-- Added: `pkg nvml, type DeviceCurrentClockFreqs struct, Str [2048]uint8` [Go targets: darwin-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t.str`).
-- Added: `pkg nvml, type DeviceCurrentClockFreqs struct, Version uint32` [Go targets: darwin-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t.version`).
-- Added: `pkg nvml, type DeviceGpuRecoveryAction int32` [Go targets: darwin-arm64] (`nvmlDeviceGpuRecoveryAction_t`).
-- Added: `pkg nvml, type DevicePerfModes struct` [Go targets: darwin-arm64] (`nvmlDevicePerfModes_v1_t`).
-- Added: `pkg nvml, type DevicePerfModes struct, Str [2048]uint8` [Go targets: darwin-arm64] (`nvmlDevicePerfModes_v1_t.str`).
-- Added: `pkg nvml, type DevicePerfModes struct, Version uint32` [Go targets: darwin-arm64] (`nvmlDevicePerfModes_v1_t.version`).
-- Added: `pkg nvml, type DramEncryptionInfo struct` [Go targets: darwin-arm64] (`nvmlDramEncryptionInfo_v1_t`).
-- Added: `pkg nvml, type DramEncryptionInfo struct, EncryptionState EnableState` [Go targets: darwin-arm64] (`nvmlDramEncryptionInfo_v1_t.encryptionState`).
-- Added: `pkg nvml, type DramEncryptionInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlDramEncryptionInfo_v1_t.version`).
-- Added: `pkg nvml, type FanSpeedInfo struct` [Go targets: darwin-arm64] (`nvmlFanSpeedInfo_v1_t`).
-- Added: `pkg nvml, type FanSpeedInfo struct, Fan uint32` [Go targets: darwin-arm64] (`nvmlFanSpeedInfo_v1_t.fan`).
-- Added: `pkg nvml, type FanSpeedInfo struct, Speed uint32` [Go targets: darwin-arm64] (`nvmlFanSpeedInfo_v1_t.speed`).
-- Added: `pkg nvml, type FanSpeedInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlFanSpeedInfo_v1_t.version`).
-- Added: `pkg nvml, type MarginTemperature struct` [Go targets: darwin-arm64] (`nvmlMarginTemperature_v1_t`).
-- Added: `pkg nvml, type MarginTemperature struct, MarginTemperature int32` [Go targets: darwin-arm64] (`nvmlMarginTemperature_v1_t.marginTemperature`).
-- Added: `pkg nvml, type MarginTemperature struct, Version uint32` [Go targets: darwin-arm64] (`nvmlMarginTemperature_v1_t.version`).
-- Added: `pkg nvml, type Mask255 struct` [Go targets: darwin-arm64] (`nvmlMask255_t`).
-- Added: `pkg nvml, type Mask255 struct, Mask [8]uint32` [Go targets: darwin-arm64] (`nvmlMask255_t.mask`).
-- Added: `pkg nvml, type NvlinkGetBwMode struct` [Go targets: darwin-arm64] (`nvmlNvlinkGetBwMode_v1_t`).
-- Added: `pkg nvml, type NvlinkGetBwMode struct, BIsBest uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetBwMode_v1_t.bIsBest`).
-- Added: `pkg nvml, type NvlinkGetBwMode struct, BwMode uint8` [Go targets: darwin-arm64] (`nvmlNvlinkGetBwMode_v1_t.bwMode`).
-- Added: `pkg nvml, type NvlinkGetBwMode struct, Version uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetBwMode_v1_t.version`).
-- Added: `pkg nvml, type NvlinkSetBwMode struct` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwMode_v1_t`).
-- Added: `pkg nvml, type NvlinkSetBwMode struct, BSetBest uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwMode_v1_t.bSetBest`).
-- Added: `pkg nvml, type NvlinkSetBwMode struct, BwMode uint8` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwMode_v1_t.bwMode`).
-- Added: `pkg nvml, type NvlinkSetBwMode struct, Version uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwMode_v1_t.version`).
-- Added: `pkg nvml, type NvlinkSupportedBwModes struct` [Go targets: darwin-arm64] (`nvmlNvlinkSupportedBwModes_v1_t`).
-- Added: `pkg nvml, type NvlinkSupportedBwModes struct, BwModes [23]uint8` [Go targets: darwin-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.bwModes`).
-- Added: `pkg nvml, type NvlinkSupportedBwModes struct, TotalBwModes uint8` [Go targets: darwin-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.totalBwModes`).
-- Added: `pkg nvml, type NvlinkSupportedBwModes struct, Version uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.version`).
-- Added: `pkg nvml, type NvlinkVersion int32` [Go targets: darwin-arm64] (`nvmlNvlinkVersion_t`).
-- Added: `pkg nvml, type PlatformInfo struct` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t`).
-- Added: `pkg nvml, type PlatformInfo struct, ChassisSerialNumber [16]uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.chassisSerialNumber`).
-- Added: `pkg nvml, type PlatformInfo struct, HostId uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.hostId`).
-- Added: `pkg nvml, type PlatformInfo struct, IbGuid [16]uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.ibGuid`).
-- Added: `pkg nvml, type PlatformInfo struct, ModuleId uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.moduleId`).
-- Added: `pkg nvml, type PlatformInfo struct, PeerType uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.peerType`).
-- Added: `pkg nvml, type PlatformInfo struct, SlotNumber uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.slotNumber`).
-- Added: `pkg nvml, type PlatformInfo struct, TrayIndex uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.trayIndex`).
-- Added: `pkg nvml, type PlatformInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v2_t.version`).
-- Added: `pkg nvml, type PlatformInfoV1 struct` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, ChassisPhysicalSlotNumber uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.chassisPhysicalSlotNumber`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, ComputeSlotIndex uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.computeSlotIndex`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, IbGuid [16]uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.ibGuid`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, ModuleId uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.moduleId`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, NodeIndex uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.nodeIndex`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, PeerType uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.peerType`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, RackGuid [16]uint8` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.rackGuid`).
-- Added: `pkg nvml, type PlatformInfoV1 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPlatformInfo_v1_t.version`).
-- Added: `pkg nvml, type PowerProfileType int32` [Go targets: darwin-arm64] (`nvmlPowerProfileType_t`).
-- Added: `pkg nvml, type PowerSmoothingProfile struct` [Go targets: darwin-arm64] (`nvmlPowerSmoothingProfile_v1_t`).
-- Added: `pkg nvml, type PowerSmoothingProfile struct, ParamId uint32` [Go targets: darwin-arm64] (`nvmlPowerSmoothingProfile_v1_t.paramId`).
-- Added: `pkg nvml, type PowerSmoothingProfile struct, ProfileId uint32` [Go targets: darwin-arm64] (`nvmlPowerSmoothingProfile_v1_t.profileId`).
-- Added: `pkg nvml, type PowerSmoothingProfile struct, Value float64` [Go targets: darwin-arm64] (`nvmlPowerSmoothingProfile_v1_t.value`).
-- Added: `pkg nvml, type PowerSmoothingProfile struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPowerSmoothingProfile_v1_t.version`).
-- Added: `pkg nvml, type PowerSmoothingState struct` [Go targets: darwin-arm64] (`nvmlPowerSmoothingState_v1_t`).
-- Added: `pkg nvml, type PowerSmoothingState struct, State EnableState` [Go targets: darwin-arm64] (`nvmlPowerSmoothingState_v1_t.state`).
-- Added: `pkg nvml, type PowerSmoothingState struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPowerSmoothingState_v1_t.version`).
-- Added: `pkg nvml, type Temperature struct` [Go targets: darwin-arm64] (`nvmlTemperature_v1_t`).
-- Added: `pkg nvml, type Temperature struct, SensorType TemperatureSensors` [Go targets: darwin-arm64] (`nvmlTemperature_v1_t.sensorType`).
-- Added: `pkg nvml, type Temperature struct, Temperature int32` [Go targets: darwin-arm64] (`nvmlTemperature_v1_t.temperature`).
-- Added: `pkg nvml, type Temperature struct, Version uint32` [Go targets: darwin-arm64] (`nvmlTemperature_v1_t.version`).
-- Added: `pkg nvml, type VgpuPlacementList struct` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t`).
-- Added: `pkg nvml, type VgpuPlacementList struct, Count uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t.count`).
-- Added: `pkg nvml, type VgpuPlacementList struct, Mode uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t.mode`).
-- Added: `pkg nvml, type VgpuPlacementList struct, PlacementIds uintptr` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t.placementIds`).
-- Added: `pkg nvml, type VgpuPlacementList struct, PlacementSize uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t.placementSize`).
-- Added: `pkg nvml, type VgpuPlacementList struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuPlacementList_v2_t.version`).
-- Added: `pkg nvml, type VgpuRuntimeState struct` [Go targets: darwin-arm64] (`nvmlVgpuRuntimeState_v1_t`).
-- Added: `pkg nvml, type VgpuRuntimeState struct, Size uint64` [Go targets: darwin-arm64] (`nvmlVgpuRuntimeState_v1_t.size`).
-- Added: `pkg nvml, type VgpuRuntimeState struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuRuntimeState_v1_t.version`).
-- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t`).
-- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, EnforcedProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.enforcedProfilesMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, PerfProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.perfProfilesMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, RequestedProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.requestedProfilesMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, Version uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.version`).
-- Added: `pkg nvml, type WorkloadPowerProfileInfo struct` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t`).
-- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, ConflictingMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.conflictingMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, Priority uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.priority`).
-- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, ProfileId uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.profileId`).
-- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.version`).
-- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t`).
-- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, PerfProfile [255]WorkloadPowerProfileInfo` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.perfProfile`).
-- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, PerfProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.perfProfilesMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.version`).
-- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t`).
-- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct, RequestedProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t.requestedProfilesMask`).
-- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct, Version uint32` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t.version`).
+- Added: `pkg nvml, const CcSystemCpuCapsAmdSevSnp` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SEV_SNP`).
+- Added: `pkg nvml, const CcSystemCpuCapsAmdSnpVtom` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SNP_VTOM`).
+- Added: `pkg nvml, const ComputeInstanceProfileCapsGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_COMPUTE_INSTANCE_PROFILE_CAPS_GFX`).
+- Added: `pkg nvml, const DeviceVgpuCapHomogeneousPlacements` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_HOMOGENEOUS_PLACEMENTS`).
+- Added: `pkg nvml, const EventTypeGpuRecoveryAction` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeGpuRecoveryAction`).
+- Added: `pkg nvml, const EventTypeGpuUnavailableError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventTypeGpuUnavailableError`).
+- Added: `pkg nvml, const FieldDevGetGpuRecoveryAction` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_GET_GPU_RECOVERY_ACTION`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_0`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_1`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory10` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_10`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory11` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_11`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory12` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_12`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory13` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_13`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory14` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_14`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory15` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_15`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_2`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_3`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory4` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_4`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory5` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_5`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory6` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_6`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory7` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_7`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_8`).
+- Added: `pkg nvml, const FieldDevNvlinkCountFecHistory9` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_FEC_HISTORY_9`).
+- Added: `pkg nvml, const FieldPwrSmoothingActivePresetProfile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ACTIVE_PRESET_PROFILE`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePercentTmpFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PERCENT_TMP_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampDownHystVal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_HYST_VAL`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampDownRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_DOWN_RATE`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideRampUpRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_RAMP_UP_RATE`).
+- Added: `pkg nvml, const FieldPwrSmoothingAppliedTmpCeil` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_APPLIED_TMP_CEIL`).
+- Added: `pkg nvml, const FieldPwrSmoothingAppliedTmpFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_APPLIED_TMP_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ENABLED`).
+- Added: `pkg nvml, const FieldPwrSmoothingHwCircuitryPercentLifetimeRemaining` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_HW_CIRCUITRY_PERCENT_LIFETIME_REMAINING`).
+- Added: `pkg nvml, const FieldPwrSmoothingImmRampDownEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_IMM_RAMP_DOWN_ENABLED`).
+- Added: `pkg nvml, const FieldPwrSmoothingMaxNumPresetProfiles` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_MAX_NUM_PRESET_PROFILES`).
+- Added: `pkg nvml, const FieldPwrSmoothingMaxPercentTmpFloorSetting` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_MAX_PERCENT_TMP_FLOOR_SETTING`).
+- Added: `pkg nvml, const FieldPwrSmoothingMinPercentTmpFloorSetting` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PERCENT_TMP_FLOOR_SETTING`).
+- Added: `pkg nvml, const FieldPwrSmoothingPrivLvl` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PRIV_LVL`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfilePercentTmpFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PERCENT_TMP_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfileRampDownHystVal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_DOWN_HYST_VAL`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfileRampDownRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_DOWN_RATE`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfileRampUpRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_RAMP_UP_RATE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryFalse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_FALSE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskAccessTimeoutRecoveryTrue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ACCESS_TIMEOUT_RECOVERY_TRUE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryFalse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_FALSE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteRecoveryTrue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_RECOVERY_TRUE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyFalse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_FALSE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskRouteUnhealthyTrue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_ROUTE_UNHEALTHY_TRUE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftAccessTimeoutRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ACCESS_TIMEOUT_RECOVERY`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftRouteRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ROUTE_RECOVERY`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftRouteUnhealthy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_ROUTE_UNHEALTHY`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthAccessTimeoutRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ACCESS_TIMEOUT_RECOVERY`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthRouteRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ROUTE_RECOVERY`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthRouteUnhealthy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_ROUTE_UNHEALTHY`).
+- Added: `pkg nvml, const GpuInstanceProfile1SliceGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_GFX`).
+- Added: `pkg nvml, const GpuInstanceProfile2SliceGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_GFX`).
+- Added: `pkg nvml, const GpuInstanceProfile4SliceGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_4_SLICE_GFX`).
+- Added: `pkg nvml, const GpuInstanceProfileCapsGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_CAPS_GFX`).
+- Added: `pkg nvml, const GpuInstanceProfileCapsP2P` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_CAPS_P2P`).
+- Added: `pkg nvml, const GpuRecoveryActionDrainAndReset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_DRAIN_AND_RESET`).
+- Added: `pkg nvml, const GpuRecoveryActionDrainP2P` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_DRAIN_P2P`).
+- Added: `pkg nvml, const GpuRecoveryActionGpuReset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_GPU_RESET`).
+- Added: `pkg nvml, const GpuRecoveryActionNodeReboot` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_NODE_REBOOT`).
+- Added: `pkg nvml, const GpuRecoveryActionNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_NONE`).
+- Added: `pkg nvml, const InforomDen` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_INFOROM_DEN`).
+- Added: `pkg nvml, const N255MaskBitsPerElem` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_255_MASK_BITS_PER_ELEM`).
+- Added: `pkg nvml, const N255MaskNumElems` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_255_MASK_NUM_ELEMS`).
+- Added: `pkg nvml, const NvlinkBerExpShift` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_BER_EXP_SHIFT`).
+- Added: `pkg nvml, const NvlinkBerExpWidth` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_BER_EXP_WIDTH`).
+- Added: `pkg nvml, const NvlinkBerMantissaShift` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_BER_MANTISSA_SHIFT`).
+- Added: `pkg nvml, const NvlinkBerMantissaWidth` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_BER_MANTISSA_WIDTH`).
+- Added: `pkg nvml, const NvlinkStateActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_STATE_ACTIVE`).
+- Added: `pkg nvml, const NvlinkStateInactive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_STATE_INACTIVE`).
+- Added: `pkg nvml, const NvlinkStateSleep` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_STATE_SLEEP`).
+- Added: `pkg nvml, const NvlinkTotalSupportedBwModes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_TOTAL_SUPPORTED_BW_MODES`).
+- Added: `pkg nvml, const NvlinkVersion10` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_1_0`).
+- Added: `pkg nvml, const NvlinkVersion20` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_2_0`).
+- Added: `pkg nvml, const NvlinkVersion22` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_2_2`).
+- Added: `pkg nvml, const NvlinkVersion30` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_3_0`).
+- Added: `pkg nvml, const NvlinkVersion31` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_3_1`).
+- Added: `pkg nvml, const NvlinkVersion40` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_4_0`).
+- Added: `pkg nvml, const NvlinkVersion50` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_5_0`).
+- Added: `pkg nvml, const NvlinkVersionInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_INVALID`).
+- Added: `pkg nvml, const PerfModesBufferSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_MODES_BUFFER_SIZE`).
+- Added: `pkg nvml, const PowerProfileBalanced` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_BALANCED`).
+- Added: `pkg nvml, const PowerProfileCompute` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_COMPUTE`).
+- Added: `pkg nvml, const PowerProfileDcpcie` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_DCPCIE`).
+- Added: `pkg nvml, const PowerProfileHmmaDense` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_HMMA_DENSE`).
+- Added: `pkg nvml, const PowerProfileHmmaSparse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_HMMA_SPARSE`).
+- Added: `pkg nvml, const PowerProfileHpc` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_HPC`).
+- Added: `pkg nvml, const PowerProfileLlmInference` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_LLM_INFERENCE`).
+- Added: `pkg nvml, const PowerProfileLlmTraining` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_LLM_TRAINING`).
+- Added: `pkg nvml, const PowerProfileMaxP` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MAX_P`).
+- Added: `pkg nvml, const PowerProfileMaxQ` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MAX_Q`).
+- Added: `pkg nvml, const PowerProfileMemoryBound` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MEMORY_BOUND`).
+- Added: `pkg nvml, const PowerProfileMig` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MIG`).
+- Added: `pkg nvml, const PowerProfileNetwork` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_NETWORK`).
+- Added: `pkg nvml, const PowerProfileRbm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_RBM`).
+- Added: `pkg nvml, const PowerProfileSyncBalanced` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_SYNC_BALANCED`).
+- Added: `pkg nvml, const PowerSmoothingAdminOverrideNotSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_ADMIN_OVERRIDE_NOT_SET`).
+- Added: `pkg nvml, const PowerSmoothingMaxNumProfiles` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_MAX_NUM_PROFILES`).
+- Added: `pkg nvml, const PowerSmoothingNumProfileParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_NUM_PROFILE_PARAMS`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamPercentTmpFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PERCENT_TMP_FLOOR`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamRampDownHysteresis` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_DOWN_HYSTERESIS`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamRampDownRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_DOWN_RATE`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamRampUpRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_RAMP_UP_RATE`).
+- Added: `pkg nvml, const ThermalCoolerSignalCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_SIGNAL_COUNT`).
+- Added: `pkg nvml, const ThermalCoolerSignalNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_SIGNAL_NONE`).
+- Added: `pkg nvml, const ThermalCoolerSignalToggle` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_SIGNAL_TOGGLE`).
+- Added: `pkg nvml, const ThermalCoolerSignalVariable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_SIGNAL_VARIABLE`).
+- Added: `pkg nvml, const ThermalCoolerTargetGpu` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_TARGET_GPU`).
+- Added: `pkg nvml, const ThermalCoolerTargetGpuRelated` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_TARGET_GPU_RELATED`).
+- Added: `pkg nvml, const ThermalCoolerTargetMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_TARGET_MEMORY`).
+- Added: `pkg nvml, const ThermalCoolerTargetNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_TARGET_NONE`).
+- Added: `pkg nvml, const ThermalCoolerTargetPowerSupply` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_THERMAL_COOLER_TARGET_POWER_SUPPLY`).
+- Added: `pkg nvml, const VgpuPgpuHeterogeneousMode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_PGPU_HETEROGENEOUS_MODE`).
+- Added: `pkg nvml, const VgpuPgpuHomogeneousMode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_PGPU_HOMOGENEOUS_MODE`).
+- Added: `pkg nvml, const WorkloadPowerMaxProfiles` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_WORKLOAD_POWER_MAX_PROFILES`).
+- Added: `pkg nvml, method (Device) CoolerInfo(*CoolerInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetCoolerInfo`); check `HasDeviceGetCoolerInfo`.
+- Added: `pkg nvml, method (Device) CurrentClockFreqs(*DeviceCurrentClockFreqs) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetCurrentClockFreqs`); check `HasDeviceGetCurrentClockFreqs`.
+- Added: `pkg nvml, method (Device) DramEncryptionMode(*DramEncryptionInfo, *DramEncryptionInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetDramEncryptionMode`); check `HasDeviceGetDramEncryptionMode`.
+- Added: `pkg nvml, method (Device) FanSpeedRPM(*FanSpeedInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetFanSpeedRPM`); check `HasDeviceGetFanSpeedRPM`.
+- Added: `pkg nvml, method (Device) MarginTemperature() (MarginTemperature, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetMarginTemperature`); check `HasDeviceGetMarginTemperature`.
+- Added: `pkg nvml, method (Device) NvlinkBwMode(*NvlinkGetBwMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvlinkBwMode`); check `HasDeviceGetNvlinkBwMode`.
+- Added: `pkg nvml, method (Device) NvlinkSupportedBwModes(*NvlinkSupportedBwModes) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvlinkSupportedBwModes`); check `HasDeviceGetNvlinkSupportedBwModes`.
+- Added: `pkg nvml, method (Device) PerformanceModes(*DevicePerfModes) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPerformanceModes`); check `HasDeviceGetPerformanceModes`.
+- Added: `pkg nvml, method (Device) PlatformInfo(*PlatformInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPlatformInfo`); check `HasDeviceGetPlatformInfo`.
+- Added: `pkg nvml, method (Device) PowerSmoothingActivatePresetProfile(*PowerSmoothingProfile) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerSmoothingActivatePresetProfile`); check `HasDevicePowerSmoothingActivatePresetProfile`.
+- Added: `pkg nvml, method (Device) PowerSmoothingSetState(*PowerSmoothingState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerSmoothingSetState`); check `HasDevicePowerSmoothingSetState`.
+- Added: `pkg nvml, method (Device) PowerSmoothingUpdatePresetProfileParam(*PowerSmoothingProfile) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerSmoothingUpdatePresetProfileParam`); check `HasDevicePowerSmoothingUpdatePresetProfileParam`.
+- Added: `pkg nvml, method (Device) SetDramEncryptionMode(*DramEncryptionInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetDramEncryptionMode`); check `HasDeviceSetDramEncryptionMode`.
+- Added: `pkg nvml, method (Device) SetNvlinkBwMode(*NvlinkSetBwMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetNvlinkBwMode`); check `HasDeviceSetNvlinkBwMode`.
+- Added: `pkg nvml, method (Device) TemperatureV(*Temperature) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetTemperatureV`); check `HasDeviceGetTemperatureV`.
+- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeCreatablePlacementsWithV2Buffer(VgpuTypeId, *VgpuPlacementList) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuTypeCreatablePlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v2_t` introduced in CUDA 12.8; check `HasDeviceGetVgpuTypeCreatablePlacements`.
+- Buffer wrapper available: `pkg nvml, method (Device) VgpuTypeSupportedPlacementsWithV2Buffer(VgpuTypeId, *VgpuPlacementList) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuTypeSupportedPlacements`); physical entry introduced in CUDA 12.4; buffer `nvmlVgpuPlacementList_v2_t` introduced in CUDA 12.8; check `HasDeviceGetVgpuTypeSupportedPlacements`.
+- Added: `pkg nvml, method (Device) WorkloadPowerProfileClearRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileClearRequestedProfiles`); check `HasDeviceWorkloadPowerProfileClearRequestedProfiles`.
+- Added: `pkg nvml, method (Device) WorkloadPowerProfileGetCurrentProfiles(*WorkloadPowerProfileCurrentProfiles) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileGetCurrentProfiles`); check `HasDeviceWorkloadPowerProfileGetCurrentProfiles`.
+- Added: `pkg nvml, method (Device) WorkloadPowerProfileGetProfilesInfo(*WorkloadPowerProfileProfilesInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileGetProfilesInfo`); check `HasDeviceWorkloadPowerProfileGetProfilesInfo`.
+- Added: `pkg nvml, method (Device) WorkloadPowerProfileSetRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileSetRequestedProfiles`); check `HasDeviceWorkloadPowerProfileSetRequestedProfiles`.
+- Added: `pkg nvml, method (VgpuInstance) RuntimeStateSize() (VgpuRuntimeState, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceGetRuntimeStateSize`); check `HasVgpuInstanceGetRuntimeStateSize`.
+- Added: `pkg nvml, type CoolerControl int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerControl_t`).
+- Added: `pkg nvml, type CoolerInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerInfo_v1_t`).
+- Added: `pkg nvml, type CoolerInfo struct, Index uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerInfo_v1_t.index`).
+- Added: `pkg nvml, type CoolerInfo struct, SignalType CoolerControl` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerInfo_v1_t.signalType`).
+- Added: `pkg nvml, type CoolerInfo struct, Target CoolerTarget` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerInfo_v1_t.target`).
+- Added: `pkg nvml, type CoolerInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerInfo_v1_t.version`).
+- Added: `pkg nvml, type CoolerTarget int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoolerTarget_t`).
+- Added: `pkg nvml, type DeviceCurrentClockFreqs struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t`).
+- Added: `pkg nvml, type DeviceCurrentClockFreqs struct, Str [2048]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t.str`).
+- Added: `pkg nvml, type DeviceCurrentClockFreqs struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceCurrentClockFreqs_v1_t.version`).
+- Added: `pkg nvml, type DeviceGpuRecoveryAction int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGpuRecoveryAction_t`).
+- Added: `pkg nvml, type DevicePerfModes struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePerfModes_v1_t`).
+- Added: `pkg nvml, type DevicePerfModes struct, Str [2048]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePerfModes_v1_t.str`).
+- Added: `pkg nvml, type DevicePerfModes struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePerfModes_v1_t.version`).
+- Added: `pkg nvml, type DramEncryptionInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDramEncryptionInfo_v1_t`).
+- Added: `pkg nvml, type DramEncryptionInfo struct, EncryptionState EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDramEncryptionInfo_v1_t.encryptionState`).
+- Added: `pkg nvml, type DramEncryptionInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDramEncryptionInfo_v1_t.version`).
+- Added: `pkg nvml, type FanSpeedInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlFanSpeedInfo_v1_t`).
+- Added: `pkg nvml, type FanSpeedInfo struct, Fan uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlFanSpeedInfo_v1_t.fan`).
+- Added: `pkg nvml, type FanSpeedInfo struct, Speed uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlFanSpeedInfo_v1_t.speed`).
+- Added: `pkg nvml, type FanSpeedInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlFanSpeedInfo_v1_t.version`).
+- Added: `pkg nvml, type MarginTemperature struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlMarginTemperature_v1_t`).
+- Added: `pkg nvml, type MarginTemperature struct, MarginTemperature int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlMarginTemperature_v1_t.marginTemperature`).
+- Added: `pkg nvml, type MarginTemperature struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlMarginTemperature_v1_t.version`).
+- Added: `pkg nvml, type Mask255 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlMask255_t`).
+- Added: `pkg nvml, type Mask255 struct, Mask [8]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlMask255_t.mask`).
+- Added: `pkg nvml, type NvlinkGetBwMode struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetBwMode_v1_t`).
+- Added: `pkg nvml, type NvlinkGetBwMode struct, BIsBest uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetBwMode_v1_t.bIsBest`).
+- Added: `pkg nvml, type NvlinkGetBwMode struct, BwMode uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetBwMode_v1_t.bwMode`).
+- Added: `pkg nvml, type NvlinkGetBwMode struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetBwMode_v1_t.version`).
+- Added: `pkg nvml, type NvlinkSetBwMode struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwMode_v1_t`).
+- Added: `pkg nvml, type NvlinkSetBwMode struct, BSetBest uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwMode_v1_t.bSetBest`).
+- Added: `pkg nvml, type NvlinkSetBwMode struct, BwMode uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwMode_v1_t.bwMode`).
+- Added: `pkg nvml, type NvlinkSetBwMode struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwMode_v1_t.version`).
+- Added: `pkg nvml, type NvlinkSupportedBwModes struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSupportedBwModes_v1_t`).
+- Added: `pkg nvml, type NvlinkSupportedBwModes struct, BwModes [23]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.bwModes`).
+- Added: `pkg nvml, type NvlinkSupportedBwModes struct, TotalBwModes uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.totalBwModes`).
+- Added: `pkg nvml, type NvlinkSupportedBwModes struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSupportedBwModes_v1_t.version`).
+- Added: `pkg nvml, type NvlinkVersion int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkVersion_t`).
+- Added: `pkg nvml, type PlatformInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t`).
+- Added: `pkg nvml, type PlatformInfo struct, ChassisSerialNumber [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.chassisSerialNumber`).
+- Added: `pkg nvml, type PlatformInfo struct, HostId uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.hostId`).
+- Added: `pkg nvml, type PlatformInfo struct, IbGuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.ibGuid`).
+- Added: `pkg nvml, type PlatformInfo struct, ModuleId uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.moduleId`).
+- Added: `pkg nvml, type PlatformInfo struct, PeerType uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.peerType`).
+- Added: `pkg nvml, type PlatformInfo struct, SlotNumber uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.slotNumber`).
+- Added: `pkg nvml, type PlatformInfo struct, TrayIndex uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.trayIndex`).
+- Added: `pkg nvml, type PlatformInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v2_t.version`).
+- Added: `pkg nvml, type PlatformInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, ChassisPhysicalSlotNumber uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.chassisPhysicalSlotNumber`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, ComputeSlotIndex uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.computeSlotIndex`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, IbGuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.ibGuid`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, ModuleId uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.moduleId`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, NodeIndex uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.nodeIndex`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, PeerType uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.peerType`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, RackGuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.rackGuid`).
+- Added: `pkg nvml, type PlatformInfoV1 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPlatformInfo_v1_t.version`).
+- Added: `pkg nvml, type PowerProfileType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerProfileType_t`).
+- Added: `pkg nvml, type PowerSmoothingProfile struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingProfile_v1_t`).
+- Added: `pkg nvml, type PowerSmoothingProfile struct, ParamId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingProfile_v1_t.paramId`).
+- Added: `pkg nvml, type PowerSmoothingProfile struct, ProfileId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingProfile_v1_t.profileId`).
+- Added: `pkg nvml, type PowerSmoothingProfile struct, Value float64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingProfile_v1_t.value`).
+- Added: `pkg nvml, type PowerSmoothingProfile struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingProfile_v1_t.version`).
+- Added: `pkg nvml, type PowerSmoothingState struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingState_v1_t`).
+- Added: `pkg nvml, type PowerSmoothingState struct, State EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingState_v1_t.state`).
+- Added: `pkg nvml, type PowerSmoothingState struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerSmoothingState_v1_t.version`).
+- Added: `pkg nvml, type Temperature struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlTemperature_v1_t`).
+- Added: `pkg nvml, type Temperature struct, SensorType TemperatureSensors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlTemperature_v1_t.sensorType`).
+- Added: `pkg nvml, type Temperature struct, Temperature int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlTemperature_v1_t.temperature`).
+- Added: `pkg nvml, type Temperature struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlTemperature_v1_t.version`).
+- Added: `pkg nvml, type VgpuPlacementList struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t`).
+- Added: `pkg nvml, type VgpuPlacementList struct, Count uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t.count`).
+- Added: `pkg nvml, type VgpuPlacementList struct, Mode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t.mode`).
+- Added: `pkg nvml, type VgpuPlacementList struct, PlacementIds uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t.placementIds`).
+- Added: `pkg nvml, type VgpuPlacementList struct, PlacementSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t.placementSize`).
+- Added: `pkg nvml, type VgpuPlacementList struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuPlacementList_v2_t.version`).
+- Added: `pkg nvml, type VgpuRuntimeState struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuRuntimeState_v1_t`).
+- Added: `pkg nvml, type VgpuRuntimeState struct, Size uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuRuntimeState_v1_t.size`).
+- Added: `pkg nvml, type VgpuRuntimeState struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuRuntimeState_v1_t.version`).
+- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t`).
+- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, EnforcedProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.enforcedProfilesMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, PerfProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.perfProfilesMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, RequestedProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.requestedProfilesMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileCurrentProfiles struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileCurrentProfiles_v1_t.version`).
+- Added: `pkg nvml, type WorkloadPowerProfileInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t`).
+- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, ConflictingMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.conflictingMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, Priority uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.priority`).
+- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, ProfileId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.profileId`).
+- Added: `pkg nvml, type WorkloadPowerProfileInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileInfo_v1_t.version`).
+- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t`).
+- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, PerfProfile [255]WorkloadPowerProfileInfo` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.perfProfile`).
+- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, PerfProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.perfProfilesMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileProfilesInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileProfilesInfo_v1_t.version`).
+- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t`).
+- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct, RequestedProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t.requestedProfilesMask`).
+- Added: `pkg nvml, type WorkloadPowerProfileRequestedProfiles struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileRequestedProfiles_v1_t.version`).
 
 ### nvrtc
 
 Component version: `12.8.93`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `992f5e4d95cb499f41e442245efa877dbd60c711451afe680a26700d61eb3843`.
 
-- Added: `pkg nvrtc, const ErrCancelled` [Go targets: darwin-arm64] (`NVRTC_ERROR_CANCELLED`).
-- Added: `pkg nvrtc, const ErrNoPchCreateAttempted` [Go targets: darwin-arm64] (`NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED`).
-- Added: `pkg nvrtc, const ErrPchCreate` [Go targets: darwin-arm64] (`NVRTC_ERROR_PCH_CREATE`).
-- Added: `pkg nvrtc, const ErrPchCreateHeapExhausted` [Go targets: darwin-arm64] (`NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED`).
-- Added: `pkg nvrtc, func GetPCHHeapSize() (uint, error)` [Go targets: darwin-arm64] (`nvrtcGetPCHHeapSize`); check `HasGetPCHHeapSize`.
-- Added: `pkg nvrtc, func SetPCHHeapSize(uint) error` [Go targets: darwin-arm64] (`nvrtcSetPCHHeapSize`); check `HasSetPCHHeapSize`.
-- Added: `pkg nvrtc, method (Program) PCHCreateStatus() error` [Go targets: darwin-arm64] (`nvrtcGetPCHCreateStatus`); check `HasGetPCHCreateStatus`.
-- Added: `pkg nvrtc, method (Program) PCHHeapSizeRequired() (uint, error)` [Go targets: darwin-arm64] (`nvrtcGetPCHHeapSizeRequired`); check `HasGetPCHHeapSizeRequired`.
-- Added: `pkg nvrtc, method (Program) SetFlowCallback(uintptr, uintptr) error` [Go targets: darwin-arm64] (`nvrtcSetFlowCallback`); check `HasSetFlowCallback`.
-- Added: `pkg nvrtc, option --create-pch` [Go targets: darwin-arm64] (`option:--create-pch`).
-- Added: `pkg nvrtc, option --device-float128` [Go targets: darwin-arm64] (`option:--device-float128`).
-- Added: `pkg nvrtc, option --fdevice-time-trace` [Go targets: darwin-arm64] (`option:--fdevice-time-trace`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_100` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_100`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_100a` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_100a`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_100` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_100`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_100a` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_100a`).
-- Added: `pkg nvrtc, option --instantiate-templates-in-pch` [Go targets: darwin-arm64] (`option:--instantiate-templates-in-pch`).
-- Added: `pkg nvrtc, option --instantiate-templates-in-pch=false` [Go targets: darwin-arm64] (`value:--instantiate-templates-in-pch=false`).
-- Added: `pkg nvrtc, option --instantiate-templates-in-pch=true` [Go targets: darwin-arm64] (`value:--instantiate-templates-in-pch=true`).
-- Added: `pkg nvrtc, option --pch` [Go targets: darwin-arm64] (`option:--pch`).
-- Added: `pkg nvrtc, option --pch-dir` [Go targets: darwin-arm64] (`option:--pch-dir`).
-- Added: `pkg nvrtc, option --pch-messages` [Go targets: darwin-arm64] (`option:--pch-messages`).
-- Added: `pkg nvrtc, option --pch-messages=false` [Go targets: darwin-arm64] (`value:--pch-messages=false`).
-- Added: `pkg nvrtc, option --pch-messages=true` [Go targets: darwin-arm64] (`value:--pch-messages=true`).
-- Added: `pkg nvrtc, option --pch-verbose` [Go targets: darwin-arm64] (`option:--pch-verbose`).
-- Added: `pkg nvrtc, option --pch-verbose=false` [Go targets: darwin-arm64] (`value:--pch-verbose=false`).
-- Added: `pkg nvrtc, option --pch-verbose=true` [Go targets: darwin-arm64] (`value:--pch-verbose=true`).
-- Added: `pkg nvrtc, option --use-pch` [Go targets: darwin-arm64] (`option:--use-pch`).
-- Added: `pkg nvrtc, option -arch=compute_100` [Go targets: darwin-arm64] (`value:-arch=compute_100`).
-- Added: `pkg nvrtc, option -arch=compute_100a` [Go targets: darwin-arm64] (`value:-arch=compute_100a`).
-- Added: `pkg nvrtc, option -arch=sm_100` [Go targets: darwin-arm64] (`value:-arch=sm_100`).
-- Added: `pkg nvrtc, option -arch=sm_100a` [Go targets: darwin-arm64] (`value:-arch=sm_100a`).
-- Added: `pkg nvrtc, option -create-pch` [Go targets: darwin-arm64] (`option:-create-pch`).
-- Added: `pkg nvrtc, option -device-float128` [Go targets: darwin-arm64] (`option:-device-float128`).
-- Added: `pkg nvrtc, option -fdevice-time-trace` [Go targets: darwin-arm64] (`option:-fdevice-time-trace`).
-- Added: `pkg nvrtc, option -instantiate-templates-in-pch` [Go targets: darwin-arm64] (`option:-instantiate-templates-in-pch`).
-- Added: `pkg nvrtc, option -instantiate-templates-in-pch=false` [Go targets: darwin-arm64] (`value:-instantiate-templates-in-pch=false`).
-- Added: `pkg nvrtc, option -instantiate-templates-in-pch=true` [Go targets: darwin-arm64] (`value:-instantiate-templates-in-pch=true`).
-- Added: `pkg nvrtc, option -pch` [Go targets: darwin-arm64] (`option:-pch`).
-- Added: `pkg nvrtc, option -pch-dir` [Go targets: darwin-arm64] (`option:-pch-dir`).
-- Added: `pkg nvrtc, option -pch-messages` [Go targets: darwin-arm64] (`option:-pch-messages`).
-- Added: `pkg nvrtc, option -pch-messages=false` [Go targets: darwin-arm64] (`value:-pch-messages=false`).
-- Added: `pkg nvrtc, option -pch-messages=true` [Go targets: darwin-arm64] (`value:-pch-messages=true`).
-- Added: `pkg nvrtc, option -pch-verbose` [Go targets: darwin-arm64] (`option:-pch-verbose`).
-- Added: `pkg nvrtc, option -pch-verbose=false` [Go targets: darwin-arm64] (`value:-pch-verbose=false`).
-- Added: `pkg nvrtc, option -pch-verbose=true` [Go targets: darwin-arm64] (`value:-pch-verbose=true`).
-- Added: `pkg nvrtc, option -use-pch` [Go targets: darwin-arm64] (`option:-use-pch`).
+- Added: `pkg nvrtc, const ErrCancelled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_CANCELLED`).
+- Added: `pkg nvrtc, const ErrNoPchCreateAttempted` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED`).
+- Added: `pkg nvrtc, const ErrPchCreate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_PCH_CREATE`).
+- Added: `pkg nvrtc, const ErrPchCreateHeapExhausted` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED`).
+- Added: `pkg nvrtc, func GetPCHHeapSize() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetPCHHeapSize`); check `HasGetPCHHeapSize`.
+- Added: `pkg nvrtc, func SetPCHHeapSize(uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcSetPCHHeapSize`); check `HasSetPCHHeapSize`.
+- Added: `pkg nvrtc, method (Program) PCHCreateStatus() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetPCHCreateStatus`); check `HasGetPCHCreateStatus`.
+- Added: `pkg nvrtc, method (Program) PCHHeapSizeRequired() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetPCHHeapSizeRequired`); check `HasGetPCHHeapSizeRequired`.
+- Added: `pkg nvrtc, method (Program) SetFlowCallback(uintptr, uintptr) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcSetFlowCallback`); check `HasSetFlowCallback`.
+- Added: `pkg nvrtc, option --create-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--create-pch`).
+- Added: `pkg nvrtc, option --device-float128` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--device-float128`).
+- Added: `pkg nvrtc, option --fdevice-time-trace` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--fdevice-time-trace`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_100` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_100`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_100a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_100a`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_100` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_100`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_100a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_100a`).
+- Added: `pkg nvrtc, option --instantiate-templates-in-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--instantiate-templates-in-pch`).
+- Added: `pkg nvrtc, option --instantiate-templates-in-pch=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--instantiate-templates-in-pch=false`).
+- Added: `pkg nvrtc, option --instantiate-templates-in-pch=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--instantiate-templates-in-pch=true`).
+- Added: `pkg nvrtc, option --pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--pch`).
+- Added: `pkg nvrtc, option --pch-dir` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--pch-dir`).
+- Added: `pkg nvrtc, option --pch-messages` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--pch-messages`).
+- Added: `pkg nvrtc, option --pch-messages=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--pch-messages=false`).
+- Added: `pkg nvrtc, option --pch-messages=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--pch-messages=true`).
+- Added: `pkg nvrtc, option --pch-verbose` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--pch-verbose`).
+- Added: `pkg nvrtc, option --pch-verbose=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--pch-verbose=false`).
+- Added: `pkg nvrtc, option --pch-verbose=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--pch-verbose=true`).
+- Added: `pkg nvrtc, option --use-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--use-pch`).
+- Added: `pkg nvrtc, option -arch=compute_100` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_100`).
+- Added: `pkg nvrtc, option -arch=compute_100a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_100a`).
+- Added: `pkg nvrtc, option -arch=sm_100` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_100`).
+- Added: `pkg nvrtc, option -arch=sm_100a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_100a`).
+- Added: `pkg nvrtc, option -create-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-create-pch`).
+- Added: `pkg nvrtc, option -device-float128` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-device-float128`).
+- Added: `pkg nvrtc, option -fdevice-time-trace` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-fdevice-time-trace`).
+- Added: `pkg nvrtc, option -instantiate-templates-in-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-instantiate-templates-in-pch`).
+- Added: `pkg nvrtc, option -instantiate-templates-in-pch=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-instantiate-templates-in-pch=false`).
+- Added: `pkg nvrtc, option -instantiate-templates-in-pch=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-instantiate-templates-in-pch=true`).
+- Added: `pkg nvrtc, option -pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-pch`).
+- Added: `pkg nvrtc, option -pch-dir` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-pch-dir`).
+- Added: `pkg nvrtc, option -pch-messages` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-pch-messages`).
+- Added: `pkg nvrtc, option -pch-messages=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-pch-messages=false`).
+- Added: `pkg nvrtc, option -pch-messages=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-pch-messages=true`).
+- Added: `pkg nvrtc, option -pch-verbose` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-pch-verbose`).
+- Added: `pkg nvrtc, option -pch-verbose=false` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-pch-verbose=false`).
+- Added: `pkg nvrtc, option -pch-verbose=true` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-pch-verbose=true`).
+- Added: `pkg nvrtc, option -use-pch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-use-pch`).
 
 ### nvvm
 
 Component version: `12.8.93`. Source profile: `profiles/linux-x86_64/cuda-12.8.2/redistrib.json`; archive SHA256 `9961b3484b6b71314063709a4f9529654f96782ad39e72bf1e00f070db8210d3`.
 
-- Added: `pkg nvvm, const ErrCancelled` [Go targets: darwin-arm64] (`NVVM_ERROR_CANCELLED`).
+- Added: `pkg nvvm, const ErrCancelled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVVM_ERROR_CANCELLED`).
 
 ### sanitizer
 
@@ -1285,43 +1285,43 @@ No recorded API changes.
 
 Component version: `1.14.1.1`. Source profile: `profiles/linux-x86_64/cuda-12.9.2/redistrib.json`; archive SHA256 `7ba9834b8dc2f8cdb1710a49f3de3f627bbcd4cc1f8a754019c66c8c80fdaee7`.
 
-- Added: `pkg cufile, const CufileParamEnvLogfilePath` [Go targets: linux-arm64] (`CUFILE_PARAM_ENV_LOGFILE_PATH`).
-- Added: `pkg cufile, const CufileParamExecutionMaxIoQueueDepth` [Go targets: linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH`).
-- Added: `pkg cufile, const CufileParamExecutionMaxIoThreads` [Go targets: linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_IO_THREADS`).
-- Added: `pkg cufile, const CufileParamExecutionMaxRequestParallelism` [Go targets: linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM`).
-- Added: `pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamExecutionParallelIo` [Go targets: linux-arm64] (`CUFILE_PARAM_EXECUTION_PARALLEL_IO`).
-- Added: `pkg cufile, const CufileParamForceCompatMode` [Go targets: linux-arm64] (`CUFILE_PARAM_FORCE_COMPAT_MODE`).
-- Added: `pkg cufile, const CufileParamForceOdirectMode` [Go targets: linux-arm64] (`CUFILE_PARAM_FORCE_ODIRECT_MODE`).
-- Added: `pkg cufile, const CufileParamFsMiscApiCheckAggressive` [Go targets: linux-arm64] (`CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE`).
-- Added: `pkg cufile, const CufileParamLogDir` [Go targets: linux-arm64] (`CUFILE_PARAM_LOG_DIR`).
-- Added: `pkg cufile, const CufileParamLoggingLevel` [Go targets: linux-arm64] (`CUFILE_PARAM_LOGGING_LEVEL`).
-- Added: `pkg cufile, const CufileParamPollthresholdSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamPreferIoUring` [Go targets: linux-arm64] (`CUFILE_PARAM_PREFER_IO_URING`).
-- Added: `pkg cufile, const CufileParamProfileNvtx` [Go targets: linux-arm64] (`CUFILE_PARAM_PROFILE_NVTX`).
-- Added: `pkg cufile, const CufileParamProfileStats` [Go targets: linux-arm64] (`CUFILE_PARAM_PROFILE_STATS`).
-- Added: `pkg cufile, const CufileParamPropertiesAllowCompatMode` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE`).
-- Added: `pkg cufile, const CufileParamPropertiesAllowSystemMemory` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY`).
-- Added: `pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS`).
-- Added: `pkg cufile, const CufileParamPropertiesIoBatchsize` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE`).
-- Added: `pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB`).
-- Added: `pkg cufile, const CufileParamPropertiesUsePollMode` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_USE_POLL_MODE`).
-- Added: `pkg cufile, const CufileParamSkipTopologyDetection` [Go targets: linux-arm64] (`CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION`).
-- Added: `pkg cufile, const CufileParamStreamMemopsBypass` [Go targets: linux-arm64] (`CUFILE_PARAM_STREAM_MEMOPS_BYPASS`).
-- Added: `pkg cufile, const CufileParamUsePcip2pdma` [Go targets: linux-arm64] (`CUFILE_PARAM_USE_PCIP2PDMA`).
-- Added: `pkg cufile, const ScatefsSupported` [Go targets: linux-arm64] (`CU_FILE_SCATEFS_SUPPORTED`).
-- Added: `pkg cufile, func GetParameterBool(CUFileBoolConfigParameter) (bool, error)` [Go targets: linux-arm64] (`cuFileGetParameterBool`); check `HasGetParameterBool`.
-- Added: `pkg cufile, func GetParameterSizeT(CUFileSizeTConfigParameter) (uint, error)` [Go targets: linux-arm64] (`cuFileGetParameterSizeT`); check `HasGetParameterSizeT`.
-- Added: `pkg cufile, func GetParameterString(CUFileStringConfigParameter, *uint8, int32) error` [Go targets: linux-arm64] (`cuFileGetParameterString`); check `HasGetParameterString`.
-- Added: `pkg cufile, func SetParameterBool(CUFileBoolConfigParameter, bool) error` [Go targets: linux-arm64] (`cuFileSetParameterBool`); check `HasSetParameterBool`.
-- Added: `pkg cufile, func SetParameterSizeT(CUFileSizeTConfigParameter, uint) error` [Go targets: linux-arm64] (`cuFileSetParameterSizeT`); check `HasSetParameterSizeT`.
-- Added: `pkg cufile, func SetParameterString(CUFileStringConfigParameter, *uint8) error` [Go targets: linux-arm64] (`cuFileSetParameterString`); check `HasSetParameterString`.
-- Added: `pkg cufile, type CUFileBoolConfigParameter int32` [Go targets: linux-arm64] (`CUFileBoolConfigParameter_t`).
-- Added: `pkg cufile, type CUFileSizeTConfigParameter int32` [Go targets: linux-arm64] (`CUFileSizeTConfigParameter_t`).
-- Added: `pkg cufile, type CUFileStringConfigParameter int32` [Go targets: linux-arm64] (`CUFileStringConfigParameter_t`).
+- Added: `pkg cufile, const CufileParamEnvLogfilePath` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_ENV_LOGFILE_PATH`).
+- Added: `pkg cufile, const CufileParamExecutionMaxIoQueueDepth` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH`).
+- Added: `pkg cufile, const CufileParamExecutionMaxIoThreads` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_IO_THREADS`).
+- Added: `pkg cufile, const CufileParamExecutionMaxRequestParallelism` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM`).
+- Added: `pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamExecutionParallelIo` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_EXECUTION_PARALLEL_IO`).
+- Added: `pkg cufile, const CufileParamForceCompatMode` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_FORCE_COMPAT_MODE`).
+- Added: `pkg cufile, const CufileParamForceOdirectMode` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_FORCE_ODIRECT_MODE`).
+- Added: `pkg cufile, const CufileParamFsMiscApiCheckAggressive` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE`).
+- Added: `pkg cufile, const CufileParamLogDir` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_LOG_DIR`).
+- Added: `pkg cufile, const CufileParamLoggingLevel` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_LOGGING_LEVEL`).
+- Added: `pkg cufile, const CufileParamPollthresholdSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamPreferIoUring` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PREFER_IO_URING`).
+- Added: `pkg cufile, const CufileParamProfileNvtx` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROFILE_NVTX`).
+- Added: `pkg cufile, const CufileParamProfileStats` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROFILE_STATS`).
+- Added: `pkg cufile, const CufileParamPropertiesAllowCompatMode` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE`).
+- Added: `pkg cufile, const CufileParamPropertiesAllowSystemMemory` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY`).
+- Added: `pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS`).
+- Added: `pkg cufile, const CufileParamPropertiesIoBatchsize` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE`).
+- Added: `pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB`).
+- Added: `pkg cufile, const CufileParamPropertiesUsePollMode` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_USE_POLL_MODE`).
+- Added: `pkg cufile, const CufileParamSkipTopologyDetection` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION`).
+- Added: `pkg cufile, const CufileParamStreamMemopsBypass` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_STREAM_MEMOPS_BYPASS`).
+- Added: `pkg cufile, const CufileParamUsePcip2pdma` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_USE_PCIP2PDMA`).
+- Added: `pkg cufile, const ScatefsSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_SCATEFS_SUPPORTED`).
+- Added: `pkg cufile, func GetParameterBool(CUFileBoolConfigParameter) (bool, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterBool`); check `HasGetParameterBool`.
+- Added: `pkg cufile, func GetParameterSizeT(CUFileSizeTConfigParameter) (uint, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterSizeT`); check `HasGetParameterSizeT`.
+- Added: `pkg cufile, func GetParameterString(CUFileStringConfigParameter, *uint8, int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterString`); check `HasGetParameterString`.
+- Added: `pkg cufile, func SetParameterBool(CUFileBoolConfigParameter, bool) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetParameterBool`); check `HasSetParameterBool`.
+- Added: `pkg cufile, func SetParameterSizeT(CUFileSizeTConfigParameter, uint) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetParameterSizeT`); check `HasSetParameterSizeT`.
+- Added: `pkg cufile, func SetParameterString(CUFileStringConfigParameter, *uint8) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetParameterString`); check `HasSetParameterString`.
+- Added: `pkg cufile, type CUFileBoolConfigParameter int32` [Go targets: linux-amd64,linux-arm64] (`CUFileBoolConfigParameter_t`).
+- Added: `pkg cufile, type CUFileSizeTConfigParameter int32` [Go targets: linux-amd64,linux-arm64] (`CUFileSizeTConfigParameter_t`).
+- Added: `pkg cufile, type CUFileStringConfigParameter int32` [Go targets: linux-amd64,linux-arm64] (`CUFileStringConfigParameter_t`).
 
 ### cupti
 
@@ -1347,33 +1347,33 @@ CUDA 12.9 (driver r575).
 
 Component version: `12.9.79`. Source profile: `profiles/linux-x86_64/cuda-12.9.2/redistrib.json`; archive SHA256 `1f6ad42d4f530b24bfa35894ccf6b7209d2354f59101fd62ec4a6192a184ce99`.
 
-- Added: `pkg driver, const CigDataTypeNvBlob` [Go targets: darwin-arm64] (`CIG_DATA_TYPE_NV_BLOB`).
-- Added: `pkg driver, const DevAttrHostNumaMemoryPoolsSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_MEMORY_POOLS_SUPPORTED`).
-- Added: `pkg driver, const DevAttrHostNumaVirtualMemoryManagementSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED`).
-- Added: `pkg driver, const DevAttrVulkanCigSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_VULKAN_CIG_SUPPORTED`).
-- Added: `pkg driver, const GraphChildGraphOwnershipClone` [Go targets: darwin-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_CLONE`).
-- Added: `pkg driver, const GraphChildGraphOwnershipMove` [Go targets: darwin-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_MOVE`).
-- Added: `pkg driver, const LogLevelError` [Go targets: darwin-arm64] (`CU_LOG_LEVEL_ERROR`).
-- Added: `pkg driver, const LogLevelWarning` [Go targets: darwin-arm64] (`CU_LOG_LEVEL_WARNING`).
-- Added: `pkg driver, const MemDecompressAlgorithmLZ4` [Go targets: darwin-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_LZ4`).
-- Added: `pkg driver, const TargetCompute100F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_100F`).
-- Added: `pkg driver, const TargetCompute103` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_103`).
-- Added: `pkg driver, const TargetCompute103A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_103A`).
-- Added: `pkg driver, const TargetCompute103F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_103F`).
-- Added: `pkg driver, const TargetCompute120F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_120F`).
-- Added: `pkg driver, const TargetCompute121` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_121`).
-- Added: `pkg driver, const TargetCompute121A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_121A`).
-- Added: `pkg driver, const TargetCompute121F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_121F`).
-- Added: `pkg driver, func LogsCurrent(uint32) (uint32, error)` [Go targets: darwin-arm64] (`cuLogsCurrent`); check `HasLogsCurrent`.
-- Added: `pkg driver, func LogsDumpToFile(*uint32, string, uint32) error` [Go targets: darwin-arm64] (`cuLogsDumpToFile`); check `HasLogsDumpToFile`.
-- Added: `pkg driver, func LogsDumpToMemory(*uint32, *uint8, *uint, uint32) error` [Go targets: darwin-arm64] (`cuLogsDumpToMemory`); check `HasLogsDumpToMemory`.
-- Added: `pkg driver, func LogsRegisterCallback(uintptr, uintptr) (LogsCallbackHandle, error)` [Go targets: darwin-arm64] (`cuLogsRegisterCallback`); check `HasLogsRegisterCallback`.
-- Added: `pkg driver, method (*LogsCallbackHandle) Close() error` [Go targets: darwin-arm64] (`cuLogsUnregisterCallback`); check `HasLogsUnregisterCallback`.
-- Added: `pkg driver, type ChildGraphNodeParams struct, Ownership GraphChildGraphNodeOwnership` [Go targets: darwin-arm64] (`CUDA_CHILD_GRAPH_NODE_PARAMS.ownership`).
-- Added: `pkg driver, type GraphChildGraphNodeOwnership int32` [Go targets: darwin-arm64] (`CUgraphChildGraphNodeOwnership`).
-- Added: `pkg driver, type LogLevel int32` [Go targets: darwin-arm64] (`CUlogLevel`).
-- Added: `pkg driver, type LogsCallback func(uintptr, LogLevel, uintptr, uint)` [Go targets: darwin-arm64] (`CUlogsCallback`).
-- Added: `pkg driver, type LogsCallbackHandle uintptr` [Go targets: darwin-arm64] (`CUlogsCallbackHandle`).
+- Added: `pkg driver, const CigDataTypeNvBlob` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CIG_DATA_TYPE_NV_BLOB`).
+- Added: `pkg driver, const DevAttrHostNumaMemoryPoolsSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_MEMORY_POOLS_SUPPORTED`).
+- Added: `pkg driver, const DevAttrHostNumaVirtualMemoryManagementSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_NUMA_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED`).
+- Added: `pkg driver, const DevAttrVulkanCigSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_VULKAN_CIG_SUPPORTED`).
+- Added: `pkg driver, const GraphChildGraphOwnershipClone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_CLONE`).
+- Added: `pkg driver, const GraphChildGraphOwnershipMove` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_MOVE`).
+- Added: `pkg driver, const LogLevelError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOG_LEVEL_ERROR`).
+- Added: `pkg driver, const LogLevelWarning` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOG_LEVEL_WARNING`).
+- Added: `pkg driver, const MemDecompressAlgorithmLZ4` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_DECOMPRESS_ALGORITHM_LZ4`).
+- Added: `pkg driver, const TargetCompute100F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_100F`).
+- Added: `pkg driver, const TargetCompute103` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_103`).
+- Added: `pkg driver, const TargetCompute103A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_103A`).
+- Added: `pkg driver, const TargetCompute103F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_103F`).
+- Added: `pkg driver, const TargetCompute120F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_120F`).
+- Added: `pkg driver, const TargetCompute121` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_121`).
+- Added: `pkg driver, const TargetCompute121A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_121A`).
+- Added: `pkg driver, const TargetCompute121F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_121F`).
+- Added: `pkg driver, func LogsCurrent(uint32) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogsCurrent`); check `HasLogsCurrent`.
+- Added: `pkg driver, func LogsDumpToFile(*uint32, string, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogsDumpToFile`); check `HasLogsDumpToFile`.
+- Added: `pkg driver, func LogsDumpToMemory(*uint32, *uint8, *uint, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogsDumpToMemory`); check `HasLogsDumpToMemory`.
+- Added: `pkg driver, func LogsRegisterCallback(uintptr, uintptr) (LogsCallbackHandle, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogsRegisterCallback`); check `HasLogsRegisterCallback`.
+- Added: `pkg driver, method (*LogsCallbackHandle) Close() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogsUnregisterCallback`); check `HasLogsUnregisterCallback`.
+- Added: `pkg driver, type ChildGraphNodeParams struct, Ownership GraphChildGraphNodeOwnership` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_CHILD_GRAPH_NODE_PARAMS.ownership`).
+- Added: `pkg driver, type GraphChildGraphNodeOwnership int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphChildGraphNodeOwnership`).
+- Added: `pkg driver, type LogLevel int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogLevel`).
+- Added: `pkg driver, type LogsCallback func(uintptr, LogLevel, uintptr, uint)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogsCallback`).
+- Added: `pkg driver, type LogsCallbackHandle uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogsCallbackHandle`).
 
 ### nvfatbin
 
@@ -1393,299 +1393,299 @@ CUDA 12.9 (driver r575).
 
 Component version: `12.9.79`. Source profile: `profiles/linux-x86_64/cuda-12.9.2/redistrib.json`; archive SHA256 `1ad0866dbfff6a9e2661f5348e4ca4c2a4e40882b90014ab127f2734856ecccb`.
 
-- Added: `pkg nvml, const C2CPowerStateFullPower` [Go targets: darwin-arm64] (`NVML_C2C_POWER_STATE_FULL_POWER`).
-- Added: `pkg nvml, const C2CPowerStateLowPower` [Go targets: darwin-arm64] (`NVML_C2C_POWER_STATE_LOW_POWER`).
-- Added: `pkg nvml, const DeviceUuidAsciiLen` [Go targets: darwin-arm64] (`NVML_DEVICE_UUID_ASCII_LEN`).
-- Added: `pkg nvml, const DeviceUuidBinaryLen` [Go targets: darwin-arm64] (`NVML_DEVICE_UUID_BINARY_LEN`).
-- Added: `pkg nvml, const DeviceVgpuCapMigTimeslicingEnabled` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_MIG_TIMESLICING_ENABLED`).
-- Added: `pkg nvml, const DeviceVgpuCapMigTimeslicingSupported` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_MIG_TIMESLICING_SUPPORTED`).
-- Added: `pkg nvml, const FieldDevC2CLinkErrorIntr` [Go targets: darwin-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_INTR`).
-- Added: `pkg nvml, const FieldDevC2CLinkErrorReplay` [Go targets: darwin-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_REPLAY`).
-- Added: `pkg nvml, const FieldDevC2CLinkErrorReplayB2B` [Go targets: darwin-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_REPLAY_B2B`).
-- Added: `pkg nvml, const FieldDevC2CLinkPowerState` [Go targets: darwin-arm64] (`NVML_FI_DEV_C2C_LINK_POWER_STATE`).
-- Added: `pkg nvml, const FieldDevClocksEventReasonHwPowerBrakeSlowdown` [Go targets: darwin-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_HW_POWER_BRAKE_SLOWDOWN`).
-- Added: `pkg nvml, const FieldDevClocksEventReasonHwThermSlowdown` [Go targets: darwin-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_HW_THERM_SLOWDOWN`).
-- Added: `pkg nvml, const FieldDevClocksEventReasonSwThermSlowdown` [Go targets: darwin-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_SW_THERM_SLOWDOWN`).
-- Added: `pkg nvml, const FieldDevPowerSyncBalancingAf` [Go targets: darwin-arm64] (`NVML_FI_DEV_POWER_SYNC_BALANCING_AF`).
-- Added: `pkg nvml, const FieldDevPowerSyncBalancingFreq` [Go targets: darwin-arm64] (`NVML_FI_DEV_POWER_SYNC_BALANCING_FREQ`).
-- Added: `pkg nvml, const GpmMetricC2CDataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CDataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink0DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK0_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink0DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK0_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink0TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK0_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink0TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK0_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink10DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK10_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink10DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK10_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink10TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK10_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink10TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK10_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink11DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK11_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink11DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK11_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink11TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK11_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink11TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK11_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink12DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK12_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink12DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK12_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink12TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK12_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink12TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK12_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink13DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK13_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink13DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK13_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink13TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK13_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink13TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK13_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink1DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK1_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink1DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK1_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink1TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK1_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink1TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK1_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink2DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK2_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink2DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK2_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink2TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK2_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink2TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK2_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink3DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK3_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink3DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK3_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink3TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK3_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink3TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK3_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink4DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK4_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink4DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK4_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink4TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK4_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink4TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK4_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink5DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK5_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink5DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK5_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink5TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK5_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink5TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK5_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink6DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK6_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink6DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK6_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink6TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK6_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink6TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK6_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink7DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK7_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink7DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK7_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink7TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK7_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink7TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK7_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink8DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK8_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink8DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK8_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink8TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK8_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink8TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK8_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink9DataRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK9_DATA_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink9DataTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK9_DATA_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink9TotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK9_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CLink9TotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_LINK9_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CTotalRxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_TOTAL_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricC2CTotalTxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_C2C_TOTAL_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricDramCacheHit` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_DRAM_CACHE_HIT`).
-- Added: `pkg nvml, const GpmMetricDramCacheMiss` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_DRAM_CACHE_MISS`).
-- Added: `pkg nvml, const GpmMetricGR0CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR0CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR1CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR1CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR2CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR2CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR3CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR3CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR4CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR4CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR5CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR5CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR6CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR6CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricGR7CtxswActivePct` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_ACTIVE_PCT`).
-- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesPerReq` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_PER_REQ`).
-- Added: `pkg nvml, const GpmMetricGR7CtxswRequests` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_REQUESTS`).
-- Added: `pkg nvml, const GpmMetricHostmemCacheHit` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_HOSTMEM_CACHE_HIT`).
-- Added: `pkg nvml, const GpmMetricHostmemCacheMiss` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_HOSTMEM_CACHE_MISS`).
-- Added: `pkg nvml, const GpmMetricNvenc0Util` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVENC_0_UTIL`).
-- Added: `pkg nvml, const GpmMetricNvenc1Util` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVENC_1_UTIL`).
-- Added: `pkg nvml, const GpmMetricNvenc2Util` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVENC_2_UTIL`).
-- Added: `pkg nvml, const GpmMetricNvenc3Util` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVENC_3_UTIL`).
-- Added: `pkg nvml, const GpmMetricPeermemCacheHit` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_PEERMEM_CACHE_HIT`).
-- Added: `pkg nvml, const GpmMetricPeermemCacheMiss` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_PEERMEM_CACHE_MISS`).
-- Added: `pkg nvml, const GpuInstanceProfile1SliceAllMe` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_ALL_ME`).
-- Added: `pkg nvml, const GpuInstanceProfile1SliceNoMe` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_NO_ME`).
-- Added: `pkg nvml, const GpuInstanceProfile2SliceAllMe` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_ALL_ME`).
-- Added: `pkg nvml, const GpuInstanceProfile2SliceNoMe` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_NO_ME`).
-- Added: `pkg nvml, const SystemEventTypeCount` [Go targets: darwin-arm64] (`nvmlSystemEventTypeCount`).
-- Added: `pkg nvml, const SystemEventTypeGpuDriverBind` [Go targets: darwin-arm64] (`nvmlSystemEventTypeGpuDriverBind`).
-- Added: `pkg nvml, const SystemEventTypeGpuDriverUnbind` [Go targets: darwin-arm64] (`nvmlSystemEventTypeGpuDriverUnbind`).
-- Added: `pkg nvml, const UuidTypeAscii` [Go targets: darwin-arm64] (`NVML_UUID_TYPE_ASCII`).
-- Added: `pkg nvml, const UuidTypeBinary` [Go targets: darwin-arm64] (`NVML_UUID_TYPE_BINARY`).
-- Added: `pkg nvml, const UuidTypeNone` [Go targets: darwin-arm64] (`NVML_UUID_TYPE_NONE`).
-- Added: `pkg nvml, const VgpuSchedulerEngineTypeGraphics` [Go targets: darwin-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_GRAPHICS`).
-- Added: `pkg nvml, func NewDeviceByUUIDV(*UUID) (Device, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetHandleByUUIDV`); check `HasDeviceGetHandleByUUIDV`.
-- Added: `pkg nvml, func SystemEventSetCreate(*SystemEventSetCreateRequest) error` [Go targets: darwin-arm64] (`nvmlSystemEventSetCreate`); check `HasSystemEventSetCreate`.
-- Added: `pkg nvml, func SystemEventSetFree(*SystemEventSetFreeRequest) error` [Go targets: darwin-arm64] (`nvmlSystemEventSetFree`); check `HasSystemEventSetFree`.
-- Added: `pkg nvml, func SystemEventSetWait(*SystemEventSetWaitRequest) error` [Go targets: darwin-arm64] (`nvmlSystemEventSetWait`); check `HasSystemEventSetWait`.
-- Added: `pkg nvml, func SystemRegisterEvents(*SystemRegisterEventRequest) error` [Go targets: darwin-arm64] (`nvmlSystemRegisterEvents`); check `HasSystemRegisterEvents`.
-- Added: `pkg nvml, func VgpuTypeGetMaxInstancesPerGpuInstance(*VgpuTypeMaxInstance) error` [Go targets: darwin-arm64] (`nvmlVgpuTypeGetMaxInstancesPerGpuInstance`); check `HasVgpuTypeGetMaxInstancesPerGpuInstance`.
-- Added: `pkg nvml, method (GpuInstance) ActiveVgpus(*ActiveVgpuInstanceInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetActiveVgpus`); check `HasGpuInstanceGetActiveVgpus`.
-- Added: `pkg nvml, method (GpuInstance) CreatableVgpus(*VgpuTypeIdInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetCreatableVgpus`); check `HasGpuInstanceGetCreatableVgpus`.
-- Added: `pkg nvml, method (GpuInstance) SetVgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuHeterogeneousMode`); check `HasGpuInstanceSetVgpuHeterogeneousMode`.
-- Added: `pkg nvml, method (GpuInstance) SetVgpuSchedulerState(*VgpuSchedulerState) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerState`.
-- Added: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV1(*VgpuSchedulerState) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerStateV1`.
-- Added: `pkg nvml, method (GpuInstance) VgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuHeterogeneousMode`); check `HasGpuInstanceGetVgpuHeterogeneousMode`.
-- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerLog(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLog`.
-- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV1(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLogV1`.
-- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerState(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerState`.
-- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV1(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerStateV1`.
-- Added: `pkg nvml, method (GpuInstance) VgpuTypeCreatablePlacements(*VgpuCreatablePlacementInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuTypeCreatablePlacements`); check `HasGpuInstanceGetVgpuTypeCreatablePlacements`.
-- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct` [Go targets: darwin-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t`).
-- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.version`).
-- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, VgpuCount uint32` [Go targets: darwin-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.vgpuCount`).
-- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, VgpuInstances uintptr` [Go targets: darwin-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.vgpuInstances`).
-- Added: `pkg nvml, type SystemEventDataV1 struct` [Go targets: darwin-arm64] (`nvmlSystemEventData_v1_t`).
-- Added: `pkg nvml, type SystemEventDataV1 struct, EventType uint64` [Go targets: darwin-arm64] (`nvmlSystemEventData_v1_t.eventType`).
-- Added: `pkg nvml, type SystemEventDataV1 struct, GpuId uint32` [Go targets: darwin-arm64] (`nvmlSystemEventData_v1_t.gpuId`).
-- Added: `pkg nvml, type SystemEventSet uintptr` [Go targets: darwin-arm64] (`nvmlSystemEventSet_t`).
-- Added: `pkg nvml, type SystemEventSetCreateRequest struct` [Go targets: darwin-arm64] (`nvmlSystemEventSetCreateRequest_v1_t`).
-- Added: `pkg nvml, type SystemEventSetCreateRequest struct, Set SystemEventSet` [Go targets: darwin-arm64] (`nvmlSystemEventSetCreateRequest_v1_t.set`).
-- Added: `pkg nvml, type SystemEventSetCreateRequest struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetCreateRequest_v1_t.version`).
-- Added: `pkg nvml, type SystemEventSetFreeRequest struct` [Go targets: darwin-arm64] (`nvmlSystemEventSetFreeRequest_v1_t`).
-- Added: `pkg nvml, type SystemEventSetFreeRequest struct, Set SystemEventSet` [Go targets: darwin-arm64] (`nvmlSystemEventSetFreeRequest_v1_t.set`).
-- Added: `pkg nvml, type SystemEventSetFreeRequest struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetFreeRequest_v1_t.version`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Data uintptr` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.data`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, DataSize uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.dataSize`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, NumEvent uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.numEvent`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Set SystemEventSet` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.set`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Timeoutms uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.timeoutms`).
-- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.version`).
-- Added: `pkg nvml, type SystemRegisterEventRequest struct` [Go targets: darwin-arm64] (`nvmlSystemRegisterEventRequest_v1_t`).
-- Added: `pkg nvml, type SystemRegisterEventRequest struct, EventTypes uint64` [Go targets: darwin-arm64] (`nvmlSystemRegisterEventRequest_v1_t.eventTypes`).
-- Added: `pkg nvml, type SystemRegisterEventRequest struct, Set SystemEventSet` [Go targets: darwin-arm64] (`nvmlSystemRegisterEventRequest_v1_t.set`).
-- Added: `pkg nvml, type SystemRegisterEventRequest struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemRegisterEventRequest_v1_t.version`).
-- Added: `pkg nvml, type UUID struct` [Go targets: darwin-arm64] (`nvmlUUID_v1_t`).
-- Added: `pkg nvml, type UUID struct, Type uint32` [Go targets: darwin-arm64] (`nvmlUUID_v1_t.type`).
-- Added: `pkg nvml, type UUID struct, Value UUIDValue` [Go targets: darwin-arm64] (`nvmlUUID_v1_t.value`).
-- Added: `pkg nvml, type UUID struct, Version uint32` [Go targets: darwin-arm64] (`nvmlUUID_v1_t.version`).
-- Added: `pkg nvml, type UUIDType int32` [Go targets: darwin-arm64] (`nvmlUUIDType_t`).
-- Added: `pkg nvml, type UUIDValue struct` [Go targets: darwin-arm64] (`nvmlUUIDValue_t`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, Count uint32` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.count`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, PlacementIds uintptr` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.placementIds`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, PlacementSize uint32` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.placementSize`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, VgpuTypeId VgpuTypeId` [Go targets: darwin-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.vgpuTypeId`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, ArrMode uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.arrMode`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, EntriesCount uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.entriesCount`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, LogEntries [200]VgpuSchedulerLogEntry` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.logEntries`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, SchedulerParams VgpuSchedulerParams` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.schedulerParams`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.schedulerPolicy`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuSchedulerState struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t`).
-- Added: `pkg nvml, type VgpuSchedulerState struct, EnableARRMode uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t.enableARRMode`).
-- Added: `pkg nvml, type VgpuSchedulerState struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerState struct, SchedulerParams VgpuSchedulerSetParams` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t.schedulerParams`).
-- Added: `pkg nvml, type VgpuSchedulerState struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t.schedulerPolicy`).
-- Added: `pkg nvml, type VgpuSchedulerState struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v1_t.version`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, ArrMode uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.arrMode`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, SchedulerParams VgpuSchedulerParams` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.schedulerParams`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.schedulerPolicy`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuTypeIdInfo struct` [Go targets: darwin-arm64] (`nvmlVgpuTypeIdInfo_v1_t`).
-- Added: `pkg nvml, type VgpuTypeIdInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuTypeIdInfo_v1_t.version`).
-- Added: `pkg nvml, type VgpuTypeIdInfo struct, VgpuCount uint32` [Go targets: darwin-arm64] (`nvmlVgpuTypeIdInfo_v1_t.vgpuCount`).
-- Added: `pkg nvml, type VgpuTypeIdInfo struct, VgpuTypeIds uintptr` [Go targets: darwin-arm64] (`nvmlVgpuTypeIdInfo_v1_t.vgpuTypeIds`).
-- Added: `pkg nvml, type VgpuTypeMaxInstance struct` [Go targets: darwin-arm64] (`nvmlVgpuTypeMaxInstance_v1_t`).
-- Added: `pkg nvml, type VgpuTypeMaxInstance struct, MaxInstancePerGI uint32` [Go targets: darwin-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.maxInstancePerGI`).
-- Added: `pkg nvml, type VgpuTypeMaxInstance struct, Version uint32` [Go targets: darwin-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.version`).
-- Added: `pkg nvml, type VgpuTypeMaxInstance struct, VgpuTypeId VgpuTypeId` [Go targets: darwin-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.vgpuTypeId`).
+- Added: `pkg nvml, const C2CPowerStateFullPower` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_C2C_POWER_STATE_FULL_POWER`).
+- Added: `pkg nvml, const C2CPowerStateLowPower` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_C2C_POWER_STATE_LOW_POWER`).
+- Added: `pkg nvml, const DeviceUuidAsciiLen` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_UUID_ASCII_LEN`).
+- Added: `pkg nvml, const DeviceUuidBinaryLen` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_UUID_BINARY_LEN`).
+- Added: `pkg nvml, const DeviceVgpuCapMigTimeslicingEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_MIG_TIMESLICING_ENABLED`).
+- Added: `pkg nvml, const DeviceVgpuCapMigTimeslicingSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_MIG_TIMESLICING_SUPPORTED`).
+- Added: `pkg nvml, const FieldDevC2CLinkErrorIntr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_INTR`).
+- Added: `pkg nvml, const FieldDevC2CLinkErrorReplay` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_REPLAY`).
+- Added: `pkg nvml, const FieldDevC2CLinkErrorReplayB2B` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_C2C_LINK_ERROR_REPLAY_B2B`).
+- Added: `pkg nvml, const FieldDevC2CLinkPowerState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_C2C_LINK_POWER_STATE`).
+- Added: `pkg nvml, const FieldDevClocksEventReasonHwPowerBrakeSlowdown` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_HW_POWER_BRAKE_SLOWDOWN`).
+- Added: `pkg nvml, const FieldDevClocksEventReasonHwThermSlowdown` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_HW_THERM_SLOWDOWN`).
+- Added: `pkg nvml, const FieldDevClocksEventReasonSwThermSlowdown` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_CLOCKS_EVENT_REASON_SW_THERM_SLOWDOWN`).
+- Added: `pkg nvml, const FieldDevPowerSyncBalancingAf` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_POWER_SYNC_BALANCING_AF`).
+- Added: `pkg nvml, const FieldDevPowerSyncBalancingFreq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_POWER_SYNC_BALANCING_FREQ`).
+- Added: `pkg nvml, const GpmMetricC2CDataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CDataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink0DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK0_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink0DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK0_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink0TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK0_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink0TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK0_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink10DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK10_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink10DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK10_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink10TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK10_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink10TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK10_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink11DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK11_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink11DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK11_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink11TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK11_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink11TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK11_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink12DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK12_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink12DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK12_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink12TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK12_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink12TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK12_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink13DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK13_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink13DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK13_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink13TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK13_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink13TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK13_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink1DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK1_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink1DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK1_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink1TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK1_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink1TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK1_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink2DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK2_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink2DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK2_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink2TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK2_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink2TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK2_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink3DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK3_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink3DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK3_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink3TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK3_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink3TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK3_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink4DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK4_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink4DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK4_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink4TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK4_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink4TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK4_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink5DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK5_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink5DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK5_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink5TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK5_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink5TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK5_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink6DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK6_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink6DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK6_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink6TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK6_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink6TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK6_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink7DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK7_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink7DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK7_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink7TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK7_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink7TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK7_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink8DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK8_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink8DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK8_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink8TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK8_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink8TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK8_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink9DataRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK9_DATA_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink9DataTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK9_DATA_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink9TotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK9_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CLink9TotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_LINK9_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CTotalRxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_TOTAL_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricC2CTotalTxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_C2C_TOTAL_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricDramCacheHit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_DRAM_CACHE_HIT`).
+- Added: `pkg nvml, const GpmMetricDramCacheMiss` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_DRAM_CACHE_MISS`).
+- Added: `pkg nvml, const GpmMetricGR0CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR0CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR0CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR0_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR1CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR1CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR1CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR1_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR2CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR2CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR2CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR2_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR3CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR3CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR3CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR3_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR4CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR4CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR4CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR4_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR5CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR5CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR5CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR5_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR6CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR6CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR6CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR6_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricGR7CtxswActivePct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_ACTIVE_PCT`).
+- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpmMetricGR7CtxswCyclesPerReq` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_CYCLES_PER_REQ`).
+- Added: `pkg nvml, const GpmMetricGR7CtxswRequests` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_GR7_CTXSW_REQUESTS`).
+- Added: `pkg nvml, const GpmMetricHostmemCacheHit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_HOSTMEM_CACHE_HIT`).
+- Added: `pkg nvml, const GpmMetricHostmemCacheMiss` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_HOSTMEM_CACHE_MISS`).
+- Added: `pkg nvml, const GpmMetricNvenc0Util` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVENC_0_UTIL`).
+- Added: `pkg nvml, const GpmMetricNvenc1Util` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVENC_1_UTIL`).
+- Added: `pkg nvml, const GpmMetricNvenc2Util` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVENC_2_UTIL`).
+- Added: `pkg nvml, const GpmMetricNvenc3Util` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVENC_3_UTIL`).
+- Added: `pkg nvml, const GpmMetricPeermemCacheHit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_PEERMEM_CACHE_HIT`).
+- Added: `pkg nvml, const GpmMetricPeermemCacheMiss` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_PEERMEM_CACHE_MISS`).
+- Added: `pkg nvml, const GpuInstanceProfile1SliceAllMe` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_ALL_ME`).
+- Added: `pkg nvml, const GpuInstanceProfile1SliceNoMe` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_1_SLICE_NO_ME`).
+- Added: `pkg nvml, const GpuInstanceProfile2SliceAllMe` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_ALL_ME`).
+- Added: `pkg nvml, const GpuInstanceProfile2SliceNoMe` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_2_SLICE_NO_ME`).
+- Added: `pkg nvml, const SystemEventTypeCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventTypeCount`).
+- Added: `pkg nvml, const SystemEventTypeGpuDriverBind` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventTypeGpuDriverBind`).
+- Added: `pkg nvml, const SystemEventTypeGpuDriverUnbind` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventTypeGpuDriverUnbind`).
+- Added: `pkg nvml, const UuidTypeAscii` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_UUID_TYPE_ASCII`).
+- Added: `pkg nvml, const UuidTypeBinary` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_UUID_TYPE_BINARY`).
+- Added: `pkg nvml, const UuidTypeNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_UUID_TYPE_NONE`).
+- Added: `pkg nvml, const VgpuSchedulerEngineTypeGraphics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_GRAPHICS`).
+- Added: `pkg nvml, func NewDeviceByUUIDV(*UUID) (Device, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetHandleByUUIDV`); check `HasDeviceGetHandleByUUIDV`.
+- Added: `pkg nvml, func SystemEventSetCreate(*SystemEventSetCreateRequest) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetCreate`); check `HasSystemEventSetCreate`.
+- Added: `pkg nvml, func SystemEventSetFree(*SystemEventSetFreeRequest) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetFree`); check `HasSystemEventSetFree`.
+- Added: `pkg nvml, func SystemEventSetWait(*SystemEventSetWaitRequest) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWait`); check `HasSystemEventSetWait`.
+- Added: `pkg nvml, func SystemRegisterEvents(*SystemRegisterEventRequest) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemRegisterEvents`); check `HasSystemRegisterEvents`.
+- Added: `pkg nvml, func VgpuTypeGetMaxInstancesPerGpuInstance(*VgpuTypeMaxInstance) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeGetMaxInstancesPerGpuInstance`); check `HasVgpuTypeGetMaxInstancesPerGpuInstance`.
+- Added: `pkg nvml, method (GpuInstance) ActiveVgpus(*ActiveVgpuInstanceInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetActiveVgpus`); check `HasGpuInstanceGetActiveVgpus`.
+- Added: `pkg nvml, method (GpuInstance) CreatableVgpus(*VgpuTypeIdInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetCreatableVgpus`); check `HasGpuInstanceGetCreatableVgpus`.
+- Added: `pkg nvml, method (GpuInstance) SetVgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuHeterogeneousMode`); check `HasGpuInstanceSetVgpuHeterogeneousMode`.
+- Added: `pkg nvml, method (GpuInstance) SetVgpuSchedulerState(*VgpuSchedulerState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerState`.
+- Added: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV1(*VgpuSchedulerState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerStateV1`.
+- Added: `pkg nvml, method (GpuInstance) VgpuHeterogeneousMode(*VgpuHeterogeneousMode) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuHeterogeneousMode`); check `HasGpuInstanceGetVgpuHeterogeneousMode`.
+- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerLog(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLog`.
+- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV1(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLogV1`.
+- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerState(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerState`.
+- Added: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV1(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerStateV1`.
+- Added: `pkg nvml, method (GpuInstance) VgpuTypeCreatablePlacements(*VgpuCreatablePlacementInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuTypeCreatablePlacements`); check `HasGpuInstanceGetVgpuTypeCreatablePlacements`.
+- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t`).
+- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.version`).
+- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, VgpuCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.vgpuCount`).
+- Added: `pkg nvml, type ActiveVgpuInstanceInfo struct, VgpuInstances uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlActiveVgpuInstanceInfo_v1_t.vgpuInstances`).
+- Added: `pkg nvml, type SystemEventDataV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventData_v1_t`).
+- Added: `pkg nvml, type SystemEventDataV1 struct, EventType uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventData_v1_t.eventType`).
+- Added: `pkg nvml, type SystemEventDataV1 struct, GpuId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventData_v1_t.gpuId`).
+- Added: `pkg nvml, type SystemEventSet uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSet_t`).
+- Added: `pkg nvml, type SystemEventSetCreateRequest struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetCreateRequest_v1_t`).
+- Added: `pkg nvml, type SystemEventSetCreateRequest struct, Set SystemEventSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetCreateRequest_v1_t.set`).
+- Added: `pkg nvml, type SystemEventSetCreateRequest struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetCreateRequest_v1_t.version`).
+- Added: `pkg nvml, type SystemEventSetFreeRequest struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetFreeRequest_v1_t`).
+- Added: `pkg nvml, type SystemEventSetFreeRequest struct, Set SystemEventSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetFreeRequest_v1_t.set`).
+- Added: `pkg nvml, type SystemEventSetFreeRequest struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetFreeRequest_v1_t.version`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Data uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.data`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, DataSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.dataSize`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, NumEvent uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.numEvent`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Set SystemEventSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.set`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Timeoutms uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.timeoutms`).
+- Added: `pkg nvml, type SystemEventSetWaitRequest struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemEventSetWaitRequest_v1_t.version`).
+- Added: `pkg nvml, type SystemRegisterEventRequest struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemRegisterEventRequest_v1_t`).
+- Added: `pkg nvml, type SystemRegisterEventRequest struct, EventTypes uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemRegisterEventRequest_v1_t.eventTypes`).
+- Added: `pkg nvml, type SystemRegisterEventRequest struct, Set SystemEventSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemRegisterEventRequest_v1_t.set`).
+- Added: `pkg nvml, type SystemRegisterEventRequest struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemRegisterEventRequest_v1_t.version`).
+- Added: `pkg nvml, type UUID struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUID_v1_t`).
+- Added: `pkg nvml, type UUID struct, Type uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUID_v1_t.type`).
+- Added: `pkg nvml, type UUID struct, Value UUIDValue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUID_v1_t.value`).
+- Added: `pkg nvml, type UUID struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUID_v1_t.version`).
+- Added: `pkg nvml, type UUIDType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUIDType_t`).
+- Added: `pkg nvml, type UUIDValue struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUUIDValue_t`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, Count uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.count`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, PlacementIds uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.placementIds`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, PlacementSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.placementSize`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuCreatablePlacementInfo struct, VgpuTypeId VgpuTypeId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuCreatablePlacementInfo_v1_t.vgpuTypeId`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, ArrMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.arrMode`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, EntriesCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.entriesCount`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, LogEntries [200]VgpuSchedulerLogEntry` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.logEntries`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, SchedulerParams VgpuSchedulerParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.schedulerParams`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.schedulerPolicy`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuSchedulerState struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t`).
+- Added: `pkg nvml, type VgpuSchedulerState struct, EnableARRMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t.enableARRMode`).
+- Added: `pkg nvml, type VgpuSchedulerState struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerState struct, SchedulerParams VgpuSchedulerSetParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t.schedulerParams`).
+- Added: `pkg nvml, type VgpuSchedulerState struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t.schedulerPolicy`).
+- Added: `pkg nvml, type VgpuSchedulerState struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v1_t.version`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, ArrMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.arrMode`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, SchedulerParams VgpuSchedulerParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.schedulerParams`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.schedulerPolicy`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuTypeIdInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeIdInfo_v1_t`).
+- Added: `pkg nvml, type VgpuTypeIdInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeIdInfo_v1_t.version`).
+- Added: `pkg nvml, type VgpuTypeIdInfo struct, VgpuCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeIdInfo_v1_t.vgpuCount`).
+- Added: `pkg nvml, type VgpuTypeIdInfo struct, VgpuTypeIds uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeIdInfo_v1_t.vgpuTypeIds`).
+- Added: `pkg nvml, type VgpuTypeMaxInstance struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeMaxInstance_v1_t`).
+- Added: `pkg nvml, type VgpuTypeMaxInstance struct, MaxInstancePerGI uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.maxInstancePerGI`).
+- Added: `pkg nvml, type VgpuTypeMaxInstance struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.version`).
+- Added: `pkg nvml, type VgpuTypeMaxInstance struct, VgpuTypeId VgpuTypeId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuTypeMaxInstance_v1_t.vgpuTypeId`).
 
 ### nvrtc
 
 Component version: `12.9.86`. Source profile: `profiles/linux-x86_64/cuda-12.9.2/redistrib.json`; archive SHA256 `82913658363892dbc0f2638b070476234476e06e084fed60db861cb7e161a6af`.
 
-- Added: `pkg nvrtc, option --Ofast-compile` [Go targets: darwin-arm64] (`option:--Ofast-compile`).
-- Added: `pkg nvrtc, option --Ofast-compile=0` [Go targets: darwin-arm64] (`value:--Ofast-compile=0`).
-- Added: `pkg nvrtc, option --Ofast-compile=max` [Go targets: darwin-arm64] (`value:--Ofast-compile=max`).
-- Added: `pkg nvrtc, option --Ofast-compile=mid` [Go targets: darwin-arm64] (`value:--Ofast-compile=mid`).
-- Added: `pkg nvrtc, option --Ofast-compile=min` [Go targets: darwin-arm64] (`value:--Ofast-compile=min`).
-- Added: `pkg nvrtc, option --frandom-seed` [Go targets: darwin-arm64] (`option:--frandom-seed`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_100f` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_100f`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_101` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_101`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_101a` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_101a`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_101f` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_101f`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_103` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_103`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_103a` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_103a`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_103f` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_103f`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_120` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_120`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_120a` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_120a`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_120f` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_120f`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_121` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_121`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_121a` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_121a`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_121f` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_121f`).
-- Added: `pkg nvrtc, option --gpu-architecture=compute_86` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_86`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_100f` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_100f`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_101` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_101`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_101a` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_101a`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_101f` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_101f`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_103` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_103`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_103a` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_103a`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_103f` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_103f`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_120` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_120`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_120a` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_120a`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_120f` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_120f`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_121` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_121`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_121a` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_121a`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_121f` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_121f`).
-- Added: `pkg nvrtc, option --gpu-architecture=sm_86` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_86`).
-- Added: `pkg nvrtc, option --no-cache` [Go targets: darwin-arm64] (`option:--no-cache`).
-- Added: `pkg nvrtc, option -Ofc` [Go targets: darwin-arm64] (`option:-Ofc`).
-- Added: `pkg nvrtc, option -Ofc=0` [Go targets: darwin-arm64] (`value:-Ofc=0`).
-- Added: `pkg nvrtc, option -Ofc=max` [Go targets: darwin-arm64] (`value:-Ofc=max`).
-- Added: `pkg nvrtc, option -Ofc=mid` [Go targets: darwin-arm64] (`value:-Ofc=mid`).
-- Added: `pkg nvrtc, option -Ofc=min` [Go targets: darwin-arm64] (`value:-Ofc=min`).
-- Added: `pkg nvrtc, option -arch=compute_100f` [Go targets: darwin-arm64] (`value:-arch=compute_100f`).
-- Added: `pkg nvrtc, option -arch=compute_101` [Go targets: darwin-arm64] (`value:-arch=compute_101`).
-- Added: `pkg nvrtc, option -arch=compute_101a` [Go targets: darwin-arm64] (`value:-arch=compute_101a`).
-- Added: `pkg nvrtc, option -arch=compute_101f` [Go targets: darwin-arm64] (`value:-arch=compute_101f`).
-- Added: `pkg nvrtc, option -arch=compute_103` [Go targets: darwin-arm64] (`value:-arch=compute_103`).
-- Added: `pkg nvrtc, option -arch=compute_103a` [Go targets: darwin-arm64] (`value:-arch=compute_103a`).
-- Added: `pkg nvrtc, option -arch=compute_103f` [Go targets: darwin-arm64] (`value:-arch=compute_103f`).
-- Added: `pkg nvrtc, option -arch=compute_120` [Go targets: darwin-arm64] (`value:-arch=compute_120`).
-- Added: `pkg nvrtc, option -arch=compute_120a` [Go targets: darwin-arm64] (`value:-arch=compute_120a`).
-- Added: `pkg nvrtc, option -arch=compute_120f` [Go targets: darwin-arm64] (`value:-arch=compute_120f`).
-- Added: `pkg nvrtc, option -arch=compute_121` [Go targets: darwin-arm64] (`value:-arch=compute_121`).
-- Added: `pkg nvrtc, option -arch=compute_121a` [Go targets: darwin-arm64] (`value:-arch=compute_121a`).
-- Added: `pkg nvrtc, option -arch=compute_121f` [Go targets: darwin-arm64] (`value:-arch=compute_121f`).
-- Added: `pkg nvrtc, option -arch=compute_86` [Go targets: darwin-arm64] (`value:-arch=compute_86`).
-- Added: `pkg nvrtc, option -arch=sm_100f` [Go targets: darwin-arm64] (`value:-arch=sm_100f`).
-- Added: `pkg nvrtc, option -arch=sm_101` [Go targets: darwin-arm64] (`value:-arch=sm_101`).
-- Added: `pkg nvrtc, option -arch=sm_101a` [Go targets: darwin-arm64] (`value:-arch=sm_101a`).
-- Added: `pkg nvrtc, option -arch=sm_101f` [Go targets: darwin-arm64] (`value:-arch=sm_101f`).
-- Added: `pkg nvrtc, option -arch=sm_103` [Go targets: darwin-arm64] (`value:-arch=sm_103`).
-- Added: `pkg nvrtc, option -arch=sm_103a` [Go targets: darwin-arm64] (`value:-arch=sm_103a`).
-- Added: `pkg nvrtc, option -arch=sm_103f` [Go targets: darwin-arm64] (`value:-arch=sm_103f`).
-- Added: `pkg nvrtc, option -arch=sm_120` [Go targets: darwin-arm64] (`value:-arch=sm_120`).
-- Added: `pkg nvrtc, option -arch=sm_120a` [Go targets: darwin-arm64] (`value:-arch=sm_120a`).
-- Added: `pkg nvrtc, option -arch=sm_120f` [Go targets: darwin-arm64] (`value:-arch=sm_120f`).
-- Added: `pkg nvrtc, option -arch=sm_121` [Go targets: darwin-arm64] (`value:-arch=sm_121`).
-- Added: `pkg nvrtc, option -arch=sm_121a` [Go targets: darwin-arm64] (`value:-arch=sm_121a`).
-- Added: `pkg nvrtc, option -arch=sm_121f` [Go targets: darwin-arm64] (`value:-arch=sm_121f`).
-- Added: `pkg nvrtc, option -arch=sm_86` [Go targets: darwin-arm64] (`value:-arch=sm_86`).
-- Added: `pkg nvrtc, option -frandom-seed` [Go targets: darwin-arm64] (`option:-frandom-seed`).
-- Added: `pkg nvrtc, option -no-cache` [Go targets: darwin-arm64] (`option:-no-cache`).
+- Added: `pkg nvrtc, option --Ofast-compile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--Ofast-compile`).
+- Added: `pkg nvrtc, option --Ofast-compile=0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--Ofast-compile=0`).
+- Added: `pkg nvrtc, option --Ofast-compile=max` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--Ofast-compile=max`).
+- Added: `pkg nvrtc, option --Ofast-compile=mid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--Ofast-compile=mid`).
+- Added: `pkg nvrtc, option --Ofast-compile=min` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--Ofast-compile=min`).
+- Added: `pkg nvrtc, option --frandom-seed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--frandom-seed`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_100f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_100f`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_101` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_101`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_101a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_101a`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_101f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_101f`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_103` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_103`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_103a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_103a`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_103f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_103f`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_120` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_120`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_120a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_120a`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_120f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_120f`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_121` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_121`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_121a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_121a`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_121f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_121f`).
+- Added: `pkg nvrtc, option --gpu-architecture=compute_86` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_86`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_100f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_100f`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_101` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_101`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_101a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_101a`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_101f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_101f`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_103` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_103`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_103a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_103a`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_103f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_103f`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_120` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_120`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_120a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_120a`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_120f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_120f`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_121` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_121`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_121a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_121a`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_121f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_121f`).
+- Added: `pkg nvrtc, option --gpu-architecture=sm_86` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_86`).
+- Added: `pkg nvrtc, option --no-cache` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--no-cache`).
+- Added: `pkg nvrtc, option -Ofc` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-Ofc`).
+- Added: `pkg nvrtc, option -Ofc=0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Ofc=0`).
+- Added: `pkg nvrtc, option -Ofc=max` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Ofc=max`).
+- Added: `pkg nvrtc, option -Ofc=mid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Ofc=mid`).
+- Added: `pkg nvrtc, option -Ofc=min` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Ofc=min`).
+- Added: `pkg nvrtc, option -arch=compute_100f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_100f`).
+- Added: `pkg nvrtc, option -arch=compute_101` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_101`).
+- Added: `pkg nvrtc, option -arch=compute_101a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_101a`).
+- Added: `pkg nvrtc, option -arch=compute_101f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_101f`).
+- Added: `pkg nvrtc, option -arch=compute_103` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_103`).
+- Added: `pkg nvrtc, option -arch=compute_103a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_103a`).
+- Added: `pkg nvrtc, option -arch=compute_103f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_103f`).
+- Added: `pkg nvrtc, option -arch=compute_120` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_120`).
+- Added: `pkg nvrtc, option -arch=compute_120a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_120a`).
+- Added: `pkg nvrtc, option -arch=compute_120f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_120f`).
+- Added: `pkg nvrtc, option -arch=compute_121` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_121`).
+- Added: `pkg nvrtc, option -arch=compute_121a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_121a`).
+- Added: `pkg nvrtc, option -arch=compute_121f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_121f`).
+- Added: `pkg nvrtc, option -arch=compute_86` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_86`).
+- Added: `pkg nvrtc, option -arch=sm_100f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_100f`).
+- Added: `pkg nvrtc, option -arch=sm_101` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_101`).
+- Added: `pkg nvrtc, option -arch=sm_101a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_101a`).
+- Added: `pkg nvrtc, option -arch=sm_101f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_101f`).
+- Added: `pkg nvrtc, option -arch=sm_103` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_103`).
+- Added: `pkg nvrtc, option -arch=sm_103a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_103a`).
+- Added: `pkg nvrtc, option -arch=sm_103f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_103f`).
+- Added: `pkg nvrtc, option -arch=sm_120` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_120`).
+- Added: `pkg nvrtc, option -arch=sm_120a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_120a`).
+- Added: `pkg nvrtc, option -arch=sm_120f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_120f`).
+- Added: `pkg nvrtc, option -arch=sm_121` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_121`).
+- Added: `pkg nvrtc, option -arch=sm_121a` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_121a`).
+- Added: `pkg nvrtc, option -arch=sm_121f` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_121f`).
+- Added: `pkg nvrtc, option -arch=sm_86` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_86`).
+- Added: `pkg nvrtc, option -frandom-seed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-frandom-seed`).
+- Added: `pkg nvrtc, option -no-cache` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-no-cache`).
 
 ### nvvm
 
@@ -1705,128 +1705,128 @@ No recorded API changes.
 
 Component version: `12.0.0.61`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `5cdef1238c270f8f148da18587fdba8b9478c596e40f5490bba2b15c94915dd9`.
 
-- Added: `pkg cufft, const ErrMissingDependency` [Go targets: darwin-arm64] (`CUFFT_MISSING_DEPENDENCY`).
-- Added: `pkg cufft, const ErrNvjitlinkFailure` [Go targets: darwin-arm64] (`CUFFT_NVJITLINK_FAILURE`).
-- Added: `pkg cufft, const ErrNvrtcFailure` [Go targets: darwin-arm64] (`CUFFT_NVRTC_FAILURE`).
-- Added: `pkg cufft, const ErrNvshmemFailure` [Go targets: darwin-arm64] (`CUFFT_NVSHMEM_FAILURE`).
+- Added: `pkg cufft, const ErrMissingDependency` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUFFT_MISSING_DEPENDENCY`).
+- Added: `pkg cufft, const ErrNvjitlinkFailure` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUFFT_NVJITLINK_FAILURE`).
+- Added: `pkg cufft, const ErrNvrtcFailure` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUFFT_NVRTC_FAILURE`).
+- Added: `pkg cufft, const ErrNvshmemFailure` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUFFT_NVSHMEM_FAILURE`).
 
 ### cufile
 
 Component version: `1.15.1.6`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `2c1f544ab1b0e215590d943cbd1b0a192a066e9b7592e605c2e28b22e886688f`.
 
-- Added: `pkg cufile, const BatchNocompatError` [Go targets: linux-arm64] (`CU_FILE_BATCH_NOCOMPAT_ERROR`).
-- Added: `pkg cufile, const CufileGpuUuidLen` [Go targets: linux-arm64] (`CUFILE_GPU_UUID_LEN`).
-- Added: `pkg cufile, const CufileParamPosixPoolSlabCount` [Go targets: linux-arm64] (`CUFILE_PARAM_POSIX_POOL_SLAB_COUNT`).
-- Added: `pkg cufile, const CufileParamPosixPoolSlabSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB`).
-- Added: `pkg cufile, const HashOprError` [Go targets: linux-arm64] (`CU_FILE_HASH_OPR_ERROR`).
-- Added: `pkg cufile, const InternalBatchCancelError` [Go targets: linux-arm64] (`CU_FILE_INTERNAL_BATCH_CANCEL_ERROR`).
-- Added: `pkg cufile, const InternalBatchGetstatusError` [Go targets: linux-arm64] (`CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR`).
-- Added: `pkg cufile, const InternalBatchSetupError` [Go targets: linux-arm64] (`CU_FILE_INTERNAL_BATCH_SETUP_ERROR`).
-- Added: `pkg cufile, const InternalBatchSubmitError` [Go targets: linux-arm64] (`CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR`).
-- Added: `pkg cufile, const InternalBufRegisterError` [Go targets: linux-arm64] (`CU_FILE_INTERNAL_BUF_REGISTER_ERROR`).
-- Added: `pkg cufile, const InvalidContextError` [Go targets: linux-arm64] (`CU_FILE_INVALID_CONTEXT_ERROR`).
-- Added: `pkg cufile, const IoError` [Go targets: linux-arm64] (`CU_FILE_IO_ERROR`).
-- Added: `pkg cufile, const NomemError` [Go targets: linux-arm64] (`CU_FILE_NOMEM_ERROR`).
-- Added: `pkg cufile, const NvfsInternalDriverError` [Go targets: linux-arm64] (`CU_FILE_NVFS_INTERNAL_DRIVER_ERROR`).
-- Added: `pkg cufile, func GetBARSizeInKB(int32) (uint, error)` [Go targets: linux-arm64] (`cuFileGetBARSizeInKB`); check `HasGetBARSizeInKB`.
-- Added: `pkg cufile, func GetParameterMinMaxValue(CUFileSizeTConfigParameter) (uint, uint, error)` [Go targets: linux-arm64] (`cuFileGetParameterMinMaxValue`); check `HasGetParameterMinMaxValue`.
-- Added: `pkg cufile, func GetParameterPosixPoolSlabArray(*uint, *uint, int32) error` [Go targets: linux-arm64] (`cuFileGetParameterPosixPoolSlabArray`); check `HasGetParameterPosixPoolSlabArray`.
-- Added: `pkg cufile, func GetStatsL1() (StatsLevel1, error)` [Go targets: linux-arm64] (`cuFileGetStatsL1`); check `HasGetStatsL1`.
-- Added: `pkg cufile, func GetStatsL2() (StatsLevel2, error)` [Go targets: linux-arm64] (`cuFileGetStatsL2`); check `HasGetStatsL2`.
-- Added: `pkg cufile, func GetStatsL3() (StatsLevel3, error)` [Go targets: linux-arm64] (`cuFileGetStatsL3`); check `HasGetStatsL3`.
-- Added: `pkg cufile, func GetStatsLevel() (int32, error)` [Go targets: linux-arm64] (`cuFileGetStatsLevel`); check `HasGetStatsLevel`.
-- Added: `pkg cufile, func SetParameterPosixPoolSlabArray(*uint, *uint, int32) error` [Go targets: linux-arm64] (`cuFileSetParameterPosixPoolSlabArray`); check `HasSetParameterPosixPoolSlabArray`.
-- Added: `pkg cufile, func SetStatsLevel(int32) error` [Go targets: linux-arm64] (`cuFileSetStatsLevel`); check `HasSetStatsLevel`.
-- Added: `pkg cufile, func StatsReset() error` [Go targets: linux-arm64] (`cuFileStatsReset`); check `HasStatsReset`.
-- Added: `pkg cufile, func StatsStart() error` [Go targets: linux-arm64] (`cuFileStatsStart`); check `HasStatsStart`.
-- Added: `pkg cufile, func StatsStop() error` [Go targets: linux-arm64] (`cuFileStatsStop`); check `HasStatsStop`.
-- Added: `pkg cufile, type CUFileArrayConfigParameter int32` [Go targets: linux-arm64] (`CUFileArrayConfigParameter_t`).
-- Added: `pkg cufile, type OpCounter struct` [Go targets: linux-arm64] (`CUfileOpCounter_t`).
-- Added: `pkg cufile, type OpCounter struct, Err uint64` [Go targets: linux-arm64] (`CUfileOpCounter_t.err`).
-- Added: `pkg cufile, type OpCounter struct, Ok uint64` [Go targets: linux-arm64] (`CUfileOpCounter_t.ok`).
-- Added: `pkg cufile, type PerGpuStats struct` [Go targets: linux-arm64] (`CUfilePerGpuStats_t`).
-- Added: `pkg cufile, type PerGpuStats struct, NDrReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_dr_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NDrWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_dr_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NInlineRegions uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_inline_regions`).
-- Added: `pkg cufile, type PerGpuStats struct, NMmap uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_mmap`).
-- Added: `pkg cufile, type PerGpuStats struct, NMmapErr uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_mmap_err`).
-- Added: `pkg cufile, type PerGpuStats struct, NMmapFree uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_mmap_free`).
-- Added: `pkg cufile, type PerGpuStats struct, NMmapOk uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_mmap_ok`).
-- Added: `pkg cufile, type PerGpuStats struct, NNvfsReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_nvfs_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NNvfsWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_nvfs_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NP2pReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_p2p_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NP2pWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_p2p_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NPosixReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_posix_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NPosixWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_posix_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NReadsErr uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_reads_err`).
-- Added: `pkg cufile, type PerGpuStats struct, NSparseRegions uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_sparse_regions`).
-- Added: `pkg cufile, type PerGpuStats struct, NTotalReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_total_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NTotalWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_total_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NUnalignedReads uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_unaligned_reads`).
-- Added: `pkg cufile, type PerGpuStats struct, NUnalignedWrites uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_unaligned_writes`).
-- Added: `pkg cufile, type PerGpuStats struct, NWritesErr uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.n_writes_err`).
-- Added: `pkg cufile, type PerGpuStats struct, ReadBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.read_bw_bytes_per_sec`).
-- Added: `pkg cufile, type PerGpuStats struct, ReadBytes uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.read_bytes`).
-- Added: `pkg cufile, type PerGpuStats struct, ReadDurationUs uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.read_duration_us`).
-- Added: `pkg cufile, type PerGpuStats struct, ReadUtilization uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.read_utilization`).
-- Added: `pkg cufile, type PerGpuStats struct, RegBytes uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.reg_bytes`).
-- Added: `pkg cufile, type PerGpuStats struct, Uuid [16]uint8` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.uuid`).
-- Added: `pkg cufile, type PerGpuStats struct, WriteBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.write_bw_bytes_per_sec`).
-- Added: `pkg cufile, type PerGpuStats struct, WriteDurationUs uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.write_duration_us`).
-- Added: `pkg cufile, type PerGpuStats struct, WriteUtilization uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.write_utilization`).
-- Added: `pkg cufile, type PerGpuStats struct, WritesBytes uint64` [Go targets: linux-arm64] (`CUfilePerGpuStats_t.writes_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct` [Go targets: linux-arm64] (`CUfileStatsLevel1_t`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchAioSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_aio_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchCancelOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_cancel_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchCompleteOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_complete_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchCompleteOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_complete_ops_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchCompletionLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_completion_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchCompletionLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_completion_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchDestroyOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_destroy_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchEnqueuedOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_enqueued_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchIouringSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_iouring_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchMixedIoSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_mixed_io_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchNvfsSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_nvfs_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchP2pSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_p2p_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchPosixEnqueuedOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_posix_enqueued_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchPosixProcessedOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_posix_processed_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchProcessedOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_processed_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchReadBwBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_read_bw_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchReadBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_read_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchSetupOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_setup_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_submit_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_submit_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_submit_ops_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchTotalSubmitOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_total_submit_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchWriteBwBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_write_bw_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, BatchWriteBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.batch_write_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, BufDeregisterOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.buf_deregister_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, BufRegisterOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.buf_register_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, HdlDeregisterOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.hdl_deregister_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, HdlRegisterOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.hdl_register_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, LastBatchReadBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.last_batch_read_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, LastBatchWriteBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.last_batch_write_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_bw_bytes_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.read_ops_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_bw_bytes_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, WriteOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.write_ops_per_sec`).
-- Added: `pkg cufile, type StatsLevel2 struct` [Go targets: linux-arm64] (`CUfileStatsLevel2_t`).
-- Added: `pkg cufile, type StatsLevel2 struct, Basic StatsLevel1` [Go targets: linux-arm64] (`CUfileStatsLevel2_t.basic`).
-- Added: `pkg cufile, type StatsLevel2 struct, ReadSizeKbHist [32]uint64` [Go targets: linux-arm64] (`CUfileStatsLevel2_t.read_size_kb_hist`).
-- Added: `pkg cufile, type StatsLevel2 struct, WriteSizeKbHist [32]uint64` [Go targets: linux-arm64] (`CUfileStatsLevel2_t.write_size_kb_hist`).
-- Added: `pkg cufile, type StatsLevel3 struct` [Go targets: linux-arm64] (`CUfileStatsLevel3_t`).
-- Added: `pkg cufile, type StatsLevel3 struct, Detailed StatsLevel2` [Go targets: linux-arm64] (`CUfileStatsLevel3_t.detailed`).
-- Added: `pkg cufile, type StatsLevel3 struct, NumGpus uint32` [Go targets: linux-arm64] (`CUfileStatsLevel3_t.num_gpus`).
-- Added: `pkg cufile, type StatsLevel3 struct, PerGpuStats [16]PerGpuStats` [Go targets: linux-arm64] (`CUfileStatsLevel3_t.per_gpu_stats`).
+- Added: `pkg cufile, const BatchNocompatError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_BATCH_NOCOMPAT_ERROR`).
+- Added: `pkg cufile, const CufileGpuUuidLen` [Go targets: linux-amd64,linux-arm64] (`CUFILE_GPU_UUID_LEN`).
+- Added: `pkg cufile, const CufileParamPosixPoolSlabCount` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_POSIX_POOL_SLAB_COUNT`).
+- Added: `pkg cufile, const CufileParamPosixPoolSlabSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB`).
+- Added: `pkg cufile, const HashOprError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_HASH_OPR_ERROR`).
+- Added: `pkg cufile, const InternalBatchCancelError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INTERNAL_BATCH_CANCEL_ERROR`).
+- Added: `pkg cufile, const InternalBatchGetstatusError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR`).
+- Added: `pkg cufile, const InternalBatchSetupError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INTERNAL_BATCH_SETUP_ERROR`).
+- Added: `pkg cufile, const InternalBatchSubmitError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR`).
+- Added: `pkg cufile, const InternalBufRegisterError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INTERNAL_BUF_REGISTER_ERROR`).
+- Added: `pkg cufile, const InvalidContextError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_INVALID_CONTEXT_ERROR`).
+- Added: `pkg cufile, const IoError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_IO_ERROR`).
+- Added: `pkg cufile, const NomemError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_NOMEM_ERROR`).
+- Added: `pkg cufile, const NvfsInternalDriverError` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_NVFS_INTERNAL_DRIVER_ERROR`).
+- Added: `pkg cufile, func GetBARSizeInKB(int32) (uint, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetBARSizeInKB`); check `HasGetBARSizeInKB`.
+- Added: `pkg cufile, func GetParameterMinMaxValue(CUFileSizeTConfigParameter) (uint, uint, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterMinMaxValue`); check `HasGetParameterMinMaxValue`.
+- Added: `pkg cufile, func GetParameterPosixPoolSlabArray(*uint, *uint, int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterPosixPoolSlabArray`); check `HasGetParameterPosixPoolSlabArray`.
+- Added: `pkg cufile, func GetStatsL1() (StatsLevel1, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetStatsL1`); check `HasGetStatsL1`.
+- Added: `pkg cufile, func GetStatsL2() (StatsLevel2, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetStatsL2`); check `HasGetStatsL2`.
+- Added: `pkg cufile, func GetStatsL3() (StatsLevel3, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetStatsL3`); check `HasGetStatsL3`.
+- Added: `pkg cufile, func GetStatsLevel() (int32, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileGetStatsLevel`); check `HasGetStatsLevel`.
+- Added: `pkg cufile, func SetParameterPosixPoolSlabArray(*uint, *uint, int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetParameterPosixPoolSlabArray`); check `HasSetParameterPosixPoolSlabArray`.
+- Added: `pkg cufile, func SetStatsLevel(int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetStatsLevel`); check `HasSetStatsLevel`.
+- Added: `pkg cufile, func StatsReset() error` [Go targets: linux-amd64,linux-arm64] (`cuFileStatsReset`); check `HasStatsReset`.
+- Added: `pkg cufile, func StatsStart() error` [Go targets: linux-amd64,linux-arm64] (`cuFileStatsStart`); check `HasStatsStart`.
+- Added: `pkg cufile, func StatsStop() error` [Go targets: linux-amd64,linux-arm64] (`cuFileStatsStop`); check `HasStatsStop`.
+- Added: `pkg cufile, type CUFileArrayConfigParameter int32` [Go targets: linux-amd64,linux-arm64] (`CUFileArrayConfigParameter_t`).
+- Added: `pkg cufile, type OpCounter struct` [Go targets: linux-amd64,linux-arm64] (`CUfileOpCounter_t`).
+- Added: `pkg cufile, type OpCounter struct, Err uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileOpCounter_t.err`).
+- Added: `pkg cufile, type OpCounter struct, Ok uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileOpCounter_t.ok`).
+- Added: `pkg cufile, type PerGpuStats struct` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t`).
+- Added: `pkg cufile, type PerGpuStats struct, NDrReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_dr_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NDrWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_dr_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NInlineRegions uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_inline_regions`).
+- Added: `pkg cufile, type PerGpuStats struct, NMmap uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_mmap`).
+- Added: `pkg cufile, type PerGpuStats struct, NMmapErr uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_mmap_err`).
+- Added: `pkg cufile, type PerGpuStats struct, NMmapFree uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_mmap_free`).
+- Added: `pkg cufile, type PerGpuStats struct, NMmapOk uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_mmap_ok`).
+- Added: `pkg cufile, type PerGpuStats struct, NNvfsReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_nvfs_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NNvfsWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_nvfs_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NP2pReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_p2p_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NP2pWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_p2p_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NPosixReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_posix_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NPosixWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_posix_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NReadsErr uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_reads_err`).
+- Added: `pkg cufile, type PerGpuStats struct, NSparseRegions uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_sparse_regions`).
+- Added: `pkg cufile, type PerGpuStats struct, NTotalReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_total_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NTotalWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_total_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NUnalignedReads uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_unaligned_reads`).
+- Added: `pkg cufile, type PerGpuStats struct, NUnalignedWrites uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_unaligned_writes`).
+- Added: `pkg cufile, type PerGpuStats struct, NWritesErr uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.n_writes_err`).
+- Added: `pkg cufile, type PerGpuStats struct, ReadBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.read_bw_bytes_per_sec`).
+- Added: `pkg cufile, type PerGpuStats struct, ReadBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.read_bytes`).
+- Added: `pkg cufile, type PerGpuStats struct, ReadDurationUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.read_duration_us`).
+- Added: `pkg cufile, type PerGpuStats struct, ReadUtilization uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.read_utilization`).
+- Added: `pkg cufile, type PerGpuStats struct, RegBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.reg_bytes`).
+- Added: `pkg cufile, type PerGpuStats struct, Uuid [16]uint8` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.uuid`).
+- Added: `pkg cufile, type PerGpuStats struct, WriteBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.write_bw_bytes_per_sec`).
+- Added: `pkg cufile, type PerGpuStats struct, WriteDurationUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.write_duration_us`).
+- Added: `pkg cufile, type PerGpuStats struct, WriteUtilization uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.write_utilization`).
+- Added: `pkg cufile, type PerGpuStats struct, WritesBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfilePerGpuStats_t.writes_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchAioSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_aio_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchCancelOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_cancel_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchCompleteOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_complete_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchCompleteOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_complete_ops_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchCompletionLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_completion_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchCompletionLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_completion_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchDestroyOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_destroy_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchEnqueuedOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_enqueued_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchIouringSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_iouring_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchMixedIoSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_mixed_io_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchNvfsSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_nvfs_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchP2pSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_p2p_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchPosixEnqueuedOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_posix_enqueued_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchPosixProcessedOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_posix_processed_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchProcessedOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_processed_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchReadBwBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_read_bw_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchReadBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_read_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchSetupOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_setup_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_submit_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_submit_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchSubmitOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_submit_ops_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchTotalSubmitOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_total_submit_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchWriteBwBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_write_bw_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, BatchWriteBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.batch_write_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, BufDeregisterOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.buf_deregister_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, BufRegisterOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.buf_register_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, HdlDeregisterOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.hdl_deregister_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, HdlRegisterOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.hdl_register_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, LastBatchReadBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.last_batch_read_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, LastBatchWriteBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.last_batch_write_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_bw_bytes_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.read_ops_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_bw_bytes_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, WriteOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.write_ops_per_sec`).
+- Added: `pkg cufile, type StatsLevel2 struct` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel2_t`).
+- Added: `pkg cufile, type StatsLevel2 struct, Basic StatsLevel1` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel2_t.basic`).
+- Added: `pkg cufile, type StatsLevel2 struct, ReadSizeKbHist [32]uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel2_t.read_size_kb_hist`).
+- Added: `pkg cufile, type StatsLevel2 struct, WriteSizeKbHist [32]uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel2_t.write_size_kb_hist`).
+- Added: `pkg cufile, type StatsLevel3 struct` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel3_t`).
+- Added: `pkg cufile, type StatsLevel3 struct, Detailed StatsLevel2` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel3_t.detailed`).
+- Added: `pkg cufile, type StatsLevel3 struct, NumGpus uint32` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel3_t.num_gpus`).
+- Added: `pkg cufile, type StatsLevel3 struct, PerGpuStats [16]PerGpuStats` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel3_t.per_gpu_stats`).
 
 ### cupti
 
@@ -1844,7 +1844,7 @@ No recorded API changes.
 
 Component version: `12.6.3.3`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `b9de356c3478329e2589d91284f2a685a36f041060f3cb897441ab46a480a30a`.
 
-- Added: `pkg cusparse, const SpmvBsrALG1` [Go targets: darwin-arm64] (`CUSPARSE_SPMV_BSR_ALG1`).
+- Added: `pkg cusparse, const SpmvBsrALG1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMV_BSR_ALG1`).
 
 ### driver
 
@@ -1852,80 +1852,80 @@ CUDA 13.0 (driver r580).
 
 Component version: `13.0.96`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `25b8071951baba827be1580b841d363464f6ee6c39f48d33a81646f90cc95ed1`.
 
-- Added: `pkg driver, const AtomicCapabilityReduction` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_REDUCTION`).
-- Added: `pkg driver, const AtomicCapabilityScalar128` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_128`).
-- Added: `pkg driver, const AtomicCapabilityScalar32` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_32`).
-- Added: `pkg driver, const AtomicCapabilityScalar64` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_64`).
-- Added: `pkg driver, const AtomicCapabilitySigned` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_SIGNED`).
-- Added: `pkg driver, const AtomicCapabilityUnsigned` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_UNSIGNED`).
-- Added: `pkg driver, const AtomicCapabilityVector32x4` [Go targets: darwin-arm64] (`CU_ATOMIC_CAPABILITY_VECTOR_32x4`).
-- Added: `pkg driver, const AtomicOperationAnd` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_AND`).
-- Added: `pkg driver, const AtomicOperationCas` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_CAS`).
-- Added: `pkg driver, const AtomicOperationExchange` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_EXCHANGE`).
-- Added: `pkg driver, const AtomicOperationFloatAdd` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_FLOAT_ADD`).
-- Added: `pkg driver, const AtomicOperationFloatMax` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_FLOAT_MAX`).
-- Added: `pkg driver, const AtomicOperationFloatMin` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_FLOAT_MIN`).
-- Added: `pkg driver, const AtomicOperationIntegerAdd` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_INTEGER_ADD`).
-- Added: `pkg driver, const AtomicOperationIntegerDecrement` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_INTEGER_DECREMENT`).
-- Added: `pkg driver, const AtomicOperationIntegerIncrement` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_INTEGER_INCREMENT`).
-- Added: `pkg driver, const AtomicOperationIntegerMax` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_INTEGER_MAX`).
-- Added: `pkg driver, const AtomicOperationIntegerMin` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_INTEGER_MIN`).
-- Added: `pkg driver, const AtomicOperationOr` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_OR`).
-- Added: `pkg driver, const AtomicOperationXor` [Go targets: darwin-arm64] (`CU_ATOMIC_OPERATION_XOR`).
-- Added: `pkg driver, const DevAttrHostAllocDmaBufSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_ALLOC_DMA_BUF_SUPPORTED`).
-- Added: `pkg driver, const DevAttrHostMemoryPoolsSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_MEMORY_POOLS_SUPPORTED`).
-- Added: `pkg driver, const DevAttrHostVirtualMemoryManagementSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED`).
-- Added: `pkg driver, const DevAttrOnlyPartialHostNativeAtomicSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_ONLY_PARTIAL_HOST_NATIVE_ATOMIC_SUPPORTED`).
-- Added: `pkg driver, const DeviceP2PAttributeOnlyPartialNativeAtomicSupported` [Go targets: darwin-arm64] (`CU_DEVICE_P2P_ATTRIBUTE_ONLY_PARTIAL_NATIVE_ATOMIC_SUPPORTED`).
-- Added: `pkg driver, const ErrCallRequiresNewerDriver` [Go targets: darwin-arm64] (`CUDA_ERROR_CALL_REQUIRES_NEWER_DRIVER`).
-- Added: `pkg driver, const ExternalMemoryHandleTypeDmabufFd` [Go targets: darwin-arm64] (`CU_EXTERNAL_MEMORY_HANDLE_TYPE_DMABUF_FD`).
-- Added: `pkg driver, const JITSplitCompile` [Go targets: darwin-arm64] (`CU_JIT_SPLIT_COMPILE`).
-- Added: `pkg driver, const LaunchAttributeNvlinkUtilCentricScheduling` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_NVLINK_UTIL_CENTRIC_SCHEDULING`).
-- Added: `pkg driver, const MemAllocationTypeManaged` [Go targets: darwin-arm64] (`CU_MEM_ALLOCATION_TYPE_MANAGED`).
-- Added: `pkg driver, const MemLocationTypeNone` [Go targets: darwin-arm64] (`CU_MEM_LOCATION_TYPE_NONE`).
-- Added: `pkg driver, const TargetCompute110` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_110`).
-- Added: `pkg driver, const TargetCompute110A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_110A`).
-- Added: `pkg driver, const TargetCompute110F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_110F`).
-- Added: `pkg driver, func MemGetDefaultMemPool(*MemLocation, MemAllocationType) (MemoryPool, error)` [Go targets: darwin-arm64] (`cuMemGetDefaultMemPool`); check `HasMemGetDefaultMemPool`.
-- Added: `pkg driver, func MemGetMemPool(*MemLocation, MemAllocationType) (MemoryPool, error)` [Go targets: darwin-arm64] (`cuMemGetMemPool`); check `HasMemGetMemPool`.
-- New variant: `pkg driver, method (Context) DeviceV2() (Device, error)` [Go targets: darwin-arm64] (`cuCtxGetDevice_v2`); check `HasCtxGetDeviceV2`.
-- New variant: `pkg driver, method (Context) SynchronizeV2() error` [Go targets: darwin-arm64] (`cuCtxSynchronize_v2`); check `HasCtxSynchronizeV2`.
-- Added: `pkg driver, method (Device) HostAtomicCapabilities(*AtomicOperation, uint32) (uint32, error)` [Go targets: darwin-arm64] (`cuDeviceGetHostAtomicCapabilities`); check `HasDeviceGetHostAtomicCapabilities`.
-- Added: `pkg driver, method (Device) P2PAtomicCapabilities(*AtomicOperation, uint32, Device) (uint32, error)` [Go targets: darwin-arm64] (`cuDeviceGetP2PAtomicCapabilities`); check `HasDeviceGetP2PAtomicCapabilities`.
-- Added: `pkg driver, method (GreenCtx) Id() (uint64, error)` [Go targets: darwin-arm64] (`cuGreenCtxGetId`); check `HasGreenCtxGetId`.
-- Added: `pkg driver, method (MemoryPool) MemSetMemPool(*MemLocation, MemAllocationType) error` [Go targets: darwin-arm64] (`cuMemSetMemPool`); check `HasMemSetMemPool`.
-- Added: `pkg driver, method (Stream) MemDiscardAndPrefetchBatchAsync(*DevicePtr, *uint, uint, *MemLocation, *uint, uint, uint64) error` [Go targets: darwin-arm64] (`cuMemDiscardAndPrefetchBatchAsync`); check `HasMemDiscardAndPrefetchBatchAsync`.
-- Added: `pkg driver, method (Stream) MemDiscardBatchAsync(*DevicePtr, *uint, uint, uint64) error` [Go targets: darwin-arm64] (`cuMemDiscardBatchAsync`); check `HasMemDiscardBatchAsync`.
-- Added: `pkg driver, method (Stream) MemPrefetchBatchAsync(*DevicePtr, *uint, uint, *MemLocation, *uint, uint, uint64) error` [Go targets: darwin-arm64] (`cuMemPrefetchBatchAsync`); check `HasMemPrefetchBatchAsync`.
-- New variant: `pkg driver, method (Stream) Memcpy3DBatchAsyncV2(uint, *Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64] (`cuMemcpy3DBatchAsync_v2`); check `HasMemcpy3DBatchAsyncV2`.
-- New variant: `pkg driver, method (Stream) MemcpyBatchAsyncV2(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint) error` [Go targets: darwin-arm64] (`cuMemcpyBatchAsync_v2`); check `HasMemcpyBatchAsyncV2`.
-- Added: `pkg driver, type AtomicOperation int32` [Go targets: darwin-arm64] (`CUatomicOperation`).
-- Added: `pkg driver, type AtomicOperationCapability int32` [Go targets: darwin-arm64] (`CUatomicOperationCapability`).
-- Added: `pkg driver, type CheckpointGpuPair struct` [Go targets: darwin-arm64] (`CUcheckpointGpuPair`).
-- Added: `pkg driver, type CheckpointGpuPair struct, NewUuid Uuid` [Go targets: darwin-arm64] (`CUcheckpointGpuPair.newUuid`).
-- Added: `pkg driver, type CheckpointGpuPair struct, OldUuid Uuid` [Go targets: darwin-arm64] (`CUcheckpointGpuPair.oldUuid`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct, GpuPairs uintptr` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs.gpuPairs`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct, GpuPairsCount uint32` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs.gpuPairsCount`).
-- Added: `pkg driver, type DevSmResource struct, MinSmPartitionSize uint32` [Go targets: darwin-arm64] (`CUdevSmResource.minSmPartitionSize`).
-- Added: `pkg driver, type DevSmResource struct, SmCoscheduledAlignment uint32` [Go targets: darwin-arm64] (`CUdevSmResource.smCoscheduledAlignment`).
-- Removed from NVIDIA headers: `pkg driver, func CtxCreateV2(CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64] (`cuCtxCreate_v2`); check `HasCtxCreateV2`.
-- Removed from NVIDIA headers: `pkg driver, func CtxCreateV3(*ExecAffinityParam, int32, CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64] (`cuCtxCreate_v3`); check `HasCtxCreateV3`.
-- Removed from NVIDIA headers: `pkg driver, method (Device) UuidV1() (Uuid, error)` [Go targets: darwin-arm64] (`cuDeviceGetUuid`); check `HasDeviceGetUuidV1`.
-- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemAdvise(uint, MemAdvise, Device) error` [Go targets: darwin-arm64] (`cuMemAdvise`); check `HasMemAdvise`.
-- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemAdviseV1(uint, MemAdvise, Device) error` [Go targets: darwin-arm64] (`cuMemAdvise`); check `HasMemAdviseV1`.
-- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemPrefetchAsync(uint, Device, Stream) error` [Go targets: darwin-arm64] (`cuMemPrefetchAsync`); check `HasMemPrefetchAsync`.
-- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemPrefetchAsyncV1(uint, Device, Stream) error` [Go targets: darwin-arm64] (`cuMemPrefetchAsync`); check `HasMemPrefetchAsyncV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Event) ElapsedTimeV1(Event) (float32, error)` [Go targets: darwin-arm64] (`cuEventElapsedTime`); check `HasEventElapsedTimeV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Graph) AddDependenciesV1(*GraphNode, *GraphNode, uint) error` [Go targets: darwin-arm64] (`cuGraphAddDependencies`); check `HasGraphAddDependenciesV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Graph) AddNodeV1(*GraphNode, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64] (`cuGraphAddNode`); check `HasGraphAddNodeV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Graph) EdgesV1(*GraphNode, *GraphNode, *uint) error` [Go targets: darwin-arm64] (`cuGraphGetEdges`); check `HasGraphGetEdgesV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Graph) RemoveDependenciesV1(*GraphNode, *GraphNode, uint) error` [Go targets: darwin-arm64] (`cuGraphRemoveDependencies`); check `HasGraphRemoveDependenciesV1`.
-- Removed from NVIDIA headers: `pkg driver, method (GraphNode) DependenciesV1(*GraphNode, *uint) error` [Go targets: darwin-arm64] (`cuGraphNodeGetDependencies`); check `HasGraphNodeGetDependenciesV1`.
-- Removed from NVIDIA headers: `pkg driver, method (GraphNode) DependentNodesV1(*GraphNode, *uint) error` [Go targets: darwin-arm64] (`cuGraphNodeGetDependentNodes`); check `HasGraphNodeGetDependentNodesV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Stream) CaptureInfoV2(*StreamCaptureStatus, *uint64, *Graph, **GraphNode, *uint) error` [Go targets: darwin-arm64] (`cuStreamGetCaptureInfo_v2`); check `HasStreamGetCaptureInfoV2`.
-- Removed from NVIDIA headers: `pkg driver, method (Stream) Memcpy3DBatchAsyncV1(uint, *Memcpy3dBatchOp, uint64) (uint, error)` [Go targets: darwin-arm64] (`cuMemcpy3DBatchAsync`); check `HasMemcpy3DBatchAsyncV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Stream) MemcpyBatchAsyncV1(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint, *uint) error` [Go targets: darwin-arm64] (`cuMemcpyBatchAsync`); check `HasMemcpyBatchAsyncV1`.
-- Removed from NVIDIA headers: `pkg driver, method (Stream) UpdateCaptureDependenciesV1(*GraphNode, uint, StreamupdatecapturedependenciesFlags) error` [Go targets: darwin-arm64] (`cuStreamUpdateCaptureDependencies`); check `HasStreamUpdateCaptureDependenciesV1`.
+- Added: `pkg driver, const AtomicCapabilityReduction` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_REDUCTION`).
+- Added: `pkg driver, const AtomicCapabilityScalar128` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_128`).
+- Added: `pkg driver, const AtomicCapabilityScalar32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_32`).
+- Added: `pkg driver, const AtomicCapabilityScalar64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_SCALAR_64`).
+- Added: `pkg driver, const AtomicCapabilitySigned` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_SIGNED`).
+- Added: `pkg driver, const AtomicCapabilityUnsigned` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_UNSIGNED`).
+- Added: `pkg driver, const AtomicCapabilityVector32x4` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_CAPABILITY_VECTOR_32x4`).
+- Added: `pkg driver, const AtomicOperationAnd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_AND`).
+- Added: `pkg driver, const AtomicOperationCas` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_CAS`).
+- Added: `pkg driver, const AtomicOperationExchange` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_EXCHANGE`).
+- Added: `pkg driver, const AtomicOperationFloatAdd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_FLOAT_ADD`).
+- Added: `pkg driver, const AtomicOperationFloatMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_FLOAT_MAX`).
+- Added: `pkg driver, const AtomicOperationFloatMin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_FLOAT_MIN`).
+- Added: `pkg driver, const AtomicOperationIntegerAdd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_INTEGER_ADD`).
+- Added: `pkg driver, const AtomicOperationIntegerDecrement` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_INTEGER_DECREMENT`).
+- Added: `pkg driver, const AtomicOperationIntegerIncrement` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_INTEGER_INCREMENT`).
+- Added: `pkg driver, const AtomicOperationIntegerMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_INTEGER_MAX`).
+- Added: `pkg driver, const AtomicOperationIntegerMin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_INTEGER_MIN`).
+- Added: `pkg driver, const AtomicOperationOr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_OR`).
+- Added: `pkg driver, const AtomicOperationXor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_ATOMIC_OPERATION_XOR`).
+- Added: `pkg driver, const DevAttrHostAllocDmaBufSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_ALLOC_DMA_BUF_SUPPORTED`).
+- Added: `pkg driver, const DevAttrHostMemoryPoolsSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_MEMORY_POOLS_SUPPORTED`).
+- Added: `pkg driver, const DevAttrHostVirtualMemoryManagementSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_HOST_VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED`).
+- Added: `pkg driver, const DevAttrOnlyPartialHostNativeAtomicSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_ONLY_PARTIAL_HOST_NATIVE_ATOMIC_SUPPORTED`).
+- Added: `pkg driver, const DeviceP2PAttributeOnlyPartialNativeAtomicSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_P2P_ATTRIBUTE_ONLY_PARTIAL_NATIVE_ATOMIC_SUPPORTED`).
+- Added: `pkg driver, const ErrCallRequiresNewerDriver` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_CALL_REQUIRES_NEWER_DRIVER`).
+- Added: `pkg driver, const ExternalMemoryHandleTypeDmabufFd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_EXTERNAL_MEMORY_HANDLE_TYPE_DMABUF_FD`).
+- Added: `pkg driver, const JITSplitCompile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_JIT_SPLIT_COMPILE`).
+- Added: `pkg driver, const LaunchAttributeNvlinkUtilCentricScheduling` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_NVLINK_UTIL_CENTRIC_SCHEDULING`).
+- Added: `pkg driver, const MemAllocationTypeManaged` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_ALLOCATION_TYPE_MANAGED`).
+- Added: `pkg driver, const MemLocationTypeNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_LOCATION_TYPE_NONE`).
+- Added: `pkg driver, const TargetCompute110` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_110`).
+- Added: `pkg driver, const TargetCompute110A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_110A`).
+- Added: `pkg driver, const TargetCompute110F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_110F`).
+- Added: `pkg driver, func MemGetDefaultMemPool(*MemLocation, MemAllocationType) (MemoryPool, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemGetDefaultMemPool`); check `HasMemGetDefaultMemPool`.
+- Added: `pkg driver, func MemGetMemPool(*MemLocation, MemAllocationType) (MemoryPool, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemGetMemPool`); check `HasMemGetMemPool`.
+- New variant: `pkg driver, method (Context) DeviceV2() (Device, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxGetDevice_v2`); check `HasCtxGetDeviceV2`.
+- New variant: `pkg driver, method (Context) SynchronizeV2() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxSynchronize_v2`); check `HasCtxSynchronizeV2`.
+- Added: `pkg driver, method (Device) HostAtomicCapabilities(*AtomicOperation, uint32) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetHostAtomicCapabilities`); check `HasDeviceGetHostAtomicCapabilities`.
+- Added: `pkg driver, method (Device) P2PAtomicCapabilities(*AtomicOperation, uint32, Device) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetP2PAtomicCapabilities`); check `HasDeviceGetP2PAtomicCapabilities`.
+- Added: `pkg driver, method (GreenCtx) Id() (uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGreenCtxGetId`); check `HasGreenCtxGetId`.
+- Added: `pkg driver, method (MemoryPool) MemSetMemPool(*MemLocation, MemAllocationType) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemSetMemPool`); check `HasMemSetMemPool`.
+- Added: `pkg driver, method (Stream) MemDiscardAndPrefetchBatchAsync(*DevicePtr, *uint, uint, *MemLocation, *uint, uint, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemDiscardAndPrefetchBatchAsync`); check `HasMemDiscardAndPrefetchBatchAsync`.
+- Added: `pkg driver, method (Stream) MemDiscardBatchAsync(*DevicePtr, *uint, uint, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemDiscardBatchAsync`); check `HasMemDiscardBatchAsync`.
+- Added: `pkg driver, method (Stream) MemPrefetchBatchAsync(*DevicePtr, *uint, uint, *MemLocation, *uint, uint, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemPrefetchBatchAsync`); check `HasMemPrefetchBatchAsync`.
+- New variant: `pkg driver, method (Stream) Memcpy3DBatchAsyncV2(uint, *Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpy3DBatchAsync_v2`); check `HasMemcpy3DBatchAsyncV2`.
+- New variant: `pkg driver, method (Stream) MemcpyBatchAsyncV2(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpyBatchAsync_v2`); check `HasMemcpyBatchAsyncV2`.
+- Added: `pkg driver, type AtomicOperation int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUatomicOperation`).
+- Added: `pkg driver, type AtomicOperationCapability int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUatomicOperationCapability`).
+- Added: `pkg driver, type CheckpointGpuPair struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointGpuPair`).
+- Added: `pkg driver, type CheckpointGpuPair struct, NewUuid Uuid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointGpuPair.newUuid`).
+- Added: `pkg driver, type CheckpointGpuPair struct, OldUuid Uuid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointGpuPair.oldUuid`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct, GpuPairs uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs.gpuPairs`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct, GpuPairsCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs.gpuPairsCount`).
+- Added: `pkg driver, type DevSmResource struct, MinSmPartitionSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource.minSmPartitionSize`).
+- Added: `pkg driver, type DevSmResource struct, SmCoscheduledAlignment uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource.smCoscheduledAlignment`).
+- Removed from NVIDIA headers: `pkg driver, func CtxCreateV2(CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxCreate_v2`); check `HasCtxCreateV2`.
+- Removed from NVIDIA headers: `pkg driver, func CtxCreateV3(*ExecAffinityParam, int32, CtxFlags, Device) (Context, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCtxCreate_v3`); check `HasCtxCreateV3`.
+- Removed from NVIDIA headers: `pkg driver, method (Device) UuidV1() (Uuid, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetUuid`); check `HasDeviceGetUuidV1`.
+- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemAdvise(uint, MemAdvise, Device) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemAdvise`); check `HasMemAdvise`.
+- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemAdviseV1(uint, MemAdvise, Device) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemAdvise`); check `HasMemAdviseV1`.
+- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemPrefetchAsync(uint, Device, Stream) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemPrefetchAsync`); check `HasMemPrefetchAsync`.
+- Removed from NVIDIA headers: `pkg driver, method (DevicePtr) MemPrefetchAsyncV1(uint, Device, Stream) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemPrefetchAsync`); check `HasMemPrefetchAsyncV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Event) ElapsedTimeV1(Event) (float32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuEventElapsedTime`); check `HasEventElapsedTimeV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Graph) AddDependenciesV1(*GraphNode, *GraphNode, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphAddDependencies`); check `HasGraphAddDependenciesV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Graph) AddNodeV1(*GraphNode, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphAddNode`); check `HasGraphAddNodeV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Graph) EdgesV1(*GraphNode, *GraphNode, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphGetEdges`); check `HasGraphGetEdgesV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Graph) RemoveDependenciesV1(*GraphNode, *GraphNode, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphRemoveDependencies`); check `HasGraphRemoveDependenciesV1`.
+- Removed from NVIDIA headers: `pkg driver, method (GraphNode) DependenciesV1(*GraphNode, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetDependencies`); check `HasGraphNodeGetDependenciesV1`.
+- Removed from NVIDIA headers: `pkg driver, method (GraphNode) DependentNodesV1(*GraphNode, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetDependentNodes`); check `HasGraphNodeGetDependentNodesV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Stream) CaptureInfoV2(*StreamCaptureStatus, *uint64, *Graph, **GraphNode, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetCaptureInfo_v2`); check `HasStreamGetCaptureInfoV2`.
+- Removed from NVIDIA headers: `pkg driver, method (Stream) Memcpy3DBatchAsyncV1(uint, *Memcpy3dBatchOp, uint64) (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpy3DBatchAsync`); check `HasMemcpy3DBatchAsyncV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Stream) MemcpyBatchAsyncV1(*DevicePtr, *DevicePtr, *uint, uint, *MemcpyAttributes, *uint, uint, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpyBatchAsync`); check `HasMemcpyBatchAsyncV1`.
+- Removed from NVIDIA headers: `pkg driver, method (Stream) UpdateCaptureDependenciesV1(*GraphNode, uint, StreamupdatecapturedependenciesFlags) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamUpdateCaptureDependencies`); check `HasStreamUpdateCaptureDependenciesV1`.
 
 ### nvfatbin
 
@@ -1939,180 +1939,180 @@ CUDA 13.0 (driver r580).
 
 Component version: `13.0.87`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `92d441fa7ae41bba92e06c928cacdb32f4703763512f68d10c9c230f09ffe6d8`.
 
-- Added: `pkg nvml, const CcSystemMultigpuNvle` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_MULTIGPU_NVLE`).
-- Added: `pkg nvml, const DeviceAddressingModeAts` [Go targets: darwin-arm64] (`NVML_DEVICE_ADDRESSING_MODE_ATS`).
-- Added: `pkg nvml, const DeviceAddressingModeHmm` [Go targets: darwin-arm64] (`NVML_DEVICE_ADDRESSING_MODE_HMM`).
-- Added: `pkg nvml, const DeviceAddressingModeNone` [Go targets: darwin-arm64] (`NVML_DEVICE_ADDRESSING_MODE_NONE`).
-- Added: `pkg nvml, const DeviceHostnameBufferSize` [Go targets: darwin-arm64] (`NVML_DEVICE_HOSTNAME_BUFFER_SIZE`).
-- Added: `pkg nvml, const ErrResetTypeNotSupported` [Go targets: darwin-arm64] (`NVML_ERROR_RESET_TYPE_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncompatibleGpuFw` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCOMPATIBLE_GPU_FW`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncorrectChassisSn` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCORRECT_CHASSIS_SN`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncorrectSysguid` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCORRECT_SYSGUID`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationInsufficientNvlinks` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INSUFFICIENT_NVLINKS`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationInvalidLocation` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INVALID_LOCATION`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNoPartition` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NO_PARTITION`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNone` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NONE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftIncorrectConfiguration` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_INCORRECT_CONFIGURATION`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthIncorrectConfiguration` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_INCORRECT_CONFIGURATION`).
-- Added: `pkg nvml, const GpuFabricHealthSummaryHealthy` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_HEALTHY`).
-- Added: `pkg nvml, const GpuFabricHealthSummaryLimitedCapacity` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_LIMITED_CAPACITY`).
-- Added: `pkg nvml, const GpuFabricHealthSummaryNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthSummaryUnhealthy` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_UNHEALTHY`).
-- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeMse` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_MSE`).
-- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetir` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR`).
-- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirCln` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_CLN`).
-- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirDln` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_DLN`).
-- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirUphy` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_UPHY`).
-- Added: `pkg nvml, const NvlinkFirmwareVersionLength` [Go targets: darwin-arm64] (`NVML_NVLINK_FIRMWARE_VERSION_LENGTH`).
-- Added: `pkg nvml, const PowerMizerModeAdaptive` [Go targets: darwin-arm64] (`NVML_POWER_MIZER_MODE_ADAPTIVE`).
-- Added: `pkg nvml, const PowerMizerModeAuto` [Go targets: darwin-arm64] (`NVML_POWER_MIZER_MODE_AUTO`).
-- Added: `pkg nvml, const PowerMizerModePreferConsistentPerformance` [Go targets: darwin-arm64] (`NVML_POWER_MIZER_MODE_PREFER_CONSISTENT_PERFORMANCE`).
-- Added: `pkg nvml, const PowerMizerModePreferMaximumPerformance` [Go targets: darwin-arm64] (`NVML_POWER_MIZER_MODE_PREFER_MAXIMUM_PERFORMANCE`).
-- Added: `pkg nvml, const PrmDataMaxSize` [Go targets: darwin-arm64] (`NVML_PRM_DATA_MAX_SIZE`).
-- Added: `pkg nvml, method (Device) AddressingMode() (DeviceAddressingMode, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetAddressingMode`); check `HasDeviceGetAddressingMode`.
-- Buffer wrapper available: `pkg nvml, method (Device) GpuFabricInfoVWithV3Buffer(*GpuFabricInfoV) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuFabricInfoV`); physical entry introduced in CUDA 12.4; buffer `nvmlGpuFabricInfo_v3_t` introduced in CUDA 13.0; check `HasDeviceGetGpuFabricInfoV`.
-- Added: `pkg nvml, method (Device) GpuInstanceProfileInfoByIdV(uint32) (GpuInstanceProfileInfoV2, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuInstanceProfileInfoByIdV`); check `HasDeviceGetGpuInstanceProfileInfoByIdV`.
-- New variant: `pkg nvml, method (Device) Hostname(*HostnameV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetHostname_v1`); check `HasDeviceGetHostname`.
-- Added: `pkg nvml, method (Device) NvLinkInfo() (NvLinkInfo, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkInfo`); check `HasDeviceGetNvLinkInfo`.
-- Added: `pkg nvml, method (Device) NvLinkInfoV1() (NvLinkInfo, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkInfo`); check `HasDeviceGetNvLinkInfoV1`.
-- Added: `pkg nvml, method (Device) Pdi() (Pdi, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetPdi`); check `HasDeviceGetPdi`.
-- New variant: `pkg nvml, method (Device) PowerMizerMode(*DevicePowerMizerModesV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetPowerMizerMode_v1`); check `HasDeviceGetPowerMizerMode`.
-- New variant: `pkg nvml, method (Device) ReadWritePRM(*PRMTLVV1) error` [Go targets: darwin-arm64] (`nvmlDeviceReadWritePRM_v1`); check `HasDeviceReadWritePRM`.
-- Added: `pkg nvml, method (Device) RepairStatus() (RepairStatus, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetRepairStatus`); check `HasDeviceGetRepairStatus`.
-- New variant: `pkg nvml, method (Device) SetHostname(*HostnameV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetHostname_v1`); check `HasDeviceSetHostname`.
-- New variant: `pkg nvml, method (Device) SetPowerMizerMode(*DevicePowerMizerModesV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetPowerMizerMode_v1`); check `HasDeviceSetPowerMizerMode`.
-- Added: `pkg nvml, method (Device) SramUniqueUncorrectedEccErrorCounts(*EccSramUniqueUncorrectedErrorCounts) error` [Go targets: darwin-arm64] (`nvmlDeviceGetSramUniqueUncorrectedEccErrorCounts`); check `HasDeviceGetSramUniqueUncorrectedEccErrorCounts`.
-- Added: `pkg nvml, type DeviceAddressingMode struct` [Go targets: darwin-arm64] (`nvmlDeviceAddressingMode_v1_t`).
-- Added: `pkg nvml, type DeviceAddressingMode struct, Value uint32` [Go targets: darwin-arm64] (`nvmlDeviceAddressingMode_v1_t.value`).
-- Added: `pkg nvml, type DeviceAddressingMode struct, Version uint32` [Go targets: darwin-arm64] (`nvmlDeviceAddressingMode_v1_t.version`).
-- Added: `pkg nvml, type DeviceAddressingModeType int32` [Go targets: darwin-arm64] (`nvmlDeviceAddressingModeType_t`).
-- Added: `pkg nvml, type DevicePowerMizerModesV1 struct` [Go targets: darwin-arm64] (`nvmlDevicePowerMizerModes_v1_t`).
-- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, CurrentMode uint32` [Go targets: darwin-arm64] (`nvmlDevicePowerMizerModes_v1_t.currentMode`).
-- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, Mode uint32` [Go targets: darwin-arm64] (`nvmlDevicePowerMizerModes_v1_t.mode`).
-- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, SupportedPowerMizerModes uint32` [Go targets: darwin-arm64] (`nvmlDevicePowerMizerModes_v1_t.supportedPowerMizerModes`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, Entries uintptr` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.entries`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, EntryCount uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.entryCount`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, Version uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.version`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Address uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.address`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Count uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.count`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Extlocation uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.extlocation`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, IsParity uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.isParity`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Location uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.location`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Sublocation uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.sublocation`).
-- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Unit uint32` [Go targets: darwin-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.unit`).
-- Added: `pkg nvml, type GpuFabricInfoV struct` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, CliqueId uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.cliqueId`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.clusterUuid`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, HealthMask uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.healthMask`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, HealthSummary uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.healthSummary`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, State GpuFabricState` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.state`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, Status Result` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.status`).
-- Added: `pkg nvml, type GpuFabricInfoV struct, Version uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v3_t.version`).
-- Added: `pkg nvml, type HostnameV1 struct` [Go targets: darwin-arm64] (`nvmlHostname_v1_t`).
-- Added: `pkg nvml, type HostnameV1 struct, Value [64]uint8` [Go targets: darwin-arm64] (`nvmlHostname_v1_t.value`).
-- Added: `pkg nvml, type NvLinkInfo struct` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v2_t`).
-- Added: `pkg nvml, type NvLinkInfo struct, FirmwareInfo NvlinkFirmwareInfo` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v2_t.firmwareInfo`).
-- Added: `pkg nvml, type NvLinkInfo struct, IsNvleEnabled uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v2_t.isNvleEnabled`).
-- Added: `pkg nvml, type NvLinkInfo struct, Version uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v2_t.version`).
-- Added: `pkg nvml, type NvLinkInfoV1 struct` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v1_t`).
-- Added: `pkg nvml, type NvLinkInfoV1 struct, IsNvleEnabled uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v1_t.isNvleEnabled`).
-- Added: `pkg nvml, type NvLinkInfoV1 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v1_t.version`).
-- Added: `pkg nvml, type NvlinkFirmwareInfo struct` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareInfo_t`).
-- Added: `pkg nvml, type NvlinkFirmwareInfo struct, FirmwareVersion [100]NvlinkFirmwareVersion` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareInfo_t.firmwareVersion`).
-- Added: `pkg nvml, type NvlinkFirmwareInfo struct, NumValidEntries uint32` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareInfo_t.numValidEntries`).
-- Added: `pkg nvml, type NvlinkFirmwareVersion struct` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareVersion_t`).
-- Added: `pkg nvml, type NvlinkFirmwareVersion struct, Major uint32` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareVersion_t.major`).
-- Added: `pkg nvml, type NvlinkFirmwareVersion struct, Minor uint32` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareVersion_t.minor`).
-- Added: `pkg nvml, type NvlinkFirmwareVersion struct, SubMinor uint32` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareVersion_t.subMinor`).
-- Added: `pkg nvml, type NvlinkFirmwareVersion struct, UcodeType uint8` [Go targets: darwin-arm64] (`nvmlNvlinkFirmwareVersion_t.ucodeType`).
-- Added: `pkg nvml, type PRMTLVV1 struct` [Go targets: darwin-arm64] (`nvmlPRMTLV_v1_t`).
-- Added: `pkg nvml, type PRMTLVV1 struct, AnonymousUnion [496]uint8` [Go targets: darwin-arm64] (`nvmlPRMTLV_v1_t.anonymousUnion`).
-- Added: `pkg nvml, type PRMTLVV1 struct, DataSize uint32` [Go targets: darwin-arm64] (`nvmlPRMTLV_v1_t.dataSize`).
-- Added: `pkg nvml, type PRMTLVV1 struct, Status uint32` [Go targets: darwin-arm64] (`nvmlPRMTLV_v1_t.status`).
-- Added: `pkg nvml, type Pdi struct` [Go targets: darwin-arm64] (`nvmlPdi_v1_t`).
-- Added: `pkg nvml, type Pdi struct, Value uint64` [Go targets: darwin-arm64] (`nvmlPdi_v1_t.value`).
-- Added: `pkg nvml, type Pdi struct, Version uint32` [Go targets: darwin-arm64] (`nvmlPdi_v1_t.version`).
-- Added: `pkg nvml, type RepairStatus struct` [Go targets: darwin-arm64] (`nvmlRepairStatus_v1_t`).
-- Added: `pkg nvml, type RepairStatus struct, BChannelRepairPending uint32` [Go targets: darwin-arm64] (`nvmlRepairStatus_v1_t.bChannelRepairPending`).
-- Added: `pkg nvml, type RepairStatus struct, BTpcRepairPending uint32` [Go targets: darwin-arm64] (`nvmlRepairStatus_v1_t.bTpcRepairPending`).
-- Added: `pkg nvml, type RepairStatus struct, Version uint32` [Go targets: darwin-arm64] (`nvmlRepairStatus_v1_t.version`).
-- Deprecated: `pkg nvml, func NewDeviceBySerial(*uint8) (Device, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetHandleBySerial`); check `HasDeviceGetHandleBySerial`.
-- Deprecated: `pkg nvml, method (Device) ApplicationsClock(ClockType) (uint32, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetApplicationsClock`); check `HasDeviceGetApplicationsClock`.
-- Deprecated: `pkg nvml, method (Device) CurrentClocksThrottleReasons(*uint64) error` [Go targets: darwin-arm64] (`nvmlDeviceGetCurrentClocksThrottleReasons`); check `HasDeviceGetCurrentClocksThrottleReasons`.
-- Deprecated: `pkg nvml, method (Device) DefaultApplicationsClock(ClockType) (uint32, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetDefaultApplicationsClock`); check `HasDeviceGetDefaultApplicationsClock`.
-- Deprecated: `pkg nvml, method (Device) DetailedEccErrors(MemoryErrorType, EccCounterType) (EccErrorCounts, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetDetailedEccErrors`); check `HasDeviceGetDetailedEccErrors`.
-- Deprecated: `pkg nvml, method (Device) FreezeNvLinkUtilizationCounter(uint32, uint32, EnableState) error` [Go targets: darwin-arm64] (`nvmlDeviceFreezeNvLinkUtilizationCounter`); check `HasDeviceFreezeNvLinkUtilizationCounter`.
-- Deprecated: `pkg nvml, method (Device) GpuFabricInfo(*GpuFabricInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuFabricInfo`); check `HasDeviceGetGpuFabricInfo`.
-- Deprecated: `pkg nvml, method (Device) GpuFabricInfoV1(*GpuFabricInfo) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuFabricInfo`); check `HasDeviceGetGpuFabricInfoV1`.
-- Deprecated: `pkg nvml, method (Device) NvLinkUtilizationControl(uint32, uint32, *NvLinkUtilizationControl) error` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkUtilizationControl`); check `HasDeviceGetNvLinkUtilizationControl`.
-- Deprecated: `pkg nvml, method (Device) NvLinkUtilizationCounter(uint32, uint32, *uint64, *uint64) error` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkUtilizationCounter`); check `HasDeviceGetNvLinkUtilizationCounter`.
-- Deprecated: `pkg nvml, method (Device) PowerManagementMode() (EnableState, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetPowerManagementMode`); check `HasDeviceGetPowerManagementMode`.
-- Deprecated: `pkg nvml, method (Device) PowerState() (Pstates, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetPowerState`); check `HasDeviceGetPowerState`.
-- Deprecated: `pkg nvml, method (Device) ResetApplicationsClocks() error` [Go targets: darwin-arm64] (`nvmlDeviceResetApplicationsClocks`); check `HasDeviceResetApplicationsClocks`.
-- Deprecated: `pkg nvml, method (Device) ResetNvLinkUtilizationCounter(uint32, uint32) error` [Go targets: darwin-arm64] (`nvmlDeviceResetNvLinkUtilizationCounter`); check `HasDeviceResetNvLinkUtilizationCounter`.
-- Deprecated: `pkg nvml, method (Device) SetApplicationsClocks(uint32, uint32) error` [Go targets: darwin-arm64] (`nvmlDeviceSetApplicationsClocks`); check `HasDeviceSetApplicationsClocks`.
-- Deprecated: `pkg nvml, method (Device) SetGpcClkVfOffset(int32) error` [Go targets: darwin-arm64] (`nvmlDeviceSetGpcClkVfOffset`); check `HasDeviceSetGpcClkVfOffset`.
-- Deprecated: `pkg nvml, method (Device) SetMemClkVfOffset(int32) error` [Go targets: darwin-arm64] (`nvmlDeviceSetMemClkVfOffset`); check `HasDeviceSetMemClkVfOffset`.
-- Deprecated: `pkg nvml, method (Device) SetNvLinkUtilizationControl(uint32, uint32, *NvLinkUtilizationControl, uint32) error` [Go targets: darwin-arm64] (`nvmlDeviceSetNvLinkUtilizationControl`); check `HasDeviceSetNvLinkUtilizationControl`.
-- Deprecated: `pkg nvml, method (Device) SetVgpuSchedulerState(*VgpuSchedulerSetState) error` [Go targets: darwin-arm64] (`nvmlDeviceSetVgpuSchedulerState`); check `HasDeviceSetVgpuSchedulerState`.
-- Deprecated: `pkg nvml, method (Device) SetVgpuSchedulerStateV1(*VgpuSchedulerSetState) error` [Go targets: darwin-arm64] (`nvmlDeviceSetVgpuSchedulerState`); check `HasDeviceSetVgpuSchedulerStateV1`.
-- Deprecated: `pkg nvml, method (Device) SupportedClocksThrottleReasons(*uint64) error` [Go targets: darwin-arm64] (`nvmlDeviceGetSupportedClocksThrottleReasons`); check `HasDeviceGetSupportedClocksThrottleReasons`.
-- Deprecated: `pkg nvml, method (Device) Temperature(TemperatureSensors) (uint32, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetTemperature`); check `HasDeviceGetTemperature`.
-- Deprecated: `pkg nvml, method (Device) VgpuSchedulerLog(*VgpuSchedulerLog) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerLog`); check `HasDeviceGetVgpuSchedulerLog`.
-- Deprecated: `pkg nvml, method (Device) VgpuSchedulerLogV1(*VgpuSchedulerLog) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerLog`); check `HasDeviceGetVgpuSchedulerLogV1`.
-- Deprecated: `pkg nvml, method (Device) VgpuSchedulerState(*VgpuSchedulerGetState) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerState`); check `HasDeviceGetVgpuSchedulerState`.
-- Deprecated: `pkg nvml, method (Device) VgpuSchedulerStateV1(*VgpuSchedulerGetState) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerState`); check `HasDeviceGetVgpuSchedulerStateV1`.
-- Deprecated: `pkg nvml, method (Device) ViolationStatus(PerfPolicyType, *ViolationTime) error` [Go targets: darwin-arm64] (`nvmlDeviceGetViolationStatus`); check `HasDeviceGetViolationStatus`.
-- Deprecated: `pkg nvml, method (GpuInstance) SetVgpuSchedulerState(*VgpuSchedulerState) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerState`.
-- Deprecated: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV1(*VgpuSchedulerState) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerStateV1`.
-- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerLog(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLog`.
-- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV1(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLogV1`.
-- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerState(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerState`.
-- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV1(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerStateV1`.
-- Deprecated: `pkg nvml, method (VgpuInstance) LicenseStatus(*uint32) error` [Go targets: darwin-arm64] (`nvmlVgpuInstanceGetLicenseStatus`); check `HasVgpuInstanceGetLicenseStatus`.
+- Added: `pkg nvml, const CcSystemMultigpuNvle` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_MULTIGPU_NVLE`).
+- Added: `pkg nvml, const DeviceAddressingModeAts` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ADDRESSING_MODE_ATS`).
+- Added: `pkg nvml, const DeviceAddressingModeHmm` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ADDRESSING_MODE_HMM`).
+- Added: `pkg nvml, const DeviceAddressingModeNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ADDRESSING_MODE_NONE`).
+- Added: `pkg nvml, const DeviceHostnameBufferSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_HOSTNAME_BUFFER_SIZE`).
+- Added: `pkg nvml, const ErrResetTypeNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_ERROR_RESET_TYPE_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncompatibleGpuFw` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCOMPATIBLE_GPU_FW`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncorrectChassisSn` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCORRECT_CHASSIS_SN`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationIncorrectSysguid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INCORRECT_SYSGUID`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationInsufficientNvlinks` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INSUFFICIENT_NVLINKS`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationInvalidLocation` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_INVALID_LOCATION`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNoPartition` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NO_PARTITION`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NONE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftIncorrectConfiguration` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_INCORRECT_CONFIGURATION`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthIncorrectConfiguration` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_INCORRECT_CONFIGURATION`).
+- Added: `pkg nvml, const GpuFabricHealthSummaryHealthy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_HEALTHY`).
+- Added: `pkg nvml, const GpuFabricHealthSummaryLimitedCapacity` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_LIMITED_CAPACITY`).
+- Added: `pkg nvml, const GpuFabricHealthSummaryNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthSummaryUnhealthy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_SUMMARY_UNHEALTHY`).
+- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeMse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_MSE`).
+- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetir` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR`).
+- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirCln` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_CLN`).
+- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirDln` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_DLN`).
+- Added: `pkg nvml, const NvlinkFirmwareUcodeTypeNetirUphy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_UCODE_TYPE_NETIR_UPHY`).
+- Added: `pkg nvml, const NvlinkFirmwareVersionLength` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_FIRMWARE_VERSION_LENGTH`).
+- Added: `pkg nvml, const PowerMizerModeAdaptive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_MIZER_MODE_ADAPTIVE`).
+- Added: `pkg nvml, const PowerMizerModeAuto` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_MIZER_MODE_AUTO`).
+- Added: `pkg nvml, const PowerMizerModePreferConsistentPerformance` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_MIZER_MODE_PREFER_CONSISTENT_PERFORMANCE`).
+- Added: `pkg nvml, const PowerMizerModePreferMaximumPerformance` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_MIZER_MODE_PREFER_MAXIMUM_PERFORMANCE`).
+- Added: `pkg nvml, const PrmDataMaxSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_DATA_MAX_SIZE`).
+- Added: `pkg nvml, method (Device) AddressingMode() (DeviceAddressingMode, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetAddressingMode`); check `HasDeviceGetAddressingMode`.
+- Buffer wrapper available: `pkg nvml, method (Device) GpuFabricInfoVWithV3Buffer(*GpuFabricInfoV) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuFabricInfoV`); physical entry introduced in CUDA 12.4; buffer `nvmlGpuFabricInfo_v3_t` introduced in CUDA 13.0; check `HasDeviceGetGpuFabricInfoV`.
+- Added: `pkg nvml, method (Device) GpuInstanceProfileInfoByIdV(uint32) (GpuInstanceProfileInfoV2, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuInstanceProfileInfoByIdV`); check `HasDeviceGetGpuInstanceProfileInfoByIdV`.
+- New variant: `pkg nvml, method (Device) Hostname(*HostnameV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetHostname_v1`); check `HasDeviceGetHostname`.
+- Added: `pkg nvml, method (Device) NvLinkInfo() (NvLinkInfo, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkInfo`); check `HasDeviceGetNvLinkInfo`.
+- Added: `pkg nvml, method (Device) NvLinkInfoV1() (NvLinkInfo, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkInfo`); check `HasDeviceGetNvLinkInfoV1`.
+- Added: `pkg nvml, method (Device) Pdi() (Pdi, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPdi`); check `HasDeviceGetPdi`.
+- New variant: `pkg nvml, method (Device) PowerMizerMode(*DevicePowerMizerModesV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPowerMizerMode_v1`); check `HasDeviceGetPowerMizerMode`.
+- New variant: `pkg nvml, method (Device) ReadWritePRM(*PRMTLVV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceReadWritePRM_v1`); check `HasDeviceReadWritePRM`.
+- Added: `pkg nvml, method (Device) RepairStatus() (RepairStatus, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetRepairStatus`); check `HasDeviceGetRepairStatus`.
+- New variant: `pkg nvml, method (Device) SetHostname(*HostnameV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetHostname_v1`); check `HasDeviceSetHostname`.
+- New variant: `pkg nvml, method (Device) SetPowerMizerMode(*DevicePowerMizerModesV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetPowerMizerMode_v1`); check `HasDeviceSetPowerMizerMode`.
+- Added: `pkg nvml, method (Device) SramUniqueUncorrectedEccErrorCounts(*EccSramUniqueUncorrectedErrorCounts) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetSramUniqueUncorrectedEccErrorCounts`); check `HasDeviceGetSramUniqueUncorrectedEccErrorCounts`.
+- Added: `pkg nvml, type DeviceAddressingMode struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceAddressingMode_v1_t`).
+- Added: `pkg nvml, type DeviceAddressingMode struct, Value uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceAddressingMode_v1_t.value`).
+- Added: `pkg nvml, type DeviceAddressingMode struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceAddressingMode_v1_t.version`).
+- Added: `pkg nvml, type DeviceAddressingModeType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceAddressingModeType_t`).
+- Added: `pkg nvml, type DevicePowerMizerModesV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerMizerModes_v1_t`).
+- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, CurrentMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerMizerModes_v1_t.currentMode`).
+- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, Mode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerMizerModes_v1_t.mode`).
+- Added: `pkg nvml, type DevicePowerMizerModesV1 struct, SupportedPowerMizerModes uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePowerMizerModes_v1_t.supportedPowerMizerModes`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, Entries uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.entries`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, EntryCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.entryCount`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorCounts struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorCounts_v1_t.version`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Address uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.address`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Count uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.count`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Extlocation uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.extlocation`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, IsParity uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.isParity`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Location uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.location`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Sublocation uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.sublocation`).
+- Added: `pkg nvml, type EccSramUniqueUncorrectedErrorEntryV1 struct, Unit uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccSramUniqueUncorrectedErrorEntry_v1_t.unit`).
+- Added: `pkg nvml, type GpuFabricInfoV struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, CliqueId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.cliqueId`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.clusterUuid`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, HealthMask uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.healthMask`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, HealthSummary uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.healthSummary`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, State GpuFabricState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.state`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, Status Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.status`).
+- Added: `pkg nvml, type GpuFabricInfoV struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v3_t.version`).
+- Added: `pkg nvml, type HostnameV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlHostname_v1_t`).
+- Added: `pkg nvml, type HostnameV1 struct, Value [64]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlHostname_v1_t.value`).
+- Added: `pkg nvml, type NvLinkInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v2_t`).
+- Added: `pkg nvml, type NvLinkInfo struct, FirmwareInfo NvlinkFirmwareInfo` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v2_t.firmwareInfo`).
+- Added: `pkg nvml, type NvLinkInfo struct, IsNvleEnabled uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v2_t.isNvleEnabled`).
+- Added: `pkg nvml, type NvLinkInfo struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v2_t.version`).
+- Added: `pkg nvml, type NvLinkInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v1_t`).
+- Added: `pkg nvml, type NvLinkInfoV1 struct, IsNvleEnabled uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v1_t.isNvleEnabled`).
+- Added: `pkg nvml, type NvLinkInfoV1 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v1_t.version`).
+- Added: `pkg nvml, type NvlinkFirmwareInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareInfo_t`).
+- Added: `pkg nvml, type NvlinkFirmwareInfo struct, FirmwareVersion [100]NvlinkFirmwareVersion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareInfo_t.firmwareVersion`).
+- Added: `pkg nvml, type NvlinkFirmwareInfo struct, NumValidEntries uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareInfo_t.numValidEntries`).
+- Added: `pkg nvml, type NvlinkFirmwareVersion struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareVersion_t`).
+- Added: `pkg nvml, type NvlinkFirmwareVersion struct, Major uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareVersion_t.major`).
+- Added: `pkg nvml, type NvlinkFirmwareVersion struct, Minor uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareVersion_t.minor`).
+- Added: `pkg nvml, type NvlinkFirmwareVersion struct, SubMinor uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareVersion_t.subMinor`).
+- Added: `pkg nvml, type NvlinkFirmwareVersion struct, UcodeType uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkFirmwareVersion_t.ucodeType`).
+- Added: `pkg nvml, type PRMTLVV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMTLV_v1_t`).
+- Added: `pkg nvml, type PRMTLVV1 struct, AnonymousUnion [496]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMTLV_v1_t.anonymousUnion`).
+- Added: `pkg nvml, type PRMTLVV1 struct, DataSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMTLV_v1_t.dataSize`).
+- Added: `pkg nvml, type PRMTLVV1 struct, Status uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMTLV_v1_t.status`).
+- Added: `pkg nvml, type Pdi struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPdi_v1_t`).
+- Added: `pkg nvml, type Pdi struct, Value uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPdi_v1_t.value`).
+- Added: `pkg nvml, type Pdi struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPdi_v1_t.version`).
+- Added: `pkg nvml, type RepairStatus struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRepairStatus_v1_t`).
+- Added: `pkg nvml, type RepairStatus struct, BChannelRepairPending uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRepairStatus_v1_t.bChannelRepairPending`).
+- Added: `pkg nvml, type RepairStatus struct, BTpcRepairPending uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRepairStatus_v1_t.bTpcRepairPending`).
+- Added: `pkg nvml, type RepairStatus struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRepairStatus_v1_t.version`).
+- Deprecated: `pkg nvml, func NewDeviceBySerial(*uint8) (Device, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetHandleBySerial`); check `HasDeviceGetHandleBySerial`.
+- Deprecated: `pkg nvml, method (Device) ApplicationsClock(ClockType) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetApplicationsClock`); check `HasDeviceGetApplicationsClock`.
+- Deprecated: `pkg nvml, method (Device) CurrentClocksThrottleReasons(*uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetCurrentClocksThrottleReasons`); check `HasDeviceGetCurrentClocksThrottleReasons`.
+- Deprecated: `pkg nvml, method (Device) DefaultApplicationsClock(ClockType) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetDefaultApplicationsClock`); check `HasDeviceGetDefaultApplicationsClock`.
+- Deprecated: `pkg nvml, method (Device) DetailedEccErrors(MemoryErrorType, EccCounterType) (EccErrorCounts, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetDetailedEccErrors`); check `HasDeviceGetDetailedEccErrors`.
+- Deprecated: `pkg nvml, method (Device) FreezeNvLinkUtilizationCounter(uint32, uint32, EnableState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceFreezeNvLinkUtilizationCounter`); check `HasDeviceFreezeNvLinkUtilizationCounter`.
+- Deprecated: `pkg nvml, method (Device) GpuFabricInfo(*GpuFabricInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuFabricInfo`); check `HasDeviceGetGpuFabricInfo`.
+- Deprecated: `pkg nvml, method (Device) GpuFabricInfoV1(*GpuFabricInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuFabricInfo`); check `HasDeviceGetGpuFabricInfoV1`.
+- Deprecated: `pkg nvml, method (Device) NvLinkUtilizationControl(uint32, uint32, *NvLinkUtilizationControl) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkUtilizationControl`); check `HasDeviceGetNvLinkUtilizationControl`.
+- Deprecated: `pkg nvml, method (Device) NvLinkUtilizationCounter(uint32, uint32, *uint64, *uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkUtilizationCounter`); check `HasDeviceGetNvLinkUtilizationCounter`.
+- Deprecated: `pkg nvml, method (Device) PowerManagementMode() (EnableState, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPowerManagementMode`); check `HasDeviceGetPowerManagementMode`.
+- Deprecated: `pkg nvml, method (Device) PowerState() (Pstates, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetPowerState`); check `HasDeviceGetPowerState`.
+- Deprecated: `pkg nvml, method (Device) ResetApplicationsClocks() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceResetApplicationsClocks`); check `HasDeviceResetApplicationsClocks`.
+- Deprecated: `pkg nvml, method (Device) ResetNvLinkUtilizationCounter(uint32, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceResetNvLinkUtilizationCounter`); check `HasDeviceResetNvLinkUtilizationCounter`.
+- Deprecated: `pkg nvml, method (Device) SetApplicationsClocks(uint32, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetApplicationsClocks`); check `HasDeviceSetApplicationsClocks`.
+- Deprecated: `pkg nvml, method (Device) SetGpcClkVfOffset(int32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetGpcClkVfOffset`); check `HasDeviceSetGpcClkVfOffset`.
+- Deprecated: `pkg nvml, method (Device) SetMemClkVfOffset(int32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetMemClkVfOffset`); check `HasDeviceSetMemClkVfOffset`.
+- Deprecated: `pkg nvml, method (Device) SetNvLinkUtilizationControl(uint32, uint32, *NvLinkUtilizationControl, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetNvLinkUtilizationControl`); check `HasDeviceSetNvLinkUtilizationControl`.
+- Deprecated: `pkg nvml, method (Device) SetVgpuSchedulerState(*VgpuSchedulerSetState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetVgpuSchedulerState`); check `HasDeviceSetVgpuSchedulerState`.
+- Deprecated: `pkg nvml, method (Device) SetVgpuSchedulerStateV1(*VgpuSchedulerSetState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetVgpuSchedulerState`); check `HasDeviceSetVgpuSchedulerStateV1`.
+- Deprecated: `pkg nvml, method (Device) SupportedClocksThrottleReasons(*uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetSupportedClocksThrottleReasons`); check `HasDeviceGetSupportedClocksThrottleReasons`.
+- Deprecated: `pkg nvml, method (Device) Temperature(TemperatureSensors) (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetTemperature`); check `HasDeviceGetTemperature`.
+- Deprecated: `pkg nvml, method (Device) VgpuSchedulerLog(*VgpuSchedulerLog) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerLog`); check `HasDeviceGetVgpuSchedulerLog`.
+- Deprecated: `pkg nvml, method (Device) VgpuSchedulerLogV1(*VgpuSchedulerLog) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerLog`); check `HasDeviceGetVgpuSchedulerLogV1`.
+- Deprecated: `pkg nvml, method (Device) VgpuSchedulerState(*VgpuSchedulerGetState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerState`); check `HasDeviceGetVgpuSchedulerState`.
+- Deprecated: `pkg nvml, method (Device) VgpuSchedulerStateV1(*VgpuSchedulerGetState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerState`); check `HasDeviceGetVgpuSchedulerStateV1`.
+- Deprecated: `pkg nvml, method (Device) ViolationStatus(PerfPolicyType, *ViolationTime) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetViolationStatus`); check `HasDeviceGetViolationStatus`.
+- Deprecated: `pkg nvml, method (GpuInstance) SetVgpuSchedulerState(*VgpuSchedulerState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerState`.
+- Deprecated: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV1(*VgpuSchedulerState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState`); check `HasGpuInstanceSetVgpuSchedulerStateV1`.
+- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerLog(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLog`.
+- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV1(*VgpuSchedulerLogInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog`); check `HasGpuInstanceGetVgpuSchedulerLogV1`.
+- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerState(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerState`.
+- Deprecated: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV1(*VgpuSchedulerStateInfo) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState`); check `HasGpuInstanceGetVgpuSchedulerStateV1`.
+- Deprecated: `pkg nvml, method (VgpuInstance) LicenseStatus(*uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuInstanceGetLicenseStatus`); check `HasVgpuInstanceGetLicenseStatus`.
 
 ### nvrtc
 
 Component version: `13.0.88`. Source profile: `profiles/linux-x86_64/cuda-13.0.3/redistrib.json`; archive SHA256 `00038aac08e1dba6f1933237dbfb217ac6452ae24fab970edcac808f103ca64b`.
 
-- Added: `pkg nvrtc, const ErrTimeTraceFileWriteFailed` [Go targets: darwin-arm64] (`NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED`).
-- Removed from NVIDIA headers: `pkg nvrtc, method (Program) NVVM() ([]uint8, error)` [Go targets: darwin-arm64] (`nvrtcGetNVVM`); check `HasGetNVVM`; use `Program.LTOIR`.
-- Removed from NVIDIA headers: `pkg nvrtc, method (Program) NVVMSize() (uint, error)` [Go targets: darwin-arm64] (`nvrtcGetNVVMSize`); check `HasGetNVVMSize`; use `Program.LTOIRSize`.
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_50` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_50`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_52` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_52`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_53` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_53`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_60` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_60`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_61` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_61`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_62` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_62`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_70` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_70`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_72` [Go targets: darwin-arm64] (`value:--gpu-architecture=compute_72`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_50` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_50`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_52` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_52`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_53` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_53`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_60` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_60`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_61` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_61`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_62` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_62`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_70` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_70`).
-- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_72` [Go targets: darwin-arm64] (`value:--gpu-architecture=sm_72`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_50` [Go targets: darwin-arm64] (`value:-arch=compute_50`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_52` [Go targets: darwin-arm64] (`value:-arch=compute_52`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_53` [Go targets: darwin-arm64] (`value:-arch=compute_53`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_60` [Go targets: darwin-arm64] (`value:-arch=compute_60`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_61` [Go targets: darwin-arm64] (`value:-arch=compute_61`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_62` [Go targets: darwin-arm64] (`value:-arch=compute_62`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_70` [Go targets: darwin-arm64] (`value:-arch=compute_70`).
-- Dropped from documentation: `pkg nvrtc, option -arch=compute_72` [Go targets: darwin-arm64] (`value:-arch=compute_72`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_50` [Go targets: darwin-arm64] (`value:-arch=sm_50`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_52` [Go targets: darwin-arm64] (`value:-arch=sm_52`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_53` [Go targets: darwin-arm64] (`value:-arch=sm_53`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_60` [Go targets: darwin-arm64] (`value:-arch=sm_60`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_61` [Go targets: darwin-arm64] (`value:-arch=sm_61`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_62` [Go targets: darwin-arm64] (`value:-arch=sm_62`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_70` [Go targets: darwin-arm64] (`value:-arch=sm_70`).
-- Dropped from documentation: `pkg nvrtc, option -arch=sm_72` [Go targets: darwin-arm64] (`value:-arch=sm_72`).
+- Added: `pkg nvrtc, const ErrTimeTraceFileWriteFailed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED`).
+- Removed from NVIDIA headers: `pkg nvrtc, method (Program) NVVM() ([]uint8, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetNVVM`); check `HasGetNVVM`; use `Program.LTOIR`.
+- Removed from NVIDIA headers: `pkg nvrtc, method (Program) NVVMSize() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetNVVMSize`); check `HasGetNVVMSize`; use `Program.LTOIRSize`.
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_50` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_50`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_52` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_52`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_53` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_53`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_60` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_60`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_61` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_61`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_62` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_62`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_70` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_70`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=compute_72` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=compute_72`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_50` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_50`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_52` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_52`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_53` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_53`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_60` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_60`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_61` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_61`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_62` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_62`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_70` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_70`).
+- Dropped from documentation: `pkg nvrtc, option --gpu-architecture=sm_72` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--gpu-architecture=sm_72`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_50` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_50`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_52` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_52`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_53` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_53`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_60` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_60`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_61` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_61`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_62` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_62`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_70` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_70`).
+- Dropped from documentation: `pkg nvrtc, option -arch=compute_72` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=compute_72`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_50` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_50`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_52` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_52`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_53` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_53`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_60` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_60`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_61` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_61`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_62` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_62`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_70` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_70`).
+- Dropped from documentation: `pkg nvrtc, option -arch=sm_72` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-arch=sm_72`).
 
 ### nvvm
 
@@ -2138,17 +2138,17 @@ No recorded API changes.
 
 Component version: `1.16.1.26`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `f03d7d54aca5b94c679e6d6d078f3804e7115b77780981f73aa66fb208707084`.
 
-- Added: `pkg cufile, const CufileC2C` [Go targets: linux-arm64] (`CUFILE_C2C`).
-- Added: `pkg cufile, const CufileDmabuf` [Go targets: linux-arm64] (`CUFILE_DMABUF`).
-- Added: `pkg cufile, const CufileNvfs` [Go targets: linux-arm64] (`CUFILE_NVFS`).
-- Added: `pkg cufile, const CufileNvidiaPeermem` [Go targets: linux-arm64] (`CUFILE_NVIDIA_PEERMEM`).
-- Added: `pkg cufile, const CufileP2pdma` [Go targets: linux-arm64] (`CUFILE_P2PDMA`).
-- Added: `pkg cufile, const MaxTargetTypes` [Go targets: linux-arm64] (`CU_FILE_MAX_TARGET_TYPES`).
-- Added: `pkg cufile, const P2PSupported` [Go targets: linux-arm64] (`CU_FILE_P2P_SUPPORTED`).
-- Added: `pkg cufile, const VirtiofsSupported` [Go targets: linux-arm64] (`CU_FILE_VIRTIOFS_SUPPORTED`).
-- Added: `pkg cufile, func DriverGetP2PFlags(DriverStatusFlags) (P2PFlags, error)` [Go targets: linux-arm64] (`cuFileDriverGetP2PFlags`); check `HasDriverGetP2PFlags`.
-- Added: `pkg cufile, func DriverSetP2PFlags(DriverStatusFlags, P2PFlags) error` [Go targets: linux-arm64] (`cuFileDriverSetP2PFlags`); check `HasDriverSetP2PFlags`.
-- Added: `pkg cufile, type P2PFlags int32` [Go targets: linux-arm64] (`CUfileP2PFlags_t`).
+- Added: `pkg cufile, const CufileC2C` [Go targets: linux-amd64,linux-arm64] (`CUFILE_C2C`).
+- Added: `pkg cufile, const CufileDmabuf` [Go targets: linux-amd64,linux-arm64] (`CUFILE_DMABUF`).
+- Added: `pkg cufile, const CufileNvfs` [Go targets: linux-amd64,linux-arm64] (`CUFILE_NVFS`).
+- Added: `pkg cufile, const CufileNvidiaPeermem` [Go targets: linux-amd64,linux-arm64] (`CUFILE_NVIDIA_PEERMEM`).
+- Added: `pkg cufile, const CufileP2pdma` [Go targets: linux-amd64,linux-arm64] (`CUFILE_P2PDMA`).
+- Added: `pkg cufile, const MaxTargetTypes` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_MAX_TARGET_TYPES`).
+- Added: `pkg cufile, const P2PSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_P2P_SUPPORTED`).
+- Added: `pkg cufile, const VirtiofsSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_VIRTIOFS_SUPPORTED`).
+- Added: `pkg cufile, func DriverGetP2PFlags(DriverStatusFlags) (P2PFlags, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileDriverGetP2PFlags`); check `HasDriverGetP2PFlags`.
+- Added: `pkg cufile, func DriverSetP2PFlags(DriverStatusFlags, P2PFlags) error` [Go targets: linux-amd64,linux-arm64] (`cuFileDriverSetP2PFlags`); check `HasDriverSetP2PFlags`.
+- Added: `pkg cufile, type P2PFlags int32` [Go targets: linux-amd64,linux-arm64] (`CUfileP2PFlags_t`).
 
 ### cupti
 
@@ -2166,15 +2166,15 @@ No recorded API changes.
 
 Component version: `12.7.3.1`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `ad050ba0a2c43d7ad5e21b500459d9c7efa05d10ca870c0cc3413107ac4a8e73`.
 
-- Added: `pkg cusparse, method (Handle) SpMVOp(SpMVOpPlan, Scalar, Scalar, ConstDnVecDescr, ConstDnVecDescr, DnVecDescr) error` [Go targets: darwin-arm64] (`cusparseSpMVOp`); check `HasSpMVOp`.
-- Added: `pkg cusparse, method (Handle) SpMVOpBufferSize(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType) (uint, error)` [Go targets: darwin-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSize`.
-- Added: `pkg cusparse, method (Handle) SpMVOpCreateDescr(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, driver.DevicePtr) (SpMVOpDescr, error)` [Go targets: darwin-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescr`.
-- Added: `pkg cusparse, method (Handle) SpMVOpCreatePlan(SpMVOpDescr, uintptr, uint) (SpMVOpPlan, error)` [Go targets: darwin-arm64] (`cusparseSpMVOp_createPlan`); check `HasSpMVOpCreatePlan`.
-- Added: `pkg cusparse, method (Handle) SpMVOpSetGlobalUserData(SpMVOpPlan, *uint8, uintptr, uint) error` [Go targets: darwin-arm64] (`cusparseSpMVOp_setGlobalUserData`); check `HasSpMVOpSetGlobalUserData`.
-- Added: `pkg cusparse, method (SpMVOpDescr) MVOpDestroyDescr() error` [Go targets: darwin-arm64] (`cusparseSpMVOp_destroyDescr`); check `HasSpMVOpDestroyDescr`.
-- Added: `pkg cusparse, method (SpMVOpPlan) MVOpDestroyPlan() error` [Go targets: darwin-arm64] (`cusparseSpMVOp_destroyPlan`); check `HasSpMVOpDestroyPlan`.
-- Added: `pkg cusparse, type SpMVOpDescr uintptr` [Go targets: darwin-arm64] (`cusparseSpMVOpDescr_t`).
-- Added: `pkg cusparse, type SpMVOpPlan uintptr` [Go targets: darwin-arm64] (`cusparseSpMVOpPlan_t`).
+- Added: `pkg cusparse, method (Handle) SpMVOp(SpMVOpPlan, Scalar, Scalar, ConstDnVecDescr, ConstDnVecDescr, DnVecDescr) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp`); check `HasSpMVOp`.
+- Added: `pkg cusparse, method (Handle) SpMVOpBufferSize(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType) (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSize`.
+- Added: `pkg cusparse, method (Handle) SpMVOpCreateDescr(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, driver.DevicePtr) (SpMVOpDescr, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescr`.
+- Added: `pkg cusparse, method (Handle) SpMVOpCreatePlan(SpMVOpDescr, uintptr, uint) (SpMVOpPlan, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_createPlan`); check `HasSpMVOpCreatePlan`.
+- Added: `pkg cusparse, method (Handle) SpMVOpSetGlobalUserData(SpMVOpPlan, *uint8, uintptr, uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_setGlobalUserData`); check `HasSpMVOpSetGlobalUserData`.
+- Added: `pkg cusparse, method (SpMVOpDescr) MVOpDestroyDescr() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_destroyDescr`); check `HasSpMVOpDestroyDescr`.
+- Added: `pkg cusparse, method (SpMVOpPlan) MVOpDestroyPlan() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_destroyPlan`); check `HasSpMVOpDestroyPlan`.
+- Added: `pkg cusparse, type SpMVOpDescr uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOpDescr_t`).
+- Added: `pkg cusparse, type SpMVOpPlan uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOpPlan_t`).
 
 ### driver
 
@@ -2182,78 +2182,78 @@ CUDA 13.1 (driver r590).
 
 Component version: `13.1.80`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `b626f4790f46bc9324a1047f2fbcc9a42bc4a722b053056e61cc00da54ad6f32`.
 
-- Added: `pkg driver, const AdFormatUint16Planar420` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_420`).
-- Added: `pkg driver, const AdFormatUint16Planar422` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_422`).
-- Added: `pkg driver, const AdFormatUint16Planar444` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_444`).
-- Added: `pkg driver, const AdFormatUint16Semiplanar420` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_420`).
-- Added: `pkg driver, const AdFormatUint16Semiplanar422` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_422`).
-- Added: `pkg driver, const AdFormatUint16Semiplanar444` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_444`).
-- Added: `pkg driver, const AdFormatUint8Packed422` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_PACKED_422`).
-- Added: `pkg driver, const AdFormatUint8Packed444` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_PACKED_444`).
-- Added: `pkg driver, const AdFormatUint8Planar420` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_420`).
-- Added: `pkg driver, const AdFormatUint8Planar422` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_422`).
-- Added: `pkg driver, const AdFormatUint8Planar444` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_444`).
-- Added: `pkg driver, const AdFormatUint8Semiplanar420` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_420`).
-- Added: `pkg driver, const AdFormatUint8Semiplanar422` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_422`).
-- Added: `pkg driver, const AdFormatUint8Semiplanar444` [Go targets: darwin-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_444`).
-- Added: `pkg driver, const CoredumpGzipCompress` [Go targets: darwin-arm64] (`CU_COREDUMP_GZIP_COMPRESS`).
-- Added: `pkg driver, const DevAttrAtomicReductionSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_ATOMIC_REDUCTION_SUPPORTED`).
-- Added: `pkg driver, const DevResourceTypeWorkqueue` [Go targets: darwin-arm64] (`CU_DEV_RESOURCE_TYPE_WORKQUEUE`).
-- Added: `pkg driver, const DevResourceTypeWorkqueueConfig` [Go targets: darwin-arm64] (`CU_DEV_RESOURCE_TYPE_WORKQUEUE_CONFIG`).
-- Added: `pkg driver, const DevSmResourceGroupBackfill` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_BACKFILL`).
-- Added: `pkg driver, const DevSmResourceGroupDefault` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_DEFAULT`).
-- Added: `pkg driver, const ErrStreamDetached` [Go targets: darwin-arm64] (`CUDA_ERROR_STREAM_DETACHED`).
-- Added: `pkg driver, const JITBinaryLoaderThreadCount` [Go targets: darwin-arm64] (`CU_JIT_BINARY_LOADER_THREAD_COUNT`).
-- Added: `pkg driver, const StreamAtomicReductionOpAdd` [Go targets: darwin-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_ADD`).
-- Added: `pkg driver, const StreamAtomicReductionOpAnd` [Go targets: darwin-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_AND`).
-- Added: `pkg driver, const StreamAtomicReductionOpOr` [Go targets: darwin-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_OR`).
-- Added: `pkg driver, const StreamAtomicReductionUnsigned32` [Go targets: darwin-arm64] (`CU_STREAM_ATOMIC_REDUCTION_UNSIGNED_32`).
-- Added: `pkg driver, const StreamAtomicReductionUnsigned64` [Go targets: darwin-arm64] (`CU_STREAM_ATOMIC_REDUCTION_UNSIGNED_64`).
-- Added: `pkg driver, const StreamMemOpAtomicReduction` [Go targets: darwin-arm64] (`CU_STREAM_MEM_OP_ATOMIC_REDUCTION`).
-- Added: `pkg driver, const WorkqueueScopeDeviceCtx` [Go targets: darwin-arm64] (`CU_WORKQUEUE_SCOPE_DEVICE_CTX`).
-- Added: `pkg driver, const WorkqueueScopeGreenCtxBalanced` [Go targets: darwin-arm64] (`CU_WORKQUEUE_SCOPE_GREEN_CTX_BALANCED`).
-- Added: `pkg driver, func DevSmResourceSplit(*DevResource, uint32, *DevResource, *DevResource, uint32, *CuDevSmResourceGroupParams) error` [Go targets: darwin-arm64] (`cuDevSmResourceSplit`); check `HasDevSmResourceSplit`.
-- New variant: `pkg driver, method (Device) MulticastBindAddrV2(uint64, uint, DevicePtr, uint, uint64) error` [Go targets: darwin-arm64] (`cuMulticastBindAddr_v2`); check `HasMulticastBindAddrV2`.
-- New variant: `pkg driver, method (Device) MulticastBindMemV2(uint64, uint, uint64, uint, uint, uint64) error` [Go targets: darwin-arm64] (`cuMulticastBindMem_v2`); check `HasMulticastBindMemV2`.
-- Added: `pkg driver, method (Graph) Id() (uint32, error)` [Go targets: darwin-arm64] (`cuGraphGetId`); check `HasGraphGetId`.
-- Added: `pkg driver, method (GraphExec) Id() (uint32, error)` [Go targets: darwin-arm64] (`cuGraphExecGetId`); check `HasGraphExecGetId`.
-- Added: `pkg driver, method (GraphNode) ContainingGraph() (Graph, error)` [Go targets: darwin-arm64] (`cuGraphNodeGetContainingGraph`); check `HasGraphNodeGetContainingGraph`.
-- Added: `pkg driver, method (GraphNode) LocalId() (uint32, error)` [Go targets: darwin-arm64] (`cuGraphNodeGetLocalId`); check `HasGraphNodeGetLocalId`.
-- Added: `pkg driver, method (GraphNode) ToolsId() (uint64, error)` [Go targets: darwin-arm64] (`cuGraphNodeGetToolsId`); check `HasGraphNodeGetToolsId`.
-- Added: `pkg driver, method (Stream) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64] (`cuStreamGetDevResource`); check `HasStreamGetDevResource`.
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, CoscheduledSmCount uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.coscheduledSmCount`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, Flags uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.flags`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, PreferredCoscheduledSmCount uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.preferredCoscheduledSmCount`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, Reserved [11]uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.reserved`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, SmCount uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.smCount`).
-- Added: `pkg driver, type DevResource struct, NextResource uintptr` [Go targets: darwin-arm64] (`CUdevResource_v1.nextResource`).
-- Added: `pkg driver, type DevSmResource struct, Flags uint32` [Go targets: darwin-arm64] (`CUdevSmResource.flags`).
-- Added: `pkg driver, type DevWorkqueueConfigResource struct` [Go targets: darwin-arm64] (`CUdevWorkqueueConfigResource`).
-- Added: `pkg driver, type DevWorkqueueConfigResource struct, Device Device` [Go targets: darwin-arm64] (`CUdevWorkqueueConfigResource.device`).
-- Added: `pkg driver, type DevWorkqueueConfigResource struct, SharingScope DevWorkqueueConfigScope` [Go targets: darwin-arm64] (`CUdevWorkqueueConfigResource.sharingScope`).
-- Added: `pkg driver, type DevWorkqueueConfigResource struct, WqConcurrencyLimit uint32` [Go targets: darwin-arm64] (`CUdevWorkqueueConfigResource.wqConcurrencyLimit`).
-- Added: `pkg driver, type DevWorkqueueConfigScope int32` [Go targets: darwin-arm64] (`CUdevWorkqueueConfigScope`).
-- Added: `pkg driver, type DevWorkqueueResource struct` [Go targets: darwin-arm64] (`CUdevWorkqueueResource`).
-- Added: `pkg driver, type DevWorkqueueResource struct, Reserved [40]uint8` [Go targets: darwin-arm64] (`CUdevWorkqueueResource.reserved`).
-- Added: `pkg driver, type DevsmresourcegroupFlags int32` [Go targets: darwin-arm64] (`CUdevSmResourceGroup_flags`).
-- Added: `pkg driver, type DevsmresourcesplitbycountFlags int32` [Go targets: darwin-arm64] (`CUdevSmResourceSplitByCount_flags`).
-- Added: `pkg driver, type StreamAtomicReductionDataType int32` [Go targets: darwin-arm64] (`CUstreamAtomicReductionDataType`).
-- Added: `pkg driver, type StreamAtomicReductionOpType int32` [Go targets: darwin-arm64] (`CUstreamAtomicReductionOpType`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Address DevicePtr` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.address`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Alias DevicePtr` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.alias`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, DataType StreamAtomicReductionDataType` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.dataType`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Flags uint32` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.flags`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Operation StreamBatchMemOpType` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.operation`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, ReductionOp StreamAtomicReductionOpType` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.reductionOp`).
-- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Value uint64` [Go targets: darwin-arm64] (`CUstreamMemOpAtomicReductionParams_st.value`).
+- Added: `pkg driver, const AdFormatUint16Planar420` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_420`).
+- Added: `pkg driver, const AdFormatUint16Planar422` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_422`).
+- Added: `pkg driver, const AdFormatUint16Planar444` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_PLANAR_444`).
+- Added: `pkg driver, const AdFormatUint16Semiplanar420` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_420`).
+- Added: `pkg driver, const AdFormatUint16Semiplanar422` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_422`).
+- Added: `pkg driver, const AdFormatUint16Semiplanar444` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT16_SEMIPLANAR_444`).
+- Added: `pkg driver, const AdFormatUint8Packed422` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_PACKED_422`).
+- Added: `pkg driver, const AdFormatUint8Packed444` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_PACKED_444`).
+- Added: `pkg driver, const AdFormatUint8Planar420` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_420`).
+- Added: `pkg driver, const AdFormatUint8Planar422` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_422`).
+- Added: `pkg driver, const AdFormatUint8Planar444` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_PLANAR_444`).
+- Added: `pkg driver, const AdFormatUint8Semiplanar420` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_420`).
+- Added: `pkg driver, const AdFormatUint8Semiplanar422` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_422`).
+- Added: `pkg driver, const AdFormatUint8Semiplanar444` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_AD_FORMAT_UINT8_SEMIPLANAR_444`).
+- Added: `pkg driver, const CoredumpGzipCompress` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_GZIP_COMPRESS`).
+- Added: `pkg driver, const DevAttrAtomicReductionSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_ATOMIC_REDUCTION_SUPPORTED`).
+- Added: `pkg driver, const DevResourceTypeWorkqueue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_RESOURCE_TYPE_WORKQUEUE`).
+- Added: `pkg driver, const DevResourceTypeWorkqueueConfig` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_RESOURCE_TYPE_WORKQUEUE_CONFIG`).
+- Added: `pkg driver, const DevSmResourceGroupBackfill` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_BACKFILL`).
+- Added: `pkg driver, const DevSmResourceGroupDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_DEFAULT`).
+- Added: `pkg driver, const ErrStreamDetached` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_STREAM_DETACHED`).
+- Added: `pkg driver, const JITBinaryLoaderThreadCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_JIT_BINARY_LOADER_THREAD_COUNT`).
+- Added: `pkg driver, const StreamAtomicReductionOpAdd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_ADD`).
+- Added: `pkg driver, const StreamAtomicReductionOpAnd` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_AND`).
+- Added: `pkg driver, const StreamAtomicReductionOpOr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_ATOMIC_REDUCTION_OP_OR`).
+- Added: `pkg driver, const StreamAtomicReductionUnsigned32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_ATOMIC_REDUCTION_UNSIGNED_32`).
+- Added: `pkg driver, const StreamAtomicReductionUnsigned64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_ATOMIC_REDUCTION_UNSIGNED_64`).
+- Added: `pkg driver, const StreamMemOpAtomicReduction` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_STREAM_MEM_OP_ATOMIC_REDUCTION`).
+- Added: `pkg driver, const WorkqueueScopeDeviceCtx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_WORKQUEUE_SCOPE_DEVICE_CTX`).
+- Added: `pkg driver, const WorkqueueScopeGreenCtxBalanced` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_WORKQUEUE_SCOPE_GREEN_CTX_BALANCED`).
+- Added: `pkg driver, func DevSmResourceSplit(*DevResource, uint32, *DevResource, *DevResource, uint32, *CuDevSmResourceGroupParams) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDevSmResourceSplit`); check `HasDevSmResourceSplit`.
+- New variant: `pkg driver, method (Device) MulticastBindAddrV2(uint64, uint, DevicePtr, uint, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMulticastBindAddr_v2`); check `HasMulticastBindAddrV2`.
+- New variant: `pkg driver, method (Device) MulticastBindMemV2(uint64, uint, uint64, uint, uint, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMulticastBindMem_v2`); check `HasMulticastBindMemV2`.
+- Added: `pkg driver, method (Graph) Id() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphGetId`); check `HasGraphGetId`.
+- Added: `pkg driver, method (GraphExec) Id() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphExecGetId`); check `HasGraphExecGetId`.
+- Added: `pkg driver, method (GraphNode) ContainingGraph() (Graph, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetContainingGraph`); check `HasGraphNodeGetContainingGraph`.
+- Added: `pkg driver, method (GraphNode) LocalId() (uint32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetLocalId`); check `HasGraphNodeGetLocalId`.
+- Added: `pkg driver, method (GraphNode) ToolsId() (uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetToolsId`); check `HasGraphNodeGetToolsId`.
+- Added: `pkg driver, method (Stream) DevResource(DevResourceType) (DevResource, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamGetDevResource`); check `HasStreamGetDevResource`.
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, CoscheduledSmCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.coscheduledSmCount`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.flags`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, PreferredCoscheduledSmCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.preferredCoscheduledSmCount`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, Reserved [11]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.reserved`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, SmCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.smCount`).
+- Added: `pkg driver, type DevResource struct, NextResource uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevResource_v1.nextResource`).
+- Added: `pkg driver, type DevSmResource struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource.flags`).
+- Added: `pkg driver, type DevWorkqueueConfigResource struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueConfigResource`).
+- Added: `pkg driver, type DevWorkqueueConfigResource struct, Device Device` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueConfigResource.device`).
+- Added: `pkg driver, type DevWorkqueueConfigResource struct, SharingScope DevWorkqueueConfigScope` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueConfigResource.sharingScope`).
+- Added: `pkg driver, type DevWorkqueueConfigResource struct, WqConcurrencyLimit uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueConfigResource.wqConcurrencyLimit`).
+- Added: `pkg driver, type DevWorkqueueConfigScope int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueConfigScope`).
+- Added: `pkg driver, type DevWorkqueueResource struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueResource`).
+- Added: `pkg driver, type DevWorkqueueResource struct, Reserved [40]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevWorkqueueResource.reserved`).
+- Added: `pkg driver, type DevsmresourcegroupFlags int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResourceGroup_flags`).
+- Added: `pkg driver, type DevsmresourcesplitbycountFlags int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResourceSplitByCount_flags`).
+- Added: `pkg driver, type StreamAtomicReductionDataType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamAtomicReductionDataType`).
+- Added: `pkg driver, type StreamAtomicReductionOpType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamAtomicReductionOpType`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Address DevicePtr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.address`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Alias DevicePtr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.alias`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, DataType StreamAtomicReductionDataType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.dataType`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.flags`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Operation StreamBatchMemOpType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.operation`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, ReductionOp StreamAtomicReductionOpType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.reductionOp`).
+- Added: `pkg driver, type StreammemopatomicreductionparamsSt struct, Value uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamMemOpAtomicReductionParams_st.value`).
 
 ### nvfatbin
 
 Component version: `13.1.115`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `208ddde872520aaf9fe388cff6a92ece1de7c033a9fdd573dbbf9829829bfb51`.
 
-- Added: `pkg nvfatbin, method (Handle) AddTileIR(unsafe.Pointer, uint, string, string) error` [Go targets: darwin-arm64] (`nvFatbinAddTileIR`); check `HasAddTileIR`.
+- Added: `pkg nvfatbin, method (Handle) AddTileIR(unsafe.Pointer, uint, string, string) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvFatbinAddTileIR`); check `HasAddTileIR`.
 
 ### nvml
 
@@ -2261,105 +2261,105 @@ CUDA 13.1 (driver r590).
 
 Component version: `13.1.115`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `88fe69c3b2e73d414eea2101813ae5819b0f7c9a1c5e4e98fb44e1ef88748c7d`.
 
-- Added: `pkg nvml, const FieldDevEdppMultiplier` [Go targets: darwin-arm64] (`NVML_FI_DEV_EDPP_MULTIPLIER`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorActOffset` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_ACT_OFFSET`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorActWinMult` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_ACT_WIN_MULT`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorTarWinMult` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_TAR_WIN_MULT`).
-- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideSecondaryPowerFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_SECONDARY_POWER_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingDelayedPwrSmoothingSupported` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_DELAYED_PWR_SMOOTHING_SUPPORTED`).
-- Added: `pkg nvml, const FieldPwrSmoothingMinPrimaryFloorActOffset` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PRIMARY_FLOOR_ACT_OFFSET`).
-- Added: `pkg nvml, const FieldPwrSmoothingMinPrimaryFloorActPoint` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PRIMARY_FLOOR_ACT_POINT`).
-- Added: `pkg nvml, const FieldPwrSmoothingPrimaryPowerFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PRIMARY_POWER_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorActOffset` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_ACT_OFFSET`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorActWinMult` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_ACT_WIN_MULT`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorTarWinMult` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_TAR_WIN_MULT`).
-- Added: `pkg nvml, const FieldPwrSmoothingProfileSecondaryPowerFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_SECONDARY_POWER_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingSecondaryPowerFloor` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_SECONDARY_POWER_FLOOR`).
-- Added: `pkg nvml, const FieldPwrSmoothingWindowMultiplier` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_WINDOW_MULTIPLIER`).
-- Added: `pkg nvml, const PowerProfileOperationClear` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_OPERATION_CLEAR`).
-- Added: `pkg nvml, const PowerProfileOperationSet` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_OPERATION_SET`).
-- Added: `pkg nvml, const PowerProfileOperationSetAndOverwrite` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_OPERATION_SET_AND_OVERWRITE`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorActOffset` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_ACT_OFFSET`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorActWinMult` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_ACT_WIN_MULT`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorTarWinMult` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_TAR_WIN_MULT`).
-- Added: `pkg nvml, const PowerSmoothingProfileParamSecondaryPowerFloor` [Go targets: darwin-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_SECONDARY_POWER_FLOOR`).
-- Added: `pkg nvml, const PrmCounterIdNone` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_NONE`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPhysicalLayerCtrsLinkDownEvents` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PHYSICAL_LAYER_CTRS_LINK_DOWN_EVENTS`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPhysicalLayerCtrsSuccessfulRecoveryEvents` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PHYSICAL_LAYER_CTRS_SUCCESSFUL_RECOVERY_EVENTS`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvCodeErr` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_CODE_ERR`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvCodes` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_CODES`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvUncorrectableCode` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_UNCORRECTABLE_CODE`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrSyncEvents` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_SYNC_EVENTS`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitCodes` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_CODES`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitRetryCodes` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_RETRY_CODES`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitRetryEvents` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_RETRY_EVENTS`).
-- Added: `pkg nvml, const PrmCounterIdPpcntPortcountersPortXmitWait` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PORTCOUNTERS_PORT_XMIT_WAIT`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeSinceLastRecovery` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryEvents` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_SUCCESSFUL_RECOVERY_EVENTS`).
-- Added: `pkg nvml, const PrmCounterIdPprmOperRecovery` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPRM_OPER_RECOVERY`).
-- Added: `pkg nvml, const RusdPollAll` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_ALL`).
-- Added: `pkg nvml, const RusdPollClock` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_CLOCK`).
-- Added: `pkg nvml, const RusdPollFan` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_FAN`).
-- Added: `pkg nvml, const RusdPollMemory` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_MEMORY`).
-- Added: `pkg nvml, const RusdPollNone` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_NONE`).
-- Added: `pkg nvml, const RusdPollPci` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_PCI`).
-- Added: `pkg nvml, const RusdPollPerf` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_PERF`).
-- Added: `pkg nvml, const RusdPollPower` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_POWER`).
-- Added: `pkg nvml, const RusdPollProcUtil` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_PROC_UTIL`).
-- Added: `pkg nvml, const RusdPollThermal` [Go targets: darwin-arm64] (`NVML_RUSD_POLL_THERMAL`).
-- New variant: `pkg nvml, method (Device) ReadPRMCounters(*PRMCounterListV1) error` [Go targets: darwin-arm64] (`nvmlDeviceReadPRMCounters_v1`); check `HasDeviceReadPRMCounters`.
-- New variant: `pkg nvml, method (Device) SetRusdSettings(*RusdSettingsV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetRusdSettings_v1`); check `HasDeviceSetRusdSettings`.
-- New variant: `pkg nvml, method (Device) UnrepairableMemoryFlag() (UnrepairableMemoryStatusV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetUnrepairableMemoryFlag_v1`); check `HasDeviceGetUnrepairableMemoryFlag`.
-- New variant: `pkg nvml, method (Device) WorkloadPowerProfileUpdateProfiles(*WorkloadPowerProfileUpdateProfilesV1) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileUpdateProfiles_v1`); check `HasDeviceWorkloadPowerProfileUpdateProfiles`.
-- Added: `pkg nvml, type PRMCounterId int32` [Go targets: darwin-arm64] (`nvmlPRMCounterId_t`).
-- Added: `pkg nvml, type PRMCounterInputV1 struct` [Go targets: darwin-arm64] (`nvmlPRMCounterInput_v1_t`).
-- Added: `pkg nvml, type PRMCounterInputV1 struct, LocalPort uint32` [Go targets: darwin-arm64] (`nvmlPRMCounterInput_v1_t.localPort`).
-- Added: `pkg nvml, type PRMCounterListV1 struct` [Go targets: darwin-arm64] (`nvmlPRMCounterList_v1_t`).
-- Added: `pkg nvml, type PRMCounterListV1 struct, Counters uintptr` [Go targets: darwin-arm64] (`nvmlPRMCounterList_v1_t.counters`).
-- Added: `pkg nvml, type PRMCounterListV1 struct, NumCounters uint32` [Go targets: darwin-arm64] (`nvmlPRMCounterList_v1_t.numCounters`).
-- Added: `pkg nvml, type PRMCounterV1 struct` [Go targets: darwin-arm64] (`nvmlPRMCounter_v1_t`).
-- Added: `pkg nvml, type PRMCounterV1 struct, CounterId uint32` [Go targets: darwin-arm64] (`nvmlPRMCounter_v1_t.counterId`).
-- Added: `pkg nvml, type PRMCounterV1 struct, CounterValue PRMCounterValueV1` [Go targets: darwin-arm64] (`nvmlPRMCounter_v1_t.counterValue`).
-- Added: `pkg nvml, type PRMCounterV1 struct, InData PRMCounterInputV1` [Go targets: darwin-arm64] (`nvmlPRMCounter_v1_t.inData`).
-- Added: `pkg nvml, type PRMCounterValueV1 struct` [Go targets: darwin-arm64] (`nvmlPRMCounterValue_v1_t`).
-- Added: `pkg nvml, type PRMCounterValueV1 struct, OutputType ValueType` [Go targets: darwin-arm64] (`nvmlPRMCounterValue_v1_t.outputType`).
-- Added: `pkg nvml, type PRMCounterValueV1 struct, OutputValue Value` [Go targets: darwin-arm64] (`nvmlPRMCounterValue_v1_t.outputValue`).
-- Added: `pkg nvml, type PRMCounterValueV1 struct, Status Result` [Go targets: darwin-arm64] (`nvmlPRMCounterValue_v1_t.status`).
-- Added: `pkg nvml, type PowerProfileOperation int32` [Go targets: darwin-arm64] (`nvmlPowerProfileOperation_t`).
-- Added: `pkg nvml, type RusdSettingsV1 struct` [Go targets: darwin-arm64] (`nvmlRusdSettings_v1_t`).
-- Added: `pkg nvml, type RusdSettingsV1 struct, PollMask uint64` [Go targets: darwin-arm64] (`nvmlRusdSettings_v1_t.pollMask`).
-- Added: `pkg nvml, type RusdSettingsV1 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlRusdSettings_v1_t.version`).
-- Added: `pkg nvml, type UnrepairableMemoryStatusV1 struct` [Go targets: darwin-arm64] (`nvmlUnrepairableMemoryStatus_v1_t`).
-- Added: `pkg nvml, type UnrepairableMemoryStatusV1 struct, BUnrepairableMemory uint32` [Go targets: darwin-arm64] (`nvmlUnrepairableMemoryStatus_v1_t.bUnrepairableMemory`).
-- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t`).
-- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct, Operation PowerProfileOperation` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t.operation`).
-- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct, UpdateProfilesMask Mask255` [Go targets: darwin-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t.updateProfilesMask`).
-- Deprecated: `pkg nvml, method (Device) WorkloadPowerProfileClearRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileClearRequestedProfiles`); check `HasDeviceWorkloadPowerProfileClearRequestedProfiles`.
-- Deprecated: `pkg nvml, method (Device) WorkloadPowerProfileSetRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64] (`nvmlDeviceWorkloadPowerProfileSetRequestedProfiles`); check `HasDeviceWorkloadPowerProfileSetRequestedProfiles`.
-- Removed from NVIDIA headers: `pkg nvml, const InitFlagNoAttach` [Go targets: darwin-arm64] (`NVML_INIT_FLAG_NO_ATTACH`).
-- Removed from NVIDIA headers: `pkg nvml, const InitFlagNoGpus` [Go targets: darwin-arm64] (`NVML_INIT_FLAG_NO_GPUS`).
+- Added: `pkg nvml, const FieldDevEdppMultiplier` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_EDPP_MULTIPLIER`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorActOffset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_ACT_OFFSET`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorActWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_ACT_WIN_MULT`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverridePrimaryFloorTarWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_PRIMARY_FLOOR_TAR_WIN_MULT`).
+- Added: `pkg nvml, const FieldPwrSmoothingAdminOverrideSecondaryPowerFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_ADMIN_OVERRIDE_SECONDARY_POWER_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingDelayedPwrSmoothingSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_DELAYED_PWR_SMOOTHING_SUPPORTED`).
+- Added: `pkg nvml, const FieldPwrSmoothingMinPrimaryFloorActOffset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PRIMARY_FLOOR_ACT_OFFSET`).
+- Added: `pkg nvml, const FieldPwrSmoothingMinPrimaryFloorActPoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_MIN_PRIMARY_FLOOR_ACT_POINT`).
+- Added: `pkg nvml, const FieldPwrSmoothingPrimaryPowerFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PRIMARY_POWER_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorActOffset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_ACT_OFFSET`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorActWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_ACT_WIN_MULT`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfilePrimaryFloorTarWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_PRIMARY_FLOOR_TAR_WIN_MULT`).
+- Added: `pkg nvml, const FieldPwrSmoothingProfileSecondaryPowerFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_PROFILE_SECONDARY_POWER_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingSecondaryPowerFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_SECONDARY_POWER_FLOOR`).
+- Added: `pkg nvml, const FieldPwrSmoothingWindowMultiplier` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_WINDOW_MULTIPLIER`).
+- Added: `pkg nvml, const PowerProfileOperationClear` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_OPERATION_CLEAR`).
+- Added: `pkg nvml, const PowerProfileOperationSet` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_OPERATION_SET`).
+- Added: `pkg nvml, const PowerProfileOperationSetAndOverwrite` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_OPERATION_SET_AND_OVERWRITE`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorActOffset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_ACT_OFFSET`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorActWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_ACT_WIN_MULT`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamPrimaryFloorTarWinMult` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_PRIMARY_FLOOR_TAR_WIN_MULT`).
+- Added: `pkg nvml, const PowerSmoothingProfileParamSecondaryPowerFloor` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SMOOTHING_PROFILE_PARAM_SECONDARY_POWER_FLOOR`).
+- Added: `pkg nvml, const PrmCounterIdNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_NONE`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPhysicalLayerCtrsLinkDownEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PHYSICAL_LAYER_CTRS_LINK_DOWN_EVENTS`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPhysicalLayerCtrsSuccessfulRecoveryEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PHYSICAL_LAYER_CTRS_SUCCESSFUL_RECOVERY_EVENTS`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvCodeErr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_CODE_ERR`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvCodes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_CODES`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrRcvUncorrectableCode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_RCV_UNCORRECTABLE_CODE`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrSyncEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_SYNC_EVENTS`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitCodes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_CODES`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitRetryCodes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_RETRY_CODES`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPlrXmitRetryEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PLR_XMIT_RETRY_EVENTS`).
+- Added: `pkg nvml, const PrmCounterIdPpcntPortcountersPortXmitWait` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_PORTCOUNTERS_PORT_XMIT_WAIT`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeBetweenLastTwoRecoveries` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_BETWEEN_LAST_TWO_RECOVERIES`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeSinceLastRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_SINCE_LAST_RECOVERY`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryEvents` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_SUCCESSFUL_RECOVERY_EVENTS`).
+- Added: `pkg nvml, const PrmCounterIdPprmOperRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPRM_OPER_RECOVERY`).
+- Added: `pkg nvml, const RusdPollAll` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_ALL`).
+- Added: `pkg nvml, const RusdPollClock` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_CLOCK`).
+- Added: `pkg nvml, const RusdPollFan` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_FAN`).
+- Added: `pkg nvml, const RusdPollMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_MEMORY`).
+- Added: `pkg nvml, const RusdPollNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_NONE`).
+- Added: `pkg nvml, const RusdPollPci` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_PCI`).
+- Added: `pkg nvml, const RusdPollPerf` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_PERF`).
+- Added: `pkg nvml, const RusdPollPower` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_POWER`).
+- Added: `pkg nvml, const RusdPollProcUtil` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_PROC_UTIL`).
+- Added: `pkg nvml, const RusdPollThermal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_RUSD_POLL_THERMAL`).
+- New variant: `pkg nvml, method (Device) ReadPRMCounters(*PRMCounterListV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceReadPRMCounters_v1`); check `HasDeviceReadPRMCounters`.
+- New variant: `pkg nvml, method (Device) SetRusdSettings(*RusdSettingsV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetRusdSettings_v1`); check `HasDeviceSetRusdSettings`.
+- New variant: `pkg nvml, method (Device) UnrepairableMemoryFlag() (UnrepairableMemoryStatusV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetUnrepairableMemoryFlag_v1`); check `HasDeviceGetUnrepairableMemoryFlag`.
+- New variant: `pkg nvml, method (Device) WorkloadPowerProfileUpdateProfiles(*WorkloadPowerProfileUpdateProfilesV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileUpdateProfiles_v1`); check `HasDeviceWorkloadPowerProfileUpdateProfiles`.
+- Added: `pkg nvml, type PRMCounterId int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterId_t`).
+- Added: `pkg nvml, type PRMCounterInputV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterInput_v1_t`).
+- Added: `pkg nvml, type PRMCounterInputV1 struct, LocalPort uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterInput_v1_t.localPort`).
+- Added: `pkg nvml, type PRMCounterListV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterList_v1_t`).
+- Added: `pkg nvml, type PRMCounterListV1 struct, Counters uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterList_v1_t.counters`).
+- Added: `pkg nvml, type PRMCounterListV1 struct, NumCounters uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterList_v1_t.numCounters`).
+- Added: `pkg nvml, type PRMCounterV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounter_v1_t`).
+- Added: `pkg nvml, type PRMCounterV1 struct, CounterId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounter_v1_t.counterId`).
+- Added: `pkg nvml, type PRMCounterV1 struct, CounterValue PRMCounterValueV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounter_v1_t.counterValue`).
+- Added: `pkg nvml, type PRMCounterV1 struct, InData PRMCounterInputV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounter_v1_t.inData`).
+- Added: `pkg nvml, type PRMCounterValueV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterValue_v1_t`).
+- Added: `pkg nvml, type PRMCounterValueV1 struct, OutputType ValueType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterValue_v1_t.outputType`).
+- Added: `pkg nvml, type PRMCounterValueV1 struct, OutputValue Value` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterValue_v1_t.outputValue`).
+- Added: `pkg nvml, type PRMCounterValueV1 struct, Status Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPRMCounterValue_v1_t.status`).
+- Added: `pkg nvml, type PowerProfileOperation int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPowerProfileOperation_t`).
+- Added: `pkg nvml, type RusdSettingsV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRusdSettings_v1_t`).
+- Added: `pkg nvml, type RusdSettingsV1 struct, PollMask uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRusdSettings_v1_t.pollMask`).
+- Added: `pkg nvml, type RusdSettingsV1 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRusdSettings_v1_t.version`).
+- Added: `pkg nvml, type UnrepairableMemoryStatusV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUnrepairableMemoryStatus_v1_t`).
+- Added: `pkg nvml, type UnrepairableMemoryStatusV1 struct, BUnrepairableMemory uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlUnrepairableMemoryStatus_v1_t.bUnrepairableMemory`).
+- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t`).
+- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct, Operation PowerProfileOperation` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t.operation`).
+- Added: `pkg nvml, type WorkloadPowerProfileUpdateProfilesV1 struct, UpdateProfilesMask Mask255` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlWorkloadPowerProfileUpdateProfiles_v1_t.updateProfilesMask`).
+- Deprecated: `pkg nvml, method (Device) WorkloadPowerProfileClearRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileClearRequestedProfiles`); check `HasDeviceWorkloadPowerProfileClearRequestedProfiles`.
+- Deprecated: `pkg nvml, method (Device) WorkloadPowerProfileSetRequestedProfiles(*WorkloadPowerProfileRequestedProfiles) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceWorkloadPowerProfileSetRequestedProfiles`); check `HasDeviceWorkloadPowerProfileSetRequestedProfiles`.
+- Removed from NVIDIA headers: `pkg nvml, const InitFlagNoAttach` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_INIT_FLAG_NO_ATTACH`).
+- Removed from NVIDIA headers: `pkg nvml, const InitFlagNoGpus` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_INIT_FLAG_NO_GPUS`).
 
 ### nvrtc
 
 Component version: `13.1.115`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `86077f16674ccea3e621ade9678887a37aca8f7500091aee4cabb1915e0c527b`.
 
-- Added: `pkg nvrtc, option --Wreorder` [Go targets: darwin-arm64] (`option:--Wreorder`).
-- Added: `pkg nvrtc, option --warning-as-error` [Go targets: darwin-arm64] (`option:--warning-as-error`).
-- Added: `pkg nvrtc, option --warning-as-error=all-warnings` [Go targets: darwin-arm64] (`value:--warning-as-error=all-warnings`).
-- Added: `pkg nvrtc, option --warning-as-error=deprecated-declarations` [Go targets: darwin-arm64] (`value:--warning-as-error=deprecated-declarations`).
-- Added: `pkg nvrtc, option --warning-as-error=reorder` [Go targets: darwin-arm64] (`value:--warning-as-error=reorder`).
-- Added: `pkg nvrtc, option -Werror` [Go targets: darwin-arm64] (`option:-Werror`).
-- Added: `pkg nvrtc, option -Werror=all-warnings` [Go targets: darwin-arm64] (`value:-Werror=all-warnings`).
-- Added: `pkg nvrtc, option -Werror=deprecated-declarations` [Go targets: darwin-arm64] (`value:-Werror=deprecated-declarations`).
-- Added: `pkg nvrtc, option -Werror=reorder` [Go targets: darwin-arm64] (`value:-Werror=reorder`).
-- Added: `pkg nvrtc, option -Wreorder` [Go targets: darwin-arm64] (`option:-Wreorder`).
+- Added: `pkg nvrtc, option --Wreorder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--Wreorder`).
+- Added: `pkg nvrtc, option --warning-as-error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--warning-as-error`).
+- Added: `pkg nvrtc, option --warning-as-error=all-warnings` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--warning-as-error=all-warnings`).
+- Added: `pkg nvrtc, option --warning-as-error=deprecated-declarations` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--warning-as-error=deprecated-declarations`).
+- Added: `pkg nvrtc, option --warning-as-error=reorder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--warning-as-error=reorder`).
+- Added: `pkg nvrtc, option -Werror` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-Werror`).
+- Added: `pkg nvrtc, option -Werror=all-warnings` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Werror=all-warnings`).
+- Added: `pkg nvrtc, option -Werror=deprecated-declarations` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Werror=deprecated-declarations`).
+- Added: `pkg nvrtc, option -Werror=reorder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Werror=reorder`).
+- Added: `pkg nvrtc, option -Wreorder` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-Wreorder`).
 
 ### nvvm
 
 Component version: `13.1.115`. Source profile: `profiles/linux-x86_64/cuda-13.1.2/redistrib.json`; archive SHA256 `9038a2bf1237d9decdf99d90c4b43639536c9dbe4b3a40d1e6add5413a02096f`.
 
-- Added: `pkg nvvm, func LLVMVersion(string) (int32, error)` [Go targets: darwin-arm64] (`nvvmLLVMVersion`); check `HasLLVMVersion`.
+- Added: `pkg nvvm, func LLVMVersion(string) (int32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvvmLLVMVersion`); check `HasLLVMVersion`.
 
 ### sanitizer
 
@@ -2379,13 +2379,13 @@ No recorded API changes.
 
 Component version: `1.17.1.22`. Source profile: `profiles/linux-x86_64/cuda-13.2.2/redistrib.json`; archive SHA256 `f34cf7f5c174a210647e06ac63f708e1b16eedcc30ff1396c4fa7a9da4ab010e`.
 
-- Added: `pkg cufile, const CufileParamGpuBounceBufferSlabCount` [Go targets: linux-arm64] (`CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT`).
-- Added: `pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb` [Go targets: linux-arm64] (`CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB`).
-- Added: `pkg cufile, const FallbackIoMode` [Go targets: linux-arm64] (`CU_FILE_FALLBACK_IO_MODE`).
-- Added: `pkg cufile, const PosixIoMode` [Go targets: linux-arm64] (`CU_FILE_POSIX_IO_MODE`).
-- Added: `pkg cufile, func ExportPCIeTopology(*uint8) error` [Go targets: linux-arm64] (`cuFileExportPCIeTopology`); check `HasExportPCIeTopology`.
-- Added: `pkg cufile, func GetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error` [Go targets: linux-arm64] (`cuFileGetParameterGpuBounceBufferSlabArray`); check `HasGetParameterGpuBounceBufferSlabArray`.
-- Added: `pkg cufile, func SetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error` [Go targets: linux-arm64] (`cuFileSetParameterGpuBounceBufferSlabArray`); check `HasSetParameterGpuBounceBufferSlabArray`.
+- Added: `pkg cufile, const CufileParamGpuBounceBufferSlabCount` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT`).
+- Added: `pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB`).
+- Added: `pkg cufile, const FallbackIoMode` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_FALLBACK_IO_MODE`).
+- Added: `pkg cufile, const PosixIoMode` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_POSIX_IO_MODE`).
+- Added: `pkg cufile, func ExportPCIeTopology(*uint8) error` [Go targets: linux-amd64,linux-arm64] (`cuFileExportPCIeTopology`); check `HasExportPCIeTopology`.
+- Added: `pkg cufile, func GetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileGetParameterGpuBounceBufferSlabArray`); check `HasGetParameterGpuBounceBufferSlabArray`.
+- Added: `pkg cufile, func SetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error` [Go targets: linux-amd64,linux-arm64] (`cuFileSetParameterGpuBounceBufferSlabArray`); check `HasSetParameterGpuBounceBufferSlabArray`.
 
 ### cupti
 
@@ -2411,49 +2411,49 @@ CUDA 13.2 (driver r595).
 
 Component version: `13.2.86`. Source profile: `profiles/linux-x86_64/cuda-13.2.2/redistrib.json`; archive SHA256 `d6be2b3546fa93e5dec9e3d118d31f9540d0b7af5319ee3c6726f202dfc5b5d4`.
 
-- Added: `pkg driver, const GraphChildGraphOwnershipInvalid` [Go targets: darwin-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_INVALID`).
-- Added: `pkg driver, const HostTaskBlocking` [Go targets: darwin-arm64] (`CU_HOST_TASK_BLOCKING`).
-- Added: `pkg driver, const HostTaskSpinwait` [Go targets: darwin-arm64] (`CU_HOST_TASK_SPINWAIT`).
-- Added: `pkg driver, const LaunchAttributePortableClusterSizeMode` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_PORTABLE_CLUSTER_SIZE_MODE`).
-- Added: `pkg driver, const LaunchAttributeSharedMemoryMode` [Go targets: darwin-arm64] (`CU_LAUNCH_ATTRIBUTE_SHARED_MEMORY_MODE`).
-- Added: `pkg driver, const LaunchPortableClusterModeAllowNonPortable` [Go targets: darwin-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_ALLOW_NON_PORTABLE`).
-- Added: `pkg driver, const LaunchPortableClusterModeDefault` [Go targets: darwin-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_DEFAULT`).
-- Added: `pkg driver, const LaunchPortableClusterModeRequirePortable` [Go targets: darwin-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_REQUIRE_PORTABLE`).
-- Added: `pkg driver, const MemLocationTypeInvisible` [Go targets: darwin-arm64] (`CU_MEM_LOCATION_TYPE_INVISIBLE`).
-- Added: `pkg driver, const MempoolAttrAllocationType` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_ALLOCATION_TYPE`).
-- Added: `pkg driver, const MempoolAttrExportHandleTypes` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_EXPORT_HANDLE_TYPES`).
-- Added: `pkg driver, const MempoolAttrHwDecompressEnabled` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_HW_DECOMPRESS_ENABLED`).
-- Added: `pkg driver, const MempoolAttrLocationId` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_LOCATION_ID`).
-- Added: `pkg driver, const MempoolAttrLocationType` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_LOCATION_TYPE`).
-- Added: `pkg driver, const MempoolAttrMaxPoolSize` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_MAX_POOL_SIZE`).
-- Added: `pkg driver, const SharedMemoryModeAllowNonPortable` [Go targets: darwin-arm64] (`CU_SHARED_MEMORY_MODE_ALLOW_NON_PORTABLE`).
-- Added: `pkg driver, const SharedMemoryModeDefault` [Go targets: darwin-arm64] (`CU_SHARED_MEMORY_MODE_DEFAULT`).
-- Added: `pkg driver, const SharedMemoryModeRequirePortable` [Go targets: darwin-arm64] (`CU_SHARED_MEMORY_MODE_REQUIRE_PORTABLE`).
-- Added: `pkg driver, const StreamCigDataTypeD3d12CommandList` [Go targets: darwin-arm64] (`STREAM_CIG_DATA_TYPE_D3D12_COMMAND_LIST`).
-- Added: `pkg driver, func CoredumpRegisterCompleteCallback(uintptr, uintptr) (CoredumpCallbackHandle, error)` [Go targets: darwin-arm64] (`cuCoredumpRegisterCompleteCallback`); check `HasCoredumpRegisterCompleteCallback`.
-- Added: `pkg driver, func CoredumpRegisterStartCallback(uintptr, uintptr) (CoredumpCallbackHandle, error)` [Go targets: darwin-arm64] (`cuCoredumpRegisterStartCallback`); check `HasCoredumpRegisterStartCallback`.
-- Added: `pkg driver, method (CoredumpCallbackHandle) DeregisterCompleteCallback() error` [Go targets: darwin-arm64] (`cuCoredumpDeregisterCompleteCallback`); check `HasCoredumpDeregisterCompleteCallback`.
-- Added: `pkg driver, method (CoredumpCallbackHandle) DeregisterStartCallback() error` [Go targets: darwin-arm64] (`cuCoredumpDeregisterStartCallback`); check `HasCoredumpDeregisterStartCallback`.
-- Added: `pkg driver, method (DevicePtr) MemcpyWithAttributesAsync(DevicePtr, uint, *MemcpyAttributes, Stream) error` [Go targets: darwin-arm64] (`cuMemcpyWithAttributesAsync`); check `HasMemcpyWithAttributesAsync`.
-- Added: `pkg driver, method (Function) ParamCount() (uint, error)` [Go targets: darwin-arm64] (`cuFuncGetParamCount`); check `HasFuncGetParamCount`.
-- Added: `pkg driver, method (GraphNode) Params() (GraphNodeParams, error)` [Go targets: darwin-arm64] (`cuGraphNodeGetParams`); check `HasGraphNodeGetParams`.
-- Added: `pkg driver, method (Kernel) ParamCount() (uint, error)` [Go targets: darwin-arm64] (`cuKernelGetParamCount`); check `HasKernelGetParamCount`.
-- Added: `pkg driver, method (Stream) BeginCaptureToCig(*StreamCigCaptureParams) error` [Go targets: darwin-arm64] (`cuStreamBeginCaptureToCig`); check `HasStreamBeginCaptureToCig`.
-- Added: `pkg driver, method (Stream) EndCaptureToCig() error` [Go targets: darwin-arm64] (`cuStreamEndCaptureToCig`); check `HasStreamEndCaptureToCig`.
-- New variant: `pkg driver, method (Stream) LaunchHostFuncV2(uintptr, uintptr, uint32) error` [Go targets: darwin-arm64] (`cuLaunchHostFunc_v2`); check `HasLaunchHostFuncV2`.
-- Added: `pkg driver, method (Stream) Memcpy3DWithAttributesAsync(*Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64] (`cuMemcpy3DWithAttributesAsync`); check `HasMemcpy3DWithAttributesAsync`.
-- Added: `pkg driver, type CoredumpCallbackHandle uintptr` [Go targets: darwin-arm64] (`CUcoredumpCallbackHandle`).
-- Added: `pkg driver, type CoredumpStatusCallback func(uintptr, int32, Device)` [Go targets: darwin-arm64] (`CUcoredumpStatusCallback`).
-- Added: `pkg driver, type HostNodeParamsV2 struct, SyncMode uint32` [Go targets: darwin-arm64] (`CUDA_HOST_NODE_PARAMS_v2.syncMode`).
-- Added: `pkg driver, type HostTaskSyncMode int32` [Go targets: darwin-arm64] (`CUhostTaskSyncMode`).
-- Added: `pkg driver, type LaunchAttributePortableClusterMode int32` [Go targets: darwin-arm64] (`CUlaunchAttributePortableClusterMode`).
-- Added: `pkg driver, type SharedMemoryMode int32` [Go targets: darwin-arm64] (`CUsharedMemoryMode`).
-- Added: `pkg driver, type StreamCigCaptureParams struct` [Go targets: darwin-arm64] (`CUstreamCigCaptureParams`).
-- Added: `pkg driver, type StreamCigCaptureParams struct, StreamCigParams uintptr` [Go targets: darwin-arm64] (`CUstreamCigCaptureParams.streamCigParams`).
-- Added: `pkg driver, type StreamCigDataType int32` [Go targets: darwin-arm64] (`CUstreamCigDataType`).
-- Added: `pkg driver, type StreamCigParam struct` [Go targets: darwin-arm64] (`CUstreamCigParam`).
-- Added: `pkg driver, type StreamCigParam struct, StreamSharedData uintptr` [Go targets: darwin-arm64] (`CUstreamCigParam.streamSharedData`).
-- Added: `pkg driver, type StreamCigParam struct, StreamSharedDataType StreamCigDataType` [Go targets: darwin-arm64] (`CUstreamCigParam.streamSharedDataType`).
+- Added: `pkg driver, const GraphChildGraphOwnershipInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_CHILD_GRAPH_OWNERSHIP_INVALID`).
+- Added: `pkg driver, const HostTaskBlocking` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_HOST_TASK_BLOCKING`).
+- Added: `pkg driver, const HostTaskSpinwait` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_HOST_TASK_SPINWAIT`).
+- Added: `pkg driver, const LaunchAttributePortableClusterSizeMode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_PORTABLE_CLUSTER_SIZE_MODE`).
+- Added: `pkg driver, const LaunchAttributeSharedMemoryMode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_ATTRIBUTE_SHARED_MEMORY_MODE`).
+- Added: `pkg driver, const LaunchPortableClusterModeAllowNonPortable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_ALLOW_NON_PORTABLE`).
+- Added: `pkg driver, const LaunchPortableClusterModeDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_DEFAULT`).
+- Added: `pkg driver, const LaunchPortableClusterModeRequirePortable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LAUNCH_PORTABLE_CLUSTER_MODE_REQUIRE_PORTABLE`).
+- Added: `pkg driver, const MemLocationTypeInvisible` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_LOCATION_TYPE_INVISIBLE`).
+- Added: `pkg driver, const MempoolAttrAllocationType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_ALLOCATION_TYPE`).
+- Added: `pkg driver, const MempoolAttrExportHandleTypes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_EXPORT_HANDLE_TYPES`).
+- Added: `pkg driver, const MempoolAttrHwDecompressEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_HW_DECOMPRESS_ENABLED`).
+- Added: `pkg driver, const MempoolAttrLocationId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_LOCATION_ID`).
+- Added: `pkg driver, const MempoolAttrLocationType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_LOCATION_TYPE`).
+- Added: `pkg driver, const MempoolAttrMaxPoolSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_MAX_POOL_SIZE`).
+- Added: `pkg driver, const SharedMemoryModeAllowNonPortable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_SHARED_MEMORY_MODE_ALLOW_NON_PORTABLE`).
+- Added: `pkg driver, const SharedMemoryModeDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_SHARED_MEMORY_MODE_DEFAULT`).
+- Added: `pkg driver, const SharedMemoryModeRequirePortable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_SHARED_MEMORY_MODE_REQUIRE_PORTABLE`).
+- Added: `pkg driver, const StreamCigDataTypeD3d12CommandList` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`STREAM_CIG_DATA_TYPE_D3D12_COMMAND_LIST`).
+- Added: `pkg driver, func CoredumpRegisterCompleteCallback(uintptr, uintptr) (CoredumpCallbackHandle, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCoredumpRegisterCompleteCallback`); check `HasCoredumpRegisterCompleteCallback`.
+- Added: `pkg driver, func CoredumpRegisterStartCallback(uintptr, uintptr) (CoredumpCallbackHandle, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCoredumpRegisterStartCallback`); check `HasCoredumpRegisterStartCallback`.
+- Added: `pkg driver, method (CoredumpCallbackHandle) DeregisterCompleteCallback() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCoredumpDeregisterCompleteCallback`); check `HasCoredumpDeregisterCompleteCallback`.
+- Added: `pkg driver, method (CoredumpCallbackHandle) DeregisterStartCallback() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCoredumpDeregisterStartCallback`); check `HasCoredumpDeregisterStartCallback`.
+- Added: `pkg driver, method (DevicePtr) MemcpyWithAttributesAsync(DevicePtr, uint, *MemcpyAttributes, Stream) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpyWithAttributesAsync`); check `HasMemcpyWithAttributesAsync`.
+- Added: `pkg driver, method (Function) ParamCount() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFuncGetParamCount`); check `HasFuncGetParamCount`.
+- Added: `pkg driver, method (GraphNode) Params() (GraphNodeParams, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeGetParams`); check `HasGraphNodeGetParams`.
+- Added: `pkg driver, method (Kernel) ParamCount() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuKernelGetParamCount`); check `HasKernelGetParamCount`.
+- Added: `pkg driver, method (Stream) BeginCaptureToCig(*StreamCigCaptureParams) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamBeginCaptureToCig`); check `HasStreamBeginCaptureToCig`.
+- Added: `pkg driver, method (Stream) EndCaptureToCig() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamEndCaptureToCig`); check `HasStreamEndCaptureToCig`.
+- New variant: `pkg driver, method (Stream) LaunchHostFuncV2(uintptr, uintptr, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLaunchHostFunc_v2`); check `HasLaunchHostFuncV2`.
+- Added: `pkg driver, method (Stream) Memcpy3DWithAttributesAsync(*Memcpy3dBatchOp, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemcpy3DWithAttributesAsync`); check `HasMemcpy3DWithAttributesAsync`.
+- Added: `pkg driver, type CoredumpCallbackHandle uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcoredumpCallbackHandle`).
+- Added: `pkg driver, type CoredumpStatusCallback func(uintptr, int32, Device)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcoredumpStatusCallback`).
+- Added: `pkg driver, type HostNodeParamsV2 struct, SyncMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_HOST_NODE_PARAMS_v2.syncMode`).
+- Added: `pkg driver, type HostTaskSyncMode int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUhostTaskSyncMode`).
+- Added: `pkg driver, type LaunchAttributePortableClusterMode int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlaunchAttributePortableClusterMode`).
+- Added: `pkg driver, type SharedMemoryMode int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUsharedMemoryMode`).
+- Added: `pkg driver, type StreamCigCaptureParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigCaptureParams`).
+- Added: `pkg driver, type StreamCigCaptureParams struct, StreamCigParams uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigCaptureParams.streamCigParams`).
+- Added: `pkg driver, type StreamCigDataType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigDataType`).
+- Added: `pkg driver, type StreamCigParam struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigParam`).
+- Added: `pkg driver, type StreamCigParam struct, StreamSharedData uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigParam.streamSharedData`).
+- Added: `pkg driver, type StreamCigParam struct, StreamSharedDataType StreamCigDataType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUstreamCigParam.streamSharedDataType`).
 
 ### nvfatbin
 
@@ -2467,121 +2467,121 @@ CUDA 13.2 (driver r595).
 
 Component version: `13.2.86`. Source profile: `profiles/linux-x86_64/cuda-13.2.2/redistrib.json`; archive SHA256 `28ef22331ee9a20b7875c658db21e9364b4a3fecaac15280640154fc9c892cc7`.
 
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane0V2` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE0_V2`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane1V2` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE1_V2`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawBerV2` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_V2`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawErrorsLane0` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_ERRORS_LANE0`).
-- Added: `pkg nvml, const FieldDevNvlinkCountRawErrorsLane1` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_ERRORS_LANE1`).
-- Added: `pkg nvml, const FieldDevNvlinkPlrXmitBlocks` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_PLR_XMIT_BLOCKS`).
-- Added: `pkg nvml, const FieldDevNvlinkPlrXmitRetryBlocks` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_PLR_XMIT_RETRY_BLOCKS`).
-- Added: `pkg nvml, const FieldDevRemappedRowsCorInactive` [Go targets: darwin-arm64] (`NVML_FI_DEV_REMAPPED_ROWS_COR_INACTIVE`).
-- Added: `pkg nvml, const FieldDevRemappedRowsUncInactive` [Go targets: darwin-arm64] (`NVML_FI_DEV_REMAPPED_ROWS_UNC_INACTIVE`).
-- Added: `pkg nvml, const GpmMetricDfmaCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_DFMA_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricDmmaCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_DMMA_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricDmmaTensorUtil` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_DMMA_TENSOR_UTIL`).
-- Added: `pkg nvml, const GpmMetricFP16CyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_FP16_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricFP32CyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_FP32_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricFP64CyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_FP64_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricHmmaCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_HMMA_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricImmaCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_IMMA_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricIntegerCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_INTEGER_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricMmaCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_MMA_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricNvlinkL0Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L0_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL0Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L0_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL10Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L10_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL10Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L10_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL11Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L11_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL11Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L11_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL12Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L12_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL12Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L12_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL13Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L13_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL13Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L13_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL14Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L14_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL14Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L14_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL15Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L15_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL15Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L15_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL16Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L16_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL16Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L16_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL17Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L17_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL17Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L17_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL1Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L1_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL1Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L1_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL2Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L2_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL2Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L2_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL3Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L3_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL3Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L3_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL4Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L4_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL4Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L4_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL5Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L5_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL5Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L5_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL6Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L6_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL6Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L6_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL7Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L7_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL7Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L7_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL8Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L8_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL8Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L8_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL9Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L9_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL9Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L9_TX`).
-- Added: `pkg nvml, const GpmMetricPcieRx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_PCIE_RX`).
-- Added: `pkg nvml, const GpmMetricPcieTx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_PCIE_TX`).
-- Added: `pkg nvml, const GpmMetricSmCyclesActive` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_SM_CYCLES_ACTIVE`).
-- Added: `pkg nvml, const GpmMetricSmCyclesElapsed` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_SM_CYCLES_ELAPSED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationGpuStateInvalid` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_GPU_STATE_INVALID`).
-- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedFalse` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_FALSE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedTrue` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_TRUE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftPartitionAssigned` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_PARTITION_ASSIGNED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthPartitionAssigned` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_PARTITION_ASSIGNED`).
-- Added: `pkg nvml, const GpuInstanceProfile3SliceGfx` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_PROFILE_3_SLICE_GFX`).
-- Added: `pkg nvml, const VgpuSchedulerEngineTypeNvenc0` [Go targets: darwin-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_NVENC0`).
-- Added: `pkg nvml, const VgpuSchedulerEngineTypeNvenc1` [Go targets: darwin-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_NVENC1`).
-- New variant: `pkg nvml, method (Device) RemappedRowsV2() (RemappedRowsInfoV2, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetRemappedRows_v2`); check `HasDeviceGetRemappedRowsV2`.
-- New variant: `pkg nvml, method (Device) SetVgpuSchedulerStateV2(*VgpuSchedulerStateV2) error` [Go targets: darwin-arm64] (`nvmlDeviceSetVgpuSchedulerState_v2`); check `HasDeviceSetVgpuSchedulerStateV2`.
-- Added: `pkg nvml, method (Device) VgpuForceGspUnload() error` [Go targets: darwin-arm64] (`nvmlDeviceVgpuForceGspUnload`); check `HasDeviceVgpuForceGspUnload`.
-- New variant: `pkg nvml, method (Device) VgpuSchedulerLogV2(*VgpuSchedulerLogInfoV2) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerLog_v2`); check `HasDeviceGetVgpuSchedulerLogV2`.
-- New variant: `pkg nvml, method (Device) VgpuSchedulerStateV2(*VgpuSchedulerStateInfoV2) error` [Go targets: darwin-arm64] (`nvmlDeviceGetVgpuSchedulerState_v2`); check `HasDeviceGetVgpuSchedulerStateV2`.
-- New variant: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV2(*VgpuSchedulerStateV2) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState_v2`); check `HasGpuInstanceSetVgpuSchedulerStateV2`.
-- New variant: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV2(*VgpuSchedulerLogInfoV2) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog_v2`); check `HasGpuInstanceGetVgpuSchedulerLogV2`.
-- New variant: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV2(*VgpuSchedulerStateInfoV2) error` [Go targets: darwin-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState_v2`); check `HasGpuInstanceGetVgpuSchedulerStateV2`.
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, BFailureOccurred uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.bFailureOccurred`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, BPending uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.bPending`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, CorrActiveRemaps uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.corrActiveRemaps`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, CorrInactiveRemaps uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.corrInactiveRemaps`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, UncActiveRemaps uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.uncActiveRemaps`).
-- Added: `pkg nvml, type RemappedRowsInfoV2 struct, UncInactiveRemaps uint32` [Go targets: darwin-arm64] (`nvmlRemappedRowsInfo_v2_t.uncInactiveRemaps`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, CumulativePreemptionTime uint64` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.cumulativePreemptionTime`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, SwRunlistId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.swRunlistId`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TargetTimeSlice uint64` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.targetTimeSlice`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TimeRun uint64` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timeRun`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TimeRunTotal uint64` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timeRunTotal`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, Timestamp uint64` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timestamp`).
-- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, Weight uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.weight`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, AvgFactor uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.avgFactor`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, EntriesCount uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.entriesCount`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, LogEntries [200]VgpuSchedulerLogEntryV2` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.logEntries`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.schedulerPolicy`).
-- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, Timeslice uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.timeslice`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, AvgFactor uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.avgFactor`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.schedulerPolicy`).
-- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, Timeslice uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.timeslice`).
-- Added: `pkg nvml, type VgpuSchedulerStateV2 struct` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v2_t`).
-- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, AvgFactor uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v2_t.avgFactor`).
-- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, EngineId uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v2_t.engineId`).
-- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, Frequency uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v2_t.frequency`).
-- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64] (`nvmlVgpuSchedulerState_v2_t.schedulerPolicy`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane0V2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE0_V2`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBerLane1V2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_LANE1_V2`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawBerV2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_BER_V2`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawErrorsLane0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_ERRORS_LANE0`).
+- Added: `pkg nvml, const FieldDevNvlinkCountRawErrorsLane1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_COUNT_RAW_ERRORS_LANE1`).
+- Added: `pkg nvml, const FieldDevNvlinkPlrXmitBlocks` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_PLR_XMIT_BLOCKS`).
+- Added: `pkg nvml, const FieldDevNvlinkPlrXmitRetryBlocks` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_PLR_XMIT_RETRY_BLOCKS`).
+- Added: `pkg nvml, const FieldDevRemappedRowsCorInactive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_REMAPPED_ROWS_COR_INACTIVE`).
+- Added: `pkg nvml, const FieldDevRemappedRowsUncInactive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_REMAPPED_ROWS_UNC_INACTIVE`).
+- Added: `pkg nvml, const GpmMetricDfmaCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_DFMA_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricDmmaCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_DMMA_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricDmmaTensorUtil` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_DMMA_TENSOR_UTIL`).
+- Added: `pkg nvml, const GpmMetricFP16CyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_FP16_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricFP32CyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_FP32_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricFP64CyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_FP64_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricHmmaCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_HMMA_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricImmaCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_IMMA_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricIntegerCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_INTEGER_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricMmaCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_MMA_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricNvlinkL0Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L0_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL0Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L0_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL10Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L10_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL10Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L10_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL11Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L11_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL11Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L11_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL12Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L12_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL12Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L12_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL13Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L13_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL13Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L13_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL14Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L14_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL14Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L14_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL15Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L15_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL15Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L15_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL16Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L16_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL16Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L16_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL17Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L17_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL17Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L17_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL1Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L1_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL1Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L1_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL2Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L2_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL2Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L2_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL3Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L3_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL3Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L3_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL4Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L4_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL4Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L4_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL5Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L5_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL5Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L5_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL6Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L6_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL6Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L6_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL7Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L7_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL7Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L7_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL8Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L8_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL8Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L8_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL9Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L9_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL9Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L9_TX`).
+- Added: `pkg nvml, const GpmMetricPcieRx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_PCIE_RX`).
+- Added: `pkg nvml, const GpmMetricPcieTx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_PCIE_TX`).
+- Added: `pkg nvml, const GpmMetricSmCyclesActive` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_SM_CYCLES_ACTIVE`).
+- Added: `pkg nvml, const GpmMetricSmCyclesElapsed` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_SM_CYCLES_ELAPSED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskIncorrectConfigurationGpuStateInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_INCORRECT_CONFIGURATION_GPU_STATE_INVALID`).
+- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedFalse` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_FALSE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskPartitionAssignedTrue` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_PARTITION_ASSIGNED_TRUE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftPartitionAssigned` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_PARTITION_ASSIGNED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthPartitionAssigned` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_PARTITION_ASSIGNED`).
+- Added: `pkg nvml, const GpuInstanceProfile3SliceGfx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_PROFILE_3_SLICE_GFX`).
+- Added: `pkg nvml, const VgpuSchedulerEngineTypeNvenc0` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_NVENC0`).
+- Added: `pkg nvml, const VgpuSchedulerEngineTypeNvenc1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_VGPU_SCHEDULER_ENGINE_TYPE_NVENC1`).
+- New variant: `pkg nvml, method (Device) RemappedRowsV2() (RemappedRowsInfoV2, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetRemappedRows_v2`); check `HasDeviceGetRemappedRowsV2`.
+- New variant: `pkg nvml, method (Device) SetVgpuSchedulerStateV2(*VgpuSchedulerStateV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetVgpuSchedulerState_v2`); check `HasDeviceSetVgpuSchedulerStateV2`.
+- Added: `pkg nvml, method (Device) VgpuForceGspUnload() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceVgpuForceGspUnload`); check `HasDeviceVgpuForceGspUnload`.
+- New variant: `pkg nvml, method (Device) VgpuSchedulerLogV2(*VgpuSchedulerLogInfoV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerLog_v2`); check `HasDeviceGetVgpuSchedulerLogV2`.
+- New variant: `pkg nvml, method (Device) VgpuSchedulerStateV2(*VgpuSchedulerStateInfoV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetVgpuSchedulerState_v2`); check `HasDeviceGetVgpuSchedulerStateV2`.
+- New variant: `pkg nvml, method (GpuInstance) SetVgpuSchedulerStateV2(*VgpuSchedulerStateV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceSetVgpuSchedulerState_v2`); check `HasGpuInstanceSetVgpuSchedulerStateV2`.
+- New variant: `pkg nvml, method (GpuInstance) VgpuSchedulerLogV2(*VgpuSchedulerLogInfoV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerLog_v2`); check `HasGpuInstanceGetVgpuSchedulerLogV2`.
+- New variant: `pkg nvml, method (GpuInstance) VgpuSchedulerStateV2(*VgpuSchedulerStateInfoV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuInstanceGetVgpuSchedulerState_v2`); check `HasGpuInstanceGetVgpuSchedulerStateV2`.
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, BFailureOccurred uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.bFailureOccurred`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, BPending uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.bPending`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, CorrActiveRemaps uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.corrActiveRemaps`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, CorrInactiveRemaps uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.corrInactiveRemaps`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, UncActiveRemaps uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.uncActiveRemaps`).
+- Added: `pkg nvml, type RemappedRowsInfoV2 struct, UncInactiveRemaps uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRemappedRowsInfo_v2_t.uncInactiveRemaps`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, CumulativePreemptionTime uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.cumulativePreemptionTime`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, SwRunlistId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.swRunlistId`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TargetTimeSlice uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.targetTimeSlice`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TimeRun uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timeRun`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, TimeRunTotal uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timeRunTotal`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, Timestamp uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.timestamp`).
+- Added: `pkg nvml, type VgpuSchedulerLogEntryV2 struct, Weight uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogEntry_v2_t.weight`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, AvgFactor uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.avgFactor`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, EntriesCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.entriesCount`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, LogEntries [200]VgpuSchedulerLogEntryV2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.logEntries`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.schedulerPolicy`).
+- Added: `pkg nvml, type VgpuSchedulerLogInfoV2 struct, Timeslice uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerLogInfo_v2_t.timeslice`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, AvgFactor uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.avgFactor`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.schedulerPolicy`).
+- Added: `pkg nvml, type VgpuSchedulerStateInfoV2 struct, Timeslice uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerStateInfo_v2_t.timeslice`).
+- Added: `pkg nvml, type VgpuSchedulerStateV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v2_t`).
+- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, AvgFactor uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v2_t.avgFactor`).
+- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, EngineId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v2_t.engineId`).
+- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, Frequency uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v2_t.frequency`).
+- Added: `pkg nvml, type VgpuSchedulerStateV2 struct, SchedulerPolicy uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlVgpuSchedulerState_v2_t.schedulerPolicy`).
 
 ### nvrtc
 
 Component version: `13.2.86`. Source profile: `profiles/linux-x86_64/cuda-13.2.2/redistrib.json`; archive SHA256 `6e0661e31a43c22ad030637adeb881822249ffb2a14a19691828f117f5ab2de9`.
 
-- Added: `pkg nvrtc, method (Program) TileIR() ([]uint8, error)` [Go targets: darwin-arm64] (`nvrtcGetTileIR`); check `HasGetTileIR`.
-- Added: `pkg nvrtc, method (Program) TileIRSize() (uint, error)` [Go targets: darwin-arm64] (`nvrtcGetTileIRSize`); check `HasGetTileIRSize`.
+- Added: `pkg nvrtc, method (Program) TileIR() ([]uint8, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetTileIR`); check `HasGetTileIR`.
+- Added: `pkg nvrtc, method (Program) TileIRSize() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetTileIRSize`); check `HasGetTileIRSize`.
 
 ### nvvm
 
@@ -2625,18 +2625,18 @@ No recorded API changes.
 
 Component version: `12.8.2.51`. Source profile: `profiles/linux-x86_64/cuda-13.3.1/redistrib.json`; archive SHA256 `291ed8fe182ef19774363ea8194a760098fd24ffd39dae06145f06b5f237d2e2`.
 
-- Added: `pkg cusparse, const SpgeamALG1` [Go targets: darwin-arm64] (`CUSPARSE_SPGEAM_ALG1`).
-- Added: `pkg cusparse, const SpgeamAlgDefault` [Go targets: darwin-arm64] (`CUSPARSE_SPGEAM_ALG_DEFAULT`).
-- Added: `pkg cusparse, const SpmvopALG1` [Go targets: darwin-arm64] (`CUSPARSE_SPMVOP_ALG1`).
-- Added: `pkg cusparse, const SpmvopALG2` [Go targets: darwin-arm64] (`CUSPARSE_SPMVOP_ALG2`).
-- Added: `pkg cusparse, const SpmvopAlgDefault` [Go targets: darwin-arm64] (`CUSPARSE_SPMVOP_ALG_DEFAULT`).
-- Added: `pkg cusparse, func HasSpMVOpBufferSizeWithAlgorithm() bool` [Go targets: darwin-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSizeWithAlgorithm`.
-- Added: `pkg cusparse, func HasSpMVOpCreateDescrWithAlgorithm() bool` [Go targets: darwin-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescrWithAlgorithm`.
-- Added: `pkg cusparse, method (Handle) SpMVOpBufferSizeWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg) (uint, error)` [Go targets: darwin-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSizeWithAlgorithm`.
-- Added: `pkg cusparse, method (Handle) SpMVOpCreateDescrWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg, driver.DevicePtr) (SpMVOpDescr, error)` [Go targets: darwin-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescrWithAlgorithm`.
-- Added: `pkg cusparse, type SpGEAMAlg int32` [Go targets: darwin-arm64] (`cusparseSpGEAMAlg_t`).
-- Added: `pkg cusparse, type SpGEAMDescr uintptr` [Go targets: darwin-arm64] (`cusparseSpGEAMDescr_t`).
-- Added: `pkg cusparse, type SpMVOpAlg int32` [Go targets: darwin-arm64] (`cusparseSpMVOpAlg_t`).
+- Added: `pkg cusparse, const SpgeamALG1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPGEAM_ALG1`).
+- Added: `pkg cusparse, const SpgeamAlgDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPGEAM_ALG_DEFAULT`).
+- Added: `pkg cusparse, const SpmvopALG1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMVOP_ALG1`).
+- Added: `pkg cusparse, const SpmvopALG2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMVOP_ALG2`).
+- Added: `pkg cusparse, const SpmvopAlgDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMVOP_ALG_DEFAULT`).
+- Added: `pkg cusparse, func HasSpMVOpBufferSizeWithAlgorithm() bool` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSizeWithAlgorithm`.
+- Added: `pkg cusparse, func HasSpMVOpCreateDescrWithAlgorithm() bool` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescrWithAlgorithm`.
+- Added: `pkg cusparse, method (Handle) SpMVOpBufferSizeWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg) (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_bufferSize`); check `HasSpMVOpBufferSizeWithAlgorithm`.
+- Added: `pkg cusparse, method (Handle) SpMVOpCreateDescrWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg, driver.DevicePtr) (SpMVOpDescr, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOp_createDescr`); check `HasSpMVOpCreateDescrWithAlgorithm`.
+- Added: `pkg cusparse, type SpGEAMAlg int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpGEAMAlg_t`).
+- Added: `pkg cusparse, type SpGEAMDescr uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpGEAMDescr_t`).
+- Added: `pkg cusparse, type SpMVOpAlg int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVOpAlg_t`).
 
 ### driver
 
@@ -2644,56 +2644,56 @@ CUDA 13.3 (driver r610).
 
 Component version: `13.3.29`. Source profile: `profiles/linux-x86_64/cuda-13.3.1/redistrib.json`; archive SHA256 `1e59c4888267d27ba1a9bd0f3669a6439db1334a96e754cd9013c7c73e18dc9d`.
 
-- Added: `pkg driver, const CoredumpFaultedContextsOnly` [Go targets: darwin-arm64] (`CU_COREDUMP_FAULTED_CONTEXTS_ONLY`).
-- Added: `pkg driver, const CoredumpLogOnly` [Go targets: darwin-arm64] (`CU_COREDUMP_LOG_ONLY`).
-- Added: `pkg driver, const CoredumpNoErrbarAtExit` [Go targets: darwin-arm64] (`CU_COREDUMP_NO_ERRBAR_AT_EXIT`).
-- Added: `pkg driver, const DevAttrD3d12CigStreamsSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_D3D12_CIG_STREAMS_SUPPORTED`).
-- Added: `pkg driver, const DevAttrDmaBufMmapSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_DMA_BUF_MMAP_SUPPORTED`).
-- Added: `pkg driver, const DevAttrLogicalEndpointCountedOpsSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_COUNTED_OPS_SUPPORTED`).
-- Added: `pkg driver, const DevAttrLogicalEndpointMulticastSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_MULTICAST_SUPPORTED`).
-- Added: `pkg driver, const DevAttrLogicalEndpointUnicastAccessOnOwnerDeviceSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_UNICAST_ACCESS_ON_OWNER_DEVICE_SUPPORTED`).
-- Added: `pkg driver, const DevAttrLogicalEndpointUnicastSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_UNICAST_SUPPORTED`).
-- Added: `pkg driver, const ErrGraphRecaptureFailure` [Go targets: darwin-arm64] (`CUDA_ERROR_GRAPH_RECAPTURE_FAILURE`).
-- Added: `pkg driver, const FuncAttributeDeviceNodeUpdateSupported` [Go targets: darwin-arm64] (`CU_FUNC_ATTRIBUTE_DEVICE_NODE_UPDATE_SUPPORTED`).
-- Added: `pkg driver, const GraphNodeTypeReserved16` [Go targets: darwin-arm64] (`CU_GRAPH_NODE_TYPE_RESERVED_16`).
-- Added: `pkg driver, const GraphRecaptureEligibleForUpdate` [Go targets: darwin-arm64] (`CU_GRAPH_RECAPTURE_ELIGIBLE_FOR_UPDATE`).
-- Added: `pkg driver, const GraphRecaptureError` [Go targets: darwin-arm64] (`CU_GRAPH_RECAPTURE_ERROR`).
-- Added: `pkg driver, const GraphRecaptureIneligibleForUpdate` [Go targets: darwin-arm64] (`CU_GRAPH_RECAPTURE_INELIGIBLE_FOR_UPDATE`).
-- Added: `pkg driver, const GreenCtxNone` [Go targets: darwin-arm64] (`CU_GREEN_CTX_NONE`).
-- Added: `pkg driver, const LogicalEndpointFlagCountedOps` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_FLAG_COUNTED_OPS`).
-- Added: `pkg driver, const LogicalEndpointFlagNone` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_FLAG_NONE`).
-- Added: `pkg driver, const LogicalEndpointIpcHandleTypeFabric` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_IPC_HANDLE_TYPE_FABRIC`).
-- Added: `pkg driver, const LogicalEndpointIpcHandleTypeNone` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_IPC_HANDLE_TYPE_NONE`).
-- Added: `pkg driver, const LogicalEndpointTypeInvalid` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_INVALID`).
-- Added: `pkg driver, const LogicalEndpointTypeMulticast` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_MULTICAST`).
-- Added: `pkg driver, const LogicalEndpointTypeUnicast` [Go targets: darwin-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_UNICAST`).
-- Added: `pkg driver, func LogicalEndpointCreate(LogicalEndpointId, *LogicalEndpointProp) error` [Go targets: darwin-arm64] (`cuLogicalEndpointCreate`); check `HasLogicalEndpointCreate`.
-- Added: `pkg driver, func LogicalEndpointDestroy(LogicalEndpointId) error` [Go targets: darwin-arm64] (`cuLogicalEndpointDestroy`); check `HasLogicalEndpointDestroy`.
-- Added: `pkg driver, func LogicalEndpointExport(uintptr, LogicalEndpointId, LogicalEndpointIpcHandleType) error` [Go targets: darwin-arm64] (`cuLogicalEndpointExport`); check `HasLogicalEndpointExport`.
-- Added: `pkg driver, func LogicalEndpointGetLimits(*LogicalEndpointProp) (uint64, uint64, error)` [Go targets: darwin-arm64] (`cuLogicalEndpointGetLimits`); check `HasLogicalEndpointGetLimits`.
-- Added: `pkg driver, func LogicalEndpointIdRelease(LogicalEndpointId, uint32) error` [Go targets: darwin-arm64] (`cuLogicalEndpointIdRelease`); check `HasLogicalEndpointIdRelease`.
-- Added: `pkg driver, func LogicalEndpointIdReserve(uint32) (LogicalEndpointId, error)` [Go targets: darwin-arm64] (`cuLogicalEndpointIdReserve`); check `HasLogicalEndpointIdReserve`.
-- Added: `pkg driver, func LogicalEndpointImport(LogicalEndpointId, uintptr, LogicalEndpointIpcHandleType) error` [Go targets: darwin-arm64] (`cuLogicalEndpointImport`); check `HasLogicalEndpointImport`.
-- Added: `pkg driver, func LogicalEndpointQuery(LogicalEndpointId, uint32) (int32, error)` [Go targets: darwin-arm64] (`cuLogicalEndpointQuery`); check `HasLogicalEndpointQuery`.
-- Added: `pkg driver, method (Device) LogicalEndpointAdd(LogicalEndpointId) error` [Go targets: darwin-arm64] (`cuLogicalEndpointAddDevice`); check `HasLogicalEndpointAddDevice`.
-- Added: `pkg driver, method (Device) LogicalEndpointBindAddr(LogicalEndpointId, uint64, uintptr, uint64, uint64) error` [Go targets: darwin-arm64] (`cuLogicalEndpointBindAddr`); check `HasLogicalEndpointBindAddr`.
-- Added: `pkg driver, method (Device) LogicalEndpointBindMem(LogicalEndpointId, uint64, uint64, uint64, uint64, uint64) error` [Go targets: darwin-arm64] (`cuLogicalEndpointBindMem`); check `HasLogicalEndpointBindMem`.
-- Added: `pkg driver, method (Device) LogicalEndpointUnbind(LogicalEndpointId, uint64, uint64) error` [Go targets: darwin-arm64] (`cuLogicalEndpointUnbind`); check `HasLogicalEndpointUnbind`.
-- Added: `pkg driver, method (Stream) BeginRecaptureToGraph(StreamCaptureMode, Graph, uintptr, uintptr) error` [Go targets: darwin-arm64] (`cuStreamBeginRecaptureToGraph`); check `HasStreamBeginRecaptureToGraph`.
-- Added: `pkg driver, type GraphRecaptureCallback func(uintptr, GraphNode, uintptr, uintptr, GraphRecaptureStatus) Result` [Go targets: darwin-arm64] (`CUgraphRecaptureCallback`).
-- Added: `pkg driver, type GraphRecaptureStatus int32` [Go targets: darwin-arm64] (`CUgraphRecaptureStatus`).
-- Added: `pkg driver, type LogicalEndpointFabricHandle struct` [Go targets: darwin-arm64] (`CUlogicalEndpointFabricHandle`).
-- Added: `pkg driver, type LogicalEndpointFabricHandle struct, Data [64]uint8` [Go targets: darwin-arm64] (`CUlogicalEndpointFabricHandle.data`).
-- Added: `pkg driver, type LogicalEndpointFlag int32` [Go targets: darwin-arm64] (`CUlogicalEndpointFlag`).
-- Added: `pkg driver, type LogicalEndpointId uint32` [Go targets: darwin-arm64] (`CUlogicalEndpointId`).
-- Added: `pkg driver, type LogicalEndpointIpcHandleType int32` [Go targets: darwin-arm64] (`CUlogicalEndpointIpcHandleType`).
-- Added: `pkg driver, type LogicalEndpointProp struct` [Go targets: darwin-arm64] (`CUlogicalEndpointProp`).
-- Added: `pkg driver, type LogicalEndpointProp struct, AnonymousUnion [1]uint32` [Go targets: darwin-arm64] (`CUlogicalEndpointProp.anonymousUnion`).
-- Added: `pkg driver, type LogicalEndpointProp struct, Flags uint32` [Go targets: darwin-arm64] (`CUlogicalEndpointProp.flags`).
-- Added: `pkg driver, type LogicalEndpointProp struct, IpcHandleTypes uint32` [Go targets: darwin-arm64] (`CUlogicalEndpointProp.ipcHandleTypes`).
-- Added: `pkg driver, type LogicalEndpointProp struct, Size uint64` [Go targets: darwin-arm64] (`CUlogicalEndpointProp.size`).
-- Added: `pkg driver, type LogicalEndpointProp struct, Type LogicalEndpointType` [Go targets: darwin-arm64] (`CUlogicalEndpointProp.type`).
-- Added: `pkg driver, type LogicalEndpointType int32` [Go targets: darwin-arm64] (`CUlogicalEndpointType`).
+- Added: `pkg driver, const CoredumpFaultedContextsOnly` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_FAULTED_CONTEXTS_ONLY`).
+- Added: `pkg driver, const CoredumpLogOnly` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_LOG_ONLY`).
+- Added: `pkg driver, const CoredumpNoErrbarAtExit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_NO_ERRBAR_AT_EXIT`).
+- Added: `pkg driver, const DevAttrD3d12CigStreamsSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_D3D12_CIG_STREAMS_SUPPORTED`).
+- Added: `pkg driver, const DevAttrDmaBufMmapSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_DMA_BUF_MMAP_SUPPORTED`).
+- Added: `pkg driver, const DevAttrLogicalEndpointCountedOpsSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_COUNTED_OPS_SUPPORTED`).
+- Added: `pkg driver, const DevAttrLogicalEndpointMulticastSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_MULTICAST_SUPPORTED`).
+- Added: `pkg driver, const DevAttrLogicalEndpointUnicastAccessOnOwnerDeviceSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_UNICAST_ACCESS_ON_OWNER_DEVICE_SUPPORTED`).
+- Added: `pkg driver, const DevAttrLogicalEndpointUnicastSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_UNICAST_SUPPORTED`).
+- Added: `pkg driver, const ErrGraphRecaptureFailure` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_GRAPH_RECAPTURE_FAILURE`).
+- Added: `pkg driver, const FuncAttributeDeviceNodeUpdateSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FUNC_ATTRIBUTE_DEVICE_NODE_UPDATE_SUPPORTED`).
+- Added: `pkg driver, const GraphNodeTypeReserved16` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_NODE_TYPE_RESERVED_16`).
+- Added: `pkg driver, const GraphRecaptureEligibleForUpdate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_RECAPTURE_ELIGIBLE_FOR_UPDATE`).
+- Added: `pkg driver, const GraphRecaptureError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_RECAPTURE_ERROR`).
+- Added: `pkg driver, const GraphRecaptureIneligibleForUpdate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_RECAPTURE_INELIGIBLE_FOR_UPDATE`).
+- Added: `pkg driver, const GreenCtxNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GREEN_CTX_NONE`).
+- Added: `pkg driver, const LogicalEndpointFlagCountedOps` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_FLAG_COUNTED_OPS`).
+- Added: `pkg driver, const LogicalEndpointFlagNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_FLAG_NONE`).
+- Added: `pkg driver, const LogicalEndpointIpcHandleTypeFabric` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_IPC_HANDLE_TYPE_FABRIC`).
+- Added: `pkg driver, const LogicalEndpointIpcHandleTypeNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_IPC_HANDLE_TYPE_NONE`).
+- Added: `pkg driver, const LogicalEndpointTypeInvalid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_INVALID`).
+- Added: `pkg driver, const LogicalEndpointTypeMulticast` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_MULTICAST`).
+- Added: `pkg driver, const LogicalEndpointTypeUnicast` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LOGICAL_ENDPOINT_TYPE_UNICAST`).
+- Added: `pkg driver, func LogicalEndpointCreate(LogicalEndpointId, *LogicalEndpointProp) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointCreate`); check `HasLogicalEndpointCreate`.
+- Added: `pkg driver, func LogicalEndpointDestroy(LogicalEndpointId) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointDestroy`); check `HasLogicalEndpointDestroy`.
+- Added: `pkg driver, func LogicalEndpointExport(uintptr, LogicalEndpointId, LogicalEndpointIpcHandleType) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointExport`); check `HasLogicalEndpointExport`.
+- Added: `pkg driver, func LogicalEndpointGetLimits(*LogicalEndpointProp) (uint64, uint64, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointGetLimits`); check `HasLogicalEndpointGetLimits`.
+- Added: `pkg driver, func LogicalEndpointIdRelease(LogicalEndpointId, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointIdRelease`); check `HasLogicalEndpointIdRelease`.
+- Added: `pkg driver, func LogicalEndpointIdReserve(uint32) (LogicalEndpointId, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointIdReserve`); check `HasLogicalEndpointIdReserve`.
+- Added: `pkg driver, func LogicalEndpointImport(LogicalEndpointId, uintptr, LogicalEndpointIpcHandleType) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointImport`); check `HasLogicalEndpointImport`.
+- Added: `pkg driver, func LogicalEndpointQuery(LogicalEndpointId, uint32) (int32, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointQuery`); check `HasLogicalEndpointQuery`.
+- Added: `pkg driver, method (Device) LogicalEndpointAdd(LogicalEndpointId) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointAddDevice`); check `HasLogicalEndpointAddDevice`.
+- Added: `pkg driver, method (Device) LogicalEndpointBindAddr(LogicalEndpointId, uint64, uintptr, uint64, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointBindAddr`); check `HasLogicalEndpointBindAddr`.
+- Added: `pkg driver, method (Device) LogicalEndpointBindMem(LogicalEndpointId, uint64, uint64, uint64, uint64, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointBindMem`); check `HasLogicalEndpointBindMem`.
+- Added: `pkg driver, method (Device) LogicalEndpointUnbind(LogicalEndpointId, uint64, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuLogicalEndpointUnbind`); check `HasLogicalEndpointUnbind`.
+- Added: `pkg driver, method (Stream) BeginRecaptureToGraph(StreamCaptureMode, Graph, uintptr, uintptr) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuStreamBeginRecaptureToGraph`); check `HasStreamBeginRecaptureToGraph`.
+- Added: `pkg driver, type GraphRecaptureCallback func(uintptr, GraphNode, uintptr, uintptr, GraphRecaptureStatus) Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphRecaptureCallback`).
+- Added: `pkg driver, type GraphRecaptureStatus int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUgraphRecaptureStatus`).
+- Added: `pkg driver, type LogicalEndpointFabricHandle struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointFabricHandle`).
+- Added: `pkg driver, type LogicalEndpointFabricHandle struct, Data [64]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointFabricHandle.data`).
+- Added: `pkg driver, type LogicalEndpointFlag int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointFlag`).
+- Added: `pkg driver, type LogicalEndpointId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointId`).
+- Added: `pkg driver, type LogicalEndpointIpcHandleType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointIpcHandleType`).
+- Added: `pkg driver, type LogicalEndpointProp struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp`).
+- Added: `pkg driver, type LogicalEndpointProp struct, AnonymousUnion [1]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp.anonymousUnion`).
+- Added: `pkg driver, type LogicalEndpointProp struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp.flags`).
+- Added: `pkg driver, type LogicalEndpointProp struct, IpcHandleTypes uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp.ipcHandleTypes`).
+- Added: `pkg driver, type LogicalEndpointProp struct, Size uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp.size`).
+- Added: `pkg driver, type LogicalEndpointProp struct, Type LogicalEndpointType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointProp.type`).
+- Added: `pkg driver, type LogicalEndpointType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUlogicalEndpointType`).
 
 ### nvfatbin
 
@@ -2707,151 +2707,151 @@ CUDA 13.3 (driver r610).
 
 Component version: `13.3.29`. Source profile: `profiles/linux-x86_64/cuda-13.3.1/redistrib.json`; archive SHA256 `b62508923dadc0ac79fb1846eeb444296813cb077964e0c8348ba051bc0160aa`.
 
-- Added: `pkg nvml, const ComputeInstanceProfile7SliceNvl` [Go targets: darwin-arm64] (`NVML_COMPUTE_INSTANCE_PROFILE_7_SLICE_NVL`).
-- Added: `pkg nvml, const CperAccessTypeGpu` [Go targets: darwin-arm64] (`NVML_CPER_ACCESS_TYPE_GPU`).
-- Added: `pkg nvml, const DeviceArchRubin` [Go targets: darwin-arm64] (`NVML_DEVICE_ARCH_RUBIN`).
-- Added: `pkg nvml, const FieldDevMclkMinSwitchIntervalMilliseconds` [Go targets: darwin-arm64] (`NVML_FI_DEV_MCLK_MIN_SWITCH_INTERVAL_MILLISECONDS`).
-- Added: `pkg nvml, const FieldDevMclkSwitchType` [Go targets: darwin-arm64] (`NVML_FI_DEV_MCLK_SWITCH_TYPE`).
-- Added: `pkg nvml, const FieldDevMmaStallPercent` [Go targets: darwin-arm64] (`NVML_FI_DEV_MMA_STALL_PERCENT`).
-- Added: `pkg nvml, const FieldDevNvlinkGetDataRate` [Go targets: darwin-arm64] (`NVML_FI_DEV_NVLINK_GET_DATA_RATE`).
-- Added: `pkg nvml, const FieldPwrSmoothingSocPowerSmoothingEnabled` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_SOC_POWER_SMOOTHING_ENABLED`).
-- Added: `pkg nvml, const GpmMetricNvlinkL18Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L18_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL18RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L18_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL18Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L18_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL18TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L18_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL19Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L19_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL19RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L19_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL19Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L19_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL19TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L19_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL20Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L20_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL20RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L20_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL20Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L20_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL20TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L20_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL21Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L21_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL21RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L21_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL21Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L21_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL21TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L21_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL22Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L22_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL22RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L22_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL22Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L22_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL22TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L22_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL23Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L23_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL23RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L23_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL23Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L23_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL23TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L23_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL24Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L24_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL24RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L24_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL24Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L24_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL24TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L24_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL25Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L25_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL25RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L25_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL25Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L25_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL25TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L25_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL26Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L26_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL26RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L26_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL26Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L26_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL26TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L26_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL27Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L27_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL27RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L27_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL27Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L27_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL27TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L27_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL28Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L28_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL28RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L28_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL28Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L28_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL28TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L28_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL29Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L29_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL29RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L29_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL29Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L29_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL29TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L29_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL30Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L30_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL30RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L30_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL30Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L30_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL30TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L30_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL31Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L31_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL31RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L31_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL31Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L31_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL31TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L31_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL32Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L32_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL32RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L32_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL32Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L32_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL32TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L32_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL33Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L33_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL33RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L33_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL33Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L33_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL33TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L33_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL34Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L34_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL34RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L34_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL34Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L34_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL34TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L34_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL35Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L35_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL35RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L35_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL35Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L35_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL35TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L35_TX_PER_SEC`).
-- Added: `pkg nvml, const GpuRecoveryActionRecoverImexDomain` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_RECOVER_IMEX_DOMAIN`).
-- Added: `pkg nvml, const MclkSwitchTypeDeferred` [Go targets: darwin-arm64] (`NVML_MCLK_SWITCH_TYPE_DEFERRED`).
-- Added: `pkg nvml, const MclkSwitchTypeNotSupported` [Go targets: darwin-arm64] (`NVML_MCLK_SWITCH_TYPE_NOT_SUPPORTED`).
-- Added: `pkg nvml, const MclkSwitchTypeRuntime` [Go targets: darwin-arm64] (`NVML_MCLK_SWITCH_TYPE_RUNTIME`).
-- Added: `pkg nvml, const NvlinkVersion60` [Go targets: darwin-arm64] (`NVML_NVLINK_VERSION_6_0`).
-- Added: `pkg nvml, const PowerScopeCount` [Go targets: darwin-arm64] (`NVML_POWER_SCOPE_COUNT`).
-- Added: `pkg nvml, const PowerScopeGpuBase` [Go targets: darwin-arm64] (`NVML_POWER_SCOPE_GPU_BASE`).
-- Added: `pkg nvml, const ProcessModeAll` [Go targets: darwin-arm64] (`NVML_PROCESS_MODE_ALL`).
-- Added: `pkg nvml, const ProcessModeCompute` [Go targets: darwin-arm64] (`NVML_PROCESS_MODE_COMPUTE`).
-- Added: `pkg nvml, const ProcessModeGraphics` [Go targets: darwin-arm64] (`NVML_PROCESS_MODE_GRAPHICS`).
-- Added: `pkg nvml, const ProcessModeMps` [Go targets: darwin-arm64] (`NVML_PROCESS_MODE_MPS`).
-- New variant: `pkg nvml, func SystemGetCPER(*GetCPERV1) error` [Go targets: darwin-arm64] (`nvmlSystemGetCPER_v1`); check `HasSystemGetCPER`.
-- New variant: `pkg nvml, method (Device) AccountingStatsV2(*AccountingStatsV2) error` [Go targets: darwin-arm64] (`nvmlDeviceGetAccountingStats_v2`); check `HasDeviceGetAccountingStatsV2`.
-- New variant: `pkg nvml, method (Device) BBXTimeData(*BBXTimeDataV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetBBXTimeData_v1`); check `HasDeviceGetBBXTimeData`.
-- Added: `pkg nvml, type AccountingStatsV2 struct` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, GpuUtilization uint32` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.gpuUtilization`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, IsRunning uint32` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.isRunning`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, MaxMemoryUsage uint64` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.maxMemoryUsage`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, MemoryUtilization uint32` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.memoryUtilization`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, Pid uint32` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.pid`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, SampleCount uint32` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.sampleCount`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, StartTime uint64` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.startTime`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, SumFbUtil uint64` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.sumFbUtil`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, SumGpuUtil uint64` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.sumGpuUtil`).
-- Added: `pkg nvml, type AccountingStatsV2 struct, Time uint64` [Go targets: darwin-arm64] (`nvmlAccountingStats_v2_t.time`).
-- Added: `pkg nvml, type BBXTimeDataV1 struct` [Go targets: darwin-arm64] (`nvmlBBXTimeData_v1_t`).
-- Added: `pkg nvml, type BBXTimeDataV1 struct, TimeRun uint32` [Go targets: darwin-arm64] (`nvmlBBXTimeData_v1_t.timeRun`).
-- Added: `pkg nvml, type CPERCursorV1 struct` [Go targets: darwin-arm64] (`nvmlCPERCursor_v1_t`).
-- Added: `pkg nvml, type CPERCursorV1 struct, CperTypeMask uint32` [Go targets: darwin-arm64] (`nvmlCPERCursor_v1_t.cperTypeMask`).
-- Added: `pkg nvml, type CPERCursorV1 struct, Handle uint64` [Go targets: darwin-arm64] (`nvmlCPERCursor_v1_t.handle`).
-- Added: `pkg nvml, type CPERCursorV1 struct, Uuid [80]uint8` [Go targets: darwin-arm64] (`nvmlCPERCursor_v1_t.uuid`).
-- Added: `pkg nvml, type CPERType int32` [Go targets: darwin-arm64] (`nvmlCPERType_t`).
-- Added: `pkg nvml, type GetCPERV1 struct` [Go targets: darwin-arm64] (`nvmlGetCPER_v1_t`).
-- Added: `pkg nvml, type GetCPERV1 struct, Buffer uintptr` [Go targets: darwin-arm64] (`nvmlGetCPER_v1_t.buffer`).
-- Added: `pkg nvml, type GetCPERV1 struct, BufferSize uint32` [Go targets: darwin-arm64] (`nvmlGetCPER_v1_t.bufferSize`).
-- Added: `pkg nvml, type GetCPERV1 struct, Cursor CPERCursorV1` [Go targets: darwin-arm64] (`nvmlGetCPER_v1_t.cursor`).
-- Added: `pkg nvml, type ProcessMode int32` [Go targets: darwin-arm64] (`nvmlProcessMode_t`).
+- Added: `pkg nvml, const ComputeInstanceProfile7SliceNvl` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_COMPUTE_INSTANCE_PROFILE_7_SLICE_NVL`).
+- Added: `pkg nvml, const CperAccessTypeGpu` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CPER_ACCESS_TYPE_GPU`).
+- Added: `pkg nvml, const DeviceArchRubin` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ARCH_RUBIN`).
+- Added: `pkg nvml, const FieldDevMclkMinSwitchIntervalMilliseconds` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_MCLK_MIN_SWITCH_INTERVAL_MILLISECONDS`).
+- Added: `pkg nvml, const FieldDevMclkSwitchType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_MCLK_SWITCH_TYPE`).
+- Added: `pkg nvml, const FieldDevMmaStallPercent` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_MMA_STALL_PERCENT`).
+- Added: `pkg nvml, const FieldDevNvlinkGetDataRate` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_NVLINK_GET_DATA_RATE`).
+- Added: `pkg nvml, const FieldPwrSmoothingSocPowerSmoothingEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_SOC_POWER_SMOOTHING_ENABLED`).
+- Added: `pkg nvml, const GpmMetricNvlinkL18Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L18_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL18RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L18_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL18Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L18_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL18TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L18_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL19Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L19_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL19RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L19_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL19Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L19_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL19TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L19_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL20Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L20_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL20RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L20_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL20Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L20_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL20TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L20_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL21Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L21_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL21RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L21_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL21Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L21_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL21TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L21_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL22Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L22_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL22RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L22_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL22Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L22_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL22TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L22_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL23Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L23_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL23RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L23_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL23Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L23_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL23TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L23_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL24Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L24_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL24RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L24_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL24Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L24_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL24TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L24_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL25Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L25_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL25RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L25_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL25Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L25_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL25TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L25_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL26Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L26_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL26RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L26_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL26Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L26_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL26TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L26_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL27Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L27_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL27RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L27_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL27Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L27_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL27TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L27_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL28Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L28_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL28RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L28_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL28Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L28_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL28TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L28_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL29Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L29_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL29RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L29_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL29Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L29_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL29TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L29_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL30Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L30_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL30RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L30_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL30Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L30_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL30TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L30_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL31Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L31_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL31RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L31_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL31Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L31_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL31TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L31_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL32Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L32_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL32RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L32_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL32Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L32_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL32TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L32_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL33Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L33_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL33RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L33_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL33Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L33_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL33TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L33_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL34Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L34_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL34RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L34_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL34Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L34_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL34TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L34_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL35Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L35_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL35RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L35_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL35Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L35_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL35TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L35_TX_PER_SEC`).
+- Added: `pkg nvml, const GpuRecoveryActionRecoverImexDomain` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_RECOVER_IMEX_DOMAIN`).
+- Added: `pkg nvml, const MclkSwitchTypeDeferred` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_MCLK_SWITCH_TYPE_DEFERRED`).
+- Added: `pkg nvml, const MclkSwitchTypeNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_MCLK_SWITCH_TYPE_NOT_SUPPORTED`).
+- Added: `pkg nvml, const MclkSwitchTypeRuntime` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_MCLK_SWITCH_TYPE_RUNTIME`).
+- Added: `pkg nvml, const NvlinkVersion60` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_VERSION_6_0`).
+- Added: `pkg nvml, const PowerScopeCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SCOPE_COUNT`).
+- Added: `pkg nvml, const PowerScopeGpuBase` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_SCOPE_GPU_BASE`).
+- Added: `pkg nvml, const ProcessModeAll` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PROCESS_MODE_ALL`).
+- Added: `pkg nvml, const ProcessModeCompute` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PROCESS_MODE_COMPUTE`).
+- Added: `pkg nvml, const ProcessModeGraphics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PROCESS_MODE_GRAPHICS`).
+- Added: `pkg nvml, const ProcessModeMps` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PROCESS_MODE_MPS`).
+- New variant: `pkg nvml, func SystemGetCPER(*GetCPERV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetCPER_v1`); check `HasSystemGetCPER`.
+- New variant: `pkg nvml, method (Device) AccountingStatsV2(*AccountingStatsV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetAccountingStats_v2`); check `HasDeviceGetAccountingStatsV2`.
+- New variant: `pkg nvml, method (Device) BBXTimeData(*BBXTimeDataV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetBBXTimeData_v1`); check `HasDeviceGetBBXTimeData`.
+- Added: `pkg nvml, type AccountingStatsV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, GpuUtilization uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.gpuUtilization`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, IsRunning uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.isRunning`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, MaxMemoryUsage uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.maxMemoryUsage`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, MemoryUtilization uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.memoryUtilization`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, Pid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.pid`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, SampleCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.sampleCount`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, StartTime uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.startTime`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, SumFbUtil uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.sumFbUtil`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, SumGpuUtil uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.sumGpuUtil`).
+- Added: `pkg nvml, type AccountingStatsV2 struct, Time uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAccountingStats_v2_t.time`).
+- Added: `pkg nvml, type BBXTimeDataV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlBBXTimeData_v1_t`).
+- Added: `pkg nvml, type BBXTimeDataV1 struct, TimeRun uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlBBXTimeData_v1_t.timeRun`).
+- Added: `pkg nvml, type CPERCursorV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCPERCursor_v1_t`).
+- Added: `pkg nvml, type CPERCursorV1 struct, CperTypeMask uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCPERCursor_v1_t.cperTypeMask`).
+- Added: `pkg nvml, type CPERCursorV1 struct, Handle uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCPERCursor_v1_t.handle`).
+- Added: `pkg nvml, type CPERCursorV1 struct, Uuid [80]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCPERCursor_v1_t.uuid`).
+- Added: `pkg nvml, type CPERType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCPERType_t`).
+- Added: `pkg nvml, type GetCPERV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetCPER_v1_t`).
+- Added: `pkg nvml, type GetCPERV1 struct, Buffer uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetCPER_v1_t.buffer`).
+- Added: `pkg nvml, type GetCPERV1 struct, BufferSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetCPER_v1_t.bufferSize`).
+- Added: `pkg nvml, type GetCPERV1 struct, Cursor CPERCursorV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetCPER_v1_t.cursor`).
+- Added: `pkg nvml, type ProcessMode int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlProcessMode_t`).
 
 ### nvrtc
 
 Component version: `13.3.33`. Source profile: `profiles/linux-x86_64/cuda-13.3.1/redistrib.json`; archive SHA256 `9e8f78278215babd1236b137252424ca7912c185bd093201f5d97f7dd763b74a`.
 
-- Added: `pkg nvrtc, const ErrBusy` [Go targets: darwin-arm64] (`NVRTC_ERROR_BUSY`).
-- Added: `pkg nvrtc, func GetBundledHeadersInfo() (BundledHeadersInfo, error)` [Go targets: darwin-arm64] (`nvrtcGetBundledHeadersInfo`); check `HasGetBundledHeadersInfo`.
-- Added: `pkg nvrtc, func InstallBundledHeaders(string, uint32) error` [Go targets: darwin-arm64] (`nvrtcInstallBundledHeaders`); check `HasInstallBundledHeaders`.
-- Added: `pkg nvrtc, func RemoveBundledHeaders(string) error` [Go targets: darwin-arm64] (`nvrtcRemoveBundledHeaders`); check `HasRemoveBundledHeaders`.
-- Added: `pkg nvrtc, option --default-tile` [Go targets: darwin-arm64] (`option:--default-tile`).
-- Added: `pkg nvrtc, option --diagnose-implicit-tile-var` [Go targets: darwin-arm64] (`option:--diagnose-implicit-tile-var`).
-- Added: `pkg nvrtc, option --enable-tile` [Go targets: darwin-arm64] (`option:--enable-tile`).
-- Added: `pkg nvrtc, option --simt-only` [Go targets: darwin-arm64] (`option:--simt-only`).
-- Added: `pkg nvrtc, option --std=c++23` [Go targets: darwin-arm64] (`value:--std=c++23`).
-- Added: `pkg nvrtc, option --tile-only` [Go targets: darwin-arm64] (`option:--tile-only`).
-- Added: `pkg nvrtc, option --use-bundled-headers` [Go targets: darwin-arm64] (`option:--use-bundled-headers`).
-- Added: `pkg nvrtc, option -diagnose-implicit-tile-var` [Go targets: darwin-arm64] (`option:-diagnose-implicit-tile-var`).
-- Added: `pkg nvrtc, option -enable-tile` [Go targets: darwin-arm64] (`option:-enable-tile`).
-- Added: `pkg nvrtc, option -simt-only` [Go targets: darwin-arm64] (`option:-simt-only`).
-- Added: `pkg nvrtc, option -std=c++23` [Go targets: darwin-arm64] (`value:-std=c++23`).
-- Added: `pkg nvrtc, option -tile-only` [Go targets: darwin-arm64] (`option:-tile-only`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, Available int32` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.available`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, CompressedSize uint` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.compressedSize`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMajor int32` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.cudaVersionMajor`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMinor int32` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.cudaVersionMinor`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, NumFiles uint32` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.numFiles`).
-- Added: `pkg nvrtc, type BundledHeadersInfo struct, UncompressedSize uint` [Go targets: darwin-arm64] (`nvrtcBundledHeadersInfo.uncompressedSize`).
+- Added: `pkg nvrtc, const ErrBusy` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVRTC_ERROR_BUSY`).
+- Added: `pkg nvrtc, func GetBundledHeadersInfo() (BundledHeadersInfo, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcGetBundledHeadersInfo`); check `HasGetBundledHeadersInfo`.
+- Added: `pkg nvrtc, func InstallBundledHeaders(string, uint32) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcInstallBundledHeaders`); check `HasInstallBundledHeaders`.
+- Added: `pkg nvrtc, func RemoveBundledHeaders(string) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcRemoveBundledHeaders`); check `HasRemoveBundledHeaders`.
+- Added: `pkg nvrtc, option --default-tile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--default-tile`).
+- Added: `pkg nvrtc, option --diagnose-implicit-tile-var` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--diagnose-implicit-tile-var`).
+- Added: `pkg nvrtc, option --enable-tile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--enable-tile`).
+- Added: `pkg nvrtc, option --simt-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--simt-only`).
+- Added: `pkg nvrtc, option --std=c++23` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--std=c++23`).
+- Added: `pkg nvrtc, option --tile-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--tile-only`).
+- Added: `pkg nvrtc, option --use-bundled-headers` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--use-bundled-headers`).
+- Added: `pkg nvrtc, option -diagnose-implicit-tile-var` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-diagnose-implicit-tile-var`).
+- Added: `pkg nvrtc, option -enable-tile` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-enable-tile`).
+- Added: `pkg nvrtc, option -simt-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-simt-only`).
+- Added: `pkg nvrtc, option -std=c++23` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-std=c++23`).
+- Added: `pkg nvrtc, option -tile-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-tile-only`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, Available int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.available`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, CompressedSize uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.compressedSize`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMajor int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.cudaVersionMajor`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMinor int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.cudaVersionMinor`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, NumFiles uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.numFiles`).
+- Added: `pkg nvrtc, type BundledHeadersInfo struct, UncompressedSize uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvrtcBundledHeadersInfo.uncompressedSize`).
 
 ### nvvm
 
@@ -2871,36 +2871,36 @@ No recorded API changes.
 
 Component version: `12.4.0.34`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `8c55942458475fb06f0b8592d3080a0cf3d488aa25273771f4dbb674771c14fd`.
 
-- Added: `pkg cufft, const NvfftPlanPropertyInt64BluesteinOnly` [Go targets: darwin-arm64] (`NVFFT_PLAN_PROPERTY_INT64_BLUESTEIN_ONLY`).
-- Added: `pkg cufft, const NvfftPlanPropertyInt64DisableFma` [Go targets: darwin-arm64] (`NVFFT_PLAN_PROPERTY_INT64_DISABLE_FMA`).
+- Added: `pkg cufft, const NvfftPlanPropertyInt64BluesteinOnly` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFFT_PLAN_PROPERTY_INT64_BLUESTEIN_ONLY`).
+- Added: `pkg cufft, const NvfftPlanPropertyInt64DisableFma` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVFFT_PLAN_PROPERTY_INT64_DISABLE_FMA`).
 
 ### cufile
 
 Component version: `1.19.0.109`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `2a595bc0e8e5d5d9b6b468dce508e8ce7e85056425b4e92cb0d060243a3cbd66`.
 
-- Added: `pkg cufile, const CufileParamGdsFallbackIo` [Go targets: linux-arm64] (`CUFILE_PARAM_GDS_FALLBACK_IO`).
-- Added: `pkg cufile, const CufileParamPropertiesPosixIoMode` [Go targets: linux-arm64] (`CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE`).
-- Added: `pkg cufile, const CufileParamRdmaTransport` [Go targets: linux-arm64] (`CUFILE_PARAM_RDMA_TRANSPORT`).
-- Added: `pkg cufile, const RdmaErrBase` [Go targets: linux-arm64] (`CU_FILE_RDMA_ERR_BASE`).
-- Added: `pkg cufile, const RdmaSuccess` [Go targets: linux-arm64] (`CU_FILE_RDMA_SUCCESS`).
-- Added: `pkg cufile, const VanillaPosixIoMode` [Go targets: linux-arm64] (`CU_FILE_VANILLA_POSIX_IO_MODE`).
-- Added: `pkg cufile, method (Handle) Readv(*IOVec, uint, int64, uint32) (int64, error)` [Go targets: linux-arm64] (`cuFileReadv`); check `HasReadv`.
-- Added: `pkg cufile, method (Handle) Writev(*IOVec, uint, int64, uint32) (int64, error)` [Go targets: linux-arm64] (`cuFileWritev`); check `HasWritev`.
-- Added: `pkg cufile, type IOVec struct` [Go targets: linux-arm64] (`CUfileIOVec_t`).
-- Added: `pkg cufile, type IOVec struct, Base uintptr` [Go targets: linux-arm64] (`CUfileIOVec_t.base`).
-- Added: `pkg cufile, type IOVec struct, Len uint` [Go targets: linux-arm64] (`CUfileIOVec_t.len`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_bw_bytes_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, ReadvOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.readv_ops_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevBwBytesPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_bw_bytes_per_sec`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevBytes uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_bytes`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevLatAvgUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_lat_avg_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevLatSumUs uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_lat_sum_us`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevOps OpCounter` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_ops`).
-- Added: `pkg cufile, type StatsLevel1 struct, WritevOpsPerSec uint64` [Go targets: linux-arm64] (`CUfileStatsLevel1_t.writev_ops_per_sec`).
+- Added: `pkg cufile, const CufileParamGdsFallbackIo` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_GDS_FALLBACK_IO`).
+- Added: `pkg cufile, const CufileParamPropertiesPosixIoMode` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE`).
+- Added: `pkg cufile, const CufileParamRdmaTransport` [Go targets: linux-amd64,linux-arm64] (`CUFILE_PARAM_RDMA_TRANSPORT`).
+- Added: `pkg cufile, const RdmaErrBase` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_RDMA_ERR_BASE`).
+- Added: `pkg cufile, const RdmaSuccess` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_RDMA_SUCCESS`).
+- Added: `pkg cufile, const VanillaPosixIoMode` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_VANILLA_POSIX_IO_MODE`).
+- Added: `pkg cufile, method (Handle) Readv(*IOVec, uint, int64, uint32) (int64, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileReadv`); check `HasReadv`.
+- Added: `pkg cufile, method (Handle) Writev(*IOVec, uint, int64, uint32) (int64, error)` [Go targets: linux-amd64,linux-arm64] (`cuFileWritev`); check `HasWritev`.
+- Added: `pkg cufile, type IOVec struct` [Go targets: linux-amd64,linux-arm64] (`CUfileIOVec_t`).
+- Added: `pkg cufile, type IOVec struct, Base uintptr` [Go targets: linux-amd64,linux-arm64] (`CUfileIOVec_t.base`).
+- Added: `pkg cufile, type IOVec struct, Len uint` [Go targets: linux-amd64,linux-arm64] (`CUfileIOVec_t.len`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_bw_bytes_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, ReadvOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.readv_ops_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevBwBytesPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_bw_bytes_per_sec`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevBytes uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_bytes`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevLatAvgUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_lat_avg_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevLatSumUs uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_lat_sum_us`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevOps OpCounter` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_ops`).
+- Added: `pkg cufile, type StatsLevel1 struct, WritevOpsPerSec uint64` [Go targets: linux-amd64,linux-arm64] (`CUfileStatsLevel1_t.writev_ops_per_sec`).
 
 ### cupti
 
@@ -2918,7 +2918,7 @@ No recorded API changes.
 
 Component version: `12.8.6.49`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `a6b0e29003dac4aec7507dcfc100383cad53c77164e9cafb0dac7ae42ba9b2bd`.
 
-- Added: `pkg cusparse, const R8FUe5m3` [Go targets: darwin-arm64] (`CUDA_R_8F_UE5M3`).
+- Added: `pkg cusparse, const R8FUe5m3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_R_8F_UE5M3`).
 
 ### driver
 
@@ -2926,62 +2926,62 @@ CUDA 13.4 (driver r615).
 
 Component version: `13.4.49`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `ec3df9f91560db23a064c6b395d4fde17b2893f5bf954c6bd193dd03a44de522`.
 
-- Added: `pkg driver, const CliqueTypeMulticastLogicalEndpoint` [Go targets: darwin-arm64] (`CU_CLIQUE_TYPE_MULTICAST_LOGICAL_ENDPOINT`).
-- Added: `pkg driver, const CliqueTypeMulticastPointer` [Go targets: darwin-arm64] (`CU_CLIQUE_TYPE_MULTICAST_POINTER`).
-- Added: `pkg driver, const CliqueTypeUnicastLogicalEndpoint` [Go targets: darwin-arm64] (`CU_CLIQUE_TYPE_UNICAST_LOGICAL_ENDPOINT`).
-- Added: `pkg driver, const CliqueTypeUnicastPointer` [Go targets: darwin-arm64] (`CU_CLIQUE_TYPE_UNICAST_POINTER`).
-- Added: `pkg driver, const ClusterSchedulingPolicyRubinDsmemLocality` [Go targets: darwin-arm64] (`CU_CLUSTER_SCHEDULING_POLICY_RUBIN_DSMEM_LOCALITY`).
-- Added: `pkg driver, const DevAttrGpuDirectRdmaWithLocalizedMemorySupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_LOCALIZED_MEMORY_SUPPORTED`).
-- Added: `pkg driver, const DevAttrLocalityDomainCount` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOCALITY_DOMAIN_COUNT`).
-- Added: `pkg driver, const DevAttrLocalityDomainMultiprocessorCount` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOCALITY_DOMAIN_MULTIPROCESSOR_COUNT`).
-- Added: `pkg driver, const DevAttrLogicalEndpointSupportedHandleTypes` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_SUPPORTED_HANDLE_TYPES`).
-- Added: `pkg driver, const DevAttrMaxOversizedSharedMemoryPerBlock` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_MAX_OVERSIZED_SHARED_MEMORY_PER_BLOCK`).
-- Added: `pkg driver, const DevSmResourceGroupLocalityDomainId` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID`).
-- Added: `pkg driver, const ErrFabricNotReady` [Go targets: darwin-arm64] (`CUDA_ERROR_FABRIC_NOT_READY`).
-- Added: `pkg driver, const ErrInsufficientLoaderVersion` [Go targets: darwin-arm64] (`CUDA_ERROR_INSUFFICIENT_LOADER_VERSION`).
-- Added: `pkg driver, const ErrMulticastResourceFull` [Go targets: darwin-arm64] (`CUDA_ERROR_MULTICAST_RESOURCE_FULL`).
-- Added: `pkg driver, const FuncAttributeSharedMemoryMode` [Go targets: darwin-arm64] (`CU_FUNC_ATTRIBUTE_SHARED_MEMORY_MODE`).
-- Added: `pkg driver, const LimitPerBlockMemorySize` [Go targets: darwin-arm64] (`CU_LIMIT_PER_BLOCK_MEMORY_SIZE`).
-- Added: `pkg driver, const MemLocationTypeDeviceLocalityDomain` [Go targets: darwin-arm64] (`CU_MEM_LOCATION_TYPE_DEVICE_LOCALITY_DOMAIN`).
-- Added: `pkg driver, const MempoolAttrLocalityDomainId` [Go targets: darwin-arm64] (`CU_MEMPOOL_ATTR_LOCALITY_DOMAIN_ID`).
-- Added: `pkg driver, const PointerAttributeLocalityDomainOrdinal` [Go targets: darwin-arm64] (`CU_POINTER_ATTRIBUTE_LOCALITY_DOMAIN_ORDINAL`).
-- Added: `pkg driver, const ProcessStateCheckpointing` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_CHECKPOINTING`).
-- Added: `pkg driver, const ProcessStateRestoring` [Go targets: darwin-arm64] (`CU_PROCESS_STATE_RESTORING`).
-- Added: `pkg driver, const SharedMemoryModeAllowOversizedSharedMemory` [Go targets: darwin-arm64] (`CU_SHARED_MEMORY_MODE_ALLOW_OVERSIZED_SHARED_MEMORY`).
-- Added: `pkg driver, const SharedMemoryModePreferOversizedSharedMemory` [Go targets: darwin-arm64] (`CU_SHARED_MEMORY_MODE_PREFER_OVERSIZED_SHARED_MEMORY`).
-- Added: `pkg driver, const TargetCompute107` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_107`).
-- Added: `pkg driver, const TargetCompute107A` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_107A`).
-- Added: `pkg driver, const TargetCompute107F` [Go targets: darwin-arm64] (`CU_TARGET_COMPUTE_107F`).
-- Added: `pkg driver, method (CheckpointOperationHandle) Complete() error` [Go targets: darwin-arm64] (`cuCheckpointOperationComplete`); check `HasCheckpointOperationComplete`.
-- Added: `pkg driver, method (Device) CliqueCount() (uint, error)` [Go targets: darwin-arm64] (`cuDeviceGetCliqueCount`); check `HasDeviceGetCliqueCount`.
-- Added: `pkg driver, method (Device) CliqueInfo(*CliqueInfo, *uint) error` [Go targets: darwin-arm64] (`cuDeviceGetCliqueInfo`); check `HasDeviceGetCliqueInfo`.
-- Added: `pkg driver, method (Device) FabricClusterUuid() (Uuid, error)` [Go targets: darwin-arm64] (`cuDeviceGetFabricClusterUuid`); check `HasDeviceGetFabricClusterUuid`.
-- Added: `pkg driver, method (DevicePtr) MemGetLocationInfo(uint, uint, uint, *MemLocation) error` [Go targets: darwin-arm64] (`cuMemGetLocationInfo`); check `HasMemGetLocationInfo`.
-- New variant: `pkg driver, method (Graph) AddNodeV3(*GraphNode, *GraphEdgeData, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64] (`cuGraphAddNode_v3`); check `HasGraphAddNodeV3`.
-- New variant: `pkg driver, method (GraphNode) SetParamsV2(*GraphNodeParams) error` [Go targets: darwin-arm64] (`cuGraphNodeSetParams_v2`); check `HasGraphNodeSetParamsV2`.
-- Added: `pkg driver, type CheckpointCheckpointArgs struct, CustomStorageInfoOut uintptr` [Go targets: darwin-arm64] (`CUcheckpointCheckpointArgs.customStorageInfo_out`).
-- Added: `pkg driver, type CheckpointCustomStorageInfo struct` [Go targets: darwin-arm64] (`CUcheckpointCustomStorageInfo`).
-- Added: `pkg driver, type CheckpointCustomStorageInfo struct, DeviceCount uint32` [Go targets: darwin-arm64] (`CUcheckpointCustomStorageInfo.deviceCount`).
-- Added: `pkg driver, type CheckpointCustomStorageInfo struct, Handle CheckpointOperationHandle` [Go targets: darwin-arm64] (`CUcheckpointCustomStorageInfo.handle`).
-- Added: `pkg driver, type CheckpointCustomStorageInfo struct, PerDeviceData uintptr` [Go targets: darwin-arm64] (`CUcheckpointCustomStorageInfo.perDeviceData`).
-- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct` [Go targets: darwin-arm64] (`CUcheckpointCustomStoragePerDeviceData`).
-- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, DevPtr DevicePtr` [Go targets: darwin-arm64] (`CUcheckpointCustomStoragePerDeviceData.devPtr`).
-- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, Size uint` [Go targets: darwin-arm64] (`CUcheckpointCustomStoragePerDeviceData.size`).
-- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, Stream Stream` [Go targets: darwin-arm64] (`CUcheckpointCustomStoragePerDeviceData.stream`).
-- Added: `pkg driver, type CheckpointOperationHandle uintptr` [Go targets: darwin-arm64] (`CUcheckpointOperationHandle`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct, CustomStorageInfoOut uintptr` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs.customStorageInfo_out`).
-- Added: `pkg driver, type CheckpointRestoreArgs struct, Padding0 uint32` [Go targets: darwin-arm64] (`CUcheckpointRestoreArgs.padding0`).
-- Added: `pkg driver, type CliqueInfo struct` [Go targets: darwin-arm64] (`CUcliqueInfo`).
-- Added: `pkg driver, type CliqueInfo struct, Id uint32` [Go targets: darwin-arm64] (`CUcliqueInfo.id`).
-- Added: `pkg driver, type CliqueInfo struct, Type CliqueType` [Go targets: darwin-arm64] (`CUcliqueInfo.type`).
-- Added: `pkg driver, type CliqueType int32` [Go targets: darwin-arm64] (`CUcliqueType`).
-- Added: `pkg driver, type CuDevSmResourceGroupParams struct, LocalityDomainId uint32` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.localityDomainId`).
-- Added: `pkg driver, type DevSmResource struct, LocalityDomainId uint32` [Go targets: darwin-arm64] (`CUdevSmResource.localityDomainId`).
-- Added: `pkg driver, type EventRecordNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_EVENT_RECORD_NODE_PARAMS.anonymousUnion`).
-- Added: `pkg driver, type ExtSemSignalNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_EXT_SEM_SIGNAL_NODE_PARAMS_v2.anonymousUnion`).
-- Added: `pkg driver, type ExtSemWaitNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_EXT_SEM_WAIT_NODE_PARAMS_v2.anonymousUnion`).
-- Added: `pkg driver, type HostNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_HOST_NODE_PARAMS_v2.anonymousUnion`).
-- Added: `pkg driver, type MemPoolProps struct, GpuDirectRDMACapable uint8` [Go targets: darwin-arm64] (`CUmemPoolProps_v1.gpuDirectRDMACapable`).
+- Added: `pkg driver, const CliqueTypeMulticastLogicalEndpoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_CLIQUE_TYPE_MULTICAST_LOGICAL_ENDPOINT`).
+- Added: `pkg driver, const CliqueTypeMulticastPointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_CLIQUE_TYPE_MULTICAST_POINTER`).
+- Added: `pkg driver, const CliqueTypeUnicastLogicalEndpoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_CLIQUE_TYPE_UNICAST_LOGICAL_ENDPOINT`).
+- Added: `pkg driver, const CliqueTypeUnicastPointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_CLIQUE_TYPE_UNICAST_POINTER`).
+- Added: `pkg driver, const ClusterSchedulingPolicyRubinDsmemLocality` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_CLUSTER_SCHEDULING_POLICY_RUBIN_DSMEM_LOCALITY`).
+- Added: `pkg driver, const DevAttrGpuDirectRdmaWithLocalizedMemorySupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_GPU_DIRECT_RDMA_WITH_LOCALIZED_MEMORY_SUPPORTED`).
+- Added: `pkg driver, const DevAttrLocalityDomainCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOCALITY_DOMAIN_COUNT`).
+- Added: `pkg driver, const DevAttrLocalityDomainMultiprocessorCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOCALITY_DOMAIN_MULTIPROCESSOR_COUNT`).
+- Added: `pkg driver, const DevAttrLogicalEndpointSupportedHandleTypes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_LOGICAL_ENDPOINT_SUPPORTED_HANDLE_TYPES`).
+- Added: `pkg driver, const DevAttrMaxOversizedSharedMemoryPerBlock` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_MAX_OVERSIZED_SHARED_MEMORY_PER_BLOCK`).
+- Added: `pkg driver, const DevSmResourceGroupLocalityDomainId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_ID`).
+- Added: `pkg driver, const ErrFabricNotReady` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_FABRIC_NOT_READY`).
+- Added: `pkg driver, const ErrInsufficientLoaderVersion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_INSUFFICIENT_LOADER_VERSION`).
+- Added: `pkg driver, const ErrMulticastResourceFull` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_ERROR_MULTICAST_RESOURCE_FULL`).
+- Added: `pkg driver, const FuncAttributeSharedMemoryMode` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FUNC_ATTRIBUTE_SHARED_MEMORY_MODE`).
+- Added: `pkg driver, const LimitPerBlockMemorySize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_LIMIT_PER_BLOCK_MEMORY_SIZE`).
+- Added: `pkg driver, const MemLocationTypeDeviceLocalityDomain` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEM_LOCATION_TYPE_DEVICE_LOCALITY_DOMAIN`).
+- Added: `pkg driver, const MempoolAttrLocalityDomainId` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_MEMPOOL_ATTR_LOCALITY_DOMAIN_ID`).
+- Added: `pkg driver, const PointerAttributeLocalityDomainOrdinal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_POINTER_ATTRIBUTE_LOCALITY_DOMAIN_ORDINAL`).
+- Added: `pkg driver, const ProcessStateCheckpointing` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_CHECKPOINTING`).
+- Added: `pkg driver, const ProcessStateRestoring` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_PROCESS_STATE_RESTORING`).
+- Added: `pkg driver, const SharedMemoryModeAllowOversizedSharedMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_SHARED_MEMORY_MODE_ALLOW_OVERSIZED_SHARED_MEMORY`).
+- Added: `pkg driver, const SharedMemoryModePreferOversizedSharedMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_SHARED_MEMORY_MODE_PREFER_OVERSIZED_SHARED_MEMORY`).
+- Added: `pkg driver, const TargetCompute107` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_107`).
+- Added: `pkg driver, const TargetCompute107A` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_107A`).
+- Added: `pkg driver, const TargetCompute107F` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TARGET_COMPUTE_107F`).
+- Added: `pkg driver, method (CheckpointOperationHandle) Complete() error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuCheckpointOperationComplete`); check `HasCheckpointOperationComplete`.
+- Added: `pkg driver, method (Device) CliqueCount() (uint, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetCliqueCount`); check `HasDeviceGetCliqueCount`.
+- Added: `pkg driver, method (Device) CliqueInfo(*CliqueInfo, *uint) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetCliqueInfo`); check `HasDeviceGetCliqueInfo`.
+- Added: `pkg driver, method (Device) FabricClusterUuid() (Uuid, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuDeviceGetFabricClusterUuid`); check `HasDeviceGetFabricClusterUuid`.
+- Added: `pkg driver, method (DevicePtr) MemGetLocationInfo(uint, uint, uint, *MemLocation) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuMemGetLocationInfo`); check `HasMemGetLocationInfo`.
+- New variant: `pkg driver, method (Graph) AddNodeV3(*GraphNode, *GraphEdgeData, uint, *GraphNodeParams) (GraphNode, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphAddNode_v3`); check `HasGraphAddNodeV3`.
+- New variant: `pkg driver, method (GraphNode) SetParamsV2(*GraphNodeParams) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuGraphNodeSetParams_v2`); check `HasGraphNodeSetParamsV2`.
+- Added: `pkg driver, type CheckpointCheckpointArgs struct, CustomStorageInfoOut uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCheckpointArgs.customStorageInfo_out`).
+- Added: `pkg driver, type CheckpointCustomStorageInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStorageInfo`).
+- Added: `pkg driver, type CheckpointCustomStorageInfo struct, DeviceCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStorageInfo.deviceCount`).
+- Added: `pkg driver, type CheckpointCustomStorageInfo struct, Handle CheckpointOperationHandle` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStorageInfo.handle`).
+- Added: `pkg driver, type CheckpointCustomStorageInfo struct, PerDeviceData uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStorageInfo.perDeviceData`).
+- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStoragePerDeviceData`).
+- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, DevPtr DevicePtr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStoragePerDeviceData.devPtr`).
+- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, Size uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStoragePerDeviceData.size`).
+- Added: `pkg driver, type CheckpointCustomStoragePerDeviceData struct, Stream Stream` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointCustomStoragePerDeviceData.stream`).
+- Added: `pkg driver, type CheckpointOperationHandle uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointOperationHandle`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct, CustomStorageInfoOut uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs.customStorageInfo_out`).
+- Added: `pkg driver, type CheckpointRestoreArgs struct, Padding0 uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcheckpointRestoreArgs.padding0`).
+- Added: `pkg driver, type CliqueInfo struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcliqueInfo`).
+- Added: `pkg driver, type CliqueInfo struct, Id uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcliqueInfo.id`).
+- Added: `pkg driver, type CliqueInfo struct, Type CliqueType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcliqueInfo.type`).
+- Added: `pkg driver, type CliqueType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUcliqueType`).
+- Added: `pkg driver, type CuDevSmResourceGroupParams struct, LocalityDomainId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_PARAMS.localityDomainId`).
+- Added: `pkg driver, type DevSmResource struct, LocalityDomainId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUdevSmResource.localityDomainId`).
+- Added: `pkg driver, type EventRecordNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_EVENT_RECORD_NODE_PARAMS.anonymousUnion`).
+- Added: `pkg driver, type ExtSemSignalNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_EXT_SEM_SIGNAL_NODE_PARAMS_v2.anonymousUnion`).
+- Added: `pkg driver, type ExtSemWaitNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_EXT_SEM_WAIT_NODE_PARAMS_v2.anonymousUnion`).
+- Added: `pkg driver, type HostNodeParamsV2 struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_HOST_NODE_PARAMS_v2.anonymousUnion`).
+- Added: `pkg driver, type MemPoolProps struct, GpuDirectRDMACapable uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUmemPoolProps_v1.gpuDirectRDMACapable`).
 
 ### nvfatbin
 
@@ -3001,409 +3001,409 @@ CUDA 13.4 (driver r615).
 
 Component version: `13.4.61`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `20cdc2af7ceefed099c287fe8654a9e9092aabe2ac7c443195aede62a23446a1`.
 
-- Added: `pkg nvml, const BrandNvidiaDla` [Go targets: darwin-arm64] (`NVML_BRAND_NVIDIA_DLA`).
-- Added: `pkg nvml, const BrandNvidiaNpu` [Go targets: darwin-arm64] (`NVML_BRAND_NVIDIA_NPU`).
-- Added: `pkg nvml, const BrandNvidiaVgamedev` [Go targets: darwin-arm64] (`NVML_BRAND_NVIDIA_VGAMEDEV`).
-- Added: `pkg nvml, const ClocksEventReasonBoardLimit` [Go targets: darwin-arm64] (`nvmlClocksEventReasonBoardLimit`).
-- Added: `pkg nvml, const ClocksEventReasonReliability` [Go targets: darwin-arm64] (`nvmlClocksEventReasonReliability`).
-- Added: `pkg nvml, const ComputeInstanceIdAny` [Go targets: darwin-arm64] (`NVML_COMPUTE_INSTANCE_ID_ANY`).
-- Added: `pkg nvml, const DeviceArchDLA2` [Go targets: darwin-arm64] (`NVML_DEVICE_ARCH_DLA2`).
-- Added: `pkg nvml, const DeviceArchDla` [Go targets: darwin-arm64] (`NVML_DEVICE_ARCH_DLA`).
-- Added: `pkg nvml, const DeviceArchNPU3` [Go targets: darwin-arm64] (`NVML_DEVICE_ARCH_NPU3`).
-- Added: `pkg nvml, const DeviceMemoryLimitMax` [Go targets: darwin-arm64] (`NVML_DEVICE_MEMORY_LIMIT_MAX`).
-- Added: `pkg nvml, const EventDataTypeGpuOperationalEvent` [Go targets: darwin-arm64] (`NVML_EVENT_DATA_TYPE_GPU_OPERATIONAL_EVENT`).
-- Added: `pkg nvml, const EventDataTypeNvmlEvent` [Go targets: darwin-arm64] (`NVML_EVENT_DATA_TYPE_NVML_EVENT`).
-- Added: `pkg nvml, const FieldDevActiveBankRemappings` [Go targets: darwin-arm64] (`NVML_FI_DEV_ACTIVE_BANK_REMAPPINGS`).
-- Added: `pkg nvml, const FieldDevBankRemapperHistogramMax` [Go targets: darwin-arm64] (`NVML_FI_DEV_BANK_REMAPPER_HISTOGRAM_MAX`).
-- Added: `pkg nvml, const FieldDevBankRemapperHistogramNone` [Go targets: darwin-arm64] (`NVML_FI_DEV_BANK_REMAPPER_HISTOGRAM_NONE`).
-- Added: `pkg nvml, const FieldDevInactiveBankRemappings` [Go targets: darwin-arm64] (`NVML_FI_DEV_INACTIVE_BANK_REMAPPINGS`).
-- Added: `pkg nvml, const FieldDevPendingBankRemapping` [Go targets: darwin-arm64] (`NVML_FI_DEV_PENDING_BANK_REMAPPING`).
-- Added: `pkg nvml, const GpmMetricNvlinkL36Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L36_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL36RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L36_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL36Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L36_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL36TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L36_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL37Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L37_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL37RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L37_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL37Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L37_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL37TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L37_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL38Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L38_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL38RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L38_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL38Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L38_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL38TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L38_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL39Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L39_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL39RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L39_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL39Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L39_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL39TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L39_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL40Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L40_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL40RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L40_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL40Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L40_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL40TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L40_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL41Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L41_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL41RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L41_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL41Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L41_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL41TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L41_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL42Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L42_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL42RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L42_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL42Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L42_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL42TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L42_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL43Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L43_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL43RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L43_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL43Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L43_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL43TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L43_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL44Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L44_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL44RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L44_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL44Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L44_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL44TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L44_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL45Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L45_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL45RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L45_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL45Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L45_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL45TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L45_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL46Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L46_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL46RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L46_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL46Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L46_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL46TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L46_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL47Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L47_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL47RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L47_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL47Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L47_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL47TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L47_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL48Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L48_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL48RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L48_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL48Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L48_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL48TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L48_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL49Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L49_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL49RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L49_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL49Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L49_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL49TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L49_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL50Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L50_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL50RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L50_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL50Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L50_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL50TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L50_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL51Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L51_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL51RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L51_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL51Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L51_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL51TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L51_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL52Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L52_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL52RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L52_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL52Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L52_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL52TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L52_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL53Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L53_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL53RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L53_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL53Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L53_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL53TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L53_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL54Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L54_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL54RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L54_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL54Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L54_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL54TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L54_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL55Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L55_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL55RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L55_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL55Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L55_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL55TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L55_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL56Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L56_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL56RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L56_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL56Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L56_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL56TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L56_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL57Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L57_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL57RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L57_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL57Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L57_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL57TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L57_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL58Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L58_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL58RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L58_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL58Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L58_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL58TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L58_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL59Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L59_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL59RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L59_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL59Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L59_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL59TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L59_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL60Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L60_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL60RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L60_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL60Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L60_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL60TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L60_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL61Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L61_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL61RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L61_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL61Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L61_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL61TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L61_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL62Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L62_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL62RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L62_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL62Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L62_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL62TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L62_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL63Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L63_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL63RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L63_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL63Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L63_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL63TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L63_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL64Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L64_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL64RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L64_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL64Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L64_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL64TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L64_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL65Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L65_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL65RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L65_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL65Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L65_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL65TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L65_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL66Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L66_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL66RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L66_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL66Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L66_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL66TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L66_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL67Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L67_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL67RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L67_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL67Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L67_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL67TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L67_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL68Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L68_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL68RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L68_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL68Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L68_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL68TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L68_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL69Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L69_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL69RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L69_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL69Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L69_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL69TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L69_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL70Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L70_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL70RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L70_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL70Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L70_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL70TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L70_TX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL71Rx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L71_RX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL71RxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L71_RX_PER_SEC`).
-- Added: `pkg nvml, const GpmMetricNvlinkL71Tx` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L71_TX`).
-- Added: `pkg nvml, const GpmMetricNvlinkL71TxPerSec` [Go targets: darwin-arm64] (`NVML_GPM_METRIC_NVLINK_L71_TX_PER_SEC`).
-- Added: `pkg nvml, const GpuFabricCliqueMax` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_CLIQUE_MAX`).
-- Added: `pkg nvml, const GpuFabricCliqueTypeMulticastLogicalEndpoint` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_LOGICAL_ENDPOINT`).
-- Added: `pkg nvml, const GpuFabricCliqueTypeMulticastPointer` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_POINTER`).
-- Added: `pkg nvml, const GpuFabricCliqueTypeUnicastLogicalEndpoint` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_UNICAST_LOGICAL_ENDPOINT`).
-- Added: `pkg nvml, const GpuFabricCliqueTypeUnicastPointer` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_UNICAST_POINTER`).
-- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateConnected` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_CONNECTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateDisconnected` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_DISCONNECTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateNotSupported` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_NOT_SUPPORTED`).
-- Added: `pkg nvml, const GpuFabricHealthMaskShiftGfmState` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_GFM_STATE`).
-- Added: `pkg nvml, const GpuFabricHealthMaskWidthGfmState` [Go targets: darwin-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_GFM_STATE`).
-- Added: `pkg nvml, const GpuInstanceIdAny` [Go targets: darwin-arm64] (`NVML_GPU_INSTANCE_ID_ANY`).
-- Added: `pkg nvml, const GpuOperationalEventContextTypeLegacyXid` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_CONTEXT_TYPE_LEGACY_XID`).
-- Added: `pkg nvml, const GpuOperationalEventContextTypeUnknown` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_CONTEXT_TYPE_UNKNOWN`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelAll` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_ALL`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelDiag` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_DIAG`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelError` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_ERROR`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelNotice` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_NOTICE`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelTelemetry` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_TELEMETRY`).
-- Added: `pkg nvml, const GpuOperationalEventLogLevelWarning` [Go targets: darwin-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_WARNING`).
-- Added: `pkg nvml, const GpuRecoveryActionBusReset` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_BUS_RESET`).
-- Added: `pkg nvml, const GpuRecoveryActionSystemReboot` [Go targets: darwin-arm64] (`NVML_GPU_RECOVERY_ACTION_SYSTEM_REBOOT`).
-- Added: `pkg nvml, const GridLicenseFeatureCodeVgamedev` [Go targets: darwin-arm64] (`NVML_GRID_LICENSE_FEATURE_CODE_VGAMEDEV`).
-- Added: `pkg nvml, const NvlinkStateActiveTrafficDisabled` [Go targets: darwin-arm64] (`NVML_NVLINK_STATE_ACTIVE_TRAFFIC_DISABLED`).
-- Added: `pkg nvml, const NvlinkTelemetrySampleTypeCount` [Go targets: darwin-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_COUNT`).
-- Added: `pkg nvml, const NvlinkTelemetrySampleTypeThroughputRawRx` [Go targets: darwin-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_THROUGHPUT_RAW_RX`).
-- Added: `pkg nvml, const NvlinkTelemetrySampleTypeThroughputRawTx` [Go targets: darwin-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_THROUGHPUT_RAW_TX`).
-- Added: `pkg nvml, const OperationalEventSeverityAll` [Go targets: darwin-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_ALL`).
-- Added: `pkg nvml, const OperationalEventSeverityCorrected` [Go targets: darwin-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_CORRECTED`).
-- Added: `pkg nvml, const OperationalEventSeverityFatal` [Go targets: darwin-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_FATAL`).
-- Added: `pkg nvml, const OperationalEventSeverityInformational` [Go targets: darwin-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_INFORMATIONAL`).
-- Added: `pkg nvml, const OperationalEventSeverityRecoverable` [Go targets: darwin-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_RECOVERABLE`).
-- Added: `pkg nvml, const PerfCfPmSensorMaxSignals` [Go targets: darwin-arm64] (`NVML_PERF_CF_PM_SENSOR_MAX_SIGNALS`).
-- Added: `pkg nvml, const PerfMetricsControllerDlppc2XPwrPolicyRelationshipSetLimitsMax` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_CONTROLLER_DLPPC_2X_PWR_POLICY_RELATIONSHIP_SET_LIMITS_MAX`).
-- Added: `pkg nvml, const PerfMetricsControllerSampleControllerMaxNum` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_CONTROLLER_SAMPLE_CONTROLLER_MAX_NUM`).
-- Added: `pkg nvml, const PerfMetricsControllerStatusDlppc2XDramclkNum` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_CONTROLLER_STATUS_DLPPC_2X_DRAMCLK_NUM`).
-- Added: `pkg nvml, const PerfMetricsControllerTypeDlppc2X` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_CONTROLLER_TYPE_DLPPC_2X`).
-- Added: `pkg nvml, const PerfMetricsControllerTypePfpp1X` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_CONTROLLER_TYPE_PFPP_1X`).
-- Added: `pkg nvml, const PerfMetricsNneDescInferenceLoopsMax` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_NNE_DESC_INFERENCE_LOOPS_MAX`).
-- Added: `pkg nvml, const PerfMetricsPwrModelDlppm1XMaxCoreRails` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_PWR_MODEL_DLPPM_1X_MAX_CORE_RAILS`).
-- Added: `pkg nvml, const PerfMetricsPwrModelMetricsDlppm1XObesrvedIntialDramclkEstimatesMax` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_PWR_MODEL_METRICS_DLPPM_1X_OBESRVED_INTIAL_DRAMCLK_ESTIMATES_MAX`).
-- Added: `pkg nvml, const PerfMetricsPwrModelScaleLoopsMaxPfpp1X` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_LOOPS_MAX_PFPP_1X`).
-- Added: `pkg nvml, const PerfMetricsPwrModelScaleMetricsInputMax` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_METRICS_INPUT_MAX`).
-- Added: `pkg nvml, const PerfMetricsPwrModelScaleMetricsPfpp1XGpcclkIdx` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_METRICS_PFPP_1X_GPCCLK_IDX`).
-- Added: `pkg nvml, const PerfMetricsSampleCount` [Go targets: darwin-arm64] (`NVML_PERF_METRICS_SAMPLE_COUNT`).
-- Added: `pkg nvml, const PowerProfileHighThroughputInference` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_HIGH_THROUGHPUT_INFERENCE`).
-- Added: `pkg nvml, const PowerProfileInference` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_INFERENCE`).
-- Added: `pkg nvml, const PowerProfileLowLatencyInference` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_LOW_LATENCY_INFERENCE`).
-- Added: `pkg nvml, const PowerProfileLowPriorityBackground` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_LOW_PRIORITY_BACKGROUND`).
-- Added: `pkg nvml, const PowerProfileMaxQ1` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MAX_Q_1`).
-- Added: `pkg nvml, const PowerProfileMaxQ2` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MAX_Q_2`).
-- Added: `pkg nvml, const PowerProfileMaxQ3` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MAX_Q_3`).
-- Added: `pkg nvml, const PowerProfileMediumThroughputInference` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_MEDIUM_THROUGHPUT_INFERENCE`).
-- Added: `pkg nvml, const PowerProfileNetworkBound` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_NETWORK_BOUND`).
-- Added: `pkg nvml, const PowerProfileTraining` [Go targets: darwin-arm64] (`NVML_POWER_PROFILE_TRAINING`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastHostSerdesFeqAttemptsCount` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_HOST_SERDES_FEQ_ATTEMPTS_COUNT`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryStepAttempts` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_SUCCESSFUL_RECOVERY_STEP_ATTEMPTS`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryTime` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_SUCCESSFUL_RECOVERY_TIME`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeInLastHostSerdesFeqRecovery` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_IN_LAST_HOST_SERDES_FEQ_RECOVERY`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqRecoveryCount` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_HOST_SERDES_FEQ_RECOVERY_COUNT`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqSuccessfulRecoveryCount` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_HOST_SERDES_FEQ_SUCCESSFUL_RECOVERY_COUNT`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryTime` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_SUCCESSFUL_RECOVERY_TIME`).
-- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalTimeInHostSerdesFeqRecovery` [Go targets: darwin-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_TIME_IN_HOST_SERDES_FEQ_RECOVERY`).
-- New variant: `pkg nvml, method (Device) AdaptiveTgpModeInfo() (AdaptiveTgpModeInfoV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetAdaptiveTgpModeInfo_v1`); check `HasDeviceGetAdaptiveTgpModeInfo`.
-- New variant: `pkg nvml, method (Device) BankRemapperStatus(*EccBankRemapperStatusV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetBankRemapperStatus_v1`); check `HasDeviceGetBankRemapperStatus`.
-- New variant: `pkg nvml, method (Device) GpuFabricInfoV4(*GpuFabricInfoV4) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuFabricInfo_v4`); check `HasDeviceGetGpuFabricInfoV4`.
-- New variant: `pkg nvml, method (Device) MemoryLimits(uintptr) (GetMemoryLimitsV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetMemoryLimits_v1`); check `HasDeviceGetMemoryLimits`.
-- New variant: `pkg nvml, method (Device) NvLinkTelemetrySamples(uint32, uintptr) (NvlinkTelemetrySamplesV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkTelemetrySamples_v1`); check `HasDeviceGetNvLinkTelemetrySamples`.
-- New variant: `pkg nvml, method (Device) PerfMetricsGetSamples() (PerfMetricsSamplesV1, error)` [Go targets: darwin-arm64] (`nvmlDevicePerfMetricsGetSamples_v1`); check `HasDevicePerfMetricsGetSamples`.
-- New variant: `pkg nvml, method (Device) SetAdaptiveTgpMode(EnableState) error` [Go targets: darwin-arm64] (`nvmlDeviceSetAdaptiveTgpMode_v1`); check `HasDeviceSetAdaptiveTgpMode`.
-- New variant: `pkg nvml, method (Device) SetMemoryLimits(*SetMemoryLimitsV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetMemoryLimits_v1`); check `HasDeviceSetMemoryLimits`.
-- New variant: `pkg nvml, method (Device) SetNvlinkBwModeAsync(uint32, uint32) (NvlinkSetBwModeAsyncV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceSetNvlinkBwModeAsync_v1`); check `HasDeviceSetNvlinkBwModeAsync`.
-- New variant: `pkg nvml, method (EventSet) ContextCount() (EventSetGetContextCountV1, error)` [Go targets: darwin-arm64] (`nvmlEventSetGetContextCount_v1`); check `HasEventSetGetContextCount`.
-- New variant: `pkg nvml, method (EventSet) ContextData(*EventSetGetContextDataV1) error` [Go targets: darwin-arm64] (`nvmlEventSetGetContextData_v1`); check `HasEventSetGetContextData`.
-- New variant: `pkg nvml, method (EventSet) ContextInfo(uint32) (EventSetGetContextInfoV1, error)` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1`); check `HasEventSetGetContextInfo`.
-- New variant: `pkg nvml, method (EventSet) GpuOperationalEventContextLegacyXid(uint32) (EventSetGetGpuOperationalEventContextLegacyXidV1, error)` [Go targets: darwin-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1`); check `HasEventSetGetGpuOperationalEventContextLegacyXid`.
-- New variant: `pkg nvml, method (EventSet) RegisterGpuOperationalEvents(*GpuOperationalEventConfigV1) error` [Go targets: darwin-arm64] (`nvmlEventSetRegisterGpuOperationalEvents_v1`); check `HasEventSetRegisterGpuOperationalEvents`.
-- New variant: `pkg nvml, method (EventSet) WaitV3(uint32) (EventSetWaitV3, error)` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3`); check `HasEventSetWaitV3`.
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t`).
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, AdjustedLimitMw uint32` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.adjustedLimitMw`).
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, AdminOverrideEnabled EnableState` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.adminOverrideEnabled`).
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, EnablementStatus EnableState` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.enablementStatus`).
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, FeatureAllowedByAdmin EnableState` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.featureAllowedByAdmin`).
-- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, InBandEnableRequest EnableState` [Go targets: darwin-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.inBandEnableRequest`).
-- Added: `pkg nvml, type CoreRailMetrics struct` [Go targets: darwin-arm64] (`nvmlCoreRailMetrics_t`).
-- Added: `pkg nvml, type CoreRailMetrics struct, Rails [2]RailMetrics` [Go targets: darwin-arm64] (`nvmlCoreRailMetrics_t.rails`).
-- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct` [Go targets: darwin-arm64] (`nvmlEccBankRemapperHistogram_v1_t`).
-- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct, MaxSpareGroupCount uint32` [Go targets: darwin-arm64] (`nvmlEccBankRemapperHistogram_v1_t.maxSpareGroupCount`).
-- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct, NoSpareGroupCount uint32` [Go targets: darwin-arm64] (`nvmlEccBankRemapperHistogram_v1_t.noSpareGroupCount`).
-- Added: `pkg nvml, type EccBankRemapperStatusV1 struct` [Go targets: darwin-arm64] (`nvmlEccBankRemapperStatus_v1_t`).
-- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, ActiveRemappings uint32` [Go targets: darwin-arm64] (`nvmlEccBankRemapperStatus_v1_t.activeRemappings`).
-- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, BPending uint32` [Go targets: darwin-arm64] (`nvmlEccBankRemapperStatus_v1_t.bPending`).
-- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, Histogram EccBankRemapperHistogramV1` [Go targets: darwin-arm64] (`nvmlEccBankRemapperStatus_v1_t.histogram`).
-- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, InactiveRemappings uint32` [Go targets: darwin-arm64] (`nvmlEccBankRemapperStatus_v1_t.inactiveRemappings`).
-- Added: `pkg nvml, type EventDataType int32` [Go targets: darwin-arm64] (`nvmlEventDataType_t`).
-- Added: `pkg nvml, type EventSetGetContextCountV1 struct` [Go targets: darwin-arm64] (`nvmlEventSetGetContextCount_v1_t`).
-- Added: `pkg nvml, type EventSetGetContextCountV1 struct, Count uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextCount_v1_t.count`).
-- Added: `pkg nvml, type EventSetGetContextDataV1 struct` [Go targets: darwin-arm64] (`nvmlEventSetGetContextData_v1_t`).
-- Added: `pkg nvml, type EventSetGetContextDataV1 struct, Data uintptr` [Go targets: darwin-arm64] (`nvmlEventSetGetContextData_v1_t.data`).
-- Added: `pkg nvml, type EventSetGetContextDataV1 struct, DataSize uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextData_v1_t.dataSize`).
-- Added: `pkg nvml, type EventSetGetContextDataV1 struct, Index uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextData_v1_t.index`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, DataFormatVersion uint16` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t.dataFormatVersion`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, DataSize uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t.dataSize`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, Index uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t.index`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, NvmlGpuOperationalEventContextType uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t.nvmlGpuOperationalEventContextType`).
-- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, SourceEventContextType uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetContextInfo_v1_t.sourceEventContextType`).
-- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct` [Go targets: darwin-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t`).
-- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct, Index uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t.index`).
-- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct, XidCode uint32` [Go targets: darwin-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t.xidCode`).
-- Added: `pkg nvml, type EventSetWaitV3 struct` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, Attributes uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.attributes`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, CategoryId uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.categoryId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, ChipletId uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.chipletId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, ComputeInstanceId uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.computeInstanceId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, DataType uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.dataType`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, EventData uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.eventData`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, EventType uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.eventType`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GpuInstanceId uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.gpuInstanceId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GroupAttributes uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.groupAttributes`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GroupCperSize uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.groupCperSize`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GroupCursor uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.groupCursor`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GroupIndex uint8` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.groupIndex`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, GroupSize uint8` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.groupSize`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, InstanceId uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.instanceId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, LogLevel uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.logLevel`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, ModuleEventCode uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.moduleEventCode`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, ModuleInstance uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.moduleInstance`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, Originator uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.originator`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, Scope uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.scope`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, Severity uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.severity`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, SourceModule [16]uint8` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.sourceModule`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, TimeoutMs uint32` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.timeoutMs`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, TimestampUsec uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.timestampUsec`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, TraceId uint64` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.traceId`).
-- Added: `pkg nvml, type EventSetWaitV3 struct, Uuid [96]uint8` [Go targets: darwin-arm64] (`nvmlEventSetWait_v3_t.uuid`).
-- Added: `pkg nvml, type GetMemoryLimitsV1 struct` [Go targets: darwin-arm64] (`nvmlGetMemoryLimits_v1_t`).
-- Added: `pkg nvml, type GetMemoryLimitsV1 struct, CurrentUsed uint64` [Go targets: darwin-arm64] (`nvmlGetMemoryLimits_v1_t.currentUsed`).
-- Added: `pkg nvml, type GetMemoryLimitsV1 struct, HardLimit uint64` [Go targets: darwin-arm64] (`nvmlGetMemoryLimits_v1_t.hardLimit`).
-- Added: `pkg nvml, type GetMemoryLimitsV1 struct, NameSpace uintptr` [Go targets: darwin-arm64] (`nvmlGetMemoryLimits_v1_t.nameSpace`).
-- Added: `pkg nvml, type GetMemoryLimitsV1 struct, SoftLimit uint64` [Go targets: darwin-arm64] (`nvmlGetMemoryLimits_v1_t.softLimit`).
-- Added: `pkg nvml, type GpuFabricCliqueV1 struct` [Go targets: darwin-arm64] (`nvmlGpuFabricClique_v1_t`).
-- Added: `pkg nvml, type GpuFabricCliqueV1 struct, Id uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricClique_v1_t.id`).
-- Added: `pkg nvml, type GpuFabricCliqueV1 struct, Type uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricClique_v1_t.type`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, Cliques [64]GpuFabricCliqueV1` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.cliques`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.clusterUuid`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, HealthMask uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.healthMask`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, HealthSummary uint8` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.healthSummary`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, NumCliques uint32` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.numCliques`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, State GpuFabricState` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.state`).
-- Added: `pkg nvml, type GpuFabricInfoV4 struct, Status Result` [Go targets: darwin-arm64] (`nvmlGpuFabricInfo_v4_t.status`).
-- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventConfig_v1_t`).
-- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, MinLogLevel uint32` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventConfig_v1_t.minLogLevel`).
-- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, MinSeverity uint32` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventConfig_v1_t.minSeverity`).
-- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, Uuid [96]uint8` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventConfig_v1_t.uuid`).
-- Added: `pkg nvml, type GpuOperationalEventContextType int32` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventContextType_t`).
-- Added: `pkg nvml, type GpuOperationalEventLogLevel int32` [Go targets: darwin-arm64] (`nvmlGpuOperationalEventLogLevel_t`).
-- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t`).
-- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, AsyncPollTimeoutMs uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.asyncPollTimeoutMs`).
-- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, BSetBest uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.bSetBest`).
-- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, BwMode uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.bwMode`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleType int32` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySampleType_t`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, LinkId uint32` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t.linkId`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, NvmlReturn Result` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t.nvmlReturn`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, SampleCount uint32` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t.sampleCount`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, SampleType uint32` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t.sampleType`).
-- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, Samples uintptr` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySample_v1_t.samples`).
-- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySamples_v1_t`).
-- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct, TelemetryCount uint32` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySamples_v1_t.telemetryCount`).
-- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct, TelemetrySamples uintptr` [Go targets: darwin-arm64] (`nvmlNvlinkTelemetrySamples_v1_t.telemetrySamples`).
-- Added: `pkg nvml, type ObservedMetrics struct` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t`).
-- Added: `pkg nvml, type ObservedMetrics struct, BValid uint8` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.bValid`).
-- Added: `pkg nvml, type ObservedMetrics struct, CoreRail CoreRailMetrics` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.coreRail`).
-- Added: `pkg nvml, type ObservedMetrics struct, FbRail RailMetrics` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.fbRail`).
-- Added: `pkg nvml, type ObservedMetrics struct, InitialDramclkEst [3]PwrModelMetricsDlppm1xDramclkEstimates` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.initialDramclkEst`).
-- Added: `pkg nvml, type ObservedMetrics struct, PerfMetrics PwrModelMetricsDlppm1xPerf` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.perfMetrics`).
-- Added: `pkg nvml, type ObservedMetrics struct, TgpPwrTuple PmgrPwrTuple` [Go targets: darwin-arm64] (`nvmlObservedMetrics_t.tgpPwrTuple`).
-- Added: `pkg nvml, type OperationalEventSeverity int32` [Go targets: darwin-arm64] (`nvmlOperationalEventSeverity_t`).
-- Added: `pkg nvml, type PerfMetricControllerSample struct` [Go targets: darwin-arm64] (`nvmlPerfMetricControllerSample_t`).
-- Added: `pkg nvml, type PerfMetricControllerSample struct, ControllerType uint32` [Go targets: darwin-arm64] (`nvmlPerfMetricControllerSample_t.controllerType`).
-- Added: `pkg nvml, type PerfMetricControllerSample struct, Data [276]uint64` [Go targets: darwin-arm64] (`nvmlPerfMetricControllerSample_t.data`).
-- Added: `pkg nvml, type PerfMetricsDlppc2xSample struct` [Go targets: darwin-arm64] (`nvmlPerfMetricsDlppc2xSample_t`).
-- Added: `pkg nvml, type PerfMetricsDlppc2xSample struct, ObservedMetrics ObservedMetrics` [Go targets: darwin-arm64] (`nvmlPerfMetricsDlppc2xSample_t.observedMetrics`).
-- Added: `pkg nvml, type PerfMetricsPfpp1xSample struct` [Go targets: darwin-arm64] (`nvmlPerfMetricsPfpp1xSample_t`).
-- Added: `pkg nvml, type PerfMetricsPfpp1xSample struct, EstimatedMetrics PwrModelMetricsPfpp1x` [Go targets: darwin-arm64] (`nvmlPerfMetricsPfpp1xSample_t.estimatedMetrics`).
-- Added: `pkg nvml, type PerfMetricsSample struct` [Go targets: darwin-arm64] (`nvmlPerfMetricsSample_t`).
-- Added: `pkg nvml, type PerfMetricsSample struct, ControllerData [4]PerfMetricControllerSample` [Go targets: darwin-arm64] (`nvmlPerfMetricsSample_t.controllerData`).
-- Added: `pkg nvml, type PerfMetricsSample struct, NumControllerData uint8` [Go targets: darwin-arm64] (`nvmlPerfMetricsSample_t.numControllerData`).
-- Added: `pkg nvml, type PerfMetricsSamplesV1 struct` [Go targets: darwin-arm64] (`nvmlPerfMetricsSamples_v1_t`).
-- Added: `pkg nvml, type PerfMetricsSamplesV1 struct, NumSamples uint32` [Go targets: darwin-arm64] (`nvmlPerfMetricsSamples_v1_t.numSamples`).
-- Added: `pkg nvml, type PerfMetricsSamplesV1 struct, Samples [13]PerfMetricsSample` [Go targets: darwin-arm64] (`nvmlPerfMetricsSamples_v1_t.samples`).
-- Added: `pkg nvml, type PmgrPwrTuple struct` [Go targets: darwin-arm64] (`nvmlPmgrPwrTuple_t`).
-- Added: `pkg nvml, type PmgrPwrTuple struct, PwrmW uint32` [Go targets: darwin-arm64] (`nvmlPmgrPwrTuple_t.pwrmW`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, BValid uint8` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t.bValid`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, CoreRail CoreRailMetrics` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t.coreRail`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, FbRail RailMetrics` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t.fbRail`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, PerfMetrics PwrModelMetricsDlppm1xPerf` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t.perfMetrics`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, TgpPwrTuple PmgrPwrTuple` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1x_t.tgpPwrTuple`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct, EstimatedMetrics [8]PwrModelMetricsDlppm1x` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t.estimatedMetrics`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct, NumEstimatedMetrics uint8` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t.numEstimatedMetrics`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1xPerf struct` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1xPerf_t`).
-- Added: `pkg nvml, type PwrModelMetricsDlppm1xPerf struct, Perfms uint32` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsDlppm1xPerf_t.perfms`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, BValid uint8` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.bValid`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, EstimatedMetrics [32]PwrModelMetricsSamplePfpp1x` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.estimatedMetrics`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, FmaxAtVmaxPoint PwrModelOperatingPointPfpp1x` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.fmaxAtVmaxPoint`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, MaxPerfPerWattPoint PwrModelOperatingPointPfpp1x` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.maxPerfPerWattPoint`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, NumVfPoints uint8` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.numVfPoints`).
-- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, TgpHeadroommW uint32` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsPfpp1x_t.tgpHeadroommW`).
-- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t`).
-- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct, EstTgpPwrmW uint32` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t.estTgpPwrmW`).
-- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct, FreqkHz [16]uint32` [Go targets: darwin-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t.freqkHz`).
-- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct` [Go targets: darwin-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t`).
-- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct, FreqkHz uint32` [Go targets: darwin-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t.freqkHz`).
-- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct, PwrmW uint32` [Go targets: darwin-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t.pwrmW`).
-- Added: `pkg nvml, type RailMetrics struct` [Go targets: darwin-arm64] (`nvmlRailMetrics_t`).
-- Added: `pkg nvml, type RailMetrics struct, FreqkHz uint32` [Go targets: darwin-arm64] (`nvmlRailMetrics_t.freqkHz`).
-- Added: `pkg nvml, type RailMetrics struct, UtilPct uint64` [Go targets: darwin-arm64] (`nvmlRailMetrics_t.utilPct`).
-- Added: `pkg nvml, type SetMemoryLimitsV1 struct` [Go targets: darwin-arm64] (`nvmlSetMemoryLimits_v1_t`).
-- Added: `pkg nvml, type SetMemoryLimitsV1 struct, HardLimit uint64` [Go targets: darwin-arm64] (`nvmlSetMemoryLimits_v1_t.hardLimit`).
-- Added: `pkg nvml, type SetMemoryLimitsV1 struct, NameSpace uintptr` [Go targets: darwin-arm64] (`nvmlSetMemoryLimits_v1_t.nameSpace`).
-- Added: `pkg nvml, type SetMemoryLimitsV1 struct, SoftLimit uint64` [Go targets: darwin-arm64] (`nvmlSetMemoryLimits_v1_t.softLimit`).
+- Added: `pkg nvml, const BrandNvidiaDla` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_BRAND_NVIDIA_DLA`).
+- Added: `pkg nvml, const BrandNvidiaNpu` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_BRAND_NVIDIA_NPU`).
+- Added: `pkg nvml, const BrandNvidiaVgamedev` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_BRAND_NVIDIA_VGAMEDEV`).
+- Added: `pkg nvml, const ClocksEventReasonBoardLimit` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClocksEventReasonBoardLimit`).
+- Added: `pkg nvml, const ClocksEventReasonReliability` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlClocksEventReasonReliability`).
+- Added: `pkg nvml, const ComputeInstanceIdAny` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_COMPUTE_INSTANCE_ID_ANY`).
+- Added: `pkg nvml, const DeviceArchDLA2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ARCH_DLA2`).
+- Added: `pkg nvml, const DeviceArchDla` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ARCH_DLA`).
+- Added: `pkg nvml, const DeviceArchNPU3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_ARCH_NPU3`).
+- Added: `pkg nvml, const DeviceMemoryLimitMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_MEMORY_LIMIT_MAX`).
+- Added: `pkg nvml, const EventDataTypeGpuOperationalEvent` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_EVENT_DATA_TYPE_GPU_OPERATIONAL_EVENT`).
+- Added: `pkg nvml, const EventDataTypeNvmlEvent` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_EVENT_DATA_TYPE_NVML_EVENT`).
+- Added: `pkg nvml, const FieldDevActiveBankRemappings` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_ACTIVE_BANK_REMAPPINGS`).
+- Added: `pkg nvml, const FieldDevBankRemapperHistogramMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_BANK_REMAPPER_HISTOGRAM_MAX`).
+- Added: `pkg nvml, const FieldDevBankRemapperHistogramNone` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_BANK_REMAPPER_HISTOGRAM_NONE`).
+- Added: `pkg nvml, const FieldDevInactiveBankRemappings` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_INACTIVE_BANK_REMAPPINGS`).
+- Added: `pkg nvml, const FieldDevPendingBankRemapping` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_PENDING_BANK_REMAPPING`).
+- Added: `pkg nvml, const GpmMetricNvlinkL36Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L36_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL36RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L36_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL36Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L36_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL36TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L36_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL37Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L37_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL37RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L37_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL37Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L37_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL37TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L37_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL38Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L38_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL38RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L38_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL38Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L38_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL38TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L38_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL39Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L39_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL39RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L39_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL39Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L39_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL39TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L39_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL40Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L40_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL40RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L40_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL40Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L40_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL40TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L40_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL41Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L41_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL41RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L41_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL41Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L41_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL41TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L41_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL42Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L42_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL42RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L42_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL42Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L42_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL42TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L42_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL43Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L43_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL43RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L43_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL43Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L43_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL43TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L43_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL44Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L44_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL44RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L44_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL44Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L44_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL44TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L44_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL45Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L45_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL45RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L45_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL45Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L45_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL45TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L45_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL46Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L46_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL46RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L46_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL46Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L46_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL46TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L46_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL47Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L47_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL47RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L47_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL47Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L47_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL47TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L47_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL48Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L48_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL48RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L48_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL48Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L48_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL48TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L48_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL49Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L49_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL49RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L49_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL49Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L49_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL49TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L49_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL50Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L50_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL50RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L50_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL50Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L50_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL50TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L50_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL51Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L51_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL51RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L51_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL51Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L51_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL51TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L51_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL52Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L52_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL52RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L52_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL52Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L52_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL52TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L52_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL53Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L53_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL53RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L53_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL53Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L53_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL53TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L53_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL54Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L54_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL54RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L54_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL54Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L54_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL54TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L54_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL55Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L55_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL55RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L55_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL55Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L55_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL55TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L55_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL56Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L56_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL56RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L56_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL56Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L56_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL56TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L56_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL57Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L57_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL57RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L57_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL57Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L57_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL57TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L57_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL58Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L58_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL58RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L58_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL58Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L58_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL58TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L58_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL59Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L59_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL59RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L59_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL59Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L59_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL59TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L59_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL60Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L60_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL60RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L60_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL60Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L60_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL60TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L60_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL61Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L61_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL61RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L61_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL61Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L61_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL61TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L61_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL62Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L62_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL62RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L62_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL62Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L62_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL62TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L62_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL63Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L63_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL63RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L63_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL63Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L63_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL63TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L63_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL64Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L64_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL64RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L64_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL64Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L64_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL64TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L64_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL65Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L65_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL65RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L65_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL65Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L65_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL65TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L65_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL66Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L66_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL66RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L66_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL66Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L66_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL66TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L66_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL67Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L67_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL67RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L67_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL67Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L67_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL67TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L67_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL68Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L68_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL68RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L68_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL68Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L68_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL68TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L68_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL69Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L69_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL69RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L69_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL69Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L69_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL69TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L69_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL70Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L70_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL70RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L70_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL70Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L70_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL70TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L70_TX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL71Rx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L71_RX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL71RxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L71_RX_PER_SEC`).
+- Added: `pkg nvml, const GpmMetricNvlinkL71Tx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L71_TX`).
+- Added: `pkg nvml, const GpmMetricNvlinkL71TxPerSec` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPM_METRIC_NVLINK_L71_TX_PER_SEC`).
+- Added: `pkg nvml, const GpuFabricCliqueMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_CLIQUE_MAX`).
+- Added: `pkg nvml, const GpuFabricCliqueTypeMulticastLogicalEndpoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_LOGICAL_ENDPOINT`).
+- Added: `pkg nvml, const GpuFabricCliqueTypeMulticastPointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_MULTICAST_POINTER`).
+- Added: `pkg nvml, const GpuFabricCliqueTypeUnicastLogicalEndpoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_UNICAST_LOGICAL_ENDPOINT`).
+- Added: `pkg nvml, const GpuFabricCliqueTypeUnicastPointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_CLIQUE_TYPE_UNICAST_POINTER`).
+- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateConnected` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_CONNECTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateDisconnected` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_DISCONNECTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskGfmStateNotSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_GFM_STATE_NOT_SUPPORTED`).
+- Added: `pkg nvml, const GpuFabricHealthMaskShiftGfmState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_SHIFT_GFM_STATE`).
+- Added: `pkg nvml, const GpuFabricHealthMaskWidthGfmState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_FABRIC_HEALTH_MASK_WIDTH_GFM_STATE`).
+- Added: `pkg nvml, const GpuInstanceIdAny` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_INSTANCE_ID_ANY`).
+- Added: `pkg nvml, const GpuOperationalEventContextTypeLegacyXid` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_CONTEXT_TYPE_LEGACY_XID`).
+- Added: `pkg nvml, const GpuOperationalEventContextTypeUnknown` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_CONTEXT_TYPE_UNKNOWN`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelAll` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_ALL`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelDiag` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_DIAG`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelError` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_ERROR`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelNotice` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_NOTICE`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelTelemetry` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_TELEMETRY`).
+- Added: `pkg nvml, const GpuOperationalEventLogLevelWarning` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_OPERATIONAL_EVENT_LOG_LEVEL_WARNING`).
+- Added: `pkg nvml, const GpuRecoveryActionBusReset` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_BUS_RESET`).
+- Added: `pkg nvml, const GpuRecoveryActionSystemReboot` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GPU_RECOVERY_ACTION_SYSTEM_REBOOT`).
+- Added: `pkg nvml, const GridLicenseFeatureCodeVgamedev` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_GRID_LICENSE_FEATURE_CODE_VGAMEDEV`).
+- Added: `pkg nvml, const NvlinkStateActiveTrafficDisabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_STATE_ACTIVE_TRAFFIC_DISABLED`).
+- Added: `pkg nvml, const NvlinkTelemetrySampleTypeCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_COUNT`).
+- Added: `pkg nvml, const NvlinkTelemetrySampleTypeThroughputRawRx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_THROUGHPUT_RAW_RX`).
+- Added: `pkg nvml, const NvlinkTelemetrySampleTypeThroughputRawTx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_TELEMETRY_SAMPLE_TYPE_THROUGHPUT_RAW_TX`).
+- Added: `pkg nvml, const OperationalEventSeverityAll` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_ALL`).
+- Added: `pkg nvml, const OperationalEventSeverityCorrected` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_CORRECTED`).
+- Added: `pkg nvml, const OperationalEventSeverityFatal` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_FATAL`).
+- Added: `pkg nvml, const OperationalEventSeverityInformational` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_INFORMATIONAL`).
+- Added: `pkg nvml, const OperationalEventSeverityRecoverable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_OPERATIONAL_EVENT_SEVERITY_RECOVERABLE`).
+- Added: `pkg nvml, const PerfCfPmSensorMaxSignals` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_CF_PM_SENSOR_MAX_SIGNALS`).
+- Added: `pkg nvml, const PerfMetricsControllerDlppc2XPwrPolicyRelationshipSetLimitsMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_CONTROLLER_DLPPC_2X_PWR_POLICY_RELATIONSHIP_SET_LIMITS_MAX`).
+- Added: `pkg nvml, const PerfMetricsControllerSampleControllerMaxNum` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_CONTROLLER_SAMPLE_CONTROLLER_MAX_NUM`).
+- Added: `pkg nvml, const PerfMetricsControllerStatusDlppc2XDramclkNum` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_CONTROLLER_STATUS_DLPPC_2X_DRAMCLK_NUM`).
+- Added: `pkg nvml, const PerfMetricsControllerTypeDlppc2X` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_CONTROLLER_TYPE_DLPPC_2X`).
+- Added: `pkg nvml, const PerfMetricsControllerTypePfpp1X` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_CONTROLLER_TYPE_PFPP_1X`).
+- Added: `pkg nvml, const PerfMetricsNneDescInferenceLoopsMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_NNE_DESC_INFERENCE_LOOPS_MAX`).
+- Added: `pkg nvml, const PerfMetricsPwrModelDlppm1XMaxCoreRails` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_PWR_MODEL_DLPPM_1X_MAX_CORE_RAILS`).
+- Added: `pkg nvml, const PerfMetricsPwrModelMetricsDlppm1XObesrvedIntialDramclkEstimatesMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_PWR_MODEL_METRICS_DLPPM_1X_OBESRVED_INTIAL_DRAMCLK_ESTIMATES_MAX`).
+- Added: `pkg nvml, const PerfMetricsPwrModelScaleLoopsMaxPfpp1X` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_LOOPS_MAX_PFPP_1X`).
+- Added: `pkg nvml, const PerfMetricsPwrModelScaleMetricsInputMax` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_METRICS_INPUT_MAX`).
+- Added: `pkg nvml, const PerfMetricsPwrModelScaleMetricsPfpp1XGpcclkIdx` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_PWR_MODEL_SCALE_METRICS_PFPP_1X_GPCCLK_IDX`).
+- Added: `pkg nvml, const PerfMetricsSampleCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PERF_METRICS_SAMPLE_COUNT`).
+- Added: `pkg nvml, const PowerProfileHighThroughputInference` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_HIGH_THROUGHPUT_INFERENCE`).
+- Added: `pkg nvml, const PowerProfileInference` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_INFERENCE`).
+- Added: `pkg nvml, const PowerProfileLowLatencyInference` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_LOW_LATENCY_INFERENCE`).
+- Added: `pkg nvml, const PowerProfileLowPriorityBackground` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_LOW_PRIORITY_BACKGROUND`).
+- Added: `pkg nvml, const PowerProfileMaxQ1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MAX_Q_1`).
+- Added: `pkg nvml, const PowerProfileMaxQ2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MAX_Q_2`).
+- Added: `pkg nvml, const PowerProfileMaxQ3` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MAX_Q_3`).
+- Added: `pkg nvml, const PowerProfileMediumThroughputInference` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_MEDIUM_THROUGHPUT_INFERENCE`).
+- Added: `pkg nvml, const PowerProfileNetworkBound` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_NETWORK_BOUND`).
+- Added: `pkg nvml, const PowerProfileTraining` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_POWER_PROFILE_TRAINING`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastHostSerdesFeqAttemptsCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_HOST_SERDES_FEQ_ATTEMPTS_COUNT`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryStepAttempts` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_SUCCESSFUL_RECOVERY_STEP_ATTEMPTS`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsLastSuccessfulRecoveryTime` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_LAST_SUCCESSFUL_RECOVERY_TIME`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTimeInLastHostSerdesFeqRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TIME_IN_LAST_HOST_SERDES_FEQ_RECOVERY`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqRecoveryCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_HOST_SERDES_FEQ_RECOVERY_COUNT`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalHostSerdesFeqSuccessfulRecoveryCount` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_HOST_SERDES_FEQ_SUCCESSFUL_RECOVERY_COUNT`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalSuccessfulRecoveryTime` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_SUCCESSFUL_RECOVERY_TIME`).
+- Added: `pkg nvml, const PrmCounterIdPpcntRecoveryCtrsTotalTimeInHostSerdesFeqRecovery` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_PRM_COUNTER_ID_PPCNT_RECOVERY_CTRS_TOTAL_TIME_IN_HOST_SERDES_FEQ_RECOVERY`).
+- New variant: `pkg nvml, method (Device) AdaptiveTgpModeInfo() (AdaptiveTgpModeInfoV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetAdaptiveTgpModeInfo_v1`); check `HasDeviceGetAdaptiveTgpModeInfo`.
+- New variant: `pkg nvml, method (Device) BankRemapperStatus(*EccBankRemapperStatusV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetBankRemapperStatus_v1`); check `HasDeviceGetBankRemapperStatus`.
+- New variant: `pkg nvml, method (Device) GpuFabricInfoV4(*GpuFabricInfoV4) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuFabricInfo_v4`); check `HasDeviceGetGpuFabricInfoV4`.
+- New variant: `pkg nvml, method (Device) MemoryLimits(uintptr) (GetMemoryLimitsV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetMemoryLimits_v1`); check `HasDeviceGetMemoryLimits`.
+- New variant: `pkg nvml, method (Device) NvLinkTelemetrySamples(uint32, uintptr) (NvlinkTelemetrySamplesV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkTelemetrySamples_v1`); check `HasDeviceGetNvLinkTelemetrySamples`.
+- New variant: `pkg nvml, method (Device) PerfMetricsGetSamples() (PerfMetricsSamplesV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDevicePerfMetricsGetSamples_v1`); check `HasDevicePerfMetricsGetSamples`.
+- New variant: `pkg nvml, method (Device) SetAdaptiveTgpMode(EnableState) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetAdaptiveTgpMode_v1`); check `HasDeviceSetAdaptiveTgpMode`.
+- New variant: `pkg nvml, method (Device) SetMemoryLimits(*SetMemoryLimitsV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetMemoryLimits_v1`); check `HasDeviceSetMemoryLimits`.
+- New variant: `pkg nvml, method (Device) SetNvlinkBwModeAsync(uint32, uint32) (NvlinkSetBwModeAsyncV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetNvlinkBwModeAsync_v1`); check `HasDeviceSetNvlinkBwModeAsync`.
+- New variant: `pkg nvml, method (EventSet) ContextCount() (EventSetGetContextCountV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextCount_v1`); check `HasEventSetGetContextCount`.
+- New variant: `pkg nvml, method (EventSet) ContextData(*EventSetGetContextDataV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextData_v1`); check `HasEventSetGetContextData`.
+- New variant: `pkg nvml, method (EventSet) ContextInfo(uint32) (EventSetGetContextInfoV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1`); check `HasEventSetGetContextInfo`.
+- New variant: `pkg nvml, method (EventSet) GpuOperationalEventContextLegacyXid(uint32) (EventSetGetGpuOperationalEventContextLegacyXidV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1`); check `HasEventSetGetGpuOperationalEventContextLegacyXid`.
+- New variant: `pkg nvml, method (EventSet) RegisterGpuOperationalEvents(*GpuOperationalEventConfigV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetRegisterGpuOperationalEvents_v1`); check `HasEventSetRegisterGpuOperationalEvents`.
+- New variant: `pkg nvml, method (EventSet) WaitV3(uint32) (EventSetWaitV3, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3`); check `HasEventSetWaitV3`.
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t`).
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, AdjustedLimitMw uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.adjustedLimitMw`).
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, AdminOverrideEnabled EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.adminOverrideEnabled`).
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, EnablementStatus EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.enablementStatus`).
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, FeatureAllowedByAdmin EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.featureAllowedByAdmin`).
+- Added: `pkg nvml, type AdaptiveTgpModeInfoV1 struct, InBandEnableRequest EnableState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlAdaptiveTgpModeInfo_v1_t.inBandEnableRequest`).
+- Added: `pkg nvml, type CoreRailMetrics struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoreRailMetrics_t`).
+- Added: `pkg nvml, type CoreRailMetrics struct, Rails [2]RailMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlCoreRailMetrics_t.rails`).
+- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperHistogram_v1_t`).
+- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct, MaxSpareGroupCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperHistogram_v1_t.maxSpareGroupCount`).
+- Added: `pkg nvml, type EccBankRemapperHistogramV1 struct, NoSpareGroupCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperHistogram_v1_t.noSpareGroupCount`).
+- Added: `pkg nvml, type EccBankRemapperStatusV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperStatus_v1_t`).
+- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, ActiveRemappings uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperStatus_v1_t.activeRemappings`).
+- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, BPending uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperStatus_v1_t.bPending`).
+- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, Histogram EccBankRemapperHistogramV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperStatus_v1_t.histogram`).
+- Added: `pkg nvml, type EccBankRemapperStatusV1 struct, InactiveRemappings uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEccBankRemapperStatus_v1_t.inactiveRemappings`).
+- Added: `pkg nvml, type EventDataType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventDataType_t`).
+- Added: `pkg nvml, type EventSetGetContextCountV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextCount_v1_t`).
+- Added: `pkg nvml, type EventSetGetContextCountV1 struct, Count uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextCount_v1_t.count`).
+- Added: `pkg nvml, type EventSetGetContextDataV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextData_v1_t`).
+- Added: `pkg nvml, type EventSetGetContextDataV1 struct, Data uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextData_v1_t.data`).
+- Added: `pkg nvml, type EventSetGetContextDataV1 struct, DataSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextData_v1_t.dataSize`).
+- Added: `pkg nvml, type EventSetGetContextDataV1 struct, Index uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextData_v1_t.index`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, DataFormatVersion uint16` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t.dataFormatVersion`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, DataSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t.dataSize`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, Index uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t.index`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, NvmlGpuOperationalEventContextType uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t.nvmlGpuOperationalEventContextType`).
+- Added: `pkg nvml, type EventSetGetContextInfoV1 struct, SourceEventContextType uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetContextInfo_v1_t.sourceEventContextType`).
+- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t`).
+- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct, Index uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t.index`).
+- Added: `pkg nvml, type EventSetGetGpuOperationalEventContextLegacyXidV1 struct, XidCode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetGetGpuOperationalEventContextLegacyXid_v1_t.xidCode`).
+- Added: `pkg nvml, type EventSetWaitV3 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, Attributes uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.attributes`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, CategoryId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.categoryId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, ChipletId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.chipletId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, ComputeInstanceId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.computeInstanceId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, DataType uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.dataType`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, EventData uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.eventData`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, EventType uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.eventType`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GpuInstanceId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.gpuInstanceId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GroupAttributes uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.groupAttributes`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GroupCperSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.groupCperSize`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GroupCursor uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.groupCursor`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GroupIndex uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.groupIndex`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, GroupSize uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.groupSize`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, InstanceId uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.instanceId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, LogLevel uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.logLevel`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, ModuleEventCode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.moduleEventCode`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, ModuleInstance uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.moduleInstance`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, Originator uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.originator`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, Scope uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.scope`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, Severity uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.severity`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, SourceModule [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.sourceModule`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, TimeoutMs uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.timeoutMs`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, TimestampUsec uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.timestampUsec`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, TraceId uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.traceId`).
+- Added: `pkg nvml, type EventSetWaitV3 struct, Uuid [96]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlEventSetWait_v3_t.uuid`).
+- Added: `pkg nvml, type GetMemoryLimitsV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetMemoryLimits_v1_t`).
+- Added: `pkg nvml, type GetMemoryLimitsV1 struct, CurrentUsed uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetMemoryLimits_v1_t.currentUsed`).
+- Added: `pkg nvml, type GetMemoryLimitsV1 struct, HardLimit uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetMemoryLimits_v1_t.hardLimit`).
+- Added: `pkg nvml, type GetMemoryLimitsV1 struct, NameSpace uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetMemoryLimits_v1_t.nameSpace`).
+- Added: `pkg nvml, type GetMemoryLimitsV1 struct, SoftLimit uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGetMemoryLimits_v1_t.softLimit`).
+- Added: `pkg nvml, type GpuFabricCliqueV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricClique_v1_t`).
+- Added: `pkg nvml, type GpuFabricCliqueV1 struct, Id uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricClique_v1_t.id`).
+- Added: `pkg nvml, type GpuFabricCliqueV1 struct, Type uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricClique_v1_t.type`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, Cliques [64]GpuFabricCliqueV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.cliques`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, ClusterUuid [16]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.clusterUuid`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, HealthMask uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.healthMask`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, HealthSummary uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.healthSummary`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, NumCliques uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.numCliques`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, State GpuFabricState` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.state`).
+- Added: `pkg nvml, type GpuFabricInfoV4 struct, Status Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuFabricInfo_v4_t.status`).
+- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventConfig_v1_t`).
+- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, MinLogLevel uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventConfig_v1_t.minLogLevel`).
+- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, MinSeverity uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventConfig_v1_t.minSeverity`).
+- Added: `pkg nvml, type GpuOperationalEventConfigV1 struct, Uuid [96]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventConfig_v1_t.uuid`).
+- Added: `pkg nvml, type GpuOperationalEventContextType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventContextType_t`).
+- Added: `pkg nvml, type GpuOperationalEventLogLevel int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuOperationalEventLogLevel_t`).
+- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t`).
+- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, AsyncPollTimeoutMs uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.asyncPollTimeoutMs`).
+- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, BSetBest uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.bSetBest`).
+- Added: `pkg nvml, type NvlinkSetBwModeAsyncV1 struct, BwMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetBwModeAsync_v1_t.bwMode`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySampleType_t`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, LinkId uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t.linkId`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, NvmlReturn Result` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t.nvmlReturn`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, SampleCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t.sampleCount`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, SampleType uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t.sampleType`).
+- Added: `pkg nvml, type NvlinkTelemetrySampleV1 struct, Samples uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySample_v1_t.samples`).
+- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySamples_v1_t`).
+- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct, TelemetryCount uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySamples_v1_t.telemetryCount`).
+- Added: `pkg nvml, type NvlinkTelemetrySamplesV1 struct, TelemetrySamples uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkTelemetrySamples_v1_t.telemetrySamples`).
+- Added: `pkg nvml, type ObservedMetrics struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t`).
+- Added: `pkg nvml, type ObservedMetrics struct, BValid uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.bValid`).
+- Added: `pkg nvml, type ObservedMetrics struct, CoreRail CoreRailMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.coreRail`).
+- Added: `pkg nvml, type ObservedMetrics struct, FbRail RailMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.fbRail`).
+- Added: `pkg nvml, type ObservedMetrics struct, InitialDramclkEst [3]PwrModelMetricsDlppm1xDramclkEstimates` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.initialDramclkEst`).
+- Added: `pkg nvml, type ObservedMetrics struct, PerfMetrics PwrModelMetricsDlppm1xPerf` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.perfMetrics`).
+- Added: `pkg nvml, type ObservedMetrics struct, TgpPwrTuple PmgrPwrTuple` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlObservedMetrics_t.tgpPwrTuple`).
+- Added: `pkg nvml, type OperationalEventSeverity int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlOperationalEventSeverity_t`).
+- Added: `pkg nvml, type PerfMetricControllerSample struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricControllerSample_t`).
+- Added: `pkg nvml, type PerfMetricControllerSample struct, ControllerType uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricControllerSample_t.controllerType`).
+- Added: `pkg nvml, type PerfMetricControllerSample struct, Data [276]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricControllerSample_t.data`).
+- Added: `pkg nvml, type PerfMetricsDlppc2xSample struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsDlppc2xSample_t`).
+- Added: `pkg nvml, type PerfMetricsDlppc2xSample struct, ObservedMetrics ObservedMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsDlppc2xSample_t.observedMetrics`).
+- Added: `pkg nvml, type PerfMetricsPfpp1xSample struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsPfpp1xSample_t`).
+- Added: `pkg nvml, type PerfMetricsPfpp1xSample struct, EstimatedMetrics PwrModelMetricsPfpp1x` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsPfpp1xSample_t.estimatedMetrics`).
+- Added: `pkg nvml, type PerfMetricsSample struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSample_t`).
+- Added: `pkg nvml, type PerfMetricsSample struct, ControllerData [4]PerfMetricControllerSample` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSample_t.controllerData`).
+- Added: `pkg nvml, type PerfMetricsSample struct, NumControllerData uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSample_t.numControllerData`).
+- Added: `pkg nvml, type PerfMetricsSamplesV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSamples_v1_t`).
+- Added: `pkg nvml, type PerfMetricsSamplesV1 struct, NumSamples uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSamples_v1_t.numSamples`).
+- Added: `pkg nvml, type PerfMetricsSamplesV1 struct, Samples [13]PerfMetricsSample` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPerfMetricsSamples_v1_t.samples`).
+- Added: `pkg nvml, type PmgrPwrTuple struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPmgrPwrTuple_t`).
+- Added: `pkg nvml, type PmgrPwrTuple struct, PwrmW uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPmgrPwrTuple_t.pwrmW`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, BValid uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t.bValid`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, CoreRail CoreRailMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t.coreRail`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, FbRail RailMetrics` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t.fbRail`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, PerfMetrics PwrModelMetricsDlppm1xPerf` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t.perfMetrics`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1x struct, TgpPwrTuple PmgrPwrTuple` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1x_t.tgpPwrTuple`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct, EstimatedMetrics [8]PwrModelMetricsDlppm1x` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t.estimatedMetrics`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1xDramclkEstimates struct, NumEstimatedMetrics uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1xDramclkEstimates_t.numEstimatedMetrics`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1xPerf struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1xPerf_t`).
+- Added: `pkg nvml, type PwrModelMetricsDlppm1xPerf struct, Perfms uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsDlppm1xPerf_t.perfms`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, BValid uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.bValid`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, EstimatedMetrics [32]PwrModelMetricsSamplePfpp1x` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.estimatedMetrics`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, FmaxAtVmaxPoint PwrModelOperatingPointPfpp1x` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.fmaxAtVmaxPoint`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, MaxPerfPerWattPoint PwrModelOperatingPointPfpp1x` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.maxPerfPerWattPoint`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, NumVfPoints uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.numVfPoints`).
+- Added: `pkg nvml, type PwrModelMetricsPfpp1x struct, TgpHeadroommW uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsPfpp1x_t.tgpHeadroommW`).
+- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t`).
+- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct, EstTgpPwrmW uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t.estTgpPwrmW`).
+- Added: `pkg nvml, type PwrModelMetricsSamplePfpp1x struct, FreqkHz [16]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelMetricsSamplePfpp1x_t.freqkHz`).
+- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t`).
+- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct, FreqkHz uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t.freqkHz`).
+- Added: `pkg nvml, type PwrModelOperatingPointPfpp1x struct, PwrmW uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlPwrModelOperatingPointPfpp1x_t.pwrmW`).
+- Added: `pkg nvml, type RailMetrics struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRailMetrics_t`).
+- Added: `pkg nvml, type RailMetrics struct, FreqkHz uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRailMetrics_t.freqkHz`).
+- Added: `pkg nvml, type RailMetrics struct, UtilPct uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlRailMetrics_t.utilPct`).
+- Added: `pkg nvml, type SetMemoryLimitsV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSetMemoryLimits_v1_t`).
+- Added: `pkg nvml, type SetMemoryLimitsV1 struct, HardLimit uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSetMemoryLimits_v1_t.hardLimit`).
+- Added: `pkg nvml, type SetMemoryLimitsV1 struct, NameSpace uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSetMemoryLimits_v1_t.nameSpace`).
+- Added: `pkg nvml, type SetMemoryLimitsV1 struct, SoftLimit uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSetMemoryLimits_v1_t.softLimit`).
 
 ### nvrtc
 
 Component version: `13.4.59`. Source profile: `profiles/linux-x86_64/cuda-13.4.1/redistrib.json`; archive SHA256 `fe5de48fa0eb8aaf3f72cb2a86f913c727bf684f9d59072d359285dde32de783`.
 
-- Added: `pkg nvrtc, option --Wconversion` [Go targets: darwin-arm64] (`option:--Wconversion`).
-- Added: `pkg nvrtc, option --ffinite-math-only` [Go targets: darwin-arm64] (`option:--ffinite-math-only`).
-- Added: `pkg nvrtc, option --fmax-errors` [Go targets: darwin-arm64] (`option:--fmax-errors`).
-- Added: `pkg nvrtc, option --fno-signed-zeros` [Go targets: darwin-arm64] (`option:--fno-signed-zeros`).
-- Added: `pkg nvrtc, option --utf-8` [Go targets: darwin-arm64] (`option:--utf-8`).
-- Added: `pkg nvrtc, option --warning-as-error=conversion` [Go targets: darwin-arm64] (`value:--warning-as-error=conversion`).
-- Added: `pkg nvrtc, option -Wconversion` [Go targets: darwin-arm64] (`option:-Wconversion`).
-- Added: `pkg nvrtc, option -Werror=conversion` [Go targets: darwin-arm64] (`value:-Werror=conversion`).
-- Added: `pkg nvrtc, option -ffinite-math-only` [Go targets: darwin-arm64] (`option:-ffinite-math-only`).
-- Added: `pkg nvrtc, option -fmax-errors` [Go targets: darwin-arm64] (`option:-fmax-errors`).
-- Added: `pkg nvrtc, option -fno-signed-zeros` [Go targets: darwin-arm64] (`option:-fno-signed-zeros`).
-- Added: `pkg nvrtc, option -utf-8` [Go targets: darwin-arm64] (`option:-utf-8`).
+- Added: `pkg nvrtc, option --Wconversion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--Wconversion`).
+- Added: `pkg nvrtc, option --ffinite-math-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--ffinite-math-only`).
+- Added: `pkg nvrtc, option --fmax-errors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--fmax-errors`).
+- Added: `pkg nvrtc, option --fno-signed-zeros` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--fno-signed-zeros`).
+- Added: `pkg nvrtc, option --utf-8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--utf-8`).
+- Added: `pkg nvrtc, option --warning-as-error=conversion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:--warning-as-error=conversion`).
+- Added: `pkg nvrtc, option -Wconversion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-Wconversion`).
+- Added: `pkg nvrtc, option -Werror=conversion` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`value:-Werror=conversion`).
+- Added: `pkg nvrtc, option -ffinite-math-only` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-ffinite-math-only`).
+- Added: `pkg nvrtc, option -fmax-errors` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-fmax-errors`).
+- Added: `pkg nvrtc, option -fno-signed-zeros` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-fno-signed-zeros`).
+- Added: `pkg nvrtc, option -utf-8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-utf-8`).
 
 ### nvvm
 
@@ -3429,7 +3429,7 @@ No recorded API changes.
 
 Component version: `1.20.0.107`. Source profile: `profiles/linux-x86_64/cuda-13.5.0/redistrib.json`; archive SHA256 `7451c8fab65b9760634fd8ea218ff8818aa5e41017eea728d6f64756fdee6766`.
 
-- Added: `pkg cufile, const PanfsSupported` [Go targets: linux-arm64] (`CU_FILE_PANFS_SUPPORTED`).
+- Added: `pkg cufile, const PanfsSupported` [Go targets: linux-amd64,linux-arm64] (`CU_FILE_PANFS_SUPPORTED`).
 
 ### cupti
 
@@ -3447,32 +3447,32 @@ No recorded API changes.
 
 Component version: `12.9.4.2`. Source profile: `profiles/linux-x86_64/cuda-13.5.0/redistrib.json`; archive SHA256 `bc90a058028deb92f5c22f60d68a82bb6bb6ecff7bdb480591c99fe81d4cef2c`.
 
-- Added: `pkg cusparse, const General` [Go targets: darwin-arm64] (`CUSPARSE_GENERAL`).
-- Added: `pkg cusparse, const Hermitian` [Go targets: darwin-arm64] (`CUSPARSE_HERMITIAN`).
-- Added: `pkg cusparse, const ParamAlg` [Go targets: darwin-arm64] (`CUSPARSE_PARAM_ALG`).
-- Added: `pkg cusparse, const ParamBuffer` [Go targets: darwin-arm64] (`CUSPARSE_PARAM_BUFFER`).
-- Added: `pkg cusparse, const ParamOp` [Go targets: darwin-arm64] (`CUSPARSE_PARAM_OP`).
-- Added: `pkg cusparse, const SpmatConvertAlgDefault` [Go targets: darwin-arm64] (`CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT`).
-- Added: `pkg cusparse, const SpmatStorage` [Go targets: darwin-arm64] (`CUSPARSE_SPMAT_STORAGE`).
-- Added: `pkg cusparse, const SpmatSymmetryType` [Go targets: darwin-arm64] (`CUSPARSE_SPMAT_SYMMETRY_TYPE`).
-- Added: `pkg cusparse, const SpsvALG1` [Go targets: darwin-arm64] (`CUSPARSE_SPSV_ALG1`).
-- Added: `pkg cusparse, const SpsvALG2` [Go targets: darwin-arm64] (`CUSPARSE_SPSV_ALG2`).
-- Added: `pkg cusparse, const StoreFull` [Go targets: darwin-arm64] (`CUSPARSE_STORE_FULL`).
-- Added: `pkg cusparse, const StoreLower` [Go targets: darwin-arm64] (`CUSPARSE_STORE_LOWER`).
-- Added: `pkg cusparse, const StoreUpper` [Go targets: darwin-arm64] (`CUSPARSE_STORE_UPPER`).
-- Added: `pkg cusparse, const Symmetric` [Go targets: darwin-arm64] (`CUSPARSE_SYMMETRIC`).
-- Added: `pkg cusparse, type ApiParam int32` [Go targets: darwin-arm64] (`cusparseApiParam_t`).
-- Added: `pkg cusparse, type SpMVDescr uintptr` [Go targets: darwin-arm64] (`cusparseSpMVDescr_t`).
-- Added: `pkg cusparse, type SpMatConvertAlg int32` [Go targets: darwin-arm64] (`cusparseSpMatConvertAlg_t`).
-- Added: `pkg cusparse, type SpMatConvertDescr uintptr` [Go targets: darwin-arm64] (`cusparseSpMatConvertDescr_t`).
-- Added: `pkg cusparse, type SpMatPointers struct` [Go targets: darwin-arm64] (`cusparseSpMatPointers_t`).
-- Added: `pkg cusparse, type SpMatPointers struct, Data [8]uint64` [Go targets: darwin-arm64] (`cusparseSpMatPointers_t.data`).
-- Added: `pkg cusparse, type SpMatPointers struct, Format Format` [Go targets: darwin-arm64] (`cusparseSpMatPointers_t.format`).
-- Added: `pkg cusparse, type SpMatSizes struct` [Go targets: darwin-arm64] (`cusparseSpMatSizes_t`).
-- Added: `pkg cusparse, type SpMatSizes struct, Data [8]uint64` [Go targets: darwin-arm64] (`cusparseSpMatSizes_t.data`).
-- Added: `pkg cusparse, type SpMatSizes struct, Format Format` [Go targets: darwin-arm64] (`cusparseSpMatSizes_t.format`).
-- Added: `pkg cusparse, type SpMatStorage int32` [Go targets: darwin-arm64] (`cusparseSpMatStorage_t`).
-- Added: `pkg cusparse, type SymmetryType int32` [Go targets: darwin-arm64] (`cusparseSymmetryType_t`).
+- Added: `pkg cusparse, const General` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_GENERAL`).
+- Added: `pkg cusparse, const Hermitian` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_HERMITIAN`).
+- Added: `pkg cusparse, const ParamAlg` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_PARAM_ALG`).
+- Added: `pkg cusparse, const ParamBuffer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_PARAM_BUFFER`).
+- Added: `pkg cusparse, const ParamOp` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_PARAM_OP`).
+- Added: `pkg cusparse, const SpmatConvertAlgDefault` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT`).
+- Added: `pkg cusparse, const SpmatStorage` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMAT_STORAGE`).
+- Added: `pkg cusparse, const SpmatSymmetryType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPMAT_SYMMETRY_TYPE`).
+- Added: `pkg cusparse, const SpsvALG1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPSV_ALG1`).
+- Added: `pkg cusparse, const SpsvALG2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SPSV_ALG2`).
+- Added: `pkg cusparse, const StoreFull` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_STORE_FULL`).
+- Added: `pkg cusparse, const StoreLower` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_STORE_LOWER`).
+- Added: `pkg cusparse, const StoreUpper` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_STORE_UPPER`).
+- Added: `pkg cusparse, const Symmetric` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUSPARSE_SYMMETRIC`).
+- Added: `pkg cusparse, type ApiParam int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseApiParam_t`).
+- Added: `pkg cusparse, type SpMVDescr uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMVDescr_t`).
+- Added: `pkg cusparse, type SpMatConvertAlg int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatConvertAlg_t`).
+- Added: `pkg cusparse, type SpMatConvertDescr uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatConvertDescr_t`).
+- Added: `pkg cusparse, type SpMatPointers struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatPointers_t`).
+- Added: `pkg cusparse, type SpMatPointers struct, Data [8]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatPointers_t.data`).
+- Added: `pkg cusparse, type SpMatPointers struct, Format Format` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatPointers_t.format`).
+- Added: `pkg cusparse, type SpMatSizes struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatSizes_t`).
+- Added: `pkg cusparse, type SpMatSizes struct, Data [8]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatSizes_t.data`).
+- Added: `pkg cusparse, type SpMatSizes struct, Format Format` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatSizes_t.format`).
+- Added: `pkg cusparse, type SpMatStorage int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSpMatStorage_t`).
+- Added: `pkg cusparse, type SymmetryType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cusparseSymmetryType_t`).
 
 ### driver
 
@@ -3480,47 +3480,47 @@ CUDA 13.5 (driver r620).
 
 Component version: `13.5.37`. Source profile: `profiles/linux-x86_64/cuda-13.5.0/redistrib.json`; archive SHA256 `26ca1b8963ce1b73e0e77113c711730545cacaaee7233c0526477d96d4c621fe`.
 
-- Added: `pkg driver, const CoredumpSkipTensorMemory` [Go targets: darwin-arm64] (`CU_COREDUMP_SKIP_TENSOR_MEMORY`).
-- Added: `pkg driver, const DevAttrTensorMapLargeTensorMinSize` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_TENSOR_MAP_LARGE_TENSOR_MIN_SIZE`).
-- Added: `pkg driver, const DevAttrVulkanCigStreamsSupported` [Go targets: darwin-arm64] (`CU_DEVICE_ATTRIBUTE_VULKAN_CIG_STREAMS_SUPPORTED`).
-- Added: `pkg driver, const DevSmResourceGroupLocalityDomainSupplementalSms` [Go targets: darwin-arm64] (`CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS`).
-- Added: `pkg driver, const FabricCopyOperandTypeLogicalEndpoint` [Go targets: darwin-arm64] (`CU_FABRIC_COPY_OPERAND_TYPE_LOGICAL_ENDPOINT`).
-- Added: `pkg driver, const FabricCopyOperandTypePointer` [Go targets: darwin-arm64] (`CU_FABRIC_COPY_OPERAND_TYPE_POINTER`).
-- Added: `pkg driver, const GraphDebugDotFlagsFabricCpyBatchNodeParams` [Go targets: darwin-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_FABRIC_CPY_BATCH_NODE_PARAMS`).
-- Added: `pkg driver, const GraphDebugDotFlagsMemcpyBatchNodeParams` [Go targets: darwin-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_MEMCPY_BATCH_NODE_PARAMS`).
-- Added: `pkg driver, const GraphNodeTypeExternalEngine` [Go targets: darwin-arm64] (`CU_GRAPH_NODE_TYPE_EXTERNAL_ENGINE`).
-- Added: `pkg driver, const GraphNodeTypeFabricCpyBatch` [Go targets: darwin-arm64] (`CU_GRAPH_NODE_TYPE_FABRIC_CPY_BATCH`).
-- Added: `pkg driver, const GraphNodeTypeMemcpyBatch` [Go targets: darwin-arm64] (`CU_GRAPH_NODE_TYPE_MEMCPY_BATCH`).
-- Added: `pkg driver, const StreamCigDataTypeVulkanCommandBufferHandleNv` [Go targets: darwin-arm64] (`STREAM_CIG_DATA_TYPE_VULKAN_COMMAND_BUFFER_HANDLE_NV`).
-- Added: `pkg driver, const TensorMapAllocClassAuto` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_AUTO`).
-- Added: `pkg driver, const TensorMapAllocClassLarge` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_LARGE`).
-- Added: `pkg driver, const TensorMapAllocClassSmall` [Go targets: darwin-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_SMALL`).
-- Added: `pkg driver, func TensorMapSetAllocationClass(*TensorMap, TensorMapAllocClass, *TensorMapAllocClass) error` [Go targets: darwin-arm64] (`cuTensorMapSetAllocationClass`); check `HasTensorMapSetAllocationClass`.
-- Added: `pkg driver, method (Stream) FabricCpyBatchAsync(uint, *FabricCopyBatchOp, uint64) error` [Go targets: darwin-arm64] (`cuFabricCpyBatchAsync`); check `HasFabricCpyBatchAsync`.
-- Added: `pkg driver, type FabricCopyBatchOp struct` [Go targets: darwin-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1`).
-- Added: `pkg driver, type FabricCopyBatchOp struct, Dst FabricCpyOperand` [Go targets: darwin-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.dst`).
-- Added: `pkg driver, type FabricCopyBatchOp struct, Flags uint32` [Go targets: darwin-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.flags`).
-- Added: `pkg driver, type FabricCopyBatchOp struct, Size uint` [Go targets: darwin-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.size`).
-- Added: `pkg driver, type FabricCopyBatchOp struct, Src FabricCpyOperand` [Go targets: darwin-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.src`).
-- Added: `pkg driver, type FabricCpyBatchNodeParams struct` [Go targets: darwin-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1`).
-- Added: `pkg driver, type FabricCpyBatchNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.anonymousUnion`).
-- Added: `pkg driver, type FabricCpyBatchNodeParams struct, Flags uint64` [Go targets: darwin-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.flags`).
-- Added: `pkg driver, type FabricCpyBatchNodeParams struct, NumOps uint` [Go targets: darwin-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.numOps`).
-- Added: `pkg driver, type FabricCpyBatchNodeParams struct, OpList uintptr` [Go targets: darwin-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.opList`).
-- Added: `pkg driver, type FabricCpyOperand struct` [Go targets: darwin-arm64] (`CUfabricCpyOperand`).
-- Added: `pkg driver, type FabricCpyOperand struct, Op [2]uint64` [Go targets: darwin-arm64] (`CUfabricCpyOperand.op`).
-- Added: `pkg driver, type FabricCpyOperand struct, Type FabricCpyOperandType` [Go targets: darwin-arm64] (`CUfabricCpyOperand.type`).
-- Added: `pkg driver, type FabricCpyOperandType int32` [Go targets: darwin-arm64] (`CUfabricCpyOperandType`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.anonymousUnion`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, Attrs uintptr` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.attrs`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, AttrsIdxs uintptr` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.attrsIdxs`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, Count uint` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.count`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, Dsts uintptr` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.dsts`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, NumAttrs uint` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.numAttrs`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, Sizes uintptr` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.sizes`).
-- Added: `pkg driver, type MemcpyBatchNodeParams struct, Srcs uintptr` [Go targets: darwin-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.srcs`).
-- Added: `pkg driver, type TensorMapAllocClass int32` [Go targets: darwin-arm64] (`CUtensorMapAllocClass`).
+- Added: `pkg driver, const CoredumpSkipTensorMemory` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_COREDUMP_SKIP_TENSOR_MEMORY`).
+- Added: `pkg driver, const DevAttrTensorMapLargeTensorMinSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_TENSOR_MAP_LARGE_TENSOR_MIN_SIZE`).
+- Added: `pkg driver, const DevAttrVulkanCigStreamsSupported` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEVICE_ATTRIBUTE_VULKAN_CIG_STREAMS_SUPPORTED`).
+- Added: `pkg driver, const DevSmResourceGroupLocalityDomainSupplementalSms` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_DEV_SM_RESOURCE_GROUP_LOCALITY_DOMAIN_SUPPLEMENTAL_SMS`).
+- Added: `pkg driver, const FabricCopyOperandTypeLogicalEndpoint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FABRIC_COPY_OPERAND_TYPE_LOGICAL_ENDPOINT`).
+- Added: `pkg driver, const FabricCopyOperandTypePointer` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_FABRIC_COPY_OPERAND_TYPE_POINTER`).
+- Added: `pkg driver, const GraphDebugDotFlagsFabricCpyBatchNodeParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_FABRIC_CPY_BATCH_NODE_PARAMS`).
+- Added: `pkg driver, const GraphDebugDotFlagsMemcpyBatchNodeParams` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_DEBUG_DOT_FLAGS_MEMCPY_BATCH_NODE_PARAMS`).
+- Added: `pkg driver, const GraphNodeTypeExternalEngine` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_NODE_TYPE_EXTERNAL_ENGINE`).
+- Added: `pkg driver, const GraphNodeTypeFabricCpyBatch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_NODE_TYPE_FABRIC_CPY_BATCH`).
+- Added: `pkg driver, const GraphNodeTypeMemcpyBatch` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_GRAPH_NODE_TYPE_MEMCPY_BATCH`).
+- Added: `pkg driver, const StreamCigDataTypeVulkanCommandBufferHandleNv` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`STREAM_CIG_DATA_TYPE_VULKAN_COMMAND_BUFFER_HANDLE_NV`).
+- Added: `pkg driver, const TensorMapAllocClassAuto` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_AUTO`).
+- Added: `pkg driver, const TensorMapAllocClassLarge` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_LARGE`).
+- Added: `pkg driver, const TensorMapAllocClassSmall` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CU_TENSOR_MAP_ALLOC_CLASS_SMALL`).
+- Added: `pkg driver, func TensorMapSetAllocationClass(*TensorMap, TensorMapAllocClass, *TensorMapAllocClass) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuTensorMapSetAllocationClass`); check `HasTensorMapSetAllocationClass`.
+- Added: `pkg driver, method (Stream) FabricCpyBatchAsync(uint, *FabricCopyBatchOp, uint64) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`cuFabricCpyBatchAsync`); check `HasFabricCpyBatchAsync`.
+- Added: `pkg driver, type FabricCopyBatchOp struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1`).
+- Added: `pkg driver, type FabricCopyBatchOp struct, Dst FabricCpyOperand` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.dst`).
+- Added: `pkg driver, type FabricCopyBatchOp struct, Flags uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.flags`).
+- Added: `pkg driver, type FabricCopyBatchOp struct, Size uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.size`).
+- Added: `pkg driver, type FabricCopyBatchOp struct, Src FabricCpyOperand` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_COPY_BATCH_OP_v1.src`).
+- Added: `pkg driver, type FabricCpyBatchNodeParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1`).
+- Added: `pkg driver, type FabricCpyBatchNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.anonymousUnion`).
+- Added: `pkg driver, type FabricCpyBatchNodeParams struct, Flags uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.flags`).
+- Added: `pkg driver, type FabricCpyBatchNodeParams struct, NumOps uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.numOps`).
+- Added: `pkg driver, type FabricCpyBatchNodeParams struct, OpList uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_FABRIC_CPY_BATCH_NODE_PARAMS_V1.opList`).
+- Added: `pkg driver, type FabricCpyOperand struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUfabricCpyOperand`).
+- Added: `pkg driver, type FabricCpyOperand struct, Op [2]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUfabricCpyOperand.op`).
+- Added: `pkg driver, type FabricCpyOperand struct, Type FabricCpyOperandType` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUfabricCpyOperand.type`).
+- Added: `pkg driver, type FabricCpyOperandType int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUfabricCpyOperandType`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, AnonymousUnion [1]uint64` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.anonymousUnion`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, Attrs uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.attrs`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, AttrsIdxs uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.attrsIdxs`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, Count uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.count`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, Dsts uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.dsts`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, NumAttrs uint` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.numAttrs`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, Sizes uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.sizes`).
+- Added: `pkg driver, type MemcpyBatchNodeParams struct, Srcs uintptr` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUDA_MEMCPY_BATCH_NODE_PARAMS_V1.srcs`).
+- Added: `pkg driver, type TensorMapAllocClass int32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`CUtensorMapAllocClass`).
 
 ### nvfatbin
 
@@ -3540,68 +3540,68 @@ CUDA 13.5 (driver r620).
 
 Component version: `13.5.37`. Source profile: `profiles/linux-x86_64/cuda-13.5.0/redistrib.json`; archive SHA256 `ee538298c74e566b5bdcc1f5960adb1ef4735d7619f14b365740866543a62260`.
 
-- Added: `pkg nvml, const CcSystemCpuCapsAmdSevTio` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SEV_TIO`).
-- Added: `pkg nvml, const CcSystemCpuCapsArmCca` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_ARM_CCA`).
-- Added: `pkg nvml, const CcSystemCpuCapsIntelTdxConnect` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_INTEL_TDX_CONNECT`).
-- Added: `pkg nvml, const CcSystemFeatureBmsaiEnabled` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_FEATURE_BMSAI_ENABLED`).
-- Added: `pkg nvml, const CcSystemGpusCcBmsaiCapable` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_GPUS_CC_BMSAI_CAPABLE`).
-- Added: `pkg nvml, const CcSystemTdispStateDisabled` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_DISABLED`).
-- Added: `pkg nvml, const CcSystemTdispStateNotReady` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_NOT_READY`).
-- Added: `pkg nvml, const CcSystemTdispStateReady` [Go targets: darwin-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_READY`).
-- Added: `pkg nvml, const DeviceVgpuCapUvmStun` [Go targets: darwin-arm64] (`NVML_DEVICE_VGPU_CAP_UVM_STUN`).
-- Added: `pkg nvml, const FieldDevGpuTemp` [Go targets: darwin-arm64] (`NVML_FI_DEV_GPU_TEMP`).
-- Added: `pkg nvml, const FieldPwrSmoothingLimitedTime` [Go targets: darwin-arm64] (`NVML_FI_PWR_SMOOTHING_LIMITED_TIME`).
-- Added: `pkg nvml, const NvlinkMaxRemapTableEntriesV2` [Go targets: darwin-arm64] (`NVML_NVLINK_MAX_REMAP_TABLE_ENTRIES_V2`).
-- Added: `pkg nvml, const NvlinkNvleAes256GcmKeySizeBytes` [Go targets: darwin-arm64] (`NVML_NVLINK_NVLE_AES_256_GCM_KEY_SIZE_BYTES`).
-- Added: `pkg nvml, const NvlinkNvlePrivateInfoSize` [Go targets: darwin-arm64] (`NVML_NVLINK_NVLE_PRIVATE_INFO_SIZE`).
-- Added: `pkg nvml, const NvlinkRemapTableEntriesChunk` [Go targets: darwin-arm64] (`NVML_NVLINK_REMAP_TABLE_ENTRIES_CHUNK`).
-- New variant: `pkg nvml, func SystemGetConfComputeSettingsV2(*SystemConfComputeSettingsV2) error` [Go targets: darwin-arm64] (`nvmlSystemGetConfComputeSettings_v2`); check `HasSystemGetConfComputeSettingsV2`.
-- New variant: `pkg nvml, method (Device) GpuUptime(*GpuUptimeV1) error` [Go targets: darwin-arm64] (`nvmlDeviceGetGpuUptime_v1`); check `HasDeviceGetGpuUptime`.
-- New variant: `pkg nvml, method (Device) LockNvlinkRemapTable() (NvlinkLockRemapTableV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceLockNvlinkRemapTable_v1`); check `HasDeviceLockNvlinkRemapTable`.
-- New variant: `pkg nvml, method (Device) NvLinkInfoV3() (NvLinkInfoV3, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvLinkInfo_v3`); check `HasDeviceGetNvLinkInfoV3`.
-- New variant: `pkg nvml, method (Device) NvlinkNvlePrivateInfo() (NvlinkNvlePrivateInfoV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvlinkNvlePrivateInfo_v1`); check `HasDeviceGetNvlinkNvlePrivateInfo`.
-- New variant: `pkg nvml, method (Device) NvlinkRemapTableInfo() (NvlinkGetRemapTableInfoV1, error)` [Go targets: darwin-arm64] (`nvmlDeviceGetNvlinkRemapTableInfo_v1`); check `HasDeviceGetNvlinkRemapTableInfo`.
-- New variant: `pkg nvml, method (Device) SetNvlinkNvleReady(*NvlinkSetNvleReadyV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetNvlinkNvleReady_v1`); check `HasDeviceSetNvlinkNvleReady`.
-- New variant: `pkg nvml, method (Device) SetupNvlinkNvleEncryptionKey(*NvlinkSetupNvleEncryptionKeyV1) error` [Go targets: darwin-arm64] (`nvmlDeviceSetupNvlinkNvleEncryptionKey_v1`); check `HasDeviceSetupNvlinkNvleEncryptionKey`.
-- Added: `pkg nvml, type GpuUptimeV1 struct` [Go targets: darwin-arm64] (`nvmlGpuUptime_v1_t`).
-- Added: `pkg nvml, type GpuUptimeV1 struct, Uptime uint32` [Go targets: darwin-arm64] (`nvmlGpuUptime_v1_t.uptime`).
-- Added: `pkg nvml, type NvLinkInfoV3 struct` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v3_t`).
-- Added: `pkg nvml, type NvLinkInfoV3 struct, FirmwareInfo NvlinkFirmwareInfo` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v3_t.firmwareInfo`).
-- Added: `pkg nvml, type NvLinkInfoV3 struct, IsNvleEnabled uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v3_t.isNvleEnabled`).
-- Added: `pkg nvml, type NvLinkInfoV3 struct, IsNvleReady uint32` [Go targets: darwin-arm64] (`nvmlNvLinkInfo_v3_t.isNvleReady`).
-- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t`).
-- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, Alid uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.alid`).
-- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, FlaRemapTabAddr [4096]uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.flaRemapTabAddr`).
-- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, GpaRemapTabAddr [4096]uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.gpaRemapTabAddr`).
-- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, RemapTabSize uint32` [Go targets: darwin-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.remapTabSize`).
-- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkLockRemapTable_v1_t`).
-- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct, BRemapTableLockDisabled uint8` [Go targets: darwin-arm64] (`nvmlNvlinkLockRemapTable_v1_t.bRemapTableLockDisabled`).
-- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct, BRemapTableLocked uint8` [Go targets: darwin-arm64] (`nvmlNvlinkLockRemapTable_v1_t.bRemapTableLocked`).
-- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t`).
-- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct, Data [256]uint8` [Go targets: darwin-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t.data`).
-- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct, Size uint32` [Go targets: darwin-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t.size`).
-- Added: `pkg nvml, type NvlinkSetNvleReadyV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkSetNvleReady_v1_t`).
-- Added: `pkg nvml, type NvlinkSetNvleReadyV1 struct, BNvleReady uint8` [Go targets: darwin-arm64] (`nvmlNvlinkSetNvleReady_v1_t.bNvleReady`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, LocalGpuAlid uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.localGpuAlid`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, LocalGpuNvlePrivateInfo NvlinkNvlePrivateInfoV1` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.localGpuNvlePrivateInfo`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, NvleKey [32]uint8` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.nvleKey`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, RemoteGpuAlid uint32` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.remoteGpuAlid`).
-- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, RemoteGpuNvlePrivateInfo NvlinkNvlePrivateInfoV1` [Go targets: darwin-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.remoteGpuNvlePrivateInfo`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, CcFeature uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.ccFeature`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, DevToolsMode uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.devToolsMode`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, Environment uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.environment`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, MultiGpuMode uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.multiGpuMode`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, TdispState uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.tdispState`).
-- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, Version uint32` [Go targets: darwin-arm64] (`nvmlSystemConfComputeSettings_v2_t.version`).
+- Added: `pkg nvml, const CcSystemCpuCapsAmdSevTio` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_AMD_SEV_TIO`).
+- Added: `pkg nvml, const CcSystemCpuCapsArmCca` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_ARM_CCA`).
+- Added: `pkg nvml, const CcSystemCpuCapsIntelTdxConnect` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_CPU_CAPS_INTEL_TDX_CONNECT`).
+- Added: `pkg nvml, const CcSystemFeatureBmsaiEnabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_FEATURE_BMSAI_ENABLED`).
+- Added: `pkg nvml, const CcSystemGpusCcBmsaiCapable` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_GPUS_CC_BMSAI_CAPABLE`).
+- Added: `pkg nvml, const CcSystemTdispStateDisabled` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_DISABLED`).
+- Added: `pkg nvml, const CcSystemTdispStateNotReady` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_NOT_READY`).
+- Added: `pkg nvml, const CcSystemTdispStateReady` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_CC_SYSTEM_TDISP_STATE_READY`).
+- Added: `pkg nvml, const DeviceVgpuCapUvmStun` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_DEVICE_VGPU_CAP_UVM_STUN`).
+- Added: `pkg nvml, const FieldDevGpuTemp` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_DEV_GPU_TEMP`).
+- Added: `pkg nvml, const FieldPwrSmoothingLimitedTime` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_FI_PWR_SMOOTHING_LIMITED_TIME`).
+- Added: `pkg nvml, const NvlinkMaxRemapTableEntriesV2` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_MAX_REMAP_TABLE_ENTRIES_V2`).
+- Added: `pkg nvml, const NvlinkNvleAes256GcmKeySizeBytes` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_NVLE_AES_256_GCM_KEY_SIZE_BYTES`).
+- Added: `pkg nvml, const NvlinkNvlePrivateInfoSize` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_NVLE_PRIVATE_INFO_SIZE`).
+- Added: `pkg nvml, const NvlinkRemapTableEntriesChunk` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`NVML_NVLINK_REMAP_TABLE_ENTRIES_CHUNK`).
+- New variant: `pkg nvml, func SystemGetConfComputeSettingsV2(*SystemConfComputeSettingsV2) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemGetConfComputeSettings_v2`); check `HasSystemGetConfComputeSettingsV2`.
+- New variant: `pkg nvml, method (Device) GpuUptime(*GpuUptimeV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetGpuUptime_v1`); check `HasDeviceGetGpuUptime`.
+- New variant: `pkg nvml, method (Device) LockNvlinkRemapTable() (NvlinkLockRemapTableV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceLockNvlinkRemapTable_v1`); check `HasDeviceLockNvlinkRemapTable`.
+- New variant: `pkg nvml, method (Device) NvLinkInfoV3() (NvLinkInfoV3, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvLinkInfo_v3`); check `HasDeviceGetNvLinkInfoV3`.
+- New variant: `pkg nvml, method (Device) NvlinkNvlePrivateInfo() (NvlinkNvlePrivateInfoV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvlinkNvlePrivateInfo_v1`); check `HasDeviceGetNvlinkNvlePrivateInfo`.
+- New variant: `pkg nvml, method (Device) NvlinkRemapTableInfo() (NvlinkGetRemapTableInfoV1, error)` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceGetNvlinkRemapTableInfo_v1`); check `HasDeviceGetNvlinkRemapTableInfo`.
+- New variant: `pkg nvml, method (Device) SetNvlinkNvleReady(*NvlinkSetNvleReadyV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetNvlinkNvleReady_v1`); check `HasDeviceSetNvlinkNvleReady`.
+- New variant: `pkg nvml, method (Device) SetupNvlinkNvleEncryptionKey(*NvlinkSetupNvleEncryptionKeyV1) error` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlDeviceSetupNvlinkNvleEncryptionKey_v1`); check `HasDeviceSetupNvlinkNvleEncryptionKey`.
+- Added: `pkg nvml, type GpuUptimeV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuUptime_v1_t`).
+- Added: `pkg nvml, type GpuUptimeV1 struct, Uptime uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlGpuUptime_v1_t.uptime`).
+- Added: `pkg nvml, type NvLinkInfoV3 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v3_t`).
+- Added: `pkg nvml, type NvLinkInfoV3 struct, FirmwareInfo NvlinkFirmwareInfo` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v3_t.firmwareInfo`).
+- Added: `pkg nvml, type NvLinkInfoV3 struct, IsNvleEnabled uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v3_t.isNvleEnabled`).
+- Added: `pkg nvml, type NvLinkInfoV3 struct, IsNvleReady uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvLinkInfo_v3_t.isNvleReady`).
+- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t`).
+- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, Alid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.alid`).
+- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, FlaRemapTabAddr [4096]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.flaRemapTabAddr`).
+- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, GpaRemapTabAddr [4096]uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.gpaRemapTabAddr`).
+- Added: `pkg nvml, type NvlinkGetRemapTableInfoV1 struct, RemapTabSize uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkGetRemapTableInfo_v1_t.remapTabSize`).
+- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkLockRemapTable_v1_t`).
+- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct, BRemapTableLockDisabled uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkLockRemapTable_v1_t.bRemapTableLockDisabled`).
+- Added: `pkg nvml, type NvlinkLockRemapTableV1 struct, BRemapTableLocked uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkLockRemapTable_v1_t.bRemapTableLocked`).
+- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t`).
+- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct, Data [256]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t.data`).
+- Added: `pkg nvml, type NvlinkNvlePrivateInfoV1 struct, Size uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkNvlePrivateInfo_v1_t.size`).
+- Added: `pkg nvml, type NvlinkSetNvleReadyV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetNvleReady_v1_t`).
+- Added: `pkg nvml, type NvlinkSetNvleReadyV1 struct, BNvleReady uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetNvleReady_v1_t.bNvleReady`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, LocalGpuAlid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.localGpuAlid`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, LocalGpuNvlePrivateInfo NvlinkNvlePrivateInfoV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.localGpuNvlePrivateInfo`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, NvleKey [32]uint8` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.nvleKey`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, RemoteGpuAlid uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.remoteGpuAlid`).
+- Added: `pkg nvml, type NvlinkSetupNvleEncryptionKeyV1 struct, RemoteGpuNvlePrivateInfo NvlinkNvlePrivateInfoV1` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlNvlinkSetupNvleEncryptionKey_v1_t.remoteGpuNvlePrivateInfo`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, CcFeature uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.ccFeature`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, DevToolsMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.devToolsMode`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, Environment uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.environment`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, MultiGpuMode uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.multiGpuMode`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, TdispState uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.tdispState`).
+- Added: `pkg nvml, type SystemConfComputeSettingsV2 struct, Version uint32` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`nvmlSystemConfComputeSettings_v2_t.version`).
 
 ### nvrtc
 
 Component version: `13.5.37`. Source profile: `profiles/linux-x86_64/cuda-13.5.0/redistrib.json`; archive SHA256 `aa4df05e6d97304a1443af87690f20a7a38b0fef4169d34cf30c860ba5ee28fa`.
 
-- Added: `pkg nvrtc, option --tile-preview` [Go targets: darwin-arm64] (`option:--tile-preview`).
-- Added: `pkg nvrtc, option -tile-preview` [Go targets: darwin-arm64] (`option:-tile-preview`).
+- Added: `pkg nvrtc, option --tile-preview` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:--tile-preview`).
+- Added: `pkg nvrtc, option -tile-preview` [Go targets: darwin-arm64,linux-amd64,linux-arm64] (`option:-tile-preview`).
 
 ### nvvm
 

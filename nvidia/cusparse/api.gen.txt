@@ -12,709 +12,709 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"12.8.2.51","archive_sha256":"291ed8fe182ef19774363ea8194a760098fd24ffd39dae06145f06b5f237d2e2","inputs":[{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/cusparse/cuda-13.3/history-source.json","sha256":"65108f8135688e2d33f5035236779967dc9d0873b27cfb726f61012eb3e8e5b3"},{"path":"pinned/cusparse/cuda-13.3/include/cusparse.h","sha256":"76c4ca9c08a101291c987776a42c03fa436202ac9fe970a02280452c8d1ee222"},{"path":"pinned/driver/cuda-13.3/history-source.json","sha256":"e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"},{"path":"pinned/driver/cuda-13.3/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.3/include/cuComplex.h","sha256":"5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"},{"path":"pinned/driver/cuda-13.3/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.3/include/driver_types.h","sha256":"b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"},{"path":"pinned/driver/cuda-13.3/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.3/include/cuda_runtime_api.h","sha256":"a848e416776a49904e8bace4bd377c0c5b379461e6bb2fb8accb7e6162c3a96d"},{"path":"pinned/driver/cuda-13.3/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.3/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.3/include/library_types.h","sha256":"7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"},{"path":"pinned/driver/cuda-13.3/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.3/history-source.json","sha256":"7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"},{"path":"pinned/cuda_crt/cuda-13.3/history-source.json","sha256":"0387e718b2a5ace8cc64240c4b923280f8ce0f0842d55cd9dc0b03f5dbab5de8"},{"path":"pinned/cuda_crt/cuda-13.3/include/crt/host_defines.h","sha256":"dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"12.8.6.49","archive_sha256":"a6b0e29003dac4aec7507dcfc100383cad53c77164e9cafb0dac7ae42ba9b2bd","inputs":[{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/cusparse/cuda-13.4/history-source.json","sha256":"21c08c31774126ff2356b43e65135b804b2016caa82f653e6d02f524c6fabc20"},{"path":"pinned/cusparse/cuda-13.4/include/cusparse.h","sha256":"65749b43a6acd035d3923e718f9a8f18d49d1e76d35dad85ea5331d1a851073b"},{"path":"pinned/driver/cuda-13.4/history-source.json","sha256":"a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"},{"path":"pinned/driver/cuda-13.4/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.4/include/cuComplex.h","sha256":"5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"},{"path":"pinned/driver/cuda-13.4/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.4/include/driver_types.h","sha256":"601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"},{"path":"pinned/driver/cuda-13.4/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.4/include/cuda_runtime_api.h","sha256":"2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"},{"path":"pinned/driver/cuda-13.4/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.4/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.4/include/library_types.h","sha256":"f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"},{"path":"pinned/driver/cuda-13.4/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.4/history-source.json","sha256":"5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"},{"path":"pinned/cuda_crt/cuda-13.4/history-source.json","sha256":"0c85ed790907803ce81f6497910c49394d061a707f1c305274a5e3747bc635c2"},{"path":"pinned/cuda_crt/cuda-13.4/include/crt/host_defines.h","sha256":"11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"12.9.4.2","archive_sha256":"bc90a058028deb92f5c22f60d68a82bb6bb6ecff7bdb480591c99fe81d4cef2c","inputs":[{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/cusparse/cuda-13.5/history-source.json","sha256":"9fcd4b031e10c0220afbef52dd95ae7bbd86efa4c726d5f520d24bae885011c6"},{"path":"pinned/cusparse/cuda-13.5/include/cusparse.h","sha256":"dda2149ec59c37df146525a925d03210256bbbfe637ac029ed42b059256f2481"},{"path":"pinned/driver/cuda-13.5/history-source.json","sha256":"284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"},{"path":"pinned/driver/cuda-13.5/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.5/include/cuComplex.h","sha256":"5a9720a5a88f854fe8f6c4cf31c353119bb25c321cf31deccf8754592ced2f68"},{"path":"pinned/driver/cuda-13.5/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.5/include/driver_types.h","sha256":"ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"},{"path":"pinned/driver/cuda-13.5/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.5/include/cuda_runtime_api.h","sha256":"f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"},{"path":"pinned/driver/cuda-13.5/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.5/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.5/include/library_types.h","sha256":"f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"},{"path":"pinned/driver/cuda-13.5/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.5/history-source.json","sha256":"f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"},{"path":"pinned/cuda_crt/cuda-13.5/history-source.json","sha256":"2fa0e551ab966ad8c4b6cdb9866909dcf1cda36b8a87de0ac3399a02a7195d89"},{"path":"pinned/cuda_crt/cuda-13.5/include/crt/host_defines.h","sha256":"263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"}]}
-pkg cusparse, const ActionNumeric = 1 # c=CUSPARSE_ACTION_NUMERIC platform=darwin-arm64
-pkg cusparse, const ActionNumeric Action # c=CUSPARSE_ACTION_NUMERIC platform=darwin-arm64
-pkg cusparse, const ActionSymbolic = 0 # c=CUSPARSE_ACTION_SYMBOLIC platform=darwin-arm64
-pkg cusparse, const ActionSymbolic Action # c=CUSPARSE_ACTION_SYMBOLIC platform=darwin-arm64
-pkg cusparse, const C16BF = 15 # c=CUDA_C_16BF platform=darwin-arm64
-pkg cusparse, const C16BF DataType # c=CUDA_C_16BF platform=darwin-arm64
-pkg cusparse, const C16F = 6 # c=CUDA_C_16F platform=darwin-arm64
-pkg cusparse, const C16F DataType # c=CUDA_C_16F platform=darwin-arm64
-pkg cusparse, const C16I = 21 # c=CUDA_C_16I platform=darwin-arm64
-pkg cusparse, const C16I DataType # c=CUDA_C_16I platform=darwin-arm64
-pkg cusparse, const C16U = 23 # c=CUDA_C_16U platform=darwin-arm64
-pkg cusparse, const C16U DataType # c=CUDA_C_16U platform=darwin-arm64
-pkg cusparse, const C32F = 4 # c=CUDA_C_32F platform=darwin-arm64
-pkg cusparse, const C32F DataType # c=CUDA_C_32F platform=darwin-arm64
-pkg cusparse, const C32I = 11 # c=CUDA_C_32I platform=darwin-arm64
-pkg cusparse, const C32I DataType # c=CUDA_C_32I platform=darwin-arm64
-pkg cusparse, const C32U = 13 # c=CUDA_C_32U platform=darwin-arm64
-pkg cusparse, const C32U DataType # c=CUDA_C_32U platform=darwin-arm64
-pkg cusparse, const C4I = 17 # c=CUDA_C_4I platform=darwin-arm64
-pkg cusparse, const C4I DataType # c=CUDA_C_4I platform=darwin-arm64
-pkg cusparse, const C4U = 19 # c=CUDA_C_4U platform=darwin-arm64
-pkg cusparse, const C4U DataType # c=CUDA_C_4U platform=darwin-arm64
-pkg cusparse, const C64F = 5 # c=CUDA_C_64F platform=darwin-arm64
-pkg cusparse, const C64F DataType # c=CUDA_C_64F platform=darwin-arm64
-pkg cusparse, const C64I = 25 # c=CUDA_C_64I platform=darwin-arm64
-pkg cusparse, const C64I DataType # c=CUDA_C_64I platform=darwin-arm64
-pkg cusparse, const C64U = 27 # c=CUDA_C_64U platform=darwin-arm64
-pkg cusparse, const C64U DataType # c=CUDA_C_64U platform=darwin-arm64
-pkg cusparse, const C8I = 7 # c=CUDA_C_8I platform=darwin-arm64
-pkg cusparse, const C8I DataType # c=CUDA_C_8I platform=darwin-arm64
-pkg cusparse, const C8U = 9 # c=CUDA_C_8U platform=darwin-arm64
-pkg cusparse, const C8U DataType # c=CUDA_C_8U platform=darwin-arm64
-pkg cusparse, const ColorALG0 = 0 # c=CUSPARSE_COLOR_ALG0 platform=darwin-arm64
-pkg cusparse, const ColorALG0 ColorAlg # c=CUSPARSE_COLOR_ALG0 platform=darwin-arm64
-pkg cusparse, const ColorALG1 = 1 # c=CUSPARSE_COLOR_ALG1 platform=darwin-arm64
-pkg cusparse, const ColorALG1 ColorAlg # c=CUSPARSE_COLOR_ALG1 platform=darwin-arm64
-pkg cusparse, const Csr2cscALG1 = 1 # c=CUSPARSE_CSR2CSC_ALG1 platform=darwin-arm64
-pkg cusparse, const Csr2cscALG1 Csr2CscAlg # c=CUSPARSE_CSR2CSC_ALG1 platform=darwin-arm64
-pkg cusparse, const Csr2cscAlgDefault = 1 # c=CUSPARSE_CSR2CSC_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const Csr2cscAlgDefault Csr2CscAlg # c=CUSPARSE_CSR2CSC_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const DensetosparseAlgDefault = 0 # c=CUSPARSE_DENSETOSPARSE_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const DensetosparseAlgDefault DenseToSparseAlg # c=CUSPARSE_DENSETOSPARSE_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const DiagTypeNonUnit = 0 # c=CUSPARSE_DIAG_TYPE_NON_UNIT platform=darwin-arm64
-pkg cusparse, const DiagTypeNonUnit DiagType # c=CUSPARSE_DIAG_TYPE_NON_UNIT platform=darwin-arm64
-pkg cusparse, const DiagTypeUnit = 1 # c=CUSPARSE_DIAG_TYPE_UNIT platform=darwin-arm64
-pkg cusparse, const DiagTypeUnit DiagType # c=CUSPARSE_DIAG_TYPE_UNIT platform=darwin-arm64
-pkg cusparse, const DirectionColumn = 1 # c=CUSPARSE_DIRECTION_COLUMN platform=darwin-arm64
-pkg cusparse, const DirectionColumn Direction # c=CUSPARSE_DIRECTION_COLUMN platform=darwin-arm64
-pkg cusparse, const DirectionRow = 0 # c=CUSPARSE_DIRECTION_ROW platform=darwin-arm64
-pkg cusparse, const DirectionRow Direction # c=CUSPARSE_DIRECTION_ROW platform=darwin-arm64
-pkg cusparse, const ErrAllocFailed = 2 # c=CUSPARSE_STATUS_ALLOC_FAILED platform=darwin-arm64
-pkg cusparse, const ErrAllocFailed Result # c=CUSPARSE_STATUS_ALLOC_FAILED platform=darwin-arm64
-pkg cusparse, const ErrArchMismatch = 4 # c=CUSPARSE_STATUS_ARCH_MISMATCH platform=darwin-arm64
-pkg cusparse, const ErrArchMismatch Result # c=CUSPARSE_STATUS_ARCH_MISMATCH platform=darwin-arm64
-pkg cusparse, const ErrExecutionFailed = 6 # c=CUSPARSE_STATUS_EXECUTION_FAILED platform=darwin-arm64
-pkg cusparse, const ErrExecutionFailed Result # c=CUSPARSE_STATUS_EXECUTION_FAILED platform=darwin-arm64
-pkg cusparse, const ErrInsufficientResources = 11 # c=CUSPARSE_STATUS_INSUFFICIENT_RESOURCES platform=darwin-arm64
-pkg cusparse, const ErrInsufficientResources Result # c=CUSPARSE_STATUS_INSUFFICIENT_RESOURCES platform=darwin-arm64
-pkg cusparse, const ErrInternalError = 7 # c=CUSPARSE_STATUS_INTERNAL_ERROR platform=darwin-arm64
-pkg cusparse, const ErrInternalError Result # c=CUSPARSE_STATUS_INTERNAL_ERROR platform=darwin-arm64
-pkg cusparse, const ErrInvalidValue = 3 # c=CUSPARSE_STATUS_INVALID_VALUE platform=darwin-arm64
-pkg cusparse, const ErrInvalidValue Result # c=CUSPARSE_STATUS_INVALID_VALUE platform=darwin-arm64
-pkg cusparse, const ErrMappingError = 5 # c=CUSPARSE_STATUS_MAPPING_ERROR platform=darwin-arm64
-pkg cusparse, const ErrMappingError Result # c=CUSPARSE_STATUS_MAPPING_ERROR platform=darwin-arm64
-pkg cusparse, const ErrMatrixTypeNotSupported = 8 # c=CUSPARSE_STATUS_MATRIX_TYPE_NOT_SUPPORTED platform=darwin-arm64
-pkg cusparse, const ErrMatrixTypeNotSupported Result # c=CUSPARSE_STATUS_MATRIX_TYPE_NOT_SUPPORTED platform=darwin-arm64
-pkg cusparse, const ErrNotInitialized = 1 # c=CUSPARSE_STATUS_NOT_INITIALIZED platform=darwin-arm64
-pkg cusparse, const ErrNotInitialized Result # c=CUSPARSE_STATUS_NOT_INITIALIZED platform=darwin-arm64
-pkg cusparse, const ErrNotSupported = 10 # c=CUSPARSE_STATUS_NOT_SUPPORTED platform=darwin-arm64
-pkg cusparse, const ErrNotSupported Result # c=CUSPARSE_STATUS_NOT_SUPPORTED platform=darwin-arm64
-pkg cusparse, const ErrZeroPivot = 9 # c=CUSPARSE_STATUS_ZERO_PIVOT platform=darwin-arm64
-pkg cusparse, const ErrZeroPivot Result # c=CUSPARSE_STATUS_ZERO_PIVOT platform=darwin-arm64
-pkg cusparse, const FillModeLower = 0 # c=CUSPARSE_FILL_MODE_LOWER platform=darwin-arm64
-pkg cusparse, const FillModeLower FillMode # c=CUSPARSE_FILL_MODE_LOWER platform=darwin-arm64
-pkg cusparse, const FillModeUpper = 1 # c=CUSPARSE_FILL_MODE_UPPER platform=darwin-arm64
-pkg cusparse, const FillModeUpper FillMode # c=CUSPARSE_FILL_MODE_UPPER platform=darwin-arm64
-pkg cusparse, const FormatBlockedEll = 5 # c=CUSPARSE_FORMAT_BLOCKED_ELL platform=darwin-arm64
-pkg cusparse, const FormatBlockedEll Format # c=CUSPARSE_FORMAT_BLOCKED_ELL platform=darwin-arm64
-pkg cusparse, const FormatBsr = 6 # c=CUSPARSE_FORMAT_BSR platform=darwin-arm64
-pkg cusparse, const FormatBsr Format # c=CUSPARSE_FORMAT_BSR platform=darwin-arm64
-pkg cusparse, const FormatCoo = 3 # c=CUSPARSE_FORMAT_COO platform=darwin-arm64
-pkg cusparse, const FormatCoo Format # c=CUSPARSE_FORMAT_COO platform=darwin-arm64
-pkg cusparse, const FormatCsc = 2 # c=CUSPARSE_FORMAT_CSC platform=darwin-arm64
-pkg cusparse, const FormatCsc Format # c=CUSPARSE_FORMAT_CSC platform=darwin-arm64
-pkg cusparse, const FormatCsr = 1 # c=CUSPARSE_FORMAT_CSR platform=darwin-arm64
-pkg cusparse, const FormatCsr Format # c=CUSPARSE_FORMAT_CSR platform=darwin-arm64
-pkg cusparse, const FormatSlicedEllpack = 7 # c=CUSPARSE_FORMAT_SLICED_ELLPACK platform=darwin-arm64
-pkg cusparse, const FormatSlicedEllpack Format # c=CUSPARSE_FORMAT_SLICED_ELLPACK platform=darwin-arm64
-pkg cusparse, const General = 0 # c=CUSPARSE_GENERAL platform=darwin-arm64 since=13.5
-pkg cusparse, const General SymmetryType # c=CUSPARSE_GENERAL platform=darwin-arm64 since=13.5
-pkg cusparse, const Hermitian = 2 # c=CUSPARSE_HERMITIAN platform=darwin-arm64 since=13.5
-pkg cusparse, const Hermitian SymmetryType # c=CUSPARSE_HERMITIAN platform=darwin-arm64 since=13.5
-pkg cusparse, const Index16U = 1 # c=CUSPARSE_INDEX_16U platform=darwin-arm64
-pkg cusparse, const Index16U IndexType # c=CUSPARSE_INDEX_16U platform=darwin-arm64
-pkg cusparse, const Index32I = 2 # c=CUSPARSE_INDEX_32I platform=darwin-arm64
-pkg cusparse, const Index32I IndexType # c=CUSPARSE_INDEX_32I platform=darwin-arm64
-pkg cusparse, const Index64I = 3 # c=CUSPARSE_INDEX_64I platform=darwin-arm64
-pkg cusparse, const Index64I IndexType # c=CUSPARSE_INDEX_64I platform=darwin-arm64
-pkg cusparse, const IndexBaseOne = 1 # c=CUSPARSE_INDEX_BASE_ONE platform=darwin-arm64
-pkg cusparse, const IndexBaseOne IndexBase # c=CUSPARSE_INDEX_BASE_ONE platform=darwin-arm64
-pkg cusparse, const IndexBaseZero = 0 # c=CUSPARSE_INDEX_BASE_ZERO platform=darwin-arm64
-pkg cusparse, const IndexBaseZero IndexBase # c=CUSPARSE_INDEX_BASE_ZERO platform=darwin-arm64
-pkg cusparse, const MajorVersion = 0 # c=MAJOR_VERSION platform=darwin-arm64
-pkg cusparse, const MajorVersion LibraryPropertyType # c=MAJOR_VERSION platform=darwin-arm64
-pkg cusparse, const MatrixTypeGeneral = 0 # c=CUSPARSE_MATRIX_TYPE_GENERAL platform=darwin-arm64
-pkg cusparse, const MatrixTypeGeneral MatrixType # c=CUSPARSE_MATRIX_TYPE_GENERAL platform=darwin-arm64
-pkg cusparse, const MatrixTypeHermitian = 2 # c=CUSPARSE_MATRIX_TYPE_HERMITIAN platform=darwin-arm64
-pkg cusparse, const MatrixTypeHermitian MatrixType # c=CUSPARSE_MATRIX_TYPE_HERMITIAN platform=darwin-arm64
-pkg cusparse, const MatrixTypeSymmetric = 1 # c=CUSPARSE_MATRIX_TYPE_SYMMETRIC platform=darwin-arm64
-pkg cusparse, const MatrixTypeSymmetric MatrixType # c=CUSPARSE_MATRIX_TYPE_SYMMETRIC platform=darwin-arm64
-pkg cusparse, const MatrixTypeTriangular = 3 # c=CUSPARSE_MATRIX_TYPE_TRIANGULAR platform=darwin-arm64
-pkg cusparse, const MatrixTypeTriangular MatrixType # c=CUSPARSE_MATRIX_TYPE_TRIANGULAR platform=darwin-arm64
-pkg cusparse, const MinorVersion = 1 # c=MINOR_VERSION platform=darwin-arm64
-pkg cusparse, const MinorVersion LibraryPropertyType # c=MINOR_VERSION platform=darwin-arm64
-pkg cusparse, const OperationConjugateTranspose = 2 # c=CUSPARSE_OPERATION_CONJUGATE_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OperationConjugateTranspose Operation # c=CUSPARSE_OPERATION_CONJUGATE_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OperationNonTranspose = 0 # c=CUSPARSE_OPERATION_NON_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OperationNonTranspose Operation # c=CUSPARSE_OPERATION_NON_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OperationTranspose = 1 # c=CUSPARSE_OPERATION_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OperationTranspose Operation # c=CUSPARSE_OPERATION_TRANSPOSE platform=darwin-arm64
-pkg cusparse, const OrderCol = 1 # c=CUSPARSE_ORDER_COL platform=darwin-arm64
-pkg cusparse, const OrderCol Order # c=CUSPARSE_ORDER_COL platform=darwin-arm64
-pkg cusparse, const OrderRow = 2 # c=CUSPARSE_ORDER_ROW platform=darwin-arm64
-pkg cusparse, const OrderRow Order # c=CUSPARSE_ORDER_ROW platform=darwin-arm64
-pkg cusparse, const ParamAlg = 1 # c=CUSPARSE_PARAM_ALG platform=darwin-arm64 since=13.5
-pkg cusparse, const ParamAlg ApiParam # c=CUSPARSE_PARAM_ALG platform=darwin-arm64 since=13.5
-pkg cusparse, const ParamBuffer = 2 # c=CUSPARSE_PARAM_BUFFER platform=darwin-arm64 since=13.5
-pkg cusparse, const ParamBuffer ApiParam # c=CUSPARSE_PARAM_BUFFER platform=darwin-arm64 since=13.5
-pkg cusparse, const ParamOp = 0 # c=CUSPARSE_PARAM_OP platform=darwin-arm64 since=13.5
-pkg cusparse, const ParamOp ApiParam # c=CUSPARSE_PARAM_OP platform=darwin-arm64 since=13.5
-pkg cusparse, const PatchLevel = 2 # c=PATCH_LEVEL platform=darwin-arm64
-pkg cusparse, const PatchLevel LibraryPropertyType # c=PATCH_LEVEL platform=darwin-arm64
-pkg cusparse, const PointerModeDevice = 1 # c=CUSPARSE_POINTER_MODE_DEVICE platform=darwin-arm64
-pkg cusparse, const PointerModeDevice PointerMode # c=CUSPARSE_POINTER_MODE_DEVICE platform=darwin-arm64
-pkg cusparse, const PointerModeHost = 0 # c=CUSPARSE_POINTER_MODE_HOST platform=darwin-arm64
-pkg cusparse, const PointerModeHost PointerMode # c=CUSPARSE_POINTER_MODE_HOST platform=darwin-arm64
-pkg cusparse, const R16BF = 14 # c=CUDA_R_16BF platform=darwin-arm64
-pkg cusparse, const R16BF DataType # c=CUDA_R_16BF platform=darwin-arm64
-pkg cusparse, const R16F = 2 # c=CUDA_R_16F platform=darwin-arm64
-pkg cusparse, const R16F DataType # c=CUDA_R_16F platform=darwin-arm64
-pkg cusparse, const R16I = 20 # c=CUDA_R_16I platform=darwin-arm64
-pkg cusparse, const R16I DataType # c=CUDA_R_16I platform=darwin-arm64
-pkg cusparse, const R16U = 22 # c=CUDA_R_16U platform=darwin-arm64
-pkg cusparse, const R16U DataType # c=CUDA_R_16U platform=darwin-arm64
-pkg cusparse, const R32F = 0 # c=CUDA_R_32F platform=darwin-arm64
-pkg cusparse, const R32F DataType # c=CUDA_R_32F platform=darwin-arm64
-pkg cusparse, const R32I = 10 # c=CUDA_R_32I platform=darwin-arm64
-pkg cusparse, const R32I DataType # c=CUDA_R_32I platform=darwin-arm64
-pkg cusparse, const R32U = 12 # c=CUDA_R_32U platform=darwin-arm64
-pkg cusparse, const R32U DataType # c=CUDA_R_32U platform=darwin-arm64
-pkg cusparse, const R4F_E2M1 = 33 # c=CUDA_R_4F_E2M1 platform=darwin-arm64 since=12.8
-pkg cusparse, const R4F_E2M1 DataType # c=CUDA_R_4F_E2M1 platform=darwin-arm64 since=12.8
-pkg cusparse, const R4I = 16 # c=CUDA_R_4I platform=darwin-arm64
-pkg cusparse, const R4I DataType # c=CUDA_R_4I platform=darwin-arm64
-pkg cusparse, const R4U = 18 # c=CUDA_R_4U platform=darwin-arm64
-pkg cusparse, const R4U DataType # c=CUDA_R_4U platform=darwin-arm64
-pkg cusparse, const R64F = 1 # c=CUDA_R_64F platform=darwin-arm64
-pkg cusparse, const R64F DataType # c=CUDA_R_64F platform=darwin-arm64
-pkg cusparse, const R64I = 24 # c=CUDA_R_64I platform=darwin-arm64
-pkg cusparse, const R64I DataType # c=CUDA_R_64I platform=darwin-arm64
-pkg cusparse, const R64U = 26 # c=CUDA_R_64U platform=darwin-arm64
-pkg cusparse, const R64U DataType # c=CUDA_R_64U platform=darwin-arm64
-pkg cusparse, const R6F_E2M3 = 31 # c=CUDA_R_6F_E2M3 platform=darwin-arm64 since=12.8
-pkg cusparse, const R6F_E2M3 DataType # c=CUDA_R_6F_E2M3 platform=darwin-arm64 since=12.8
-pkg cusparse, const R6F_E3M2 = 32 # c=CUDA_R_6F_E3M2 platform=darwin-arm64 since=12.8
-pkg cusparse, const R6F_E3M2 DataType # c=CUDA_R_6F_E3M2 platform=darwin-arm64 since=12.8
-pkg cusparse, const R8FUe5m3 = 34 # c=CUDA_R_8F_UE5M3 platform=darwin-arm64 since=13.4
-pkg cusparse, const R8FUe5m3 DataType # c=CUDA_R_8F_UE5M3 platform=darwin-arm64 since=13.4
-pkg cusparse, const R8F_E4M3 = 28 # c=CUDA_R_8F_E4M3 platform=darwin-arm64
-pkg cusparse, const R8F_E4M3 DataType # c=CUDA_R_8F_E4M3 platform=darwin-arm64
-pkg cusparse, const R8F_E5M2 = 29 # c=CUDA_R_8F_E5M2 platform=darwin-arm64
-pkg cusparse, const R8F_E5M2 DataType # c=CUDA_R_8F_E5M2 platform=darwin-arm64
-pkg cusparse, const R8F_UE4M3 = 28 # c=CUDA_R_8F_UE4M3 platform=darwin-arm64 since=12.8
-pkg cusparse, const R8F_UE4M3 DataType # c=CUDA_R_8F_UE4M3 platform=darwin-arm64 since=12.8
-pkg cusparse, const R8F_UE8M0 = 30 # c=CUDA_R_8F_UE8M0 platform=darwin-arm64 since=12.8
-pkg cusparse, const R8F_UE8M0 DataType # c=CUDA_R_8F_UE8M0 platform=darwin-arm64 since=12.8
-pkg cusparse, const R8I = 3 # c=CUDA_R_8I platform=darwin-arm64
-pkg cusparse, const R8I DataType # c=CUDA_R_8I platform=darwin-arm64
-pkg cusparse, const R8U = 8 # c=CUDA_R_8U platform=darwin-arm64
-pkg cusparse, const R8U DataType # c=CUDA_R_8U platform=darwin-arm64
-pkg cusparse, const SddmmAlgDefault = 0 # c=CUSPARSE_SDDMM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SddmmAlgDefault SDDMMAlg # c=CUSPARSE_SDDMM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SolvePolicyNoLevel = 0 # c=CUSPARSE_SOLVE_POLICY_NO_LEVEL platform=darwin-arm64
-pkg cusparse, const SolvePolicyNoLevel SolvePolicy # c=CUSPARSE_SOLVE_POLICY_NO_LEVEL platform=darwin-arm64
-pkg cusparse, const SolvePolicyUseLevel = 1 # c=CUSPARSE_SOLVE_POLICY_USE_LEVEL platform=darwin-arm64
-pkg cusparse, const SolvePolicyUseLevel SolvePolicy # c=CUSPARSE_SOLVE_POLICY_USE_LEVEL platform=darwin-arm64
-pkg cusparse, const SparsetodenseAlgDefault = 0 # c=CUSPARSE_SPARSETODENSE_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SparsetodenseAlgDefault SparseToDenseAlg # c=CUSPARSE_SPARSETODENSE_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpgeamALG1 = 1 # c=CUSPARSE_SPGEAM_ALG1 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpgeamALG1 SpGEAMAlg # c=CUSPARSE_SPGEAM_ALG1 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpgeamAlgDefault = 0 # c=CUSPARSE_SPGEAM_ALG_DEFAULT platform=darwin-arm64 since=13.3
-pkg cusparse, const SpgeamAlgDefault SpGEAMAlg # c=CUSPARSE_SPGEAM_ALG_DEFAULT platform=darwin-arm64 since=13.3
-pkg cusparse, const SpgemmALG1 = 3 # c=CUSPARSE_SPGEMM_ALG1 platform=darwin-arm64
-pkg cusparse, const SpgemmALG1 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG1 platform=darwin-arm64
-pkg cusparse, const SpgemmALG2 = 4 # c=CUSPARSE_SPGEMM_ALG2 platform=darwin-arm64
-pkg cusparse, const SpgemmALG2 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG2 platform=darwin-arm64
-pkg cusparse, const SpgemmALG3 = 5 # c=CUSPARSE_SPGEMM_ALG3 platform=darwin-arm64
-pkg cusparse, const SpgemmALG3 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG3 platform=darwin-arm64
-pkg cusparse, const SpgemmCsrAlgDeterminitic = 1 # c=CUSPARSE_SPGEMM_CSR_ALG_DETERMINITIC platform=darwin-arm64
-pkg cusparse, const SpgemmCsrAlgDeterminitic SpGEMMAlg # c=CUSPARSE_SPGEMM_CSR_ALG_DETERMINITIC platform=darwin-arm64
-pkg cusparse, const SpgemmCsrAlgNondeterminitic = 2 # c=CUSPARSE_SPGEMM_CSR_ALG_NONDETERMINITIC platform=darwin-arm64
-pkg cusparse, const SpgemmCsrAlgNondeterminitic SpGEMMAlg # c=CUSPARSE_SPGEMM_CSR_ALG_NONDETERMINITIC platform=darwin-arm64
-pkg cusparse, const SpgemmDefault = 0 # c=CUSPARSE_SPGEMM_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpgemmDefault SpGEMMAlg # c=CUSPARSE_SPGEMM_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmatConvertAlgDefault = 0 # c=CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmatConvertAlgDefault SpMatConvertAlg # c=CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmatDiagType = 1 # c=CUSPARSE_SPMAT_DIAG_TYPE platform=darwin-arm64
-pkg cusparse, const SpmatDiagType SpMatAttribute # c=CUSPARSE_SPMAT_DIAG_TYPE platform=darwin-arm64
-pkg cusparse, const SpmatFillMode = 0 # c=CUSPARSE_SPMAT_FILL_MODE platform=darwin-arm64
-pkg cusparse, const SpmatFillMode SpMatAttribute # c=CUSPARSE_SPMAT_FILL_MODE platform=darwin-arm64
-pkg cusparse, const SpmatStorage = 2 # c=CUSPARSE_SPMAT_STORAGE platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmatStorage SpMatAttribute # c=CUSPARSE_SPMAT_STORAGE platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmatSymmetryType = 3 # c=CUSPARSE_SPMAT_SYMMETRY_TYPE platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmatSymmetryType SpMatAttribute # c=CUSPARSE_SPMAT_SYMMETRY_TYPE platform=darwin-arm64 since=13.5
-pkg cusparse, const SpmmAlgDefault = 0 # c=CUSPARSE_SPMM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmmAlgDefault SpMMAlg # c=CUSPARSE_SPMM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmmBlockedEllALG1 = 13 # c=CUSPARSE_SPMM_BLOCKED_ELL_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmBlockedEllALG1 SpMMAlg # c=CUSPARSE_SPMM_BLOCKED_ELL_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmBsrALG1 = 14 # c=CUSPARSE_SPMM_BSR_ALG1 platform=darwin-arm64 since=12.5
-pkg cusparse, const SpmmBsrALG1 SpMMAlg # c=CUSPARSE_SPMM_BSR_ALG1 platform=darwin-arm64 since=12.5
-pkg cusparse, const SpmmCooALG1 = 1 # c=CUSPARSE_SPMM_COO_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG1 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG2 = 2 # c=CUSPARSE_SPMM_COO_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG2 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG3 = 3 # c=CUSPARSE_SPMM_COO_ALG3 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG3 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG3 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG4 = 5 # c=CUSPARSE_SPMM_COO_ALG4 platform=darwin-arm64
-pkg cusparse, const SpmmCooALG4 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG4 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG1 = 4 # c=CUSPARSE_SPMM_CSR_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG1 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG2 = 6 # c=CUSPARSE_SPMM_CSR_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG2 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG3 = 12 # c=CUSPARSE_SPMM_CSR_ALG3 platform=darwin-arm64
-pkg cusparse, const SpmmCsrALG3 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG3 platform=darwin-arm64
-pkg cusparse, const SpmmOpAlgDefault = 0 # c=CUSPARSE_SPMM_OP_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmmOpAlgDefault SpMMOpAlg # c=CUSPARSE_SPMM_OP_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmvAlgDefault = 0 # c=CUSPARSE_SPMV_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmvAlgDefault SpMVAlg # c=CUSPARSE_SPMV_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpmvBsrALG1 = 6 # c=CUSPARSE_SPMV_BSR_ALG1 platform=darwin-arm64 since=13.0
-pkg cusparse, const SpmvBsrALG1 SpMVAlg # c=CUSPARSE_SPMV_BSR_ALG1 platform=darwin-arm64 since=13.0
-pkg cusparse, const SpmvCooALG1 = 1 # c=CUSPARSE_SPMV_COO_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvCooALG1 SpMVAlg # c=CUSPARSE_SPMV_COO_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvCooALG2 = 4 # c=CUSPARSE_SPMV_COO_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmvCooALG2 SpMVAlg # c=CUSPARSE_SPMV_COO_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmvCsrALG1 = 2 # c=CUSPARSE_SPMV_CSR_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvCsrALG1 SpMVAlg # c=CUSPARSE_SPMV_CSR_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvCsrALG2 = 3 # c=CUSPARSE_SPMV_CSR_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmvCsrALG2 SpMVAlg # c=CUSPARSE_SPMV_CSR_ALG2 platform=darwin-arm64
-pkg cusparse, const SpmvSellALG1 = 5 # c=CUSPARSE_SPMV_SELL_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvSellALG1 SpMVAlg # c=CUSPARSE_SPMV_SELL_ALG1 platform=darwin-arm64
-pkg cusparse, const SpmvopALG1 = 1 # c=CUSPARSE_SPMVOP_ALG1 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpmvopALG1 SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG1 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpmvopALG2 = 2 # c=CUSPARSE_SPMVOP_ALG2 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpmvopALG2 SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG2 platform=darwin-arm64 since=13.3
-pkg cusparse, const SpmvopAlgDefault = 0 # c=CUSPARSE_SPMVOP_ALG_DEFAULT platform=darwin-arm64 since=13.3
-pkg cusparse, const SpmvopAlgDefault SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG_DEFAULT platform=darwin-arm64 since=13.3
-pkg cusparse, const SpsmAlgDefault = 0 # c=CUSPARSE_SPSM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpsmAlgDefault SpSMAlg # c=CUSPARSE_SPSM_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpsmUpdateDiagonal = 1 # c=CUSPARSE_SPSM_UPDATE_DIAGONAL platform=darwin-arm64 since=12.4
-pkg cusparse, const SpsmUpdateDiagonal SpSMUpdate # c=CUSPARSE_SPSM_UPDATE_DIAGONAL platform=darwin-arm64 since=12.4
-pkg cusparse, const SpsmUpdateGeneral = 0 # c=CUSPARSE_SPSM_UPDATE_GENERAL platform=darwin-arm64 since=12.4
-pkg cusparse, const SpsmUpdateGeneral SpSMUpdate # c=CUSPARSE_SPSM_UPDATE_GENERAL platform=darwin-arm64 since=12.4
-pkg cusparse, const SpsvALG1 = 1 # c=CUSPARSE_SPSV_ALG1 platform=darwin-arm64 since=13.5
-pkg cusparse, const SpsvALG1 SpSVAlg # c=CUSPARSE_SPSV_ALG1 platform=darwin-arm64 since=13.5
-pkg cusparse, const SpsvALG2 = 2 # c=CUSPARSE_SPSV_ALG2 platform=darwin-arm64 since=13.5
-pkg cusparse, const SpsvALG2 SpSVAlg # c=CUSPARSE_SPSV_ALG2 platform=darwin-arm64 since=13.5
-pkg cusparse, const SpsvAlgDefault = 0 # c=CUSPARSE_SPSV_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpsvAlgDefault SpSVAlg # c=CUSPARSE_SPSV_ALG_DEFAULT platform=darwin-arm64
-pkg cusparse, const SpsvUpdateDiagonal = 1 # c=CUSPARSE_SPSV_UPDATE_DIAGONAL platform=darwin-arm64
-pkg cusparse, const SpsvUpdateDiagonal SpSVUpdate # c=CUSPARSE_SPSV_UPDATE_DIAGONAL platform=darwin-arm64
-pkg cusparse, const SpsvUpdateGeneral = 0 # c=CUSPARSE_SPSV_UPDATE_GENERAL platform=darwin-arm64
-pkg cusparse, const SpsvUpdateGeneral SpSVUpdate # c=CUSPARSE_SPSV_UPDATE_GENERAL platform=darwin-arm64
-pkg cusparse, const StoreFull = 0 # c=CUSPARSE_STORE_FULL platform=darwin-arm64 since=13.5
-pkg cusparse, const StoreFull SpMatStorage # c=CUSPARSE_STORE_FULL platform=darwin-arm64 since=13.5
-pkg cusparse, const StoreLower = 1 # c=CUSPARSE_STORE_LOWER platform=darwin-arm64 since=13.5
-pkg cusparse, const StoreLower SpMatStorage # c=CUSPARSE_STORE_LOWER platform=darwin-arm64 since=13.5
-pkg cusparse, const StoreUpper = 2 # c=CUSPARSE_STORE_UPPER platform=darwin-arm64 since=13.5
-pkg cusparse, const StoreUpper SpMatStorage # c=CUSPARSE_STORE_UPPER platform=darwin-arm64 since=13.5
-pkg cusparse, const Success = 0 # c=CUSPARSE_STATUS_SUCCESS platform=darwin-arm64
-pkg cusparse, const Success Result # c=CUSPARSE_STATUS_SUCCESS platform=darwin-arm64
-pkg cusparse, const Symmetric = 1 # c=CUSPARSE_SYMMETRIC platform=darwin-arm64 since=13.5
-pkg cusparse, const Symmetric SymmetryType # c=CUSPARSE_SYMMETRIC platform=darwin-arm64 since=13.5
-pkg cusparse, const VerBuild = 2 # c=CUSPARSE_VER_BUILD platform=darwin-arm64
-pkg cusparse, const VerBuild ideal-int # c=CUSPARSE_VER_BUILD platform=darwin-arm64
-pkg cusparse, const VerMajor = 12 # c=CUSPARSE_VER_MAJOR platform=darwin-arm64
-pkg cusparse, const VerMajor ideal-int # c=CUSPARSE_VER_MAJOR platform=darwin-arm64
-pkg cusparse, const VerMinor = 9 # c=CUSPARSE_VER_MINOR platform=darwin-arm64
-pkg cusparse, const VerMinor ideal-int # c=CUSPARSE_VER_MINOR platform=darwin-arm64
-pkg cusparse, const VerPatch = 4 # c=CUSPARSE_VER_PATCH platform=darwin-arm64
-pkg cusparse, const VerPatch ideal-int # c=CUSPARSE_VER_PATCH platform=darwin-arm64
-pkg cusparse, const Version = 12904 # c=go:Version platform=darwin-arm64
-pkg cusparse, const Version ideal-int # c=go:Version platform=darwin-arm64
-pkg cusparse, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
-pkg cusparse, func Close() error # c=go:Close platform=darwin-arm64
-pkg cusparse, func Complex128Scalar(complex128) Scalar # c=go:Complex128Scalar platform=darwin-arm64
-pkg cusparse, func Complex64Scalar(complex64) Scalar # c=go:Complex64Scalar platform=darwin-arm64
-pkg cusparse, func Create() (Handle, error) # c=cusparseCreate has=HasCreate platform=darwin-arm64
-pkg cusparse, func CreateBlockedEll(int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateBlockedEll has=HasCreateBlockedEll platform=darwin-arm64
-pkg cusparse, func CreateBsr(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType, Order) (SpMatDescr, error) # c=cusparseCreateBsr has=HasCreateBsr platform=darwin-arm64
-pkg cusparse, func CreateConstBlockedEll(int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstBlockedEll has=HasCreateConstBlockedEll platform=darwin-arm64
-pkg cusparse, func CreateConstBsr(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType, Order) (ConstSpMatDescr, error) # c=cusparseCreateConstBsr has=HasCreateConstBsr platform=darwin-arm64
-pkg cusparse, func CreateConstCoo(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCoo has=HasCreateConstCoo platform=darwin-arm64
-pkg cusparse, func CreateConstCsc(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCsc has=HasCreateConstCsc platform=darwin-arm64
-pkg cusparse, func CreateConstCsr(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCsr has=HasCreateConstCsr platform=darwin-arm64
-pkg cusparse, func CreateConstDnMat(int64, int64, int64, driver.DevicePtr, DataType, Order) (ConstDnMatDescr, error) # c=cusparseCreateConstDnMat has=HasCreateConstDnMat platform=darwin-arm64
-pkg cusparse, func CreateConstDnVec(int64, driver.DevicePtr, DataType) (ConstDnVecDescr, error) # c=cusparseCreateConstDnVec has=HasCreateConstDnVec platform=darwin-arm64
-pkg cusparse, func CreateConstSlicedEll(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstSlicedEll has=HasCreateConstSlicedEll platform=darwin-arm64
-pkg cusparse, func CreateConstSpVec(int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpVecDescr, error) # c=cusparseCreateConstSpVec has=HasCreateConstSpVec platform=darwin-arm64
-pkg cusparse, func CreateCoo(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCoo has=HasCreateCoo platform=darwin-arm64
-pkg cusparse, func CreateCsc(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCsc has=HasCreateCsc platform=darwin-arm64
-pkg cusparse, func CreateCsr(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCsr has=HasCreateCsr platform=darwin-arm64
-pkg cusparse, func CreateDnMat(int64, int64, int64, driver.DevicePtr, DataType, Order) (DnMatDescr, error) # c=cusparseCreateDnMat has=HasCreateDnMat platform=darwin-arm64
-pkg cusparse, func CreateDnVec(int64, driver.DevicePtr, DataType) (DnVecDescr, error) # c=cusparseCreateDnVec has=HasCreateDnVec platform=darwin-arm64
-pkg cusparse, func CreateSlicedEll(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateSlicedEll has=HasCreateSlicedEll platform=darwin-arm64
-pkg cusparse, func CreateSpVec(int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpVecDescr, error) # c=cusparseCreateSpVec has=HasCreateSpVec platform=darwin-arm64
-pkg cusparse, func DeviceScalar(driver.DevicePtr) Scalar # c=go:DeviceScalar platform=darwin-arm64
-pkg cusparse, func Float32Scalar(float32) Scalar # c=go:Float32Scalar platform=darwin-arm64
-pkg cusparse, func Float64Scalar(float64) Scalar # c=go:Float64Scalar platform=darwin-arm64
-pkg cusparse, func GetErrorName(Result) (string, error) # c=cusparseGetErrorName has=HasGetErrorName platform=darwin-arm64
-pkg cusparse, func GetErrorString(Result) (string, error) # c=cusparseGetErrorString has=HasGetErrorString platform=darwin-arm64
-pkg cusparse, func GetProperty(LibraryPropertyType) (int32, error) # c=cusparseGetProperty has=HasGetProperty platform=darwin-arm64
-pkg cusparse, func Has(string) bool # c=go:Has platform=darwin-arm64
-pkg cusparse, func HasBlockedEllGet() bool # c=go:HasBlockedEllGet platform=darwin-arm64
-pkg cusparse, func HasBsrSetStridedBatch() bool # c=go:HasBsrSetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasConstBlockedEllGet() bool # c=go:HasConstBlockedEllGet platform=darwin-arm64
-pkg cusparse, func HasConstCooGet() bool # c=go:HasConstCooGet platform=darwin-arm64
-pkg cusparse, func HasConstCscGet() bool # c=go:HasConstCscGet platform=darwin-arm64
-pkg cusparse, func HasConstCsrGet() bool # c=go:HasConstCsrGet platform=darwin-arm64
-pkg cusparse, func HasConstDnMatGet() bool # c=go:HasConstDnMatGet platform=darwin-arm64
-pkg cusparse, func HasConstDnMatGetValues() bool # c=go:HasConstDnMatGetValues platform=darwin-arm64
-pkg cusparse, func HasConstDnVecGet() bool # c=go:HasConstDnVecGet platform=darwin-arm64
-pkg cusparse, func HasConstDnVecGetValues() bool # c=go:HasConstDnVecGetValues platform=darwin-arm64
-pkg cusparse, func HasConstSpMatGetValues() bool # c=go:HasConstSpMatGetValues platform=darwin-arm64
-pkg cusparse, func HasConstSpVecGet() bool # c=go:HasConstSpVecGet platform=darwin-arm64
-pkg cusparse, func HasConstSpVecGetValues() bool # c=go:HasConstSpVecGetValues platform=darwin-arm64
-pkg cusparse, func HasCooGet() bool # c=go:HasCooGet platform=darwin-arm64
-pkg cusparse, func HasCooSetPointers() bool # c=go:HasCooSetPointers platform=darwin-arm64
-pkg cusparse, func HasCooSetStridedBatch() bool # c=go:HasCooSetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64
-pkg cusparse, func HasCreateBlockedEll() bool # c=go:HasCreateBlockedEll platform=darwin-arm64
-pkg cusparse, func HasCreateBsr() bool # c=go:HasCreateBsr platform=darwin-arm64
-pkg cusparse, func HasCreateConstBlockedEll() bool # c=go:HasCreateConstBlockedEll platform=darwin-arm64
-pkg cusparse, func HasCreateConstBsr() bool # c=go:HasCreateConstBsr platform=darwin-arm64
-pkg cusparse, func HasCreateConstCoo() bool # c=go:HasCreateConstCoo platform=darwin-arm64
-pkg cusparse, func HasCreateConstCsc() bool # c=go:HasCreateConstCsc platform=darwin-arm64
-pkg cusparse, func HasCreateConstCsr() bool # c=go:HasCreateConstCsr platform=darwin-arm64
-pkg cusparse, func HasCreateConstDnMat() bool # c=go:HasCreateConstDnMat platform=darwin-arm64
-pkg cusparse, func HasCreateConstDnVec() bool # c=go:HasCreateConstDnVec platform=darwin-arm64
-pkg cusparse, func HasCreateConstSlicedEll() bool # c=go:HasCreateConstSlicedEll platform=darwin-arm64
-pkg cusparse, func HasCreateConstSpVec() bool # c=go:HasCreateConstSpVec platform=darwin-arm64
-pkg cusparse, func HasCreateCoo() bool # c=go:HasCreateCoo platform=darwin-arm64
-pkg cusparse, func HasCreateCsc() bool # c=go:HasCreateCsc platform=darwin-arm64
-pkg cusparse, func HasCreateCsr() bool # c=go:HasCreateCsr platform=darwin-arm64
-pkg cusparse, func HasCreateDnMat() bool # c=go:HasCreateDnMat platform=darwin-arm64
-pkg cusparse, func HasCreateDnVec() bool # c=go:HasCreateDnVec platform=darwin-arm64
-pkg cusparse, func HasCreateSlicedEll() bool # c=go:HasCreateSlicedEll platform=darwin-arm64
-pkg cusparse, func HasCreateSpVec() bool # c=go:HasCreateSpVec platform=darwin-arm64
-pkg cusparse, func HasCscGet() bool # c=go:HasCscGet platform=darwin-arm64
-pkg cusparse, func HasCscSetPointers() bool # c=go:HasCscSetPointers platform=darwin-arm64
-pkg cusparse, func HasCsrGet() bool # c=go:HasCsrGet platform=darwin-arm64
-pkg cusparse, func HasCsrSetPointers() bool # c=go:HasCsrSetPointers platform=darwin-arm64
-pkg cusparse, func HasCsrSetStridedBatch() bool # c=go:HasCsrSetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasDenseToSparseAnalysis() bool # c=go:HasDenseToSparseAnalysis platform=darwin-arm64
-pkg cusparse, func HasDenseToSparseBufferSize() bool # c=go:HasDenseToSparseBufferSize platform=darwin-arm64
-pkg cusparse, func HasDenseToSparseConvert() bool # c=go:HasDenseToSparseConvert platform=darwin-arm64
-pkg cusparse, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64
-pkg cusparse, func HasDestroyDnMat() bool # c=go:HasDestroyDnMat platform=darwin-arm64
-pkg cusparse, func HasDestroyDnVec() bool # c=go:HasDestroyDnVec platform=darwin-arm64
-pkg cusparse, func HasDestroySpMat() bool # c=go:HasDestroySpMat platform=darwin-arm64
-pkg cusparse, func HasDestroySpVec() bool # c=go:HasDestroySpVec platform=darwin-arm64
-pkg cusparse, func HasDnMatGet() bool # c=go:HasDnMatGet platform=darwin-arm64
-pkg cusparse, func HasDnMatGetStridedBatch() bool # c=go:HasDnMatGetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasDnMatGetValues() bool # c=go:HasDnMatGetValues platform=darwin-arm64
-pkg cusparse, func HasDnMatSetStridedBatch() bool # c=go:HasDnMatSetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasDnMatSetValues() bool # c=go:HasDnMatSetValues platform=darwin-arm64
-pkg cusparse, func HasDnVecGet() bool # c=go:HasDnVecGet platform=darwin-arm64
-pkg cusparse, func HasDnVecGetValues() bool # c=go:HasDnVecGetValues platform=darwin-arm64
-pkg cusparse, func HasDnVecSetValues() bool # c=go:HasDnVecSetValues platform=darwin-arm64
-pkg cusparse, func HasGather() bool # c=go:HasGather platform=darwin-arm64
-pkg cusparse, func HasGetErrorName() bool # c=go:HasGetErrorName platform=darwin-arm64
-pkg cusparse, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64
-pkg cusparse, func HasGetPointerMode() bool # c=go:HasGetPointerMode platform=darwin-arm64
-pkg cusparse, func HasGetProperty() bool # c=go:HasGetProperty platform=darwin-arm64
-pkg cusparse, func HasGetStream() bool # c=go:HasGetStream platform=darwin-arm64
-pkg cusparse, func HasGetVersion() bool # c=go:HasGetVersion platform=darwin-arm64
-pkg cusparse, func HasLoggerForceDisable() bool # c=go:HasLoggerForceDisable platform=darwin-arm64
-pkg cusparse, func HasLoggerOpenFile() bool # c=go:HasLoggerOpenFile platform=darwin-arm64
-pkg cusparse, func HasLoggerSetCallback() bool # c=go:HasLoggerSetCallback platform=darwin-arm64
-pkg cusparse, func HasLoggerSetFile() bool # c=go:HasLoggerSetFile platform=darwin-arm64
-pkg cusparse, func HasLoggerSetLevel() bool # c=go:HasLoggerSetLevel platform=darwin-arm64
-pkg cusparse, func HasLoggerSetMask() bool # c=go:HasLoggerSetMask platform=darwin-arm64
-pkg cusparse, func HasSDDMM() bool # c=go:HasSDDMM platform=darwin-arm64
-pkg cusparse, func HasSDDMMBufferSize() bool # c=go:HasSDDMMBufferSize platform=darwin-arm64
-pkg cusparse, func HasSDDMMPreprocess() bool # c=go:HasSDDMMPreprocess platform=darwin-arm64
-pkg cusparse, func HasScatter() bool # c=go:HasScatter platform=darwin-arm64
-pkg cusparse, func HasSetPointerMode() bool # c=go:HasSetPointerMode platform=darwin-arm64
-pkg cusparse, func HasSetStream() bool # c=go:HasSetStream platform=darwin-arm64
-pkg cusparse, func HasSpGEMMCompute() bool # c=go:HasSpGEMMCompute platform=darwin-arm64
-pkg cusparse, func HasSpGEMMCopy() bool # c=go:HasSpGEMMCopy platform=darwin-arm64
-pkg cusparse, func HasSpGEMMCreateDescr() bool # c=go:HasSpGEMMCreateDescr platform=darwin-arm64
-pkg cusparse, func HasSpGEMMDestroyDescr() bool # c=go:HasSpGEMMDestroyDescr platform=darwin-arm64
-pkg cusparse, func HasSpGEMMEstimateMemory() bool # c=go:HasSpGEMMEstimateMemory platform=darwin-arm64
-pkg cusparse, func HasSpGEMMGetNumProducts() bool # c=go:HasSpGEMMGetNumProducts platform=darwin-arm64
-pkg cusparse, func HasSpGEMMWorkEstimation() bool # c=go:HasSpGEMMWorkEstimation platform=darwin-arm64
-pkg cusparse, func HasSpGEMMreuseCompute() bool # c=go:HasSpGEMMreuseCompute platform=darwin-arm64
-pkg cusparse, func HasSpGEMMreuseCopy() bool # c=go:HasSpGEMMreuseCopy platform=darwin-arm64
-pkg cusparse, func HasSpGEMMreuseNnz() bool # c=go:HasSpGEMMreuseNnz platform=darwin-arm64
-pkg cusparse, func HasSpGEMMreuseWorkEstimation() bool # c=go:HasSpGEMMreuseWorkEstimation platform=darwin-arm64
-pkg cusparse, func HasSpMM() bool # c=go:HasSpMM platform=darwin-arm64
-pkg cusparse, func HasSpMMBufferSize() bool # c=go:HasSpMMBufferSize platform=darwin-arm64
-pkg cusparse, func HasSpMMPreprocess() bool # c=go:HasSpMMPreprocess platform=darwin-arm64
-pkg cusparse, func HasSpMV() bool # c=go:HasSpMV platform=darwin-arm64
-pkg cusparse, func HasSpMVBufferSize() bool # c=go:HasSpMVBufferSize platform=darwin-arm64
-pkg cusparse, func HasSpMVOp() bool # c=go:HasSpMVOp platform=darwin-arm64
-pkg cusparse, func HasSpMVOpBufferSize() bool # c=go:HasSpMVOpBufferSize platform=darwin-arm64
-pkg cusparse, func HasSpMVOpBufferSizeWithAlgorithm() bool # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSizeWithAlgorithm platform=darwin-arm64 since=13.3
-pkg cusparse, func HasSpMVOpCreateDescr() bool # c=go:HasSpMVOpCreateDescr platform=darwin-arm64
-pkg cusparse, func HasSpMVOpCreateDescrWithAlgorithm() bool # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescrWithAlgorithm platform=darwin-arm64 since=13.3
-pkg cusparse, func HasSpMVOpCreatePlan() bool # c=go:HasSpMVOpCreatePlan platform=darwin-arm64
-pkg cusparse, func HasSpMVOpDestroyDescr() bool # c=go:HasSpMVOpDestroyDescr platform=darwin-arm64
-pkg cusparse, func HasSpMVOpDestroyPlan() bool # c=go:HasSpMVOpDestroyPlan platform=darwin-arm64
-pkg cusparse, func HasSpMVOpSetGlobalUserData() bool # c=go:HasSpMVOpSetGlobalUserData platform=darwin-arm64
-pkg cusparse, func HasSpMVPreprocess() bool # c=go:HasSpMVPreprocess platform=darwin-arm64
-pkg cusparse, func HasSpMatGetAttribute() bool # c=go:HasSpMatGetAttribute platform=darwin-arm64
-pkg cusparse, func HasSpMatGetFormat() bool # c=go:HasSpMatGetFormat platform=darwin-arm64
-pkg cusparse, func HasSpMatGetIndexBase() bool # c=go:HasSpMatGetIndexBase platform=darwin-arm64
-pkg cusparse, func HasSpMatGetSize() bool # c=go:HasSpMatGetSize platform=darwin-arm64
-pkg cusparse, func HasSpMatGetStridedBatch() bool # c=go:HasSpMatGetStridedBatch platform=darwin-arm64
-pkg cusparse, func HasSpMatGetValues() bool # c=go:HasSpMatGetValues platform=darwin-arm64
-pkg cusparse, func HasSpMatSetAttribute() bool # c=go:HasSpMatSetAttribute platform=darwin-arm64
-pkg cusparse, func HasSpMatSetValues() bool # c=go:HasSpMatSetValues platform=darwin-arm64
-pkg cusparse, func HasSpSMAnalysis() bool # c=go:HasSpSMAnalysis platform=darwin-arm64
-pkg cusparse, func HasSpSMBufferSize() bool # c=go:HasSpSMBufferSize platform=darwin-arm64
-pkg cusparse, func HasSpSMCreateDescr() bool # c=go:HasSpSMCreateDescr platform=darwin-arm64
-pkg cusparse, func HasSpSMDestroyDescr() bool # c=go:HasSpSMDestroyDescr platform=darwin-arm64
-pkg cusparse, func HasSpSMSolve() bool # c=go:HasSpSMSolve platform=darwin-arm64
-pkg cusparse, func HasSpSMUpdateMatrix() bool # c=go:HasSpSMUpdateMatrix platform=darwin-arm64
-pkg cusparse, func HasSpSVAnalysis() bool # c=go:HasSpSVAnalysis platform=darwin-arm64
-pkg cusparse, func HasSpSVBufferSize() bool # c=go:HasSpSVBufferSize platform=darwin-arm64
-pkg cusparse, func HasSpSVCreateDescr() bool # c=go:HasSpSVCreateDescr platform=darwin-arm64
-pkg cusparse, func HasSpSVDestroyDescr() bool # c=go:HasSpSVDestroyDescr platform=darwin-arm64
-pkg cusparse, func HasSpSVSolve() bool # c=go:HasSpSVSolve platform=darwin-arm64
-pkg cusparse, func HasSpSVUpdateMatrix() bool # c=go:HasSpSVUpdateMatrix platform=darwin-arm64
-pkg cusparse, func HasSpVecGet() bool # c=go:HasSpVecGet platform=darwin-arm64
-pkg cusparse, func HasSpVecGetIndexBase() bool # c=go:HasSpVecGetIndexBase platform=darwin-arm64
-pkg cusparse, func HasSpVecGetValues() bool # c=go:HasSpVecGetValues platform=darwin-arm64
-pkg cusparse, func HasSpVecSetValues() bool # c=go:HasSpVecSetValues platform=darwin-arm64
-pkg cusparse, func HasSparseToDense() bool # c=go:HasSparseToDense platform=darwin-arm64
-pkg cusparse, func HasSparseToDenseBufferSize() bool # c=go:HasSparseToDenseBufferSize platform=darwin-arm64
-pkg cusparse, func Int32Scalar(int32) Scalar # c=go:Int32Scalar platform=darwin-arm64
-pkg cusparse, func Load(string) error # c=go:Load platform=darwin-arm64
-pkg cusparse, func Loaded() bool # c=go:Loaded platform=darwin-arm64
-pkg cusparse, func LoggerForceDisable() error # c=cusparseLoggerForceDisable has=HasLoggerForceDisable platform=darwin-arm64
-pkg cusparse, func LoggerOpenFile(*uint8) error # c=cusparseLoggerOpenFile has=HasLoggerOpenFile platform=darwin-arm64
-pkg cusparse, func LoggerSetCallback(LoggerCallback) error # c=cusparseLoggerSetCallback has=HasLoggerSetCallback platform=darwin-arm64
-pkg cusparse, func LoggerSetFile(*FILE) error # c=cusparseLoggerSetFile has=HasLoggerSetFile platform=darwin-arm64
-pkg cusparse, func LoggerSetLevel(int32) error # c=cusparseLoggerSetLevel has=HasLoggerSetLevel platform=darwin-arm64
-pkg cusparse, func LoggerSetMask(int32) error # c=cusparseLoggerSetMask has=HasLoggerSetMask platform=darwin-arm64
-pkg cusparse, func Path() string # c=go:Path platform=darwin-arm64
-pkg cusparse, func SpGEMMCreateDescr() (SpGEMMDescr, error) # c=cusparseSpGEMM_createDescr has=HasSpGEMMCreateDescr platform=darwin-arm64
-pkg cusparse, func SpSMCreateDescr() (SpSMDescr, error) # c=cusparseSpSM_createDescr has=HasSpSMCreateDescr platform=darwin-arm64
-pkg cusparse, func SpSVCreateDescr() (SpSVDescr, error) # c=cusparseSpSV_createDescr has=HasSpSVCreateDescr platform=darwin-arm64
-pkg cusparse, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
-pkg cusparse, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
-pkg cusparse, method (*ConstDnMatDescr) Close() error # c=cusparseDestroyDnMat has=HasDestroyDnMat platform=darwin-arm64
-pkg cusparse, method (*ConstDnVecDescr) Close() error # c=cusparseDestroyDnVec has=HasDestroyDnVec platform=darwin-arm64
-pkg cusparse, method (*ConstSpMatDescr) Close() error # c=cusparseDestroySpMat has=HasDestroySpMat platform=darwin-arm64
-pkg cusparse, method (*ConstSpVecDescr) Close() error # c=cusparseDestroySpVec has=HasDestroySpVec platform=darwin-arm64
-pkg cusparse, method (*Handle) Close() error # c=cusparseDestroy has=HasDestroy platform=darwin-arm64
-pkg cusparse, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
-pkg cusparse, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
-pkg cusparse, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
-pkg cusparse, method (*ScalarError) Error() string # c=go:ScalarError.Error platform=darwin-arm64
-pkg cusparse, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
-pkg cusparse, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
-pkg cusparse, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
-pkg cusparse, method (Action) String() string # c=go:Action.String platform=darwin-arm64
-pkg cusparse, method (ApiParam) String() string # c=go:ApiParam.String platform=darwin-arm64
-pkg cusparse, method (ColorAlg) String() string # c=go:ColorAlg.String platform=darwin-arm64
-pkg cusparse, method (ConstDnMatDescr) DnMatGet(*int64, *int64, *int64, *uintptr, *DataType, *Order) error # c=cusparseConstDnMatGet has=HasConstDnMatGet platform=darwin-arm64
-pkg cusparse, method (ConstDnMatDescr) DnMatGetStridedBatch() (int32, int64, error) # c=cusparseDnMatGetStridedBatch has=HasDnMatGetStridedBatch platform=darwin-arm64
-pkg cusparse, method (ConstDnMatDescr) DnMatGetValues(*uintptr) error # c=cusparseConstDnMatGetValues has=HasConstDnMatGetValues platform=darwin-arm64
-pkg cusparse, method (ConstDnVecDescr) DnVecGet(*int64, *uintptr, *DataType) error # c=cusparseConstDnVecGet has=HasConstDnVecGet platform=darwin-arm64
-pkg cusparse, method (ConstDnVecDescr) DnVecGetValues(*uintptr) error # c=cusparseConstDnVecGetValues has=HasConstDnVecGetValues platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) BlockedEllGet(*int64, *int64, *int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstBlockedEllGet has=HasConstBlockedEllGet platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) CooGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCooGet has=HasConstCooGet platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) CscGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCscGet has=HasConstCscGet platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) CsrGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCsrGet has=HasConstCsrGet platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetAttribute(SpMatAttribute, unsafe.Pointer, uint) error # c=cusparseSpMatGetAttribute has=HasSpMatGetAttribute platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetFormat() (Format, error) # c=cusparseSpMatGetFormat has=HasSpMatGetFormat platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetIndexBase() (IndexBase, error) # c=cusparseSpMatGetIndexBase has=HasSpMatGetIndexBase platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetSize() (int64, int64, int64, error) # c=cusparseSpMatGetSize has=HasSpMatGetSize platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetStridedBatch() (int32, error) # c=cusparseSpMatGetStridedBatch has=HasSpMatGetStridedBatch platform=darwin-arm64
-pkg cusparse, method (ConstSpMatDescr) SpMatGetValues(*uintptr) error # c=cusparseConstSpMatGetValues has=HasConstSpMatGetValues platform=darwin-arm64
-pkg cusparse, method (ConstSpVecDescr) SpVecGet(*int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstSpVecGet has=HasConstSpVecGet platform=darwin-arm64
-pkg cusparse, method (ConstSpVecDescr) SpVecGetIndexBase() (IndexBase, error) # c=cusparseSpVecGetIndexBase has=HasSpVecGetIndexBase platform=darwin-arm64
-pkg cusparse, method (ConstSpVecDescr) SpVecGetValues(*uintptr) error # c=cusparseConstSpVecGetValues has=HasConstSpVecGetValues platform=darwin-arm64
-pkg cusparse, method (Csr2CscAlg) String() string # c=go:Csr2CscAlg.String platform=darwin-arm64
-pkg cusparse, method (DenseToSparseAlg) String() string # c=go:DenseToSparseAlg.String platform=darwin-arm64
-pkg cusparse, method (DiagType) String() string # c=go:DiagType.String platform=darwin-arm64
-pkg cusparse, method (Direction) String() string # c=go:Direction.String platform=darwin-arm64
-pkg cusparse, method (DnMatDescr) MatGet(*int64, *int64, *int64, *uintptr, *DataType, *Order) error # c=cusparseDnMatGet has=HasDnMatGet platform=darwin-arm64
-pkg cusparse, method (DnMatDescr) MatGetValues(*uintptr) error # c=cusparseDnMatGetValues has=HasDnMatGetValues platform=darwin-arm64
-pkg cusparse, method (DnMatDescr) MatSetStridedBatch(int32, int64) error # c=cusparseDnMatSetStridedBatch has=HasDnMatSetStridedBatch platform=darwin-arm64
-pkg cusparse, method (DnMatDescr) MatSetValues(driver.DevicePtr) error # c=cusparseDnMatSetValues has=HasDnMatSetValues platform=darwin-arm64
-pkg cusparse, method (DnVecDescr) VecGet(*int64, *uintptr, *DataType) error # c=cusparseDnVecGet has=HasDnVecGet platform=darwin-arm64
-pkg cusparse, method (DnVecDescr) VecGetValues(*uintptr) error # c=cusparseDnVecGetValues has=HasDnVecGetValues platform=darwin-arm64
-pkg cusparse, method (DnVecDescr) VecSetValues(driver.DevicePtr) error # c=cusparseDnVecSetValues has=HasDnVecSetValues platform=darwin-arm64
-pkg cusparse, method (FillMode) String() string # c=go:FillMode.String platform=darwin-arm64
-pkg cusparse, method (Format) String() string # c=go:Format.String platform=darwin-arm64
-pkg cusparse, method (Handle) DenseToSparseAnalysis(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg, driver.DevicePtr) error # c=cusparseDenseToSparse_analysis has=HasDenseToSparseAnalysis platform=darwin-arm64
-pkg cusparse, method (Handle) DenseToSparseBufferSize(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg) (uint, error) # c=cusparseDenseToSparse_bufferSize has=HasDenseToSparseBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) DenseToSparseConvert(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg, driver.DevicePtr) error # c=cusparseDenseToSparse_convert has=HasDenseToSparseConvert platform=darwin-arm64
-pkg cusparse, method (Handle) Gather(ConstDnVecDescr, SpVecDescr) error # c=cusparseGather has=HasGather platform=darwin-arm64
-pkg cusparse, method (Handle) PointerMode() (PointerMode, error) # c=cusparseGetPointerMode has=HasGetPointerMode platform=darwin-arm64
-pkg cusparse, method (Handle) SDDMM(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg, driver.DevicePtr) error # c=cusparseSDDMM has=HasSDDMM platform=darwin-arm64
-pkg cusparse, method (Handle) SDDMMBufferSize(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg) (uint, error) # c=cusparseSDDMM_bufferSize has=HasSDDMMBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) SDDMMPreprocess(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg, driver.DevicePtr) error # c=cusparseSDDMM_preprocess has=HasSDDMMPreprocess platform=darwin-arm64
-pkg cusparse, method (Handle) Scatter(ConstSpVecDescr, DnVecDescr) error # c=cusparseScatter has=HasScatter platform=darwin-arm64
-pkg cusparse, method (Handle) SetPointerMode(PointerMode) error # c=cusparseSetPointerMode has=HasSetPointerMode platform=darwin-arm64
-pkg cusparse, method (Handle) SetStream(driver.Stream) error # c=cusparseSetStream has=HasSetStream platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMCompute(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMM_compute has=HasSpGEMMCompute platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMCopy(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr) error # c=cusparseSpGEMM_copy has=HasSpGEMMCopy platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMEstimateMemory(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, float32, *uint, driver.DevicePtr, *uint) error # c=cusparseSpGEMM_estimateMemory has=HasSpGEMMEstimateMemory platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMWorkEstimation(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMM_workEstimation has=HasSpGEMMWorkEstimation platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMreuseCompute(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr) error # c=cusparseSpGEMMreuse_compute deprecated=unknown has=HasSpGEMMreuseCompute platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMreuseCopy(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_copy deprecated=unknown has=HasSpGEMMreuseCopy platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMreuseNnz(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr, *uint, driver.DevicePtr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_nnz deprecated=unknown has=HasSpGEMMreuseNnz platform=darwin-arm64
-pkg cusparse, method (Handle) SpGEMMreuseWorkEstimation(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_workEstimation deprecated=unknown has=HasSpGEMMreuseWorkEstimation platform=darwin-arm64
-pkg cusparse, method (Handle) SpMM(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg, driver.DevicePtr) error # c=cusparseSpMM has=HasSpMM platform=darwin-arm64
-pkg cusparse, method (Handle) SpMMBufferSize(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg) (uint, error) # c=cusparseSpMM_bufferSize has=HasSpMMBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) SpMMPreprocess(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg, driver.DevicePtr) error # c=cusparseSpMM_preprocess has=HasSpMMPreprocess platform=darwin-arm64
-pkg cusparse, method (Handle) SpMV(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error # c=cusparseSpMV has=HasSpMV platform=darwin-arm64
-pkg cusparse, method (Handle) SpMVBufferSize(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg) (uint, error) # c=cusparseSpMV_bufferSize has=HasSpMVBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) SpMVOp(SpMVOpPlan, Scalar, Scalar, ConstDnVecDescr, ConstDnVecDescr, DnVecDescr) error # c=cusparseSpMVOp has=HasSpMVOp platform=darwin-arm64 since=13.1
-pkg cusparse, method (Handle) SpMVOpBufferSize(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType) (uint, error) # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSize platform=darwin-arm64 since=13.1
-pkg cusparse, method (Handle) SpMVOpBufferSizeWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg) (uint, error) # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSizeWithAlgorithm platform=darwin-arm64 since=13.3
-pkg cusparse, method (Handle) SpMVOpCreateDescr(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, driver.DevicePtr) (SpMVOpDescr, error) # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescr platform=darwin-arm64 since=13.1
-pkg cusparse, method (Handle) SpMVOpCreateDescrWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg, driver.DevicePtr) (SpMVOpDescr, error) # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescrWithAlgorithm platform=darwin-arm64 since=13.3
-pkg cusparse, method (Handle) SpMVOpCreatePlan(SpMVOpDescr, uintptr, uint) (SpMVOpPlan, error) # c=cusparseSpMVOp_createPlan has=HasSpMVOpCreatePlan platform=darwin-arm64 since=13.1
-pkg cusparse, method (Handle) SpMVOpSetGlobalUserData(SpMVOpPlan, *uint8, uintptr, uint) error # c=cusparseSpMVOp_setGlobalUserData has=HasSpMVOpSetGlobalUserData platform=darwin-arm64 since=13.1
-pkg cusparse, method (Handle) SpMVPreprocess(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error # c=cusparseSpMV_preprocess has=HasSpMVPreprocess platform=darwin-arm64 since=12.4
-pkg cusparse, method (Handle) SpSMAnalysis(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr, driver.DevicePtr) error # c=cusparseSpSM_analysis has=HasSpSMAnalysis platform=darwin-arm64
-pkg cusparse, method (Handle) SpSMBufferSize(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr) (uint, error) # c=cusparseSpSM_bufferSize has=HasSpSMBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) SpSMSolve(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr) error # c=cusparseSpSM_solve has=HasSpSMSolve platform=darwin-arm64
-pkg cusparse, method (Handle) SpSMUpdateMatrix(SpSMDescr, driver.DevicePtr, SpSMUpdate) error # c=cusparseSpSM_updateMatrix has=HasSpSMUpdateMatrix platform=darwin-arm64 since=12.4
-pkg cusparse, method (Handle) SpSVAnalysis(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr, driver.DevicePtr) error # c=cusparseSpSV_analysis has=HasSpSVAnalysis platform=darwin-arm64
-pkg cusparse, method (Handle) SpSVBufferSize(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr) (uint, error) # c=cusparseSpSV_bufferSize has=HasSpSVBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) SpSVSolve(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr) error # c=cusparseSpSV_solve has=HasSpSVSolve platform=darwin-arm64
-pkg cusparse, method (Handle) SpSVUpdateMatrix(SpSVDescr, driver.DevicePtr, SpSVUpdate) error # c=cusparseSpSV_updateMatrix has=HasSpSVUpdateMatrix platform=darwin-arm64
-pkg cusparse, method (Handle) SparseToDense(ConstSpMatDescr, DnMatDescr, SparseToDenseAlg, driver.DevicePtr) error # c=cusparseSparseToDense has=HasSparseToDense platform=darwin-arm64
-pkg cusparse, method (Handle) SparseToDenseBufferSize(ConstSpMatDescr, DnMatDescr, SparseToDenseAlg) (uint, error) # c=cusparseSparseToDense_bufferSize has=HasSparseToDenseBufferSize platform=darwin-arm64
-pkg cusparse, method (Handle) Stream() (driver.Stream, error) # c=cusparseGetStream has=HasGetStream platform=darwin-arm64
-pkg cusparse, method (Handle) Version() (int32, error) # c=cusparseGetVersion has=HasGetVersion platform=darwin-arm64
-pkg cusparse, method (IndexBase) String() string # c=go:IndexBase.String platform=darwin-arm64
-pkg cusparse, method (IndexType) String() string # c=go:IndexType.String platform=darwin-arm64
-pkg cusparse, method (MatrixType) String() string # c=go:MatrixType.String platform=darwin-arm64
-pkg cusparse, method (Operation) String() string # c=go:Operation.String platform=darwin-arm64
-pkg cusparse, method (Order) String() string # c=go:Order.String platform=darwin-arm64
-pkg cusparse, method (PointerMode) String() string # c=go:PointerMode.String platform=darwin-arm64
-pkg cusparse, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
-pkg cusparse, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
-pkg cusparse, method (Result) String() string # c=go:Result.String platform=darwin-arm64
-pkg cusparse, method (SDDMMAlg) String() string # c=go:SDDMMAlg.String platform=darwin-arm64
-pkg cusparse, method (SolvePolicy) String() string # c=go:SolvePolicy.String platform=darwin-arm64
-pkg cusparse, method (SpGEAMAlg) String() string # c=go:SpGEAMAlg.String platform=darwin-arm64
-pkg cusparse, method (SpGEMMAlg) String() string # c=go:SpGEMMAlg.String platform=darwin-arm64
-pkg cusparse, method (SpGEMMDescr) GEMMDestroyDescr() error # c=cusparseSpGEMM_destroyDescr has=HasSpGEMMDestroyDescr platform=darwin-arm64
-pkg cusparse, method (SpGEMMDescr) GEMMGetNumProducts(*int64) error # c=cusparseSpGEMM_getNumProducts has=HasSpGEMMGetNumProducts platform=darwin-arm64
-pkg cusparse, method (SpMMAlg) String() string # c=go:SpMMAlg.String platform=darwin-arm64
-pkg cusparse, method (SpMMOpAlg) String() string # c=go:SpMMOpAlg.String platform=darwin-arm64
-pkg cusparse, method (SpMVAlg) String() string # c=go:SpMVAlg.String platform=darwin-arm64
-pkg cusparse, method (SpMVOpAlg) String() string # c=go:SpMVOpAlg.String platform=darwin-arm64
-pkg cusparse, method (SpMVOpDescr) MVOpDestroyDescr() error # c=cusparseSpMVOp_destroyDescr has=HasSpMVOpDestroyDescr platform=darwin-arm64 since=13.1
-pkg cusparse, method (SpMVOpPlan) MVOpDestroyPlan() error # c=cusparseSpMVOp_destroyPlan has=HasSpMVOpDestroyPlan platform=darwin-arm64 since=13.1
-pkg cusparse, method (SpMatAttribute) String() string # c=go:SpMatAttribute.String platform=darwin-arm64
-pkg cusparse, method (SpMatConvertAlg) String() string # c=go:SpMatConvertAlg.String platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) BlockedEllGet(*int64, *int64, *int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseBlockedEllGet has=HasBlockedEllGet platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) BsrSetStridedBatch(int32, int64, int64, int64) error # c=cusparseBsrSetStridedBatch has=HasBsrSetStridedBatch platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CooGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseCooGet has=HasCooGet platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CooSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCooSetPointers has=HasCooSetPointers platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CooSetStridedBatch(int32, int64) error # c=cusparseCooSetStridedBatch has=HasCooSetStridedBatch platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CscGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseCscGet has=HasCscGet platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CscSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCscSetPointers has=HasCscSetPointers platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CsrGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseCsrGet has=HasCsrGet platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CsrSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCsrSetPointers has=HasCsrSetPointers platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) CsrSetStridedBatch(int32, int64, int64) error # c=cusparseCsrSetStridedBatch has=HasCsrSetStridedBatch platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) MatGetValues(*uintptr) error # c=cusparseSpMatGetValues has=HasSpMatGetValues platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) MatSetAttribute(SpMatAttribute, unsafe.Pointer, uint) error # c=cusparseSpMatSetAttribute has=HasSpMatSetAttribute platform=darwin-arm64
-pkg cusparse, method (SpMatDescr) MatSetValues(driver.DevicePtr) error # c=cusparseSpMatSetValues has=HasSpMatSetValues platform=darwin-arm64
-pkg cusparse, method (SpMatStorage) String() string # c=go:SpMatStorage.String platform=darwin-arm64
-pkg cusparse, method (SpSMAlg) String() string # c=go:SpSMAlg.String platform=darwin-arm64
-pkg cusparse, method (SpSMDescr) SMDestroyDescr() error # c=cusparseSpSM_destroyDescr has=HasSpSMDestroyDescr platform=darwin-arm64
-pkg cusparse, method (SpSMUpdate) String() string # c=go:SpSMUpdate.String platform=darwin-arm64
-pkg cusparse, method (SpSVAlg) String() string # c=go:SpSVAlg.String platform=darwin-arm64
-pkg cusparse, method (SpSVDescr) SVDestroyDescr() error # c=cusparseSpSV_destroyDescr has=HasSpSVDestroyDescr platform=darwin-arm64
-pkg cusparse, method (SpSVUpdate) String() string # c=go:SpSVUpdate.String platform=darwin-arm64
-pkg cusparse, method (SpVecDescr) VecGet(*int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseSpVecGet has=HasSpVecGet platform=darwin-arm64
-pkg cusparse, method (SpVecDescr) VecGetValues(*uintptr) error # c=cusparseSpVecGetValues has=HasSpVecGetValues platform=darwin-arm64
-pkg cusparse, method (SpVecDescr) VecSetValues(driver.DevicePtr) error # c=cusparseSpVecSetValues has=HasSpVecSetValues platform=darwin-arm64
-pkg cusparse, method (SparseToDenseAlg) String() string # c=go:SparseToDenseAlg.String platform=darwin-arm64
-pkg cusparse, method (SymmetryType) String() string # c=go:SymmetryType.String platform=darwin-arm64
-pkg cusparse, type Action int32 # c=cusparseAction_t platform=darwin-arm64
-pkg cusparse, type ApiParam int32 # c=cusparseApiParam_t platform=darwin-arm64 since=13.5
-pkg cusparse, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
-pkg cusparse, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
-pkg cusparse, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
-pkg cusparse, type Bsric02Info uintptr # c=bsric02Info_t platform=darwin-arm64
-pkg cusparse, type Bsrilu02Info uintptr # c=bsrilu02Info_t platform=darwin-arm64
-pkg cusparse, type Bsrsm2Info uintptr # c=bsrsm2Info_t platform=darwin-arm64
-pkg cusparse, type Bsrsv2Info uintptr # c=bsrsv2Info_t platform=darwin-arm64
-pkg cusparse, type CallError struct # c=go:CallError platform=darwin-arm64
-pkg cusparse, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
-pkg cusparse, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
-pkg cusparse, type ColorAlg int32 # c=cusparseColorAlg_t platform=darwin-arm64
-pkg cusparse, type ColorInfo uintptr # c=cusparseColorInfo_t platform=darwin-arm64
-pkg cusparse, type ConstDnMatDescr uintptr # c=cusparseConstDnMatDescr_t platform=darwin-arm64
-pkg cusparse, type ConstDnVecDescr uintptr # c=cusparseConstDnVecDescr_t platform=darwin-arm64
-pkg cusparse, type ConstSpMatDescr uintptr # c=cusparseConstSpMatDescr_t platform=darwin-arm64
-pkg cusparse, type ConstSpVecDescr uintptr # c=cusparseConstSpVecDescr_t platform=darwin-arm64
-pkg cusparse, type Csr2CscAlg int32 # c=cusparseCsr2CscAlg_t platform=darwin-arm64
-pkg cusparse, type Csric02Info uintptr # c=csric02Info_t platform=darwin-arm64
-pkg cusparse, type Csrilu02Info uintptr # c=csrilu02Info_t platform=darwin-arm64
-pkg cusparse, type Csru2csrInfo uintptr # c=csru2csrInfo_t platform=darwin-arm64
-pkg cusparse, type DataType int32 # c=cudaDataType_t platform=darwin-arm64
-pkg cusparse, type DenseToSparseAlg int32 # c=cusparseDenseToSparseAlg_t platform=darwin-arm64
-pkg cusparse, type DiagType int32 # c=cusparseDiagType_t platform=darwin-arm64
-pkg cusparse, type Direction int32 # c=cusparseDirection_t platform=darwin-arm64
-pkg cusparse, type DnMatDescr uintptr # c=cusparseDnMatDescr_t platform=darwin-arm64
-pkg cusparse, type DnVecDescr uintptr # c=cusparseDnVecDescr_t platform=darwin-arm64
-pkg cusparse, type FILE uintptr # c=go:FILE platform=darwin-arm64
-pkg cusparse, type FillMode int32 # c=cusparseFillMode_t platform=darwin-arm64
-pkg cusparse, type Format int32 # c=cusparseFormat_t platform=darwin-arm64
-pkg cusparse, type Handle uintptr # c=cusparseHandle_t platform=darwin-arm64
-pkg cusparse, type IndexBase int32 # c=cusparseIndexBase_t platform=darwin-arm64
-pkg cusparse, type IndexType int32 # c=cusparseIndexType_t platform=darwin-arm64
-pkg cusparse, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
-pkg cusparse, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
-pkg cusparse, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
-pkg cusparse, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
-pkg cusparse, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
-pkg cusparse, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
-pkg cusparse, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
-pkg cusparse, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
-pkg cusparse, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
-pkg cusparse, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
-pkg cusparse, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
-pkg cusparse, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
-pkg cusparse, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
-pkg cusparse, type LibraryPropertyType int32 # c=libraryPropertyType_t platform=darwin-arm64
-pkg cusparse, type LoggerCallback uintptr # c=go:LoggerCallback platform=darwin-arm64
-pkg cusparse, type MatDescr uintptr # c=cusparseMatDescr_t platform=darwin-arm64
-pkg cusparse, type MatrixType int32 # c=cusparseMatrixType_t platform=darwin-arm64
-pkg cusparse, type Operation int32 # c=cusparseOperation_t platform=darwin-arm64
-pkg cusparse, type Order int32 # c=cusparseOrder_t platform=darwin-arm64
-pkg cusparse, type PointerMode int32 # c=cusparsePointerMode_t platform=darwin-arm64
-pkg cusparse, type PruneInfo uintptr # c=pruneInfo_t platform=darwin-arm64
-pkg cusparse, type Result int32 # c=cusparseStatus_t platform=darwin-arm64
-pkg cusparse, type SDDMMAlg int32 # c=cusparseSDDMMAlg_t platform=darwin-arm64
-pkg cusparse, type Scalar struct # c=go:Scalar platform=darwin-arm64
-pkg cusparse, type ScalarError struct # c=go:ScalarError platform=darwin-arm64
-pkg cusparse, type ScalarError struct, Func string # c=go:ScalarError.Func platform=darwin-arm64
-pkg cusparse, type ScalarError struct, Kind string # c=go:ScalarError.Kind platform=darwin-arm64
-pkg cusparse, type ScalarError struct, Param string # c=go:ScalarError.Param platform=darwin-arm64
-pkg cusparse, type ScalarError struct, Want string # c=go:ScalarError.Want platform=darwin-arm64
-pkg cusparse, type SolvePolicy int32 # c=cusparseSolvePolicy_t platform=darwin-arm64
-pkg cusparse, type SpGEAMAlg int32 # c=cusparseSpGEAMAlg_t platform=darwin-arm64 since=13.3
-pkg cusparse, type SpGEAMDescr uintptr # c=cusparseSpGEAMDescr_t platform=darwin-arm64 since=13.3
-pkg cusparse, type SpGEMMAlg int32 # c=cusparseSpGEMMAlg_t platform=darwin-arm64
-pkg cusparse, type SpGEMMDescr uintptr # c=cusparseSpGEMMDescr_t platform=darwin-arm64
-pkg cusparse, type SpMMAlg int32 # c=cusparseSpMMAlg_t platform=darwin-arm64
-pkg cusparse, type SpMMOpAlg int32 # c=cusparseSpMMOpAlg_t platform=darwin-arm64
-pkg cusparse, type SpMMOpPlan uintptr # c=cusparseSpMMOpPlan_t platform=darwin-arm64
-pkg cusparse, type SpMVAlg int32 # c=cusparseSpMVAlg_t platform=darwin-arm64
-pkg cusparse, type SpMVDescr uintptr # c=cusparseSpMVDescr_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMVOpAlg int32 # c=cusparseSpMVOpAlg_t platform=darwin-arm64 since=13.3
-pkg cusparse, type SpMVOpDescr uintptr # c=cusparseSpMVOpDescr_t platform=darwin-arm64 since=13.1
-pkg cusparse, type SpMVOpPlan uintptr # c=cusparseSpMVOpPlan_t platform=darwin-arm64 since=13.1
-pkg cusparse, type SpMatAttribute int32 # c=cusparseSpMatAttribute_t platform=darwin-arm64
-pkg cusparse, type SpMatConvertAlg int32 # c=cusparseSpMatConvertAlg_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatConvertDescr uintptr # c=cusparseSpMatConvertDescr_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatDescr uintptr # c=cusparseSpMatDescr_t platform=darwin-arm64
-pkg cusparse, type SpMatPointers struct # c=cusparseSpMatPointers_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatPointers struct, Data [8]uint64 # c=cusparseSpMatPointers_t.data platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatPointers struct, Format Format # c=cusparseSpMatPointers_t.format platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatSizes struct # c=cusparseSpMatSizes_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatSizes struct, Data [8]uint64 # c=cusparseSpMatSizes_t.data platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatSizes struct, Format Format # c=cusparseSpMatSizes_t.format platform=darwin-arm64 since=13.5
-pkg cusparse, type SpMatStorage int32 # c=cusparseSpMatStorage_t platform=darwin-arm64 since=13.5
-pkg cusparse, type SpSMAlg int32 # c=cusparseSpSMAlg_t platform=darwin-arm64
-pkg cusparse, type SpSMDescr uintptr # c=cusparseSpSMDescr_t platform=darwin-arm64
-pkg cusparse, type SpSMUpdate int32 # c=cusparseSpSMUpdate_t platform=darwin-arm64 since=12.4
-pkg cusparse, type SpSVAlg int32 # c=cusparseSpSVAlg_t platform=darwin-arm64
-pkg cusparse, type SpSVDescr uintptr # c=cusparseSpSVDescr_t platform=darwin-arm64
-pkg cusparse, type SpSVUpdate int32 # c=cusparseSpSVUpdate_t platform=darwin-arm64
-pkg cusparse, type SpVecDescr uintptr # c=cusparseSpVecDescr_t platform=darwin-arm64
-pkg cusparse, type SparseToDenseAlg int32 # c=cusparseSparseToDenseAlg_t platform=darwin-arm64
-pkg cusparse, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
-pkg cusparse, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
-pkg cusparse, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
-pkg cusparse, type SymmetryType int32 # c=cusparseSymmetryType_t platform=darwin-arm64 since=13.5
-pkg cusparse, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
-pkg cusparse, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
-pkg cusparse, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
-pkg cusparse, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
-pkg cusparse, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64
+pkg cusparse, const ActionNumeric = 1 # c=CUSPARSE_ACTION_NUMERIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ActionNumeric Action # c=CUSPARSE_ACTION_NUMERIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ActionSymbolic = 0 # c=CUSPARSE_ACTION_SYMBOLIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ActionSymbolic Action # c=CUSPARSE_ACTION_SYMBOLIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16BF = 15 # c=CUDA_C_16BF platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16BF DataType # c=CUDA_C_16BF platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16F = 6 # c=CUDA_C_16F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16F DataType # c=CUDA_C_16F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16I = 21 # c=CUDA_C_16I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16I DataType # c=CUDA_C_16I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16U = 23 # c=CUDA_C_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C16U DataType # c=CUDA_C_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32F = 4 # c=CUDA_C_32F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32F DataType # c=CUDA_C_32F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32I = 11 # c=CUDA_C_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32I DataType # c=CUDA_C_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32U = 13 # c=CUDA_C_32U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C32U DataType # c=CUDA_C_32U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C4I = 17 # c=CUDA_C_4I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C4I DataType # c=CUDA_C_4I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C4U = 19 # c=CUDA_C_4U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C4U DataType # c=CUDA_C_4U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64F = 5 # c=CUDA_C_64F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64F DataType # c=CUDA_C_64F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64I = 25 # c=CUDA_C_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64I DataType # c=CUDA_C_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64U = 27 # c=CUDA_C_64U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C64U DataType # c=CUDA_C_64U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C8I = 7 # c=CUDA_C_8I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C8I DataType # c=CUDA_C_8I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C8U = 9 # c=CUDA_C_8U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const C8U DataType # c=CUDA_C_8U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ColorALG0 = 0 # c=CUSPARSE_COLOR_ALG0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ColorALG0 ColorAlg # c=CUSPARSE_COLOR_ALG0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ColorALG1 = 1 # c=CUSPARSE_COLOR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ColorALG1 ColorAlg # c=CUSPARSE_COLOR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Csr2cscALG1 = 1 # c=CUSPARSE_CSR2CSC_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Csr2cscALG1 Csr2CscAlg # c=CUSPARSE_CSR2CSC_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Csr2cscAlgDefault = 1 # c=CUSPARSE_CSR2CSC_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Csr2cscAlgDefault Csr2CscAlg # c=CUSPARSE_CSR2CSC_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DensetosparseAlgDefault = 0 # c=CUSPARSE_DENSETOSPARSE_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DensetosparseAlgDefault DenseToSparseAlg # c=CUSPARSE_DENSETOSPARSE_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DiagTypeNonUnit = 0 # c=CUSPARSE_DIAG_TYPE_NON_UNIT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DiagTypeNonUnit DiagType # c=CUSPARSE_DIAG_TYPE_NON_UNIT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DiagTypeUnit = 1 # c=CUSPARSE_DIAG_TYPE_UNIT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DiagTypeUnit DiagType # c=CUSPARSE_DIAG_TYPE_UNIT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DirectionColumn = 1 # c=CUSPARSE_DIRECTION_COLUMN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DirectionColumn Direction # c=CUSPARSE_DIRECTION_COLUMN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DirectionRow = 0 # c=CUSPARSE_DIRECTION_ROW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const DirectionRow Direction # c=CUSPARSE_DIRECTION_ROW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrAllocFailed = 2 # c=CUSPARSE_STATUS_ALLOC_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrAllocFailed Result # c=CUSPARSE_STATUS_ALLOC_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrArchMismatch = 4 # c=CUSPARSE_STATUS_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrArchMismatch Result # c=CUSPARSE_STATUS_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrExecutionFailed = 6 # c=CUSPARSE_STATUS_EXECUTION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrExecutionFailed Result # c=CUSPARSE_STATUS_EXECUTION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInsufficientResources = 11 # c=CUSPARSE_STATUS_INSUFFICIENT_RESOURCES platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInsufficientResources Result # c=CUSPARSE_STATUS_INSUFFICIENT_RESOURCES platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInternalError = 7 # c=CUSPARSE_STATUS_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInternalError Result # c=CUSPARSE_STATUS_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInvalidValue = 3 # c=CUSPARSE_STATUS_INVALID_VALUE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrInvalidValue Result # c=CUSPARSE_STATUS_INVALID_VALUE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrMappingError = 5 # c=CUSPARSE_STATUS_MAPPING_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrMappingError Result # c=CUSPARSE_STATUS_MAPPING_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrMatrixTypeNotSupported = 8 # c=CUSPARSE_STATUS_MATRIX_TYPE_NOT_SUPPORTED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrMatrixTypeNotSupported Result # c=CUSPARSE_STATUS_MATRIX_TYPE_NOT_SUPPORTED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrNotInitialized = 1 # c=CUSPARSE_STATUS_NOT_INITIALIZED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrNotInitialized Result # c=CUSPARSE_STATUS_NOT_INITIALIZED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrNotSupported = 10 # c=CUSPARSE_STATUS_NOT_SUPPORTED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrNotSupported Result # c=CUSPARSE_STATUS_NOT_SUPPORTED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrZeroPivot = 9 # c=CUSPARSE_STATUS_ZERO_PIVOT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ErrZeroPivot Result # c=CUSPARSE_STATUS_ZERO_PIVOT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FillModeLower = 0 # c=CUSPARSE_FILL_MODE_LOWER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FillModeLower FillMode # c=CUSPARSE_FILL_MODE_LOWER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FillModeUpper = 1 # c=CUSPARSE_FILL_MODE_UPPER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FillModeUpper FillMode # c=CUSPARSE_FILL_MODE_UPPER platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatBlockedEll = 5 # c=CUSPARSE_FORMAT_BLOCKED_ELL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatBlockedEll Format # c=CUSPARSE_FORMAT_BLOCKED_ELL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatBsr = 6 # c=CUSPARSE_FORMAT_BSR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatBsr Format # c=CUSPARSE_FORMAT_BSR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCoo = 3 # c=CUSPARSE_FORMAT_COO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCoo Format # c=CUSPARSE_FORMAT_COO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCsc = 2 # c=CUSPARSE_FORMAT_CSC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCsc Format # c=CUSPARSE_FORMAT_CSC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCsr = 1 # c=CUSPARSE_FORMAT_CSR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatCsr Format # c=CUSPARSE_FORMAT_CSR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatSlicedEllpack = 7 # c=CUSPARSE_FORMAT_SLICED_ELLPACK platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const FormatSlicedEllpack Format # c=CUSPARSE_FORMAT_SLICED_ELLPACK platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const General = 0 # c=CUSPARSE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const General SymmetryType # c=CUSPARSE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const Hermitian = 2 # c=CUSPARSE_HERMITIAN platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const Hermitian SymmetryType # c=CUSPARSE_HERMITIAN platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const Index16U = 1 # c=CUSPARSE_INDEX_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Index16U IndexType # c=CUSPARSE_INDEX_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Index32I = 2 # c=CUSPARSE_INDEX_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Index32I IndexType # c=CUSPARSE_INDEX_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Index64I = 3 # c=CUSPARSE_INDEX_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Index64I IndexType # c=CUSPARSE_INDEX_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const IndexBaseOne = 1 # c=CUSPARSE_INDEX_BASE_ONE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const IndexBaseOne IndexBase # c=CUSPARSE_INDEX_BASE_ONE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const IndexBaseZero = 0 # c=CUSPARSE_INDEX_BASE_ZERO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const IndexBaseZero IndexBase # c=CUSPARSE_INDEX_BASE_ZERO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MajorVersion = 0 # c=MAJOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MajorVersion LibraryPropertyType # c=MAJOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeGeneral = 0 # c=CUSPARSE_MATRIX_TYPE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeGeneral MatrixType # c=CUSPARSE_MATRIX_TYPE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeHermitian = 2 # c=CUSPARSE_MATRIX_TYPE_HERMITIAN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeHermitian MatrixType # c=CUSPARSE_MATRIX_TYPE_HERMITIAN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeSymmetric = 1 # c=CUSPARSE_MATRIX_TYPE_SYMMETRIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeSymmetric MatrixType # c=CUSPARSE_MATRIX_TYPE_SYMMETRIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeTriangular = 3 # c=CUSPARSE_MATRIX_TYPE_TRIANGULAR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MatrixTypeTriangular MatrixType # c=CUSPARSE_MATRIX_TYPE_TRIANGULAR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MinorVersion = 1 # c=MINOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const MinorVersion LibraryPropertyType # c=MINOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationConjugateTranspose = 2 # c=CUSPARSE_OPERATION_CONJUGATE_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationConjugateTranspose Operation # c=CUSPARSE_OPERATION_CONJUGATE_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationNonTranspose = 0 # c=CUSPARSE_OPERATION_NON_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationNonTranspose Operation # c=CUSPARSE_OPERATION_NON_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationTranspose = 1 # c=CUSPARSE_OPERATION_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OperationTranspose Operation # c=CUSPARSE_OPERATION_TRANSPOSE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OrderCol = 1 # c=CUSPARSE_ORDER_COL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OrderCol Order # c=CUSPARSE_ORDER_COL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OrderRow = 2 # c=CUSPARSE_ORDER_ROW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const OrderRow Order # c=CUSPARSE_ORDER_ROW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const ParamAlg = 1 # c=CUSPARSE_PARAM_ALG platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const ParamAlg ApiParam # c=CUSPARSE_PARAM_ALG platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const ParamBuffer = 2 # c=CUSPARSE_PARAM_BUFFER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const ParamBuffer ApiParam # c=CUSPARSE_PARAM_BUFFER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const ParamOp = 0 # c=CUSPARSE_PARAM_OP platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const ParamOp ApiParam # c=CUSPARSE_PARAM_OP platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const PatchLevel = 2 # c=PATCH_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const PatchLevel LibraryPropertyType # c=PATCH_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const PointerModeDevice = 1 # c=CUSPARSE_POINTER_MODE_DEVICE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const PointerModeDevice PointerMode # c=CUSPARSE_POINTER_MODE_DEVICE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const PointerModeHost = 0 # c=CUSPARSE_POINTER_MODE_HOST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const PointerModeHost PointerMode # c=CUSPARSE_POINTER_MODE_HOST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16BF = 14 # c=CUDA_R_16BF platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16BF DataType # c=CUDA_R_16BF platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16F = 2 # c=CUDA_R_16F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16F DataType # c=CUDA_R_16F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16I = 20 # c=CUDA_R_16I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16I DataType # c=CUDA_R_16I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16U = 22 # c=CUDA_R_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R16U DataType # c=CUDA_R_16U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32F = 0 # c=CUDA_R_32F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32F DataType # c=CUDA_R_32F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32I = 10 # c=CUDA_R_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32I DataType # c=CUDA_R_32I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32U = 12 # c=CUDA_R_32U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R32U DataType # c=CUDA_R_32U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R4F_E2M1 = 33 # c=CUDA_R_4F_E2M1 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R4F_E2M1 DataType # c=CUDA_R_4F_E2M1 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R4I = 16 # c=CUDA_R_4I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R4I DataType # c=CUDA_R_4I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R4U = 18 # c=CUDA_R_4U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R4U DataType # c=CUDA_R_4U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64F = 1 # c=CUDA_R_64F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64F DataType # c=CUDA_R_64F platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64I = 24 # c=CUDA_R_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64I DataType # c=CUDA_R_64I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64U = 26 # c=CUDA_R_64U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R64U DataType # c=CUDA_R_64U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R6F_E2M3 = 31 # c=CUDA_R_6F_E2M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R6F_E2M3 DataType # c=CUDA_R_6F_E2M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R6F_E3M2 = 32 # c=CUDA_R_6F_E3M2 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R6F_E3M2 DataType # c=CUDA_R_6F_E3M2 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R8FUe5m3 = 34 # c=CUDA_R_8F_UE5M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg cusparse, const R8FUe5m3 DataType # c=CUDA_R_8F_UE5M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg cusparse, const R8F_E4M3 = 28 # c=CUDA_R_8F_E4M3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8F_E4M3 DataType # c=CUDA_R_8F_E4M3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8F_E5M2 = 29 # c=CUDA_R_8F_E5M2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8F_E5M2 DataType # c=CUDA_R_8F_E5M2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8F_UE4M3 = 28 # c=CUDA_R_8F_UE4M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R8F_UE4M3 DataType # c=CUDA_R_8F_UE4M3 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R8F_UE8M0 = 30 # c=CUDA_R_8F_UE8M0 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R8F_UE8M0 DataType # c=CUDA_R_8F_UE8M0 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg cusparse, const R8I = 3 # c=CUDA_R_8I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8I DataType # c=CUDA_R_8I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8U = 8 # c=CUDA_R_8U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const R8U DataType # c=CUDA_R_8U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SddmmAlgDefault = 0 # c=CUSPARSE_SDDMM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SddmmAlgDefault SDDMMAlg # c=CUSPARSE_SDDMM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SolvePolicyNoLevel = 0 # c=CUSPARSE_SOLVE_POLICY_NO_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SolvePolicyNoLevel SolvePolicy # c=CUSPARSE_SOLVE_POLICY_NO_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SolvePolicyUseLevel = 1 # c=CUSPARSE_SOLVE_POLICY_USE_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SolvePolicyUseLevel SolvePolicy # c=CUSPARSE_SOLVE_POLICY_USE_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SparsetodenseAlgDefault = 0 # c=CUSPARSE_SPARSETODENSE_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SparsetodenseAlgDefault SparseToDenseAlg # c=CUSPARSE_SPARSETODENSE_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgeamALG1 = 1 # c=CUSPARSE_SPGEAM_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpgeamALG1 SpGEAMAlg # c=CUSPARSE_SPGEAM_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpgeamAlgDefault = 0 # c=CUSPARSE_SPGEAM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpgeamAlgDefault SpGEAMAlg # c=CUSPARSE_SPGEAM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpgemmALG1 = 3 # c=CUSPARSE_SPGEMM_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmALG1 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmALG2 = 4 # c=CUSPARSE_SPGEMM_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmALG2 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmALG3 = 5 # c=CUSPARSE_SPGEMM_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmALG3 SpGEMMAlg # c=CUSPARSE_SPGEMM_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmCsrAlgDeterminitic = 1 # c=CUSPARSE_SPGEMM_CSR_ALG_DETERMINITIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmCsrAlgDeterminitic SpGEMMAlg # c=CUSPARSE_SPGEMM_CSR_ALG_DETERMINITIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmCsrAlgNondeterminitic = 2 # c=CUSPARSE_SPGEMM_CSR_ALG_NONDETERMINITIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmCsrAlgNondeterminitic SpGEMMAlg # c=CUSPARSE_SPGEMM_CSR_ALG_NONDETERMINITIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmDefault = 0 # c=CUSPARSE_SPGEMM_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpgemmDefault SpGEMMAlg # c=CUSPARSE_SPGEMM_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmatConvertAlgDefault = 0 # c=CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmatConvertAlgDefault SpMatConvertAlg # c=CUSPARSE_SPMAT_CONVERT_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmatDiagType = 1 # c=CUSPARSE_SPMAT_DIAG_TYPE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmatDiagType SpMatAttribute # c=CUSPARSE_SPMAT_DIAG_TYPE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmatFillMode = 0 # c=CUSPARSE_SPMAT_FILL_MODE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmatFillMode SpMatAttribute # c=CUSPARSE_SPMAT_FILL_MODE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmatStorage = 2 # c=CUSPARSE_SPMAT_STORAGE platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmatStorage SpMatAttribute # c=CUSPARSE_SPMAT_STORAGE platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmatSymmetryType = 3 # c=CUSPARSE_SPMAT_SYMMETRY_TYPE platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmatSymmetryType SpMatAttribute # c=CUSPARSE_SPMAT_SYMMETRY_TYPE platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpmmAlgDefault = 0 # c=CUSPARSE_SPMM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmAlgDefault SpMMAlg # c=CUSPARSE_SPMM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmBlockedEllALG1 = 13 # c=CUSPARSE_SPMM_BLOCKED_ELL_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmBlockedEllALG1 SpMMAlg # c=CUSPARSE_SPMM_BLOCKED_ELL_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmBsrALG1 = 14 # c=CUSPARSE_SPMM_BSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg cusparse, const SpmmBsrALG1 SpMMAlg # c=CUSPARSE_SPMM_BSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.5
+pkg cusparse, const SpmmCooALG1 = 1 # c=CUSPARSE_SPMM_COO_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG1 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG2 = 2 # c=CUSPARSE_SPMM_COO_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG2 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG3 = 3 # c=CUSPARSE_SPMM_COO_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG3 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG4 = 5 # c=CUSPARSE_SPMM_COO_ALG4 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCooALG4 SpMMAlg # c=CUSPARSE_SPMM_COO_ALG4 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG1 = 4 # c=CUSPARSE_SPMM_CSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG1 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG2 = 6 # c=CUSPARSE_SPMM_CSR_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG2 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG3 = 12 # c=CUSPARSE_SPMM_CSR_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmCsrALG3 SpMMAlg # c=CUSPARSE_SPMM_CSR_ALG3 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmOpAlgDefault = 0 # c=CUSPARSE_SPMM_OP_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmmOpAlgDefault SpMMOpAlg # c=CUSPARSE_SPMM_OP_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvAlgDefault = 0 # c=CUSPARSE_SPMV_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvAlgDefault SpMVAlg # c=CUSPARSE_SPMV_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvBsrALG1 = 6 # c=CUSPARSE_SPMV_BSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.0
+pkg cusparse, const SpmvBsrALG1 SpMVAlg # c=CUSPARSE_SPMV_BSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.0
+pkg cusparse, const SpmvCooALG1 = 1 # c=CUSPARSE_SPMV_COO_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCooALG1 SpMVAlg # c=CUSPARSE_SPMV_COO_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCooALG2 = 4 # c=CUSPARSE_SPMV_COO_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCooALG2 SpMVAlg # c=CUSPARSE_SPMV_COO_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCsrALG1 = 2 # c=CUSPARSE_SPMV_CSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCsrALG1 SpMVAlg # c=CUSPARSE_SPMV_CSR_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCsrALG2 = 3 # c=CUSPARSE_SPMV_CSR_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvCsrALG2 SpMVAlg # c=CUSPARSE_SPMV_CSR_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvSellALG1 = 5 # c=CUSPARSE_SPMV_SELL_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvSellALG1 SpMVAlg # c=CUSPARSE_SPMV_SELL_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpmvopALG1 = 1 # c=CUSPARSE_SPMVOP_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpmvopALG1 SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpmvopALG2 = 2 # c=CUSPARSE_SPMVOP_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpmvopALG2 SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpmvopAlgDefault = 0 # c=CUSPARSE_SPMVOP_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpmvopAlgDefault SpMVOpAlg # c=CUSPARSE_SPMVOP_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, const SpsmAlgDefault = 0 # c=CUSPARSE_SPSM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsmAlgDefault SpSMAlg # c=CUSPARSE_SPSM_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsmUpdateDiagonal = 1 # c=CUSPARSE_SPSM_UPDATE_DIAGONAL platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, const SpsmUpdateDiagonal SpSMUpdate # c=CUSPARSE_SPSM_UPDATE_DIAGONAL platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, const SpsmUpdateGeneral = 0 # c=CUSPARSE_SPSM_UPDATE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, const SpsmUpdateGeneral SpSMUpdate # c=CUSPARSE_SPSM_UPDATE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, const SpsvALG1 = 1 # c=CUSPARSE_SPSV_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpsvALG1 SpSVAlg # c=CUSPARSE_SPSV_ALG1 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpsvALG2 = 2 # c=CUSPARSE_SPSV_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpsvALG2 SpSVAlg # c=CUSPARSE_SPSV_ALG2 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const SpsvAlgDefault = 0 # c=CUSPARSE_SPSV_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsvAlgDefault SpSVAlg # c=CUSPARSE_SPSV_ALG_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsvUpdateDiagonal = 1 # c=CUSPARSE_SPSV_UPDATE_DIAGONAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsvUpdateDiagonal SpSVUpdate # c=CUSPARSE_SPSV_UPDATE_DIAGONAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsvUpdateGeneral = 0 # c=CUSPARSE_SPSV_UPDATE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const SpsvUpdateGeneral SpSVUpdate # c=CUSPARSE_SPSV_UPDATE_GENERAL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const StoreFull = 0 # c=CUSPARSE_STORE_FULL platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const StoreFull SpMatStorage # c=CUSPARSE_STORE_FULL platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const StoreLower = 1 # c=CUSPARSE_STORE_LOWER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const StoreLower SpMatStorage # c=CUSPARSE_STORE_LOWER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const StoreUpper = 2 # c=CUSPARSE_STORE_UPPER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const StoreUpper SpMatStorage # c=CUSPARSE_STORE_UPPER platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const Success = 0 # c=CUSPARSE_STATUS_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Success Result # c=CUSPARSE_STATUS_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Symmetric = 1 # c=CUSPARSE_SYMMETRIC platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const Symmetric SymmetryType # c=CUSPARSE_SYMMETRIC platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, const VerBuild = 2 # c=CUSPARSE_VER_BUILD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerBuild ideal-int # c=CUSPARSE_VER_BUILD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerMajor = 12 # c=CUSPARSE_VER_MAJOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerMajor ideal-int # c=CUSPARSE_VER_MAJOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerMinor = 9 # c=CUSPARSE_VER_MINOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerMinor ideal-int # c=CUSPARSE_VER_MINOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerPatch = 4 # c=CUSPARSE_VER_PATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const VerPatch ideal-int # c=CUSPARSE_VER_PATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Version = 12904 # c=go:Version platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, const Version ideal-int # c=go:Version platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Close() error # c=go:Close platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Complex128Scalar(complex128) Scalar # c=go:Complex128Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Complex64Scalar(complex64) Scalar # c=go:Complex64Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Create() (Handle, error) # c=cusparseCreate has=HasCreate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateBlockedEll(int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateBlockedEll has=HasCreateBlockedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateBsr(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType, Order) (SpMatDescr, error) # c=cusparseCreateBsr has=HasCreateBsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstBlockedEll(int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstBlockedEll has=HasCreateConstBlockedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstBsr(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType, Order) (ConstSpMatDescr, error) # c=cusparseCreateConstBsr has=HasCreateConstBsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstCoo(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCoo has=HasCreateConstCoo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstCsc(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCsc has=HasCreateConstCsc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstCsr(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstCsr has=HasCreateConstCsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstDnMat(int64, int64, int64, driver.DevicePtr, DataType, Order) (ConstDnMatDescr, error) # c=cusparseCreateConstDnMat has=HasCreateConstDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstDnVec(int64, driver.DevicePtr, DataType) (ConstDnVecDescr, error) # c=cusparseCreateConstDnVec has=HasCreateConstDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstSlicedEll(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (ConstSpMatDescr, error) # c=cusparseCreateConstSlicedEll has=HasCreateConstSlicedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateConstSpVec(int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (ConstSpVecDescr, error) # c=cusparseCreateConstSpVec has=HasCreateConstSpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateCoo(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCoo has=HasCreateCoo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateCsc(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCsc has=HasCreateCsc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateCsr(int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateCsr has=HasCreateCsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateDnMat(int64, int64, int64, driver.DevicePtr, DataType, Order) (DnMatDescr, error) # c=cusparseCreateDnMat has=HasCreateDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateDnVec(int64, driver.DevicePtr, DataType) (DnVecDescr, error) # c=cusparseCreateDnVec has=HasCreateDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateSlicedEll(int64, int64, int64, int64, int64, driver.DevicePtr, driver.DevicePtr, driver.DevicePtr, IndexType, IndexType, IndexBase, DataType) (SpMatDescr, error) # c=cusparseCreateSlicedEll has=HasCreateSlicedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func CreateSpVec(int64, int64, driver.DevicePtr, driver.DevicePtr, IndexType, IndexBase, DataType) (SpVecDescr, error) # c=cusparseCreateSpVec has=HasCreateSpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func DeviceScalar(driver.DevicePtr) Scalar # c=go:DeviceScalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Float32Scalar(float32) Scalar # c=go:Float32Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Float64Scalar(float64) Scalar # c=go:Float64Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func GetErrorName(Result) (string, error) # c=cusparseGetErrorName has=HasGetErrorName platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func GetErrorString(Result) (string, error) # c=cusparseGetErrorString has=HasGetErrorString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func GetProperty(LibraryPropertyType) (int32, error) # c=cusparseGetProperty has=HasGetProperty platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Has(string) bool # c=go:Has platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasBlockedEllGet() bool # c=go:HasBlockedEllGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasBsrSetStridedBatch() bool # c=go:HasBsrSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstBlockedEllGet() bool # c=go:HasConstBlockedEllGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstCooGet() bool # c=go:HasConstCooGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstCscGet() bool # c=go:HasConstCscGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstCsrGet() bool # c=go:HasConstCsrGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstDnMatGet() bool # c=go:HasConstDnMatGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstDnMatGetValues() bool # c=go:HasConstDnMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstDnVecGet() bool # c=go:HasConstDnVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstDnVecGetValues() bool # c=go:HasConstDnVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstSpMatGetValues() bool # c=go:HasConstSpMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstSpVecGet() bool # c=go:HasConstSpVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasConstSpVecGetValues() bool # c=go:HasConstSpVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCooGet() bool # c=go:HasCooGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCooSetPointers() bool # c=go:HasCooSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCooSetStridedBatch() bool # c=go:HasCooSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreate() bool # c=go:HasCreate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateBlockedEll() bool # c=go:HasCreateBlockedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateBsr() bool # c=go:HasCreateBsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstBlockedEll() bool # c=go:HasCreateConstBlockedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstBsr() bool # c=go:HasCreateConstBsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstCoo() bool # c=go:HasCreateConstCoo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstCsc() bool # c=go:HasCreateConstCsc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstCsr() bool # c=go:HasCreateConstCsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstDnMat() bool # c=go:HasCreateConstDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstDnVec() bool # c=go:HasCreateConstDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstSlicedEll() bool # c=go:HasCreateConstSlicedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateConstSpVec() bool # c=go:HasCreateConstSpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateCoo() bool # c=go:HasCreateCoo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateCsc() bool # c=go:HasCreateCsc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateCsr() bool # c=go:HasCreateCsr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateDnMat() bool # c=go:HasCreateDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateDnVec() bool # c=go:HasCreateDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateSlicedEll() bool # c=go:HasCreateSlicedEll platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCreateSpVec() bool # c=go:HasCreateSpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCscGet() bool # c=go:HasCscGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCscSetPointers() bool # c=go:HasCscSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCsrGet() bool # c=go:HasCsrGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCsrSetPointers() bool # c=go:HasCsrSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasCsrSetStridedBatch() bool # c=go:HasCsrSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDenseToSparseAnalysis() bool # c=go:HasDenseToSparseAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDenseToSparseBufferSize() bool # c=go:HasDenseToSparseBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDenseToSparseConvert() bool # c=go:HasDenseToSparseConvert platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDestroy() bool # c=go:HasDestroy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDestroyDnMat() bool # c=go:HasDestroyDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDestroyDnVec() bool # c=go:HasDestroyDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDestroySpMat() bool # c=go:HasDestroySpMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDestroySpVec() bool # c=go:HasDestroySpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnMatGet() bool # c=go:HasDnMatGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnMatGetStridedBatch() bool # c=go:HasDnMatGetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnMatGetValues() bool # c=go:HasDnMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnMatSetStridedBatch() bool # c=go:HasDnMatSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnMatSetValues() bool # c=go:HasDnMatSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnVecGet() bool # c=go:HasDnVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnVecGetValues() bool # c=go:HasDnVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasDnVecSetValues() bool # c=go:HasDnVecSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGather() bool # c=go:HasGather platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetErrorName() bool # c=go:HasGetErrorName platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetPointerMode() bool # c=go:HasGetPointerMode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetProperty() bool # c=go:HasGetProperty platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetStream() bool # c=go:HasGetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasGetVersion() bool # c=go:HasGetVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerForceDisable() bool # c=go:HasLoggerForceDisable platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerOpenFile() bool # c=go:HasLoggerOpenFile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerSetCallback() bool # c=go:HasLoggerSetCallback platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerSetFile() bool # c=go:HasLoggerSetFile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerSetLevel() bool # c=go:HasLoggerSetLevel platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasLoggerSetMask() bool # c=go:HasLoggerSetMask platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSDDMM() bool # c=go:HasSDDMM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSDDMMBufferSize() bool # c=go:HasSDDMMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSDDMMPreprocess() bool # c=go:HasSDDMMPreprocess platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasScatter() bool # c=go:HasScatter platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSetPointerMode() bool # c=go:HasSetPointerMode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSetStream() bool # c=go:HasSetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMCompute() bool # c=go:HasSpGEMMCompute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMCopy() bool # c=go:HasSpGEMMCopy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMCreateDescr() bool # c=go:HasSpGEMMCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMDestroyDescr() bool # c=go:HasSpGEMMDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMEstimateMemory() bool # c=go:HasSpGEMMEstimateMemory platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMGetNumProducts() bool # c=go:HasSpGEMMGetNumProducts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMWorkEstimation() bool # c=go:HasSpGEMMWorkEstimation platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMreuseCompute() bool # c=go:HasSpGEMMreuseCompute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMreuseCopy() bool # c=go:HasSpGEMMreuseCopy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMreuseNnz() bool # c=go:HasSpGEMMreuseNnz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpGEMMreuseWorkEstimation() bool # c=go:HasSpGEMMreuseWorkEstimation platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMM() bool # c=go:HasSpMM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMMBufferSize() bool # c=go:HasSpMMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMMPreprocess() bool # c=go:HasSpMMPreprocess platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMV() bool # c=go:HasSpMV platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVBufferSize() bool # c=go:HasSpMVBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOp() bool # c=go:HasSpMVOp platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpBufferSize() bool # c=go:HasSpMVOpBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpBufferSizeWithAlgorithm() bool # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSizeWithAlgorithm platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, func HasSpMVOpCreateDescr() bool # c=go:HasSpMVOpCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpCreateDescrWithAlgorithm() bool # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescrWithAlgorithm platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, func HasSpMVOpCreatePlan() bool # c=go:HasSpMVOpCreatePlan platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpDestroyDescr() bool # c=go:HasSpMVOpDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpDestroyPlan() bool # c=go:HasSpMVOpDestroyPlan platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVOpSetGlobalUserData() bool # c=go:HasSpMVOpSetGlobalUserData platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMVPreprocess() bool # c=go:HasSpMVPreprocess platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetAttribute() bool # c=go:HasSpMatGetAttribute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetFormat() bool # c=go:HasSpMatGetFormat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetIndexBase() bool # c=go:HasSpMatGetIndexBase platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetSize() bool # c=go:HasSpMatGetSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetStridedBatch() bool # c=go:HasSpMatGetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatGetValues() bool # c=go:HasSpMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatSetAttribute() bool # c=go:HasSpMatSetAttribute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpMatSetValues() bool # c=go:HasSpMatSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMAnalysis() bool # c=go:HasSpSMAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMBufferSize() bool # c=go:HasSpSMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMCreateDescr() bool # c=go:HasSpSMCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMDestroyDescr() bool # c=go:HasSpSMDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMSolve() bool # c=go:HasSpSMSolve platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSMUpdateMatrix() bool # c=go:HasSpSMUpdateMatrix platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVAnalysis() bool # c=go:HasSpSVAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVBufferSize() bool # c=go:HasSpSVBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVCreateDescr() bool # c=go:HasSpSVCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVDestroyDescr() bool # c=go:HasSpSVDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVSolve() bool # c=go:HasSpSVSolve platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpSVUpdateMatrix() bool # c=go:HasSpSVUpdateMatrix platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpVecGet() bool # c=go:HasSpVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpVecGetIndexBase() bool # c=go:HasSpVecGetIndexBase platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpVecGetValues() bool # c=go:HasSpVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSpVecSetValues() bool # c=go:HasSpVecSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSparseToDense() bool # c=go:HasSparseToDense platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func HasSparseToDenseBufferSize() bool # c=go:HasSparseToDenseBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Int32Scalar(int32) Scalar # c=go:Int32Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Load(string) error # c=go:Load platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Loaded() bool # c=go:Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerForceDisable() error # c=cusparseLoggerForceDisable has=HasLoggerForceDisable platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerOpenFile(*uint8) error # c=cusparseLoggerOpenFile has=HasLoggerOpenFile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerSetCallback(LoggerCallback) error # c=cusparseLoggerSetCallback has=HasLoggerSetCallback platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerSetFile(*FILE) error # c=cusparseLoggerSetFile has=HasLoggerSetFile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerSetLevel(int32) error # c=cusparseLoggerSetLevel has=HasLoggerSetLevel platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func LoggerSetMask(int32) error # c=cusparseLoggerSetMask has=HasLoggerSetMask platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func Path() string # c=go:Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func SpGEMMCreateDescr() (SpGEMMDescr, error) # c=cusparseSpGEMM_createDescr has=HasSpGEMMCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func SpSMCreateDescr() (SpSMDescr, error) # c=cusparseSpSM_createDescr has=HasSpSMCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, func SpSVCreateDescr() (SpSVDescr, error) # c=cusparseSpSV_createDescr has=HasSpSVCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*ConstDnMatDescr) Close() error # c=cusparseDestroyDnMat has=HasDestroyDnMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*ConstDnVecDescr) Close() error # c=cusparseDestroyDnVec has=HasDestroyDnVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*ConstSpMatDescr) Close() error # c=cusparseDestroySpMat has=HasDestroySpMat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*ConstSpVecDescr) Close() error # c=cusparseDestroySpVec has=HasDestroySpVec platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*Handle) Close() error # c=cusparseDestroy has=HasDestroy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*ScalarError) Error() string # c=go:ScalarError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Action) String() string # c=go:Action.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ApiParam) String() string # c=go:ApiParam.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ColorAlg) String() string # c=go:ColorAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstDnMatDescr) DnMatGet(*int64, *int64, *int64, *uintptr, *DataType, *Order) error # c=cusparseConstDnMatGet has=HasConstDnMatGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstDnMatDescr) DnMatGetStridedBatch() (int32, int64, error) # c=cusparseDnMatGetStridedBatch has=HasDnMatGetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstDnMatDescr) DnMatGetValues(*uintptr) error # c=cusparseConstDnMatGetValues has=HasConstDnMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstDnVecDescr) DnVecGet(*int64, *uintptr, *DataType) error # c=cusparseConstDnVecGet has=HasConstDnVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstDnVecDescr) DnVecGetValues(*uintptr) error # c=cusparseConstDnVecGetValues has=HasConstDnVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) BlockedEllGet(*int64, *int64, *int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstBlockedEllGet has=HasConstBlockedEllGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) CooGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCooGet has=HasConstCooGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) CscGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCscGet has=HasConstCscGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) CsrGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseConstCsrGet has=HasConstCsrGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetAttribute(SpMatAttribute, unsafe.Pointer, uint) error # c=cusparseSpMatGetAttribute has=HasSpMatGetAttribute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetFormat() (Format, error) # c=cusparseSpMatGetFormat has=HasSpMatGetFormat platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetIndexBase() (IndexBase, error) # c=cusparseSpMatGetIndexBase has=HasSpMatGetIndexBase platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetSize() (int64, int64, int64, error) # c=cusparseSpMatGetSize has=HasSpMatGetSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetStridedBatch() (int32, error) # c=cusparseSpMatGetStridedBatch has=HasSpMatGetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpMatDescr) SpMatGetValues(*uintptr) error # c=cusparseConstSpMatGetValues has=HasConstSpMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpVecDescr) SpVecGet(*int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseConstSpVecGet has=HasConstSpVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpVecDescr) SpVecGetIndexBase() (IndexBase, error) # c=cusparseSpVecGetIndexBase has=HasSpVecGetIndexBase platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (ConstSpVecDescr) SpVecGetValues(*uintptr) error # c=cusparseConstSpVecGetValues has=HasConstSpVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Csr2CscAlg) String() string # c=go:Csr2CscAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DenseToSparseAlg) String() string # c=go:DenseToSparseAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DiagType) String() string # c=go:DiagType.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Direction) String() string # c=go:Direction.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnMatDescr) MatGet(*int64, *int64, *int64, *uintptr, *DataType, *Order) error # c=cusparseDnMatGet has=HasDnMatGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnMatDescr) MatGetValues(*uintptr) error # c=cusparseDnMatGetValues has=HasDnMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnMatDescr) MatSetStridedBatch(int32, int64) error # c=cusparseDnMatSetStridedBatch has=HasDnMatSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnMatDescr) MatSetValues(driver.DevicePtr) error # c=cusparseDnMatSetValues has=HasDnMatSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnVecDescr) VecGet(*int64, *uintptr, *DataType) error # c=cusparseDnVecGet has=HasDnVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnVecDescr) VecGetValues(*uintptr) error # c=cusparseDnVecGetValues has=HasDnVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (DnVecDescr) VecSetValues(driver.DevicePtr) error # c=cusparseDnVecSetValues has=HasDnVecSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (FillMode) String() string # c=go:FillMode.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Format) String() string # c=go:Format.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) DenseToSparseAnalysis(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg, driver.DevicePtr) error # c=cusparseDenseToSparse_analysis has=HasDenseToSparseAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) DenseToSparseBufferSize(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg) (uint, error) # c=cusparseDenseToSparse_bufferSize has=HasDenseToSparseBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) DenseToSparseConvert(ConstDnMatDescr, SpMatDescr, DenseToSparseAlg, driver.DevicePtr) error # c=cusparseDenseToSparse_convert has=HasDenseToSparseConvert platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) Gather(ConstDnVecDescr, SpVecDescr) error # c=cusparseGather has=HasGather platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) PointerMode() (PointerMode, error) # c=cusparseGetPointerMode has=HasGetPointerMode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SDDMM(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg, driver.DevicePtr) error # c=cusparseSDDMM has=HasSDDMM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SDDMMBufferSize(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg) (uint, error) # c=cusparseSDDMM_bufferSize has=HasSDDMMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SDDMMPreprocess(Operation, Operation, Scalar, ConstDnMatDescr, ConstDnMatDescr, Scalar, SpMatDescr, DataType, SDDMMAlg, driver.DevicePtr) error # c=cusparseSDDMM_preprocess has=HasSDDMMPreprocess platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) Scatter(ConstSpVecDescr, DnVecDescr) error # c=cusparseScatter has=HasScatter platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SetPointerMode(PointerMode) error # c=cusparseSetPointerMode has=HasSetPointerMode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SetStream(driver.Stream) error # c=cusparseSetStream has=HasSetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMCompute(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMM_compute has=HasSpGEMMCompute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMCopy(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr) error # c=cusparseSpGEMM_copy has=HasSpGEMMCopy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMEstimateMemory(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, float32, *uint, driver.DevicePtr, *uint) error # c=cusparseSpGEMM_estimateMemory has=HasSpGEMMEstimateMemory platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMWorkEstimation(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMM_workEstimation has=HasSpGEMMWorkEstimation platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMreuseCompute(Operation, Operation, Scalar, ConstSpMatDescr, ConstSpMatDescr, Scalar, SpMatDescr, DataType, SpGEMMAlg, SpGEMMDescr) error # c=cusparseSpGEMMreuse_compute deprecated=unknown has=HasSpGEMMreuseCompute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMreuseCopy(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_copy deprecated=unknown has=HasSpGEMMreuseCopy platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMreuseNnz(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr, *uint, driver.DevicePtr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_nnz deprecated=unknown has=HasSpGEMMreuseNnz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpGEMMreuseWorkEstimation(Operation, Operation, ConstSpMatDescr, ConstSpMatDescr, SpMatDescr, SpGEMMAlg, SpGEMMDescr, *uint, driver.DevicePtr) error # c=cusparseSpGEMMreuse_workEstimation deprecated=unknown has=HasSpGEMMreuseWorkEstimation platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMM(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg, driver.DevicePtr) error # c=cusparseSpMM has=HasSpMM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMMBufferSize(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg) (uint, error) # c=cusparseSpMM_bufferSize has=HasSpMMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMMPreprocess(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, Scalar, DnMatDescr, DataType, SpMMAlg, driver.DevicePtr) error # c=cusparseSpMM_preprocess has=HasSpMMPreprocess platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMV(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error # c=cusparseSpMV has=HasSpMV platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMVBufferSize(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg) (uint, error) # c=cusparseSpMV_bufferSize has=HasSpMVBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpMVOp(SpMVOpPlan, Scalar, Scalar, ConstDnVecDescr, ConstDnVecDescr, DnVecDescr) error # c=cusparseSpMVOp has=HasSpMVOp platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (Handle) SpMVOpBufferSize(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType) (uint, error) # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSize platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (Handle) SpMVOpBufferSizeWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg) (uint, error) # c=cusparseSpMVOp_bufferSize has=HasSpMVOpBufferSizeWithAlgorithm platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, method (Handle) SpMVOpCreateDescr(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, driver.DevicePtr) (SpMVOpDescr, error) # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescr platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (Handle) SpMVOpCreateDescrWithAlgorithm(Operation, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DnVecDescr, DataType, SpMVOpAlg, driver.DevicePtr) (SpMVOpDescr, error) # c=cusparseSpMVOp_createDescr has=HasSpMVOpCreateDescrWithAlgorithm platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, method (Handle) SpMVOpCreatePlan(SpMVOpDescr, uintptr, uint) (SpMVOpPlan, error) # c=cusparseSpMVOp_createPlan has=HasSpMVOpCreatePlan platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (Handle) SpMVOpSetGlobalUserData(SpMVOpPlan, *uint8, uintptr, uint) error # c=cusparseSpMVOp_setGlobalUserData has=HasSpMVOpSetGlobalUserData platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (Handle) SpMVPreprocess(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, Scalar, DnVecDescr, DataType, SpMVAlg, driver.DevicePtr) error # c=cusparseSpMV_preprocess has=HasSpMVPreprocess platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, method (Handle) SpSMAnalysis(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr, driver.DevicePtr) error # c=cusparseSpSM_analysis has=HasSpSMAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSMBufferSize(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr) (uint, error) # c=cusparseSpSM_bufferSize has=HasSpSMBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSMSolve(Operation, Operation, Scalar, ConstSpMatDescr, ConstDnMatDescr, DnMatDescr, DataType, SpSMAlg, SpSMDescr) error # c=cusparseSpSM_solve has=HasSpSMSolve platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSMUpdateMatrix(SpSMDescr, driver.DevicePtr, SpSMUpdate) error # c=cusparseSpSM_updateMatrix has=HasSpSMUpdateMatrix platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, method (Handle) SpSVAnalysis(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr, driver.DevicePtr) error # c=cusparseSpSV_analysis has=HasSpSVAnalysis platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSVBufferSize(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr) (uint, error) # c=cusparseSpSV_bufferSize has=HasSpSVBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSVSolve(Operation, Scalar, ConstSpMatDescr, ConstDnVecDescr, DnVecDescr, DataType, SpSVAlg, SpSVDescr) error # c=cusparseSpSV_solve has=HasSpSVSolve platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SpSVUpdateMatrix(SpSVDescr, driver.DevicePtr, SpSVUpdate) error # c=cusparseSpSV_updateMatrix has=HasSpSVUpdateMatrix platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SparseToDense(ConstSpMatDescr, DnMatDescr, SparseToDenseAlg, driver.DevicePtr) error # c=cusparseSparseToDense has=HasSparseToDense platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) SparseToDenseBufferSize(ConstSpMatDescr, DnMatDescr, SparseToDenseAlg) (uint, error) # c=cusparseSparseToDense_bufferSize has=HasSparseToDenseBufferSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) Stream() (driver.Stream, error) # c=cusparseGetStream has=HasGetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Handle) Version() (int32, error) # c=cusparseGetVersion has=HasGetVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (IndexBase) String() string # c=go:IndexBase.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (IndexType) String() string # c=go:IndexType.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (MatrixType) String() string # c=go:MatrixType.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Operation) String() string # c=go:Operation.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Order) String() string # c=go:Order.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (PointerMode) String() string # c=go:PointerMode.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (Result) String() string # c=go:Result.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SDDMMAlg) String() string # c=go:SDDMMAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SolvePolicy) String() string # c=go:SolvePolicy.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpGEAMAlg) String() string # c=go:SpGEAMAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpGEMMAlg) String() string # c=go:SpGEMMAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpGEMMDescr) GEMMDestroyDescr() error # c=cusparseSpGEMM_destroyDescr has=HasSpGEMMDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpGEMMDescr) GEMMGetNumProducts(*int64) error # c=cusparseSpGEMM_getNumProducts has=HasSpGEMMGetNumProducts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMMAlg) String() string # c=go:SpMMAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMMOpAlg) String() string # c=go:SpMMOpAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMVAlg) String() string # c=go:SpMVAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMVOpAlg) String() string # c=go:SpMVOpAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMVOpDescr) MVOpDestroyDescr() error # c=cusparseSpMVOp_destroyDescr has=HasSpMVOpDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (SpMVOpPlan) MVOpDestroyPlan() error # c=cusparseSpMVOp_destroyPlan has=HasSpMVOpDestroyPlan platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, method (SpMatAttribute) String() string # c=go:SpMatAttribute.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatConvertAlg) String() string # c=go:SpMatConvertAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) BlockedEllGet(*int64, *int64, *int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseBlockedEllGet has=HasBlockedEllGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) BsrSetStridedBatch(int32, int64, int64, int64) error # c=cusparseBsrSetStridedBatch has=HasBsrSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CooGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseCooGet has=HasCooGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CooSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCooSetPointers has=HasCooSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CooSetStridedBatch(int32, int64) error # c=cusparseCooSetStridedBatch has=HasCooSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CscGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseCscGet has=HasCscGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CscSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCscSetPointers has=HasCscSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CsrGet(*int64, *int64, *int64, *uintptr, *uintptr, *uintptr, *IndexType, *IndexType, *IndexBase, *DataType) error # c=cusparseCsrGet has=HasCsrGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CsrSetPointers(driver.DevicePtr, driver.DevicePtr, driver.DevicePtr) error # c=cusparseCsrSetPointers has=HasCsrSetPointers platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) CsrSetStridedBatch(int32, int64, int64) error # c=cusparseCsrSetStridedBatch has=HasCsrSetStridedBatch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) MatGetValues(*uintptr) error # c=cusparseSpMatGetValues has=HasSpMatGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) MatSetAttribute(SpMatAttribute, unsafe.Pointer, uint) error # c=cusparseSpMatSetAttribute has=HasSpMatSetAttribute platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatDescr) MatSetValues(driver.DevicePtr) error # c=cusparseSpMatSetValues has=HasSpMatSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpMatStorage) String() string # c=go:SpMatStorage.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSMAlg) String() string # c=go:SpSMAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSMDescr) SMDestroyDescr() error # c=cusparseSpSM_destroyDescr has=HasSpSMDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSMUpdate) String() string # c=go:SpSMUpdate.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSVAlg) String() string # c=go:SpSVAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSVDescr) SVDestroyDescr() error # c=cusparseSpSV_destroyDescr has=HasSpSVDestroyDescr platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpSVUpdate) String() string # c=go:SpSVUpdate.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpVecDescr) VecGet(*int64, *int64, *uintptr, *uintptr, *IndexType, *IndexBase, *DataType) error # c=cusparseSpVecGet has=HasSpVecGet platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpVecDescr) VecGetValues(*uintptr) error # c=cusparseSpVecGetValues has=HasSpVecGetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SpVecDescr) VecSetValues(driver.DevicePtr) error # c=cusparseSpVecSetValues has=HasSpVecSetValues platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SparseToDenseAlg) String() string # c=go:SparseToDenseAlg.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, method (SymmetryType) String() string # c=go:SymmetryType.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Action int32 # c=cusparseAction_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ApiParam int32 # c=cusparseApiParam_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type BindFailure struct # c=go:BindFailure platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Bsric02Info uintptr # c=bsric02Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Bsrilu02Info uintptr # c=bsrilu02Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Bsrsm2Info uintptr # c=bsrsm2Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Bsrsv2Info uintptr # c=bsrsv2Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type CallError struct # c=go:CallError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ColorAlg int32 # c=cusparseColorAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ColorInfo uintptr # c=cusparseColorInfo_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ConstDnMatDescr uintptr # c=cusparseConstDnMatDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ConstDnVecDescr uintptr # c=cusparseConstDnVecDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ConstSpMatDescr uintptr # c=cusparseConstSpMatDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ConstSpVecDescr uintptr # c=cusparseConstSpVecDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Csr2CscAlg int32 # c=cusparseCsr2CscAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Csric02Info uintptr # c=csric02Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Csrilu02Info uintptr # c=csrilu02Info_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Csru2csrInfo uintptr # c=csru2csrInfo_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type DataType int32 # c=cudaDataType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type DenseToSparseAlg int32 # c=cusparseDenseToSparseAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type DiagType int32 # c=cusparseDiagType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Direction int32 # c=cusparseDirection_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type DnMatDescr uintptr # c=cusparseDnMatDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type DnVecDescr uintptr # c=cusparseDnVecDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type FILE uintptr # c=go:FILE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type FillMode int32 # c=cusparseFillMode_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Format int32 # c=cusparseFormat_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Handle uintptr # c=cusparseHandle_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type IndexBase int32 # c=cusparseIndexBase_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type IndexType int32 # c=cusparseIndexType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct # c=go:LibraryError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LibraryPropertyType int32 # c=libraryPropertyType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type LoggerCallback uintptr # c=go:LoggerCallback platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type MatDescr uintptr # c=cusparseMatDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type MatrixType int32 # c=cusparseMatrixType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Operation int32 # c=cusparseOperation_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Order int32 # c=cusparseOrder_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type PointerMode int32 # c=cusparsePointerMode_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type PruneInfo uintptr # c=pruneInfo_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Result int32 # c=cusparseStatus_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SDDMMAlg int32 # c=cusparseSDDMMAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type Scalar struct # c=go:Scalar platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ScalarError struct # c=go:ScalarError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ScalarError struct, Func string # c=go:ScalarError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ScalarError struct, Kind string # c=go:ScalarError.Kind platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ScalarError struct, Param string # c=go:ScalarError.Param platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type ScalarError struct, Want string # c=go:ScalarError.Want platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SolvePolicy int32 # c=cusparseSolvePolicy_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpGEAMAlg int32 # c=cusparseSpGEAMAlg_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, type SpGEAMDescr uintptr # c=cusparseSpGEAMDescr_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, type SpGEMMAlg int32 # c=cusparseSpGEMMAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpGEMMDescr uintptr # c=cusparseSpGEMMDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMMAlg int32 # c=cusparseSpMMAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMMOpAlg int32 # c=cusparseSpMMOpAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMMOpPlan uintptr # c=cusparseSpMMOpPlan_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMVAlg int32 # c=cusparseSpMVAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMVDescr uintptr # c=cusparseSpMVDescr_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMVOpAlg int32 # c=cusparseSpMVOpAlg_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg cusparse, type SpMVOpDescr uintptr # c=cusparseSpMVOpDescr_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, type SpMVOpPlan uintptr # c=cusparseSpMVOpPlan_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg cusparse, type SpMatAttribute int32 # c=cusparseSpMatAttribute_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMatConvertAlg int32 # c=cusparseSpMatConvertAlg_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatConvertDescr uintptr # c=cusparseSpMatConvertDescr_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatDescr uintptr # c=cusparseSpMatDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpMatPointers struct # c=cusparseSpMatPointers_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatPointers struct, Data [8]uint64 # c=cusparseSpMatPointers_t.data platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatPointers struct, Format Format # c=cusparseSpMatPointers_t.format platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatSizes struct # c=cusparseSpMatSizes_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatSizes struct, Data [8]uint64 # c=cusparseSpMatSizes_t.data platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatSizes struct, Format Format # c=cusparseSpMatSizes_t.format platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpMatStorage int32 # c=cusparseSpMatStorage_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type SpSMAlg int32 # c=cusparseSpSMAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpSMDescr uintptr # c=cusparseSpSMDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpSMUpdate int32 # c=cusparseSpSMUpdate_t platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg cusparse, type SpSVAlg int32 # c=cusparseSpSVAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpSVDescr uintptr # c=cusparseSpSVDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpSVUpdate int32 # c=cusparseSpSVUpdate_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SpVecDescr uintptr # c=cusparseSpVecDescr_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SparseToDenseAlg int32 # c=cusparseSparseToDenseAlg_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SymbolError struct # c=go:SymbolError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type SymmetryType int32 # c=cusparseSymmetryType_t platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg cusparse, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64,linux-amd64,linux-arm64
+pkg cusparse, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64,linux-amd64,linux-arm64

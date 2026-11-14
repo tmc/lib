@@ -12,596 +12,596 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"1.18.1.6","archive_sha256":"5c67df2f09fb5538bf1687e0ad03bbda438f816808049ff4975547b91a6a71a6","inputs":[{"path":"pinned/cufile/cuda-13.3/include/cufile.h","sha256":"1cffa2c536842568ddd361ca65c5f61a616f18844ce42071736a38e46e9cd791"},{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/cufile/cuda-13.3/history-source.json","sha256":"507aece5a494b93a3071ba8f13f2b5719157ac3ec36f7b74982f8530212b8c6d"},{"path":"pinned/driver/cuda-13.3/include/cuda.h","sha256":"31df84e16179b6d97db4b3c0bae7697392a370b41983f4a8962f0e5a8069b577"},{"path":"pinned/driver/cuda-13.3/history-source.json","sha256":"e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"1.19.0.109","archive_sha256":"2a595bc0e8e5d5d9b6b468dce508e8ce7e85056425b4e92cb0d060243a3cbd66","inputs":[{"path":"pinned/cufile/cuda-13.4/include/cufile.h","sha256":"4a4751e238ccb28f9197248d9887eea108d735fa7bd7ec08fad3e5dcb36fca46"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/cufile/cuda-13.4/history-source.json","sha256":"086e87be099293b71ccb11f8a21a2f505012170fa116642ae6e5c376c6d209e4"},{"path":"pinned/driver/cuda-13.4/include/cuda.h","sha256":"7a79d67ca888061b1dfbe4739b51ad64f85a2f3ad874947ce09b2c635b4c7072"},{"path":"pinned/driver/cuda-13.4/history-source.json","sha256":"a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"1.20.0.107","archive_sha256":"7451c8fab65b9760634fd8ea218ff8818aa5e41017eea728d6f64756fdee6766","inputs":[{"path":"pinned/cufile/cuda-13.5/include/cufile.h","sha256":"e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/cufile/cuda-13.5/history-source.json","sha256":"045c0d08721573cc8bc75657d39911c60c821f957a9bcab62478db4f9a96049c"},{"path":"pinned/driver/cuda-13.5/include/cuda.h","sha256":"f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"},{"path":"pinned/driver/cuda-13.5/history-source.json","sha256":"284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"}]}
-pkg cufile, const AllowCompatMode = 1 # c=CU_FILE_ALLOW_COMPAT_MODE platform=linux-arm64
-pkg cufile, const AllowCompatMode DriverControlFlags # c=CU_FILE_ALLOW_COMPAT_MODE platform=linux-arm64
-pkg cufile, const AsyncNotSupported = 5038 # c=CU_FILE_ASYNC_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const AsyncNotSupported OpError # c=CU_FILE_ASYNC_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const BatchFull = 5037 # c=CU_FILE_BATCH_FULL platform=linux-arm64
-pkg cufile, const BatchFull OpError # c=CU_FILE_BATCH_FULL platform=linux-arm64
-pkg cufile, const BatchIoSupported = 1 # c=CU_FILE_BATCH_IO_SUPPORTED platform=linux-arm64
-pkg cufile, const BatchIoSupported FeatureFlags # c=CU_FILE_BATCH_IO_SUPPORTED platform=linux-arm64
-pkg cufile, const BatchNocompatError = 5049 # c=CU_FILE_BATCH_NOCOMPAT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const BatchNocompatError OpError # c=CU_FILE_BATCH_NOCOMPAT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const BatchSubmitFailed = 5035 # c=CU_FILE_BATCH_SUBMIT_FAILED platform=linux-arm64
-pkg cufile, const BatchSubmitFailed OpError # c=CU_FILE_BATCH_SUBMIT_FAILED platform=linux-arm64
-pkg cufile, const BeegfsSupported = 9 # c=CU_FILE_BEEGFS_SUPPORTED platform=linux-arm64
-pkg cufile, const BeegfsSupported DriverStatusFlags # c=CU_FILE_BEEGFS_SUPPORTED platform=linux-arm64
-pkg cufile, const CudaContextMismatch = 5015 # c=CU_FILE_CUDA_CONTEXT_MISMATCH platform=linux-arm64
-pkg cufile, const CudaContextMismatch OpError # c=CU_FILE_CUDA_CONTEXT_MISMATCH platform=linux-arm64
-pkg cufile, const CudaDriverError = 5011 # c=CU_FILE_CUDA_DRIVER_ERROR platform=linux-arm64
-pkg cufile, const CudaDriverError OpError # c=CU_FILE_CUDA_DRIVER_ERROR platform=linux-arm64
-pkg cufile, const CudaMemoryTypeInvalid = 5013 # c=CU_FILE_CUDA_MEMORY_TYPE_INVALID platform=linux-arm64
-pkg cufile, const CudaMemoryTypeInvalid OpError # c=CU_FILE_CUDA_MEMORY_TYPE_INVALID platform=linux-arm64
-pkg cufile, const CudaPointerInvalid = 5012 # c=CU_FILE_CUDA_POINTER_INVALID platform=linux-arm64
-pkg cufile, const CudaPointerInvalid OpError # c=CU_FILE_CUDA_POINTER_INVALID platform=linux-arm64
-pkg cufile, const CudaPointerRangeError = 5014 # c=CU_FILE_CUDA_POINTER_RANGE_ERROR platform=linux-arm64
-pkg cufile, const CudaPointerRangeError OpError # c=CU_FILE_CUDA_POINTER_RANGE_ERROR platform=linux-arm64
-pkg cufile, const CufileBatch = 1 # c=CUFILE_BATCH platform=linux-arm64
-pkg cufile, const CufileBatch BatchMode # c=CUFILE_BATCH platform=linux-arm64
-pkg cufile, const CufileC2C = 3 # c=CUFILE_C2C platform=linux-arm64 since=13.1
-pkg cufile, const CufileC2C P2PFlags # c=CUFILE_C2C platform=linux-arm64 since=13.1
-pkg cufile, const CufileCanceled = 8 # c=CUFILE_CANCELED platform=linux-arm64
-pkg cufile, const CufileCanceled Status # c=CUFILE_CANCELED platform=linux-arm64
-pkg cufile, const CufileComplete = 16 # c=CUFILE_COMPLETE platform=linux-arm64
-pkg cufile, const CufileComplete Status # c=CUFILE_COMPLETE platform=linux-arm64
-pkg cufile, const CufileDmabuf = 2 # c=CUFILE_DMABUF platform=linux-arm64 since=13.1
-pkg cufile, const CufileDmabuf P2PFlags # c=CUFILE_DMABUF platform=linux-arm64 since=13.1
-pkg cufile, const CufileFailed = 64 # c=CUFILE_FAILED platform=linux-arm64
-pkg cufile, const CufileFailed Status # c=CUFILE_FAILED platform=linux-arm64
-pkg cufile, const CufileGpuUuidLen = 16 # c=CUFILE_GPU_UUID_LEN platform=linux-arm64 since=13.0
-pkg cufile, const CufileGpuUuidLen ideal-int # c=CUFILE_GPU_UUID_LEN platform=linux-arm64 since=13.0
-pkg cufile, const CufileInvalid = 4 # c=CUFILE_INVALID platform=linux-arm64
-pkg cufile, const CufileInvalid Status # c=CUFILE_INVALID platform=linux-arm64
-pkg cufile, const CufileNvfs = 1 # c=CUFILE_NVFS platform=linux-arm64 since=13.1
-pkg cufile, const CufileNvfs P2PFlags # c=CUFILE_NVFS platform=linux-arm64 since=13.1
-pkg cufile, const CufileNvidiaPeermem = 4 # c=CUFILE_NVIDIA_PEERMEM platform=linux-arm64 since=13.1
-pkg cufile, const CufileNvidiaPeermem P2PFlags # c=CUFILE_NVIDIA_PEERMEM platform=linux-arm64 since=13.1
-pkg cufile, const CufileP2pdma = 0 # c=CUFILE_P2PDMA platform=linux-arm64 since=13.1
-pkg cufile, const CufileP2pdma P2PFlags # c=CUFILE_P2PDMA platform=linux-arm64 since=13.1
-pkg cufile, const CufileParamEnvLogfilePath = 1 # c=CUFILE_PARAM_ENV_LOGFILE_PATH platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamEnvLogfilePath CUFileStringConfigParameter # c=CUFILE_PARAM_ENV_LOGFILE_PATH platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxIoQueueDepth = 1 # c=CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxIoQueueDepth CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxIoThreads = 2 # c=CUFILE_PARAM_EXECUTION_MAX_IO_THREADS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxIoThreads CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_IO_THREADS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxRequestParallelism = 4 # c=CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMaxRequestParallelism CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb = 3 # c=CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionParallelIo = 4 # c=CUFILE_PARAM_EXECUTION_PARALLEL_IO platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamExecutionParallelIo CUFileBoolConfigParameter # c=CUFILE_PARAM_EXECUTION_PARALLEL_IO platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamForceCompatMode = 2 # c=CUFILE_PARAM_FORCE_COMPAT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamForceCompatMode CUFileBoolConfigParameter # c=CUFILE_PARAM_FORCE_COMPAT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamForceOdirectMode = 9 # c=CUFILE_PARAM_FORCE_ODIRECT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamForceOdirectMode CUFileBoolConfigParameter # c=CUFILE_PARAM_FORCE_ODIRECT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamFsMiscApiCheckAggressive = 3 # c=CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamFsMiscApiCheckAggressive CUFileBoolConfigParameter # c=CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamGdsFallbackIo = 13 # c=CUFILE_PARAM_GDS_FALLBACK_IO platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamGdsFallbackIo CUFileBoolConfigParameter # c=CUFILE_PARAM_GDS_FALLBACK_IO platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamGpuBounceBufferSlabCount = 3 # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT platform=linux-arm64 since=13.2
-pkg cufile, const CufileParamGpuBounceBufferSlabCount CUFileArrayConfigParameter # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT platform=linux-arm64 since=13.2
-pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb = 2 # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB platform=linux-arm64 since=13.2
-pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb CUFileArrayConfigParameter # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB platform=linux-arm64 since=13.2
-pkg cufile, const CufileParamLogDir = 2 # c=CUFILE_PARAM_LOG_DIR platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamLogDir CUFileStringConfigParameter # c=CUFILE_PARAM_LOG_DIR platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamLoggingLevel = 0 # c=CUFILE_PARAM_LOGGING_LEVEL platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamLoggingLevel CUFileStringConfigParameter # c=CUFILE_PARAM_LOGGING_LEVEL platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPollthresholdSizeKb = 10 # c=CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPollthresholdSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPosixPoolSlabCount = 1 # c=CUFILE_PARAM_POSIX_POOL_SLAB_COUNT platform=linux-arm64 since=13.0
-pkg cufile, const CufileParamPosixPoolSlabCount CUFileArrayConfigParameter # c=CUFILE_PARAM_POSIX_POOL_SLAB_COUNT platform=linux-arm64 since=13.0
-pkg cufile, const CufileParamPosixPoolSlabSizeKb = 0 # c=CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB platform=linux-arm64 since=13.0
-pkg cufile, const CufileParamPosixPoolSlabSizeKb CUFileArrayConfigParameter # c=CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB platform=linux-arm64 since=13.0
-pkg cufile, const CufileParamPreferIoUring = 8 # c=CUFILE_PARAM_PREFER_IO_URING platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPreferIoUring CUFileBoolConfigParameter # c=CUFILE_PARAM_PREFER_IO_URING platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamProfileNvtx = 5 # c=CUFILE_PARAM_PROFILE_NVTX platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamProfileNvtx CUFileBoolConfigParameter # c=CUFILE_PARAM_PROFILE_NVTX platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamProfileStats = 0 # c=CUFILE_PARAM_PROFILE_STATS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamProfileStats CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROFILE_STATS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesAllowCompatMode = 1 # c=CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesAllowCompatMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesAllowSystemMemory = 6 # c=CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesAllowSystemMemory CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs = 11 # c=CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesIoBatchsize = 9 # c=CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesIoBatchsize CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb = 6 # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb = 8 # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb = 5 # c=CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb = 7 # c=CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesPosixIoMode = 12 # c=CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamPropertiesPosixIoMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamPropertiesUsePollMode = 0 # c=CUFILE_PARAM_PROPERTIES_USE_POLL_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamPropertiesUsePollMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_USE_POLL_MODE platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamRdmaTransport = 3 # c=CUFILE_PARAM_RDMA_TRANSPORT platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamRdmaTransport CUFileStringConfigParameter # c=CUFILE_PARAM_RDMA_TRANSPORT platform=linux-arm64 since=13.4
-pkg cufile, const CufileParamSkipTopologyDetection = 10 # c=CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamSkipTopologyDetection CUFileBoolConfigParameter # c=CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamStreamMemopsBypass = 11 # c=CUFILE_PARAM_STREAM_MEMOPS_BYPASS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamStreamMemopsBypass CUFileBoolConfigParameter # c=CUFILE_PARAM_STREAM_MEMOPS_BYPASS platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamUsePcip2pdma = 7 # c=CUFILE_PARAM_USE_PCIP2PDMA platform=linux-arm64 since=12.9
-pkg cufile, const CufileParamUsePcip2pdma CUFileBoolConfigParameter # c=CUFILE_PARAM_USE_PCIP2PDMA platform=linux-arm64 since=12.9
-pkg cufile, const CufilePending = 2 # c=CUFILE_PENDING platform=linux-arm64
-pkg cufile, const CufilePending Status # c=CUFILE_PENDING platform=linux-arm64
-pkg cufile, const CufileRead = 0 # c=CUFILE_READ platform=linux-arm64
-pkg cufile, const CufileRead Opcode # c=CUFILE_READ platform=linux-arm64
-pkg cufile, const CufileTimeout = 32 # c=CUFILE_TIMEOUT platform=linux-arm64
-pkg cufile, const CufileTimeout Status # c=CUFILE_TIMEOUT platform=linux-arm64
-pkg cufile, const CufileWaiting = 1 # c=CUFILE_WAITING platform=linux-arm64
-pkg cufile, const CufileWaiting Status # c=CUFILE_WAITING platform=linux-arm64
-pkg cufile, const CufileWrite = 1 # c=CUFILE_WRITE platform=linux-arm64
-pkg cufile, const CufileWrite Opcode # c=CUFILE_WRITE platform=linux-arm64
-pkg cufile, const CufileopBaseErr = 5000 # c=CUFILEOP_BASE_ERR platform=linux-arm64
-pkg cufile, const CufileopBaseErr ideal-int # c=CUFILEOP_BASE_ERR platform=linux-arm64
-pkg cufile, const DeviceNotFound = 5029 # c=CU_FILE_DEVICE_NOT_FOUND platform=linux-arm64
-pkg cufile, const DeviceNotFound OpError # c=CU_FILE_DEVICE_NOT_FOUND platform=linux-arm64
-pkg cufile, const DeviceNotSupported = 5009 # c=CU_FILE_DEVICE_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const DeviceNotSupported OpError # c=CU_FILE_DEVICE_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const DioNotSet = 5020 # c=CU_FILE_DIO_NOT_SET platform=linux-arm64
-pkg cufile, const DioNotSet OpError # c=CU_FILE_DIO_NOT_SET platform=linux-arm64
-pkg cufile, const DriverAlreadyOpen = 5026 # c=CU_FILE_DRIVER_ALREADY_OPEN platform=linux-arm64
-pkg cufile, const DriverAlreadyOpen OpError # c=CU_FILE_DRIVER_ALREADY_OPEN platform=linux-arm64
-pkg cufile, const DriverClosing = 5006 # c=CU_FILE_DRIVER_CLOSING platform=linux-arm64
-pkg cufile, const DriverClosing OpError # c=CU_FILE_DRIVER_CLOSING platform=linux-arm64
-pkg cufile, const DriverInvalidProps = 5002 # c=CU_FILE_DRIVER_INVALID_PROPS platform=linux-arm64
-pkg cufile, const DriverInvalidProps OpError # c=CU_FILE_DRIVER_INVALID_PROPS platform=linux-arm64
-pkg cufile, const DriverNotInitialized = 5001 # c=CU_FILE_DRIVER_NOT_INITIALIZED platform=linux-arm64
-pkg cufile, const DriverNotInitialized OpError # c=CU_FILE_DRIVER_NOT_INITIALIZED platform=linux-arm64
-pkg cufile, const DriverUnsupportedLimit = 5003 # c=CU_FILE_DRIVER_UNSUPPORTED_LIMIT platform=linux-arm64
-pkg cufile, const DriverUnsupportedLimit OpError # c=CU_FILE_DRIVER_UNSUPPORTED_LIMIT platform=linux-arm64
-pkg cufile, const DriverVersionMismatch = 5004 # c=CU_FILE_DRIVER_VERSION_MISMATCH platform=linux-arm64
-pkg cufile, const DriverVersionMismatch OpError # c=CU_FILE_DRIVER_VERSION_MISMATCH platform=linux-arm64
-pkg cufile, const DriverVersionReadError = 5005 # c=CU_FILE_DRIVER_VERSION_READ_ERROR platform=linux-arm64
-pkg cufile, const DriverVersionReadError OpError # c=CU_FILE_DRIVER_VERSION_READ_ERROR platform=linux-arm64
-pkg cufile, const DynRoutingSupported = 0 # c=CU_FILE_DYN_ROUTING_SUPPORTED platform=linux-arm64
-pkg cufile, const DynRoutingSupported FeatureFlags # c=CU_FILE_DYN_ROUTING_SUPPORTED platform=linux-arm64
-pkg cufile, const FallbackIoMode = 4 # c=CU_FILE_FALLBACK_IO_MODE platform=linux-arm64 since=13.2
-pkg cufile, const FallbackIoMode DriverControlFlags # c=CU_FILE_FALLBACK_IO_MODE platform=linux-arm64 since=13.2
-pkg cufile, const GetnewfdFailed = 5031 # c=CU_FILE_GETNEWFD_FAILED platform=linux-arm64
-pkg cufile, const GetnewfdFailed OpError # c=CU_FILE_GETNEWFD_FAILED platform=linux-arm64
-pkg cufile, const GpfsSupported = 3 # c=CU_FILE_GPFS_SUPPORTED platform=linux-arm64
-pkg cufile, const GpfsSupported DriverStatusFlags # c=CU_FILE_GPFS_SUPPORTED platform=linux-arm64
-pkg cufile, const GpuMemoryPinningFailed = 5036 # c=CU_FILE_GPU_MEMORY_PINNING_FAILED platform=linux-arm64
-pkg cufile, const GpuMemoryPinningFailed OpError # c=CU_FILE_GPU_MEMORY_PINNING_FAILED platform=linux-arm64
-pkg cufile, const HandleAlreadyRegistered = 5028 # c=CU_FILE_HANDLE_ALREADY_REGISTERED platform=linux-arm64
-pkg cufile, const HandleAlreadyRegistered OpError # c=CU_FILE_HANDLE_ALREADY_REGISTERED platform=linux-arm64
-pkg cufile, const HandleNotRegistered = 5027 # c=CU_FILE_HANDLE_NOT_REGISTERED platform=linux-arm64
-pkg cufile, const HandleNotRegistered OpError # c=CU_FILE_HANDLE_NOT_REGISTERED platform=linux-arm64
-pkg cufile, const HandleTypeOpaqueFd = 1 # c=CU_FILE_HANDLE_TYPE_OPAQUE_FD platform=linux-arm64
-pkg cufile, const HandleTypeOpaqueFd FileHandleType # c=CU_FILE_HANDLE_TYPE_OPAQUE_FD platform=linux-arm64
-pkg cufile, const HandleTypeOpaqueWin32 = 2 # c=CU_FILE_HANDLE_TYPE_OPAQUE_WIN32 platform=linux-arm64
-pkg cufile, const HandleTypeOpaqueWin32 FileHandleType # c=CU_FILE_HANDLE_TYPE_OPAQUE_WIN32 platform=linux-arm64
-pkg cufile, const HandleTypeUserspaceFs = 3 # c=CU_FILE_HANDLE_TYPE_USERSPACE_FS platform=linux-arm64
-pkg cufile, const HandleTypeUserspaceFs FileHandleType # c=CU_FILE_HANDLE_TYPE_USERSPACE_FS platform=linux-arm64
-pkg cufile, const HashOprError = 5046 # c=CU_FILE_HASH_OPR_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const HashOprError OpError # c=CU_FILE_HASH_OPR_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchCancelError = 5042 # c=CU_FILE_INTERNAL_BATCH_CANCEL_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchCancelError OpError # c=CU_FILE_INTERNAL_BATCH_CANCEL_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchGetstatusError = 5041 # c=CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchGetstatusError OpError # c=CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchSetupError = 5039 # c=CU_FILE_INTERNAL_BATCH_SETUP_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchSetupError OpError # c=CU_FILE_INTERNAL_BATCH_SETUP_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchSubmitError = 5040 # c=CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBatchSubmitError OpError # c=CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBufRegisterError = 5045 # c=CU_FILE_INTERNAL_BUF_REGISTER_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalBufRegisterError OpError # c=CU_FILE_INTERNAL_BUF_REGISTER_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InternalError = 5030 # c=CU_FILE_INTERNAL_ERROR platform=linux-arm64
-pkg cufile, const InternalError OpError # c=CU_FILE_INTERNAL_ERROR platform=linux-arm64
-pkg cufile, const InvalidContextError = 5047 # c=CU_FILE_INVALID_CONTEXT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InvalidContextError OpError # c=CU_FILE_INVALID_CONTEXT_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const InvalidFileOpenFlag = 5019 # c=CU_FILE_INVALID_FILE_OPEN_FLAG platform=linux-arm64
-pkg cufile, const InvalidFileOpenFlag OpError # c=CU_FILE_INVALID_FILE_OPEN_FLAG platform=linux-arm64
-pkg cufile, const InvalidFileType = 5018 # c=CU_FILE_INVALID_FILE_TYPE platform=linux-arm64
-pkg cufile, const InvalidFileType OpError # c=CU_FILE_INVALID_FILE_TYPE platform=linux-arm64
-pkg cufile, const InvalidMappingRange = 5017 # c=CU_FILE_INVALID_MAPPING_RANGE platform=linux-arm64
-pkg cufile, const InvalidMappingRange OpError # c=CU_FILE_INVALID_MAPPING_RANGE platform=linux-arm64
-pkg cufile, const InvalidMappingSize = 5016 # c=CU_FILE_INVALID_MAPPING_SIZE platform=linux-arm64
-pkg cufile, const InvalidMappingSize OpError # c=CU_FILE_INVALID_MAPPING_SIZE platform=linux-arm64
-pkg cufile, const InvalidValue = 5022 # c=CU_FILE_INVALID_VALUE platform=linux-arm64
-pkg cufile, const InvalidValue OpError # c=CU_FILE_INVALID_VALUE platform=linux-arm64
-pkg cufile, const IoDisabled = 5034 # c=CU_FILE_IO_DISABLED platform=linux-arm64
-pkg cufile, const IoDisabled OpError # c=CU_FILE_IO_DISABLED platform=linux-arm64
-pkg cufile, const IoError = 5044 # c=CU_FILE_IO_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const IoError OpError # c=CU_FILE_IO_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const IoMaxError = 5050 # c=CU_FILE_IO_MAX_ERROR platform=linux-arm64
-pkg cufile, const IoMaxError OpError # c=CU_FILE_IO_MAX_ERROR platform=linux-arm64
-pkg cufile, const IoNotSupported = 5008 # c=CU_FILE_IO_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const IoNotSupported OpError # c=CU_FILE_IO_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const LustreSupported = 0 # c=CU_FILE_LUSTRE_SUPPORTED platform=linux-arm64
-pkg cufile, const LustreSupported DriverStatusFlags # c=CU_FILE_LUSTRE_SUPPORTED platform=linux-arm64
-pkg cufile, const MaxTargetTypes = 15 # c=CU_FILE_MAX_TARGET_TYPES platform=linux-arm64 since=13.1
-pkg cufile, const MaxTargetTypes DriverStatusFlags # c=CU_FILE_MAX_TARGET_TYPES platform=linux-arm64 since=13.1
-pkg cufile, const MemoryAlreadyRegistered = 5023 # c=CU_FILE_MEMORY_ALREADY_REGISTERED platform=linux-arm64
-pkg cufile, const MemoryAlreadyRegistered OpError # c=CU_FILE_MEMORY_ALREADY_REGISTERED platform=linux-arm64
-pkg cufile, const MemoryNotRegistered = 5024 # c=CU_FILE_MEMORY_NOT_REGISTERED platform=linux-arm64
-pkg cufile, const MemoryNotRegistered OpError # c=CU_FILE_MEMORY_NOT_REGISTERED platform=linux-arm64
-pkg cufile, const NfsSupported = 2 # c=CU_FILE_NFS_SUPPORTED platform=linux-arm64
-pkg cufile, const NfsSupported DriverStatusFlags # c=CU_FILE_NFS_SUPPORTED platform=linux-arm64
-pkg cufile, const NomemError = 5043 # c=CU_FILE_NOMEM_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const NomemError OpError # c=CU_FILE_NOMEM_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const NvfsDriverError = 5010 # c=CU_FILE_NVFS_DRIVER_ERROR platform=linux-arm64
-pkg cufile, const NvfsDriverError OpError # c=CU_FILE_NVFS_DRIVER_ERROR platform=linux-arm64
-pkg cufile, const NvfsInternalDriverError = 5048 # c=CU_FILE_NVFS_INTERNAL_DRIVER_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const NvfsInternalDriverError OpError # c=CU_FILE_NVFS_INTERNAL_DRIVER_ERROR platform=linux-arm64 since=13.0
-pkg cufile, const NvfsSetupError = 5033 # c=CU_FILE_NVFS_SETUP_ERROR platform=linux-arm64
-pkg cufile, const NvfsSetupError OpError # c=CU_FILE_NVFS_SETUP_ERROR platform=linux-arm64
-pkg cufile, const NvmeP2PSupported = 11 # c=CU_FILE_NVME_P2P_SUPPORTED platform=linux-arm64 since=12.8
-pkg cufile, const NvmeP2PSupported DriverStatusFlags # c=CU_FILE_NVME_P2P_SUPPORTED platform=linux-arm64 since=12.8
-pkg cufile, const NvmeSupported = 4 # c=CU_FILE_NVME_SUPPORTED platform=linux-arm64
-pkg cufile, const NvmeSupported DriverStatusFlags # c=CU_FILE_NVME_SUPPORTED platform=linux-arm64
-pkg cufile, const NvmeofSupported = 5 # c=CU_FILE_NVMEOF_SUPPORTED platform=linux-arm64
-pkg cufile, const NvmeofSupported DriverStatusFlags # c=CU_FILE_NVMEOF_SUPPORTED platform=linux-arm64
-pkg cufile, const NvmeshSupported = 8 # c=CU_FILE_NVMESH_SUPPORTED platform=linux-arm64
-pkg cufile, const NvmeshSupported DriverStatusFlags # c=CU_FILE_NVMESH_SUPPORTED platform=linux-arm64
-pkg cufile, const P2PFlagC2C = 8 # c=go:P2PFlagC2C platform=linux-arm64
-pkg cufile, const P2PFlagC2C P2PFlags # c=go:P2PFlagC2C platform=linux-arm64
-pkg cufile, const P2PFlagDmabuf = 4 # c=go:P2PFlagDmabuf platform=linux-arm64
-pkg cufile, const P2PFlagDmabuf P2PFlags # c=go:P2PFlagDmabuf platform=linux-arm64
-pkg cufile, const P2PFlagNvfs = 2 # c=go:P2PFlagNvfs platform=linux-arm64
-pkg cufile, const P2PFlagNvfs P2PFlags # c=go:P2PFlagNvfs platform=linux-arm64
-pkg cufile, const P2PFlagPciP2pdma = 1 # c=go:P2PFlagPciP2pdma platform=linux-arm64
-pkg cufile, const P2PFlagPciP2pdma P2PFlags # c=go:P2PFlagPciP2pdma platform=linux-arm64
-pkg cufile, const P2PSupported = 4 # c=CU_FILE_P2P_SUPPORTED platform=linux-arm64 since=13.1
-pkg cufile, const P2PSupported FeatureFlags # c=CU_FILE_P2P_SUPPORTED platform=linux-arm64 since=13.1
-pkg cufile, const PanfsSupported = 14 # c=CU_FILE_PANFS_SUPPORTED platform=linux-arm64 since=13.5
-pkg cufile, const PanfsSupported DriverStatusFlags # c=CU_FILE_PANFS_SUPPORTED platform=linux-arm64 since=13.5
-pkg cufile, const ParallelIoSupported = 3 # c=CU_FILE_PARALLEL_IO_SUPPORTED platform=linux-arm64 since=12.3
-pkg cufile, const ParallelIoSupported FeatureFlags # c=CU_FILE_PARALLEL_IO_SUPPORTED platform=linux-arm64 since=12.3
-pkg cufile, const PermissionDenied = 5025 # c=CU_FILE_PERMISSION_DENIED platform=linux-arm64
-pkg cufile, const PermissionDenied OpError # c=CU_FILE_PERMISSION_DENIED platform=linux-arm64
-pkg cufile, const PlatformNotSupported = 5007 # c=CU_FILE_PLATFORM_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const PlatformNotSupported OpError # c=CU_FILE_PLATFORM_NOT_SUPPORTED platform=linux-arm64
-pkg cufile, const PosixIoMode = 2 # c=CU_FILE_POSIX_IO_MODE platform=linux-arm64 since=13.2
-pkg cufile, const PosixIoMode DriverControlFlags # c=CU_FILE_POSIX_IO_MODE platform=linux-arm64 since=13.2
-pkg cufile, const RdmaErrBase = 6000 # c=CU_FILE_RDMA_ERR_BASE platform=linux-arm64 since=13.4
-pkg cufile, const RdmaErrBase ideal-int # c=CU_FILE_RDMA_ERR_BASE platform=linux-arm64 since=13.4
-pkg cufile, const RdmaRegister = 1 # c=CU_FILE_RDMA_REGISTER platform=linux-arm64
-pkg cufile, const RdmaRegister ideal-int # c=CU_FILE_RDMA_REGISTER platform=linux-arm64
-pkg cufile, const RdmaRelaxedOrdering = 2 # c=go:RdmaRelaxedOrdering platform=linux-arm64
-pkg cufile, const RdmaRelaxedOrdering ideal-int # c=go:RdmaRelaxedOrdering platform=linux-arm64
-pkg cufile, const RdmaResetToken = 6001 # c=go:RdmaResetToken platform=linux-arm64
-pkg cufile, const RdmaResetToken ideal-int # c=go:RdmaResetToken platform=linux-arm64
-pkg cufile, const RdmaResetTokenFailed = 6002 # c=go:RdmaResetTokenFailed platform=linux-arm64
-pkg cufile, const RdmaResetTokenFailed ideal-int # c=go:RdmaResetTokenFailed platform=linux-arm64
-pkg cufile, const RdmaSuccess = 0 # c=CU_FILE_RDMA_SUCCESS platform=linux-arm64 since=13.4
-pkg cufile, const RdmaSuccess ideal-int # c=CU_FILE_RDMA_SUCCESS platform=linux-arm64 since=13.4
-pkg cufile, const ScalefluxCsdSupported = 7 # c=CU_FILE_SCALEFLUX_CSD_SUPPORTED platform=linux-arm64
-pkg cufile, const ScalefluxCsdSupported DriverStatusFlags # c=CU_FILE_SCALEFLUX_CSD_SUPPORTED platform=linux-arm64
-pkg cufile, const ScatefsSupported = 12 # c=CU_FILE_SCATEFS_SUPPORTED platform=linux-arm64 since=12.9
-pkg cufile, const ScatefsSupported DriverStatusFlags # c=CU_FILE_SCATEFS_SUPPORTED platform=linux-arm64 since=12.9
-pkg cufile, const ScsiSupported = 6 # c=CU_FILE_SCSI_SUPPORTED platform=linux-arm64
-pkg cufile, const ScsiSupported DriverStatusFlags # c=CU_FILE_SCSI_SUPPORTED platform=linux-arm64
-pkg cufile, const StreamFixedBufOffset = 1 # c=CU_FILE_STREAM_FIXED_BUF_OFFSET platform=linux-arm64
-pkg cufile, const StreamFixedBufOffset ideal-int # c=CU_FILE_STREAM_FIXED_BUF_OFFSET platform=linux-arm64
-pkg cufile, const StreamFixedFileOffset = 2 # c=CU_FILE_STREAM_FIXED_FILE_OFFSET platform=linux-arm64
-pkg cufile, const StreamFixedFileOffset ideal-int # c=CU_FILE_STREAM_FIXED_FILE_OFFSET platform=linux-arm64
-pkg cufile, const StreamFixedFileSize = 4 # c=CU_FILE_STREAM_FIXED_FILE_SIZE platform=linux-arm64
-pkg cufile, const StreamFixedFileSize ideal-int # c=CU_FILE_STREAM_FIXED_FILE_SIZE platform=linux-arm64
-pkg cufile, const StreamPageAlignedInputs = 8 # c=CU_FILE_STREAM_PAGE_ALIGNED_INPUTS platform=linux-arm64
-pkg cufile, const StreamPageAlignedInputs ideal-int # c=CU_FILE_STREAM_PAGE_ALIGNED_INPUTS platform=linux-arm64
-pkg cufile, const StreamsSupported = 2 # c=CU_FILE_STREAMS_SUPPORTED platform=linux-arm64
-pkg cufile, const StreamsSupported FeatureFlags # c=CU_FILE_STREAMS_SUPPORTED platform=linux-arm64
-pkg cufile, const Success = 0 # c=CU_FILE_SUCCESS platform=linux-arm64
-pkg cufile, const Success OpError # c=CU_FILE_SUCCESS platform=linux-arm64
-pkg cufile, const UsePollMode = 0 # c=CU_FILE_USE_POLL_MODE platform=linux-arm64
-pkg cufile, const UsePollMode DriverControlFlags # c=CU_FILE_USE_POLL_MODE platform=linux-arm64
-pkg cufile, const VanillaPosixIoMode = 2 # c=CU_FILE_VANILLA_POSIX_IO_MODE platform=linux-arm64 since=13.4
-pkg cufile, const VanillaPosixIoMode DriverControlFlags # c=CU_FILE_VANILLA_POSIX_IO_MODE platform=linux-arm64 since=13.4
-pkg cufile, const VirtiofsSupported = 13 # c=CU_FILE_VIRTIOFS_SUPPORTED platform=linux-arm64 since=13.1
-pkg cufile, const VirtiofsSupported DriverStatusFlags # c=CU_FILE_VIRTIOFS_SUPPORTED platform=linux-arm64 since=13.1
-pkg cufile, const WekafsSupported = 1 # c=CU_FILE_WEKAFS_SUPPORTED platform=linux-arm64
-pkg cufile, const WekafsSupported DriverStatusFlags # c=CU_FILE_WEKAFS_SUPPORTED platform=linux-arm64
-pkg cufile, func BatchIOSetUp(uint32) (BatchHandle, error) # c=cuFileBatchIOSetUp has=HasBatchIOSetUp platform=linux-arm64
-pkg cufile, func BindFailures() []BindFailure # c=go:BindFailures platform=linux-arm64
-pkg cufile, func BufDeregister(uintptr) error # c=cuFileBufDeregister has=HasBufDeregister platform=linux-arm64
-pkg cufile, func BufRegister(uintptr, uint, int32) error # c=cuFileBufRegister has=HasBufRegister platform=linux-arm64
-pkg cufile, func Close() error # c=go:Close platform=linux-arm64
-pkg cufile, func DriverClose() error # c=cuFileDriverClose_v2 has=HasDriverClose platform=linux-arm64 variant=2
-pkg cufile, func DriverGetP2PFlags(DriverStatusFlags) (P2PFlags, error) # c=cuFileDriverGetP2PFlags has=HasDriverGetP2PFlags platform=linux-arm64 since=13.1
-pkg cufile, func DriverGetProperties() (DrvProps, error) # c=cuFileDriverGetProperties has=HasDriverGetProperties platform=linux-arm64
-pkg cufile, func DriverOpen() error # c=cuFileDriverOpen has=HasDriverOpen platform=linux-arm64
-pkg cufile, func DriverSetMaxCacheSize(uint) error # c=cuFileDriverSetMaxCacheSize has=HasDriverSetMaxCacheSize platform=linux-arm64
-pkg cufile, func DriverSetMaxDirectIOSize(uint) error # c=cuFileDriverSetMaxDirectIOSize has=HasDriverSetMaxDirectIOSize platform=linux-arm64
-pkg cufile, func DriverSetMaxPinnedMemSize(uint) error # c=cuFileDriverSetMaxPinnedMemSize has=HasDriverSetMaxPinnedMemSize platform=linux-arm64
-pkg cufile, func DriverSetP2PFlags(DriverStatusFlags, P2PFlags) error # c=cuFileDriverSetP2PFlags has=HasDriverSetP2PFlags platform=linux-arm64 since=13.1
-pkg cufile, func DriverSetPollMode(bool, uint) error # c=cuFileDriverSetPollMode has=HasDriverSetPollMode platform=linux-arm64
-pkg cufile, func ExportPCIeTopology(*uint8) error # c=cuFileExportPCIeTopology has=HasExportPCIeTopology platform=linux-arm64 since=13.2
-pkg cufile, func GetBARSizeInKB(int32) (uint, error) # c=cuFileGetBARSizeInKB has=HasGetBARSizeInKB platform=linux-arm64 since=13.0
-pkg cufile, func GetParameterBool(CUFileBoolConfigParameter) (bool, error) # c=cuFileGetParameterBool has=HasGetParameterBool platform=linux-arm64 since=12.9
-pkg cufile, func GetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error # c=cuFileGetParameterGpuBounceBufferSlabArray has=HasGetParameterGpuBounceBufferSlabArray platform=linux-arm64 since=13.2
-pkg cufile, func GetParameterMinMaxValue(CUFileSizeTConfigParameter) (uint, uint, error) # c=cuFileGetParameterMinMaxValue has=HasGetParameterMinMaxValue platform=linux-arm64 since=13.0
-pkg cufile, func GetParameterPosixPoolSlabArray(*uint, *uint, int32) error # c=cuFileGetParameterPosixPoolSlabArray has=HasGetParameterPosixPoolSlabArray platform=linux-arm64 since=13.0
-pkg cufile, func GetParameterSizeT(CUFileSizeTConfigParameter) (uint, error) # c=cuFileGetParameterSizeT has=HasGetParameterSizeT platform=linux-arm64 since=12.9
-pkg cufile, func GetParameterString(CUFileStringConfigParameter, *uint8, int32) error # c=cuFileGetParameterString has=HasGetParameterString platform=linux-arm64 since=12.9
-pkg cufile, func GetStatsL1() (StatsLevel1, error) # c=cuFileGetStatsL1 has=HasGetStatsL1 platform=linux-arm64 since=13.0
-pkg cufile, func GetStatsL2() (StatsLevel2, error) # c=cuFileGetStatsL2 has=HasGetStatsL2 platform=linux-arm64 since=13.0
-pkg cufile, func GetStatsL3() (StatsLevel3, error) # c=cuFileGetStatsL3 has=HasGetStatsL3 platform=linux-arm64 since=13.0
-pkg cufile, func GetStatsLevel() (int32, error) # c=cuFileGetStatsLevel has=HasGetStatsLevel platform=linux-arm64 since=13.0
-pkg cufile, func GetVersion() (int32, error) # c=cuFileGetVersion has=HasGetVersion platform=linux-arm64 since=12.3
-pkg cufile, func HandleRegister(*Descr) (Handle, error) # c=cuFileHandleRegister has=HasHandleRegister platform=linux-arm64
-pkg cufile, func Has(string) bool # c=go:Has platform=linux-arm64
-pkg cufile, func HasBatchIOCancel() bool # c=go:HasBatchIOCancel platform=linux-arm64
-pkg cufile, func HasBatchIODestroy() bool # c=go:HasBatchIODestroy platform=linux-arm64
-pkg cufile, func HasBatchIOGetStatus() bool # c=go:HasBatchIOGetStatus platform=linux-arm64
-pkg cufile, func HasBatchIOSetUp() bool # c=go:HasBatchIOSetUp platform=linux-arm64
-pkg cufile, func HasBatchIOSubmit() bool # c=go:HasBatchIOSubmit platform=linux-arm64
-pkg cufile, func HasBufDeregister() bool # c=go:HasBufDeregister platform=linux-arm64
-pkg cufile, func HasBufRegister() bool # c=go:HasBufRegister platform=linux-arm64
-pkg cufile, func HasDriverClose() bool # c=go:HasDriverClose platform=linux-arm64
-pkg cufile, func HasDriverGetP2PFlags() bool # c=go:HasDriverGetP2PFlags platform=linux-arm64
-pkg cufile, func HasDriverGetProperties() bool # c=go:HasDriverGetProperties platform=linux-arm64
-pkg cufile, func HasDriverOpen() bool # c=go:HasDriverOpen platform=linux-arm64
-pkg cufile, func HasDriverSetMaxCacheSize() bool # c=go:HasDriverSetMaxCacheSize platform=linux-arm64
-pkg cufile, func HasDriverSetMaxDirectIOSize() bool # c=go:HasDriverSetMaxDirectIOSize platform=linux-arm64
-pkg cufile, func HasDriverSetMaxPinnedMemSize() bool # c=go:HasDriverSetMaxPinnedMemSize platform=linux-arm64
-pkg cufile, func HasDriverSetP2PFlags() bool # c=go:HasDriverSetP2PFlags platform=linux-arm64
-pkg cufile, func HasDriverSetPollMode() bool # c=go:HasDriverSetPollMode platform=linux-arm64
-pkg cufile, func HasExportPCIeTopology() bool # c=go:HasExportPCIeTopology platform=linux-arm64
-pkg cufile, func HasGetBARSizeInKB() bool # c=go:HasGetBARSizeInKB platform=linux-arm64
-pkg cufile, func HasGetParameterBool() bool # c=go:HasGetParameterBool platform=linux-arm64
-pkg cufile, func HasGetParameterGpuBounceBufferSlabArray() bool # c=go:HasGetParameterGpuBounceBufferSlabArray platform=linux-arm64
-pkg cufile, func HasGetParameterMinMaxValue() bool # c=go:HasGetParameterMinMaxValue platform=linux-arm64
-pkg cufile, func HasGetParameterPosixPoolSlabArray() bool # c=go:HasGetParameterPosixPoolSlabArray platform=linux-arm64
-pkg cufile, func HasGetParameterSizeT() bool # c=go:HasGetParameterSizeT platform=linux-arm64
-pkg cufile, func HasGetParameterString() bool # c=go:HasGetParameterString platform=linux-arm64
-pkg cufile, func HasGetStatsL1() bool # c=go:HasGetStatsL1 platform=linux-arm64
-pkg cufile, func HasGetStatsL2() bool # c=go:HasGetStatsL2 platform=linux-arm64
-pkg cufile, func HasGetStatsL3() bool # c=go:HasGetStatsL3 platform=linux-arm64
-pkg cufile, func HasGetStatsLevel() bool # c=go:HasGetStatsLevel platform=linux-arm64
-pkg cufile, func HasGetVersion() bool # c=go:HasGetVersion platform=linux-arm64
-pkg cufile, func HasHandleDeregister() bool # c=go:HasHandleDeregister platform=linux-arm64
-pkg cufile, func HasHandleRegister() bool # c=go:HasHandleRegister platform=linux-arm64
-pkg cufile, func HasRead() bool # c=go:HasRead platform=linux-arm64
-pkg cufile, func HasReadAsync() bool # c=go:HasReadAsync platform=linux-arm64
-pkg cufile, func HasReadv() bool # c=go:HasReadv platform=linux-arm64
-pkg cufile, func HasSetParameterBool() bool # c=go:HasSetParameterBool platform=linux-arm64
-pkg cufile, func HasSetParameterGpuBounceBufferSlabArray() bool # c=go:HasSetParameterGpuBounceBufferSlabArray platform=linux-arm64
-pkg cufile, func HasSetParameterPosixPoolSlabArray() bool # c=go:HasSetParameterPosixPoolSlabArray platform=linux-arm64
-pkg cufile, func HasSetParameterSizeT() bool # c=go:HasSetParameterSizeT platform=linux-arm64
-pkg cufile, func HasSetParameterString() bool # c=go:HasSetParameterString platform=linux-arm64
-pkg cufile, func HasSetStatsLevel() bool # c=go:HasSetStatsLevel platform=linux-arm64
-pkg cufile, func HasStatsReset() bool # c=go:HasStatsReset platform=linux-arm64
-pkg cufile, func HasStatsStart() bool # c=go:HasStatsStart platform=linux-arm64
-pkg cufile, func HasStatsStop() bool # c=go:HasStatsStop platform=linux-arm64
-pkg cufile, func HasStreamDeregister() bool # c=go:HasStreamDeregister platform=linux-arm64
-pkg cufile, func HasStreamRegister() bool # c=go:HasStreamRegister platform=linux-arm64
-pkg cufile, func HasUseCount() bool # c=go:HasUseCount platform=linux-arm64
-pkg cufile, func HasWrite() bool # c=go:HasWrite platform=linux-arm64
-pkg cufile, func HasWriteAsync() bool # c=go:HasWriteAsync platform=linux-arm64
-pkg cufile, func HasWritev() bool # c=go:HasWritev platform=linux-arm64
-pkg cufile, func Load(string) error # c=go:Load platform=linux-arm64
-pkg cufile, func Loaded() bool # c=go:Loaded platform=linux-arm64
-pkg cufile, func Path() string # c=go:Path platform=linux-arm64
-pkg cufile, func SetParameterBool(CUFileBoolConfigParameter, bool) error # c=cuFileSetParameterBool has=HasSetParameterBool platform=linux-arm64 since=12.9
-pkg cufile, func SetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error # c=cuFileSetParameterGpuBounceBufferSlabArray has=HasSetParameterGpuBounceBufferSlabArray platform=linux-arm64 since=13.2
-pkg cufile, func SetParameterPosixPoolSlabArray(*uint, *uint, int32) error # c=cuFileSetParameterPosixPoolSlabArray has=HasSetParameterPosixPoolSlabArray platform=linux-arm64 since=13.0
-pkg cufile, func SetParameterSizeT(CUFileSizeTConfigParameter, uint) error # c=cuFileSetParameterSizeT has=HasSetParameterSizeT platform=linux-arm64 since=12.9
-pkg cufile, func SetParameterString(CUFileStringConfigParameter, *uint8) error # c=cuFileSetParameterString has=HasSetParameterString platform=linux-arm64 since=12.9
-pkg cufile, func SetStatsLevel(int32) error # c=cuFileSetStatsLevel has=HasSetStatsLevel platform=linux-arm64 since=13.0
-pkg cufile, func StatsReset() error # c=cuFileStatsReset has=HasStatsReset platform=linux-arm64 since=13.0
-pkg cufile, func StatsStart() error # c=cuFileStatsStart has=HasStatsStart platform=linux-arm64 since=13.0
-pkg cufile, func StatsStop() error # c=cuFileStatsStop has=HasStatsStop platform=linux-arm64 since=13.0
-pkg cufile, func StreamDeregister(driver.Stream) error # c=cuFileStreamDeregister has=HasStreamDeregister platform=linux-arm64
-pkg cufile, func StreamRegister(driver.Stream, uint32) error # c=cuFileStreamRegister has=HasStreamRegister platform=linux-arm64
-pkg cufile, func UseCount() (int, error) # c=cuFileUseCount has=HasUseCount platform=linux-arm64
-pkg cufile, method (*CallError) Error() string # c=go:CallError.Error platform=linux-arm64
-pkg cufile, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=linux-arm64
-pkg cufile, method (*ErrnoError) Error() string # c=go:ErrnoError.Error platform=linux-arm64
-pkg cufile, method (*ErrnoError) Unwrap() error # c=go:ErrnoError.Unwrap platform=linux-arm64
-pkg cufile, method (*IOParams) Cookie() uintptr # c=go:IOParams.Cookie platform=linux-arm64
-pkg cufile, method (*IOParams) DevPtrBase() uintptr # c=go:IOParams.DevPtrBase platform=linux-arm64
-pkg cufile, method (*IOParams) Fh() Handle # c=go:IOParams.Fh platform=linux-arm64
-pkg cufile, method (*IOParams) Mode() BatchMode # c=go:IOParams.Mode platform=linux-arm64
-pkg cufile, method (*IOParams) Opcode() Opcode # c=go:IOParams.Opcode platform=linux-arm64
-pkg cufile, method (*IOParams) SetCookie(uintptr) # c=go:IOParams.SetCookie platform=linux-arm64
-pkg cufile, method (*IOParams) SetDevPtrBase(uintptr) # c=go:IOParams.SetDevPtrBase platform=linux-arm64
-pkg cufile, method (*IOParams) SetFh(Handle) # c=go:IOParams.SetFh platform=linux-arm64
-pkg cufile, method (*IOParams) SetMode(BatchMode) # c=go:IOParams.SetMode platform=linux-arm64
-pkg cufile, method (*IOParams) SetOpcode(Opcode) # c=go:IOParams.SetOpcode platform=linux-arm64
-pkg cufile, method (*IOParams) SetSize(uint) # c=go:IOParams.SetSize platform=linux-arm64
-pkg cufile, method (*IOParams) Size() uint # c=go:IOParams.Size platform=linux-arm64
-pkg cufile, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=linux-arm64
-pkg cufile, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=linux-arm64
-pkg cufile, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=linux-arm64
-pkg cufile, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=linux-arm64
-pkg cufile, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=linux-arm64
-pkg cufile, method (BatchHandle) IOCancel() error # c=cuFileBatchIOCancel has=HasBatchIOCancel platform=linux-arm64
-pkg cufile, method (BatchHandle) IODestroy() error # c=cuFileBatchIODestroy has=HasBatchIODestroy platform=linux-arm64
-pkg cufile, method (BatchHandle) IOGetStatus(uint32, *uint32, *IOEvents, *Timespec) error # c=cuFileBatchIOGetStatus has=HasBatchIOGetStatus platform=linux-arm64
-pkg cufile, method (BatchHandle) IOSubmit(uint32, *IOParams, uint32) error # c=cuFileBatchIOSubmit has=HasBatchIOSubmit platform=linux-arm64
-pkg cufile, method (BatchMode) String() string # c=go:BatchMode.String platform=linux-arm64
-pkg cufile, method (CUFileArrayConfigParameter) String() string # c=go:CUFileArrayConfigParameter.String platform=linux-arm64
-pkg cufile, method (CUFileBoolConfigParameter) String() string # c=go:CUFileBoolConfigParameter.String platform=linux-arm64
-pkg cufile, method (CUFileSizeTConfigParameter) String() string # c=go:CUFileSizeTConfigParameter.String platform=linux-arm64
-pkg cufile, method (CUFileStringConfigParameter) String() string # c=go:CUFileStringConfigParameter.String platform=linux-arm64
-pkg cufile, method (DriverControlFlags) String() string # c=go:DriverControlFlags.String platform=linux-arm64
-pkg cufile, method (DriverStatusFlags) String() string # c=go:DriverStatusFlags.String platform=linux-arm64
-pkg cufile, method (Error) Error() string # c=go:Error.Error platform=linux-arm64
-pkg cufile, method (FeatureFlags) String() string # c=go:FeatureFlags.String platform=linux-arm64
-pkg cufile, method (FileHandleType) String() string # c=go:FileHandleType.String platform=linux-arm64
-pkg cufile, method (Handle) Deregister() error # c=cuFileHandleDeregister has=HasHandleDeregister platform=linux-arm64
-pkg cufile, method (Handle) Read(uintptr, uint, int64, int64) (int64, error) # c=cuFileRead has=HasRead platform=linux-arm64
-pkg cufile, method (Handle) ReadAsync(uintptr, *uint, *int64, *int64, *int64, driver.Stream) error # c=cuFileReadAsync has=HasReadAsync platform=linux-arm64
-pkg cufile, method (Handle) Readv(*IOVec, uint, int64, uint32) (int64, error) # c=cuFileReadv has=HasReadv platform=linux-arm64 since=13.4
-pkg cufile, method (Handle) Write(uintptr, uint, int64, int64) (int64, error) # c=cuFileWrite has=HasWrite platform=linux-arm64
-pkg cufile, method (Handle) WriteAsync(uintptr, *uint, *int64, *int64, *int64, driver.Stream) error # c=cuFileWriteAsync has=HasWriteAsync platform=linux-arm64
-pkg cufile, method (Handle) Writev(*IOVec, uint, int64, uint32) (int64, error) # c=cuFileWritev has=HasWritev platform=linux-arm64 since=13.4
-pkg cufile, method (OpError) String() string # c=go:OpError.String platform=linux-arm64
-pkg cufile, method (Opcode) String() string # c=go:Opcode.String platform=linux-arm64
-pkg cufile, method (P2PFlags) String() string # c=go:P2PFlags.String platform=linux-arm64
-pkg cufile, method (Status) String() string # c=go:Status.String platform=linux-arm64
-pkg cufile, type BatchHandle uintptr # c=CUfileBatchHandle_t platform=linux-arm64
-pkg cufile, type BatchMode int32 # c=CUfileBatchMode_t platform=linux-arm64
-pkg cufile, type BindFailure struct # c=go:BindFailure platform=linux-arm64
-pkg cufile, type BindFailure struct, Err error # c=go:BindFailure.Err platform=linux-arm64
-pkg cufile, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=linux-arm64
-pkg cufile, type CUFileArrayConfigParameter int32 # c=CUFileArrayConfigParameter_t platform=linux-arm64 since=13.0
-pkg cufile, type CUFileBoolConfigParameter int32 # c=CUFileBoolConfigParameter_t platform=linux-arm64 since=12.9
-pkg cufile, type CUFileSizeTConfigParameter int32 # c=CUFileSizeTConfigParameter_t platform=linux-arm64 since=12.9
-pkg cufile, type CUFileStringConfigParameter int32 # c=CUFileStringConfigParameter_t platform=linux-arm64 since=12.9
-pkg cufile, type CallError struct # c=go:CallError platform=linux-arm64
-pkg cufile, type CallError struct, Func string # c=go:CallError.Func platform=linux-arm64
-pkg cufile, type CallError struct, Result Error # c=go:CallError.Result platform=linux-arm64
-pkg cufile, type CudaResult int32 # c=go:CudaResult platform=linux-arm64
-pkg cufile, type CufileRDMAInfo struct # c=cufileRDMAInfo_t platform=linux-arm64
-pkg cufile, type CufileRDMAInfo struct, DescLen int32 # c=cufileRDMAInfo_t.desc_len platform=linux-arm64
-pkg cufile, type CufileRDMAInfo struct, DescStr uintptr # c=cufileRDMAInfo_t.desc_str platform=linux-arm64
-pkg cufile, type CufileRDMAInfo struct, Version int32 # c=cufileRDMAInfo_t.version platform=linux-arm64
-pkg cufile, type Descr struct # c=CUfileDescr_t platform=linux-arm64
-pkg cufile, type Descr struct, FsOps uintptr # c=CUfileDescr_t.fs_ops platform=linux-arm64
-pkg cufile, type Descr struct, Handle [1]uint64 # c=CUfileDescr_t.handle platform=linux-arm64
-pkg cufile, type Descr struct, Type FileHandleType # c=CUfileDescr_t.type platform=linux-arm64
-pkg cufile, type DriverControlFlags int32 # c=CUfileDriverControlFlags_t platform=linux-arm64
-pkg cufile, type DriverStatusFlags int32 # c=CUfileDriverStatusFlags_t platform=linux-arm64
-pkg cufile, type DrvProps struct # c=CUfileDrvProps_t platform=linux-arm64
-pkg cufile, type DrvProps struct, Fflags uint32 # c=CUfileDrvProps_t.fflags platform=linux-arm64
-pkg cufile, type DrvProps struct, MaxBatchIoSize uint32 # c=CUfileDrvProps_t.max_batch_io_size platform=linux-arm64
-pkg cufile, type DrvProps struct, MaxBatchIoTimeoutMsecs uint32 # c=CUfileDrvProps_t.max_batch_io_timeout_msecs platform=linux-arm64
-pkg cufile, type DrvProps struct, MaxDeviceCacheSize uint32 # c=CUfileDrvProps_t.max_device_cache_size platform=linux-arm64
-pkg cufile, type DrvProps struct, MaxDevicePinnedMemSize uint32 # c=CUfileDrvProps_t.max_device_pinned_mem_size platform=linux-arm64
-pkg cufile, type DrvProps struct, Nvfs [4]uint64 # c=CUfileDrvProps_t.nvfs platform=linux-arm64
-pkg cufile, type DrvProps struct, PerBufferCacheSize uint32 # c=CUfileDrvProps_t.per_buffer_cache_size platform=linux-arm64
-pkg cufile, type ErrnoError struct # c=go:ErrnoError platform=linux-arm64
-pkg cufile, type ErrnoError struct, Errno syscall.Errno # c=go:ErrnoError.Errno platform=linux-arm64
-pkg cufile, type ErrnoError struct, Func string # c=go:ErrnoError.Func platform=linux-arm64
-pkg cufile, type Error struct # c=CUfileError_t platform=linux-arm64
-pkg cufile, type Error struct, CuErr CudaResult # c=CUfileError_t.cu_err platform=linux-arm64
-pkg cufile, type Error struct, Err OpError # c=CUfileError_t.err platform=linux-arm64
-pkg cufile, type FeatureFlags int32 # c=CUfileFeatureFlags_t platform=linux-arm64
-pkg cufile, type FileHandleType int32 # c=CUfileFileHandleType platform=linux-arm64
-pkg cufile, type Handle uintptr # c=CUfileHandle_t platform=linux-arm64
-pkg cufile, type IOEvents struct # c=CUfileIOEvents_t platform=linux-arm64
-pkg cufile, type IOEvents struct, Cookie uintptr # c=CUfileIOEvents_t.cookie platform=linux-arm64
-pkg cufile, type IOEvents struct, Ret uint # c=CUfileIOEvents_t.ret platform=linux-arm64
-pkg cufile, type IOEvents struct, Status Status # c=CUfileIOEvents_t.status platform=linux-arm64
-pkg cufile, type IOParams struct # c=CUfileIOParams_t platform=linux-arm64
-pkg cufile, type IOParams struct, Data [8]uint64 # c=go:IOParams.Data platform=linux-arm64
-pkg cufile, type IOVec struct # c=CUfileIOVec_t platform=linux-arm64 since=13.4
-pkg cufile, type IOVec struct, Base uintptr # c=CUfileIOVec_t.base platform=linux-arm64 since=13.4
-pkg cufile, type IOVec struct, Len uint # c=CUfileIOVec_t.len platform=linux-arm64 since=13.4
-pkg cufile, type LibraryAttempt struct # c=go:LibraryAttempt platform=linux-arm64
-pkg cufile, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=linux-arm64
-pkg cufile, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=linux-arm64
-pkg cufile, type LibraryConflictError struct # c=go:LibraryConflictError platform=linux-arm64
-pkg cufile, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=linux-arm64
-pkg cufile, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=linux-arm64
-pkg cufile, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=linux-arm64
-pkg cufile, type LibraryError struct # c=go:LibraryError platform=linux-arm64
-pkg cufile, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=linux-arm64
-pkg cufile, type LibraryError struct, Env string # c=go:LibraryError.Env platform=linux-arm64
-pkg cufile, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=linux-arm64
-pkg cufile, type LibraryError struct, Library string # c=go:LibraryError.Library platform=linux-arm64
-pkg cufile, type LibraryError struct, Path string # c=go:LibraryError.Path platform=linux-arm64
-pkg cufile, type OpCounter struct # c=CUfileOpCounter_t platform=linux-arm64 since=13.0
-pkg cufile, type OpCounter struct, Err uint64 # c=CUfileOpCounter_t.err platform=linux-arm64 since=13.0
-pkg cufile, type OpCounter struct, Ok uint64 # c=CUfileOpCounter_t.ok platform=linux-arm64 since=13.0
-pkg cufile, type OpError int32 # c=CUfileOpError platform=linux-arm64
-pkg cufile, type Opcode int32 # c=CUfileOpcode_t platform=linux-arm64
-pkg cufile, type P2PFlags int32 # c=CUfileP2PFlags_t platform=linux-arm64 since=13.1
-pkg cufile, type PerGpuStats struct # c=CUfilePerGpuStats_t platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NDrReads uint64 # c=CUfilePerGpuStats_t.n_dr_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NDrWrites uint64 # c=CUfilePerGpuStats_t.n_dr_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NInlineRegions uint64 # c=CUfilePerGpuStats_t.n_inline_regions platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NMmap uint64 # c=CUfilePerGpuStats_t.n_mmap platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NMmapErr uint64 # c=CUfilePerGpuStats_t.n_mmap_err platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NMmapFree uint64 # c=CUfilePerGpuStats_t.n_mmap_free platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NMmapOk uint64 # c=CUfilePerGpuStats_t.n_mmap_ok platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NNvfsReads uint64 # c=CUfilePerGpuStats_t.n_nvfs_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NNvfsWrites uint64 # c=CUfilePerGpuStats_t.n_nvfs_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NP2pReads uint64 # c=CUfilePerGpuStats_t.n_p2p_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NP2pWrites uint64 # c=CUfilePerGpuStats_t.n_p2p_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NPosixReads uint64 # c=CUfilePerGpuStats_t.n_posix_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NPosixWrites uint64 # c=CUfilePerGpuStats_t.n_posix_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NReadsErr uint64 # c=CUfilePerGpuStats_t.n_reads_err platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NSparseRegions uint64 # c=CUfilePerGpuStats_t.n_sparse_regions platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NTotalReads uint64 # c=CUfilePerGpuStats_t.n_total_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NTotalWrites uint64 # c=CUfilePerGpuStats_t.n_total_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NUnalignedReads uint64 # c=CUfilePerGpuStats_t.n_unaligned_reads platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NUnalignedWrites uint64 # c=CUfilePerGpuStats_t.n_unaligned_writes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, NWritesErr uint64 # c=CUfilePerGpuStats_t.n_writes_err platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, ReadBwBytesPerSec uint64 # c=CUfilePerGpuStats_t.read_bw_bytes_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, ReadBytes uint64 # c=CUfilePerGpuStats_t.read_bytes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, ReadDurationUs uint64 # c=CUfilePerGpuStats_t.read_duration_us platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, ReadUtilization uint64 # c=CUfilePerGpuStats_t.read_utilization platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, RegBytes uint64 # c=CUfilePerGpuStats_t.reg_bytes platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, Uuid [16]uint8 # c=CUfilePerGpuStats_t.uuid platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, WriteBwBytesPerSec uint64 # c=CUfilePerGpuStats_t.write_bw_bytes_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, WriteDurationUs uint64 # c=CUfilePerGpuStats_t.write_duration_us platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, WriteUtilization uint64 # c=CUfilePerGpuStats_t.write_utilization platform=linux-arm64 since=13.0
-pkg cufile, type PerGpuStats struct, WritesBytes uint64 # c=CUfilePerGpuStats_t.writes_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct # c=CUfileStatsLevel1_t platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchAioSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_aio_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchCancelOps OpCounter # c=CUfileStatsLevel1_t.batch_cancel_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchCompleteOps OpCounter # c=CUfileStatsLevel1_t.batch_complete_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchCompleteOpsPerSec uint64 # c=CUfileStatsLevel1_t.batch_complete_ops_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchCompletionLatAvgUs uint64 # c=CUfileStatsLevel1_t.batch_completion_lat_avg_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchCompletionLatSumUs uint64 # c=CUfileStatsLevel1_t.batch_completion_lat_sum_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchDestroyOps OpCounter # c=CUfileStatsLevel1_t.batch_destroy_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchEnqueuedOps OpCounter # c=CUfileStatsLevel1_t.batch_enqueued_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchIouringSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_iouring_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchMixedIoSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_mixed_io_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchNvfsSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_nvfs_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchP2pSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_p2p_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchPosixEnqueuedOps OpCounter # c=CUfileStatsLevel1_t.batch_posix_enqueued_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchPosixProcessedOps OpCounter # c=CUfileStatsLevel1_t.batch_posix_processed_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchProcessedOps OpCounter # c=CUfileStatsLevel1_t.batch_processed_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchReadBwBytes uint64 # c=CUfileStatsLevel1_t.batch_read_bw_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchReadBytes uint64 # c=CUfileStatsLevel1_t.batch_read_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchSetupOps OpCounter # c=CUfileStatsLevel1_t.batch_setup_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchSubmitLatAvgUs uint64 # c=CUfileStatsLevel1_t.batch_submit_lat_avg_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchSubmitLatSumUs uint64 # c=CUfileStatsLevel1_t.batch_submit_lat_sum_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchSubmitOpsPerSec uint64 # c=CUfileStatsLevel1_t.batch_submit_ops_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchTotalSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_total_submit_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchWriteBwBytes uint64 # c=CUfileStatsLevel1_t.batch_write_bw_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BatchWriteBytes uint64 # c=CUfileStatsLevel1_t.batch_write_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BufDeregisterOps OpCounter # c=CUfileStatsLevel1_t.buf_deregister_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, BufRegisterOps OpCounter # c=CUfileStatsLevel1_t.buf_register_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, HdlDeregisterOps OpCounter # c=CUfileStatsLevel1_t.hdl_deregister_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, HdlRegisterOps OpCounter # c=CUfileStatsLevel1_t.hdl_register_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, LastBatchReadBytes uint64 # c=CUfileStatsLevel1_t.last_batch_read_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, LastBatchWriteBytes uint64 # c=CUfileStatsLevel1_t.last_batch_write_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.read_bw_bytes_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadBytes uint64 # c=CUfileStatsLevel1_t.read_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadLatAvgUs uint64 # c=CUfileStatsLevel1_t.read_lat_avg_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadLatSumUs uint64 # c=CUfileStatsLevel1_t.read_lat_sum_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadOps OpCounter # c=CUfileStatsLevel1_t.read_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadOpsPerSec uint64 # c=CUfileStatsLevel1_t.read_ops_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, ReadvBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.readv_bw_bytes_per_sec platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, ReadvBytes uint64 # c=CUfileStatsLevel1_t.readv_bytes platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, ReadvLatAvgUs uint64 # c=CUfileStatsLevel1_t.readv_lat_avg_us platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, ReadvLatSumUs uint64 # c=CUfileStatsLevel1_t.readv_lat_sum_us platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, ReadvOps OpCounter # c=CUfileStatsLevel1_t.readv_ops platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, ReadvOpsPerSec uint64 # c=CUfileStatsLevel1_t.readv_ops_per_sec platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WriteBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.write_bw_bytes_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WriteBytes uint64 # c=CUfileStatsLevel1_t.write_bytes platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WriteLatAvgUs uint64 # c=CUfileStatsLevel1_t.write_lat_avg_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WriteLatSumUs uint64 # c=CUfileStatsLevel1_t.write_lat_sum_us platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WriteOps OpCounter # c=CUfileStatsLevel1_t.write_ops platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WriteOpsPerSec uint64 # c=CUfileStatsLevel1_t.write_ops_per_sec platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel1 struct, WritevBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.writev_bw_bytes_per_sec platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WritevBytes uint64 # c=CUfileStatsLevel1_t.writev_bytes platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WritevLatAvgUs uint64 # c=CUfileStatsLevel1_t.writev_lat_avg_us platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WritevLatSumUs uint64 # c=CUfileStatsLevel1_t.writev_lat_sum_us platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WritevOps OpCounter # c=CUfileStatsLevel1_t.writev_ops platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel1 struct, WritevOpsPerSec uint64 # c=CUfileStatsLevel1_t.writev_ops_per_sec platform=linux-arm64 since=13.4
-pkg cufile, type StatsLevel2 struct # c=CUfileStatsLevel2_t platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel2 struct, Basic StatsLevel1 # c=CUfileStatsLevel2_t.basic platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel2 struct, ReadSizeKbHist [32]uint64 # c=CUfileStatsLevel2_t.read_size_kb_hist platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel2 struct, WriteSizeKbHist [32]uint64 # c=CUfileStatsLevel2_t.write_size_kb_hist platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel3 struct # c=CUfileStatsLevel3_t platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel3 struct, Detailed StatsLevel2 # c=CUfileStatsLevel3_t.detailed platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel3 struct, NumGpus uint32 # c=CUfileStatsLevel3_t.num_gpus platform=linux-arm64 since=13.0
-pkg cufile, type StatsLevel3 struct, PerGpuStats [16]PerGpuStats # c=CUfileStatsLevel3_t.per_gpu_stats platform=linux-arm64 since=13.0
-pkg cufile, type Status int32 # c=CUfileStatus_t platform=linux-arm64
-pkg cufile, type SymbolError struct # c=go:SymbolError platform=linux-arm64
-pkg cufile, type SymbolError struct, Err error # c=go:SymbolError.Err platform=linux-arm64
-pkg cufile, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=linux-arm64
-pkg cufile, type Timespec struct # c=go:Timespec platform=linux-arm64
-pkg cufile, type Timespec struct, Nsec int64 # c=go:Timespec.Nsec platform=linux-arm64
-pkg cufile, type Timespec struct, Sec int64 # c=go:Timespec.Sec platform=linux-arm64
+pkg cufile, const AllowCompatMode = 1 # c=CU_FILE_ALLOW_COMPAT_MODE platform=linux-amd64,linux-arm64
+pkg cufile, const AllowCompatMode DriverControlFlags # c=CU_FILE_ALLOW_COMPAT_MODE platform=linux-amd64,linux-arm64
+pkg cufile, const AsyncNotSupported = 5038 # c=CU_FILE_ASYNC_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const AsyncNotSupported OpError # c=CU_FILE_ASYNC_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const BatchFull = 5037 # c=CU_FILE_BATCH_FULL platform=linux-amd64,linux-arm64
+pkg cufile, const BatchFull OpError # c=CU_FILE_BATCH_FULL platform=linux-amd64,linux-arm64
+pkg cufile, const BatchIoSupported = 1 # c=CU_FILE_BATCH_IO_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const BatchIoSupported FeatureFlags # c=CU_FILE_BATCH_IO_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const BatchNocompatError = 5049 # c=CU_FILE_BATCH_NOCOMPAT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const BatchNocompatError OpError # c=CU_FILE_BATCH_NOCOMPAT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const BatchSubmitFailed = 5035 # c=CU_FILE_BATCH_SUBMIT_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const BatchSubmitFailed OpError # c=CU_FILE_BATCH_SUBMIT_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const BeegfsSupported = 9 # c=CU_FILE_BEEGFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const BeegfsSupported DriverStatusFlags # c=CU_FILE_BEEGFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const CudaContextMismatch = 5015 # c=CU_FILE_CUDA_CONTEXT_MISMATCH platform=linux-amd64,linux-arm64
+pkg cufile, const CudaContextMismatch OpError # c=CU_FILE_CUDA_CONTEXT_MISMATCH platform=linux-amd64,linux-arm64
+pkg cufile, const CudaDriverError = 5011 # c=CU_FILE_CUDA_DRIVER_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const CudaDriverError OpError # c=CU_FILE_CUDA_DRIVER_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const CudaMemoryTypeInvalid = 5013 # c=CU_FILE_CUDA_MEMORY_TYPE_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CudaMemoryTypeInvalid OpError # c=CU_FILE_CUDA_MEMORY_TYPE_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CudaPointerInvalid = 5012 # c=CU_FILE_CUDA_POINTER_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CudaPointerInvalid OpError # c=CU_FILE_CUDA_POINTER_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CudaPointerRangeError = 5014 # c=CU_FILE_CUDA_POINTER_RANGE_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const CudaPointerRangeError OpError # c=CU_FILE_CUDA_POINTER_RANGE_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const CufileBatch = 1 # c=CUFILE_BATCH platform=linux-amd64,linux-arm64
+pkg cufile, const CufileBatch BatchMode # c=CUFILE_BATCH platform=linux-amd64,linux-arm64
+pkg cufile, const CufileC2C = 3 # c=CUFILE_C2C platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileC2C P2PFlags # c=CUFILE_C2C platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileCanceled = 8 # c=CUFILE_CANCELED platform=linux-amd64,linux-arm64
+pkg cufile, const CufileCanceled Status # c=CUFILE_CANCELED platform=linux-amd64,linux-arm64
+pkg cufile, const CufileComplete = 16 # c=CUFILE_COMPLETE platform=linux-amd64,linux-arm64
+pkg cufile, const CufileComplete Status # c=CUFILE_COMPLETE platform=linux-amd64,linux-arm64
+pkg cufile, const CufileDmabuf = 2 # c=CUFILE_DMABUF platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileDmabuf P2PFlags # c=CUFILE_DMABUF platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileFailed = 64 # c=CUFILE_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const CufileFailed Status # c=CUFILE_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const CufileGpuUuidLen = 16 # c=CUFILE_GPU_UUID_LEN platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileGpuUuidLen ideal-int # c=CUFILE_GPU_UUID_LEN platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileInvalid = 4 # c=CUFILE_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CufileInvalid Status # c=CUFILE_INVALID platform=linux-amd64,linux-arm64
+pkg cufile, const CufileNvfs = 1 # c=CUFILE_NVFS platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileNvfs P2PFlags # c=CUFILE_NVFS platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileNvidiaPeermem = 4 # c=CUFILE_NVIDIA_PEERMEM platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileNvidiaPeermem P2PFlags # c=CUFILE_NVIDIA_PEERMEM platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileP2pdma = 0 # c=CUFILE_P2PDMA platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileP2pdma P2PFlags # c=CUFILE_P2PDMA platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const CufileParamEnvLogfilePath = 1 # c=CUFILE_PARAM_ENV_LOGFILE_PATH platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamEnvLogfilePath CUFileStringConfigParameter # c=CUFILE_PARAM_ENV_LOGFILE_PATH platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxIoQueueDepth = 1 # c=CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxIoQueueDepth CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_IO_QUEUE_DEPTH platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxIoThreads = 2 # c=CUFILE_PARAM_EXECUTION_MAX_IO_THREADS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxIoThreads CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_IO_THREADS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxRequestParallelism = 4 # c=CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMaxRequestParallelism CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MAX_REQUEST_PARALLELISM platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb = 3 # c=CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionMinIoThresholdSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_EXECUTION_MIN_IO_THRESHOLD_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionParallelIo = 4 # c=CUFILE_PARAM_EXECUTION_PARALLEL_IO platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamExecutionParallelIo CUFileBoolConfigParameter # c=CUFILE_PARAM_EXECUTION_PARALLEL_IO platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamForceCompatMode = 2 # c=CUFILE_PARAM_FORCE_COMPAT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamForceCompatMode CUFileBoolConfigParameter # c=CUFILE_PARAM_FORCE_COMPAT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamForceOdirectMode = 9 # c=CUFILE_PARAM_FORCE_ODIRECT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamForceOdirectMode CUFileBoolConfigParameter # c=CUFILE_PARAM_FORCE_ODIRECT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamFsMiscApiCheckAggressive = 3 # c=CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamFsMiscApiCheckAggressive CUFileBoolConfigParameter # c=CUFILE_PARAM_FS_MISC_API_CHECK_AGGRESSIVE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamGdsFallbackIo = 13 # c=CUFILE_PARAM_GDS_FALLBACK_IO platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamGdsFallbackIo CUFileBoolConfigParameter # c=CUFILE_PARAM_GDS_FALLBACK_IO platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamGpuBounceBufferSlabCount = 3 # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const CufileParamGpuBounceBufferSlabCount CUFileArrayConfigParameter # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_COUNT platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb = 2 # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const CufileParamGpuBounceBufferSlabSizeKb CUFileArrayConfigParameter # c=CUFILE_PARAM_GPU_BOUNCE_BUFFER_SLAB_SIZE_KB platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const CufileParamLogDir = 2 # c=CUFILE_PARAM_LOG_DIR platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamLogDir CUFileStringConfigParameter # c=CUFILE_PARAM_LOG_DIR platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamLoggingLevel = 0 # c=CUFILE_PARAM_LOGGING_LEVEL platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamLoggingLevel CUFileStringConfigParameter # c=CUFILE_PARAM_LOGGING_LEVEL platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPollthresholdSizeKb = 10 # c=CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPollthresholdSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_POLLTHRESHOLD_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPosixPoolSlabCount = 1 # c=CUFILE_PARAM_POSIX_POOL_SLAB_COUNT platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileParamPosixPoolSlabCount CUFileArrayConfigParameter # c=CUFILE_PARAM_POSIX_POOL_SLAB_COUNT platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileParamPosixPoolSlabSizeKb = 0 # c=CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileParamPosixPoolSlabSizeKb CUFileArrayConfigParameter # c=CUFILE_PARAM_POSIX_POOL_SLAB_SIZE_KB platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const CufileParamPreferIoUring = 8 # c=CUFILE_PARAM_PREFER_IO_URING platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPreferIoUring CUFileBoolConfigParameter # c=CUFILE_PARAM_PREFER_IO_URING platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamProfileNvtx = 5 # c=CUFILE_PARAM_PROFILE_NVTX platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamProfileNvtx CUFileBoolConfigParameter # c=CUFILE_PARAM_PROFILE_NVTX platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamProfileStats = 0 # c=CUFILE_PARAM_PROFILE_STATS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamProfileStats CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROFILE_STATS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesAllowCompatMode = 1 # c=CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesAllowCompatMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_ALLOW_COMPAT_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesAllowSystemMemory = 6 # c=CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesAllowSystemMemory CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_ALLOW_SYSTEM_MEMORY platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs = 11 # c=CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesBatchIoTimeoutMs CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_BATCH_IO_TIMEOUT_MS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesIoBatchsize = 9 # c=CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesIoBatchsize CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_IO_BATCHSIZE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb = 6 # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDeviceCacheSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_CACHE_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb = 8 # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDevicePinnedMemSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DEVICE_PINNED_MEM_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb = 5 # c=CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesMaxDirectIoSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_MAX_DIRECT_IO_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb = 7 # c=CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesPerBufferCacheSizeKb CUFileSizeTConfigParameter # c=CUFILE_PARAM_PROPERTIES_PER_BUFFER_CACHE_SIZE_KB platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesPosixIoMode = 12 # c=CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamPropertiesPosixIoMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamPropertiesUsePollMode = 0 # c=CUFILE_PARAM_PROPERTIES_USE_POLL_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamPropertiesUsePollMode CUFileBoolConfigParameter # c=CUFILE_PARAM_PROPERTIES_USE_POLL_MODE platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamRdmaTransport = 3 # c=CUFILE_PARAM_RDMA_TRANSPORT platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamRdmaTransport CUFileStringConfigParameter # c=CUFILE_PARAM_RDMA_TRANSPORT platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const CufileParamSkipTopologyDetection = 10 # c=CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamSkipTopologyDetection CUFileBoolConfigParameter # c=CUFILE_PARAM_SKIP_TOPOLOGY_DETECTION platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamStreamMemopsBypass = 11 # c=CUFILE_PARAM_STREAM_MEMOPS_BYPASS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamStreamMemopsBypass CUFileBoolConfigParameter # c=CUFILE_PARAM_STREAM_MEMOPS_BYPASS platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamUsePcip2pdma = 7 # c=CUFILE_PARAM_USE_PCIP2PDMA platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufileParamUsePcip2pdma CUFileBoolConfigParameter # c=CUFILE_PARAM_USE_PCIP2PDMA platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const CufilePending = 2 # c=CUFILE_PENDING platform=linux-amd64,linux-arm64
+pkg cufile, const CufilePending Status # c=CUFILE_PENDING platform=linux-amd64,linux-arm64
+pkg cufile, const CufileRead = 0 # c=CUFILE_READ platform=linux-amd64,linux-arm64
+pkg cufile, const CufileRead Opcode # c=CUFILE_READ platform=linux-amd64,linux-arm64
+pkg cufile, const CufileTimeout = 32 # c=CUFILE_TIMEOUT platform=linux-amd64,linux-arm64
+pkg cufile, const CufileTimeout Status # c=CUFILE_TIMEOUT platform=linux-amd64,linux-arm64
+pkg cufile, const CufileWaiting = 1 # c=CUFILE_WAITING platform=linux-amd64,linux-arm64
+pkg cufile, const CufileWaiting Status # c=CUFILE_WAITING platform=linux-amd64,linux-arm64
+pkg cufile, const CufileWrite = 1 # c=CUFILE_WRITE platform=linux-amd64,linux-arm64
+pkg cufile, const CufileWrite Opcode # c=CUFILE_WRITE platform=linux-amd64,linux-arm64
+pkg cufile, const CufileopBaseErr = 5000 # c=CUFILEOP_BASE_ERR platform=linux-amd64,linux-arm64
+pkg cufile, const CufileopBaseErr ideal-int # c=CUFILEOP_BASE_ERR platform=linux-amd64,linux-arm64
+pkg cufile, const DeviceNotFound = 5029 # c=CU_FILE_DEVICE_NOT_FOUND platform=linux-amd64,linux-arm64
+pkg cufile, const DeviceNotFound OpError # c=CU_FILE_DEVICE_NOT_FOUND platform=linux-amd64,linux-arm64
+pkg cufile, const DeviceNotSupported = 5009 # c=CU_FILE_DEVICE_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const DeviceNotSupported OpError # c=CU_FILE_DEVICE_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const DioNotSet = 5020 # c=CU_FILE_DIO_NOT_SET platform=linux-amd64,linux-arm64
+pkg cufile, const DioNotSet OpError # c=CU_FILE_DIO_NOT_SET platform=linux-amd64,linux-arm64
+pkg cufile, const DriverAlreadyOpen = 5026 # c=CU_FILE_DRIVER_ALREADY_OPEN platform=linux-amd64,linux-arm64
+pkg cufile, const DriverAlreadyOpen OpError # c=CU_FILE_DRIVER_ALREADY_OPEN platform=linux-amd64,linux-arm64
+pkg cufile, const DriverClosing = 5006 # c=CU_FILE_DRIVER_CLOSING platform=linux-amd64,linux-arm64
+pkg cufile, const DriverClosing OpError # c=CU_FILE_DRIVER_CLOSING platform=linux-amd64,linux-arm64
+pkg cufile, const DriverInvalidProps = 5002 # c=CU_FILE_DRIVER_INVALID_PROPS platform=linux-amd64,linux-arm64
+pkg cufile, const DriverInvalidProps OpError # c=CU_FILE_DRIVER_INVALID_PROPS platform=linux-amd64,linux-arm64
+pkg cufile, const DriverNotInitialized = 5001 # c=CU_FILE_DRIVER_NOT_INITIALIZED platform=linux-amd64,linux-arm64
+pkg cufile, const DriverNotInitialized OpError # c=CU_FILE_DRIVER_NOT_INITIALIZED platform=linux-amd64,linux-arm64
+pkg cufile, const DriverUnsupportedLimit = 5003 # c=CU_FILE_DRIVER_UNSUPPORTED_LIMIT platform=linux-amd64,linux-arm64
+pkg cufile, const DriverUnsupportedLimit OpError # c=CU_FILE_DRIVER_UNSUPPORTED_LIMIT platform=linux-amd64,linux-arm64
+pkg cufile, const DriverVersionMismatch = 5004 # c=CU_FILE_DRIVER_VERSION_MISMATCH platform=linux-amd64,linux-arm64
+pkg cufile, const DriverVersionMismatch OpError # c=CU_FILE_DRIVER_VERSION_MISMATCH platform=linux-amd64,linux-arm64
+pkg cufile, const DriverVersionReadError = 5005 # c=CU_FILE_DRIVER_VERSION_READ_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const DriverVersionReadError OpError # c=CU_FILE_DRIVER_VERSION_READ_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const DynRoutingSupported = 0 # c=CU_FILE_DYN_ROUTING_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const DynRoutingSupported FeatureFlags # c=CU_FILE_DYN_ROUTING_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const FallbackIoMode = 4 # c=CU_FILE_FALLBACK_IO_MODE platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const FallbackIoMode DriverControlFlags # c=CU_FILE_FALLBACK_IO_MODE platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const GetnewfdFailed = 5031 # c=CU_FILE_GETNEWFD_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const GetnewfdFailed OpError # c=CU_FILE_GETNEWFD_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const GpfsSupported = 3 # c=CU_FILE_GPFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const GpfsSupported DriverStatusFlags # c=CU_FILE_GPFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const GpuMemoryPinningFailed = 5036 # c=CU_FILE_GPU_MEMORY_PINNING_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const GpuMemoryPinningFailed OpError # c=CU_FILE_GPU_MEMORY_PINNING_FAILED platform=linux-amd64,linux-arm64
+pkg cufile, const HandleAlreadyRegistered = 5028 # c=CU_FILE_HANDLE_ALREADY_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const HandleAlreadyRegistered OpError # c=CU_FILE_HANDLE_ALREADY_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const HandleNotRegistered = 5027 # c=CU_FILE_HANDLE_NOT_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const HandleNotRegistered OpError # c=CU_FILE_HANDLE_NOT_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeOpaqueFd = 1 # c=CU_FILE_HANDLE_TYPE_OPAQUE_FD platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeOpaqueFd FileHandleType # c=CU_FILE_HANDLE_TYPE_OPAQUE_FD platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeOpaqueWin32 = 2 # c=CU_FILE_HANDLE_TYPE_OPAQUE_WIN32 platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeOpaqueWin32 FileHandleType # c=CU_FILE_HANDLE_TYPE_OPAQUE_WIN32 platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeUserspaceFs = 3 # c=CU_FILE_HANDLE_TYPE_USERSPACE_FS platform=linux-amd64,linux-arm64
+pkg cufile, const HandleTypeUserspaceFs FileHandleType # c=CU_FILE_HANDLE_TYPE_USERSPACE_FS platform=linux-amd64,linux-arm64
+pkg cufile, const HashOprError = 5046 # c=CU_FILE_HASH_OPR_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const HashOprError OpError # c=CU_FILE_HASH_OPR_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchCancelError = 5042 # c=CU_FILE_INTERNAL_BATCH_CANCEL_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchCancelError OpError # c=CU_FILE_INTERNAL_BATCH_CANCEL_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchGetstatusError = 5041 # c=CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchGetstatusError OpError # c=CU_FILE_INTERNAL_BATCH_GETSTATUS_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchSetupError = 5039 # c=CU_FILE_INTERNAL_BATCH_SETUP_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchSetupError OpError # c=CU_FILE_INTERNAL_BATCH_SETUP_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchSubmitError = 5040 # c=CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBatchSubmitError OpError # c=CU_FILE_INTERNAL_BATCH_SUBMIT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBufRegisterError = 5045 # c=CU_FILE_INTERNAL_BUF_REGISTER_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalBufRegisterError OpError # c=CU_FILE_INTERNAL_BUF_REGISTER_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InternalError = 5030 # c=CU_FILE_INTERNAL_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const InternalError OpError # c=CU_FILE_INTERNAL_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidContextError = 5047 # c=CU_FILE_INVALID_CONTEXT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InvalidContextError OpError # c=CU_FILE_INVALID_CONTEXT_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const InvalidFileOpenFlag = 5019 # c=CU_FILE_INVALID_FILE_OPEN_FLAG platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidFileOpenFlag OpError # c=CU_FILE_INVALID_FILE_OPEN_FLAG platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidFileType = 5018 # c=CU_FILE_INVALID_FILE_TYPE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidFileType OpError # c=CU_FILE_INVALID_FILE_TYPE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidMappingRange = 5017 # c=CU_FILE_INVALID_MAPPING_RANGE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidMappingRange OpError # c=CU_FILE_INVALID_MAPPING_RANGE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidMappingSize = 5016 # c=CU_FILE_INVALID_MAPPING_SIZE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidMappingSize OpError # c=CU_FILE_INVALID_MAPPING_SIZE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidValue = 5022 # c=CU_FILE_INVALID_VALUE platform=linux-amd64,linux-arm64
+pkg cufile, const InvalidValue OpError # c=CU_FILE_INVALID_VALUE platform=linux-amd64,linux-arm64
+pkg cufile, const IoDisabled = 5034 # c=CU_FILE_IO_DISABLED platform=linux-amd64,linux-arm64
+pkg cufile, const IoDisabled OpError # c=CU_FILE_IO_DISABLED platform=linux-amd64,linux-arm64
+pkg cufile, const IoError = 5044 # c=CU_FILE_IO_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const IoError OpError # c=CU_FILE_IO_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const IoMaxError = 5050 # c=CU_FILE_IO_MAX_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const IoMaxError OpError # c=CU_FILE_IO_MAX_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const IoNotSupported = 5008 # c=CU_FILE_IO_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const IoNotSupported OpError # c=CU_FILE_IO_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const LustreSupported = 0 # c=CU_FILE_LUSTRE_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const LustreSupported DriverStatusFlags # c=CU_FILE_LUSTRE_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const MaxTargetTypes = 15 # c=CU_FILE_MAX_TARGET_TYPES platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const MaxTargetTypes DriverStatusFlags # c=CU_FILE_MAX_TARGET_TYPES platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const MemoryAlreadyRegistered = 5023 # c=CU_FILE_MEMORY_ALREADY_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const MemoryAlreadyRegistered OpError # c=CU_FILE_MEMORY_ALREADY_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const MemoryNotRegistered = 5024 # c=CU_FILE_MEMORY_NOT_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const MemoryNotRegistered OpError # c=CU_FILE_MEMORY_NOT_REGISTERED platform=linux-amd64,linux-arm64
+pkg cufile, const NfsSupported = 2 # c=CU_FILE_NFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NfsSupported DriverStatusFlags # c=CU_FILE_NFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NomemError = 5043 # c=CU_FILE_NOMEM_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const NomemError OpError # c=CU_FILE_NOMEM_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const NvfsDriverError = 5010 # c=CU_FILE_NVFS_DRIVER_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const NvfsDriverError OpError # c=CU_FILE_NVFS_DRIVER_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const NvfsInternalDriverError = 5048 # c=CU_FILE_NVFS_INTERNAL_DRIVER_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const NvfsInternalDriverError OpError # c=CU_FILE_NVFS_INTERNAL_DRIVER_ERROR platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, const NvfsSetupError = 5033 # c=CU_FILE_NVFS_SETUP_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const NvfsSetupError OpError # c=CU_FILE_NVFS_SETUP_ERROR platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeP2PSupported = 11 # c=CU_FILE_NVME_P2P_SUPPORTED platform=linux-amd64,linux-arm64 since=12.8
+pkg cufile, const NvmeP2PSupported DriverStatusFlags # c=CU_FILE_NVME_P2P_SUPPORTED platform=linux-amd64,linux-arm64 since=12.8
+pkg cufile, const NvmeSupported = 4 # c=CU_FILE_NVME_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeSupported DriverStatusFlags # c=CU_FILE_NVME_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeofSupported = 5 # c=CU_FILE_NVMEOF_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeofSupported DriverStatusFlags # c=CU_FILE_NVMEOF_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeshSupported = 8 # c=CU_FILE_NVMESH_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const NvmeshSupported DriverStatusFlags # c=CU_FILE_NVMESH_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagC2C = 8 # c=go:P2PFlagC2C platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagC2C P2PFlags # c=go:P2PFlagC2C platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagDmabuf = 4 # c=go:P2PFlagDmabuf platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagDmabuf P2PFlags # c=go:P2PFlagDmabuf platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagNvfs = 2 # c=go:P2PFlagNvfs platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagNvfs P2PFlags # c=go:P2PFlagNvfs platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagPciP2pdma = 1 # c=go:P2PFlagPciP2pdma platform=linux-amd64,linux-arm64
+pkg cufile, const P2PFlagPciP2pdma P2PFlags # c=go:P2PFlagPciP2pdma platform=linux-amd64,linux-arm64
+pkg cufile, const P2PSupported = 4 # c=CU_FILE_P2P_SUPPORTED platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const P2PSupported FeatureFlags # c=CU_FILE_P2P_SUPPORTED platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const PanfsSupported = 14 # c=CU_FILE_PANFS_SUPPORTED platform=linux-amd64,linux-arm64 since=13.5
+pkg cufile, const PanfsSupported DriverStatusFlags # c=CU_FILE_PANFS_SUPPORTED platform=linux-amd64,linux-arm64 since=13.5
+pkg cufile, const ParallelIoSupported = 3 # c=CU_FILE_PARALLEL_IO_SUPPORTED platform=linux-amd64,linux-arm64 since=12.3
+pkg cufile, const ParallelIoSupported FeatureFlags # c=CU_FILE_PARALLEL_IO_SUPPORTED platform=linux-amd64,linux-arm64 since=12.3
+pkg cufile, const PermissionDenied = 5025 # c=CU_FILE_PERMISSION_DENIED platform=linux-amd64,linux-arm64
+pkg cufile, const PermissionDenied OpError # c=CU_FILE_PERMISSION_DENIED platform=linux-amd64,linux-arm64
+pkg cufile, const PlatformNotSupported = 5007 # c=CU_FILE_PLATFORM_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const PlatformNotSupported OpError # c=CU_FILE_PLATFORM_NOT_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const PosixIoMode = 2 # c=CU_FILE_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const PosixIoMode DriverControlFlags # c=CU_FILE_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, const RdmaErrBase = 6000 # c=CU_FILE_RDMA_ERR_BASE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const RdmaErrBase ideal-int # c=CU_FILE_RDMA_ERR_BASE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const RdmaRegister = 1 # c=CU_FILE_RDMA_REGISTER platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaRegister ideal-int # c=CU_FILE_RDMA_REGISTER platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaRelaxedOrdering = 2 # c=go:RdmaRelaxedOrdering platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaRelaxedOrdering ideal-int # c=go:RdmaRelaxedOrdering platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaResetToken = 6001 # c=go:RdmaResetToken platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaResetToken ideal-int # c=go:RdmaResetToken platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaResetTokenFailed = 6002 # c=go:RdmaResetTokenFailed platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaResetTokenFailed ideal-int # c=go:RdmaResetTokenFailed platform=linux-amd64,linux-arm64
+pkg cufile, const RdmaSuccess = 0 # c=CU_FILE_RDMA_SUCCESS platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const RdmaSuccess ideal-int # c=CU_FILE_RDMA_SUCCESS platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const ScalefluxCsdSupported = 7 # c=CU_FILE_SCALEFLUX_CSD_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const ScalefluxCsdSupported DriverStatusFlags # c=CU_FILE_SCALEFLUX_CSD_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const ScatefsSupported = 12 # c=CU_FILE_SCATEFS_SUPPORTED platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const ScatefsSupported DriverStatusFlags # c=CU_FILE_SCATEFS_SUPPORTED platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, const ScsiSupported = 6 # c=CU_FILE_SCSI_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const ScsiSupported DriverStatusFlags # c=CU_FILE_SCSI_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedBufOffset = 1 # c=CU_FILE_STREAM_FIXED_BUF_OFFSET platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedBufOffset ideal-int # c=CU_FILE_STREAM_FIXED_BUF_OFFSET platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedFileOffset = 2 # c=CU_FILE_STREAM_FIXED_FILE_OFFSET platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedFileOffset ideal-int # c=CU_FILE_STREAM_FIXED_FILE_OFFSET platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedFileSize = 4 # c=CU_FILE_STREAM_FIXED_FILE_SIZE platform=linux-amd64,linux-arm64
+pkg cufile, const StreamFixedFileSize ideal-int # c=CU_FILE_STREAM_FIXED_FILE_SIZE platform=linux-amd64,linux-arm64
+pkg cufile, const StreamPageAlignedInputs = 8 # c=CU_FILE_STREAM_PAGE_ALIGNED_INPUTS platform=linux-amd64,linux-arm64
+pkg cufile, const StreamPageAlignedInputs ideal-int # c=CU_FILE_STREAM_PAGE_ALIGNED_INPUTS platform=linux-amd64,linux-arm64
+pkg cufile, const StreamsSupported = 2 # c=CU_FILE_STREAMS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const StreamsSupported FeatureFlags # c=CU_FILE_STREAMS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const Success = 0 # c=CU_FILE_SUCCESS platform=linux-amd64,linux-arm64
+pkg cufile, const Success OpError # c=CU_FILE_SUCCESS platform=linux-amd64,linux-arm64
+pkg cufile, const UsePollMode = 0 # c=CU_FILE_USE_POLL_MODE platform=linux-amd64,linux-arm64
+pkg cufile, const UsePollMode DriverControlFlags # c=CU_FILE_USE_POLL_MODE platform=linux-amd64,linux-arm64
+pkg cufile, const VanillaPosixIoMode = 2 # c=CU_FILE_VANILLA_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const VanillaPosixIoMode DriverControlFlags # c=CU_FILE_VANILLA_POSIX_IO_MODE platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, const VirtiofsSupported = 13 # c=CU_FILE_VIRTIOFS_SUPPORTED platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const VirtiofsSupported DriverStatusFlags # c=CU_FILE_VIRTIOFS_SUPPORTED platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, const WekafsSupported = 1 # c=CU_FILE_WEKAFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, const WekafsSupported DriverStatusFlags # c=CU_FILE_WEKAFS_SUPPORTED platform=linux-amd64,linux-arm64
+pkg cufile, func BatchIOSetUp(uint32) (BatchHandle, error) # c=cuFileBatchIOSetUp has=HasBatchIOSetUp platform=linux-amd64,linux-arm64
+pkg cufile, func BindFailures() []BindFailure # c=go:BindFailures platform=linux-amd64,linux-arm64
+pkg cufile, func BufDeregister(uintptr) error # c=cuFileBufDeregister has=HasBufDeregister platform=linux-amd64,linux-arm64
+pkg cufile, func BufRegister(uintptr, uint, int32) error # c=cuFileBufRegister has=HasBufRegister platform=linux-amd64,linux-arm64
+pkg cufile, func Close() error # c=go:Close platform=linux-amd64,linux-arm64
+pkg cufile, func DriverClose() error # c=cuFileDriverClose_v2 has=HasDriverClose platform=linux-amd64,linux-arm64 variant=2
+pkg cufile, func DriverGetP2PFlags(DriverStatusFlags) (P2PFlags, error) # c=cuFileDriverGetP2PFlags has=HasDriverGetP2PFlags platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, func DriverGetProperties() (DrvProps, error) # c=cuFileDriverGetProperties has=HasDriverGetProperties platform=linux-amd64,linux-arm64
+pkg cufile, func DriverOpen() error # c=cuFileDriverOpen has=HasDriverOpen platform=linux-amd64,linux-arm64
+pkg cufile, func DriverSetMaxCacheSize(uint) error # c=cuFileDriverSetMaxCacheSize has=HasDriverSetMaxCacheSize platform=linux-amd64,linux-arm64
+pkg cufile, func DriverSetMaxDirectIOSize(uint) error # c=cuFileDriverSetMaxDirectIOSize has=HasDriverSetMaxDirectIOSize platform=linux-amd64,linux-arm64
+pkg cufile, func DriverSetMaxPinnedMemSize(uint) error # c=cuFileDriverSetMaxPinnedMemSize has=HasDriverSetMaxPinnedMemSize platform=linux-amd64,linux-arm64
+pkg cufile, func DriverSetP2PFlags(DriverStatusFlags, P2PFlags) error # c=cuFileDriverSetP2PFlags has=HasDriverSetP2PFlags platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, func DriverSetPollMode(bool, uint) error # c=cuFileDriverSetPollMode has=HasDriverSetPollMode platform=linux-amd64,linux-arm64
+pkg cufile, func ExportPCIeTopology(*uint8) error # c=cuFileExportPCIeTopology has=HasExportPCIeTopology platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, func GetBARSizeInKB(int32) (uint, error) # c=cuFileGetBARSizeInKB has=HasGetBARSizeInKB platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetParameterBool(CUFileBoolConfigParameter) (bool, error) # c=cuFileGetParameterBool has=HasGetParameterBool platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func GetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error # c=cuFileGetParameterGpuBounceBufferSlabArray has=HasGetParameterGpuBounceBufferSlabArray platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, func GetParameterMinMaxValue(CUFileSizeTConfigParameter) (uint, uint, error) # c=cuFileGetParameterMinMaxValue has=HasGetParameterMinMaxValue platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetParameterPosixPoolSlabArray(*uint, *uint, int32) error # c=cuFileGetParameterPosixPoolSlabArray has=HasGetParameterPosixPoolSlabArray platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetParameterSizeT(CUFileSizeTConfigParameter) (uint, error) # c=cuFileGetParameterSizeT has=HasGetParameterSizeT platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func GetParameterString(CUFileStringConfigParameter, *uint8, int32) error # c=cuFileGetParameterString has=HasGetParameterString platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func GetStatsL1() (StatsLevel1, error) # c=cuFileGetStatsL1 has=HasGetStatsL1 platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetStatsL2() (StatsLevel2, error) # c=cuFileGetStatsL2 has=HasGetStatsL2 platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetStatsL3() (StatsLevel3, error) # c=cuFileGetStatsL3 has=HasGetStatsL3 platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetStatsLevel() (int32, error) # c=cuFileGetStatsLevel has=HasGetStatsLevel platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func GetVersion() (int32, error) # c=cuFileGetVersion has=HasGetVersion platform=linux-amd64,linux-arm64 since=12.3
+pkg cufile, func HandleRegister(*Descr) (Handle, error) # c=cuFileHandleRegister has=HasHandleRegister platform=linux-amd64,linux-arm64
+pkg cufile, func Has(string) bool # c=go:Has platform=linux-amd64,linux-arm64
+pkg cufile, func HasBatchIOCancel() bool # c=go:HasBatchIOCancel platform=linux-amd64,linux-arm64
+pkg cufile, func HasBatchIODestroy() bool # c=go:HasBatchIODestroy platform=linux-amd64,linux-arm64
+pkg cufile, func HasBatchIOGetStatus() bool # c=go:HasBatchIOGetStatus platform=linux-amd64,linux-arm64
+pkg cufile, func HasBatchIOSetUp() bool # c=go:HasBatchIOSetUp platform=linux-amd64,linux-arm64
+pkg cufile, func HasBatchIOSubmit() bool # c=go:HasBatchIOSubmit platform=linux-amd64,linux-arm64
+pkg cufile, func HasBufDeregister() bool # c=go:HasBufDeregister platform=linux-amd64,linux-arm64
+pkg cufile, func HasBufRegister() bool # c=go:HasBufRegister platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverClose() bool # c=go:HasDriverClose platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverGetP2PFlags() bool # c=go:HasDriverGetP2PFlags platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverGetProperties() bool # c=go:HasDriverGetProperties platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverOpen() bool # c=go:HasDriverOpen platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverSetMaxCacheSize() bool # c=go:HasDriverSetMaxCacheSize platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverSetMaxDirectIOSize() bool # c=go:HasDriverSetMaxDirectIOSize platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverSetMaxPinnedMemSize() bool # c=go:HasDriverSetMaxPinnedMemSize platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverSetP2PFlags() bool # c=go:HasDriverSetP2PFlags platform=linux-amd64,linux-arm64
+pkg cufile, func HasDriverSetPollMode() bool # c=go:HasDriverSetPollMode platform=linux-amd64,linux-arm64
+pkg cufile, func HasExportPCIeTopology() bool # c=go:HasExportPCIeTopology platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetBARSizeInKB() bool # c=go:HasGetBARSizeInKB platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterBool() bool # c=go:HasGetParameterBool platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterGpuBounceBufferSlabArray() bool # c=go:HasGetParameterGpuBounceBufferSlabArray platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterMinMaxValue() bool # c=go:HasGetParameterMinMaxValue platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterPosixPoolSlabArray() bool # c=go:HasGetParameterPosixPoolSlabArray platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterSizeT() bool # c=go:HasGetParameterSizeT platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetParameterString() bool # c=go:HasGetParameterString platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetStatsL1() bool # c=go:HasGetStatsL1 platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetStatsL2() bool # c=go:HasGetStatsL2 platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetStatsL3() bool # c=go:HasGetStatsL3 platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetStatsLevel() bool # c=go:HasGetStatsLevel platform=linux-amd64,linux-arm64
+pkg cufile, func HasGetVersion() bool # c=go:HasGetVersion platform=linux-amd64,linux-arm64
+pkg cufile, func HasHandleDeregister() bool # c=go:HasHandleDeregister platform=linux-amd64,linux-arm64
+pkg cufile, func HasHandleRegister() bool # c=go:HasHandleRegister platform=linux-amd64,linux-arm64
+pkg cufile, func HasRead() bool # c=go:HasRead platform=linux-amd64,linux-arm64
+pkg cufile, func HasReadAsync() bool # c=go:HasReadAsync platform=linux-amd64,linux-arm64
+pkg cufile, func HasReadv() bool # c=go:HasReadv platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetParameterBool() bool # c=go:HasSetParameterBool platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetParameterGpuBounceBufferSlabArray() bool # c=go:HasSetParameterGpuBounceBufferSlabArray platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetParameterPosixPoolSlabArray() bool # c=go:HasSetParameterPosixPoolSlabArray platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetParameterSizeT() bool # c=go:HasSetParameterSizeT platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetParameterString() bool # c=go:HasSetParameterString platform=linux-amd64,linux-arm64
+pkg cufile, func HasSetStatsLevel() bool # c=go:HasSetStatsLevel platform=linux-amd64,linux-arm64
+pkg cufile, func HasStatsReset() bool # c=go:HasStatsReset platform=linux-amd64,linux-arm64
+pkg cufile, func HasStatsStart() bool # c=go:HasStatsStart platform=linux-amd64,linux-arm64
+pkg cufile, func HasStatsStop() bool # c=go:HasStatsStop platform=linux-amd64,linux-arm64
+pkg cufile, func HasStreamDeregister() bool # c=go:HasStreamDeregister platform=linux-amd64,linux-arm64
+pkg cufile, func HasStreamRegister() bool # c=go:HasStreamRegister platform=linux-amd64,linux-arm64
+pkg cufile, func HasUseCount() bool # c=go:HasUseCount platform=linux-amd64,linux-arm64
+pkg cufile, func HasWrite() bool # c=go:HasWrite platform=linux-amd64,linux-arm64
+pkg cufile, func HasWriteAsync() bool # c=go:HasWriteAsync platform=linux-amd64,linux-arm64
+pkg cufile, func HasWritev() bool # c=go:HasWritev platform=linux-amd64,linux-arm64
+pkg cufile, func Load(string) error # c=go:Load platform=linux-amd64,linux-arm64
+pkg cufile, func Loaded() bool # c=go:Loaded platform=linux-amd64,linux-arm64
+pkg cufile, func Path() string # c=go:Path platform=linux-amd64,linux-arm64
+pkg cufile, func SetParameterBool(CUFileBoolConfigParameter, bool) error # c=cuFileSetParameterBool has=HasSetParameterBool platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func SetParameterGpuBounceBufferSlabArray(*uint, *uint, int32) error # c=cuFileSetParameterGpuBounceBufferSlabArray has=HasSetParameterGpuBounceBufferSlabArray platform=linux-amd64,linux-arm64 since=13.2
+pkg cufile, func SetParameterPosixPoolSlabArray(*uint, *uint, int32) error # c=cuFileSetParameterPosixPoolSlabArray has=HasSetParameterPosixPoolSlabArray platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func SetParameterSizeT(CUFileSizeTConfigParameter, uint) error # c=cuFileSetParameterSizeT has=HasSetParameterSizeT platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func SetParameterString(CUFileStringConfigParameter, *uint8) error # c=cuFileSetParameterString has=HasSetParameterString platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, func SetStatsLevel(int32) error # c=cuFileSetStatsLevel has=HasSetStatsLevel platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func StatsReset() error # c=cuFileStatsReset has=HasStatsReset platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func StatsStart() error # c=cuFileStatsStart has=HasStatsStart platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func StatsStop() error # c=cuFileStatsStop has=HasStatsStop platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, func StreamDeregister(driver.Stream) error # c=cuFileStreamDeregister has=HasStreamDeregister platform=linux-amd64,linux-arm64
+pkg cufile, func StreamRegister(driver.Stream, uint32) error # c=cuFileStreamRegister has=HasStreamRegister platform=linux-amd64,linux-arm64
+pkg cufile, func UseCount() (int, error) # c=cuFileUseCount has=HasUseCount platform=linux-amd64,linux-arm64
+pkg cufile, method (*CallError) Error() string # c=go:CallError.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=linux-amd64,linux-arm64
+pkg cufile, method (*ErrnoError) Error() string # c=go:ErrnoError.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (*ErrnoError) Unwrap() error # c=go:ErrnoError.Unwrap platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) Cookie() uintptr # c=go:IOParams.Cookie platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) DevPtrBase() uintptr # c=go:IOParams.DevPtrBase platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) Fh() Handle # c=go:IOParams.Fh platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) Mode() BatchMode # c=go:IOParams.Mode platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) Opcode() Opcode # c=go:IOParams.Opcode platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetCookie(uintptr) # c=go:IOParams.SetCookie platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetDevPtrBase(uintptr) # c=go:IOParams.SetDevPtrBase platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetFh(Handle) # c=go:IOParams.SetFh platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetMode(BatchMode) # c=go:IOParams.SetMode platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetOpcode(Opcode) # c=go:IOParams.SetOpcode platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) SetSize(uint) # c=go:IOParams.SetSize platform=linux-amd64,linux-arm64
+pkg cufile, method (*IOParams) Size() uint # c=go:IOParams.Size platform=linux-amd64,linux-arm64
+pkg cufile, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=linux-amd64,linux-arm64
+pkg cufile, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=linux-amd64,linux-arm64
+pkg cufile, method (BatchHandle) IOCancel() error # c=cuFileBatchIOCancel has=HasBatchIOCancel platform=linux-amd64,linux-arm64
+pkg cufile, method (BatchHandle) IODestroy() error # c=cuFileBatchIODestroy has=HasBatchIODestroy platform=linux-amd64,linux-arm64
+pkg cufile, method (BatchHandle) IOGetStatus(uint32, *uint32, *IOEvents, *Timespec) error # c=cuFileBatchIOGetStatus has=HasBatchIOGetStatus platform=linux-amd64,linux-arm64
+pkg cufile, method (BatchHandle) IOSubmit(uint32, *IOParams, uint32) error # c=cuFileBatchIOSubmit has=HasBatchIOSubmit platform=linux-amd64,linux-arm64
+pkg cufile, method (BatchMode) String() string # c=go:BatchMode.String platform=linux-amd64,linux-arm64
+pkg cufile, method (CUFileArrayConfigParameter) String() string # c=go:CUFileArrayConfigParameter.String platform=linux-amd64,linux-arm64
+pkg cufile, method (CUFileBoolConfigParameter) String() string # c=go:CUFileBoolConfigParameter.String platform=linux-amd64,linux-arm64
+pkg cufile, method (CUFileSizeTConfigParameter) String() string # c=go:CUFileSizeTConfigParameter.String platform=linux-amd64,linux-arm64
+pkg cufile, method (CUFileStringConfigParameter) String() string # c=go:CUFileStringConfigParameter.String platform=linux-amd64,linux-arm64
+pkg cufile, method (DriverControlFlags) String() string # c=go:DriverControlFlags.String platform=linux-amd64,linux-arm64
+pkg cufile, method (DriverStatusFlags) String() string # c=go:DriverStatusFlags.String platform=linux-amd64,linux-arm64
+pkg cufile, method (Error) Error() string # c=go:Error.Error platform=linux-amd64,linux-arm64
+pkg cufile, method (FeatureFlags) String() string # c=go:FeatureFlags.String platform=linux-amd64,linux-arm64
+pkg cufile, method (FileHandleType) String() string # c=go:FileHandleType.String platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) Deregister() error # c=cuFileHandleDeregister has=HasHandleDeregister platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) Read(uintptr, uint, int64, int64) (int64, error) # c=cuFileRead has=HasRead platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) ReadAsync(uintptr, *uint, *int64, *int64, *int64, driver.Stream) error # c=cuFileReadAsync has=HasReadAsync platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) Readv(*IOVec, uint, int64, uint32) (int64, error) # c=cuFileReadv has=HasReadv platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, method (Handle) Write(uintptr, uint, int64, int64) (int64, error) # c=cuFileWrite has=HasWrite platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) WriteAsync(uintptr, *uint, *int64, *int64, *int64, driver.Stream) error # c=cuFileWriteAsync has=HasWriteAsync platform=linux-amd64,linux-arm64
+pkg cufile, method (Handle) Writev(*IOVec, uint, int64, uint32) (int64, error) # c=cuFileWritev has=HasWritev platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, method (OpError) String() string # c=go:OpError.String platform=linux-amd64,linux-arm64
+pkg cufile, method (Opcode) String() string # c=go:Opcode.String platform=linux-amd64,linux-arm64
+pkg cufile, method (P2PFlags) String() string # c=go:P2PFlags.String platform=linux-amd64,linux-arm64
+pkg cufile, method (Status) String() string # c=go:Status.String platform=linux-amd64,linux-arm64
+pkg cufile, type BatchHandle uintptr # c=CUfileBatchHandle_t platform=linux-amd64,linux-arm64
+pkg cufile, type BatchMode int32 # c=CUfileBatchMode_t platform=linux-amd64,linux-arm64
+pkg cufile, type BindFailure struct # c=go:BindFailure platform=linux-amd64,linux-arm64
+pkg cufile, type BindFailure struct, Err error # c=go:BindFailure.Err platform=linux-amd64,linux-arm64
+pkg cufile, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=linux-amd64,linux-arm64
+pkg cufile, type CUFileArrayConfigParameter int32 # c=CUFileArrayConfigParameter_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type CUFileBoolConfigParameter int32 # c=CUFileBoolConfigParameter_t platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, type CUFileSizeTConfigParameter int32 # c=CUFileSizeTConfigParameter_t platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, type CUFileStringConfigParameter int32 # c=CUFileStringConfigParameter_t platform=linux-amd64,linux-arm64 since=12.9
+pkg cufile, type CallError struct # c=go:CallError platform=linux-amd64,linux-arm64
+pkg cufile, type CallError struct, Func string # c=go:CallError.Func platform=linux-amd64,linux-arm64
+pkg cufile, type CallError struct, Result Error # c=go:CallError.Result platform=linux-amd64,linux-arm64
+pkg cufile, type CudaResult int32 # c=go:CudaResult platform=linux-amd64,linux-arm64
+pkg cufile, type CufileRDMAInfo struct # c=cufileRDMAInfo_t platform=linux-amd64,linux-arm64
+pkg cufile, type CufileRDMAInfo struct, DescLen int32 # c=cufileRDMAInfo_t.desc_len platform=linux-amd64,linux-arm64
+pkg cufile, type CufileRDMAInfo struct, DescStr uintptr # c=cufileRDMAInfo_t.desc_str platform=linux-amd64,linux-arm64
+pkg cufile, type CufileRDMAInfo struct, Version int32 # c=cufileRDMAInfo_t.version platform=linux-amd64,linux-arm64
+pkg cufile, type Descr struct # c=CUfileDescr_t platform=linux-amd64,linux-arm64
+pkg cufile, type Descr struct, FsOps uintptr # c=CUfileDescr_t.fs_ops platform=linux-amd64,linux-arm64
+pkg cufile, type Descr struct, Handle [1]uint64 # c=CUfileDescr_t.handle platform=linux-amd64,linux-arm64
+pkg cufile, type Descr struct, Type FileHandleType # c=CUfileDescr_t.type platform=linux-amd64,linux-arm64
+pkg cufile, type DriverControlFlags int32 # c=CUfileDriverControlFlags_t platform=linux-amd64,linux-arm64
+pkg cufile, type DriverStatusFlags int32 # c=CUfileDriverStatusFlags_t platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct # c=CUfileDrvProps_t platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, Fflags uint32 # c=CUfileDrvProps_t.fflags platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, MaxBatchIoSize uint32 # c=CUfileDrvProps_t.max_batch_io_size platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, MaxBatchIoTimeoutMsecs uint32 # c=CUfileDrvProps_t.max_batch_io_timeout_msecs platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, MaxDeviceCacheSize uint32 # c=CUfileDrvProps_t.max_device_cache_size platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, MaxDevicePinnedMemSize uint32 # c=CUfileDrvProps_t.max_device_pinned_mem_size platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, Nvfs [4]uint64 # c=CUfileDrvProps_t.nvfs platform=linux-amd64,linux-arm64
+pkg cufile, type DrvProps struct, PerBufferCacheSize uint32 # c=CUfileDrvProps_t.per_buffer_cache_size platform=linux-amd64,linux-arm64
+pkg cufile, type ErrnoError struct # c=go:ErrnoError platform=linux-amd64,linux-arm64
+pkg cufile, type ErrnoError struct, Errno syscall.Errno # c=go:ErrnoError.Errno platform=linux-amd64,linux-arm64
+pkg cufile, type ErrnoError struct, Func string # c=go:ErrnoError.Func platform=linux-amd64,linux-arm64
+pkg cufile, type Error struct # c=CUfileError_t platform=linux-amd64,linux-arm64
+pkg cufile, type Error struct, CuErr CudaResult # c=CUfileError_t.cu_err platform=linux-amd64,linux-arm64
+pkg cufile, type Error struct, Err OpError # c=CUfileError_t.err platform=linux-amd64,linux-arm64
+pkg cufile, type FeatureFlags int32 # c=CUfileFeatureFlags_t platform=linux-amd64,linux-arm64
+pkg cufile, type FileHandleType int32 # c=CUfileFileHandleType platform=linux-amd64,linux-arm64
+pkg cufile, type Handle uintptr # c=CUfileHandle_t platform=linux-amd64,linux-arm64
+pkg cufile, type IOEvents struct # c=CUfileIOEvents_t platform=linux-amd64,linux-arm64
+pkg cufile, type IOEvents struct, Cookie uintptr # c=CUfileIOEvents_t.cookie platform=linux-amd64,linux-arm64
+pkg cufile, type IOEvents struct, Ret uint # c=CUfileIOEvents_t.ret platform=linux-amd64,linux-arm64
+pkg cufile, type IOEvents struct, Status Status # c=CUfileIOEvents_t.status platform=linux-amd64,linux-arm64
+pkg cufile, type IOParams struct # c=CUfileIOParams_t platform=linux-amd64,linux-arm64
+pkg cufile, type IOParams struct, Data [8]uint64 # c=go:IOParams.Data platform=linux-amd64,linux-arm64
+pkg cufile, type IOVec struct # c=CUfileIOVec_t platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type IOVec struct, Base uintptr # c=CUfileIOVec_t.base platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type IOVec struct, Len uint # c=CUfileIOVec_t.len platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type LibraryAttempt struct # c=go:LibraryAttempt platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryConflictError struct # c=go:LibraryConflictError platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct # c=go:LibraryError platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct, Env string # c=go:LibraryError.Env platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct, Library string # c=go:LibraryError.Library platform=linux-amd64,linux-arm64
+pkg cufile, type LibraryError struct, Path string # c=go:LibraryError.Path platform=linux-amd64,linux-arm64
+pkg cufile, type OpCounter struct # c=CUfileOpCounter_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type OpCounter struct, Err uint64 # c=CUfileOpCounter_t.err platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type OpCounter struct, Ok uint64 # c=CUfileOpCounter_t.ok platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type OpError int32 # c=CUfileOpError platform=linux-amd64,linux-arm64
+pkg cufile, type Opcode int32 # c=CUfileOpcode_t platform=linux-amd64,linux-arm64
+pkg cufile, type P2PFlags int32 # c=CUfileP2PFlags_t platform=linux-amd64,linux-arm64 since=13.1
+pkg cufile, type PerGpuStats struct # c=CUfilePerGpuStats_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NDrReads uint64 # c=CUfilePerGpuStats_t.n_dr_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NDrWrites uint64 # c=CUfilePerGpuStats_t.n_dr_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NInlineRegions uint64 # c=CUfilePerGpuStats_t.n_inline_regions platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NMmap uint64 # c=CUfilePerGpuStats_t.n_mmap platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NMmapErr uint64 # c=CUfilePerGpuStats_t.n_mmap_err platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NMmapFree uint64 # c=CUfilePerGpuStats_t.n_mmap_free platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NMmapOk uint64 # c=CUfilePerGpuStats_t.n_mmap_ok platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NNvfsReads uint64 # c=CUfilePerGpuStats_t.n_nvfs_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NNvfsWrites uint64 # c=CUfilePerGpuStats_t.n_nvfs_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NP2pReads uint64 # c=CUfilePerGpuStats_t.n_p2p_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NP2pWrites uint64 # c=CUfilePerGpuStats_t.n_p2p_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NPosixReads uint64 # c=CUfilePerGpuStats_t.n_posix_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NPosixWrites uint64 # c=CUfilePerGpuStats_t.n_posix_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NReadsErr uint64 # c=CUfilePerGpuStats_t.n_reads_err platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NSparseRegions uint64 # c=CUfilePerGpuStats_t.n_sparse_regions platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NTotalReads uint64 # c=CUfilePerGpuStats_t.n_total_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NTotalWrites uint64 # c=CUfilePerGpuStats_t.n_total_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NUnalignedReads uint64 # c=CUfilePerGpuStats_t.n_unaligned_reads platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NUnalignedWrites uint64 # c=CUfilePerGpuStats_t.n_unaligned_writes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, NWritesErr uint64 # c=CUfilePerGpuStats_t.n_writes_err platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, ReadBwBytesPerSec uint64 # c=CUfilePerGpuStats_t.read_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, ReadBytes uint64 # c=CUfilePerGpuStats_t.read_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, ReadDurationUs uint64 # c=CUfilePerGpuStats_t.read_duration_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, ReadUtilization uint64 # c=CUfilePerGpuStats_t.read_utilization platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, RegBytes uint64 # c=CUfilePerGpuStats_t.reg_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, Uuid [16]uint8 # c=CUfilePerGpuStats_t.uuid platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, WriteBwBytesPerSec uint64 # c=CUfilePerGpuStats_t.write_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, WriteDurationUs uint64 # c=CUfilePerGpuStats_t.write_duration_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, WriteUtilization uint64 # c=CUfilePerGpuStats_t.write_utilization platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type PerGpuStats struct, WritesBytes uint64 # c=CUfilePerGpuStats_t.writes_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct # c=CUfileStatsLevel1_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchAioSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_aio_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchCancelOps OpCounter # c=CUfileStatsLevel1_t.batch_cancel_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchCompleteOps OpCounter # c=CUfileStatsLevel1_t.batch_complete_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchCompleteOpsPerSec uint64 # c=CUfileStatsLevel1_t.batch_complete_ops_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchCompletionLatAvgUs uint64 # c=CUfileStatsLevel1_t.batch_completion_lat_avg_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchCompletionLatSumUs uint64 # c=CUfileStatsLevel1_t.batch_completion_lat_sum_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchDestroyOps OpCounter # c=CUfileStatsLevel1_t.batch_destroy_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchEnqueuedOps OpCounter # c=CUfileStatsLevel1_t.batch_enqueued_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchIouringSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_iouring_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchMixedIoSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_mixed_io_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchNvfsSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_nvfs_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchP2pSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_p2p_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchPosixEnqueuedOps OpCounter # c=CUfileStatsLevel1_t.batch_posix_enqueued_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchPosixProcessedOps OpCounter # c=CUfileStatsLevel1_t.batch_posix_processed_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchProcessedOps OpCounter # c=CUfileStatsLevel1_t.batch_processed_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchReadBwBytes uint64 # c=CUfileStatsLevel1_t.batch_read_bw_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchReadBytes uint64 # c=CUfileStatsLevel1_t.batch_read_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchSetupOps OpCounter # c=CUfileStatsLevel1_t.batch_setup_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchSubmitLatAvgUs uint64 # c=CUfileStatsLevel1_t.batch_submit_lat_avg_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchSubmitLatSumUs uint64 # c=CUfileStatsLevel1_t.batch_submit_lat_sum_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchSubmitOpsPerSec uint64 # c=CUfileStatsLevel1_t.batch_submit_ops_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchTotalSubmitOps OpCounter # c=CUfileStatsLevel1_t.batch_total_submit_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchWriteBwBytes uint64 # c=CUfileStatsLevel1_t.batch_write_bw_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BatchWriteBytes uint64 # c=CUfileStatsLevel1_t.batch_write_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BufDeregisterOps OpCounter # c=CUfileStatsLevel1_t.buf_deregister_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, BufRegisterOps OpCounter # c=CUfileStatsLevel1_t.buf_register_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, HdlDeregisterOps OpCounter # c=CUfileStatsLevel1_t.hdl_deregister_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, HdlRegisterOps OpCounter # c=CUfileStatsLevel1_t.hdl_register_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, LastBatchReadBytes uint64 # c=CUfileStatsLevel1_t.last_batch_read_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, LastBatchWriteBytes uint64 # c=CUfileStatsLevel1_t.last_batch_write_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.read_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadBytes uint64 # c=CUfileStatsLevel1_t.read_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadLatAvgUs uint64 # c=CUfileStatsLevel1_t.read_lat_avg_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadLatSumUs uint64 # c=CUfileStatsLevel1_t.read_lat_sum_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadOps OpCounter # c=CUfileStatsLevel1_t.read_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadOpsPerSec uint64 # c=CUfileStatsLevel1_t.read_ops_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, ReadvBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.readv_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, ReadvBytes uint64 # c=CUfileStatsLevel1_t.readv_bytes platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, ReadvLatAvgUs uint64 # c=CUfileStatsLevel1_t.readv_lat_avg_us platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, ReadvLatSumUs uint64 # c=CUfileStatsLevel1_t.readv_lat_sum_us platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, ReadvOps OpCounter # c=CUfileStatsLevel1_t.readv_ops platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, ReadvOpsPerSec uint64 # c=CUfileStatsLevel1_t.readv_ops_per_sec platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WriteBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.write_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WriteBytes uint64 # c=CUfileStatsLevel1_t.write_bytes platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WriteLatAvgUs uint64 # c=CUfileStatsLevel1_t.write_lat_avg_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WriteLatSumUs uint64 # c=CUfileStatsLevel1_t.write_lat_sum_us platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WriteOps OpCounter # c=CUfileStatsLevel1_t.write_ops platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WriteOpsPerSec uint64 # c=CUfileStatsLevel1_t.write_ops_per_sec platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel1 struct, WritevBwBytesPerSec uint64 # c=CUfileStatsLevel1_t.writev_bw_bytes_per_sec platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WritevBytes uint64 # c=CUfileStatsLevel1_t.writev_bytes platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WritevLatAvgUs uint64 # c=CUfileStatsLevel1_t.writev_lat_avg_us platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WritevLatSumUs uint64 # c=CUfileStatsLevel1_t.writev_lat_sum_us platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WritevOps OpCounter # c=CUfileStatsLevel1_t.writev_ops platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel1 struct, WritevOpsPerSec uint64 # c=CUfileStatsLevel1_t.writev_ops_per_sec platform=linux-amd64,linux-arm64 since=13.4
+pkg cufile, type StatsLevel2 struct # c=CUfileStatsLevel2_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel2 struct, Basic StatsLevel1 # c=CUfileStatsLevel2_t.basic platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel2 struct, ReadSizeKbHist [32]uint64 # c=CUfileStatsLevel2_t.read_size_kb_hist platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel2 struct, WriteSizeKbHist [32]uint64 # c=CUfileStatsLevel2_t.write_size_kb_hist platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel3 struct # c=CUfileStatsLevel3_t platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel3 struct, Detailed StatsLevel2 # c=CUfileStatsLevel3_t.detailed platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel3 struct, NumGpus uint32 # c=CUfileStatsLevel3_t.num_gpus platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type StatsLevel3 struct, PerGpuStats [16]PerGpuStats # c=CUfileStatsLevel3_t.per_gpu_stats platform=linux-amd64,linux-arm64 since=13.0
+pkg cufile, type Status int32 # c=CUfileStatus_t platform=linux-amd64,linux-arm64
+pkg cufile, type SymbolError struct # c=go:SymbolError platform=linux-amd64,linux-arm64
+pkg cufile, type SymbolError struct, Err error # c=go:SymbolError.Err platform=linux-amd64,linux-arm64
+pkg cufile, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=linux-amd64,linux-arm64
+pkg cufile, type Timespec struct # c=go:Timespec platform=linux-amd64,linux-arm64
+pkg cufile, type Timespec struct, Nsec int64 # c=go:Timespec.Nsec platform=linux-amd64,linux-arm64
+pkg cufile, type Timespec struct, Sec int64 # c=go:Timespec.Sec platform=linux-amd64,linux-arm64

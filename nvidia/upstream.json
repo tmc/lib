@@ -2065,7 +2065,7 @@
         "outputs": [
           {
             "path": "nvidia/cufft/api.gen.txt",
-            "sha256": "513dc9429eeced0ce1db9badfb56b6e3cb55305f4e4ee96e2a80ff380531999d"
+            "sha256": "f41f8a63f2fc6efd521b7932cec44410aaa2a077f035dc3be3af4411a3e0fe38"
           },
           {
             "path": "nvidia/cufft/availability.gen.json",
@@ -2159,7 +2159,7 @@
         "repository": "headers",
         "sha256": "c53c63486b71b84f8269d4248728d8d1de5a5866b9efcd0b25c8712e4d35858b"
       },
-      "note": "Regenerated with cufft-survey at libgen 08aac43. Zero incompatible apidiff changes on linux/amd64, linux/arm64 and darwin/arm64; package tests and vet passed on the recorded targets. No native CUDA runtime qualification is implied. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated with cufft-survey at libgen 08aac43. Zero incompatible apidiff changes on linux/amd64, linux/arm64 and darwin/arm64; package tests and vet passed on the recorded targets. No native CUDA runtime qualification is implied. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/cufft",
       "repositories": {
         "codegen": {
@@ -2791,7 +2791,7 @@
         "outputs": [
           {
             "path": "nvidia/cufile/api.gen.txt",
-            "sha256": "11a32033930fea91f13e077dfcab16c5663b3f83e5d29270193bc993db2cfaab"
+            "sha256": "3417b35e46e5da401b1eafa7246f26a371c1be5b084f005075d96031aa2811b3"
           },
           {
             "path": "nvidia/cufile/availability.gen.json",
@@ -3690,7 +3690,7 @@
           "sha256": "e9314020f95a8f806d1884b6ded4462ce2daba3fcde050925ab7afdf4e9c3674"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcufile.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/cufile",
       "repositories": {
         "codegen": {
@@ -3780,7 +3780,7 @@
           },
           {
             "path": "nvidia/cupti/api.gen.txt",
-            "sha256": "98545a4e2cc164756a0848905f10baf3d2c12731b34145b62cb49bb20c882ec7"
+            "sha256": "5c5f3da028ebf900ab79919289e2db7fa9e25a059bf8d4d333bff7e7425ce56b"
           },
           {
             "path": "nvidia/cupti/availability.gen.json",
@@ -3999,7 +3999,7 @@
         "example_test.go",
         "physical_test.go"
       ],
-      "note": "CUPTI now generates from cupti-survey. The generated API matches the pre-migration package on linux/amd64, linux/arm64 and darwin/arm64; CUPTI tests pass. The ActivityDeviceAttribute Go fields retain their prior layout. Vet still reports the five existing unsafe.Pointer diagnostics in pcsampling_test.go. No native GPU runtime qualification is claimed. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed.",
+      "note": "CUPTI now generates from cupti-survey. The generated API matches the pre-migration package on linux/amd64, linux/arm64 and darwin/arm64; CUPTI tests pass. The ActivityDeviceAttribute Go fields retain their prior layout. Vet still reports the five existing unsafe.Pointer diagnostics in pcsampling_test.go. No native GPU runtime qualification is claimed. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/cupti",
       "repositories": {
         "codegen": {
@@ -5629,7 +5629,7 @@
         "outputs": [
           {
             "path": "nvidia/curand/api.gen.txt",
-            "sha256": "48268ecd41e8b6f3cfd9d021a90e1f5be9a8167c4e2aaa1b20d34107712602b2"
+            "sha256": "97eaa15bd576834451e946619a08d80752ead892aa1d22a2d3f1545fb915198d"
           },
           {
             "path": "nvidia/curand/availability.gen.json",
@@ -6604,7 +6604,7 @@
           "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcurand.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcurand.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/curand",
       "repositories": {
         "codegen": {
@@ -7511,7 +7511,7 @@
         "outputs": [
           {
             "path": "nvidia/cusparse/api.gen.txt",
-            "sha256": "0ca25750f1a9f8a1f00c2081da07917ee62e53c7fed87e33877a2e036514fe52"
+            "sha256": "9cdab68b7490deb94283f7aad0bad48306735071aa13cc5153d169bad4430a49"
           },
           {
             "path": "nvidia/cusparse/availability.gen.json",
@@ -8677,7 +8677,7 @@
           "sha256": "f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"
         }
       ],
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcusparse.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The only change is the Linux candidate list, which no longer ends with the unversioned libcusparse.so; see the soname-pinning note in the cufft entry. Exported API is unchanged. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/cusparse",
       "repositories": {
         "codegen": {
@@ -9772,7 +9772,7 @@
         "outputs": [
           {
             "path": "nvidia/driver/api.gen.txt",
-            "sha256": "44df1b1422c28cb29663414f55d35a7b6798012b16287a72c1a110f5f1781a55"
+            "sha256": "ccbf33e06f72f8f6a1ee035fef093486b9b6c61e6d55bc6fab2c0d83ae2dd345"
           },
           {
             "path": "nvidia/driver/array.gen.go",
@@ -11187,7 +11187,7 @@
         "repository": "headers",
         "sha256": "f4250132eae986e244c693f562f81bdaa919c378665228bece23182da33a39b0"
       },
-      "note": "Regenerated against CUDA 13.4 with a CUDA 12.2 floor from the CUDA 13.2 baseline (driver header sha256 673873a2). Approved layout and type changes follow upstream header evolution; Stream.Ctx and Stream.LaunchHostFunc retain the 12.2-floor names, with the newer forms exposed through V2 methods. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "Regenerated against CUDA 13.4 with a CUDA 12.2 floor from the CUDA 13.2 baseline (driver header sha256 673873a2). Approved layout and type changes follow upstream header evolution; Stream.Ctx and Stream.LaunchHostFunc retain the 12.2-floor names, with the newer forms exposed through V2 methods. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/driver",
       "repositories": {
         "codegen": {
@@ -15414,7 +15414,7 @@
         "outputs": [
           {
             "path": "nvidia/nvfatbin/api.gen.txt",
-            "sha256": "ef5318dab2c20517ea9447e5965f85b686fe0964e68b59e603db7deaff1c0db3"
+            "sha256": "ef36fab75939c5031f9a406445d7afce8e270be04a9888aa4ad320765d26e0ef"
           },
           {
             "path": "nvidia/nvfatbin/availability.gen.json",
@@ -15483,7 +15483,7 @@
         "repository": "headers",
         "sha256": "9c59e4ed27b9f9ed87cbcf0b34a7c25fe53c5e360f42ed7895511e1159826799"
       },
-      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept.",
+      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/nvfatbin",
       "repositories": {
         "codegen": {
@@ -15601,7 +15601,7 @@
         "outputs": [
           {
             "path": "nvidia/nvjitlink/api.gen.txt",
-            "sha256": "2041f8f32ee6c85edb39ee8f597082bd6b5e097558ba594e451bdb7ebd0757be"
+            "sha256": "f18c7f6ea861afbe69cfd22df2d63a84ba646451a194bddd5a433b46cb495944"
           },
           {
             "path": "nvidia/nvjitlink/availability.gen.json",
@@ -15704,7 +15704,7 @@
         "repository": "headers",
         "sha256": "3726aae592e0a91c53f826009da53a8bafb16dffc413884803e600630f347e72"
       },
-      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed.",
+      "note": "Regenerated to add the post-load version gate: the loader calls this library's own version entry point once after binding symbols and refuses the load if the major does not match the declared soname major. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/nvjitlink",
       "repositories": {
         "codegen": {
@@ -15959,7 +15959,7 @@
         "outputs": [
           {
             "path": "nvidia/nvml/api.gen.txt",
-            "sha256": "44d6b74d3a61f4688e91d7c82e99799109ecd1824d03f435f60a0a1b688e07b5"
+            "sha256": "3bd6309b1ea2605de0d78fcc856e248969f35b11cb9d49bf59c53fcf0f9ba2a9"
           },
           {
             "path": "nvidia/nvml/availability.gen.json",
@@ -16085,7 +16085,7 @@
         "example_test.go",
         "physical_test.go"
       ],
-      "note": "The recipe uses nvml-survey and the pinned CUDA 13.3 header. Header provenance and output digests record this regeneration; runtime support is not established. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen e557841d, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Adopts the 12.2 floor with pinned 12.3-13.3 history (user policy, 2026-09-30): plain names mean the floor C function, FooV2 binds _v2; the V2 struct field removals apidiff reports are pairing artifacts (layouts byte-identical). Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate.",
+      "note": "The recipe uses nvml-survey and the pinned CUDA 13.3 header. Header provenance and output digests record this regeneration; runtime support is not established. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen e557841d, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Adopts the 12.2 floor with pinned 12.3-13.3 history (user policy, 2026-09-30): plain names mean the floor C function, FooV2 binds _v2; the V2 struct field removals apidiff reports are pairing artifacts (layouts byte-identical). Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/nvml",
       "repositories": {
         "codegen": {
@@ -16223,7 +16223,7 @@
         "outputs": [
           {
             "path": "nvidia/nvrtc/api.gen.txt",
-            "sha256": "7eef62318fccc2ac31128902d4ada5502182aeed9985600fabed629578d6e67f"
+            "sha256": "0c8b3b7a71e141d834b08b7c094bf9b067678833a6198d91439b81625199ece3"
           },
           {
             "path": "nvidia/nvrtc/availability.gen.json",
@@ -16336,7 +16336,7 @@
         "repository": "headers",
         "sha256": "d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"
       },
-      "note": "Switched NVRTC from gen-nvidia to nvrtc-survey. The API remains unchanged; the generated loader accepts runtime majors 12 and 13, matching shipped behavior. Paired headers are exposed as Header values, and optional C error-log outputs are hidden while their detail is appended to returned errors. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed.",
+      "note": "Switched NVRTC from gen-nvidia to nvrtc-survey. The API remains unchanged; the generated loader accepts runtime majors 12 and 13, matching shipped behavior. Paired headers are exposed as Header values, and optional C error-log outputs are hidden while their detail is appended to returned errors. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/nvrtc",
       "repositories": {
         "codegen": {
@@ -16827,7 +16827,7 @@
         "outputs": [
           {
             "path": "nvidia/nvvm/api.gen.txt",
-            "sha256": "5463e5641ec49f945ff849e93167a831c4065e3606c0f1075260877983ef8d6c"
+            "sha256": "868cc7f61c8eabe4e78572ece1890e7101c2ad9c6ee540f740924ac23ab936f0"
           },
           {
             "path": "nvidia/nvvm/availability.gen.json",
@@ -16930,7 +16930,7 @@
         "repository": "headers",
         "sha256": "54832690ffcc64404a2c1f8e24a153b5d4372b31d83acced208e0bf1190d5d3f"
       },
-      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed.",
+      "note": "Regenerated 2026-09-08 from the recorded recipe. The Linux candidate list no longer ends with the unversioned libnvvm.so; see the soname-pinning note in the cufft entry. The loader also picks up the bindSymbol guard, so nvvm gains the BindFailure/BindFailures reporting API and SymbolError gains Err/Unwrap. No other exported identifier changed. Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 08e2a50eb) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. Regenerated 2026-11-08 at libgen 7f5fd97a: the loader also searches installed /usr/local/cuda-N.M toolkits, newest first, after the system library names; only init.gen.go changed. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on.",
       "package": "github.com/tmc/lib/nvidia/nvvm",
       "repositories": {
         "codegen": {
@@ -17045,7 +17045,7 @@
         "outputs": [
           {
             "path": "nvidia/sanitizer/api.gen.txt",
-            "sha256": "e799e48a4550af4b83542b570af7adea13b395fbe80dd3f65ffce53736cf1121"
+            "sha256": "b578631e7ca5521d3b9f267348e76cf28a62272b2c70d3a59fba7175a8e5a8fd"
           },
           {
             "path": "nvidia/sanitizer/availability.gen.json",
@@ -17851,7 +17851,7 @@
           "sha256": "8562bc83ccf6eb1d993bf8a19c6fd54e883ce8a67ba7f25b23925d1f6306bee3"
         }
       ],
-      "note": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate."
+      "note": "Regenerated 2026-11-07 from the CUDA 13.4.1 inputs (cuda-headers 206f45d80) at libgen 57ba48fc, the recorded generator; a regeneration at newer libgen is a separate step. apidiff against lib main reviewed; darwin and GOOS=linux vet, darwin tests. Regenerated 2026-11-08 at libgen f2c7c990 (cuda-headers 206f45d, CUDA 13.4.1 inputs unchanged): the libgen-main emitter refresh, pkg-config library search and reworded docs. apidiff against lib work/cuda-13.4 reports no incompatible change; ffiCall counts kept. Regenerated 2026-11-08 from the CUDA 13.5.0 inputs (cuda-headers 9b11e6f, branch work/cuda-13.5-r2, unpublished at recording) at libgen 467a54f6 (branch work/cuda-13.5-r2). apidiff against lib work/cuda-13.4 reviewed: incompatible changes are version constants and count sentinels only; ffiCall counts kept or grew. GPU qualification is separate. api.gen.txt rewritten 2026-11-14 by nvgen -api at libgen 87a75607 (local main, unpublished at recording): each row records the Go targets that build the package, darwin-arm64, linux-amd64 and linux-arm64, in place of the one platform its availability was observed on."
     }
   },
   "recorded_at": "2026-09-07",

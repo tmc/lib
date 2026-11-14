@@ -12,599 +12,599 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"13.3.33","archive_sha256":"9e8f78278215babd1236b137252424ca7912c185bd093201f5d97f7dd763b74a","inputs":[{"path":"pinned/nvrtc/cuda-13.3/include/nvrtc.h","sha256":"8d0373dc86a2c68528ddd13247204c82df670636383a0fe7f31b791195181f9d"},{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/nvrtc/cuda-13.3/history-source.json","sha256":"7b604d86ba783dcbe784d0a5c129cd8a8d75c8744ea5b095d756854c1ca38488"},{"path":"profiles/availability-supplements/cuda-13.3-release-notes.html","sha256":"7e305d0e0a492e989325310fde1a6edbfd773e7799d66dc7a5bd44d4f65d0ace"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"13.4.59","archive_sha256":"fe5de48fa0eb8aaf3f72cb2a86f913c727bf684f9d59072d359285dde32de783","inputs":[{"path":"pinned/nvrtc/cuda-13.4/include/nvrtc.h","sha256":"0b8cbeb0b5a6ec2c835b03b4b6c8b8e9e8eae4f1cd95a1a652e6fc5cb1b3efed"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/nvrtc/cuda-13.4/history-source.json","sha256":"4ade1222f7a3b7afea82d968f78c05cfad492078fb1e924a2d5514ffb4786db5"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"13.5.37","archive_sha256":"aa4df05e6d97304a1443af87690f20a7a38b0fef4169d34cf30c860ba5ee28fa","inputs":[{"path":"pinned/nvrtc/cuda-13.5/include/nvrtc.h","sha256":"d70ac3bc5a2e07adbf7ce8ab64d4b5217c5818d600502a703b03b1858e339b72"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/nvrtc/cuda-13.5/history-source.json","sha256":"1133684583c1787a5ed1d69640b25064f47e239f6455398eb941597d531d8653"}]}
-pkg nvrtc, const ErrBuiltinOperationFailure = 7 # c=NVRTC_ERROR_BUILTIN_OPERATION_FAILURE platform=darwin-arm64
-pkg nvrtc, const ErrBuiltinOperationFailure Result # c=NVRTC_ERROR_BUILTIN_OPERATION_FAILURE platform=darwin-arm64
-pkg nvrtc, const ErrBusy = 18 # c=NVRTC_ERROR_BUSY platform=darwin-arm64 since=13.3
-pkg nvrtc, const ErrBusy Result # c=NVRTC_ERROR_BUSY platform=darwin-arm64 since=13.3
-pkg nvrtc, const ErrCancelled = 16 # c=NVRTC_ERROR_CANCELLED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrCancelled Result # c=NVRTC_ERROR_CANCELLED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrCompilation = 6 # c=NVRTC_ERROR_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrCompilation Result # c=NVRTC_ERROR_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrInternalError = 11 # c=NVRTC_ERROR_INTERNAL_ERROR platform=darwin-arm64
-pkg nvrtc, const ErrInternalError Result # c=NVRTC_ERROR_INTERNAL_ERROR platform=darwin-arm64
-pkg nvrtc, const ErrInvalidInput = 3 # c=NVRTC_ERROR_INVALID_INPUT platform=darwin-arm64
-pkg nvrtc, const ErrInvalidInput Result # c=NVRTC_ERROR_INVALID_INPUT platform=darwin-arm64
-pkg nvrtc, const ErrInvalidOption = 5 # c=NVRTC_ERROR_INVALID_OPTION platform=darwin-arm64
-pkg nvrtc, const ErrInvalidOption Result # c=NVRTC_ERROR_INVALID_OPTION platform=darwin-arm64
-pkg nvrtc, const ErrInvalidProgram = 4 # c=NVRTC_ERROR_INVALID_PROGRAM platform=darwin-arm64
-pkg nvrtc, const ErrInvalidProgram Result # c=NVRTC_ERROR_INVALID_PROGRAM platform=darwin-arm64
-pkg nvrtc, const ErrNameExpressionNotValid = 10 # c=NVRTC_ERROR_NAME_EXPRESSION_NOT_VALID platform=darwin-arm64
-pkg nvrtc, const ErrNameExpressionNotValid Result # c=NVRTC_ERROR_NAME_EXPRESSION_NOT_VALID platform=darwin-arm64
-pkg nvrtc, const ErrNoLoweredNamesBeforeCompilation = 9 # c=NVRTC_ERROR_NO_LOWERED_NAMES_BEFORE_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrNoLoweredNamesBeforeCompilation Result # c=NVRTC_ERROR_NO_LOWERED_NAMES_BEFORE_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrNoNameExpressionsAfterCompilation = 8 # c=NVRTC_ERROR_NO_NAME_EXPRESSIONS_AFTER_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrNoNameExpressionsAfterCompilation Result # c=NVRTC_ERROR_NO_NAME_EXPRESSIONS_AFTER_COMPILATION platform=darwin-arm64
-pkg nvrtc, const ErrNoPchCreateAttempted = 13 # c=NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrNoPchCreateAttempted Result # c=NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrOutOfMemory = 1 # c=NVRTC_ERROR_OUT_OF_MEMORY platform=darwin-arm64
-pkg nvrtc, const ErrOutOfMemory Result # c=NVRTC_ERROR_OUT_OF_MEMORY platform=darwin-arm64
-pkg nvrtc, const ErrPchCreate = 15 # c=NVRTC_ERROR_PCH_CREATE platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrPchCreate Result # c=NVRTC_ERROR_PCH_CREATE platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrPchCreateHeapExhausted = 14 # c=NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrPchCreateHeapExhausted Result # c=NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED platform=darwin-arm64 since=12.8
-pkg nvrtc, const ErrProgramCreationFailure = 2 # c=NVRTC_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64
-pkg nvrtc, const ErrProgramCreationFailure Result # c=NVRTC_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64
-pkg nvrtc, const ErrTimeFileWriteFailed = 12 # c=NVRTC_ERROR_TIME_FILE_WRITE_FAILED platform=darwin-arm64
-pkg nvrtc, const ErrTimeFileWriteFailed Result # c=NVRTC_ERROR_TIME_FILE_WRITE_FAILED platform=darwin-arm64
-pkg nvrtc, const ErrTimeTraceFileWriteFailed = 17 # c=NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED platform=darwin-arm64 since=13.0
-pkg nvrtc, const ErrTimeTraceFileWriteFailed Result # c=NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED platform=darwin-arm64 since=13.0
-pkg nvrtc, const FastCompile0 = "0" # c=go:FastCompile0 platform=darwin-arm64
-pkg nvrtc, const FastCompile0 ideal-string # c=go:FastCompile0 platform=darwin-arm64
-pkg nvrtc, const FastCompileMax = "max" # c=go:FastCompileMax platform=darwin-arm64
-pkg nvrtc, const FastCompileMax ideal-string # c=go:FastCompileMax platform=darwin-arm64
-pkg nvrtc, const FastCompileMid = "mid" # c=go:FastCompileMid platform=darwin-arm64
-pkg nvrtc, const FastCompileMid ideal-string # c=go:FastCompileMid platform=darwin-arm64
-pkg nvrtc, const FastCompileMin = "min" # c=go:FastCompileMin platform=darwin-arm64
-pkg nvrtc, const FastCompileMin ideal-string # c=go:FastCompileMin platform=darwin-arm64
-pkg nvrtc, const FlagCreatePCH = "--create-pch" # c=go:FlagCreatePCH platform=darwin-arm64
-pkg nvrtc, const FlagCreatePCH ideal-string # c=go:FlagCreatePCH platform=darwin-arm64
-pkg nvrtc, const FlagDLTO = "-dlto" # c=go:FlagDLTO platform=darwin-arm64
-pkg nvrtc, const FlagDLTO ideal-string # c=go:FlagDLTO platform=darwin-arm64
-pkg nvrtc, const FlagDefineMacro = "-D" # c=go:FlagDefineMacro platform=darwin-arm64
-pkg nvrtc, const FlagDefineMacro ideal-string # c=go:FlagDefineMacro platform=darwin-arm64
-pkg nvrtc, const FlagDeviceAsDefaultExecutionSpace = "--device-as-default-execution-space" # c=go:FlagDeviceAsDefaultExecutionSpace platform=darwin-arm64
-pkg nvrtc, const FlagDeviceAsDefaultExecutionSpace ideal-string # c=go:FlagDeviceAsDefaultExecutionSpace platform=darwin-arm64
-pkg nvrtc, const FlagDeviceDebug = "--device-debug" # c=go:FlagDeviceDebug platform=darwin-arm64
-pkg nvrtc, const FlagDeviceDebug ideal-string # c=go:FlagDeviceDebug platform=darwin-arm64
-pkg nvrtc, const FlagDeviceStackProtector = "--device-stack-protector" # c=go:FlagDeviceStackProtector platform=darwin-arm64
-pkg nvrtc, const FlagDeviceStackProtector ideal-string # c=go:FlagDeviceStackProtector platform=darwin-arm64
-pkg nvrtc, const FlagDisableWarnings = "-w" # c=go:FlagDisableWarnings platform=darwin-arm64
-pkg nvrtc, const FlagDisableWarnings ideal-string # c=go:FlagDisableWarnings platform=darwin-arm64
-pkg nvrtc, const FlagEnableTile = "--enable-tile" # c=go:FlagEnableTile platform=darwin-arm64
-pkg nvrtc, const FlagEnableTile ideal-string # c=go:FlagEnableTile platform=darwin-arm64
-pkg nvrtc, const FlagExtensibleWholeProgram = "--extensible-whole-program" # c=go:FlagExtensibleWholeProgram platform=darwin-arm64
-pkg nvrtc, const FlagExtensibleWholeProgram ideal-string # c=go:FlagExtensibleWholeProgram platform=darwin-arm64
-pkg nvrtc, const FlagExtraDeviceVectorization = "--extra-device-vectorization" # c=go:FlagExtraDeviceVectorization platform=darwin-arm64
-pkg nvrtc, const FlagExtraDeviceVectorization ideal-string # c=go:FlagExtraDeviceVectorization platform=darwin-arm64
-pkg nvrtc, const FlagFmad = "-fmad" # c=go:FlagFmad platform=darwin-arm64
-pkg nvrtc, const FlagFmad ideal-string # c=go:FlagFmad platform=darwin-arm64
-pkg nvrtc, const FlagFtz = "-ftz" # c=go:FlagFtz platform=darwin-arm64
-pkg nvrtc, const FlagFtz ideal-string # c=go:FlagFtz platform=darwin-arm64
-pkg nvrtc, const FlagGenerateLineInfo = "--generate-line-info" # c=go:FlagGenerateLineInfo platform=darwin-arm64
-pkg nvrtc, const FlagGenerateLineInfo ideal-string # c=go:FlagGenerateLineInfo platform=darwin-arm64
-pkg nvrtc, const FlagGpuArchitecture = "--gpu-architecture" # c=go:FlagGpuArchitecture platform=darwin-arm64
-pkg nvrtc, const FlagGpuArchitecture ideal-string # c=go:FlagGpuArchitecture platform=darwin-arm64
-pkg nvrtc, const FlagIncludePath = "--include-path" # c=go:FlagIncludePath platform=darwin-arm64
-pkg nvrtc, const FlagIncludePath ideal-string # c=go:FlagIncludePath platform=darwin-arm64
-pkg nvrtc, const FlagMaxrregcount = "--maxrregcount" # c=go:FlagMaxrregcount platform=darwin-arm64
-pkg nvrtc, const FlagMaxrregcount ideal-string # c=go:FlagMaxrregcount platform=darwin-arm64
-pkg nvrtc, const FlagNoCache = "--no-cache" # c=go:FlagNoCache platform=darwin-arm64
-pkg nvrtc, const FlagNoCache ideal-string # c=go:FlagNoCache platform=darwin-arm64
-pkg nvrtc, const FlagOfastCompile = "--Ofast-compile" # c=go:FlagOfastCompile platform=darwin-arm64
-pkg nvrtc, const FlagOfastCompile ideal-string # c=go:FlagOfastCompile platform=darwin-arm64
-pkg nvrtc, const FlagOptiXIR = "--optix-ir" # c=go:FlagOptiXIR platform=darwin-arm64
-pkg nvrtc, const FlagOptiXIR ideal-string # c=go:FlagOptiXIR platform=darwin-arm64
-pkg nvrtc, const FlagPCH = "-pch" # c=go:FlagPCH platform=darwin-arm64
-pkg nvrtc, const FlagPCH ideal-string # c=go:FlagPCH platform=darwin-arm64
-pkg nvrtc, const FlagPreInclude = "--pre-include" # c=go:FlagPreInclude platform=darwin-arm64
-pkg nvrtc, const FlagPreInclude ideal-string # c=go:FlagPreInclude platform=darwin-arm64
-pkg nvrtc, const FlagPrecDiv = "-prec-div" # c=go:FlagPrecDiv platform=darwin-arm64
-pkg nvrtc, const FlagPrecDiv ideal-string # c=go:FlagPrecDiv platform=darwin-arm64
-pkg nvrtc, const FlagPrecSqrt = "-prec-sqrt" # c=go:FlagPrecSqrt platform=darwin-arm64
-pkg nvrtc, const FlagPrecSqrt ideal-string # c=go:FlagPrecSqrt platform=darwin-arm64
-pkg nvrtc, const FlagRandomSeed = "--frandom-seed" # c=go:FlagRandomSeed platform=darwin-arm64
-pkg nvrtc, const FlagRandomSeed ideal-string # c=go:FlagRandomSeed platform=darwin-arm64
-pkg nvrtc, const FlagRelocatableDeviceCode = "--relocatable-device-code" # c=go:FlagRelocatableDeviceCode platform=darwin-arm64
-pkg nvrtc, const FlagRelocatableDeviceCode ideal-string # c=go:FlagRelocatableDeviceCode platform=darwin-arm64
-pkg nvrtc, const FlagStd = "-std" # c=go:FlagStd platform=darwin-arm64
-pkg nvrtc, const FlagStd ideal-string # c=go:FlagStd platform=darwin-arm64
-pkg nvrtc, const FlagTileOnly = "--tile-only" # c=go:FlagTileOnly platform=darwin-arm64
-pkg nvrtc, const FlagTileOnly ideal-string # c=go:FlagTileOnly platform=darwin-arm64
-pkg nvrtc, const FlagTime = "--time" # c=go:FlagTime platform=darwin-arm64
-pkg nvrtc, const FlagTime ideal-string # c=go:FlagTime platform=darwin-arm64
-pkg nvrtc, const FlagUndefineMacro = "-U" # c=go:FlagUndefineMacro platform=darwin-arm64
-pkg nvrtc, const FlagUndefineMacro ideal-string # c=go:FlagUndefineMacro platform=darwin-arm64
-pkg nvrtc, const FlagUseFastMath = "--use_fast_math" # c=go:FlagUseFastMath platform=darwin-arm64
-pkg nvrtc, const FlagUseFastMath ideal-string # c=go:FlagUseFastMath platform=darwin-arm64
-pkg nvrtc, const FlagUsePCH = "--use-pch" # c=go:FlagUsePCH platform=darwin-arm64
-pkg nvrtc, const FlagUsePCH ideal-string # c=go:FlagUsePCH platform=darwin-arm64
-pkg nvrtc, const FlagWarningAsError = "--warning-as-error" # c=go:FlagWarningAsError platform=darwin-arm64
-pkg nvrtc, const FlagWarningAsError ideal-string # c=go:FlagWarningAsError platform=darwin-arm64
-pkg nvrtc, const InstallHeadersForceOverwrite = 1 # c=go:InstallHeadersForceOverwrite platform=darwin-arm64
-pkg nvrtc, const InstallHeadersForceOverwrite uint32 # c=go:InstallHeadersForceOverwrite platform=darwin-arm64
-pkg nvrtc, const InstallHeadersNoWait = 2 # c=go:InstallHeadersNoWait platform=darwin-arm64
-pkg nvrtc, const InstallHeadersNoWait uint32 # c=go:InstallHeadersNoWait platform=darwin-arm64
-pkg nvrtc, const InstallHeadersSkipIfExists = 0 # c=go:InstallHeadersSkipIfExists platform=darwin-arm64
-pkg nvrtc, const InstallHeadersSkipIfExists uint32 # c=go:InstallHeadersSkipIfExists platform=darwin-arm64
-pkg nvrtc, const StdCXX03 = "c++03" # c=go:StdCXX03 platform=darwin-arm64
-pkg nvrtc, const StdCXX03 ideal-string # c=go:StdCXX03 platform=darwin-arm64
-pkg nvrtc, const StdCXX11 = "c++11" # c=go:StdCXX11 platform=darwin-arm64
-pkg nvrtc, const StdCXX11 ideal-string # c=go:StdCXX11 platform=darwin-arm64
-pkg nvrtc, const StdCXX14 = "c++14" # c=go:StdCXX14 platform=darwin-arm64
-pkg nvrtc, const StdCXX14 ideal-string # c=go:StdCXX14 platform=darwin-arm64
-pkg nvrtc, const StdCXX17 = "c++17" # c=go:StdCXX17 platform=darwin-arm64
-pkg nvrtc, const StdCXX17 ideal-string # c=go:StdCXX17 platform=darwin-arm64
-pkg nvrtc, const StdCXX20 = "c++20" # c=go:StdCXX20 platform=darwin-arm64
-pkg nvrtc, const StdCXX20 ideal-string # c=go:StdCXX20 platform=darwin-arm64
-pkg nvrtc, const StdCXX23 = "c++23" # c=go:StdCXX23 platform=darwin-arm64
-pkg nvrtc, const StdCXX23 ideal-string # c=go:StdCXX23 platform=darwin-arm64
-pkg nvrtc, const Success = 0 # c=NVRTC_SUCCESS platform=darwin-arm64
-pkg nvrtc, const Success Result # c=NVRTC_SUCCESS platform=darwin-arm64
-pkg nvrtc, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
-pkg nvrtc, func Close() error # c=go:Close platform=darwin-arm64
-pkg nvrtc, func ComputeArch(int, int) string # c=go:ComputeArch platform=darwin-arm64
-pkg nvrtc, func CreateProgram(string, string, ...Header) (Program, error) # c=nvrtcCreateProgram has=HasCreateProgram platform=darwin-arm64
-pkg nvrtc, func GetBundledHeadersInfo() (BundledHeadersInfo, error) # c=nvrtcGetBundledHeadersInfo has=HasGetBundledHeadersInfo platform=darwin-arm64 since=13.3
-pkg nvrtc, func GetNumSupportedArchs() (int32, error) # c=nvrtcGetNumSupportedArchs has=HasGetNumSupportedArchs platform=darwin-arm64
-pkg nvrtc, func GetPCHHeapSize() (uint, error) # c=nvrtcGetPCHHeapSize has=HasGetPCHHeapSize platform=darwin-arm64 since=12.8
-pkg nvrtc, func GetSupportedArchs(*int32) error # c=nvrtcGetSupportedArchs has=HasGetSupportedArchs platform=darwin-arm64
-pkg nvrtc, func Has(string) bool # c=go:Has platform=darwin-arm64
-pkg nvrtc, func HasAddNameExpression() bool # c=go:HasAddNameExpression platform=darwin-arm64
-pkg nvrtc, func HasCompileProgram() bool # c=go:HasCompileProgram platform=darwin-arm64
-pkg nvrtc, func HasCreateProgram() bool # c=go:HasCreateProgram platform=darwin-arm64
-pkg nvrtc, func HasDestroyProgram() bool # c=go:HasDestroyProgram platform=darwin-arm64
-pkg nvrtc, func HasGetBundledHeadersInfo() bool # c=go:HasGetBundledHeadersInfo platform=darwin-arm64
-pkg nvrtc, func HasGetCUBIN() bool # c=go:HasGetCUBIN platform=darwin-arm64
-pkg nvrtc, func HasGetCUBINSize() bool # c=go:HasGetCUBINSize platform=darwin-arm64
-pkg nvrtc, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64
-pkg nvrtc, func HasGetLTOIR() bool # c=go:HasGetLTOIR platform=darwin-arm64
-pkg nvrtc, func HasGetLTOIRSize() bool # c=go:HasGetLTOIRSize platform=darwin-arm64
-pkg nvrtc, func HasGetLoweredName() bool # c=go:HasGetLoweredName platform=darwin-arm64
-pkg nvrtc, func HasGetNVVM() bool # c=go:HasGetNVVM platform=darwin-arm64
-pkg nvrtc, func HasGetNVVMSize() bool # c=go:HasGetNVVMSize platform=darwin-arm64
-pkg nvrtc, func HasGetNumSupportedArchs() bool # c=go:HasGetNumSupportedArchs platform=darwin-arm64
-pkg nvrtc, func HasGetOptiXIR() bool # c=go:HasGetOptiXIR platform=darwin-arm64
-pkg nvrtc, func HasGetOptiXIRSize() bool # c=go:HasGetOptiXIRSize platform=darwin-arm64
-pkg nvrtc, func HasGetPCHCreateStatus() bool # c=go:HasGetPCHCreateStatus platform=darwin-arm64
-pkg nvrtc, func HasGetPCHHeapSize() bool # c=go:HasGetPCHHeapSize platform=darwin-arm64
-pkg nvrtc, func HasGetPCHHeapSizeRequired() bool # c=go:HasGetPCHHeapSizeRequired platform=darwin-arm64
-pkg nvrtc, func HasGetPTX() bool # c=go:HasGetPTX platform=darwin-arm64
-pkg nvrtc, func HasGetPTXSize() bool # c=go:HasGetPTXSize platform=darwin-arm64
-pkg nvrtc, func HasGetProgramLog() bool # c=go:HasGetProgramLog platform=darwin-arm64
-pkg nvrtc, func HasGetProgramLogSize() bool # c=go:HasGetProgramLogSize platform=darwin-arm64
-pkg nvrtc, func HasGetSupportedArchs() bool # c=go:HasGetSupportedArchs platform=darwin-arm64
-pkg nvrtc, func HasGetTileIR() bool # c=go:HasGetTileIR platform=darwin-arm64
-pkg nvrtc, func HasGetTileIRSize() bool # c=go:HasGetTileIRSize platform=darwin-arm64
-pkg nvrtc, func HasInstallBundledHeaders() bool # c=go:HasInstallBundledHeaders platform=darwin-arm64
-pkg nvrtc, func HasRemoveBundledHeaders() bool # c=go:HasRemoveBundledHeaders platform=darwin-arm64
-pkg nvrtc, func HasSetFlowCallback() bool # c=go:HasSetFlowCallback platform=darwin-arm64
-pkg nvrtc, func HasSetPCHHeapSize() bool # c=go:HasSetPCHHeapSize platform=darwin-arm64
-pkg nvrtc, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64
-pkg nvrtc, func InstallBundledHeaders(string, uint32) error # c=nvrtcInstallBundledHeaders has=HasInstallBundledHeaders platform=darwin-arm64 since=13.3
-pkg nvrtc, func Load(string) error # c=go:Load platform=darwin-arm64
-pkg nvrtc, func Loaded() bool # c=go:Loaded platform=darwin-arm64
-pkg nvrtc, func Path() string # c=go:Path platform=darwin-arm64
-pkg nvrtc, func RemoveBundledHeaders(string) error # c=nvrtcRemoveBundledHeaders has=HasRemoveBundledHeaders platform=darwin-arm64 since=13.3
-pkg nvrtc, func SetPCHHeapSize(uint) error # c=nvrtcSetPCHHeapSize has=HasSetPCHHeapSize platform=darwin-arm64 since=12.8
-pkg nvrtc, func SmArch(int, int) string # c=go:SmArch platform=darwin-arm64
-pkg nvrtc, func ValidateOption(string) error # c=go:ValidateOption platform=darwin-arm64
-pkg nvrtc, func Version() (int32, int32, error) # c=nvrtcVersion has=HasVersion platform=darwin-arm64
-pkg nvrtc, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
-pkg nvrtc, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
-pkg nvrtc, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
-pkg nvrtc, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
-pkg nvrtc, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
-pkg nvrtc, method (*Program) Destroy() error # c=nvrtcDestroyProgram has=HasDestroyProgram platform=darwin-arm64
-pkg nvrtc, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
-pkg nvrtc, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
-pkg nvrtc, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
-pkg nvrtc, method (Program) AddNameExpression(*uint8) error # c=nvrtcAddNameExpression has=HasAddNameExpression platform=darwin-arm64
-pkg nvrtc, method (Program) CUBIN() ([]uint8, error) # c=nvrtcGetCUBIN has=HasGetCUBIN platform=darwin-arm64
-pkg nvrtc, method (Program) CUBINSize() (uint, error) # c=nvrtcGetCUBINSize has=HasGetCUBINSize platform=darwin-arm64
-pkg nvrtc, method (Program) Compile(...string) error # c=nvrtcCompileProgram has=HasCompileProgram platform=darwin-arm64
-pkg nvrtc, method (Program) LTOIR() ([]uint8, error) # c=nvrtcGetLTOIR has=HasGetLTOIR platform=darwin-arm64
-pkg nvrtc, method (Program) LTOIRSize() (uint, error) # c=nvrtcGetLTOIRSize has=HasGetLTOIRSize platform=darwin-arm64
-pkg nvrtc, method (Program) Log() (string, error) # c=nvrtcGetProgramLog has=HasGetProgramLog platform=darwin-arm64
-pkg nvrtc, method (Program) LogSize() (uint, error) # c=nvrtcGetProgramLogSize has=HasGetProgramLogSize platform=darwin-arm64
-pkg nvrtc, method (Program) LoweredName(*uint8, **uint8) error # c=nvrtcGetLoweredName has=HasGetLoweredName platform=darwin-arm64
-pkg nvrtc, method (Program) NVVM() ([]uint8, error) # c=nvrtcGetNVVM deprecated=12.0 has=HasGetNVVM platform=darwin-arm64 removed=13.0 unavailable=13.0..* use=Program.LTOIR
-pkg nvrtc, method (Program) NVVMSize() (uint, error) # c=nvrtcGetNVVMSize deprecated=12.0 has=HasGetNVVMSize platform=darwin-arm64 removed=13.0 unavailable=13.0..* use=Program.LTOIRSize
-pkg nvrtc, method (Program) OptiXIR() ([]uint8, error) # c=nvrtcGetOptiXIR has=HasGetOptiXIR platform=darwin-arm64
-pkg nvrtc, method (Program) OptiXIRSize() (uint, error) # c=nvrtcGetOptiXIRSize has=HasGetOptiXIRSize platform=darwin-arm64
-pkg nvrtc, method (Program) PCHCreateStatus() error # c=nvrtcGetPCHCreateStatus has=HasGetPCHCreateStatus platform=darwin-arm64 since=12.8
-pkg nvrtc, method (Program) PCHHeapSizeRequired() (uint, error) # c=nvrtcGetPCHHeapSizeRequired has=HasGetPCHHeapSizeRequired platform=darwin-arm64 since=12.8
-pkg nvrtc, method (Program) PTX() ([]uint8, error) # c=nvrtcGetPTX has=HasGetPTX platform=darwin-arm64
-pkg nvrtc, method (Program) PTXSize() (uint, error) # c=nvrtcGetPTXSize has=HasGetPTXSize platform=darwin-arm64
-pkg nvrtc, method (Program) SetFlowCallback(uintptr, uintptr) error # c=nvrtcSetFlowCallback has=HasSetFlowCallback platform=darwin-arm64 since=12.8
-pkg nvrtc, method (Program) TileIR() ([]uint8, error) # c=nvrtcGetTileIR has=HasGetTileIR platform=darwin-arm64 since=13.2
-pkg nvrtc, method (Program) TileIRSize() (uint, error) # c=nvrtcGetTileIRSize has=HasGetTileIRSize platform=darwin-arm64 since=13.2
-pkg nvrtc, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
-pkg nvrtc, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
-pkg nvrtc, method (Result) String() string # c=go:Result.String platform=darwin-arm64
-pkg nvrtc, option --Ofast-compile # alias=-Ofc arity=value c=option:--Ofast-compile platform=darwin-arm64 since=12.9 values=0|max|mid|min
-pkg nvrtc, option --Ofast-compile=0 # c=value:--Ofast-compile=0 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --Ofast-compile=max # c=value:--Ofast-compile=max platform=darwin-arm64 since=12.9
-pkg nvrtc, option --Ofast-compile=mid # c=value:--Ofast-compile=mid platform=darwin-arm64 since=12.9
-pkg nvrtc, option --Ofast-compile=min # c=value:--Ofast-compile=min platform=darwin-arm64 since=12.9
-pkg nvrtc, option --Wconversion # alias=-Wconversion arity=bare c=option:--Wconversion platform=darwin-arm64 since=13.4
-pkg nvrtc, option --Wreorder # alias=-Wreorder arity=bare c=option:--Wreorder platform=darwin-arm64 since=13.1
-pkg nvrtc, option --brief-diagnostics # alias=-brief-diag arity=value c=option:--brief-diagnostics default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option --brief-diagnostics=false # c=value:--brief-diagnostics=false platform=darwin-arm64
-pkg nvrtc, option --brief-diagnostics=true # c=value:--brief-diagnostics=true platform=darwin-arm64
-pkg nvrtc, option --builtin-initializer-list # alias=-builtin-initializer-list arity=value c=option:--builtin-initializer-list default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --builtin-initializer-list=false # c=value:--builtin-initializer-list=false platform=darwin-arm64
-pkg nvrtc, option --builtin-initializer-list=true # c=value:--builtin-initializer-list=true platform=darwin-arm64
-pkg nvrtc, option --builtin-move-forward # alias=-builtin-move-forward arity=value c=option:--builtin-move-forward default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --builtin-move-forward=false # c=value:--builtin-move-forward=false platform=darwin-arm64
-pkg nvrtc, option --builtin-move-forward=true # c=value:--builtin-move-forward=true platform=darwin-arm64
-pkg nvrtc, option --create-pch # alias=-create-pch arity=value c=option:--create-pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option --default-tile # arity=bare c=option:--default-tile platform=darwin-arm64 since=13.3
-pkg nvrtc, option --define-macro # alias=-D arity=value c=option:--define-macro platform=darwin-arm64
-pkg nvrtc, option --device-as-default-execution-space # alias=-default-device arity=bare c=option:--device-as-default-execution-space platform=darwin-arm64
-pkg nvrtc, option --device-c # alias=-dc arity=bare c=option:--device-c platform=darwin-arm64
-pkg nvrtc, option --device-debug # alias=-G arity=bare c=option:--device-debug platform=darwin-arm64
-pkg nvrtc, option --device-float128 # alias=-device-float128 arity=bare c=option:--device-float128 platform=darwin-arm64 since=12.8
-pkg nvrtc, option --device-int128 # alias=-device-int128 arity=bare c=option:--device-int128 platform=darwin-arm64
-pkg nvrtc, option --device-stack-protector # alias=-device-stack-protector arity=value c=option:--device-stack-protector default=false platform=darwin-arm64 since=12.6 values=false|true
-pkg nvrtc, option --device-stack-protector=false # c=value:--device-stack-protector=false platform=darwin-arm64 since=12.6
-pkg nvrtc, option --device-stack-protector=true # c=value:--device-stack-protector=true platform=darwin-arm64 since=12.6
-pkg nvrtc, option --device-w # alias=-dw arity=bare c=option:--device-w platform=darwin-arm64
-pkg nvrtc, option --diag-error # alias=-diag-error arity=value c=option:--diag-error platform=darwin-arm64 separator=,
-pkg nvrtc, option --diag-suppress # alias=-diag-suppress arity=value c=option:--diag-suppress platform=darwin-arm64 separator=,
-pkg nvrtc, option --diag-warn # alias=-diag-warn arity=value c=option:--diag-warn platform=darwin-arm64 separator=,
-pkg nvrtc, option --diagnose-implicit-tile-var # alias=-diagnose-implicit-tile-var arity=bare c=option:--diagnose-implicit-tile-var platform=darwin-arm64 since=13.3
-pkg nvrtc, option --disable-warnings # alias=-w arity=bare c=option:--disable-warnings platform=darwin-arm64
-pkg nvrtc, option --display-error-number # alias=-err-no arity=bare c=option:--display-error-number platform=darwin-arm64
-pkg nvrtc, option --dlink-time-opt # alias=-dlto arity=bare c=option:--dlink-time-opt platform=darwin-arm64
-pkg nvrtc, option --dopt # alias=-dopt arity=value c=option:--dopt platform=darwin-arm64
-pkg nvrtc, option --enable-tile # alias=-enable-tile arity=bare c=option:--enable-tile platform=darwin-arm64 since=13.3
-pkg nvrtc, option --extensible-whole-program # alias=-ewp arity=bare c=option:--extensible-whole-program default=false platform=darwin-arm64
-pkg nvrtc, option --extra-device-vectorization # alias=-extra-device-vectorization arity=bare c=option:--extra-device-vectorization platform=darwin-arm64
-pkg nvrtc, option --fdevice-syntax-only # alias=-fdevice-syntax-only arity=bare c=option:--fdevice-syntax-only platform=darwin-arm64 since=12.4
-pkg nvrtc, option --fdevice-time-trace # alias=-fdevice-time-trace arity=value c=option:--fdevice-time-trace platform=darwin-arm64 since=12.8
-pkg nvrtc, option --ffinite-math-only # alias=-ffinite-math-only arity=bare c=option:--ffinite-math-only platform=darwin-arm64 since=13.4
-pkg nvrtc, option --fmad # alias=-fmad arity=value c=option:--fmad default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --fmad=false # c=value:--fmad=false platform=darwin-arm64
-pkg nvrtc, option --fmad=true # c=value:--fmad=true platform=darwin-arm64
-pkg nvrtc, option --fmax-errors # alias=-fmax-errors arity=value c=option:--fmax-errors platform=darwin-arm64 since=13.4
-pkg nvrtc, option --fno-signed-zeros # alias=-fno-signed-zeros arity=bare c=option:--fno-signed-zeros platform=darwin-arm64 since=13.4
-pkg nvrtc, option --frandom-seed # alias=-frandom-seed arity=bare c=option:--frandom-seed platform=darwin-arm64 since=12.9
-pkg nvrtc, option --ftz # alias=-ftz arity=value c=option:--ftz default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option --ftz=false # c=value:--ftz=false platform=darwin-arm64
-pkg nvrtc, option --ftz=true # c=value:--ftz=true platform=darwin-arm64
-pkg nvrtc, option --gen-opt-lto # alias=-gen-opt-lto arity=bare c=option:--gen-opt-lto platform=darwin-arm64
-pkg nvrtc, option --generate-line-info # alias=-lineinfo arity=bare c=option:--generate-line-info platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture # alias=-arch arity=value c=option:--gpu-architecture default=compute_75 platform=darwin-arm64 values=compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a
-pkg nvrtc, option --gpu-architecture=compute_100 # c=value:--gpu-architecture=compute_100 platform=darwin-arm64 since=12.8
-pkg nvrtc, option --gpu-architecture=compute_100a # c=value:--gpu-architecture=compute_100a platform=darwin-arm64 since=12.8
-pkg nvrtc, option --gpu-architecture=compute_100f # c=value:--gpu-architecture=compute_100f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_101 # c=value:--gpu-architecture=compute_101 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_101a # c=value:--gpu-architecture=compute_101a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_101f # c=value:--gpu-architecture=compute_101f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_103 # c=value:--gpu-architecture=compute_103 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_103a # c=value:--gpu-architecture=compute_103a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_103f # c=value:--gpu-architecture=compute_103f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_120 # c=value:--gpu-architecture=compute_120 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_120a # c=value:--gpu-architecture=compute_120a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_120f # c=value:--gpu-architecture=compute_120f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_121 # c=value:--gpu-architecture=compute_121 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_121a # c=value:--gpu-architecture=compute_121a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_121f # c=value:--gpu-architecture=compute_121f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_50 # c=value:--gpu-architecture=compute_50 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_52 # c=value:--gpu-architecture=compute_52 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_53 # c=value:--gpu-architecture=compute_53 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_60 # c=value:--gpu-architecture=compute_60 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_61 # c=value:--gpu-architecture=compute_61 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_62 # c=value:--gpu-architecture=compute_62 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_70 # c=value:--gpu-architecture=compute_70 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_72 # c=value:--gpu-architecture=compute_72 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_75 # c=value:--gpu-architecture=compute_75 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_80 # c=value:--gpu-architecture=compute_80 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_86 # c=value:--gpu-architecture=compute_86 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=compute_87 # c=value:--gpu-architecture=compute_87 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_89 # c=value:--gpu-architecture=compute_89 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_90 # c=value:--gpu-architecture=compute_90 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=compute_90a # c=value:--gpu-architecture=compute_90a platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_100 # c=value:--gpu-architecture=sm_100 platform=darwin-arm64 since=12.8
-pkg nvrtc, option --gpu-architecture=sm_100a # c=value:--gpu-architecture=sm_100a platform=darwin-arm64 since=12.8
-pkg nvrtc, option --gpu-architecture=sm_100f # c=value:--gpu-architecture=sm_100f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_101 # c=value:--gpu-architecture=sm_101 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_101a # c=value:--gpu-architecture=sm_101a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_101f # c=value:--gpu-architecture=sm_101f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_103 # c=value:--gpu-architecture=sm_103 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_103a # c=value:--gpu-architecture=sm_103a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_103f # c=value:--gpu-architecture=sm_103f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_120 # c=value:--gpu-architecture=sm_120 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_120a # c=value:--gpu-architecture=sm_120a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_120f # c=value:--gpu-architecture=sm_120f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_121 # c=value:--gpu-architecture=sm_121 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_121a # c=value:--gpu-architecture=sm_121a platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_121f # c=value:--gpu-architecture=sm_121f platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_50 # c=value:--gpu-architecture=sm_50 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_52 # c=value:--gpu-architecture=sm_52 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_53 # c=value:--gpu-architecture=sm_53 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_60 # c=value:--gpu-architecture=sm_60 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_61 # c=value:--gpu-architecture=sm_61 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_62 # c=value:--gpu-architecture=sm_62 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_70 # c=value:--gpu-architecture=sm_70 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_72 # c=value:--gpu-architecture=sm_72 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_75 # c=value:--gpu-architecture=sm_75 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_80 # c=value:--gpu-architecture=sm_80 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_86 # c=value:--gpu-architecture=sm_86 platform=darwin-arm64 since=12.9
-pkg nvrtc, option --gpu-architecture=sm_87 # c=value:--gpu-architecture=sm_87 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_89 # c=value:--gpu-architecture=sm_89 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_90 # c=value:--gpu-architecture=sm_90 platform=darwin-arm64
-pkg nvrtc, option --gpu-architecture=sm_90a # c=value:--gpu-architecture=sm_90a platform=darwin-arm64
-pkg nvrtc, option --include-path # alias=-I arity=value c=option:--include-path platform=darwin-arm64
-pkg nvrtc, option --instantiate-templates-in-pch # alias=-instantiate-templates-in-pch arity=value c=option:--instantiate-templates-in-pch default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option --instantiate-templates-in-pch=false # c=value:--instantiate-templates-in-pch=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option --instantiate-templates-in-pch=true # c=value:--instantiate-templates-in-pch=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option --jump-table-density # alias=-jtd arity=value c=option:--jump-table-density platform=darwin-arm64 since=12.3
-pkg nvrtc, option --maxrregcount # alias=-maxrregcount arity=value c=option:--maxrregcount platform=darwin-arm64
-pkg nvrtc, option --minimal # alias=-minimal arity=bare c=option:--minimal platform=darwin-arm64 since=12.4
-pkg nvrtc, option --modify-stack-limit # alias=-modify-stack-limit arity=value c=option:--modify-stack-limit default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --modify-stack-limit=false # c=value:--modify-stack-limit=false platform=darwin-arm64
-pkg nvrtc, option --modify-stack-limit=true # c=value:--modify-stack-limit=true platform=darwin-arm64
-pkg nvrtc, option --no-cache # alias=-no-cache arity=bare c=option:--no-cache platform=darwin-arm64 since=12.9
-pkg nvrtc, option --no-display-error-number # alias=-no-err-no arity=bare c=option:--no-display-error-number platform=darwin-arm64
-pkg nvrtc, option --no-source-include # alias=-no-source-include arity=bare c=option:--no-source-include platform=darwin-arm64
-pkg nvrtc, option --optimization-info # alias=-opt-info arity=value c=option:--optimization-info platform=darwin-arm64
-pkg nvrtc, option --optix-ir # alias=-optix-ir arity=bare c=option:--optix-ir platform=darwin-arm64
-pkg nvrtc, option --pch # alias=-pch arity=bare c=option:--pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pch-dir # alias=-pch-dir arity=value c=option:--pch-dir platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pch-messages # alias=-pch-messages arity=value c=option:--pch-messages default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option --pch-messages=false # c=value:--pch-messages=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pch-messages=true # c=value:--pch-messages=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pch-verbose # alias=-pch-verbose arity=value c=option:--pch-verbose default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option --pch-verbose=false # c=value:--pch-verbose=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pch-verbose=true # c=value:--pch-verbose=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option --pre-include # alias=-include arity=value c=option:--pre-include platform=darwin-arm64
-pkg nvrtc, option --prec-div # alias=-prec-div arity=value c=option:--prec-div default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --prec-div=false # c=value:--prec-div=false platform=darwin-arm64
-pkg nvrtc, option --prec-div=true # c=value:--prec-div=true platform=darwin-arm64
-pkg nvrtc, option --prec-sqrt # alias=-prec-sqrt arity=value c=option:--prec-sqrt default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option --prec-sqrt=false # c=value:--prec-sqrt=false platform=darwin-arm64
-pkg nvrtc, option --prec-sqrt=true # c=value:--prec-sqrt=true platform=darwin-arm64
-pkg nvrtc, option --ptxas-options # alias=-Xptxas arity=value c=option:--ptxas-options platform=darwin-arm64
-pkg nvrtc, option --relocatable-device-code # alias=-rdc arity=value c=option:--relocatable-device-code default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option --relocatable-device-code=false # c=value:--relocatable-device-code=false platform=darwin-arm64
-pkg nvrtc, option --relocatable-device-code=true # c=value:--relocatable-device-code=true platform=darwin-arm64
-pkg nvrtc, option --restrict # alias=-restrict arity=bare c=option:--restrict platform=darwin-arm64
-pkg nvrtc, option --simt-only # alias=-simt-only arity=bare c=option:--simt-only platform=darwin-arm64 since=13.3
-pkg nvrtc, option --split-compile # alias=-split-compile arity=value c=option:--split-compile platform=darwin-arm64
-pkg nvrtc, option --std # alias=-std arity=value c=option:--std default=c++17 platform=darwin-arm64 values=c++03|c++11|c++14|c++17|c++20|c++23
-pkg nvrtc, option --std=c++03 # c=value:--std=c++03 platform=darwin-arm64
-pkg nvrtc, option --std=c++11 # c=value:--std=c++11 platform=darwin-arm64
-pkg nvrtc, option --std=c++14 # c=value:--std=c++14 platform=darwin-arm64
-pkg nvrtc, option --std=c++17 # c=value:--std=c++17 platform=darwin-arm64
-pkg nvrtc, option --std=c++20 # c=value:--std=c++20 platform=darwin-arm64
-pkg nvrtc, option --std=c++23 # c=value:--std=c++23 platform=darwin-arm64 since=13.3
-pkg nvrtc, option --tile-only # alias=-tile-only arity=bare c=option:--tile-only platform=darwin-arm64 since=13.3
-pkg nvrtc, option --tile-preview # alias=-tile-preview arity=value c=option:--tile-preview platform=darwin-arm64 since=13.5
-pkg nvrtc, option --time # alias=-time arity=value c=option:--time platform=darwin-arm64
-pkg nvrtc, option --undefine-macro # alias=-U arity=value c=option:--undefine-macro platform=darwin-arm64
-pkg nvrtc, option --use-bundled-headers # arity=value c=option:--use-bundled-headers platform=darwin-arm64 since=13.3
-pkg nvrtc, option --use-pch # alias=-use-pch arity=value c=option:--use-pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option --use_fast_math # alias=-use_fast_math arity=bare c=option:--use_fast_math platform=darwin-arm64
-pkg nvrtc, option --utf-8 # alias=-utf-8 arity=bare c=option:--utf-8 platform=darwin-arm64 since=13.4
-pkg nvrtc, option --warning-as-error # alias=-Werror arity=value c=option:--warning-as-error platform=darwin-arm64 separator=, since=13.1 values=all-warnings|conversion|deprecated-declarations|reorder
-pkg nvrtc, option --warning-as-error=all-warnings # c=value:--warning-as-error=all-warnings platform=darwin-arm64 since=13.1
-pkg nvrtc, option --warning-as-error=conversion # c=value:--warning-as-error=conversion platform=darwin-arm64 since=13.4
-pkg nvrtc, option --warning-as-error=deprecated-declarations # c=value:--warning-as-error=deprecated-declarations platform=darwin-arm64 since=13.1
-pkg nvrtc, option --warning-as-error=reorder # c=value:--warning-as-error=reorder platform=darwin-arm64 since=13.1
-pkg nvrtc, option -D # alias=--define-macro arity=value c=option:-D platform=darwin-arm64
-pkg nvrtc, option -G # alias=--device-debug arity=bare c=option:-G platform=darwin-arm64
-pkg nvrtc, option -I # alias=--include-path arity=value c=option:-I platform=darwin-arm64
-pkg nvrtc, option -Ofc # alias=--Ofast-compile arity=value c=option:-Ofc platform=darwin-arm64 since=12.9 values=0|max|mid|min
-pkg nvrtc, option -Ofc=0 # c=value:-Ofc=0 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -Ofc=max # c=value:-Ofc=max platform=darwin-arm64 since=12.9
-pkg nvrtc, option -Ofc=mid # c=value:-Ofc=mid platform=darwin-arm64 since=12.9
-pkg nvrtc, option -Ofc=min # c=value:-Ofc=min platform=darwin-arm64 since=12.9
-pkg nvrtc, option -U # alias=--undefine-macro arity=value c=option:-U platform=darwin-arm64
-pkg nvrtc, option -Wconversion # alias=--Wconversion arity=bare c=option:-Wconversion platform=darwin-arm64 since=13.4
-pkg nvrtc, option -Werror # alias=--warning-as-error arity=value c=option:-Werror platform=darwin-arm64 separator=, since=13.1 values=all-warnings|conversion|deprecated-declarations|reorder
-pkg nvrtc, option -Werror=all-warnings # c=value:-Werror=all-warnings platform=darwin-arm64 since=13.1
-pkg nvrtc, option -Werror=conversion # c=value:-Werror=conversion platform=darwin-arm64 since=13.4
-pkg nvrtc, option -Werror=deprecated-declarations # c=value:-Werror=deprecated-declarations platform=darwin-arm64 since=13.1
-pkg nvrtc, option -Werror=reorder # c=value:-Werror=reorder platform=darwin-arm64 since=13.1
-pkg nvrtc, option -Wreorder # alias=--Wreorder arity=bare c=option:-Wreorder platform=darwin-arm64 since=13.1
-pkg nvrtc, option -Xptxas # alias=--ptxas-options arity=value c=option:-Xptxas platform=darwin-arm64
-pkg nvrtc, option -arch # alias=--gpu-architecture arity=value c=option:-arch default=compute_75 platform=darwin-arm64 values=compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a
-pkg nvrtc, option -arch=compute_100 # c=value:-arch=compute_100 platform=darwin-arm64 since=12.8
-pkg nvrtc, option -arch=compute_100a # c=value:-arch=compute_100a platform=darwin-arm64 since=12.8
-pkg nvrtc, option -arch=compute_100f # c=value:-arch=compute_100f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_101 # c=value:-arch=compute_101 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_101a # c=value:-arch=compute_101a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_101f # c=value:-arch=compute_101f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_103 # c=value:-arch=compute_103 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_103a # c=value:-arch=compute_103a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_103f # c=value:-arch=compute_103f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_120 # c=value:-arch=compute_120 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_120a # c=value:-arch=compute_120a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_120f # c=value:-arch=compute_120f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_121 # c=value:-arch=compute_121 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_121a # c=value:-arch=compute_121a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_121f # c=value:-arch=compute_121f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_50 # c=value:-arch=compute_50 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_52 # c=value:-arch=compute_52 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_53 # c=value:-arch=compute_53 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_60 # c=value:-arch=compute_60 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_61 # c=value:-arch=compute_61 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_62 # c=value:-arch=compute_62 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_70 # c=value:-arch=compute_70 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_72 # c=value:-arch=compute_72 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_75 # c=value:-arch=compute_75 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_80 # c=value:-arch=compute_80 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_86 # c=value:-arch=compute_86 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=compute_87 # c=value:-arch=compute_87 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_89 # c=value:-arch=compute_89 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_90 # c=value:-arch=compute_90 platform=darwin-arm64
-pkg nvrtc, option -arch=compute_90a # c=value:-arch=compute_90a platform=darwin-arm64
-pkg nvrtc, option -arch=sm_100 # c=value:-arch=sm_100 platform=darwin-arm64 since=12.8
-pkg nvrtc, option -arch=sm_100a # c=value:-arch=sm_100a platform=darwin-arm64 since=12.8
-pkg nvrtc, option -arch=sm_100f # c=value:-arch=sm_100f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_101 # c=value:-arch=sm_101 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_101a # c=value:-arch=sm_101a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_101f # c=value:-arch=sm_101f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_103 # c=value:-arch=sm_103 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_103a # c=value:-arch=sm_103a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_103f # c=value:-arch=sm_103f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_120 # c=value:-arch=sm_120 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_120a # c=value:-arch=sm_120a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_120f # c=value:-arch=sm_120f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_121 # c=value:-arch=sm_121 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_121a # c=value:-arch=sm_121a platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_121f # c=value:-arch=sm_121f platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_50 # c=value:-arch=sm_50 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_52 # c=value:-arch=sm_52 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_53 # c=value:-arch=sm_53 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_60 # c=value:-arch=sm_60 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_61 # c=value:-arch=sm_61 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_62 # c=value:-arch=sm_62 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_70 # c=value:-arch=sm_70 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_72 # c=value:-arch=sm_72 dropped-docs=13.0 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_75 # c=value:-arch=sm_75 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_80 # c=value:-arch=sm_80 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_86 # c=value:-arch=sm_86 platform=darwin-arm64 since=12.9
-pkg nvrtc, option -arch=sm_87 # c=value:-arch=sm_87 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_89 # c=value:-arch=sm_89 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_90 # c=value:-arch=sm_90 platform=darwin-arm64
-pkg nvrtc, option -arch=sm_90a # c=value:-arch=sm_90a platform=darwin-arm64
-pkg nvrtc, option -brief-diag # alias=--brief-diagnostics arity=value c=option:-brief-diag default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option -brief-diag=false # c=value:-brief-diag=false platform=darwin-arm64
-pkg nvrtc, option -brief-diag=true # c=value:-brief-diag=true platform=darwin-arm64
-pkg nvrtc, option -builtin-initializer-list # alias=--builtin-initializer-list arity=value c=option:-builtin-initializer-list default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -builtin-initializer-list=false # c=value:-builtin-initializer-list=false platform=darwin-arm64
-pkg nvrtc, option -builtin-initializer-list=true # c=value:-builtin-initializer-list=true platform=darwin-arm64
-pkg nvrtc, option -builtin-move-forward # alias=--builtin-move-forward arity=value c=option:-builtin-move-forward default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -builtin-move-forward=false # c=value:-builtin-move-forward=false platform=darwin-arm64
-pkg nvrtc, option -builtin-move-forward=true # c=value:-builtin-move-forward=true platform=darwin-arm64
-pkg nvrtc, option -create-pch # alias=--create-pch arity=value c=option:-create-pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option -dc # alias=--device-c arity=bare c=option:-dc platform=darwin-arm64
-pkg nvrtc, option -default-device # alias=--device-as-default-execution-space arity=bare c=option:-default-device platform=darwin-arm64
-pkg nvrtc, option -device-float128 # alias=--device-float128 arity=bare c=option:-device-float128 platform=darwin-arm64 since=12.8
-pkg nvrtc, option -device-int128 # alias=--device-int128 arity=bare c=option:-device-int128 platform=darwin-arm64
-pkg nvrtc, option -device-stack-protector # alias=--device-stack-protector arity=value c=option:-device-stack-protector default=false platform=darwin-arm64 since=12.6 values=false|true
-pkg nvrtc, option -device-stack-protector=false # c=value:-device-stack-protector=false platform=darwin-arm64 since=12.6
-pkg nvrtc, option -device-stack-protector=true # c=value:-device-stack-protector=true platform=darwin-arm64 since=12.6
-pkg nvrtc, option -diag-error # alias=--diag-error arity=value c=option:-diag-error platform=darwin-arm64 separator=,
-pkg nvrtc, option -diag-suppress # alias=--diag-suppress arity=value c=option:-diag-suppress platform=darwin-arm64 separator=,
-pkg nvrtc, option -diag-warn # alias=--diag-warn arity=value c=option:-diag-warn platform=darwin-arm64 separator=,
-pkg nvrtc, option -diagnose-implicit-tile-var # alias=--diagnose-implicit-tile-var arity=bare c=option:-diagnose-implicit-tile-var platform=darwin-arm64 since=13.3
-pkg nvrtc, option -dlto # alias=--dlink-time-opt arity=bare c=option:-dlto platform=darwin-arm64
-pkg nvrtc, option -dopt # alias=--dopt arity=value c=option:-dopt platform=darwin-arm64
-pkg nvrtc, option -dw # alias=--device-w arity=bare c=option:-dw platform=darwin-arm64
-pkg nvrtc, option -enable-tile # alias=--enable-tile arity=bare c=option:-enable-tile platform=darwin-arm64 since=13.3
-pkg nvrtc, option -err-no # alias=--display-error-number arity=bare c=option:-err-no platform=darwin-arm64
-pkg nvrtc, option -ewp # alias=--extensible-whole-program arity=bare c=option:-ewp default=false platform=darwin-arm64
-pkg nvrtc, option -extra-device-vectorization # alias=--extra-device-vectorization arity=bare c=option:-extra-device-vectorization platform=darwin-arm64
-pkg nvrtc, option -fdevice-syntax-only # alias=--fdevice-syntax-only arity=bare c=option:-fdevice-syntax-only platform=darwin-arm64 since=12.4
-pkg nvrtc, option -fdevice-time-trace # alias=--fdevice-time-trace arity=value c=option:-fdevice-time-trace platform=darwin-arm64 since=12.8
-pkg nvrtc, option -ffinite-math-only # alias=--ffinite-math-only arity=bare c=option:-ffinite-math-only platform=darwin-arm64 since=13.4
-pkg nvrtc, option -fmad # alias=--fmad arity=value c=option:-fmad default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -fmad=false # c=value:-fmad=false platform=darwin-arm64
-pkg nvrtc, option -fmad=true # c=value:-fmad=true platform=darwin-arm64
-pkg nvrtc, option -fmax-errors # alias=--fmax-errors arity=value c=option:-fmax-errors platform=darwin-arm64 since=13.4
-pkg nvrtc, option -fno-signed-zeros # alias=--fno-signed-zeros arity=bare c=option:-fno-signed-zeros platform=darwin-arm64 since=13.4
-pkg nvrtc, option -frandom-seed # alias=--frandom-seed arity=bare c=option:-frandom-seed platform=darwin-arm64 since=12.9
-pkg nvrtc, option -ftz # alias=--ftz arity=value c=option:-ftz default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option -ftz=false # c=value:-ftz=false platform=darwin-arm64
-pkg nvrtc, option -ftz=true # c=value:-ftz=true platform=darwin-arm64
-pkg nvrtc, option -gen-opt-lto # alias=--gen-opt-lto arity=bare c=option:-gen-opt-lto platform=darwin-arm64
-pkg nvrtc, option -include # alias=--pre-include arity=value c=option:-include platform=darwin-arm64
-pkg nvrtc, option -instantiate-templates-in-pch # alias=--instantiate-templates-in-pch arity=value c=option:-instantiate-templates-in-pch default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option -instantiate-templates-in-pch=false # c=value:-instantiate-templates-in-pch=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option -instantiate-templates-in-pch=true # c=value:-instantiate-templates-in-pch=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option -jtd # alias=--jump-table-density arity=value c=option:-jtd platform=darwin-arm64 since=12.3
-pkg nvrtc, option -lineinfo # alias=--generate-line-info arity=bare c=option:-lineinfo platform=darwin-arm64
-pkg nvrtc, option -maxrregcount # alias=--maxrregcount arity=value c=option:-maxrregcount platform=darwin-arm64
-pkg nvrtc, option -minimal # alias=--minimal arity=bare c=option:-minimal platform=darwin-arm64 since=12.4
-pkg nvrtc, option -modify-stack-limit # alias=--modify-stack-limit arity=value c=option:-modify-stack-limit default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -modify-stack-limit=false # c=value:-modify-stack-limit=false platform=darwin-arm64
-pkg nvrtc, option -modify-stack-limit=true # c=value:-modify-stack-limit=true platform=darwin-arm64
-pkg nvrtc, option -no-cache # alias=--no-cache arity=bare c=option:-no-cache platform=darwin-arm64 since=12.9
-pkg nvrtc, option -no-err-no # alias=--no-display-error-number arity=bare c=option:-no-err-no platform=darwin-arm64
-pkg nvrtc, option -no-source-include # alias=--no-source-include arity=bare c=option:-no-source-include platform=darwin-arm64
-pkg nvrtc, option -opt-info # alias=--optimization-info arity=value c=option:-opt-info platform=darwin-arm64
-pkg nvrtc, option -optix-ir # alias=--optix-ir arity=bare c=option:-optix-ir platform=darwin-arm64
-pkg nvrtc, option -pch # alias=--pch arity=bare c=option:-pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option -pch-dir # alias=--pch-dir arity=value c=option:-pch-dir platform=darwin-arm64 since=12.8
-pkg nvrtc, option -pch-messages # alias=--pch-messages arity=value c=option:-pch-messages default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option -pch-messages=false # c=value:-pch-messages=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option -pch-messages=true # c=value:-pch-messages=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option -pch-verbose # alias=--pch-verbose arity=value c=option:-pch-verbose default=true platform=darwin-arm64 since=12.8 values=false|true
-pkg nvrtc, option -pch-verbose=false # c=value:-pch-verbose=false platform=darwin-arm64 since=12.8
-pkg nvrtc, option -pch-verbose=true # c=value:-pch-verbose=true platform=darwin-arm64 since=12.8
-pkg nvrtc, option -prec-div # alias=--prec-div arity=value c=option:-prec-div default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -prec-div=false # c=value:-prec-div=false platform=darwin-arm64
-pkg nvrtc, option -prec-div=true # c=value:-prec-div=true platform=darwin-arm64
-pkg nvrtc, option -prec-sqrt # alias=--prec-sqrt arity=value c=option:-prec-sqrt default=true platform=darwin-arm64 values=false|true
-pkg nvrtc, option -prec-sqrt=false # c=value:-prec-sqrt=false platform=darwin-arm64
-pkg nvrtc, option -prec-sqrt=true # c=value:-prec-sqrt=true platform=darwin-arm64
-pkg nvrtc, option -rdc # alias=--relocatable-device-code arity=value c=option:-rdc default=false platform=darwin-arm64 values=false|true
-pkg nvrtc, option -rdc=false # c=value:-rdc=false platform=darwin-arm64
-pkg nvrtc, option -rdc=true # c=value:-rdc=true platform=darwin-arm64
-pkg nvrtc, option -restrict # alias=--restrict arity=bare c=option:-restrict platform=darwin-arm64
-pkg nvrtc, option -simt-only # alias=--simt-only arity=bare c=option:-simt-only platform=darwin-arm64 since=13.3
-pkg nvrtc, option -split-compile # alias=--split-compile arity=value c=option:-split-compile platform=darwin-arm64
-pkg nvrtc, option -std # alias=--std arity=value c=option:-std default=c++17 platform=darwin-arm64 values=c++03|c++11|c++14|c++17|c++20|c++23
-pkg nvrtc, option -std=c++03 # c=value:-std=c++03 platform=darwin-arm64
-pkg nvrtc, option -std=c++11 # c=value:-std=c++11 platform=darwin-arm64
-pkg nvrtc, option -std=c++14 # c=value:-std=c++14 platform=darwin-arm64
-pkg nvrtc, option -std=c++17 # c=value:-std=c++17 platform=darwin-arm64
-pkg nvrtc, option -std=c++20 # c=value:-std=c++20 platform=darwin-arm64
-pkg nvrtc, option -std=c++23 # c=value:-std=c++23 platform=darwin-arm64 since=13.3
-pkg nvrtc, option -tile-only # alias=--tile-only arity=bare c=option:-tile-only platform=darwin-arm64 since=13.3
-pkg nvrtc, option -tile-preview # alias=--tile-preview arity=value c=option:-tile-preview platform=darwin-arm64 since=13.5
-pkg nvrtc, option -time # alias=--time arity=value c=option:-time platform=darwin-arm64
-pkg nvrtc, option -use-pch # alias=--use-pch arity=value c=option:-use-pch platform=darwin-arm64 since=12.8
-pkg nvrtc, option -use_fast_math # alias=--use_fast_math arity=bare c=option:-use_fast_math platform=darwin-arm64
-pkg nvrtc, option -utf-8 # alias=--utf-8 arity=bare c=option:-utf-8 platform=darwin-arm64 since=13.4
-pkg nvrtc, option -w # alias=--disable-warnings arity=bare c=option:-w platform=darwin-arm64
-pkg nvrtc, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
-pkg nvrtc, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
-pkg nvrtc, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
-pkg nvrtc, type BundledHeadersInfo struct # c=nvrtcBundledHeadersInfo platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, Available int32 # c=nvrtcBundledHeadersInfo.available platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, CompressedSize uint # c=nvrtcBundledHeadersInfo.compressedSize platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMajor int32 # c=nvrtcBundledHeadersInfo.cudaVersionMajor platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMinor int32 # c=nvrtcBundledHeadersInfo.cudaVersionMinor platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, NumFiles uint32 # c=nvrtcBundledHeadersInfo.numFiles platform=darwin-arm64 since=13.3
-pkg nvrtc, type BundledHeadersInfo struct, UncompressedSize uint # c=nvrtcBundledHeadersInfo.uncompressedSize platform=darwin-arm64 since=13.3
-pkg nvrtc, type CallError struct # c=go:CallError platform=darwin-arm64
-pkg nvrtc, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
-pkg nvrtc, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
-pkg nvrtc, type Header struct # c=go:Header platform=darwin-arm64
-pkg nvrtc, type Header struct, Name string # c=go:Header.Name platform=darwin-arm64
-pkg nvrtc, type Header struct, Source string # c=go:Header.Source platform=darwin-arm64
-pkg nvrtc, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
-pkg nvrtc, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
-pkg nvrtc, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
-pkg nvrtc, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
-pkg nvrtc, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
-pkg nvrtc, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
-pkg nvrtc, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
-pkg nvrtc, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
-pkg nvrtc, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
-pkg nvrtc, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
-pkg nvrtc, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
-pkg nvrtc, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
-pkg nvrtc, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
-pkg nvrtc, type OptionDef struct # c=go:OptionDef platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Arity string # c=go:OptionDef.Arity platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Default string # c=go:OptionDef.Default platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Name string # c=go:OptionDef.Name platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Separator string # c=go:OptionDef.Separator platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Short string # c=go:OptionDef.Short platform=darwin-arm64
-pkg nvrtc, type OptionDef struct, Values []string # c=go:OptionDef.Values platform=darwin-arm64
-pkg nvrtc, type Program uintptr # c=nvrtcProgram platform=darwin-arm64
-pkg nvrtc, type Result int32 # c=nvrtcResult platform=darwin-arm64
-pkg nvrtc, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
-pkg nvrtc, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
-pkg nvrtc, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
-pkg nvrtc, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
-pkg nvrtc, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
-pkg nvrtc, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
-pkg nvrtc, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
-pkg nvrtc, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64
-pkg nvrtc, var SupportedOptions []OptionDef # c=go:SupportedOptions platform=darwin-arm64
+pkg nvrtc, const ErrBuiltinOperationFailure = 7 # c=NVRTC_ERROR_BUILTIN_OPERATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrBuiltinOperationFailure Result # c=NVRTC_ERROR_BUILTIN_OPERATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrBusy = 18 # c=NVRTC_ERROR_BUSY platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, const ErrBusy Result # c=NVRTC_ERROR_BUSY platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, const ErrCancelled = 16 # c=NVRTC_ERROR_CANCELLED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrCancelled Result # c=NVRTC_ERROR_CANCELLED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrCompilation = 6 # c=NVRTC_ERROR_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrCompilation Result # c=NVRTC_ERROR_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInternalError = 11 # c=NVRTC_ERROR_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInternalError Result # c=NVRTC_ERROR_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidInput = 3 # c=NVRTC_ERROR_INVALID_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidInput Result # c=NVRTC_ERROR_INVALID_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidOption = 5 # c=NVRTC_ERROR_INVALID_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidOption Result # c=NVRTC_ERROR_INVALID_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidProgram = 4 # c=NVRTC_ERROR_INVALID_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrInvalidProgram Result # c=NVRTC_ERROR_INVALID_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNameExpressionNotValid = 10 # c=NVRTC_ERROR_NAME_EXPRESSION_NOT_VALID platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNameExpressionNotValid Result # c=NVRTC_ERROR_NAME_EXPRESSION_NOT_VALID platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNoLoweredNamesBeforeCompilation = 9 # c=NVRTC_ERROR_NO_LOWERED_NAMES_BEFORE_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNoLoweredNamesBeforeCompilation Result # c=NVRTC_ERROR_NO_LOWERED_NAMES_BEFORE_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNoNameExpressionsAfterCompilation = 8 # c=NVRTC_ERROR_NO_NAME_EXPRESSIONS_AFTER_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNoNameExpressionsAfterCompilation Result # c=NVRTC_ERROR_NO_NAME_EXPRESSIONS_AFTER_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrNoPchCreateAttempted = 13 # c=NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrNoPchCreateAttempted Result # c=NVRTC_ERROR_NO_PCH_CREATE_ATTEMPTED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrOutOfMemory = 1 # c=NVRTC_ERROR_OUT_OF_MEMORY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrOutOfMemory Result # c=NVRTC_ERROR_OUT_OF_MEMORY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrPchCreate = 15 # c=NVRTC_ERROR_PCH_CREATE platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrPchCreate Result # c=NVRTC_ERROR_PCH_CREATE platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrPchCreateHeapExhausted = 14 # c=NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrPchCreateHeapExhausted Result # c=NVRTC_ERROR_PCH_CREATE_HEAP_EXHAUSTED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, const ErrProgramCreationFailure = 2 # c=NVRTC_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrProgramCreationFailure Result # c=NVRTC_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrTimeFileWriteFailed = 12 # c=NVRTC_ERROR_TIME_FILE_WRITE_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrTimeFileWriteFailed Result # c=NVRTC_ERROR_TIME_FILE_WRITE_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const ErrTimeTraceFileWriteFailed = 17 # c=NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED platform=darwin-arm64,linux-amd64,linux-arm64 since=13.0
+pkg nvrtc, const ErrTimeTraceFileWriteFailed Result # c=NVRTC_ERROR_TIME_TRACE_FILE_WRITE_FAILED platform=darwin-arm64,linux-amd64,linux-arm64 since=13.0
+pkg nvrtc, const FastCompile0 = "0" # c=go:FastCompile0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompile0 ideal-string # c=go:FastCompile0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMax = "max" # c=go:FastCompileMax platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMax ideal-string # c=go:FastCompileMax platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMid = "mid" # c=go:FastCompileMid platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMid ideal-string # c=go:FastCompileMid platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMin = "min" # c=go:FastCompileMin platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FastCompileMin ideal-string # c=go:FastCompileMin platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagCreatePCH = "--create-pch" # c=go:FlagCreatePCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagCreatePCH ideal-string # c=go:FlagCreatePCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDLTO = "-dlto" # c=go:FlagDLTO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDLTO ideal-string # c=go:FlagDLTO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDefineMacro = "-D" # c=go:FlagDefineMacro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDefineMacro ideal-string # c=go:FlagDefineMacro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceAsDefaultExecutionSpace = "--device-as-default-execution-space" # c=go:FlagDeviceAsDefaultExecutionSpace platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceAsDefaultExecutionSpace ideal-string # c=go:FlagDeviceAsDefaultExecutionSpace platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceDebug = "--device-debug" # c=go:FlagDeviceDebug platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceDebug ideal-string # c=go:FlagDeviceDebug platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceStackProtector = "--device-stack-protector" # c=go:FlagDeviceStackProtector platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDeviceStackProtector ideal-string # c=go:FlagDeviceStackProtector platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDisableWarnings = "-w" # c=go:FlagDisableWarnings platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagDisableWarnings ideal-string # c=go:FlagDisableWarnings platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagEnableTile = "--enable-tile" # c=go:FlagEnableTile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagEnableTile ideal-string # c=go:FlagEnableTile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagExtensibleWholeProgram = "--extensible-whole-program" # c=go:FlagExtensibleWholeProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagExtensibleWholeProgram ideal-string # c=go:FlagExtensibleWholeProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagExtraDeviceVectorization = "--extra-device-vectorization" # c=go:FlagExtraDeviceVectorization platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagExtraDeviceVectorization ideal-string # c=go:FlagExtraDeviceVectorization platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagFmad = "-fmad" # c=go:FlagFmad platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagFmad ideal-string # c=go:FlagFmad platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagFtz = "-ftz" # c=go:FlagFtz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagFtz ideal-string # c=go:FlagFtz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagGenerateLineInfo = "--generate-line-info" # c=go:FlagGenerateLineInfo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagGenerateLineInfo ideal-string # c=go:FlagGenerateLineInfo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagGpuArchitecture = "--gpu-architecture" # c=go:FlagGpuArchitecture platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagGpuArchitecture ideal-string # c=go:FlagGpuArchitecture platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagIncludePath = "--include-path" # c=go:FlagIncludePath platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagIncludePath ideal-string # c=go:FlagIncludePath platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagMaxrregcount = "--maxrregcount" # c=go:FlagMaxrregcount platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagMaxrregcount ideal-string # c=go:FlagMaxrregcount platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagNoCache = "--no-cache" # c=go:FlagNoCache platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagNoCache ideal-string # c=go:FlagNoCache platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagOfastCompile = "--Ofast-compile" # c=go:FlagOfastCompile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagOfastCompile ideal-string # c=go:FlagOfastCompile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagOptiXIR = "--optix-ir" # c=go:FlagOptiXIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagOptiXIR ideal-string # c=go:FlagOptiXIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPCH = "-pch" # c=go:FlagPCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPCH ideal-string # c=go:FlagPCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPreInclude = "--pre-include" # c=go:FlagPreInclude platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPreInclude ideal-string # c=go:FlagPreInclude platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPrecDiv = "-prec-div" # c=go:FlagPrecDiv platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPrecDiv ideal-string # c=go:FlagPrecDiv platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPrecSqrt = "-prec-sqrt" # c=go:FlagPrecSqrt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagPrecSqrt ideal-string # c=go:FlagPrecSqrt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagRandomSeed = "--frandom-seed" # c=go:FlagRandomSeed platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagRandomSeed ideal-string # c=go:FlagRandomSeed platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagRelocatableDeviceCode = "--relocatable-device-code" # c=go:FlagRelocatableDeviceCode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagRelocatableDeviceCode ideal-string # c=go:FlagRelocatableDeviceCode platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagStd = "-std" # c=go:FlagStd platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagStd ideal-string # c=go:FlagStd platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagTileOnly = "--tile-only" # c=go:FlagTileOnly platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagTileOnly ideal-string # c=go:FlagTileOnly platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagTime = "--time" # c=go:FlagTime platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagTime ideal-string # c=go:FlagTime platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUndefineMacro = "-U" # c=go:FlagUndefineMacro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUndefineMacro ideal-string # c=go:FlagUndefineMacro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUseFastMath = "--use_fast_math" # c=go:FlagUseFastMath platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUseFastMath ideal-string # c=go:FlagUseFastMath platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUsePCH = "--use-pch" # c=go:FlagUsePCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagUsePCH ideal-string # c=go:FlagUsePCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagWarningAsError = "--warning-as-error" # c=go:FlagWarningAsError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const FlagWarningAsError ideal-string # c=go:FlagWarningAsError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersForceOverwrite = 1 # c=go:InstallHeadersForceOverwrite platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersForceOverwrite uint32 # c=go:InstallHeadersForceOverwrite platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersNoWait = 2 # c=go:InstallHeadersNoWait platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersNoWait uint32 # c=go:InstallHeadersNoWait platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersSkipIfExists = 0 # c=go:InstallHeadersSkipIfExists platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const InstallHeadersSkipIfExists uint32 # c=go:InstallHeadersSkipIfExists platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX03 = "c++03" # c=go:StdCXX03 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX03 ideal-string # c=go:StdCXX03 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX11 = "c++11" # c=go:StdCXX11 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX11 ideal-string # c=go:StdCXX11 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX14 = "c++14" # c=go:StdCXX14 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX14 ideal-string # c=go:StdCXX14 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX17 = "c++17" # c=go:StdCXX17 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX17 ideal-string # c=go:StdCXX17 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX20 = "c++20" # c=go:StdCXX20 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX20 ideal-string # c=go:StdCXX20 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX23 = "c++23" # c=go:StdCXX23 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const StdCXX23 ideal-string # c=go:StdCXX23 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const Success = 0 # c=NVRTC_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, const Success Result # c=NVRTC_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func Close() error # c=go:Close platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func ComputeArch(int, int) string # c=go:ComputeArch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func CreateProgram(string, string, ...Header) (Program, error) # c=nvrtcCreateProgram has=HasCreateProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func GetBundledHeadersInfo() (BundledHeadersInfo, error) # c=nvrtcGetBundledHeadersInfo has=HasGetBundledHeadersInfo platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, func GetNumSupportedArchs() (int32, error) # c=nvrtcGetNumSupportedArchs has=HasGetNumSupportedArchs platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func GetPCHHeapSize() (uint, error) # c=nvrtcGetPCHHeapSize has=HasGetPCHHeapSize platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, func GetSupportedArchs(*int32) error # c=nvrtcGetSupportedArchs has=HasGetSupportedArchs platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func Has(string) bool # c=go:Has platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasAddNameExpression() bool # c=go:HasAddNameExpression platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasCompileProgram() bool # c=go:HasCompileProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasCreateProgram() bool # c=go:HasCreateProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasDestroyProgram() bool # c=go:HasDestroyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetBundledHeadersInfo() bool # c=go:HasGetBundledHeadersInfo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetCUBIN() bool # c=go:HasGetCUBIN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetCUBINSize() bool # c=go:HasGetCUBINSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetLTOIR() bool # c=go:HasGetLTOIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetLTOIRSize() bool # c=go:HasGetLTOIRSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetLoweredName() bool # c=go:HasGetLoweredName platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetNVVM() bool # c=go:HasGetNVVM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetNVVMSize() bool # c=go:HasGetNVVMSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetNumSupportedArchs() bool # c=go:HasGetNumSupportedArchs platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetOptiXIR() bool # c=go:HasGetOptiXIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetOptiXIRSize() bool # c=go:HasGetOptiXIRSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetPCHCreateStatus() bool # c=go:HasGetPCHCreateStatus platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetPCHHeapSize() bool # c=go:HasGetPCHHeapSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetPCHHeapSizeRequired() bool # c=go:HasGetPCHHeapSizeRequired platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetPTX() bool # c=go:HasGetPTX platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetPTXSize() bool # c=go:HasGetPTXSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetProgramLog() bool # c=go:HasGetProgramLog platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetProgramLogSize() bool # c=go:HasGetProgramLogSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetSupportedArchs() bool # c=go:HasGetSupportedArchs platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetTileIR() bool # c=go:HasGetTileIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasGetTileIRSize() bool # c=go:HasGetTileIRSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasInstallBundledHeaders() bool # c=go:HasInstallBundledHeaders platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasRemoveBundledHeaders() bool # c=go:HasRemoveBundledHeaders platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasSetFlowCallback() bool # c=go:HasSetFlowCallback platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasSetPCHHeapSize() bool # c=go:HasSetPCHHeapSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func InstallBundledHeaders(string, uint32) error # c=nvrtcInstallBundledHeaders has=HasInstallBundledHeaders platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, func Load(string) error # c=go:Load platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func Loaded() bool # c=go:Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func Path() string # c=go:Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func RemoveBundledHeaders(string) error # c=nvrtcRemoveBundledHeaders has=HasRemoveBundledHeaders platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, func SetPCHHeapSize(uint) error # c=nvrtcSetPCHHeapSize has=HasSetPCHHeapSize platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, func SmArch(int, int) string # c=go:SmArch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func ValidateOption(string) error # c=go:ValidateOption platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, func Version() (int32, int32, error) # c=nvrtcVersion has=HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*Program) Destroy() error # c=nvrtcDestroyProgram has=HasDestroyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) AddNameExpression(*uint8) error # c=nvrtcAddNameExpression has=HasAddNameExpression platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) CUBIN() ([]uint8, error) # c=nvrtcGetCUBIN has=HasGetCUBIN platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) CUBINSize() (uint, error) # c=nvrtcGetCUBINSize has=HasGetCUBINSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) Compile(...string) error # c=nvrtcCompileProgram has=HasCompileProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) LTOIR() ([]uint8, error) # c=nvrtcGetLTOIR has=HasGetLTOIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) LTOIRSize() (uint, error) # c=nvrtcGetLTOIRSize has=HasGetLTOIRSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) Log() (string, error) # c=nvrtcGetProgramLog has=HasGetProgramLog platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) LogSize() (uint, error) # c=nvrtcGetProgramLogSize has=HasGetProgramLogSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) LoweredName(*uint8, **uint8) error # c=nvrtcGetLoweredName has=HasGetLoweredName platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) NVVM() ([]uint8, error) # c=nvrtcGetNVVM deprecated=12.0 has=HasGetNVVM platform=darwin-arm64,linux-amd64,linux-arm64 removed=13.0 unavailable=13.0..* use=Program.LTOIR
+pkg nvrtc, method (Program) NVVMSize() (uint, error) # c=nvrtcGetNVVMSize deprecated=12.0 has=HasGetNVVMSize platform=darwin-arm64,linux-amd64,linux-arm64 removed=13.0 unavailable=13.0..* use=Program.LTOIRSize
+pkg nvrtc, method (Program) OptiXIR() ([]uint8, error) # c=nvrtcGetOptiXIR has=HasGetOptiXIR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) OptiXIRSize() (uint, error) # c=nvrtcGetOptiXIRSize has=HasGetOptiXIRSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) PCHCreateStatus() error # c=nvrtcGetPCHCreateStatus has=HasGetPCHCreateStatus platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, method (Program) PCHHeapSizeRequired() (uint, error) # c=nvrtcGetPCHHeapSizeRequired has=HasGetPCHHeapSizeRequired platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, method (Program) PTX() ([]uint8, error) # c=nvrtcGetPTX has=HasGetPTX platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) PTXSize() (uint, error) # c=nvrtcGetPTXSize has=HasGetPTXSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Program) SetFlowCallback(uintptr, uintptr) error # c=nvrtcSetFlowCallback has=HasSetFlowCallback platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, method (Program) TileIR() ([]uint8, error) # c=nvrtcGetTileIR has=HasGetTileIR platform=darwin-arm64,linux-amd64,linux-arm64 since=13.2
+pkg nvrtc, method (Program) TileIRSize() (uint, error) # c=nvrtcGetTileIRSize has=HasGetTileIRSize platform=darwin-arm64,linux-amd64,linux-arm64 since=13.2
+pkg nvrtc, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, method (Result) String() string # c=go:Result.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --Ofast-compile # alias=-Ofc arity=value c=option:--Ofast-compile platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9 values=0|max|mid|min
+pkg nvrtc, option --Ofast-compile=0 # c=value:--Ofast-compile=0 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --Ofast-compile=max # c=value:--Ofast-compile=max platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --Ofast-compile=mid # c=value:--Ofast-compile=mid platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --Ofast-compile=min # c=value:--Ofast-compile=min platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --Wconversion # alias=-Wconversion arity=bare c=option:--Wconversion platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --Wreorder # alias=-Wreorder arity=bare c=option:--Wreorder platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option --brief-diagnostics # alias=-brief-diag arity=value c=option:--brief-diagnostics default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --brief-diagnostics=false # c=value:--brief-diagnostics=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --brief-diagnostics=true # c=value:--brief-diagnostics=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --builtin-initializer-list # alias=-builtin-initializer-list arity=value c=option:--builtin-initializer-list default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --builtin-initializer-list=false # c=value:--builtin-initializer-list=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --builtin-initializer-list=true # c=value:--builtin-initializer-list=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --builtin-move-forward # alias=-builtin-move-forward arity=value c=option:--builtin-move-forward default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --builtin-move-forward=false # c=value:--builtin-move-forward=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --builtin-move-forward=true # c=value:--builtin-move-forward=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --create-pch # alias=-create-pch arity=value c=option:--create-pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --default-tile # arity=bare c=option:--default-tile platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --define-macro # alias=-D arity=value c=option:--define-macro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --device-as-default-execution-space # alias=-default-device arity=bare c=option:--device-as-default-execution-space platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --device-c # alias=-dc arity=bare c=option:--device-c platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --device-debug # alias=-G arity=bare c=option:--device-debug platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --device-float128 # alias=-device-float128 arity=bare c=option:--device-float128 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --device-int128 # alias=-device-int128 arity=bare c=option:--device-int128 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --device-stack-protector # alias=-device-stack-protector arity=value c=option:--device-stack-protector default=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6 values=false|true
+pkg nvrtc, option --device-stack-protector=false # c=value:--device-stack-protector=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvrtc, option --device-stack-protector=true # c=value:--device-stack-protector=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvrtc, option --device-w # alias=-dw arity=bare c=option:--device-w platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --diag-error # alias=-diag-error arity=value c=option:--diag-error platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option --diag-suppress # alias=-diag-suppress arity=value c=option:--diag-suppress platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option --diag-warn # alias=-diag-warn arity=value c=option:--diag-warn platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option --diagnose-implicit-tile-var # alias=-diagnose-implicit-tile-var arity=bare c=option:--diagnose-implicit-tile-var platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --disable-warnings # alias=-w arity=bare c=option:--disable-warnings platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --display-error-number # alias=-err-no arity=bare c=option:--display-error-number platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --dlink-time-opt # alias=-dlto arity=bare c=option:--dlink-time-opt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --dopt # alias=-dopt arity=value c=option:--dopt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --enable-tile # alias=-enable-tile arity=bare c=option:--enable-tile platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --extensible-whole-program # alias=-ewp arity=bare c=option:--extensible-whole-program default=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --extra-device-vectorization # alias=-extra-device-vectorization arity=bare c=option:--extra-device-vectorization platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --fdevice-syntax-only # alias=-fdevice-syntax-only arity=bare c=option:--fdevice-syntax-only platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg nvrtc, option --fdevice-time-trace # alias=-fdevice-time-trace arity=value c=option:--fdevice-time-trace platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --ffinite-math-only # alias=-ffinite-math-only arity=bare c=option:--ffinite-math-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --fmad # alias=-fmad arity=value c=option:--fmad default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --fmad=false # c=value:--fmad=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --fmad=true # c=value:--fmad=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --fmax-errors # alias=-fmax-errors arity=value c=option:--fmax-errors platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --fno-signed-zeros # alias=-fno-signed-zeros arity=bare c=option:--fno-signed-zeros platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --frandom-seed # alias=-frandom-seed arity=bare c=option:--frandom-seed platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --ftz # alias=-ftz arity=value c=option:--ftz default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --ftz=false # c=value:--ftz=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --ftz=true # c=value:--ftz=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gen-opt-lto # alias=-gen-opt-lto arity=bare c=option:--gen-opt-lto platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --generate-line-info # alias=-lineinfo arity=bare c=option:--generate-line-info platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture # alias=-arch arity=value c=option:--gpu-architecture default=compute_75 platform=darwin-arm64,linux-amd64,linux-arm64 values=compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a
+pkg nvrtc, option --gpu-architecture=compute_100 # c=value:--gpu-architecture=compute_100 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --gpu-architecture=compute_100a # c=value:--gpu-architecture=compute_100a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --gpu-architecture=compute_100f # c=value:--gpu-architecture=compute_100f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_101 # c=value:--gpu-architecture=compute_101 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_101a # c=value:--gpu-architecture=compute_101a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_101f # c=value:--gpu-architecture=compute_101f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_103 # c=value:--gpu-architecture=compute_103 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_103a # c=value:--gpu-architecture=compute_103a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_103f # c=value:--gpu-architecture=compute_103f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_120 # c=value:--gpu-architecture=compute_120 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_120a # c=value:--gpu-architecture=compute_120a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_120f # c=value:--gpu-architecture=compute_120f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_121 # c=value:--gpu-architecture=compute_121 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_121a # c=value:--gpu-architecture=compute_121a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_121f # c=value:--gpu-architecture=compute_121f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_50 # c=value:--gpu-architecture=compute_50 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_52 # c=value:--gpu-architecture=compute_52 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_53 # c=value:--gpu-architecture=compute_53 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_60 # c=value:--gpu-architecture=compute_60 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_61 # c=value:--gpu-architecture=compute_61 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_62 # c=value:--gpu-architecture=compute_62 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_70 # c=value:--gpu-architecture=compute_70 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_72 # c=value:--gpu-architecture=compute_72 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_75 # c=value:--gpu-architecture=compute_75 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_80 # c=value:--gpu-architecture=compute_80 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_86 # c=value:--gpu-architecture=compute_86 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=compute_87 # c=value:--gpu-architecture=compute_87 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_89 # c=value:--gpu-architecture=compute_89 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_90 # c=value:--gpu-architecture=compute_90 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=compute_90a # c=value:--gpu-architecture=compute_90a platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_100 # c=value:--gpu-architecture=sm_100 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --gpu-architecture=sm_100a # c=value:--gpu-architecture=sm_100a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --gpu-architecture=sm_100f # c=value:--gpu-architecture=sm_100f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_101 # c=value:--gpu-architecture=sm_101 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_101a # c=value:--gpu-architecture=sm_101a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_101f # c=value:--gpu-architecture=sm_101f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_103 # c=value:--gpu-architecture=sm_103 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_103a # c=value:--gpu-architecture=sm_103a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_103f # c=value:--gpu-architecture=sm_103f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_120 # c=value:--gpu-architecture=sm_120 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_120a # c=value:--gpu-architecture=sm_120a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_120f # c=value:--gpu-architecture=sm_120f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_121 # c=value:--gpu-architecture=sm_121 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_121a # c=value:--gpu-architecture=sm_121a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_121f # c=value:--gpu-architecture=sm_121f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_50 # c=value:--gpu-architecture=sm_50 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_52 # c=value:--gpu-architecture=sm_52 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_53 # c=value:--gpu-architecture=sm_53 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_60 # c=value:--gpu-architecture=sm_60 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_61 # c=value:--gpu-architecture=sm_61 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_62 # c=value:--gpu-architecture=sm_62 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_70 # c=value:--gpu-architecture=sm_70 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_72 # c=value:--gpu-architecture=sm_72 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_75 # c=value:--gpu-architecture=sm_75 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_80 # c=value:--gpu-architecture=sm_80 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_86 # c=value:--gpu-architecture=sm_86 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --gpu-architecture=sm_87 # c=value:--gpu-architecture=sm_87 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_89 # c=value:--gpu-architecture=sm_89 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_90 # c=value:--gpu-architecture=sm_90 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --gpu-architecture=sm_90a # c=value:--gpu-architecture=sm_90a platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --include-path # alias=-I arity=value c=option:--include-path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --instantiate-templates-in-pch # alias=-instantiate-templates-in-pch arity=value c=option:--instantiate-templates-in-pch default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option --instantiate-templates-in-pch=false # c=value:--instantiate-templates-in-pch=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --instantiate-templates-in-pch=true # c=value:--instantiate-templates-in-pch=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --jump-table-density # alias=-jtd arity=value c=option:--jump-table-density platform=darwin-arm64,linux-amd64,linux-arm64 since=12.3
+pkg nvrtc, option --maxrregcount # alias=-maxrregcount arity=value c=option:--maxrregcount platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --minimal # alias=-minimal arity=bare c=option:--minimal platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg nvrtc, option --modify-stack-limit # alias=-modify-stack-limit arity=value c=option:--modify-stack-limit default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --modify-stack-limit=false # c=value:--modify-stack-limit=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --modify-stack-limit=true # c=value:--modify-stack-limit=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --no-cache # alias=-no-cache arity=bare c=option:--no-cache platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option --no-display-error-number # alias=-no-err-no arity=bare c=option:--no-display-error-number platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --no-source-include # alias=-no-source-include arity=bare c=option:--no-source-include platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --optimization-info # alias=-opt-info arity=value c=option:--optimization-info platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --optix-ir # alias=-optix-ir arity=bare c=option:--optix-ir platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --pch # alias=-pch arity=bare c=option:--pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pch-dir # alias=-pch-dir arity=value c=option:--pch-dir platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pch-messages # alias=-pch-messages arity=value c=option:--pch-messages default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option --pch-messages=false # c=value:--pch-messages=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pch-messages=true # c=value:--pch-messages=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pch-verbose # alias=-pch-verbose arity=value c=option:--pch-verbose default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option --pch-verbose=false # c=value:--pch-verbose=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pch-verbose=true # c=value:--pch-verbose=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --pre-include # alias=-include arity=value c=option:--pre-include platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --prec-div # alias=-prec-div arity=value c=option:--prec-div default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --prec-div=false # c=value:--prec-div=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --prec-div=true # c=value:--prec-div=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --prec-sqrt # alias=-prec-sqrt arity=value c=option:--prec-sqrt default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --prec-sqrt=false # c=value:--prec-sqrt=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --prec-sqrt=true # c=value:--prec-sqrt=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --ptxas-options # alias=-Xptxas arity=value c=option:--ptxas-options platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --relocatable-device-code # alias=-rdc arity=value c=option:--relocatable-device-code default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option --relocatable-device-code=false # c=value:--relocatable-device-code=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --relocatable-device-code=true # c=value:--relocatable-device-code=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --restrict # alias=-restrict arity=bare c=option:--restrict platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --simt-only # alias=-simt-only arity=bare c=option:--simt-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --split-compile # alias=-split-compile arity=value c=option:--split-compile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std # alias=-std arity=value c=option:--std default=c++17 platform=darwin-arm64,linux-amd64,linux-arm64 values=c++03|c++11|c++14|c++17|c++20|c++23
+pkg nvrtc, option --std=c++03 # c=value:--std=c++03 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std=c++11 # c=value:--std=c++11 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std=c++14 # c=value:--std=c++14 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std=c++17 # c=value:--std=c++17 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std=c++20 # c=value:--std=c++20 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --std=c++23 # c=value:--std=c++23 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --tile-only # alias=-tile-only arity=bare c=option:--tile-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --tile-preview # alias=-tile-preview arity=value c=option:--tile-preview platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg nvrtc, option --time # alias=-time arity=value c=option:--time platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --undefine-macro # alias=-U arity=value c=option:--undefine-macro platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --use-bundled-headers # arity=value c=option:--use-bundled-headers platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option --use-pch # alias=-use-pch arity=value c=option:--use-pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option --use_fast_math # alias=-use_fast_math arity=bare c=option:--use_fast_math platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option --utf-8 # alias=-utf-8 arity=bare c=option:--utf-8 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --warning-as-error # alias=-Werror arity=value c=option:--warning-as-error platform=darwin-arm64,linux-amd64,linux-arm64 separator=, since=13.1 values=all-warnings|conversion|deprecated-declarations|reorder
+pkg nvrtc, option --warning-as-error=all-warnings # c=value:--warning-as-error=all-warnings platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option --warning-as-error=conversion # c=value:--warning-as-error=conversion platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option --warning-as-error=deprecated-declarations # c=value:--warning-as-error=deprecated-declarations platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option --warning-as-error=reorder # c=value:--warning-as-error=reorder platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option -D # alias=--define-macro arity=value c=option:-D platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -G # alias=--device-debug arity=bare c=option:-G platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -I # alias=--include-path arity=value c=option:-I platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -Ofc # alias=--Ofast-compile arity=value c=option:-Ofc platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9 values=0|max|mid|min
+pkg nvrtc, option -Ofc=0 # c=value:-Ofc=0 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -Ofc=max # c=value:-Ofc=max platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -Ofc=mid # c=value:-Ofc=mid platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -Ofc=min # c=value:-Ofc=min platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -U # alias=--undefine-macro arity=value c=option:-U platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -Wconversion # alias=--Wconversion arity=bare c=option:-Wconversion platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -Werror # alias=--warning-as-error arity=value c=option:-Werror platform=darwin-arm64,linux-amd64,linux-arm64 separator=, since=13.1 values=all-warnings|conversion|deprecated-declarations|reorder
+pkg nvrtc, option -Werror=all-warnings # c=value:-Werror=all-warnings platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option -Werror=conversion # c=value:-Werror=conversion platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -Werror=deprecated-declarations # c=value:-Werror=deprecated-declarations platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option -Werror=reorder # c=value:-Werror=reorder platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option -Wreorder # alias=--Wreorder arity=bare c=option:-Wreorder platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvrtc, option -Xptxas # alias=--ptxas-options arity=value c=option:-Xptxas platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch # alias=--gpu-architecture arity=value c=option:-arch default=compute_75 platform=darwin-arm64,linux-amd64,linux-arm64 values=compute_100|compute_100a|compute_100f|compute_101|compute_101a|compute_101f|compute_103|compute_103a|compute_103f|compute_120|compute_120a|compute_120f|compute_121|compute_121a|compute_121f|compute_75|compute_80|compute_86|compute_87|compute_89|compute_90|compute_90a|sm_100|sm_100a|sm_100f|sm_101|sm_101a|sm_101f|sm_103|sm_103a|sm_103f|sm_120|sm_120a|sm_120f|sm_121|sm_121a|sm_121f|sm_75|sm_80|sm_86|sm_87|sm_89|sm_90|sm_90a
+pkg nvrtc, option -arch=compute_100 # c=value:-arch=compute_100 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -arch=compute_100a # c=value:-arch=compute_100a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -arch=compute_100f # c=value:-arch=compute_100f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_101 # c=value:-arch=compute_101 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_101a # c=value:-arch=compute_101a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_101f # c=value:-arch=compute_101f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_103 # c=value:-arch=compute_103 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_103a # c=value:-arch=compute_103a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_103f # c=value:-arch=compute_103f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_120 # c=value:-arch=compute_120 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_120a # c=value:-arch=compute_120a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_120f # c=value:-arch=compute_120f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_121 # c=value:-arch=compute_121 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_121a # c=value:-arch=compute_121a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_121f # c=value:-arch=compute_121f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_50 # c=value:-arch=compute_50 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_52 # c=value:-arch=compute_52 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_53 # c=value:-arch=compute_53 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_60 # c=value:-arch=compute_60 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_61 # c=value:-arch=compute_61 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_62 # c=value:-arch=compute_62 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_70 # c=value:-arch=compute_70 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_72 # c=value:-arch=compute_72 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_75 # c=value:-arch=compute_75 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_80 # c=value:-arch=compute_80 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_86 # c=value:-arch=compute_86 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=compute_87 # c=value:-arch=compute_87 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_89 # c=value:-arch=compute_89 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_90 # c=value:-arch=compute_90 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=compute_90a # c=value:-arch=compute_90a platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_100 # c=value:-arch=sm_100 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -arch=sm_100a # c=value:-arch=sm_100a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -arch=sm_100f # c=value:-arch=sm_100f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_101 # c=value:-arch=sm_101 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_101a # c=value:-arch=sm_101a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_101f # c=value:-arch=sm_101f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_103 # c=value:-arch=sm_103 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_103a # c=value:-arch=sm_103a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_103f # c=value:-arch=sm_103f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_120 # c=value:-arch=sm_120 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_120a # c=value:-arch=sm_120a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_120f # c=value:-arch=sm_120f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_121 # c=value:-arch=sm_121 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_121a # c=value:-arch=sm_121a platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_121f # c=value:-arch=sm_121f platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_50 # c=value:-arch=sm_50 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_52 # c=value:-arch=sm_52 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_53 # c=value:-arch=sm_53 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_60 # c=value:-arch=sm_60 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_61 # c=value:-arch=sm_61 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_62 # c=value:-arch=sm_62 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_70 # c=value:-arch=sm_70 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_72 # c=value:-arch=sm_72 dropped-docs=13.0 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_75 # c=value:-arch=sm_75 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_80 # c=value:-arch=sm_80 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_86 # c=value:-arch=sm_86 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -arch=sm_87 # c=value:-arch=sm_87 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_89 # c=value:-arch=sm_89 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_90 # c=value:-arch=sm_90 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -arch=sm_90a # c=value:-arch=sm_90a platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -brief-diag # alias=--brief-diagnostics arity=value c=option:-brief-diag default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -brief-diag=false # c=value:-brief-diag=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -brief-diag=true # c=value:-brief-diag=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -builtin-initializer-list # alias=--builtin-initializer-list arity=value c=option:-builtin-initializer-list default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -builtin-initializer-list=false # c=value:-builtin-initializer-list=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -builtin-initializer-list=true # c=value:-builtin-initializer-list=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -builtin-move-forward # alias=--builtin-move-forward arity=value c=option:-builtin-move-forward default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -builtin-move-forward=false # c=value:-builtin-move-forward=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -builtin-move-forward=true # c=value:-builtin-move-forward=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -create-pch # alias=--create-pch arity=value c=option:-create-pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -dc # alias=--device-c arity=bare c=option:-dc platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -default-device # alias=--device-as-default-execution-space arity=bare c=option:-default-device platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -device-float128 # alias=--device-float128 arity=bare c=option:-device-float128 platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -device-int128 # alias=--device-int128 arity=bare c=option:-device-int128 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -device-stack-protector # alias=--device-stack-protector arity=value c=option:-device-stack-protector default=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6 values=false|true
+pkg nvrtc, option -device-stack-protector=false # c=value:-device-stack-protector=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvrtc, option -device-stack-protector=true # c=value:-device-stack-protector=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.6
+pkg nvrtc, option -diag-error # alias=--diag-error arity=value c=option:-diag-error platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option -diag-suppress # alias=--diag-suppress arity=value c=option:-diag-suppress platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option -diag-warn # alias=--diag-warn arity=value c=option:-diag-warn platform=darwin-arm64,linux-amd64,linux-arm64 separator=,
+pkg nvrtc, option -diagnose-implicit-tile-var # alias=--diagnose-implicit-tile-var arity=bare c=option:-diagnose-implicit-tile-var platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option -dlto # alias=--dlink-time-opt arity=bare c=option:-dlto platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -dopt # alias=--dopt arity=value c=option:-dopt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -dw # alias=--device-w arity=bare c=option:-dw platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -enable-tile # alias=--enable-tile arity=bare c=option:-enable-tile platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option -err-no # alias=--display-error-number arity=bare c=option:-err-no platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -ewp # alias=--extensible-whole-program arity=bare c=option:-ewp default=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -extra-device-vectorization # alias=--extra-device-vectorization arity=bare c=option:-extra-device-vectorization platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -fdevice-syntax-only # alias=--fdevice-syntax-only arity=bare c=option:-fdevice-syntax-only platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg nvrtc, option -fdevice-time-trace # alias=--fdevice-time-trace arity=value c=option:-fdevice-time-trace platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -ffinite-math-only # alias=--ffinite-math-only arity=bare c=option:-ffinite-math-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -fmad # alias=--fmad arity=value c=option:-fmad default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -fmad=false # c=value:-fmad=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -fmad=true # c=value:-fmad=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -fmax-errors # alias=--fmax-errors arity=value c=option:-fmax-errors platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -fno-signed-zeros # alias=--fno-signed-zeros arity=bare c=option:-fno-signed-zeros platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -frandom-seed # alias=--frandom-seed arity=bare c=option:-frandom-seed platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -ftz # alias=--ftz arity=value c=option:-ftz default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -ftz=false # c=value:-ftz=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -ftz=true # c=value:-ftz=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -gen-opt-lto # alias=--gen-opt-lto arity=bare c=option:-gen-opt-lto platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -include # alias=--pre-include arity=value c=option:-include platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -instantiate-templates-in-pch # alias=--instantiate-templates-in-pch arity=value c=option:-instantiate-templates-in-pch default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option -instantiate-templates-in-pch=false # c=value:-instantiate-templates-in-pch=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -instantiate-templates-in-pch=true # c=value:-instantiate-templates-in-pch=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -jtd # alias=--jump-table-density arity=value c=option:-jtd platform=darwin-arm64,linux-amd64,linux-arm64 since=12.3
+pkg nvrtc, option -lineinfo # alias=--generate-line-info arity=bare c=option:-lineinfo platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -maxrregcount # alias=--maxrregcount arity=value c=option:-maxrregcount platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -minimal # alias=--minimal arity=bare c=option:-minimal platform=darwin-arm64,linux-amd64,linux-arm64 since=12.4
+pkg nvrtc, option -modify-stack-limit # alias=--modify-stack-limit arity=value c=option:-modify-stack-limit default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -modify-stack-limit=false # c=value:-modify-stack-limit=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -modify-stack-limit=true # c=value:-modify-stack-limit=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -no-cache # alias=--no-cache arity=bare c=option:-no-cache platform=darwin-arm64,linux-amd64,linux-arm64 since=12.9
+pkg nvrtc, option -no-err-no # alias=--no-display-error-number arity=bare c=option:-no-err-no platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -no-source-include # alias=--no-source-include arity=bare c=option:-no-source-include platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -opt-info # alias=--optimization-info arity=value c=option:-opt-info platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -optix-ir # alias=--optix-ir arity=bare c=option:-optix-ir platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -pch # alias=--pch arity=bare c=option:-pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -pch-dir # alias=--pch-dir arity=value c=option:-pch-dir platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -pch-messages # alias=--pch-messages arity=value c=option:-pch-messages default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option -pch-messages=false # c=value:-pch-messages=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -pch-messages=true # c=value:-pch-messages=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -pch-verbose # alias=--pch-verbose arity=value c=option:-pch-verbose default=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8 values=false|true
+pkg nvrtc, option -pch-verbose=false # c=value:-pch-verbose=false platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -pch-verbose=true # c=value:-pch-verbose=true platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -prec-div # alias=--prec-div arity=value c=option:-prec-div default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -prec-div=false # c=value:-prec-div=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -prec-div=true # c=value:-prec-div=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -prec-sqrt # alias=--prec-sqrt arity=value c=option:-prec-sqrt default=true platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -prec-sqrt=false # c=value:-prec-sqrt=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -prec-sqrt=true # c=value:-prec-sqrt=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -rdc # alias=--relocatable-device-code arity=value c=option:-rdc default=false platform=darwin-arm64,linux-amd64,linux-arm64 values=false|true
+pkg nvrtc, option -rdc=false # c=value:-rdc=false platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -rdc=true # c=value:-rdc=true platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -restrict # alias=--restrict arity=bare c=option:-restrict platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -simt-only # alias=--simt-only arity=bare c=option:-simt-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option -split-compile # alias=--split-compile arity=value c=option:-split-compile platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std # alias=--std arity=value c=option:-std default=c++17 platform=darwin-arm64,linux-amd64,linux-arm64 values=c++03|c++11|c++14|c++17|c++20|c++23
+pkg nvrtc, option -std=c++03 # c=value:-std=c++03 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std=c++11 # c=value:-std=c++11 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std=c++14 # c=value:-std=c++14 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std=c++17 # c=value:-std=c++17 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std=c++20 # c=value:-std=c++20 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -std=c++23 # c=value:-std=c++23 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option -tile-only # alias=--tile-only arity=bare c=option:-tile-only platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, option -tile-preview # alias=--tile-preview arity=value c=option:-tile-preview platform=darwin-arm64,linux-amd64,linux-arm64 since=13.5
+pkg nvrtc, option -time # alias=--time arity=value c=option:-time platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -use-pch # alias=--use-pch arity=value c=option:-use-pch platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvrtc, option -use_fast_math # alias=--use_fast_math arity=bare c=option:-use_fast_math platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, option -utf-8 # alias=--utf-8 arity=bare c=option:-utf-8 platform=darwin-arm64,linux-amd64,linux-arm64 since=13.4
+pkg nvrtc, option -w # alias=--disable-warnings arity=bare c=option:-w platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type BindFailure struct # c=go:BindFailure platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type BundledHeadersInfo struct # c=nvrtcBundledHeadersInfo platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, Available int32 # c=nvrtcBundledHeadersInfo.available platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, CompressedSize uint # c=nvrtcBundledHeadersInfo.compressedSize platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMajor int32 # c=nvrtcBundledHeadersInfo.cudaVersionMajor platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, CudaVersionMinor int32 # c=nvrtcBundledHeadersInfo.cudaVersionMinor platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, NumFiles uint32 # c=nvrtcBundledHeadersInfo.numFiles platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type BundledHeadersInfo struct, UncompressedSize uint # c=nvrtcBundledHeadersInfo.uncompressedSize platform=darwin-arm64,linux-amd64,linux-arm64 since=13.3
+pkg nvrtc, type CallError struct # c=go:CallError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type Header struct # c=go:Header platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type Header struct, Name string # c=go:Header.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type Header struct, Source string # c=go:Header.Source platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct # c=go:LibraryError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct # c=go:OptionDef platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Arity string # c=go:OptionDef.Arity platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Default string # c=go:OptionDef.Default platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Name string # c=go:OptionDef.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Separator string # c=go:OptionDef.Separator platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Short string # c=go:OptionDef.Short platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type OptionDef struct, Values []string # c=go:OptionDef.Values platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type Program uintptr # c=nvrtcProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type Result int32 # c=nvrtcResult platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type SymbolError struct # c=go:SymbolError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvrtc, var SupportedOptions []OptionDef # c=go:SupportedOptions platform=darwin-arm64,linux-amd64,linux-arm64

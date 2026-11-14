@@ -12,116 +12,116 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"13.3.73","archive_sha256":"206b1ab4979c09b5c32f8bf907c42bc9e16cd7454cf6036f524c45a58d060f93","inputs":[{"path":"pinned/nvvm/cuda-13.3/include/nvvm.h","sha256":"ae202212ab45f24a48c168b5fdb04246831048a7fa65e53b6238e3cf2e981605"},{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/nvvm/cuda-13.3/history-source.json","sha256":"7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"13.4.59","archive_sha256":"8966b24692ef664b77a3d3411a0c82b4960a2d6a179e0281dac0752c5c1518c7","inputs":[{"path":"pinned/nvvm/cuda-13.4/include/nvvm.h","sha256":"8245f53885e2d1c2cf12ecddcbf5f0abc3b6f177616497023241084f07fbd384"},{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/nvvm/cuda-13.4/history-source.json","sha256":"5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"13.5.37","archive_sha256":"8dd4866e387f0ce2259e8dcc91bebdbb59f84c6d4505b3bba46ae91b9a11dd16","inputs":[{"path":"pinned/nvvm/cuda-13.5/include/nvvm.h","sha256":"54832690ffcc64404a2c1f8e24a153b5d4372b31d83acced208e0bf1190d5d3f"},{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/nvvm/cuda-13.5/history-source.json","sha256":"f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"}]}
-pkg nvvm, const ErrCancelled = 10 # c=NVVM_ERROR_CANCELLED platform=darwin-arm64 since=12.8
-pkg nvvm, const ErrCancelled Result # c=NVVM_ERROR_CANCELLED platform=darwin-arm64 since=12.8
-pkg nvvm, const ErrCompilation = 9 # c=NVVM_ERROR_COMPILATION platform=darwin-arm64
-pkg nvvm, const ErrCompilation Result # c=NVVM_ERROR_COMPILATION platform=darwin-arm64
-pkg nvvm, const ErrInvalidInput = 4 # c=NVVM_ERROR_INVALID_INPUT platform=darwin-arm64
-pkg nvvm, const ErrInvalidInput Result # c=NVVM_ERROR_INVALID_INPUT platform=darwin-arm64
-pkg nvvm, const ErrInvalidIr = 6 # c=NVVM_ERROR_INVALID_IR platform=darwin-arm64
-pkg nvvm, const ErrInvalidIr Result # c=NVVM_ERROR_INVALID_IR platform=darwin-arm64
-pkg nvvm, const ErrInvalidOption = 7 # c=NVVM_ERROR_INVALID_OPTION platform=darwin-arm64
-pkg nvvm, const ErrInvalidOption Result # c=NVVM_ERROR_INVALID_OPTION platform=darwin-arm64
-pkg nvvm, const ErrInvalidProgram = 5 # c=NVVM_ERROR_INVALID_PROGRAM platform=darwin-arm64
-pkg nvvm, const ErrInvalidProgram Result # c=NVVM_ERROR_INVALID_PROGRAM platform=darwin-arm64
-pkg nvvm, const ErrIrVersionMismatch = 3 # c=NVVM_ERROR_IR_VERSION_MISMATCH platform=darwin-arm64
-pkg nvvm, const ErrIrVersionMismatch Result # c=NVVM_ERROR_IR_VERSION_MISMATCH platform=darwin-arm64
-pkg nvvm, const ErrNoModuleInProgram = 8 # c=NVVM_ERROR_NO_MODULE_IN_PROGRAM platform=darwin-arm64
-pkg nvvm, const ErrNoModuleInProgram Result # c=NVVM_ERROR_NO_MODULE_IN_PROGRAM platform=darwin-arm64
-pkg nvvm, const ErrOutOfMemory = 1 # c=NVVM_ERROR_OUT_OF_MEMORY platform=darwin-arm64
-pkg nvvm, const ErrOutOfMemory Result # c=NVVM_ERROR_OUT_OF_MEMORY platform=darwin-arm64
-pkg nvvm, const ErrProgramCreationFailure = 2 # c=NVVM_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64
-pkg nvvm, const ErrProgramCreationFailure Result # c=NVVM_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64
-pkg nvvm, const FlagArch = "-arch" # c=go:FlagArch platform=darwin-arm64
-pkg nvvm, const FlagArch ideal-string # c=go:FlagArch platform=darwin-arm64
-pkg nvvm, const FlagFma = "-fma" # c=go:FlagFma platform=darwin-arm64
-pkg nvvm, const FlagFma ideal-string # c=go:FlagFma platform=darwin-arm64
-pkg nvvm, const FlagFtz = "-ftz" # c=go:FlagFtz platform=darwin-arm64
-pkg nvvm, const FlagFtz ideal-string # c=go:FlagFtz platform=darwin-arm64
-pkg nvvm, const FlagG = "-g" # c=go:FlagG platform=darwin-arm64
-pkg nvvm, const FlagG ideal-string # c=go:FlagG platform=darwin-arm64
-pkg nvvm, const FlagGenLTO = "-gen-lto" # c=go:FlagGenLTO platform=darwin-arm64
-pkg nvvm, const FlagGenLTO ideal-string # c=go:FlagGenLTO platform=darwin-arm64
-pkg nvvm, const FlagJumpTableDensity = "-jump-table-density" # c=go:FlagJumpTableDensity platform=darwin-arm64
-pkg nvvm, const FlagJumpTableDensity ideal-string # c=go:FlagJumpTableDensity platform=darwin-arm64
-pkg nvvm, const FlagNVVMLatest = "-nvvm-latest" # c=go:FlagNVVMLatest platform=darwin-arm64
-pkg nvvm, const FlagNVVMLatest ideal-string # c=go:FlagNVVMLatest platform=darwin-arm64
-pkg nvvm, const FlagOpt = "-opt" # c=go:FlagOpt platform=darwin-arm64
-pkg nvvm, const FlagOpt ideal-string # c=go:FlagOpt platform=darwin-arm64
-pkg nvvm, const FlagPTXVersionTarget = "-ptx-version-target" # c=go:FlagPTXVersionTarget platform=darwin-arm64
-pkg nvvm, const FlagPTXVersionTarget ideal-string # c=go:FlagPTXVersionTarget platform=darwin-arm64
-pkg nvvm, const FlagPrecDiv = "-prec-div" # c=go:FlagPrecDiv platform=darwin-arm64
-pkg nvvm, const FlagPrecDiv ideal-string # c=go:FlagPrecDiv platform=darwin-arm64
-pkg nvvm, const FlagPrecSqrt = "-prec-sqrt" # c=go:FlagPrecSqrt platform=darwin-arm64
-pkg nvvm, const FlagPrecSqrt ideal-string # c=go:FlagPrecSqrt platform=darwin-arm64
-pkg nvvm, const Success = 0 # c=NVVM_SUCCESS platform=darwin-arm64
-pkg nvvm, const Success Result # c=NVVM_SUCCESS platform=darwin-arm64
-pkg nvvm, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
-pkg nvvm, func Close() error # c=go:Close platform=darwin-arm64
-pkg nvvm, func ComputeArch(int, int) string # c=go:ComputeArch platform=darwin-arm64
-pkg nvvm, func CreateProgram() (Program, error) # c=nvvmCreateProgram has=HasCreateProgram platform=darwin-arm64
-pkg nvvm, func Has(string) bool # c=go:Has platform=darwin-arm64
-pkg nvvm, func HasAddModuleToProgram() bool # c=go:HasAddModuleToProgram platform=darwin-arm64
-pkg nvvm, func HasCompileProgram() bool # c=go:HasCompileProgram platform=darwin-arm64
-pkg nvvm, func HasCreateProgram() bool # c=go:HasCreateProgram platform=darwin-arm64
-pkg nvvm, func HasDestroyProgram() bool # c=go:HasDestroyProgram platform=darwin-arm64
-pkg nvvm, func HasGetCompiledResult() bool # c=go:HasGetCompiledResult platform=darwin-arm64
-pkg nvvm, func HasGetCompiledResultSize() bool # c=go:HasGetCompiledResultSize platform=darwin-arm64
-pkg nvvm, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64
-pkg nvvm, func HasGetProgramLog() bool # c=go:HasGetProgramLog platform=darwin-arm64
-pkg nvvm, func HasGetProgramLogSize() bool # c=go:HasGetProgramLogSize platform=darwin-arm64
-pkg nvvm, func HasIRVersion() bool # c=go:HasIRVersion platform=darwin-arm64
-pkg nvvm, func HasLLVMVersion() bool # c=go:HasLLVMVersion platform=darwin-arm64
-pkg nvvm, func HasLazyAddModuleToProgram() bool # c=go:HasLazyAddModuleToProgram platform=darwin-arm64
-pkg nvvm, func HasVerifyProgram() bool # c=go:HasVerifyProgram platform=darwin-arm64
-pkg nvvm, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64
-pkg nvvm, func IRVersion() (int32, int32, int32, int32, error) # c=nvvmIRVersion has=HasIRVersion platform=darwin-arm64
-pkg nvvm, func LLVMVersion(string) (int32, error) # c=nvvmLLVMVersion has=HasLLVMVersion platform=darwin-arm64 since=13.1
-pkg nvvm, func Load(string) error # c=go:Load platform=darwin-arm64
-pkg nvvm, func Loaded() bool # c=go:Loaded platform=darwin-arm64
-pkg nvvm, func Path() string # c=go:Path platform=darwin-arm64
-pkg nvvm, func ValidateOption(string) error # c=go:ValidateOption platform=darwin-arm64
-pkg nvvm, func Version() (int32, int32, error) # c=nvvmVersion has=HasVersion platform=darwin-arm64
-pkg nvvm, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
-pkg nvvm, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
-pkg nvvm, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
-pkg nvvm, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
-pkg nvvm, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
-pkg nvvm, method (*Program) Destroy() error # c=nvvmDestroyProgram has=HasDestroyProgram platform=darwin-arm64
-pkg nvvm, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
-pkg nvvm, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
-pkg nvvm, method (Program) AddModuleTo(unsafe.Pointer, uint, string) error # c=nvvmAddModuleToProgram has=HasAddModuleToProgram platform=darwin-arm64
-pkg nvvm, method (Program) Compile(...string) error # c=nvvmCompileProgram has=HasCompileProgram platform=darwin-arm64
-pkg nvvm, method (Program) CompiledResult() ([]uint8, error) # c=nvvmGetCompiledResult has=HasGetCompiledResult platform=darwin-arm64
-pkg nvvm, method (Program) CompiledResultSize() (uint, error) # c=nvvmGetCompiledResultSize has=HasGetCompiledResultSize platform=darwin-arm64
-pkg nvvm, method (Program) LazyAddModuleTo(unsafe.Pointer, uint, string) error # c=nvvmLazyAddModuleToProgram has=HasLazyAddModuleToProgram platform=darwin-arm64
-pkg nvvm, method (Program) Log() (string, error) # c=nvvmGetProgramLog has=HasGetProgramLog platform=darwin-arm64
-pkg nvvm, method (Program) LogSize() (uint, error) # c=nvvmGetProgramLogSize has=HasGetProgramLogSize platform=darwin-arm64
-pkg nvvm, method (Program) Verify(...string) error # c=nvvmVerifyProgram has=HasVerifyProgram platform=darwin-arm64
-pkg nvvm, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
-pkg nvvm, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
-pkg nvvm, method (Result) String() string # c=go:Result.String platform=darwin-arm64
-pkg nvvm, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
-pkg nvvm, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
-pkg nvvm, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
-pkg nvvm, type CallError struct # c=go:CallError platform=darwin-arm64
-pkg nvvm, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
-pkg nvvm, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
-pkg nvvm, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
-pkg nvvm, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
-pkg nvvm, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
-pkg nvvm, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
-pkg nvvm, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
-pkg nvvm, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
-pkg nvvm, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
-pkg nvvm, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
-pkg nvvm, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
-pkg nvvm, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
-pkg nvvm, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
-pkg nvvm, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
-pkg nvvm, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
-pkg nvvm, type Program uintptr # c=nvvmProgram platform=darwin-arm64
-pkg nvvm, type Result int32 # c=nvvmResult platform=darwin-arm64
-pkg nvvm, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
-pkg nvvm, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
-pkg nvvm, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
+pkg nvvm, const ErrCancelled = 10 # c=NVVM_ERROR_CANCELLED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvvm, const ErrCancelled Result # c=NVVM_ERROR_CANCELLED platform=darwin-arm64,linux-amd64,linux-arm64 since=12.8
+pkg nvvm, const ErrCompilation = 9 # c=NVVM_ERROR_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrCompilation Result # c=NVVM_ERROR_COMPILATION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidInput = 4 # c=NVVM_ERROR_INVALID_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidInput Result # c=NVVM_ERROR_INVALID_INPUT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidIr = 6 # c=NVVM_ERROR_INVALID_IR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidIr Result # c=NVVM_ERROR_INVALID_IR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidOption = 7 # c=NVVM_ERROR_INVALID_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidOption Result # c=NVVM_ERROR_INVALID_OPTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidProgram = 5 # c=NVVM_ERROR_INVALID_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrInvalidProgram Result # c=NVVM_ERROR_INVALID_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrIrVersionMismatch = 3 # c=NVVM_ERROR_IR_VERSION_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrIrVersionMismatch Result # c=NVVM_ERROR_IR_VERSION_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrNoModuleInProgram = 8 # c=NVVM_ERROR_NO_MODULE_IN_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrNoModuleInProgram Result # c=NVVM_ERROR_NO_MODULE_IN_PROGRAM platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrOutOfMemory = 1 # c=NVVM_ERROR_OUT_OF_MEMORY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrOutOfMemory Result # c=NVVM_ERROR_OUT_OF_MEMORY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrProgramCreationFailure = 2 # c=NVVM_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const ErrProgramCreationFailure Result # c=NVVM_ERROR_PROGRAM_CREATION_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagArch = "-arch" # c=go:FlagArch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagArch ideal-string # c=go:FlagArch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagFma = "-fma" # c=go:FlagFma platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagFma ideal-string # c=go:FlagFma platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagFtz = "-ftz" # c=go:FlagFtz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagFtz ideal-string # c=go:FlagFtz platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagG = "-g" # c=go:FlagG platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagG ideal-string # c=go:FlagG platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagGenLTO = "-gen-lto" # c=go:FlagGenLTO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagGenLTO ideal-string # c=go:FlagGenLTO platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagJumpTableDensity = "-jump-table-density" # c=go:FlagJumpTableDensity platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagJumpTableDensity ideal-string # c=go:FlagJumpTableDensity platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagNVVMLatest = "-nvvm-latest" # c=go:FlagNVVMLatest platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagNVVMLatest ideal-string # c=go:FlagNVVMLatest platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagOpt = "-opt" # c=go:FlagOpt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagOpt ideal-string # c=go:FlagOpt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPTXVersionTarget = "-ptx-version-target" # c=go:FlagPTXVersionTarget platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPTXVersionTarget ideal-string # c=go:FlagPTXVersionTarget platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPrecDiv = "-prec-div" # c=go:FlagPrecDiv platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPrecDiv ideal-string # c=go:FlagPrecDiv platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPrecSqrt = "-prec-sqrt" # c=go:FlagPrecSqrt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const FlagPrecSqrt ideal-string # c=go:FlagPrecSqrt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const Success = 0 # c=NVVM_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, const Success Result # c=NVVM_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func Close() error # c=go:Close platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func ComputeArch(int, int) string # c=go:ComputeArch platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func CreateProgram() (Program, error) # c=nvvmCreateProgram has=HasCreateProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func Has(string) bool # c=go:Has platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasAddModuleToProgram() bool # c=go:HasAddModuleToProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasCompileProgram() bool # c=go:HasCompileProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasCreateProgram() bool # c=go:HasCreateProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasDestroyProgram() bool # c=go:HasDestroyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasGetCompiledResult() bool # c=go:HasGetCompiledResult platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasGetCompiledResultSize() bool # c=go:HasGetCompiledResultSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasGetErrorString() bool # c=go:HasGetErrorString platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasGetProgramLog() bool # c=go:HasGetProgramLog platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasGetProgramLogSize() bool # c=go:HasGetProgramLogSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasIRVersion() bool # c=go:HasIRVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasLLVMVersion() bool # c=go:HasLLVMVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasLazyAddModuleToProgram() bool # c=go:HasLazyAddModuleToProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasVerifyProgram() bool # c=go:HasVerifyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func HasVersion() bool # c=go:HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func IRVersion() (int32, int32, int32, int32, error) # c=nvvmIRVersion has=HasIRVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func LLVMVersion(string) (int32, error) # c=nvvmLLVMVersion has=HasLLVMVersion platform=darwin-arm64,linux-amd64,linux-arm64 since=13.1
+pkg nvvm, func Load(string) error # c=go:Load platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func Loaded() bool # c=go:Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func Path() string # c=go:Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func ValidateOption(string) error # c=go:ValidateOption platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, func Version() (int32, int32, error) # c=nvvmVersion has=HasVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*Program) Destroy() error # c=nvvmDestroyProgram has=HasDestroyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) AddModuleTo(unsafe.Pointer, uint, string) error # c=nvvmAddModuleToProgram has=HasAddModuleToProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) Compile(...string) error # c=nvvmCompileProgram has=HasCompileProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) CompiledResult() ([]uint8, error) # c=nvvmGetCompiledResult has=HasGetCompiledResult platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) CompiledResultSize() (uint, error) # c=nvvmGetCompiledResultSize has=HasGetCompiledResultSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) LazyAddModuleTo(unsafe.Pointer, uint, string) error # c=nvvmLazyAddModuleToProgram has=HasLazyAddModuleToProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) Log() (string, error) # c=nvvmGetProgramLog has=HasGetProgramLog platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) LogSize() (uint, error) # c=nvvmGetProgramLogSize has=HasGetProgramLogSize platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Program) Verify(...string) error # c=nvvmVerifyProgram has=HasVerifyProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, method (Result) String() string # c=go:Result.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type BindFailure struct # c=go:BindFailure platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type CallError struct # c=go:CallError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct # c=go:LibraryError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type Program uintptr # c=nvvmProgram platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type Result int32 # c=nvvmResult platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type SymbolError struct # c=go:SymbolError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg nvvm, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64,linux-amd64,linux-arm64

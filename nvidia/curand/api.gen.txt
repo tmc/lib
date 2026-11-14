@@ -12,242 +12,242 @@
 # release: {"release":"13.3","profile":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","component_version":"10.4.3.29","archive_sha256":"0218e62ab413e435dcd0274ec8e63b62214e6aba8519201061d1597e73caadbb","inputs":[{"path":"profiles/linux-x86_64/cuda-13.3.1/redistrib.json","sha256":"58355f38d69a631090630c62119ef037b9e0df8a39d8c3600d318e835ffb45c6"},{"path":"pinned/curand/cuda-13.3/history-source.json","sha256":"1bde7683dba4dec3e5a763d7a1feedd0846a18b7bc82596326e42e5ef5ca7609"},{"path":"pinned/curand/cuda-13.3/include/curand.h","sha256":"fb12e35bc4e7b298d220b50560df876d074ca97707ca59ac464dfb7b26c8a19a"},{"path":"pinned/driver/cuda-13.3/history-source.json","sha256":"e187c47cf0d9ab87f277cabf88ba777d19401252e8d08287076bf738897681a9"},{"path":"pinned/driver/cuda-13.3/include/vector_functions.hpp","sha256":"4d2ef3eff9431eba4e3fe0ae7e2121d24013afb0b7660b40531b1641d9010541"},{"path":"pinned/driver/cuda-13.3/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.3/include/vector_functions.h","sha256":"f15e2cc5f6b26a617143551b8aed48bd74e5d997ecbe9e3a7abe7cb430262d6b"},{"path":"pinned/driver/cuda-13.3/include/cuda_runtime.h","sha256":"c93f92894cabfeafab0c1b7c575b8c932416e2959f8046ef19b79eb82199b6ae"},{"path":"pinned/driver/cuda-13.3/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.3/include/channel_descriptor.h","sha256":"b78717961fe4aa0c3529fd5e6260331746249bd59b5fad1eebfdc7bc12ba9d1a"},{"path":"pinned/driver/cuda-13.3/include/driver_types.h","sha256":"b37eb334124c5e43cfa2baa087aa128b44ddd8913da476ca0e92358d5d1be9c4"},{"path":"pinned/driver/cuda-13.3/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.3/include/driver_functions.h","sha256":"70ddc88d1033d8c8f63e3df94b2c4922464d0c3bac9c9a9aab305d333a5029b0"},{"path":"pinned/driver/cuda-13.3/include/cuda_runtime_api.h","sha256":"a848e416776a49904e8bace4bd377c0c5b379461e6bb2fb8accb7e6162c3a96d"},{"path":"pinned/driver/cuda-13.3/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.3/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.3/include/library_types.h","sha256":"7ccccd9cf42214386170704865517bbbf83702d6bbb5e0c0cba3fc3a48cbd29d"},{"path":"pinned/driver/cuda-13.3/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.3/history-source.json","sha256":"7da12da22705128c17542f617c090e063c9716bebb256bd9cb3598ca46d7f766"},{"path":"pinned/cuda_crt/cuda-13.3/history-source.json","sha256":"0387e718b2a5ace8cc64240c4b923280f8ce0f0842d55cd9dc0b03f5dbab5de8"},{"path":"pinned/cuda_crt/cuda-13.3/include/crt/host_defines.h","sha256":"dbabf0f8e8461362addf1bd4a04b6878923aa9be997352baf0bab7af7b9e47e1"},{"path":"pinned/cuda_crt/cuda-13.3/include/crt/host_config.h","sha256":"65f961e3ab30696260ea638335d0b67ea04f8c5fb9cb1267b9fa5e550f6beafd"}]}
 # release: {"release":"13.4","profile":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","component_version":"10.4.4.49","archive_sha256":"f08512d67cf25de22026638127a1635280e594b03a92f0592d33acfacad4c7fc","inputs":[{"path":"profiles/linux-x86_64/cuda-13.4.1/redistrib.json","sha256":"ca3cea116f42250462fbbfe45337c64faaec0ad0fc34166901b4040c79706e61"},{"path":"pinned/curand/cuda-13.4/history-source.json","sha256":"702fc65a7da262c66c528be4ebdb8468f40ea05f526a0d05f43576c803e01d19"},{"path":"pinned/curand/cuda-13.4/include/curand.h","sha256":"86cb0a012918ea37daa8bddaac5d63827343b76f8929e6f916d894b37d02bf45"},{"path":"pinned/driver/cuda-13.4/history-source.json","sha256":"a40c0d2721bc77a9f56076138e52c5bd749149dc924381fd3dfa081a6d4b0de2"},{"path":"pinned/driver/cuda-13.4/include/vector_functions.hpp","sha256":"4d2ef3eff9431eba4e3fe0ae7e2121d24013afb0b7660b40531b1641d9010541"},{"path":"pinned/driver/cuda-13.4/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.4/include/vector_functions.h","sha256":"f15e2cc5f6b26a617143551b8aed48bd74e5d997ecbe9e3a7abe7cb430262d6b"},{"path":"pinned/driver/cuda-13.4/include/cuda_runtime.h","sha256":"c93f92894cabfeafab0c1b7c575b8c932416e2959f8046ef19b79eb82199b6ae"},{"path":"pinned/driver/cuda-13.4/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.4/include/channel_descriptor.h","sha256":"b78717961fe4aa0c3529fd5e6260331746249bd59b5fad1eebfdc7bc12ba9d1a"},{"path":"pinned/driver/cuda-13.4/include/driver_types.h","sha256":"601cc73210a046d029e25f189ade5d02004aaa6c045a5100be80b5d5e52b5e57"},{"path":"pinned/driver/cuda-13.4/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.4/include/driver_functions.h","sha256":"70ddc88d1033d8c8f63e3df94b2c4922464d0c3bac9c9a9aab305d333a5029b0"},{"path":"pinned/driver/cuda-13.4/include/cuda_runtime_api.h","sha256":"2c6732345e9662d91733f5e45fa9c76c955640ef02c4bf17ceb7f1bcc209d3de"},{"path":"pinned/driver/cuda-13.4/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.4/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.4/include/library_types.h","sha256":"f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"},{"path":"pinned/driver/cuda-13.4/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.4/history-source.json","sha256":"5cae9af086f4e1e3cd6d9de394191ec36c23a2caf24b025adc67f6b240776a8f"},{"path":"pinned/cuda_crt/cuda-13.4/history-source.json","sha256":"0c85ed790907803ce81f6497910c49394d061a707f1c305274a5e3747bc635c2"},{"path":"pinned/cuda_crt/cuda-13.4/include/crt/host_config.h","sha256":"1a604ce8662bfbd92a548f080a0183adbf3e216e1fac9afdab8211858e533bae"},{"path":"pinned/cuda_crt/cuda-13.4/include/crt/host_defines.h","sha256":"11b67879d28c09ee4b1aba1ebeeae7c62a0af7be8bcb6ffd499c34f10981e288"}]}
 # release: {"release":"13.5","profile":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","component_version":"10.4.5.25","archive_sha256":"b58397cff0012cf2d143fca148aa7a58831b758cfaf2d4433f35cf267ea9b19b","inputs":[{"path":"profiles/linux-x86_64/cuda-13.5.0/redistrib.json","sha256":"401529e951b845788177f999c0756c520c4d0db1cd4cd05c0a295e331884b596"},{"path":"pinned/curand/cuda-13.5/history-source.json","sha256":"c6dab3377c3f702eeb0d3d3ebb0bdbffd328ab57febe345baa7a33f46573474d"},{"path":"pinned/curand/cuda-13.5/include/curand.h","sha256":"c26087dd7ff6b8715aba28a3f2333f9b5b2fb9e0d6f74008513ddc1b78a5ea4e"},{"path":"pinned/driver/cuda-13.5/history-source.json","sha256":"284d40920589ccc07107d8c4f83d54a1c25b8ba671dec75e96a9dd9e800eb14a"},{"path":"pinned/driver/cuda-13.5/include/vector_functions.hpp","sha256":"4d2ef3eff9431eba4e3fe0ae7e2121d24013afb0b7660b40531b1641d9010541"},{"path":"pinned/driver/cuda-13.5/include/builtin_types.h","sha256":"2714fd55fdaadac9f14c138bf400b33666334d60023b654e554bb529d16deff8"},{"path":"pinned/driver/cuda-13.5/include/vector_functions.h","sha256":"f15e2cc5f6b26a617143551b8aed48bd74e5d997ecbe9e3a7abe7cb430262d6b"},{"path":"pinned/driver/cuda-13.5/include/cuda_runtime.h","sha256":"c93f92894cabfeafab0c1b7c575b8c932416e2959f8046ef19b79eb82199b6ae"},{"path":"pinned/driver/cuda-13.5/include/texture_types.h","sha256":"ef79ed57283cafc7f32b2e55224eb2baf0b8e460de59ea5a2c8a8893e337462f"},{"path":"pinned/driver/cuda-13.5/include/channel_descriptor.h","sha256":"b78717961fe4aa0c3529fd5e6260331746249bd59b5fad1eebfdc7bc12ba9d1a"},{"path":"pinned/driver/cuda-13.5/include/driver_types.h","sha256":"ba262fae44f216b4e817c010af4dc294985a0ff2857a16f1d83fc015651818ca"},{"path":"pinned/driver/cuda-13.5/include/cuda_device_runtime_api.h","sha256":"0a159d4210c02213df336c8582700b617d6d298a7d74d9eb16c561bc5f4e9b7c"},{"path":"pinned/driver/cuda-13.5/include/driver_functions.h","sha256":"70ddc88d1033d8c8f63e3df94b2c4922464d0c3bac9c9a9aab305d333a5029b0"},{"path":"pinned/driver/cuda-13.5/include/cuda_runtime_api.h","sha256":"f342678b8b0946910724763f45c33539a496257eebd38065465db8ab0b0737e3"},{"path":"pinned/driver/cuda-13.5/include/surface_types.h","sha256":"5e41570f59c76de48c81a8d1f94244f6e43b4c1cb32678dd9d42f8fb21a2b9f9"},{"path":"pinned/driver/cuda-13.5/include/vector_types.h","sha256":"ded087a2c3ca89fd3a5150589175aca0aa4714357016209ea3e7a51f94845e75"},{"path":"pinned/driver/cuda-13.5/include/library_types.h","sha256":"f75e715c673c5058112b60a0f3ed9dc529150f641bd21d868a20612d1da77f5f"},{"path":"pinned/driver/cuda-13.5/include/device_types.h","sha256":"d8b171a190493e80395741f511b29311a5c38b718324fb7338f7511c36ae7084"},{"path":"pinned/nvvm/cuda-13.5/history-source.json","sha256":"f1eaa3d68e89d59595a0fd796beb57a9a82b70b3873f32fbcc614c1371c67050"},{"path":"pinned/cuda_crt/cuda-13.5/history-source.json","sha256":"2fa0e551ab966ad8c4b6cdb9866909dcf1cda36b8a87de0ac3399a02a7195d89"},{"path":"pinned/cuda_crt/cuda-13.5/include/crt/host_config.h","sha256":"1a604ce8662bfbd92a548f080a0183adbf3e216e1fac9afdab8211858e533bae"},{"path":"pinned/cuda_crt/cuda-13.5/include/crt/host_defines.h","sha256":"263c17b5d4847692246c7002232a0269c9a111c9d50ad2cd3449baef58a6004b"}]}
-pkg curand, const BinarySearch = 6 # c=CURAND_BINARY_SEARCH platform=darwin-arm64
-pkg curand, const BinarySearch MethodT # c=CURAND_BINARY_SEARCH platform=darwin-arm64
-pkg curand, const CURAND_DirectionVectors32Joekuo6 = 101 # c=CURAND_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_DirectionVectors32Joekuo6 DirectionVectorSet # c=CURAND_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_DirectionVectors64Joekuo6 = 103 # c=CURAND_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_DirectionVectors64Joekuo6 DirectionVectorSet # c=CURAND_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoBest = 100 # c=CURAND_ORDERING_PSEUDO_BEST platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoBest Ordering # c=CURAND_ORDERING_PSEUDO_BEST platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoDefault = 101 # c=CURAND_ORDERING_PSEUDO_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoDefault Ordering # c=CURAND_ORDERING_PSEUDO_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoDynamic = 104 # c=CURAND_ORDERING_PSEUDO_DYNAMIC platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoDynamic Ordering # c=CURAND_ORDERING_PSEUDO_DYNAMIC platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoLegacy = 103 # c=CURAND_ORDERING_PSEUDO_LEGACY platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoLegacy Ordering # c=CURAND_ORDERING_PSEUDO_LEGACY platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoSeeded = 102 # c=CURAND_ORDERING_PSEUDO_SEEDED platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_PseudoSeeded Ordering # c=CURAND_ORDERING_PSEUDO_SEEDED platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_QuasiDefault = 201 # c=CURAND_ORDERING_QUASI_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_ORDERING_QuasiDefault Ordering # c=CURAND_ORDERING_QUASI_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoDefault = 100 # c=CURAND_RNG_PSEUDO_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoDefault RngType # c=CURAND_RNG_PSEUDO_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMrg32k3a = 121 # c=CURAND_RNG_PSEUDO_MRG32K3A platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMrg32k3a RngType # c=CURAND_RNG_PSEUDO_MRG32K3A platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMt19937 = 142 # c=CURAND_RNG_PSEUDO_MT19937 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMt19937 RngType # c=CURAND_RNG_PSEUDO_MT19937 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMtgp32 = 141 # c=CURAND_RNG_PSEUDO_MTGP32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoMtgp32 RngType # c=CURAND_RNG_PSEUDO_MTGP32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoPhilox43210 = 161 # c=CURAND_RNG_PSEUDO_PHILOX4_32_10 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoPhilox43210 RngType # c=CURAND_RNG_PSEUDO_PHILOX4_32_10 platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoXorwow = 101 # c=CURAND_RNG_PSEUDO_XORWOW platform=darwin-arm64
-pkg curand, const CURAND_RNG_PseudoXorwow RngType # c=CURAND_RNG_PSEUDO_XORWOW platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiDefault = 200 # c=CURAND_RNG_QUASI_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiDefault RngType # c=CURAND_RNG_QUASI_DEFAULT platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiScrambledSobol32 = 202 # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiScrambledSobol32 RngType # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiScrambledSobol64 = 204 # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL64 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiScrambledSobol64 RngType # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL64 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiSobol32 = 201 # c=CURAND_RNG_QUASI_SOBOL32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiSobol32 RngType # c=CURAND_RNG_QUASI_SOBOL32 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiSobol64 = 203 # c=CURAND_RNG_QUASI_SOBOL64 platform=darwin-arm64
-pkg curand, const CURAND_RNG_QuasiSobol64 RngType # c=CURAND_RNG_QUASI_SOBOL64 platform=darwin-arm64
-pkg curand, const CURAND_RNG_Test = 0 # c=CURAND_RNG_TEST platform=darwin-arm64
-pkg curand, const CURAND_RNG_Test RngType # c=CURAND_RNG_TEST platform=darwin-arm64
-pkg curand, const CURAND_ScrambledDirectionVectors32Joekuo6 = 102 # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_ScrambledDirectionVectors32Joekuo6 DirectionVectorSet # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_ScrambledDirectionVectors64Joekuo6 = 104 # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64
-pkg curand, const CURAND_ScrambledDirectionVectors64Joekuo6 DirectionVectorSet # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64
-pkg curand, const ChooseBest = 0 # c=CURAND_CHOOSE_BEST platform=darwin-arm64
-pkg curand, const ChooseBest MethodT # c=CURAND_CHOOSE_BEST platform=darwin-arm64
-pkg curand, const Definition = 12 # c=CURAND_DEFINITION platform=darwin-arm64
-pkg curand, const Definition MethodT # c=CURAND_DEFINITION platform=darwin-arm64
-pkg curand, const DeviceApi = 9 # c=CURAND_DEVICE_API platform=darwin-arm64
-pkg curand, const DeviceApi MethodT # c=CURAND_DEVICE_API platform=darwin-arm64
-pkg curand, const DiscreteGauss = 7 # c=CURAND_DISCRETE_GAUSS platform=darwin-arm64
-pkg curand, const DiscreteGauss MethodT # c=CURAND_DISCRETE_GAUSS platform=darwin-arm64
-pkg curand, const ErrAllocationFailed = 102 # c=CURAND_STATUS_ALLOCATION_FAILED platform=darwin-arm64
-pkg curand, const ErrAllocationFailed Result # c=CURAND_STATUS_ALLOCATION_FAILED platform=darwin-arm64
-pkg curand, const ErrArchMismatch = 204 # c=CURAND_STATUS_ARCH_MISMATCH platform=darwin-arm64
-pkg curand, const ErrArchMismatch Result # c=CURAND_STATUS_ARCH_MISMATCH platform=darwin-arm64
-pkg curand, const ErrDoublePrecisionRequired = 106 # c=CURAND_STATUS_DOUBLE_PRECISION_REQUIRED platform=darwin-arm64
-pkg curand, const ErrDoublePrecisionRequired Result # c=CURAND_STATUS_DOUBLE_PRECISION_REQUIRED platform=darwin-arm64
-pkg curand, const ErrInitializationFailed = 203 # c=CURAND_STATUS_INITIALIZATION_FAILED platform=darwin-arm64
-pkg curand, const ErrInitializationFailed Result # c=CURAND_STATUS_INITIALIZATION_FAILED platform=darwin-arm64
-pkg curand, const ErrInternalError = 999 # c=CURAND_STATUS_INTERNAL_ERROR platform=darwin-arm64
-pkg curand, const ErrInternalError Result # c=CURAND_STATUS_INTERNAL_ERROR platform=darwin-arm64
-pkg curand, const ErrLaunchFailure = 201 # c=CURAND_STATUS_LAUNCH_FAILURE platform=darwin-arm64
-pkg curand, const ErrLaunchFailure Result # c=CURAND_STATUS_LAUNCH_FAILURE platform=darwin-arm64
-pkg curand, const ErrLengthNotMultiple = 105 # c=CURAND_STATUS_LENGTH_NOT_MULTIPLE platform=darwin-arm64
-pkg curand, const ErrLengthNotMultiple Result # c=CURAND_STATUS_LENGTH_NOT_MULTIPLE platform=darwin-arm64
-pkg curand, const ErrNotInitialized = 101 # c=CURAND_STATUS_NOT_INITIALIZED platform=darwin-arm64
-pkg curand, const ErrNotInitialized Result # c=CURAND_STATUS_NOT_INITIALIZED platform=darwin-arm64
-pkg curand, const ErrOutOfRange = 104 # c=CURAND_STATUS_OUT_OF_RANGE platform=darwin-arm64
-pkg curand, const ErrOutOfRange Result # c=CURAND_STATUS_OUT_OF_RANGE platform=darwin-arm64
-pkg curand, const ErrPreexistingFailure = 202 # c=CURAND_STATUS_PREEXISTING_FAILURE platform=darwin-arm64
-pkg curand, const ErrPreexistingFailure Result # c=CURAND_STATUS_PREEXISTING_FAILURE platform=darwin-arm64
-pkg curand, const ErrTypeError = 103 # c=CURAND_STATUS_TYPE_ERROR platform=darwin-arm64
-pkg curand, const ErrTypeError Result # c=CURAND_STATUS_TYPE_ERROR platform=darwin-arm64
-pkg curand, const ErrVersionMismatch = 100 # c=CURAND_STATUS_VERSION_MISMATCH platform=darwin-arm64
-pkg curand, const ErrVersionMismatch Result # c=CURAND_STATUS_VERSION_MISMATCH platform=darwin-arm64
-pkg curand, const FastRejection = 10 # c=CURAND_FAST_REJECTION platform=darwin-arm64
-pkg curand, const FastRejection MethodT # c=CURAND_FAST_REJECTION platform=darwin-arm64
-pkg curand, const Hitr = 3 # c=CURAND_HITR platform=darwin-arm64
-pkg curand, const Hitr MethodT # c=CURAND_HITR platform=darwin-arm64
-pkg curand, const Itr = 1 # c=CURAND_ITR platform=darwin-arm64
-pkg curand, const Itr MethodT # c=CURAND_ITR platform=darwin-arm64
-pkg curand, const Knuth = 2 # c=CURAND_KNUTH platform=darwin-arm64
-pkg curand, const Knuth MethodT # c=CURAND_KNUTH platform=darwin-arm64
-pkg curand, const M1 = 4 # c=CURAND_M1 platform=darwin-arm64
-pkg curand, const M1 MethodT # c=CURAND_M1 platform=darwin-arm64
-pkg curand, const M2 = 5 # c=CURAND_M2 platform=darwin-arm64
-pkg curand, const M2 MethodT # c=CURAND_M2 platform=darwin-arm64
-pkg curand, const MajorVersion = 0 # c=MAJOR_VERSION platform=darwin-arm64
-pkg curand, const MajorVersion LibraryPropertyType # c=MAJOR_VERSION platform=darwin-arm64
-pkg curand, const MinorVersion = 1 # c=MINOR_VERSION platform=darwin-arm64
-pkg curand, const MinorVersion LibraryPropertyType # c=MINOR_VERSION platform=darwin-arm64
-pkg curand, const N3RD = 11 # c=CURAND_3RD platform=darwin-arm64
-pkg curand, const N3RD MethodT # c=CURAND_3RD platform=darwin-arm64
-pkg curand, const PatchLevel = 2 # c=PATCH_LEVEL platform=darwin-arm64
-pkg curand, const PatchLevel LibraryPropertyType # c=PATCH_LEVEL platform=darwin-arm64
-pkg curand, const Poisson = 13 # c=CURAND_POISSON platform=darwin-arm64
-pkg curand, const Poisson MethodT # c=CURAND_POISSON platform=darwin-arm64
-pkg curand, const Rejection = 8 # c=CURAND_REJECTION platform=darwin-arm64
-pkg curand, const Rejection MethodT # c=CURAND_REJECTION platform=darwin-arm64
-pkg curand, const Success = 0 # c=CURAND_STATUS_SUCCESS platform=darwin-arm64
-pkg curand, const Success Result # c=CURAND_STATUS_SUCCESS platform=darwin-arm64
-pkg curand, const VerBuild = 25 # c=CURAND_VER_BUILD platform=darwin-arm64
-pkg curand, const VerBuild ideal-int # c=CURAND_VER_BUILD platform=darwin-arm64
-pkg curand, const VerMajor = 10 # c=CURAND_VER_MAJOR platform=darwin-arm64
-pkg curand, const VerMajor ideal-int # c=CURAND_VER_MAJOR platform=darwin-arm64
-pkg curand, const VerMinor = 4 # c=CURAND_VER_MINOR platform=darwin-arm64
-pkg curand, const VerMinor ideal-int # c=CURAND_VER_MINOR platform=darwin-arm64
-pkg curand, const VerPatch = 5 # c=CURAND_VER_PATCH platform=darwin-arm64
-pkg curand, const VerPatch ideal-int # c=CURAND_VER_PATCH platform=darwin-arm64
-pkg curand, const Version = 10405 # c=go:Version platform=darwin-arm64
-pkg curand, const Version ideal-int # c=go:Version platform=darwin-arm64
-pkg curand, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64
-pkg curand, func Close() error # c=go:Close platform=darwin-arm64
-pkg curand, func CreateGenerator(RngType) (Generator, error) # c=curandCreateGenerator has=HasCreateGenerator platform=darwin-arm64
-pkg curand, func CreateGeneratorHost(RngType) (Generator, error) # c=curandCreateGeneratorHost has=HasCreateGeneratorHost platform=darwin-arm64
-pkg curand, func CreatePoissonDistribution(float64) (DiscreteDistribution, error) # c=curandCreatePoissonDistribution has=HasCreatePoissonDistribution platform=darwin-arm64
-pkg curand, func GetDirectionVectors32(DirectionVectorSet) (*DirectionVectors32, error) # c=curandGetDirectionVectors32 has=HasGetDirectionVectors32 platform=darwin-arm64
-pkg curand, func GetDirectionVectors64(DirectionVectorSet) (*DirectionVectors64, error) # c=curandGetDirectionVectors64 has=HasGetDirectionVectors64 platform=darwin-arm64
-pkg curand, func GetProperty(LibraryPropertyType) (int32, error) # c=curandGetProperty has=HasGetProperty platform=darwin-arm64
-pkg curand, func GetScrambleConstants32() (*uint32, error) # c=curandGetScrambleConstants32 has=HasGetScrambleConstants32 platform=darwin-arm64
-pkg curand, func GetScrambleConstants64() (*uint64, error) # c=curandGetScrambleConstants64 has=HasGetScrambleConstants64 platform=darwin-arm64
-pkg curand, func GetVersion() (int32, error) # c=curandGetVersion has=HasGetVersion platform=darwin-arm64
-pkg curand, func Has(string) bool # c=go:Has platform=darwin-arm64
-pkg curand, func HasCreateGenerator() bool # c=go:HasCreateGenerator platform=darwin-arm64
-pkg curand, func HasCreateGeneratorHost() bool # c=go:HasCreateGeneratorHost platform=darwin-arm64
-pkg curand, func HasCreatePoissonDistribution() bool # c=go:HasCreatePoissonDistribution platform=darwin-arm64
-pkg curand, func HasDestroyDistribution() bool # c=go:HasDestroyDistribution platform=darwin-arm64
-pkg curand, func HasDestroyGenerator() bool # c=go:HasDestroyGenerator platform=darwin-arm64
-pkg curand, func HasGenerate() bool # c=go:HasGenerate platform=darwin-arm64
-pkg curand, func HasGenerateBinomial() bool # c=go:HasGenerateBinomial platform=darwin-arm64
-pkg curand, func HasGenerateLogNormal() bool # c=go:HasGenerateLogNormal platform=darwin-arm64
-pkg curand, func HasGenerateLogNormalDouble() bool # c=go:HasGenerateLogNormalDouble platform=darwin-arm64
-pkg curand, func HasGenerateLongLong() bool # c=go:HasGenerateLongLong platform=darwin-arm64
-pkg curand, func HasGenerateNormal() bool # c=go:HasGenerateNormal platform=darwin-arm64
-pkg curand, func HasGenerateNormalDouble() bool # c=go:HasGenerateNormalDouble platform=darwin-arm64
-pkg curand, func HasGeneratePoisson() bool # c=go:HasGeneratePoisson platform=darwin-arm64
-pkg curand, func HasGenerateSeeds() bool # c=go:HasGenerateSeeds platform=darwin-arm64
-pkg curand, func HasGenerateUniform() bool # c=go:HasGenerateUniform platform=darwin-arm64
-pkg curand, func HasGenerateUniformDouble() bool # c=go:HasGenerateUniformDouble platform=darwin-arm64
-pkg curand, func HasGetDirectionVectors32() bool # c=go:HasGetDirectionVectors32 platform=darwin-arm64
-pkg curand, func HasGetDirectionVectors64() bool # c=go:HasGetDirectionVectors64 platform=darwin-arm64
-pkg curand, func HasGetProperty() bool # c=go:HasGetProperty platform=darwin-arm64
-pkg curand, func HasGetScrambleConstants32() bool # c=go:HasGetScrambleConstants32 platform=darwin-arm64
-pkg curand, func HasGetScrambleConstants64() bool # c=go:HasGetScrambleConstants64 platform=darwin-arm64
-pkg curand, func HasGetVersion() bool # c=go:HasGetVersion platform=darwin-arm64
-pkg curand, func HasSetGeneratorOffset() bool # c=go:HasSetGeneratorOffset platform=darwin-arm64
-pkg curand, func HasSetGeneratorOrdering() bool # c=go:HasSetGeneratorOrdering platform=darwin-arm64
-pkg curand, func HasSetPseudoRandomGeneratorSeed() bool # c=go:HasSetPseudoRandomGeneratorSeed platform=darwin-arm64
-pkg curand, func HasSetQuasiRandomGeneratorDimensions() bool # c=go:HasSetQuasiRandomGeneratorDimensions platform=darwin-arm64
-pkg curand, func HasSetStream() bool # c=go:HasSetStream platform=darwin-arm64
-pkg curand, func Load(string) error # c=go:Load platform=darwin-arm64
-pkg curand, func Loaded() bool # c=go:Loaded platform=darwin-arm64
-pkg curand, func Path() string # c=go:Path platform=darwin-arm64
-pkg curand, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64
-pkg curand, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64
-pkg curand, method (*DiscreteDistribution) Close() error # c=curandDestroyDistribution has=HasDestroyDistribution platform=darwin-arm64
-pkg curand, method (*Generator) Close() error # c=curandDestroyGenerator has=HasDestroyGenerator platform=darwin-arm64
-pkg curand, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64
-pkg curand, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64
-pkg curand, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64
-pkg curand, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64
-pkg curand, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64
-pkg curand, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64
-pkg curand, method (DirectionVectorSet) String() string # c=go:DirectionVectorSet.String platform=darwin-arm64
-pkg curand, method (Generator) Generate(driver.DevicePtr, uint) error # c=curandGenerate has=HasGenerate platform=darwin-arm64
-pkg curand, method (Generator) GenerateBinomial(driver.DevicePtr, uint, uint32, float64) error # c=curandGenerateBinomial has=HasGenerateBinomial platform=darwin-arm64
-pkg curand, method (Generator) GenerateBinomialHost([]uint32, uint32, float64) error # c=curandGenerateBinomial platform=darwin-arm64
-pkg curand, method (Generator) GenerateHost([]uint32) error # c=curandGenerate platform=darwin-arm64
-pkg curand, method (Generator) GenerateLogNormal(driver.DevicePtr, uint, float32, float32) error # c=curandGenerateLogNormal has=HasGenerateLogNormal platform=darwin-arm64
-pkg curand, method (Generator) GenerateLogNormalDouble(driver.DevicePtr, uint, float64, float64) error # c=curandGenerateLogNormalDouble has=HasGenerateLogNormalDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateLogNormalDoubleHost([]float64, float64, float64) error # c=curandGenerateLogNormalDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateLogNormalHost([]float32, float32, float32) error # c=curandGenerateLogNormal platform=darwin-arm64
-pkg curand, method (Generator) GenerateLongLong(driver.DevicePtr, uint) error # c=curandGenerateLongLong has=HasGenerateLongLong platform=darwin-arm64
-pkg curand, method (Generator) GenerateLongLongHost([]uint64) error # c=curandGenerateLongLong platform=darwin-arm64
-pkg curand, method (Generator) GenerateNormal(driver.DevicePtr, uint, float32, float32) error # c=curandGenerateNormal has=HasGenerateNormal platform=darwin-arm64
-pkg curand, method (Generator) GenerateNormalDouble(driver.DevicePtr, uint, float64, float64) error # c=curandGenerateNormalDouble has=HasGenerateNormalDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateNormalDoubleHost([]float64, float64, float64) error # c=curandGenerateNormalDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateNormalHost([]float32, float32, float32) error # c=curandGenerateNormal platform=darwin-arm64
-pkg curand, method (Generator) GeneratePoisson(driver.DevicePtr, uint, float64) error # c=curandGeneratePoisson has=HasGeneratePoisson platform=darwin-arm64
-pkg curand, method (Generator) GeneratePoissonHost([]uint32, float64) error # c=curandGeneratePoisson platform=darwin-arm64
-pkg curand, method (Generator) GenerateSeeds() error # c=curandGenerateSeeds has=HasGenerateSeeds platform=darwin-arm64
-pkg curand, method (Generator) GenerateUniform(driver.DevicePtr, uint) error # c=curandGenerateUniform has=HasGenerateUniform platform=darwin-arm64
-pkg curand, method (Generator) GenerateUniformDouble(driver.DevicePtr, uint) error # c=curandGenerateUniformDouble has=HasGenerateUniformDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateUniformDoubleHost([]float64) error # c=curandGenerateUniformDouble platform=darwin-arm64
-pkg curand, method (Generator) GenerateUniformHost([]float32) error # c=curandGenerateUniform platform=darwin-arm64
-pkg curand, method (Generator) SetOffset(uint64) error # c=curandSetGeneratorOffset has=HasSetGeneratorOffset platform=darwin-arm64
-pkg curand, method (Generator) SetOrdering(Ordering) error # c=curandSetGeneratorOrdering has=HasSetGeneratorOrdering platform=darwin-arm64
-pkg curand, method (Generator) SetPseudoRandomGeneratorSeed(uint64) error # c=curandSetPseudoRandomGeneratorSeed has=HasSetPseudoRandomGeneratorSeed platform=darwin-arm64
-pkg curand, method (Generator) SetQuasiRandomGeneratorDimensions(uint32) error # c=curandSetQuasiRandomGeneratorDimensions has=HasSetQuasiRandomGeneratorDimensions platform=darwin-arm64
-pkg curand, method (Generator) SetStream(driver.Stream) error # c=curandSetStream has=HasSetStream platform=darwin-arm64
-pkg curand, method (MethodT) String() string # c=go:MethodT.String platform=darwin-arm64
-pkg curand, method (Ordering) String() string # c=go:Ordering.String platform=darwin-arm64
-pkg curand, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64
-pkg curand, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64
-pkg curand, method (Result) String() string # c=go:Result.String platform=darwin-arm64
-pkg curand, method (RngType) String() string # c=go:RngType.String platform=darwin-arm64
-pkg curand, type BindFailure struct # c=go:BindFailure platform=darwin-arm64
-pkg curand, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64
-pkg curand, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64
-pkg curand, type CallError struct # c=go:CallError platform=darwin-arm64
-pkg curand, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64
-pkg curand, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64
-pkg curand, type DirectionVectorSet int32 # c=curandDirectionVectorSet_t platform=darwin-arm64
-pkg curand, type DirectionVectors32 [32]uint32 # c=curandDirectionVectors32_t platform=darwin-arm64
-pkg curand, type DirectionVectors64 [64]uint64 # c=curandDirectionVectors64_t platform=darwin-arm64
-pkg curand, type DiscreteDistribution uintptr # c=curandDiscreteDistribution_t platform=darwin-arm64
-pkg curand, type Distributionm2shiftT uintptr # c=curandDistributionM2Shift_t platform=darwin-arm64
-pkg curand, type DistributionshiftT uintptr # c=curandDistributionShift_t platform=darwin-arm64
-pkg curand, type Generator uintptr # c=curandGenerator_t platform=darwin-arm64
-pkg curand, type Histogramm2T uintptr # c=curandHistogramM2_t platform=darwin-arm64
-pkg curand, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64
-pkg curand, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64
-pkg curand, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64
-pkg curand, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64
-pkg curand, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64
-pkg curand, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64
-pkg curand, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64
-pkg curand, type LibraryError struct # c=go:LibraryError platform=darwin-arm64
-pkg curand, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64
-pkg curand, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64
-pkg curand, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64
-pkg curand, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64
-pkg curand, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64
-pkg curand, type LibraryPropertyType int32 # c=libraryPropertyType_t platform=darwin-arm64
-pkg curand, type MethodT int32 # c=curandMethod_t platform=darwin-arm64
-pkg curand, type Ordering int32 # c=curandOrdering_t platform=darwin-arm64
-pkg curand, type Result int32 # c=curandStatus_t platform=darwin-arm64
-pkg curand, type RngType int32 # c=curandRngType_t platform=darwin-arm64
-pkg curand, type SymbolError struct # c=go:SymbolError platform=darwin-arm64
-pkg curand, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64
-pkg curand, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64
-pkg curand, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64
-pkg curand, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64
-pkg curand, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64
-pkg curand, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64
-pkg curand, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64
+pkg curand, const BinarySearch = 6 # c=CURAND_BINARY_SEARCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const BinarySearch MethodT # c=CURAND_BINARY_SEARCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_DirectionVectors32Joekuo6 = 101 # c=CURAND_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_DirectionVectors32Joekuo6 DirectionVectorSet # c=CURAND_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_DirectionVectors64Joekuo6 = 103 # c=CURAND_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_DirectionVectors64Joekuo6 DirectionVectorSet # c=CURAND_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoBest = 100 # c=CURAND_ORDERING_PSEUDO_BEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoBest Ordering # c=CURAND_ORDERING_PSEUDO_BEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoDefault = 101 # c=CURAND_ORDERING_PSEUDO_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoDefault Ordering # c=CURAND_ORDERING_PSEUDO_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoDynamic = 104 # c=CURAND_ORDERING_PSEUDO_DYNAMIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoDynamic Ordering # c=CURAND_ORDERING_PSEUDO_DYNAMIC platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoLegacy = 103 # c=CURAND_ORDERING_PSEUDO_LEGACY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoLegacy Ordering # c=CURAND_ORDERING_PSEUDO_LEGACY platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoSeeded = 102 # c=CURAND_ORDERING_PSEUDO_SEEDED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_PseudoSeeded Ordering # c=CURAND_ORDERING_PSEUDO_SEEDED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_QuasiDefault = 201 # c=CURAND_ORDERING_QUASI_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ORDERING_QuasiDefault Ordering # c=CURAND_ORDERING_QUASI_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoDefault = 100 # c=CURAND_RNG_PSEUDO_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoDefault RngType # c=CURAND_RNG_PSEUDO_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMrg32k3a = 121 # c=CURAND_RNG_PSEUDO_MRG32K3A platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMrg32k3a RngType # c=CURAND_RNG_PSEUDO_MRG32K3A platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMt19937 = 142 # c=CURAND_RNG_PSEUDO_MT19937 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMt19937 RngType # c=CURAND_RNG_PSEUDO_MT19937 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMtgp32 = 141 # c=CURAND_RNG_PSEUDO_MTGP32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoMtgp32 RngType # c=CURAND_RNG_PSEUDO_MTGP32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoPhilox43210 = 161 # c=CURAND_RNG_PSEUDO_PHILOX4_32_10 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoPhilox43210 RngType # c=CURAND_RNG_PSEUDO_PHILOX4_32_10 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoXorwow = 101 # c=CURAND_RNG_PSEUDO_XORWOW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_PseudoXorwow RngType # c=CURAND_RNG_PSEUDO_XORWOW platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiDefault = 200 # c=CURAND_RNG_QUASI_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiDefault RngType # c=CURAND_RNG_QUASI_DEFAULT platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiScrambledSobol32 = 202 # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiScrambledSobol32 RngType # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiScrambledSobol64 = 204 # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiScrambledSobol64 RngType # c=CURAND_RNG_QUASI_SCRAMBLED_SOBOL64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiSobol32 = 201 # c=CURAND_RNG_QUASI_SOBOL32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiSobol32 RngType # c=CURAND_RNG_QUASI_SOBOL32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiSobol64 = 203 # c=CURAND_RNG_QUASI_SOBOL64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_QuasiSobol64 RngType # c=CURAND_RNG_QUASI_SOBOL64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_Test = 0 # c=CURAND_RNG_TEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_RNG_Test RngType # c=CURAND_RNG_TEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ScrambledDirectionVectors32Joekuo6 = 102 # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ScrambledDirectionVectors32Joekuo6 DirectionVectorSet # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_32_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ScrambledDirectionVectors64Joekuo6 = 104 # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const CURAND_ScrambledDirectionVectors64Joekuo6 DirectionVectorSet # c=CURAND_SCRAMBLED_DIRECTION_VECTORS_64_JOEKUO6 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ChooseBest = 0 # c=CURAND_CHOOSE_BEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ChooseBest MethodT # c=CURAND_CHOOSE_BEST platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Definition = 12 # c=CURAND_DEFINITION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Definition MethodT # c=CURAND_DEFINITION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const DeviceApi = 9 # c=CURAND_DEVICE_API platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const DeviceApi MethodT # c=CURAND_DEVICE_API platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const DiscreteGauss = 7 # c=CURAND_DISCRETE_GAUSS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const DiscreteGauss MethodT # c=CURAND_DISCRETE_GAUSS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrAllocationFailed = 102 # c=CURAND_STATUS_ALLOCATION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrAllocationFailed Result # c=CURAND_STATUS_ALLOCATION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrArchMismatch = 204 # c=CURAND_STATUS_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrArchMismatch Result # c=CURAND_STATUS_ARCH_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrDoublePrecisionRequired = 106 # c=CURAND_STATUS_DOUBLE_PRECISION_REQUIRED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrDoublePrecisionRequired Result # c=CURAND_STATUS_DOUBLE_PRECISION_REQUIRED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrInitializationFailed = 203 # c=CURAND_STATUS_INITIALIZATION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrInitializationFailed Result # c=CURAND_STATUS_INITIALIZATION_FAILED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrInternalError = 999 # c=CURAND_STATUS_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrInternalError Result # c=CURAND_STATUS_INTERNAL_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrLaunchFailure = 201 # c=CURAND_STATUS_LAUNCH_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrLaunchFailure Result # c=CURAND_STATUS_LAUNCH_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrLengthNotMultiple = 105 # c=CURAND_STATUS_LENGTH_NOT_MULTIPLE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrLengthNotMultiple Result # c=CURAND_STATUS_LENGTH_NOT_MULTIPLE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrNotInitialized = 101 # c=CURAND_STATUS_NOT_INITIALIZED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrNotInitialized Result # c=CURAND_STATUS_NOT_INITIALIZED platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrOutOfRange = 104 # c=CURAND_STATUS_OUT_OF_RANGE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrOutOfRange Result # c=CURAND_STATUS_OUT_OF_RANGE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrPreexistingFailure = 202 # c=CURAND_STATUS_PREEXISTING_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrPreexistingFailure Result # c=CURAND_STATUS_PREEXISTING_FAILURE platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrTypeError = 103 # c=CURAND_STATUS_TYPE_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrTypeError Result # c=CURAND_STATUS_TYPE_ERROR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrVersionMismatch = 100 # c=CURAND_STATUS_VERSION_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const ErrVersionMismatch Result # c=CURAND_STATUS_VERSION_MISMATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const FastRejection = 10 # c=CURAND_FAST_REJECTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const FastRejection MethodT # c=CURAND_FAST_REJECTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Hitr = 3 # c=CURAND_HITR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Hitr MethodT # c=CURAND_HITR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Itr = 1 # c=CURAND_ITR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Itr MethodT # c=CURAND_ITR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Knuth = 2 # c=CURAND_KNUTH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Knuth MethodT # c=CURAND_KNUTH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const M1 = 4 # c=CURAND_M1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const M1 MethodT # c=CURAND_M1 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const M2 = 5 # c=CURAND_M2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const M2 MethodT # c=CURAND_M2 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const MajorVersion = 0 # c=MAJOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const MajorVersion LibraryPropertyType # c=MAJOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const MinorVersion = 1 # c=MINOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const MinorVersion LibraryPropertyType # c=MINOR_VERSION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const N3RD = 11 # c=CURAND_3RD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const N3RD MethodT # c=CURAND_3RD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const PatchLevel = 2 # c=PATCH_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const PatchLevel LibraryPropertyType # c=PATCH_LEVEL platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Poisson = 13 # c=CURAND_POISSON platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Poisson MethodT # c=CURAND_POISSON platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Rejection = 8 # c=CURAND_REJECTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Rejection MethodT # c=CURAND_REJECTION platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Success = 0 # c=CURAND_STATUS_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Success Result # c=CURAND_STATUS_SUCCESS platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerBuild = 25 # c=CURAND_VER_BUILD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerBuild ideal-int # c=CURAND_VER_BUILD platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerMajor = 10 # c=CURAND_VER_MAJOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerMajor ideal-int # c=CURAND_VER_MAJOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerMinor = 4 # c=CURAND_VER_MINOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerMinor ideal-int # c=CURAND_VER_MINOR platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerPatch = 5 # c=CURAND_VER_PATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const VerPatch ideal-int # c=CURAND_VER_PATCH platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Version = 10405 # c=go:Version platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, const Version ideal-int # c=go:Version platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func BindFailures() []BindFailure # c=go:BindFailures platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func Close() error # c=go:Close platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func CreateGenerator(RngType) (Generator, error) # c=curandCreateGenerator has=HasCreateGenerator platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func CreateGeneratorHost(RngType) (Generator, error) # c=curandCreateGeneratorHost has=HasCreateGeneratorHost platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func CreatePoissonDistribution(float64) (DiscreteDistribution, error) # c=curandCreatePoissonDistribution has=HasCreatePoissonDistribution platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetDirectionVectors32(DirectionVectorSet) (*DirectionVectors32, error) # c=curandGetDirectionVectors32 has=HasGetDirectionVectors32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetDirectionVectors64(DirectionVectorSet) (*DirectionVectors64, error) # c=curandGetDirectionVectors64 has=HasGetDirectionVectors64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetProperty(LibraryPropertyType) (int32, error) # c=curandGetProperty has=HasGetProperty platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetScrambleConstants32() (*uint32, error) # c=curandGetScrambleConstants32 has=HasGetScrambleConstants32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetScrambleConstants64() (*uint64, error) # c=curandGetScrambleConstants64 has=HasGetScrambleConstants64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func GetVersion() (int32, error) # c=curandGetVersion has=HasGetVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func Has(string) bool # c=go:Has platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasCreateGenerator() bool # c=go:HasCreateGenerator platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasCreateGeneratorHost() bool # c=go:HasCreateGeneratorHost platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasCreatePoissonDistribution() bool # c=go:HasCreatePoissonDistribution platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasDestroyDistribution() bool # c=go:HasDestroyDistribution platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasDestroyGenerator() bool # c=go:HasDestroyGenerator platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerate() bool # c=go:HasGenerate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateBinomial() bool # c=go:HasGenerateBinomial platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateLogNormal() bool # c=go:HasGenerateLogNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateLogNormalDouble() bool # c=go:HasGenerateLogNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateLongLong() bool # c=go:HasGenerateLongLong platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateNormal() bool # c=go:HasGenerateNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateNormalDouble() bool # c=go:HasGenerateNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGeneratePoisson() bool # c=go:HasGeneratePoisson platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateSeeds() bool # c=go:HasGenerateSeeds platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateUniform() bool # c=go:HasGenerateUniform platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGenerateUniformDouble() bool # c=go:HasGenerateUniformDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetDirectionVectors32() bool # c=go:HasGetDirectionVectors32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetDirectionVectors64() bool # c=go:HasGetDirectionVectors64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetProperty() bool # c=go:HasGetProperty platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetScrambleConstants32() bool # c=go:HasGetScrambleConstants32 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetScrambleConstants64() bool # c=go:HasGetScrambleConstants64 platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasGetVersion() bool # c=go:HasGetVersion platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasSetGeneratorOffset() bool # c=go:HasSetGeneratorOffset platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasSetGeneratorOrdering() bool # c=go:HasSetGeneratorOrdering platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasSetPseudoRandomGeneratorSeed() bool # c=go:HasSetPseudoRandomGeneratorSeed platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasSetQuasiRandomGeneratorDimensions() bool # c=go:HasSetQuasiRandomGeneratorDimensions platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func HasSetStream() bool # c=go:HasSetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func Load(string) error # c=go:Load platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func Loaded() bool # c=go:Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, func Path() string # c=go:Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*CallError) Error() string # c=go:CallError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*CallError) Unwrap() error # c=go:CallError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*DiscreteDistribution) Close() error # c=curandDestroyDistribution has=HasDestroyDistribution platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*Generator) Close() error # c=curandDestroyGenerator has=HasDestroyGenerator platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*LibraryConflictError) Error() string # c=go:LibraryConflictError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*LibraryError) Error() string # c=go:LibraryError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*LibraryError) Unwrap() []error # c=go:LibraryError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*SymbolError) Error() string # c=go:SymbolError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*SymbolError) Unwrap() error # c=go:SymbolError.Unwrap platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (*VersionMismatchError) Error() string # c=go:VersionMismatchError.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (DirectionVectorSet) String() string # c=go:DirectionVectorSet.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) Generate(driver.DevicePtr, uint) error # c=curandGenerate has=HasGenerate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateBinomial(driver.DevicePtr, uint, uint32, float64) error # c=curandGenerateBinomial has=HasGenerateBinomial platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateBinomialHost([]uint32, uint32, float64) error # c=curandGenerateBinomial platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateHost([]uint32) error # c=curandGenerate platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLogNormal(driver.DevicePtr, uint, float32, float32) error # c=curandGenerateLogNormal has=HasGenerateLogNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLogNormalDouble(driver.DevicePtr, uint, float64, float64) error # c=curandGenerateLogNormalDouble has=HasGenerateLogNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLogNormalDoubleHost([]float64, float64, float64) error # c=curandGenerateLogNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLogNormalHost([]float32, float32, float32) error # c=curandGenerateLogNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLongLong(driver.DevicePtr, uint) error # c=curandGenerateLongLong has=HasGenerateLongLong platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateLongLongHost([]uint64) error # c=curandGenerateLongLong platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateNormal(driver.DevicePtr, uint, float32, float32) error # c=curandGenerateNormal has=HasGenerateNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateNormalDouble(driver.DevicePtr, uint, float64, float64) error # c=curandGenerateNormalDouble has=HasGenerateNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateNormalDoubleHost([]float64, float64, float64) error # c=curandGenerateNormalDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateNormalHost([]float32, float32, float32) error # c=curandGenerateNormal platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GeneratePoisson(driver.DevicePtr, uint, float64) error # c=curandGeneratePoisson has=HasGeneratePoisson platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GeneratePoissonHost([]uint32, float64) error # c=curandGeneratePoisson platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateSeeds() error # c=curandGenerateSeeds has=HasGenerateSeeds platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateUniform(driver.DevicePtr, uint) error # c=curandGenerateUniform has=HasGenerateUniform platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateUniformDouble(driver.DevicePtr, uint) error # c=curandGenerateUniformDouble has=HasGenerateUniformDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateUniformDoubleHost([]float64) error # c=curandGenerateUniformDouble platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) GenerateUniformHost([]float32) error # c=curandGenerateUniform platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) SetOffset(uint64) error # c=curandSetGeneratorOffset has=HasSetGeneratorOffset platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) SetOrdering(Ordering) error # c=curandSetGeneratorOrdering has=HasSetGeneratorOrdering platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) SetPseudoRandomGeneratorSeed(uint64) error # c=curandSetPseudoRandomGeneratorSeed has=HasSetPseudoRandomGeneratorSeed platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) SetQuasiRandomGeneratorDimensions(uint32) error # c=curandSetQuasiRandomGeneratorDimensions has=HasSetQuasiRandomGeneratorDimensions platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Generator) SetStream(driver.Stream) error # c=curandSetStream has=HasSetStream platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (MethodT) String() string # c=go:MethodT.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Ordering) String() string # c=go:Ordering.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Result) Code() int32 # c=go:Result.Code platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Result) Error() string # c=go:Result.Error platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (Result) String() string # c=go:Result.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, method (RngType) String() string # c=go:RngType.String platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type BindFailure struct # c=go:BindFailure platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type BindFailure struct, Err error # c=go:BindFailure.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type BindFailure struct, Symbol string # c=go:BindFailure.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type CallError struct # c=go:CallError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type CallError struct, Func string # c=go:CallError.Func platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type CallError struct, Result Result # c=go:CallError.Result platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type DirectionVectorSet int32 # c=curandDirectionVectorSet_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type DirectionVectors32 [32]uint32 # c=curandDirectionVectors32_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type DirectionVectors64 [64]uint64 # c=curandDirectionVectors64_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type DiscreteDistribution uintptr # c=curandDiscreteDistribution_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type Distributionm2shiftT uintptr # c=curandDistributionM2Shift_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type DistributionshiftT uintptr # c=curandDistributionShift_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type Generator uintptr # c=curandGenerator_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type Histogramm2T uintptr # c=curandHistogramM2_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryAttempt struct # c=go:LibraryAttempt platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryAttempt struct, Err error # c=go:LibraryAttempt.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryAttempt struct, Name string # c=go:LibraryAttempt.Name platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryConflictError struct # c=go:LibraryConflictError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryConflictError struct, Implicit bool # c=go:LibraryConflictError.Implicit platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryConflictError struct, Loaded string # c=go:LibraryConflictError.Loaded platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryConflictError struct, Requested string # c=go:LibraryConflictError.Requested platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct # c=go:LibraryError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct, Attempts []LibraryAttempt # c=go:LibraryError.Attempts platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct, Env string # c=go:LibraryError.Env platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct, Hint string # c=go:LibraryError.Hint platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct, Library string # c=go:LibraryError.Library platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryError struct, Path string # c=go:LibraryError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type LibraryPropertyType int32 # c=libraryPropertyType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type MethodT int32 # c=curandMethod_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type Ordering int32 # c=curandOrdering_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type Result int32 # c=curandStatus_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type RngType int32 # c=curandRngType_t platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type SymbolError struct # c=go:SymbolError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type SymbolError struct, Err error # c=go:SymbolError.Err platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type SymbolError struct, Symbol string # c=go:SymbolError.Symbol platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type VersionMismatchError struct # c=go:VersionMismatchError platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type VersionMismatchError struct, Got int # c=go:VersionMismatchError.Got platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type VersionMismatchError struct, Path string # c=go:VersionMismatchError.Path platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type VersionMismatchError struct, Raw int # c=go:VersionMismatchError.Raw platform=darwin-arm64,linux-amd64,linux-arm64
+pkg curand, type VersionMismatchError struct, Want int # c=go:VersionMismatchError.Want platform=darwin-arm64,linux-amd64,linux-arm64
