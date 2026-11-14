@@ -61,19 +61,23 @@ func TestMeasureExpressionHonorsCancel(t *testing.T) {
 }
 
 // compileWatchContext counts nvrtcx.Compile calls made with it. Compile
-// checks its context once on entry, before any cache lookup.
+// checks its context once on entry, before any cache lookup, in the prepare
+// step it runs through Prepare; Revalidate's prepare is not a compile.
 type compileWatchContext struct {
 	context.Context
 	compiles atomic.Int32
 }
 
 func (c *compileWatchContext) Err() error {
-	pcs := make([]uintptr, 1)
-	if runtime.Callers(2, pcs) == 1 {
-		f, _ := runtime.CallersFrames(pcs).Next()
-		if f.Function == "github.com/tmc/lib/nvidia/x/nvrtcx.Compile" {
-			c.compiles.Add(1)
+	const nvrtcx = "github.com/tmc/lib/nvidia/x/nvrtcx."
+	want := []string{nvrtcx + "prepare", nvrtcx + "Prepare", nvrtcx + "Compile"}
+	pcs := make([]uintptr, 8)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	for _, fn := range want {
+		if f, _ := frames.Next(); f.Function != fn {
+			return c.Context.Err()
 		}
 	}
+	c.compiles.Add(1)
 	return c.Context.Err()
 }
