@@ -109,14 +109,18 @@ func cudaUnitsA() []unit {
 		{
 			// cudaattn.Compile: WithPhysicalArch, no other options.
 			// Callers: examples/nvidia/llama-infer/main.go:394,
-			// examples/llama-infer/engine_other.go:756,
+			// examples/llama-infer/engine_other.go:783,
+			// examples/llama-infer/cudagraph_cuda.go:151,
 			// examples/nvidia/cuda-attention-compile/main.go:29.
 			name:   "cudaattn/decode",
 			archs:  allArchs,
 			source: text(cudaattn.CausalFlashAttentionTemplate),
 			kernels: []kernel{
 				{entry: "CausalFlashAttentionDecode", block: 128, smem: llamaInferPackage.request("gpu_model.go", "emitForwardStep", "attnFn", "attnShared", decodeSmem), declared: decodeSmem, launcher: "examples/nvidia/llama-infer/gpu_model.go emitForwardStep"},
-				{entry: "CausalFlashAttentionDecodeDevicePos", launcher: "none: compiled by cudaattn.Compile, never launched"},
+				// (*decodeGraph).captureBody runs one thread with
+				// window*4 bytes, the scores of every position; with one
+				// thread the kernel touches nothing past them.
+				{entry: "CausalFlashAttentionDecodeDevicePos", block: 1, smem: exLlamaPackage.request("cudagraph_cuda.go", "decodeGraph.captureBody", "g.attnFn.fn", "attnShared", window*4), declared: window * 4, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 			},
 		},
 		{

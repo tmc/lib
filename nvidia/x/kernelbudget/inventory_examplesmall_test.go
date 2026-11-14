@@ -288,7 +288,6 @@ func exServeUnit(name string, defines ...string) unit {
 
 func exampleSmallUnits() []unit {
 	std17 := []string{"-std=c++17"} // NVRTC's default; no options add to it
-	exWindowSmem := exWindow * 4
 	return []unit{
 		{
 			// loadForwardKernels (kernels_noaot_cuda.go:25 and, with the
@@ -302,10 +301,9 @@ func exampleSmallUnits() []unit {
 			kernels: exForwardKernels(),
 		},
 		{
-			// (*decodeGraph).ensureKernels, cudagraph_cuda.go:215. The
-			// attention launch (cudagraph_cuda.go:394) runs one thread
-			// with cfg.MaxSeqLen*4 bytes, the scores of every position;
-			// with one thread the kernel touches nothing past them.
+			// (*decodeGraph).ensureKernels, cudagraph_cuda.go:121. Its
+			// attention kernel comes from cudaattn.Compile, in the
+			// cudaattn/decode unit.
 			name:   "ex-llama-infer/decode-graph-pos",
 			archs:  allArchs,
 			flags:  std17,
@@ -313,7 +311,6 @@ func exampleSmallUnits() []unit {
 			kernels: []kernel{
 				{entry: "ApplyRoPEDevicePos", block: 64, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 				{entry: "StoreKVCacheDevicePos", block: 128, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
-				{entry: "CausalFlashAttentionDecodeDevicePos", block: 1, smem: exLlamaPackage.request("cudagraph_cuda.go", "decodeGraph.captureBody", "g.attnFn.fn", "attnShared", exWindowSmem), declared: exWindowSmem, launcher: exLlamaLaunch("cudagraph_cuda.go", "(*decodeGraph).captureBody")},
 			},
 			// cosf and sinf (cudagraph_cuda.go:50-51): the SASS stores
 			// the Payne-Hanek table to [R1] and reads it back at a
@@ -486,7 +483,7 @@ func exampleSmallUnits() []unit {
 }
 
 var exampleSmallSites = map[string]site{
-	exLlama + "/cudagraph_cuda.go":                       {n: 3, units: []string{"ex-llama-infer/decode-graph-pos"}},
+	exLlama + "/cudagraph_cuda.go":                       {n: 2, units: []string{"ex-llama-infer/decode-graph-pos"}},
 	exLlama + "/forward.cu":                              {n: 10, units: []string{"ex-llama-infer/forward"}},
 	exLlama + "/fp8_kv.go":                               {n: 2, units: []string{"ex-llama-infer/fp8-kv"}},
 	exLlama + "/megakernel_decode_source.go":             {n: 1, units: []string{"ex-llama-infer/serve-megakernel"}},

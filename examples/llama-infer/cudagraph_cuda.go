@@ -20,12 +20,12 @@ import (
 // replayed as a CUDA graph. Off unless LLAMA_INFER_CUDA_GRAPH=1.
 func cudaGraphEnabled() bool { return os.Getenv("LLAMA_INFER_CUDA_GRAPH") == "1" }
 
-// decodeGraphDevicePosKernelsCUDA provides device-resident position (`const int* pos_ptr`)
-// variants of ApplyRoPE, StoreKVCache, and CausalFlashAttentionDecode so that
-// decodeGraph captures once with fixed maximum dynamic shared memory
-// (`cfg.MaxSeqLen * 4`) and replays across arbitrary token positions via a
-// device-staged position scalar (`sp.PosIn`) with zero per-token
-// cuGraphExecUpdate calls.
+// decodeGraphDevicePosKernelsCUDA provides device-resident position
+// (`const int* pos_ptr`) variants of ApplyRoPE and StoreKVCache. With
+// cudaattn's CausalFlashAttentionDecodeDevicePos, they let decodeGraph capture
+// once with fixed maximum dynamic shared memory (`cfg.MaxSeqLen * 4`) and
+// replay across arbitrary token positions via a device-staged position scalar
+// (`sp.PosIn`) with zero per-token cuGraphExecUpdate calls.
 const decodeGraphDevicePosKernelsCUDA = `
 static __device__ __forceinline__ bool dg_aligned16(const void* p) {
     return (reinterpret_cast<unsigned long long>(p) & 15ULL) == 0ULL;
@@ -95,97 +95,6 @@ extern "C" __global__ void StoreKVCacheDevicePos(
         v_row[i] = v[i];
     }
 }
-
-extern "C" __global__ void CausalFlashAttentionDecodeDevicePos(
-    const float* __restrict__ q,
-    const float* __restrict__ k_cache,
-    const float* __restrict__ v_cache,
-    float* __restrict__ out,
-    const int* __restrict__ pos_ptr,
-    int max_seq_len,
-    int num_q_heads,
-    int num_kv_heads,
-    int head_dim,
-    float scale
-) {
-    int head_idx = blockIdx.x;
-    if (head_idx >= num_q_heads) return;
-
-    int cur_pos = pos_ptr[0];
-    if (cur_pos < 0) cur_pos = 0;
-    if (cur_pos >= max_seq_len) cur_pos = max_seq_len - 1;
-
-    int kv_group_size = num_q_heads / num_kv_heads;
-    int kv_head_idx = head_idx / kv_group_size;
-
-    extern __shared__ float smem[];
-    float* s_scores = smem;
-    float* reduce = smem + (cur_pos + 1);
-
-    const float* q_ptr = q + head_idx * head_dim;
-
-    float thread_max = -1e20f;
-    for (int t = threadIdx.x; t <= cur_pos; t += blockDim.x) {
-        const float* k_ptr = k_cache + (t * num_kv_heads + kv_head_idx) * head_dim;
-        float dot = 0.0f;
-        for (int d = 0; d < head_dim; d++) {
-            dot += q_ptr[d] * k_ptr[d];
-        }
-        dot *= scale;
-        s_scores[t] = dot;
-        thread_max = fmaxf(thread_max, dot);
-    }
-    float max_score = thread_max;
-    if (blockDim.x > 1) {
-        reduce[threadIdx.x] = thread_max;
-        __syncthreads();
-        for (int n = blockDim.x; n > 1; ) {
-            int half = (n + 1) >> 1;
-            if (threadIdx.x < n - half) {
-                reduce[threadIdx.x] = fmaxf(reduce[threadIdx.x], reduce[threadIdx.x + half]);
-            }
-            __syncthreads();
-            n = half;
-        }
-        max_score = reduce[0];
-        __syncthreads();
-    }
-
-    float thread_sum = 0.0f;
-    for (int t = threadIdx.x; t <= cur_pos; t += blockDim.x) {
-        float e = expf(s_scores[t] - max_score);
-        s_scores[t] = e;
-        thread_sum += e;
-    }
-    float sum_exp = thread_sum;
-    if (blockDim.x > 1) {
-        reduce[threadIdx.x] = thread_sum;
-        __syncthreads();
-        for (int n = blockDim.x; n > 1; ) {
-            int half = (n + 1) >> 1;
-            if (threadIdx.x < n - half) {
-                reduce[threadIdx.x] += reduce[threadIdx.x + half];
-            }
-            __syncthreads();
-            n = half;
-        }
-        sum_exp = reduce[0];
-        __syncthreads();
-    }
-
-    float* out_ptr = out + head_idx * head_dim;
-    for (int d = threadIdx.x; d < head_dim; d += blockDim.x) {
-        float acc = 0.0f;
-        for (int t = 0; t <= cur_pos; t++) {
-            const float* v_ptr = v_cache + (t * num_kv_heads + kv_head_idx) * head_dim;
-            acc += s_scores[t] * v_ptr[d];
-        }
-        if (sum_exp > 0.0f) {
-            acc /= sum_exp;
-        }
-        out_ptr[d] = acc;
-    }
-}
 `
 
 // decodeGraph replays the single-stream decode step as one CUDA graph launch
@@ -203,6 +112,7 @@ type decodeGraph struct {
 	replays   uint64
 	rebuilds  uint64
 	mod       *cuda.Module
+	attnMod   *cuda.Module
 	ropeFn    *cuda.Kernel
 	storeKVFn *cuda.Kernel
 	attnFn    *boundedKernel
@@ -233,17 +143,34 @@ func (g *decodeGraph) ensureKernels(dev *cuda.Device) error {
 		_ = mod.Close()
 		return fmt.Errorf("cuda graph: bind StoreKVCacheDevicePos: %w", err)
 	}
-	rawAttnFn, err := mod.Function("CausalFlashAttentionDecodeDevicePos")
+	major, minor, err := dev.ComputeCapability()
 	if err != nil {
 		_ = mod.Close()
+		return fmt.Errorf("cuda graph: compute capability: %w", err)
+	}
+	attnCompiled, err := cudaattn.Compile(major, minor)
+	if err != nil {
+		_ = mod.Close()
+		return fmt.Errorf("cuda graph: compile attention: %w", err)
+	}
+	attnMod, err := loadCUDAProgram(dev, attnCompiled)
+	if err != nil {
+		_ = mod.Close()
+		return fmt.Errorf("cuda graph: load attention module: %w", err)
+	}
+	closeAll := func() { _ = attnMod.Close(); _ = mod.Close() }
+	rawAttnFn, err := attnMod.Function("CausalFlashAttentionDecodeDevicePos")
+	if err != nil {
+		closeAll()
 		return fmt.Errorf("cuda graph: bind CausalFlashAttentionDecodeDevicePos: %w", err)
 	}
 	attnFn, err := newBoundedKernel(dev, rawAttnFn)
 	if err != nil {
-		_ = mod.Close()
+		closeAll()
 		return fmt.Errorf("cuda graph: bound CausalFlashAttentionDecodeDevicePos: %w", err)
 	}
 	g.mod = mod
+	g.attnMod = attnMod
 	g.ropeFn = ropeFn
 	g.storeKVFn = storeKVFn
 	g.attnFn = attnFn
@@ -454,7 +381,7 @@ func (g *decodeGraph) captureBody(
 	return nil
 }
 
-// close releases the executable graph and its device-pos kernel module. The
+// close releases the executable graph and its kernel modules. The
 // caller must have drained the stream it last launched on.
 func (g *decodeGraph) close() error {
 	if g == nil {
@@ -464,6 +391,10 @@ func (g *decodeGraph) close() error {
 	if g.exec != nil {
 		err = errors.Join(err, g.exec.Destroy())
 		g.exec = nil
+	}
+	if g.attnMod != nil {
+		err = errors.Join(err, g.attnMod.Close())
+		g.attnMod = nil
 	}
 	if g.mod != nil {
 		err = errors.Join(err, g.mod.Close())
