@@ -242,8 +242,10 @@ var egraphSites = map[string]site{
 	"nvidia/x/egraph/specdecode/specdecode_loop.go":   {n: 2, skip: egraphNoCaller + " (SpeculativeDecodeController)"},
 	"nvidia/x/egraph/specdecode/tree_spec.go":         {n: 3, skip: egraphNoCaller + " (TreeSpecVerify)"},
 
+	"nvidia/x/egraph/train/attention.go":     {n: 3, skip: egraphNoCaller + " (package train has no non-test importer)"},
 	"nvidia/x/egraph/train/backward.go":      {n: 3, skip: egraphNoCaller + " (package train has no non-test importer)"},
 	"nvidia/x/egraph/train/blackwell_bwd.go": {n: 2, skip: egraphNoCaller + " (package train has no non-test importer)"},
+	"nvidia/x/egraph/train/forward.go":       {n: 5, skip: egraphNoCaller + " (package train has no non-test importer)"},
 	"nvidia/x/egraph/train/optim.go":         {n: 1, skip: egraphNoCaller + " (package train has no non-test importer)"},
 	"nvidia/x/egraph/train/optim_rl.go":      {n: 6, skip: egraphNoCaller + " (package train has no non-test importer)"},
 
