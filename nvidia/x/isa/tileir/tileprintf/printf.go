@@ -1,14 +1,23 @@
 // Package tileprintf formats what the Tile IR operation print_tko prints:
-// a C printf format applied to the elements of tiles of integers and
+// a C printf format whose expressions each print a tile of integers or
 // floats.
+//
+// A device prints the format once, and each expression prints its whole
+// tile as a list: the elements, each by the expression's conversion,
+// separated by a comma and a space inside square brackets, as in
+// "[1, 2, 3]" for %d of a tile of three elements, and nested for a tile of
+// more than one dimension. That is what a device was observed to print
+// for tiles of one dimension; the nesting for more is this package's
+// choice. A tile of rank zero is printed without brackets.
 //
 // It is the reference for the CPU implementation of a print and for the
 // Tile IR interpreter, which share it so that they cannot disagree. It
-// has the part of printf that applies to those elements: the flags
-// "-+ #0", a width, a precision, and the conversions d, i, u, o, x, X, c,
-// e, E, f, F, g and G. A length modifier is read and ignored, because an
-// element has the width of its own type. A conversion that does not fit
-// its element is an error, where a device's output is undefined.
+// has the part of printf that applies to the elements: the flags "-+ #0",
+// a width, a precision, and the conversions d, i, u, o, x, X, c, e, E, f,
+// F, g and G. A length modifier is read and ignored, because an element
+// has the width of its own type. The width applies to each element. A
+// conversion that does not fit its element is an error, where a device's
+// output is undefined.
 package tileprintf
 
 import (
@@ -77,11 +86,20 @@ func Expressions(format string) (int, error) {
 	return n, nil
 }
 
-// Sprintf formats args by the C printf format. An integer given to a float
-// conversion, or a float to an integer one, is an error, as are a format
-// with other than one expression for each argument and a conversion
-// that is not one of those in the package comment.
-func Sprintf(format string, args ...Arg) (string, error) {
+// A Tile is a tile to print: its shape, empty for a scalar, and its
+// elements in row-major order.
+type Tile struct {
+	Shape []int64
+	Elems []Arg
+}
+
+// Sprintf formats tiles by the C printf format, one tile for each
+// expression. An integer given to a float conversion, or a float to an
+// integer one, is an error, as are a format with other than one
+// expression for each tile, a tile with other than as many elements as
+// its shape has, and a conversion that is not one of those in the package
+// comment.
+func Sprintf(format string, tiles ...Tile) (string, error) {
 	var out strings.Builder
 	next := 0
 	for i := 0; i < len(format); i++ {
@@ -120,21 +138,59 @@ func Sprintf(format string, args ...Arg) (string, error) {
 			out.WriteByte('%')
 			continue
 		}
-		if next >= len(args) {
+		if next >= len(tiles) {
 			return "", fmt.Errorf("more format expressions than arguments")
 		}
-		a := args[next]
+		t := tiles[next]
 		next++
-		s, err := formatArg(a, flags, width, precision, hasPrecision, verb)
+		s, err := formatTile(t, flags, width, precision, hasPrecision, verb)
 		if err != nil {
 			return "", err
 		}
 		out.WriteString(s)
 	}
-	if next != len(args) {
-		return "", fmt.Errorf("%d format expressions for %d arguments", next, len(args))
+	if next != len(tiles) {
+		return "", fmt.Errorf("%d format expressions for %d arguments", next, len(tiles))
 	}
 	return out.String(), nil
+}
+
+// formatTile formats the tile t by one conversion: its elements as a
+// list, nested by dimension.
+func formatTile(t Tile, flags, width, precision string, hasPrecision bool, verb byte) (string, error) {
+	n := 1
+	for _, d := range t.Shape {
+		n *= int(d)
+	}
+	if n != len(t.Elems) {
+		return "", fmt.Errorf("a tile of shape %v has %d elements", t.Shape, len(t.Elems))
+	}
+	var out strings.Builder
+	var walk func(dim, off int) error
+	walk = func(dim, off int) error {
+		if dim == len(t.Shape) {
+			s, err := formatArg(t.Elems[off], flags, width, precision, hasPrecision, verb)
+			out.WriteString(s)
+			return err
+		}
+		stride := 1
+		for _, d := range t.Shape[dim+1:] {
+			stride *= int(d)
+		}
+		out.WriteByte('[')
+		for i := range int(t.Shape[dim]) {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			if err := walk(dim+1, off+i*stride); err != nil {
+				return err
+			}
+		}
+		out.WriteByte(']')
+		return nil
+	}
+	err := walk(0, 0)
+	return out.String(), err
 }
 
 // formatArg formats one element by one conversion.

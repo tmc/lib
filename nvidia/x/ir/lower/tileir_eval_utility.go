@@ -2,6 +2,7 @@ package lower
 
 import (
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
@@ -85,13 +86,12 @@ func assume(c *call) ([]*tileValue, error) {
 	return []*tileValue{x}, nil
 }
 
-// printTko interprets print_tko: for each element of its arguments, in
-// order, one application of the format to the elements at that position.
-// A device prints, per element, in an order it does not define; this is
-// one that it may. The arguments must all have the same number of
-// elements, and a format that gives an element a conversion it does
-// not fit is an error, where a device's output is undefined. The output
-// goes to the writer of the evaluation, which discards it by default.
+// printTko interprets print_tko: the format is applied once, and each
+// expression prints its argument's whole tile as a list, as
+// [tileprintf.Sprintf] formats it, which is what a device was observed to
+// print. A format that gives an element a conversion it does not fit is an
+// error, where a device's output is undefined. The output goes to the
+// writer of the evaluation, which discards it by default.
 func printTko(c *call) ([]*tileValue, error) {
 	args := c.args
 	if n := len(args); n > 0 && args[n-1].typ == nil {
@@ -101,35 +101,27 @@ func printTko(c *call) ([]*tileValue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("print_tko: format %s is not a quoted string", tileAttr(c.op, "str"))
 	}
-	count := 1
+	tiles := make([]tileprintf.Tile, len(args))
 	for i, a := range args {
 		if a.typ == nil || a.ptr != nil {
 			return nil, fmt.Errorf("print_tko: argument %d is not a tile of integers or floats", i)
 		}
-		if n := elements(a.typ); i == 0 {
-			count = n
-		} else if n != count {
-			return nil, fmt.Errorf("print_tko: argument %d has %d elements, argument 0 has %d", i, n, count)
-		}
-	}
-	var out strings.Builder
-	for k := range count {
-		vals := make([]tileprintf.Arg, len(args))
-		for i, a := range args {
+		t := tileprintf.Tile{Shape: a.typ.Shape}
+		for k := range elements(a.typ) {
 			if a.f != nil {
-				vals[i] = tileprintf.Float(a.f[k])
+				t.Elems = append(t.Elems, tileprintf.Float(a.f[k]))
 			} else {
-				vals[i] = tileprintf.Int(a.i[k], intBits(a.kind()))
+				t.Elems = append(t.Elems, tileprintf.Int(a.i[k], intBits(a.kind())))
 			}
 		}
-		s, err := tileprintf.Sprintf(format, vals...)
-		if err != nil {
-			return nil, fmt.Errorf("print_tko %q: %w", format, err)
-		}
-		out.WriteString(s)
+		tiles[i] = t
+	}
+	s, err := tileprintf.Sprintf(format, tiles...)
+	if err != nil {
+		return nil, fmt.Errorf("print_tko %q: %w", format, err)
 	}
 	if c.in.out != nil {
-		if _, err := c.in.out.Write([]byte(out.String())); err != nil {
+		if _, err := io.WriteString(c.in.out, s); err != nil {
 			return nil, fmt.Errorf("print_tko: %w", err)
 		}
 	}

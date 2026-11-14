@@ -208,9 +208,9 @@ func EvalBuffers(mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 
 // EvalBuffersTo is like [EvalBuffers], and writes what the module's
 // print_tko operations print to w, one write for each operation, the
-// blocks in order. A nil w discards it. A device prints the elements of
-// a tile in an order it does not define; the interpreter prints them in
-// row-major order, one application of the format for each element.
+// blocks in order. A nil w discards it. A print applies its format once,
+// each expression printing its tile as a list, as a device does; see
+// package tileprintf.
 func EvalBuffersTo(w io.Writer, mod *tileir.Module, grid [3]int, bufs map[string]any) error {
 	for _, n := range grid {
 		if n <= 0 {

@@ -148,7 +148,7 @@ func TestAssumeResult(t *testing.T) {
 		return b.Print("%d ", []string{a}, tok)
 	})
 	out, err := runUtility(t, m, [3]int{1, 1, 1}, []int32{2, 4, -6, 8})
-	if err != nil || out != "2 4 -6 8 " {
+	if err != nil || out != "[2, 4, -6, 8] " {
 		t.Errorf("printed %q, error %v; want the assumed tile", out, err)
 	}
 }
@@ -162,24 +162,24 @@ func TestPrintInterpreted(t *testing.T) {
 		x      any
 		want   string
 	}{
-		{"d", tileir.Int32, "%d,", []int32{1, -2, 3, 1 << 30}, "1,-2,3,1073741824,"},
-		{"width and flags", tileir.Int32, "[%5d|%-5d|%05d|%+d]", []int32{7, 7, 7, 7}, "[    7|7    |00007|+7][    7|7    |00007|+7][    7|7    |00007|+7][    7|7    |00007|+7]"},
-		{"u of i32", tileir.Int32, "%u ", []int32{-1, 0, 5, 1}, "4294967295 0 5 1 "},
-		{"x of i8", tileir.Int8, "%x ", []int8{-1, 16, 127, -128}, "ff 10 7f 80 "},
-		{"X with hash", tileir.Int8, "%#X ", []int8{-1, 16, 1, 2}, "0XFF 0X10 0X1 0X2 "},
-		{"o", tileir.Int32, "%o ", []int32{8, 64, 1, 7}, "10 100 1 7 "},
-		{"lld", tileir.Int64, "%lld ", []int64{-1 << 62, 1, 2, 3}, "-4611686018427387904 1 2 3 "},
-		{"hhu of u8", tileir.Int8, "%hhu ", []uint8{200, 1, 2, 3}, "200 1 2 3 "},
-		{"c", tileir.Int8, "%c", []int8{'a', 'b', 'c', 'd'}, "abcd"},
-		{"percent", tileir.Int32, "%d%% ", []int32{1, 2, 3, 4}, "1% 2% 3% 4% "},
-		{"literal only", tileir.Int32, "hi\n", []int32{1, 2, 3, 4}, "hi\n"}, // once, not once for each element
-		{"f", tileir.Float32, "%f ", f32, "1.500000 -2.250000 100000.000000 0.000125 "},
-		{"precision", tileir.Float32, "%.2f ", f32, "1.50 -2.25 100000.00 0.00 "},
-		{"width", tileir.Float32, "%+08.3f ", f32, "+001.500 -002.250 +100000.000 +000.000 "},
-		{"e", tileir.Float32, "%e ", f32, "1.500000e+00 -2.250000e+00 1.000000e+05 1.250000e-04 "},
-		{"g", tileir.Float32, "%g ", f32, "1.5 -2.25 100000 0.000125 "},
-		{"G", tileir.Float32, "%G ", []float32{1e10, 1, 1, 1}, "1E+10 1 1 1 "},
-		{"f64", tileir.Float64, "%lf ", []float64{1.0 / 3, 2, 3, 4}, "0.333333 2.000000 3.000000 4.000000 "},
+		{"d", tileir.Int32, "%d,", []int32{1, -2, 3, 1 << 30}, "[1, -2, 3, 1073741824],"},
+		{"width and flags", tileir.Int32, "[%5d|%-5d|%05d|%+d]", []int32{7, 7, 7, 7}, "[[    7,     7,     7,     7]|[7    , 7    , 7    , 7    ]|[00007, 00007, 00007, 00007]|[+7, +7, +7, +7]]"},
+		{"u of i32", tileir.Int32, "%u ", []int32{-1, 0, 5, 1}, "[4294967295, 0, 5, 1] "},
+		{"x of i8", tileir.Int8, "%x ", []int8{-1, 16, 127, -128}, "[ff, 10, 7f, 80] "},
+		{"X with hash", tileir.Int8, "%#X ", []int8{-1, 16, 1, 2}, "[0XFF, 0X10, 0X1, 0X2] "},
+		{"o", tileir.Int32, "%o ", []int32{8, 64, 1, 7}, "[10, 100, 1, 7] "},
+		{"lld", tileir.Int64, "%lld ", []int64{-1 << 62, 1, 2, 3}, "[-4611686018427387904, 1, 2, 3] "},
+		{"hhu of u8", tileir.Int8, "%hhu ", []uint8{200, 1, 2, 3}, "[200, 1, 2, 3] "},
+		{"c", tileir.Int8, "%c", []int8{'a', 'b', 'c', 'd'}, "[a, b, c, d]"},
+		{"percent", tileir.Int32, "%d%% ", []int32{1, 2, 3, 4}, "[1, 2, 3, 4]% "},
+		{"literal only", tileir.Int32, "hi\n", []int32{1, 2, 3, 4}, "hi\n"}, // with no expression, once
+		{"f", tileir.Float32, "%f ", f32, "[1.500000, -2.250000, 100000.000000, 0.000125] "},
+		{"precision", tileir.Float32, "%.2f ", f32, "[1.50, -2.25, 100000.00, 0.00] "},
+		{"width", tileir.Float32, "%+08.3f ", f32, "[+001.500, -002.250, +100000.000, +000.000] "},
+		{"e", tileir.Float32, "%e ", f32, "[1.500000e+00, -2.250000e+00, 1.000000e+05, 1.250000e-04] "},
+		{"g", tileir.Float32, "%g ", f32, "[1.5, -2.25, 100000, 0.000125] "},
+		{"G", tileir.Float32, "%G ", []float32{1e10, 1, 1, 1}, "[1E+10, 1, 1, 1] "},
+		{"f64", tileir.Float64, "%lf ", []float64{1.0 / 3, 2, 3, 4}, "[0.333333, 2.000000, 3.000000, 4.000000] "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -212,12 +212,12 @@ func TestPrintNonFinite(t *testing.T) {
 	tests := []struct {
 		format, want string
 	}{
-		{"%f ", "inf -inf nan inf "},
-		{"%F ", "INF -INF NAN INF "},
-		{"%6f|", "   inf|  -inf|   nan|   inf|"},
-		{"%-6f|", "inf   |-inf  |nan   |inf   |"},
-		{"%+f ", "+inf -inf nan +inf "},
-		{"%g ", "inf -inf nan inf "},
+		{"%f ", "[inf, -inf, nan, inf] "},
+		{"%F ", "[INF, -INF, NAN, INF] "},
+		{"%6f|", "[   inf,   -inf,    nan,    inf]|"},
+		{"%-6f|", "[inf   , -inf  , nan   , inf   ]|"},
+		{"%+f ", "[+inf, -inf, nan, +inf] "},
+		{"%g ", "[inf, -inf, nan, inf] "},
 	}
 	for _, tt := range tests {
 		t.Run(tt.format, func(t *testing.T) {
@@ -237,7 +237,7 @@ func TestPrintTwoArguments(t *testing.T) {
 		return b.Print("(%d, %x) ", []string{x, x}, tok)
 	})
 	out, err := runUtility(t, m, [3]int{1, 1, 1}, []int32{1, 2, 255, -1})
-	if err != nil || out != "(1, 1) (2, 2) (255, ff) (-1, ffffffff) " {
+	if err != nil || out != "([1, 2, 255, -1], [1, 2, ff, ffffffff]) " {
 		t.Errorf("printed %q, error %v", out, err)
 	}
 }
@@ -251,7 +251,7 @@ func TestPrintOrder(t *testing.T) {
 		return tok
 	})
 	out, err := runUtility(t, m, [3]int{1, 1, 1}, []int32{1, 2})
-	if err != nil || out != "a1 a2 b1 b2 " {
+	if err != nil || out != "a[1, 2] b[1, 2] " {
 		t.Errorf("printed %q, error %v", out, err)
 	}
 }
@@ -301,7 +301,7 @@ func TestPrintBlocks(t *testing.T) {
 	if err := EvalBuffersTo(&out, m, [3]int{3, 1, 1}, map[string]any{"z": make([]int64, 1)}); err != nil {
 		t.Fatal(err)
 	}
-	if want := "block 0\nblock 1\nblock 2\n"; out.String() != want {
+	if want := "block [0]\nblock [1]\nblock [2]\n"; out.String() != want {
 		t.Errorf("printed %q, want %q", out.String(), want)
 	}
 	if err := EvalBuffers(m, [3]int{3, 1, 1}, map[string]any{"z": make([]int64, 1)}); err != nil {
