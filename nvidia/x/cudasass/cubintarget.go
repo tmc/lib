@@ -81,7 +81,16 @@ var ErrNoTargetOption = errors.New("cudasass: no -arch option in .note.nv.tkinfo
 // is read from the "-arch sm_XYs" option ptxas records in the
 // .note.nv.tkinfo note. ReadTarget returns an error wrapping
 // [ErrNoTargetOption] if no note records that option, and an error if
-// the option's SM disagrees with the header's.
+// two notes record different targets.
+//
+// The header's SM may be later than the option's. A CUDA 13.5 driver on a
+// compute capability 12.1 device holds an sm_120 or sm_120f image with its
+// e_flags SM rewritten to 121 and no other byte changed, and that is the
+// image a capture of the loaded module records. ReadTarget accepts such an
+// image only if the option's target runs on the header's compute
+// capability (see [Target.RunsOn]), which rules out architecture-specific
+// code and other major versions, and returns the option's target, not the
+// header's. Any other disagreement is an error.
 func ReadTarget(r io.ReaderAt) (Target, error) {
 	sm, err := elfinspect.Arch(r)
 	if err != nil {
@@ -92,16 +101,16 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 		return Target{}, fmt.Errorf("cudasass: read target: %w", err)
 	}
 	defer f.Close()
-	var opt string
+	var opts []string
 	for _, sec := range f.Sections {
-		if sec.Type != elf.SHT_NOTE || opt != "" {
+		if sec.Type != elf.SHT_NOTE {
 			continue
 		}
 		data, err := sec.Data()
 		if err != nil {
 			return Target{}, fmt.Errorf("cudasass: read %s: %w", sec.Name, err)
 		}
-		for len(data) > 0 && opt == "" {
+		for len(data) > 0 {
 			name, typ, desc, rest, err := nextNote(data, f.ByteOrder)
 			if err != nil || len(rest) >= len(data) {
 				break
@@ -114,18 +123,25 @@ func ReadTarget(r io.ReaderAt) (Target, error) {
 			if err != nil {
 				return Target{}, fmt.Errorf("cudasass: %s: %w", sec.Name, err)
 			}
-			opt = archOption(options)
+			if opt := archOption(options); opt != "" {
+				opts = append(opts, opt)
+			}
 		}
 	}
-	if opt == "" {
+	if len(opts) == 0 {
 		return Target{}, fmt.Errorf("cudasass: read target of sm_%d image: %w", sm, ErrNoTargetOption)
 	}
-	t, err := ParseTarget(opt)
+	t, err := ParseTarget(opts[0])
 	if err != nil {
-		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %q: %w", opt, err)
+		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %q: %w", opts[0], err)
 	}
-	if t.SM != sm {
-		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %s disagrees with header sm_%d", opt, sm)
+	for _, opt := range opts[1:] {
+		if u, err := ParseTarget(opt); err != nil || u != t {
+			return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %s disagrees with -arch %s", opt, t)
+		}
+	}
+	if t.SM != sm && !t.RunsOn(sm/10, sm%10) {
+		return Target{}, fmt.Errorf("cudasass: read target: tkinfo -arch %s disagrees with header sm_%d", t, sm)
 	}
 	return t, nil
 }

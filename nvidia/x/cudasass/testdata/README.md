@@ -281,3 +281,18 @@ its listing's header and whole text sections; the "//##" line-info comments
 were dropped and nothing else changed. The sm_121 listing predates the bias
 parameters forward.cu now gives FusedRMSNormQKV, so its parameters are the
 older ones.
+
+# Loaded-image target fixtures
+
+target-13.5-sm_120.cubin.hex is the cubin nvcc 13.5 builds from
+
+    extern "C" __global__ void k(int *p) { *p = 42; }
+
+with `-cubin -arch=sm_120`. target-13.5-sm_120-loaded-cc121.cubin.hex and
+target-13.5-sm_120f-loaded-cc121.cubin.hex are the module images a CUDA 13.5
+driver (580.173.02) held after cuModuleLoadData of the sm_120 and sm_120f
+builds on a compute capability 12.1 device (NVIDIA GB10), as cudaprof capture
+recorded them on 2026-11-14. Each differs from its input in one byte, the
+e_flags SM byte at offset 49 (120 on disk, 121 loaded). sm_121 and sm_121a
+images loaded unchanged; sm_120a, sm_110 and sm_100f did not load. cuBLASLt
+13.10's sm_120 images show the same one-byte rewrite in a serving capture.
