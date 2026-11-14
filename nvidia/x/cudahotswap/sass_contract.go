@@ -57,3 +57,14 @@ func CheckTarget(c *cudasass.Contract, major, minor int) error {
 	}
 	return nil
 }
+
+// CheckWaits refuses to load c's kernel if one of its device-side waits
+// may never end: a wait loop with neither a %globaltimer deadline nor a
+// spin count, or one the analysis could not classify. Such a wait keeps
+// the GPU when the peer it waits on dies. See [cudasass.CFG.Waits].
+func CheckWaits(c *cudasass.Contract) error {
+	if ok, why := c.Derived(cudasass.ClauseWaits); !ok {
+		return &cudaadmit.Refusal{Kernel: c.Kernel, Kind: "waits", Param: -1, Reason: why}
+	}
+	return nil
+}

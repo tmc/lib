@@ -126,6 +126,25 @@ func TestCheckTarget(t *testing.T) {
 	}
 }
 
+func TestCheckWaits(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		waits []cudasass.Wait
+		ok    bool
+	}{
+		{"no waits", nil, true},
+		{"bounded and counted", []cudasass.Wait{{Class: cudasass.WaitBounded}, {Class: cudasass.WaitCounted}, {Class: cudasass.WaitBoundedNoCause}}, true},
+		{"planted unbounded", []cudasass.Wait{{Class: cudasass.WaitBounded}, {Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded, Reason: "no deadline"}}, false},
+		{"unclassified", []cudasass.Wait{{Function: "k", Address: 0x30, Class: cudasass.WaitUnclassified, Reason: "mbarrier"}}, false},
+	} {
+		err := CheckWaits(&cudasass.Contract{Kernel: "k", Waits: tt.waits})
+		var r *cudaadmit.Refusal
+		if tt.ok && err != nil || !tt.ok && (!errors.As(err, &r) || r.Kind != "waits" || !strings.Contains(r.Reason, "k 0x30")) {
+			t.Errorf("%s: CheckWaits = %v, want ok=%v", tt.name, err, tt.ok)
+		}
+	}
+}
+
 // A kernel that tests a pointer's alignment and falls back to a scalar
 // path accepts a misaligned sub-slice; its contract must too.
 func TestSASSContractCheckedAlignment(t *testing.T) {
