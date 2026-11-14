@@ -301,6 +301,17 @@ func (g *CFG) loopScope(l Loop) *loopScope {
 	return sc
 }
 
+// hasEdge reports whether g has an edge of the given kind from block from
+// to block to.
+func (g *CFG) hasEdge(from, to int, kind FlowKind) bool {
+	for _, e := range g.Edges {
+		if e.From == from && e.To == to && e.Kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
 // exitSources is what one loop exit's condition depends on.
 type exitSources struct {
 	loads, timers, mbarriers []site
@@ -374,6 +385,19 @@ func (g *CFG) waitLoop(l Loop) (Wait, bool) {
 			exits = append(exits, src)
 		}
 		for _, t := range targets {
+			// @!P0 BRA P1 is taken when !P0 and P1 both hold, so its
+			// fall-through is taken when either P0 or !P1 does: each
+			// predicate alone can end the loop, and each is an exit of
+			// its own. A taken edge that leaves needs both, and stays
+			// one exit.
+			if len(preds) == 2 && g.hasEdge(b, t, FallThrough) && !g.hasEdge(b, t, Taken) {
+				for _, p := range preds {
+					e := g.sources(sc, site{b, last, -1}, []Register{p}, stored)
+					e.to = t
+					exits = append(exits, e)
+				}
+				continue
+			}
 			src.to = t
 			exits = append(exits, src)
 		}

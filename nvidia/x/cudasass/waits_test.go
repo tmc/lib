@@ -185,6 +185,38 @@ func waitsOf(t *testing.T, listing string) []cudasass.Wait {
 	return g.Waits()
 }
 
+// countedOrLoaded ends when its counter R6 reaches R7 or when the running
+// sum of what it loads passes R11, as ptxas compiles
+// for (i = 0; i < n && sum < lim; i++): one back edge taken when both
+// conditions hold, and the fall-through, taken when either fails, exits.
+const countedOrLoaded = waitHeader +
+	"        /*0030*/                   MOV R6, RZ ;\n" +
+	".L_x_0:\n" +
+	"        /*0040*/                   LDS R9, [R6] ;\n" +
+	"        /*0050*/                   IADD R6, R6, 0x1 ;\n" +
+	"        /*0060*/                   ISETP.GE.AND P0, PT, R6, R7, PT ;\n" +
+	"        /*0070*/                   FADD R0, R9, R0 ;\n" +
+	"        /*0080*/                   FSETP.LTU.AND P1, PT, R0, R11, PT ;\n" +
+	"        /*0090*/              @!P0 BRA P1, `(.L_x_0) ;\n" +
+	"        /*00a0*/                   EXIT ;\n" +
+	".L_x_1:\n" +
+	"        /*00b0*/                   BRA `(.L_x_1);\n"
+
+// countedAndLoaded leaves through its taken edge, only when the counter
+// and the loaded sum agree, so the counter alone does not end it.
+const countedAndLoaded = waitHeader +
+	"        /*0030*/                   MOV R6, RZ ;\n" +
+	".L_x_0:\n" +
+	"        /*0040*/                   LDS R9, [R6] ;\n" +
+	"        /*0050*/                   IADD R6, R6, 0x1 ;\n" +
+	"        /*0060*/                   ISETP.GE.AND P0, PT, R6, R7, PT ;\n" +
+	"        /*0070*/                   FADD R0, R9, R0 ;\n" +
+	"        /*0080*/                   FSETP.LTU.AND P1, PT, R0, R11, PT ;\n" +
+	"        /*0090*/               @P0 BRA !P1, `(.L_x_1) ;\n" +
+	"        /*00a0*/                   BRA `(.L_x_0) ;\n" +
+	".L_x_1:\n" +
+	"        /*00b0*/                   EXIT ;\n"
+
 func TestWaits(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -205,6 +237,16 @@ func TestWaits(t *testing.T) {
 			Function: "k", Address: 0x30, Class: cudasass.WaitUnbounded,
 			Reason: "no exit condition depends on a %globaltimer read inside the loop",
 			Loads:  []uint64{0x30},
+		}}},
+		{"counter or loaded value", countedOrLoaded, []cudasass.Wait{{
+			Function: "k", Address: 0x40, Class: cudasass.WaitCounted,
+			Reason: "no deadline found, but an exit depends on a value the loop carries, such as a spin count",
+			Loads:  []uint64{0x40},
+		}}},
+		{"counter and loaded value", countedAndLoaded, []cudasass.Wait{{
+			Function: "k", Address: 0x40, Class: cudasass.WaitUnbounded,
+			Reason: "no exit condition depends on a %globaltimer read inside the loop",
+			Loads:  []uint64{0x40},
 		}}},
 		{"local barrier and counted loop", localBarrier, []cudasass.Wait{{
 			Function: "k", Address: 0x40, Class: cudasass.WaitLocal, Reason: "BAR.SYNC.DEFER_BLOCKING",
