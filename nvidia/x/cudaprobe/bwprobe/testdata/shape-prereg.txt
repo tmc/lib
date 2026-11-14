@@ -1,0 +1,103 @@
+Preregistration: the read-only stream in the two-stage block shape against the 1024-thread shape (TestShape)
+
+Why. A cost model that prices the two-stage memory stage (cudaplan testdata/gb10-twostage.json, char/mem/<k>)
+from the stream facts of gb10-mix.json gets 0.924 to 0.933 of the measured stage time. One suspect is block
+shape: bw_stream ran one 1024-thread block per SM looping to a deadline, the two-stage memory steps run
+256-thread blocks several to an SM. This run measures the stream in both shapes in the same processes, so the
+quantity reported is the within-process ratio of the two-stage shape over the 1024-thread shape at each SM
+count, with each absolute rate. It can come out either way; the rules below are fixed before any timed run.
+
+Matched source. twoMemPTX of cudaplan twostage_native_test.go at 716d01ea6 on work/subgpu-twostage, the revision
+that produced gb10-twostage.json, emitted for side input s0, LOADS 8, target sm_121a: testdata/twostage-mem.ptx
+(sha256 ffee7181f6b4e43edfcba472f9340a9d7a9c69ae3d9bd5d6eab2f6c08609d7ba). A step is a grid of 2^21/256 = 8192
+blocks of 256 threads, whatever its pool; each thread issues 8 independent ld.global.v4.f32 (default cache
+operator) 32 MiB apart, consecutive threads 16 bytes apart, reads and writes 4 bytes of its chain, and exits.
+Blocks are placed by the hardware on the SMs of the green context; at most the occupancy are resident per SM,
+so a step runs in waves of k*B blocks on k SMs.
+
+Kernels. shape.cu, a source apart from mix.cu so gb10-mix.json keeps its digests. One body, bw_stream's
+per-lane and per-warp access, under two launch bounds:
+ bw_shape_wide    __launch_bounds__(1024, 1): one block of 1024 threads per SM.
+ bw_shape_narrow  __launch_bounds__(256, B): B blocks of 256 threads per SM, B fixed by the run as below.
+ bw_stream        mix.cu as committed, unchanged: the shape gb10-mix.json measured ("mix").
+B is not chosen by hand: the run loads twostage-mem.ptx with cuModuleLoadData and sets B to what
+cuOccupancyMaxActiveBlocksPerMultiprocessor reports for it at 256 threads, records its registers, local bytes,
+the device's threads, blocks and registers per SM, and compiles shape.cu with BW_SHAPE_BLOCKS=B. Expected B = 6
+(1536 threads per SM / 256, if the step needs at most 42 registers). Every launch of shape s on k SMs is a grid
+of k*B (narrow) or k (wide, mix) blocks, all resident at once.
+Kernel check K, per shape, fixed now: the kernel's local bytes are 0 (no spills under the bound), its occupancy
+at its threads is at least its blocks per SM, and cuobjdump -sass of the run's CUBIN finds 8 LDG in its
+innermost loop that holds one (bw_stream of gb10-mix.json has 8). If K fails for a shape, none of its values is
+a fact.
+
+Placement, per run: SM ids are read per block (%smid at start and end). A run counts only if every block started
+before the window opened, stayed on one SM, counted work, ran on an SM of its pool (the partition probe's SMs),
+the launch ran on exactly k SMs, and every SM held exactly B (narrow) or 1 (wide, mix) blocks. Otherwise the run
+is discarded and retried up to 3 times. blocks_per_sm per run is kept in the samples; the record holds the least
+and most over counted runs and refuses anything but B..B (or 1..1).
+
+No counted byte from L2. L2 is 24 MiB. mix: block b owns 8 regions of 32 MiB at b*256 MiB, 256 MiB, 10.7 L2
+sizes, as in gb10-mix.json. wide and narrow: blocks 2i and 2i+1 share 8 regions of 32 MiB at i*256 MiB, each
+owning 32768 columns of 512 bytes of every region: a slice of 8*16 MiB = 128 MiB, 5.3 L2 sizes, which no other
+block touches. A block's warps read adjacent columns behind a barrier, so it returns to an address only after
+reading its whole 128 MiB; meanwhile the launch's k*B blocks read k*B*128 MiB (at least 1 GiB, 43 L2 sizes).
+In 20 ms plus the 2 ms lead the device reads about 5.2 GB: on 48 SMs a narrow block about 18 MB of its 134 MB,
+so the short window never returns to an address there. Buffer: on 48 SMs 48*B blocks in pairs, 48*B/2*256 MiB
+(36 GiB at B = 6). Controls, for wide and for narrow:
+ C0  cached negative control: cached/20ms/<s>/<k>, k = 8, 16, every block side by side in 16 columns of each
+     region at B = 6 (cols = L2/4 over 16*B*4 KiB; 64 KiB a block; narrow 3 and 6 MiB in all, wide 0.5 and 1
+     MiB, under half the L2), must read at least 1.5 x once/once/<s>/<k>. If either fails, no value of that
+     shape is a fact.
+ C1  per k: alone/400ms/<s>/<k> within 5% of alone/20ms/<s>/<k>, and alone/20ms <= 1.10 x once/once (one pass
+     over fresh addresses, window 2 s, stopping after one pass). A k that fails is no fact.
+ fact alone/20ms/<s>/<k> where A, K(s), C0(s), C1(s, k) hold and all 12 processes counted it.
+ fact alone/20ms/mix/<k> where A holds and all 12 processes counted it (its own controls are gb10-mix.json's).
+
+Arms, 12 fresh processes (as in every earlier record), pools of the first k units of 8 SMs, k = 8 to 48 SMs:
+ for each k, adjacent:  alone/20ms/mix/<k>, alone/20ms/wide/<k>, alone/20ms/narrow/<k>
+                        and at k = 8 and 48 right after them aa/20ms/narrow/<k> (identical arm, another name)
+ then alone/400ms/{wide,narrow}/<k>, once/once/{wide,narrow}/<k>, cached/20ms/{wide,narrow}/{8,16}.
+Each process runs every arm once untimed, then twice timed in mirrored order: forward then backward in even
+processes, backward then forward in odd ones. So in every process each shape runs both before and after the
+others at the same k, and which shape runs first alternates across processes. Host state inside the lock: before
+the first child and after the last, nvidia-smi --query-compute-apps=pid,process_name,used_memory and
+--query-gpu utilization, clocks, temperature, power, written to host-before.txt and host-after.txt beside the
+samples; the record's host.other_compute_present says whether either listed a compute process. Sized for one
+lock hold (expected about 6 minutes); the test stops a minute before the lock's limit.
+
+Ratios, per process, over the 20 ms window: R = narrow/mix (the reported quantity), and as a decomposition
+narrow/wide (block shape alone, same body and slices) and wide/mix (slice layout and code, same shape).
+
+Rules, decided first (constants in shape.go; JudgeShape applies them; medians over processes unless named):
+ A   anchors: alone/20ms/mix/8 and alone/20ms/mix/48 over gb10-mix.json alone/20ms/stream8 (236.74 bytes/ns)
+     and alone/20ms/stream48 (233.61) within [0.975, 1.025]. If either fails, the session is disqualified: H
+     reads "disqualified", no ratio is read, and the session may be rerun once.
+ AA  aa/20ms/narrow/8 and aa/20ms/narrow/48 over their alone arms: median within [0.975, 1.025]. If either
+     fails, no ratio is read.
+ O   order: for each ratio, the median over even processes and the median over odd processes (all k pooled) at
+     most 0.02 apart. If O fails for a ratio, it is not read.
+ R   per ratio and k, where AA, O and both its arms are facts, the median reads:
+       "accounts"  0.905 <= R <= 0.955   (the size that would explain the 0.924 to 0.933 pricing gap)
+       "refutes"   0.975 <= R <= 1.025   (no shape effect, about 1.00)
+       "partial"   between the two       (an effect too small to explain the gap)
+       "beyond"    R < 0.905; "faster" R > 1.025.
+ H   the hypothesis, from R = narrow/mix alone: "supported" if at least all but one of the six counts read
+     "accounts"; "refuted" if at least all but one read "refutes"; "disqualified" if A fails; "unresolved"
+     otherwise (including any count without a verdict beyond one).
+ Readings, not part of H: narrow/wide says whether block shape carries any effect, wide/mix whether the slice
+ layout or code does.
+
+Predictions:
+ H refuted: R in [0.975, 1.025] at every k, about 1.00. Basis, arithmetic on the two records, not measured:
+   the stage's two memory steps read 2 x 256 MiB of side input and the steps and slice move another 45.35 MB
+   of chain and slice bytes (2 x (8 MiB read + 8 MiB written) + 2 x 5.9 MB), 582.2 MB per microbatch in
+   2.446 to 2.472 ms: 235.5 to 238.1 bytes per ns, the same as the stream facts (233.6 to 237.3). The side
+   input alone at the stream facts takes 0.924, 0.925, 0.933, 0.927, 0.926, 0.930 of the stage time at
+   8 to 48 SMs, the pricing gap to three places; all 582.2 MB at the stream facts take 1.002 to 1.012. So the
+   gap is predicted to be the 45 MB the pricing leaves out, not block shape.
+ narrow/wide and wide/mix in [0.975, 1.025] at every k.
+ Absolute: every fact of every shape in [228, 242] bytes read per ns.
+ A, AA, O, K, C0 and C1 hold; B = 6; no run discarded more than once.
+
+Not measured: the two-stage step's waves, its tile order across resident blocks, its chain traffic; any shape
+beside another launch; DRAM bytes by a counter (none on this device); any other device.
