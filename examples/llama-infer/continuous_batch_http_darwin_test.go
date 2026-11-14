@@ -374,22 +374,22 @@ func TestHTTPFullModelBatchWidths(t *testing.T) {
 	for _, width := range []int{1, 2, 4, 8} {
 		eng.prefixes = newPrefixCache(64<<20, 8)
 		srv := NewTelemetryServer(eng, cfg)
-		scheduledBackend(t, srv.continuousEngine).enablePhysicalLedger()
+		backend := scheduledBackend(t, srv.continuousEngine)
+		backend.enablePhysicalLedger()
 		prompts := make([]string, width)
 		want := make([][]int32, width)
 		for i := range width {
 			prompts[i] = fmt.Sprintf("prompt-%d-%s", i, strings.Repeat("x", i))
 			want[i] = cpuReceipt(t, eng, cfg, prompts[i], 4)
 		}
-		start := make(chan struct{})
-		ledgerBefore := scheduledBackend(t, srv.continuousEngine).physical.Snapshot()
+		ledgerBefore := backend.physical.Snapshot()
+		release := holdPrefill(t, srv, backend)
 		errs := make(chan error, width)
 		var wg sync.WaitGroup
 		for i := range width {
 			wg.Add(1)
 			go func(i int) {
 				defer wg.Done()
-				<-start
 				body, _ := json.Marshal(ChatCompletionRequest{Prompt: prompts[i], MaxTokens: 4})
 				rec := httptest.NewRecorder()
 				srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)))
@@ -407,14 +407,14 @@ func TestHTTPFullModelBatchWidths(t *testing.T) {
 				}
 			}(i)
 		}
-		close(start)
+		release(width)
 		wg.Wait()
 		close(errs)
 		for err := range errs {
 			t.Fatal(err)
 		}
 		found := false
-		for _, observation := range scheduledBackend(t, srv.continuousEngine).Observations() {
+		for _, observation := range backend.Observations() {
 			if observation.Dispatches != 1+9*cfg.NumLayers+3 {
 				t.Fatalf("width=%d observation=%+v", width, observation)
 			}
@@ -423,18 +423,18 @@ func TestHTTPFullModelBatchWidths(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("width %d did not reach physical batch: %+v", width, scheduledBackend(t, srv.continuousEngine).Observations())
+			t.Fatalf("width %d did not reach physical batch: %+v", width, backend.Observations())
 		}
 		prefillFound := false
-		for _, observation := range scheduledBackend(t, srv.continuousEngine).PrefillObservations() {
+		for _, observation := range backend.PrefillObservations() {
 			if observation.Batch == width {
 				prefillFound = true
 			}
 		}
 		if !prefillFound {
-			t.Fatalf("width %d did not reach physical prefill batch: %+v", width, scheduledBackend(t, srv.continuousEngine).PrefillObservations())
+			t.Fatalf("width %d did not reach physical prefill batch: %+v", width, backend.PrefillObservations())
 		}
-		waves, err := scheduledBackend(t, srv.continuousEngine).physical.Since(ledgerBefore)
+		waves, err := backend.physical.Since(ledgerBefore)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -447,9 +447,62 @@ func TestHTTPFullModelBatchWidths(t *testing.T) {
 		if !sharedDecode {
 			t.Fatalf("width %d missing shared decode ledger wave: %+v", width, waves)
 		}
-		t.Logf("width=%d prefills=%+v batches=%+v physical_waves=%+v", width, scheduledBackend(t, srv.continuousEngine).PrefillObservations(), scheduledBackend(t, srv.continuousEngine).Observations(), waves)
+		t.Logf("width=%d prefills=%+v batches=%+v physical_waves=%+v", width, backend.PrefillObservations(), backend.Observations(), waves)
 		srv.continuous.Close()
-		scheduledBackend(t, srv.continuousEngine).Close()
+		backend.Close()
+	}
+}
+
+// holdPrefill keeps the scheduler's prefill loop from taking new requests,
+// so that requests arriving at different times still share one prefill
+// batch. It holds the backend's GPU lock and sends one request, which the
+// prefill loop takes alone and then blocks on inside PrefillBatch; later
+// requests wait in the scheduler's prefill queue. release(n) waits until n
+// more requests have been dispatched to that queue and lets the prefill
+// loop run: the held request finishes after its prefill, and the next
+// batch takes all n at once.
+func holdPrefill(t *testing.T, srv *TelemetryServer, backend *scheduledEngineAdapter) (release func(n int)) {
+	t.Helper()
+	before := srv.continuous.(*continuousbatch.Scheduler).Metrics().Submitted
+	backend.gpuMu.Lock()
+	held := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body, _ := json.Marshal(ChatCompletionRequest{Prompt: "hold", MaxTokens: 1})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body)))
+		held <- rec
+	}()
+	// PrefillBatch takes prefillMu, then gpuMu; prefillMu held means the
+	// prefill loop is inside PrefillBatch with the held request alone.
+	waitFor(t, "held prefill", func() bool {
+		if backend.prefillMu.TryLock() {
+			backend.prefillMu.Unlock()
+			return false
+		}
+		return true
+	})
+	return func(n int) {
+		t.Helper()
+		waitFor(t, "requests dispatched to prefill", func() bool {
+			m := srv.continuous.(*continuousbatch.Scheduler).Metrics()
+			return m.Submitted == before+1+uint64(n) && m.Queued == 0
+		})
+		backend.gpuMu.Unlock()
+		if rec := <-held; rec.Code != http.StatusOK {
+			t.Fatalf("held request: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// waitFor polls cond until it is true, failing the test after a minute.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
