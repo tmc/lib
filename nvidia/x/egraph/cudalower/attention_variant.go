@@ -123,6 +123,44 @@ func checkAttentionVariant(kernel string, has AttentionFeatures, v AttentionVari
 	return nil
 }
 
+// RoPETable returns the cos_sin_table a RoPE kernel such as
+// [QKNormRoPEKVAppend] reads to rotate positions 0 .. maxPos-1 with v's
+// theta, for heads of headDim lanes. Row pos holds v's rotary dim floats
+// (headDim when RotaryDim is 0): the cosines of its pairs, then their
+// sines, or each pair's cosine and sine side by side when interleaved.
+// A model whose local and global layers differ only in theta runs one
+// kernel with two tables.
+func (v AttentionVariant) RoPETable(maxPos, headDim int, interleaved bool) ([]float32, error) {
+	if err := v.Validate(headDim); err != nil {
+		return nil, err
+	}
+	if !(v.Theta > 0) {
+		return nil, fmt.Errorf("attention variant: rope theta %v, want a positive base", v.Theta)
+	}
+	if maxPos < 1 {
+		return nil, fmt.Errorf("attention variant: rope table of %d positions", maxPos)
+	}
+	rd := v.RotaryDim
+	if rd == 0 {
+		rd = headDim
+	}
+	half := rd / 2
+	tab := make([]float32, maxPos*rd)
+	for pos := range maxPos {
+		row := tab[pos*rd : (pos+1)*rd]
+		for i := range half {
+			ang := float64(pos) * math.Pow(v.Theta, -float64(2*i)/float64(rd))
+			c, s := float32(math.Cos(ang)), float32(math.Sin(ang))
+			if interleaved {
+				row[2*i], row[2*i+1] = c, s
+			} else {
+				row[i], row[i+half] = c, s
+			}
+		}
+	}
+	return tab, nil
+}
+
 // AttentionVariantCDecl declares eg_attn_variant, the C layout of an
 // [AttentionVariant]: 24 bytes, 8-byte aligned.
 const AttentionVariantCDecl = `#ifndef EG_ATTN_VARIANT

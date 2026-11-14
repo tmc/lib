@@ -1,6 +1,7 @@
 package cudalower
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strings"
@@ -78,6 +79,23 @@ func (k QKNormRoPEKVAppend) norm() (QKNormRoPEKVAppend, error) {
 		k.Eps = 1e-5
 	}
 	return k, nil
+}
+
+// CheckVariant returns an error if k cannot apply v's RoPE: k must rotate
+// v's rotary dim, the whole head when either is 0. The theta is not k's:
+// it is in the table [AttentionVariant.RoPETable] builds.
+func (k QKNormRoPEKVAppend) CheckVariant(v AttentionVariant) error {
+	k, err := k.norm()
+	if err != nil {
+		return err
+	}
+	if err := v.Validate(k.HeadDim); err != nil {
+		return fmt.Errorf("qk norm rope kv append %s: %w", k.Name, err)
+	}
+	if rd := cmp.Or(v.RotaryDim, k.HeadDim); rd != k.RotaryDim {
+		return fmt.Errorf("qk norm rope kv append %s: attention variant rotates %d lanes, the kernel rotates %d", k.Name, rd, k.RotaryDim)
+	}
+	return nil
 }
 
 // Grid returns the launch grid and block dimensions for m tokens. Each
